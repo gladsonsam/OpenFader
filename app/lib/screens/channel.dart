@@ -263,7 +263,30 @@ class ChannelFocus {
   double get max => resolveRange?.call()?.last ?? _max;
   final ValueChanged<double> apply;
 
+  /// Opens the value for typing as soon as it is shown.
+  final bool typing;
+
+  /// This control with its value open for typing.
+  ChannelFocus get forTyping => ChannelFocus(
+    title: title,
+    label: label,
+    compactLabel: compactLabel,
+    matchesTarget: matchesTarget,
+    text: text,
+    entryText: entryText,
+    valueListenable: valueListenable,
+    editIdentity: editIdentity,
+    min: _min,
+    max: _max,
+    resolveRange: resolveRange,
+    resolveChoice: resolveChoice,
+    choiceError: choiceError,
+    apply: apply,
+    typing: true,
+  );
+
   const ChannelFocus({
+    this.typing = false,
     required this.title,
     required this.label,
     this.compactLabel,
@@ -589,11 +612,14 @@ class _ChannelPageState extends State<ChannelPage> {
             final wide =
                 MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
             final selectedTab = _navigationTab(store);
-            final content = StripProcessorPanel(
-              store: store,
-              selectedTab: selectedTab,
-              scrollController: _contentScroll,
-              onFocus: (focus) => _focus.value = focus,
+            final content = ValueEntry(
+              type: () => _focus.value = _focus.value?.forTyping,
+              child: StripProcessorPanel(
+                store: store,
+                selectedTab: selectedTab,
+                scrollController: _contentScroll,
+                onFocus: (focus) => _focus.value = focus,
+              ),
             );
             return LayoutBuilder(
               builder: (context, bounds) {

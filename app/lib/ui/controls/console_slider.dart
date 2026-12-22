@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'value_entry.dart';
+
 import '../../core/control_reset.dart';
 import '../../design.dart';
 import '../../palette.dart';
@@ -11,14 +13,7 @@ class ConsoleSlider extends StatefulWidget {
   final String label, text;
   final double value, min, max;
   final double fontSize;
-  final bool enabled,
-      pan,
-      showLabel,
-      showValue,
-      inline,
-      compact,
-      solidFill,
-      fillFromStart;
+  final bool enabled, pan, showValue, inline, compact, solidFill, fillFromStart;
   final Widget? trailing;
   final Color? color;
   final VoidCallback? onFocus;
@@ -44,8 +39,7 @@ class ConsoleSlider extends StatefulWidget {
     this.resetEnabled = true,
     this.enabled = true,
     this.pan = false,
-    this.showLabel = true,
-    this.showValue = false,
+    this.showValue = true,
     this.inline = false,
     this.compact = false,
     this.solidFill = false,
@@ -85,6 +79,17 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
             candidate <= widget.max
         ? candidate
         : null;
+    final trailing = widget.trailing == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(left: AppDesign.spaceSm),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minWidth: AppDesign.touchTarget,
+              ),
+              child: widget.trailing,
+            ),
+          );
     final track = Row(
       children: [
         Expanded(
@@ -182,81 +187,91 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
             ),
           ),
         ),
-        if (widget.trailing != null) ...[
-          const SizedBox(width: 6),
-          ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 44),
-            child: widget.trailing,
-          ),
-        ],
       ],
     );
-    final label = InkWell(
-      onTap: widget.enabled ? _focusControl : null,
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                widget.label,
-                style: AppDesign.type(
-                  widget.fontSize,
-                  color: ConsolePalette.of(context).mutedText,
-                ),
-              ),
-            ),
-            if (widget.showValue)
-              Text(
-                widget.text,
-                style: AppDesign.type(
-                  widget.fontSize,
-                  color: widget.enabled
-                      ? color
-                      : ConsolePalette.of(context).mutedText,
-                  weight: FontWeight.w600,
-                ),
-              ),
-          ],
+    final type = widget.enabled && widget.onFocus != null
+        ? ValueEntry.of(context)
+        : null;
+    Widget text(
+      String text,
+      Color color, [
+      FontWeight weight = FontWeight.w400,
+    ]) => Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: AppDesign.type(widget.fontSize, color: color, weight: weight),
+    );
+    final palette = ConsolePalette.of(context);
+    final name = text(widget.label, palette.mutedText);
+    final value = !widget.showValue
+        ? null
+        : text(
+            widget.text,
+            widget.enabled ? palette.text : palette.mutedText,
+            FontWeight.w600,
+          );
+    Widget entry(Widget child) => Semantics(
+      button: type != null,
+      enabled: widget.enabled,
+      label: '${widget.label}, ${widget.text}',
+      hint: type == null ? null : 'Activate to type a value',
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: !widget.enabled
+            ? null
+            : () {
+                _focusControl();
+                type?.call();
+              },
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
+          child: child,
         ),
       ),
     );
-    if (!widget.showLabel) return track;
-    // Inline: name on the left, track, then trailing key; no value text (the
-    // page's top readout shows the focused value).
-    if (widget.inline) {
-      return Row(
-        children: [
-          InkWell(
-            onTap: widget.enabled ? _focusControl : null,
-            child: SizedBox(
-              width: AppDesign.inlineLabelWidth,
-              child: Text(
-                widget.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppDesign.type(
-                  widget.fontSize,
-                  color: ConsolePalette.of(context).mutedText,
-                ),
-              ),
+    final heading = entry(
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [name, ?value],
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        // The name and value go over the track where keys leave it too short.
+        final stacked =
+            !widget.inline ||
+            trailing != null &&
+                box.maxWidth <
+                    AppDesign.inlineLabelWidth +
+                        AppDesign.spaceSm +
+                        AppDesign.touchTarget * 4;
+        if (!stacked) {
+          return Row(
+            children: [
+              SizedBox(width: AppDesign.inlineLabelWidth, child: heading),
+              const SizedBox(width: AppDesign.spaceSm),
+              Expanded(child: track),
+              ?trailing,
+            ],
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(child: heading),
+                ?trailing,
+              ],
             ),
-          ),
-          const SizedBox(width: AppDesign.spaceSm),
-          Expanded(child: track),
-        ],
-      );
-    }
-    // Let scaled labels occupy their own space rather than overlapping the track.
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 44),
-          child: label,
-        ),
-        track,
-      ],
+            track,
+          ],
+        );
+      },
     );
   }
 }

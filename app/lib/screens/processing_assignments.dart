@@ -385,26 +385,6 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
   }
 }
 
-bool _fitsInlineLabel(BoxConstraints box) =>
-    box.maxWidth >=
-    AppDesign.inlineLabelWidth + AppDesign.spaceSm + AppDesign.touchTarget * 4;
-
-/// A narrow card gives the whole row to the slider.
-Widget _labelAbove(String label, Widget slider) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ConsoleText(
-          label,
-          role: ConsoleTextRole.body,
-          tone: ConsoleTextTone.muted,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        const SizedBox(height: AppDesign.spaceXs),
-        slider,
-      ],
-    );
-
 class _AutomixWeight extends StatelessWidget {
   final ChannelStore store;
   final ValueChanged<ChannelFocus> onFocus;
@@ -513,16 +493,11 @@ class _AutomixWeight extends StatelessWidget {
       }
     }
 
-    return LayoutBuilder(
-      builder: (context, box) {
-        final inlineLabel = _fitsInlineLabel(box);
-        final slider = ConsoleSlider(
+    return ConsoleSlider(
           key: ValueKey(captured),
           label: 'Weight',
           compact: true,
           inline: true,
-          showLabel: inlineLabel,
-          showValue: true,
           value: shown(live),
           min: low,
           max: high,
@@ -532,9 +507,6 @@ class _AutomixWeight extends StatelessWidget {
           onChanged: release ? (_) {} : commit,
           onChangeEnd: release ? commit : null,
         );
-        return inlineLabel ? slider : _labelAbove('Weight', slider);
-      },
-    );
   }
 }
 
@@ -685,7 +657,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
     final minInlineWidth = AppDesign.inlineLabelWidth + AppDesign.spaceSm +
         AppDesign.touchTarget * 4 +
         choices.length * (AppDesign.compactSelectMaxWidth + AppDesign.spaceSm);
-    Widget content(bool inlineSelectors, bool inlineLabel) => Column(
+    Widget content(bool inlineSelectors) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       ValueListenableBuilder<double?>(
           valueListenable: store.sendParamNote(send.slot, 'level'),
@@ -746,12 +718,11 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                   store.cmdParam(levelField, v.clamp(live.first, live.last));
                 }));
 
-            final slider = ConsoleSlider(
+            return ConsoleSlider(
                 key: ValueKey((rowKey, levelField)),
                 label: send.destName,
                 compact: !wide,
                 inline: true,
-                showLabel: inlineLabel,
                 value: dbToPos(db),
                 resetEnabled: canResetLevelToUnity(db,
                     muted: send.muted, min: minDb, max: maxDb),
@@ -765,21 +736,15 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                   store.setSendLevel(send.slot, v);
                   focusSend();
                 },
-                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                  if (inlineSelectors)
-                    for (final selector in selectors) ...[
-                      selector,
-                      const SizedBox(width: AppDesign.spaceSm),
-                    ],
-                  if (position != null) ...[
-                    position,
-                    const SizedBox(width: AppDesign.spaceSm),
-                  ],
-                  mute ?? (linked ? const _LinkedEditIcon() : const SizedBox()),
+                trailing: !inlineSelectors && position == null &&
+                        mute == null && !linked
+                    ? null
+                    : Row(mainAxisSize: MainAxisSize.min,
+                        spacing: AppDesign.spaceSm, children: [
+                  if (inlineSelectors) ...selectors,
+                  ?position,
+                  if (mute != null) mute else if (linked) const _LinkedEditIcon(),
                 ]));
-            return inlineLabel
-                ? slider
-                : _labelAbove(send.destName, slider);
           }),
       if (!inlineSelectors && selectors.isNotEmpty)
         Padding(
@@ -848,8 +813,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                       text: panText(pan),
                       pan: true,
                       compact: !wide,
-                      showLabel: false,
-                      showValue: false,
+                      inline: true,
                       onFocus: focusPan,
                       onChanged: (v) {
                         if (!current()) return;
@@ -905,10 +869,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                     : null)),
     ]);
     return LayoutBuilder(builder: (context, box) =>
-        content(
-          box.maxWidth >= minInlineWidth,
-          position == null || _fitsInlineLabel(box),
-        ));
+        content(box.maxWidth >= minInlineWidth));
   }
 }
 

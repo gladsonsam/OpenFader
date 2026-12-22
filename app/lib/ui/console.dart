@@ -14,6 +14,7 @@ export 'controls/console_select.dart';
 export 'controls/console_segmented.dart';
 export 'controls/console_slider.dart';
 export 'controls/console_toggle.dart';
+export 'controls/value_entry.dart';
 export 'controls/console_switch.dart';
 export 'icons/design_icon.dart';
 export 'layout/console_navigation_tile.dart';

@@ -663,6 +663,8 @@ class _EqTabState extends State<_EqTab> {
                 top: BorderSide(color: ConsolePalette.of(context).linePanel))),
         child: LayoutBuilder(builder: (context, bounds) {
           final unit = (bounds.maxWidth - AppDesign.spaceSm) / 8;
+          // The word needs its full width beside the analyzer choice.
+          final short = unit * 3 < AppDesign.touchTarget * 3;
           return Row(children: [
           SizedBox(
               width: math.min(AppDesign.touchTarget * 2, unit * 2),
@@ -685,16 +687,19 @@ class _EqTabState extends State<_EqTab> {
                       : null)),
           const SizedBox(width: AppDesign.spaceSm),
           SizedBox(
-              width: math.min(AppDesign.touchTarget * 3, unit * 3),
+              width: short ? AppDesign.touchTarget : AppDesign.touchTarget * 3,
               child: ConsoleKey(
           expand: true,
                   label: 'Presets',
                   size: size,
-                  glyph: Row(mainAxisSize: MainAxisSize.min, children: [
-                    const Flexible(
+                  glyph: short
+                      ? const Icon(Icons.folder_outlined,
+                          size: AppDesign.iconSize)
+                      : const Row(mainAxisSize: MainAxisSize.min, children: [
+                    Flexible(
                         child: Text('Presets',
                             maxLines: 1, overflow: TextOverflow.ellipsis)),
-                    const Icon(Icons.arrow_drop_down,
+                    Icon(Icons.arrow_drop_down,
                         size: AppDesign.iconSize),
                   ]),
                   onPressed: () {

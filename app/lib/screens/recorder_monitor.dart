@@ -510,6 +510,7 @@ class MonitorDbSlider extends StatelessWidget {
       enabled: enabled,
       onChanged: onChanged,
       onChangeEnd: onChangeEnd,
+      showValue: false,
       trailing: _SliderValue(text),
     );
   }
@@ -545,6 +546,7 @@ class MonitorPanSlider extends StatelessWidget {
       enabled: enabled,
       onChanged: onChanged,
       onChangeEnd: onChangeEnd,
+      showValue: false,
       trailing: _SliderValue(text),
     );
   }

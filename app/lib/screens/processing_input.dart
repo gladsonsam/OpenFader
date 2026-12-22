@@ -611,10 +611,8 @@ class _InputTab extends StatelessWidget {
           const SizedBox(height: 8),
         ],
         if (store.paramApplies('trim')) ...[
-          LayoutBuilder(
-            builder: (context, box) {
-              // Keys share the trim row; only a very narrow card wraps 48V below.
-              final wrap = box.maxWidth < AppDesign.narrowBreakpoint / 2;
+          Builder(
+            builder: (context) {
               final phantom = store.paramApplies('phantom')
                   ? phantomKey(context)
                   : null;
@@ -646,17 +644,13 @@ class _InputTab extends StatelessWidget {
                         if (compensationField == 'trim' && compensate != null)
                           compensate,
                         polarityKey,
-                        if (phantom != null && !wrap) ...[
+                        if (phantom != null) ...[
                           const SizedBox(width: AppDesign.spaceSm),
                           phantom,
                         ],
                       ],
                     ),
                   ),
-                  if (phantom != null && wrap) ...[
-                    const SizedBox(height: AppDesign.spaceSm),
-                    Align(alignment: Alignment.centerLeft, child: phantom),
-                  ],
                 ],
               );
             },
@@ -678,7 +672,6 @@ class _InputTab extends StatelessWidget {
             store: store,
             leaf: 'provider:input_balance',
             label: 'Input balance',
-            inlineLabel: true,
             onFocus: onFocus,
           ),
           const SizedBox(height: 8),
@@ -689,7 +682,6 @@ class _InputTab extends StatelessWidget {
             leaf: 'provider:width',
             label: 'Stereo width',
             section: 'Stereo',
-            inlineLabel: true,
             onFocus: onFocus,
           ),
           const SizedBox(height: 8),
@@ -733,7 +725,6 @@ class _InputTab extends StatelessWidget {
             store: store,
             leaf: 'delay_ms',
             label: 'Delay',
-            inlineLabel: true,
             onFocus: onFocus,
             trailing: _delayOnButton(store),
           ),
@@ -1218,14 +1209,12 @@ class _InputPreampControl extends StatelessWidget {
   final String leaf, label, section;
   final ValueChanged<ChannelFocus> onFocus;
   final Widget? trailing;
-  final bool inlineLabel;
   const _InputPreampControl({
     required this.store,
     required this.leaf,
     required this.label,
     required this.onFocus,
     this.section = 'Input',
-    this.inlineLabel = false,
     this.trailing,
   });
 
@@ -1308,8 +1297,7 @@ class _InputPreampControl extends StatelessWidget {
       )),
       label: label,
       compact: true,
-      inline: inlineLabel,
-      showLabel: inlineLabel,
+      inline: true,
       color: leaf == 'gain' ? palette.mute : palette.success,
       fillFromStart: true,
       solidFill: true,

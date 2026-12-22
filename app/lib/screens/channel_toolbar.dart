@@ -249,6 +249,14 @@ class _FocusedValueState extends State<_FocusedValue> {
   void initState() {
     super.initState();
     widget.focus.valueListenable?.addListener(_refresh);
+    _open();
+  }
+
+  void _open() {
+    if (!widget.focus.typing) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_editing) _start();
+    });
   }
 
   void _refresh() {
@@ -269,6 +277,7 @@ class _FocusedValueState extends State<_FocusedValue> {
       _editing = false;
       _error = null;
       _inputFocus.unfocus();
+      _open();
     }
   }
 
