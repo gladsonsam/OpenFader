@@ -101,7 +101,7 @@ type LinkWrites = std::sync::Arc<std::sync::Mutex<[Option<std::time::Instant>; 8
 type BusLinkCache =
     std::sync::Arc<std::sync::Mutex<[(u64, Option<(std::time::Instant, bool)>); 3]>>;
 
-/// Live XR18-class mixer on UDP 10024.
+/// Live X Air mixer on UDP 10024.
 pub struct XAirDriver {
     receive_since: std::sync::Arc<std::sync::Mutex<std::time::Instant>>,
     tasks: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
@@ -797,12 +797,12 @@ impl MixerDriver for XAirDriver {
         }
     }
 
-    /// XR18 strip map (16 in + 4 FX ret + 6 bus + 4 FX send + LR + 4 DCA).
+    /// Strip map (16 in + 4 FX ret + 6 bus + 4 FX send + LR + 4 DCA).
     fn topology(&self) -> Vec<openfader_core::StripFamily> {
         XAIR_TOPOLOGY.to_vec()
     }
 
-    /// Total addressable strips (36 on the XR18 map).
+    /// Total addressable strips (36 on the map).
     fn strip_count(&self) -> usize {
         XAIR_STRIPS
     }

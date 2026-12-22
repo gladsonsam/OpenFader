@@ -1,4 +1,4 @@
-//! XR18 contribution copies. Read individual leaves on the original session.
+//! Contribution copies. Read individual leaves on the original session.
 //! A bus pair shares a level write, but only its odd member has a pan leaf.
 //! A stereo return is a single strip, unlike two linked input strips.
 mod dispatch;

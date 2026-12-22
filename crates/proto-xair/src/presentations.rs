@@ -1,4 +1,4 @@
-//! XR18 labels for parameter values that are numeric on the wire.
+//! Labels for parameter values that are numeric on the wire.
 use openfader_core::params::{ParamChoice, ParamCondition, ParamPresentation};
 
 use crate::comp::COMP_RATIO_TABLE;

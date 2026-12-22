@@ -1,4 +1,4 @@
-//! XR18 stored input selectors, active banks and guarded routing.
+//! Stored input selectors, active banks and guarded routing.
 use super::*;
 mod review;
 pub use review::InputReview;

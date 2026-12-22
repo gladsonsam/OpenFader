@@ -1,4 +1,4 @@
-//! XR18 bus/main insert selection and main stereo balance.
+//! Bus/main insert selection and main stereo balance.
 //! Readback uses the existing OSC session and no page-owned ticker.
 use super::*;
 mod assignment;

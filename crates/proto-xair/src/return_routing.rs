@@ -1,4 +1,4 @@
-//! XR18 stereo USB returns. Each /rtn/{aux,1..4} has one stereo selector
+//! Stereo USB returns. Each /rtn/{aux,1..4} has one stereo selector
 //! and one source switch. The local source is fixed, with no insrc leaf.
 use super::*;
 mod review;

@@ -1,4 +1,4 @@
-//! XR18 channel containers are the source of the reviewed values. Flatten
+//! Channel containers are the source of the reviewed values. Flatten
 //! them in wire order to also catch individual leaf edits during review.
 use super::*;
 use std::collections::BTreeMap;
