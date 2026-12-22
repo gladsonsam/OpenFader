@@ -531,10 +531,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
             ],
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Done'),
-            ),
+            ConsoleButton(label: 'Done', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: () => Navigator.pop(context)),
           ],
         ),
       ),
@@ -576,10 +573,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
             else if (_view == _View.changes && _changes.length > 1)
               Align(
                 alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: _busy ? null : () => _revertAll(report),
-                  child: const Text('Revert all'),
-                ),
+                child: ConsoleButton(label: 'Revert all', variant: ConsoleButtonVariant.quiet, onPressed: _busy ? null : () => _revertAll(report)),
               ),
           ],
         );
@@ -705,10 +699,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
           ),
         ),
         if (_view == _View.changes && _changes.isNotEmpty)
-          TextButton(
-            onPressed: _busy ? null : () => _revertAll(report),
-            child: const Text('Revert all'),
-          ),
+          ConsoleButton(label: 'Revert all', variant: ConsoleButtonVariant.quiet, onPressed: _busy ? null : () => _revertAll(report)),
       ],
     ),
   );
