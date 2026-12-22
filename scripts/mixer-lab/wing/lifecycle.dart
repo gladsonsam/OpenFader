@@ -1,4 +1,5 @@
 import '../../../app/lib/engine_protocol.dart';
+import '../commands.dart';
 import '../osc.dart';
 import 'client.dart';
 
@@ -26,7 +27,7 @@ extension WingLifecycle on WingProbe {
       var saved = false;
       try {
         try {
-          await command(Cmds.sceneSave(number, 'WING invalid colour fixture'));
+          await command(LabCmds.sceneSave(number, 'WING invalid colour fixture'));
           saved = true;
         } catch (error) {
           require(
@@ -41,7 +42,7 @@ extension WingLifecycle on WingProbe {
           'Scene capture accepted an independently invalid colour',
         );
       } finally {
-        if (saved) await command(Cmds.sceneDelete(number));
+        if (saved) await command(LabCmds.sceneDelete(number));
       }
     });
     for (final path in invalidNow) {
@@ -95,7 +96,7 @@ extension WingLifecycle on WingProbe {
             await agreesEventually('/ch/1/flt/${f.$4}', f.$5);
             await command(Cmds.fader(0, 84.0 / 154));
             await agreesEventually(fader, -60.0);
-            await command(Cmds.sceneSave(number, 'WING laboratory ${f.$2}'));
+            await command(LabCmds.sceneSave(number, 'WING laboratory ${f.$2}'));
             owned = true;
             await command(Cmds.param(0, 'wing:filter_model', f.$6));
             await native.agrees(modelPath, f.$7);
@@ -106,7 +107,7 @@ extension WingLifecycle on WingProbe {
             await agreesEventually('/ch/1/flt/${f.$4}', f.$5);
             await agreesEventually(fader, -60.0);
           } finally {
-            if (owned) await command(Cmds.sceneDelete(number));
+            if (owned) await command(LabCmds.sceneDelete(number));
           }
         },
       );

@@ -2,7 +2,51 @@
   "schema": 1,
   "sidecar_repository": "https://github.com/Audbol/Sidecar.git",
   "sidecar_commit": "13306133aaa5d724b4282bed69bcc787fc167967",
+  "xairsim_repository": "https://github.com/placidorevilla/xair-simulator.git",
+  "xairsim_commit": "1c959697d6b14b569eabd9d662776d8652fc0ad1",
   "fixtures": {
+    "xr18": {
+      "driver": "xair",
+      "source": "xairsim",
+      "transport": "osc",
+      "status": "runnable",
+      "expected_model": "XR18"
+    },
+    "x18": {
+      "driver": "xair",
+      "source": "xairsim",
+      "transport": "osc",
+      "status": "runnable",
+      "expected_model": "X18"
+    },
+    "mr18": {
+      "driver": "xair",
+      "source": "xairsim",
+      "transport": "osc",
+      "status": "runnable",
+      "expected_model": "MR18"
+    },
+    "xr16": {
+      "driver": "xair",
+      "source": "xairsim",
+      "transport": "osc",
+      "status": "runnable",
+      "expected_model": "XR16"
+    },
+    "xr12": {
+      "driver": "xair",
+      "source": "xairsim",
+      "transport": "osc",
+      "status": "runnable",
+      "expected_model": "XR12"
+    },
+    "mr12": {
+      "driver": "xair",
+      "source": "xairsim",
+      "transport": "osc",
+      "status": "runnable",
+      "expected_model": "MR12"
+    },
     "wing": {
       "driver": "wing",
       "transport": "osc",
@@ -80,12 +124,6 @@
       "transport": null,
       "status": "blocked",
       "reason": "Sidecar software console, not a physical mixer; needs a dedicated capability-complete integration."
-    },
-    "xair": {
-      "driver": "xair",
-      "transport": null,
-      "status": "blocked",
-      "reason": "No matching Sidecar emulator; do not substitute its X32 profile."
     },
     "dl32s": {
       "driver": "dl32s",

@@ -28,7 +28,16 @@ def document(path):
     return value
 
 
-def masked_rust(text):
+# Files that may name a model outside its driver: chosen simulation presets,
+# and icon paths whose drawing commands look like model names.
+MODEL_NAME_FILES = {
+    'app/lib/core/channel_icon.dart', 'app/lib/mixer/icons.dart',
+    'crates/cli/src/direct.rs', 'crates/serve/src/lib.rs', 'crates/serve/src/main.rs',
+    'crates/sim/src/lib.rs',
+}
+
+
+def masked_rust(text, literals=True):
     """Mask comments/literals without changing offsets; keep lifetimes intact."""
     pattern = r'//[^\n]*|/\*|r(\#*)"|"|\x27(?:\\.|[^\x27\\\n])\x27'
     result = list(text)
@@ -65,7 +74,7 @@ def masked_rust(text):
                     break
                 else:
                     end += 1
-        for index in range(start, end):
+        for index in range(start, end) if literals or token.startswith(('/*', '//')) else ():
             if text[index] != '\n':
                 result[index] = ' '
         position = end
@@ -126,6 +135,31 @@ def source_inventory(root):
                 for name, line in methods(text[start:end]).items()
             }
     return registered, contract, implementations
+
+
+def model_name_uses(root, manifests):
+    """Find code that names a model instead of reading its driver's model table."""
+    allowed = MODEL_NAME_FILES | {guard['path'] for p in manifests for guard in p.get('identity_guards', [])}
+    allowed |= {path for p in manifests for path in p.get('model_name_files', [])}
+    names = {re.sub(r'[^a-z0-9]', '', name.lower()) for p in manifests if p['scope'] == 'provider'
+             for model in p['models'] for name in [model['id'], *model.get('identities', [])]}
+    names -= {p['id'] for p in manifests}
+    split = '|'.join(re.sub(r'(?<=[a-z])(?=[0-9])', '[-_ ]?', name) for name in sorted(names, key=len, reverse=True))
+    pattern = re.compile(rf'(?<![a-z0-9])(?:{split})(?![0-9])(?!(?-i:(?<=[A-Z])[a-z]))', re.I)
+    found = []
+    files = [*root.glob('crates/*/src/**/*.rs'), *root.glob('app/lib/**/*.dart')]
+    for file in sorted(files):
+        path = str(file.relative_to(root))
+        if path in allowed or 'tests' in file.parts or file.stem in {'tests', 'test'}:
+            continue
+        source = file.read_text()
+        if not pattern.search(source):
+            continue
+        code = masked_rust(source, literals=False)
+        for _, start, end in regions(source, r'#\[cfg\(test\)\]\s*mod\s+\w+\s*\{') if file.suffix == '.rs' else ():
+            code = code[:start] + re.sub(r'[^\n]', ' ', code[start:end]) + code[end:]
+        found += [f'{path}:{code.count(chr(10), 0, match.start()) + 1} {match.group()}' for match in pattern.finditer(code)]
+    return found
 
 
 def digest(path):
@@ -288,6 +322,8 @@ def build(root=ROOT, evidence=()):
             unknown = tokens - identities - set(guard.get('ignore', []))
             if unknown:
                 raise ValueError(f'{provider["id"]}: model identities need catalogue rows: {sorted(unknown)}')
+    if uses := model_name_uses(root, manifests):
+        raise ValueError('Model names belong in the driver model table, not in: ' + '; '.join(uses))
     for record in list(evidence) + [r for p in manifests for r in p.get('evidence', [])]:
         if record.get('model') not in model_ids or record.get('feature') not in feature_ids:
             raise ValueError('Evidence names an unknown model or feature')

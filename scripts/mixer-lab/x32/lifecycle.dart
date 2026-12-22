@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../../app/lib/engine_protocol.dart';
+import '../commands.dart';
 import '../osc.dart';
 import 'client.dart';
 
@@ -16,7 +17,7 @@ extension X32Lifecycle on X32Probe {
       await remember(path);
       await command(Cmds.fader(0, 383.0 / 1023.0, 'ch/01'));
       try {
-        await command(Cmds.sceneSave(number, 'X32 laboratory'));
+        await command(LabCmds.sceneSave(number, 'X32 laboratory'));
       } catch (error) {
         final absent = RegExp(
           r'snapshot capture incomplete: strip (70|71) (dca[1-8]_assign|_mg[1-6]) unavailable',
@@ -46,8 +47,8 @@ extension X32Lifecycle on X32Probe {
         }),
       );
       await native.agrees(path, 383.0 / 1023.0);
-      await command(Cmds.sceneRename(number, 'X32 laboratory renamed'));
-      await command(Cmds.sceneDelete(number));
+      await command(LabCmds.sceneRename(number, 'X32 laboratory renamed'));
+      await command(LabCmds.sceneDelete(number));
     });
     await check('Meter stream has complete finite provider frames', () async {
       await until(() => meters > 2, 'X32 meter subscription');

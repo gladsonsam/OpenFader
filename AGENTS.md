@@ -179,6 +179,12 @@ check the GL/EGL stack and `app.log` rather than reporting a visual pass.
 - Existing vendor-specific branches in shared paths are migration debt, not a
   precedent for new coupling. Migrate them toward provider contracts as the
   affected paths are changed; do not claim unverified hardware support.
+- A driver serves every model in its family. Keep each model's name and physical
+  facts in the driver's one model table (for example
+  `crates/proto-xair/src/models.rs`) and make other code ask for a fact, never
+  compare a model name. Gate behaviour that was measured on one firmware or
+  reviewed for one model with a field in that table. The integration matrix check
+  rejects model names elsewhere.
 - An unsupported or unknown provider must not silently inherit another mixer's
   fader law, control ranges or native options. Register and advertise the law
   and capabilities; where absent, make affected controls and readouts

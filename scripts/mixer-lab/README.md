@@ -10,8 +10,7 @@ only their listed emulator checks, not physical mixer compatibility.
 Use `python3 scripts/mixer-lab/lab.py inventory xair x32 dl32s` to export
 disconnected Rust driver declarations without starting Sidecar or contacting
 a desk. The [XR18 work queue](xr18.md) maps features to engine and Flutter
-checks and explains how to record independent evidence. The X Air emulator
-entry remains blocked.
+checks and explains how to record independent evidence.
 
 ## Run
 
@@ -36,8 +35,17 @@ python3 scripts/mixer-lab/lab.py run wing --scenario source
 python3 scripts/mixer-lab/lab.py run wing --scenario fx
 python3 scripts/mixer-lab/lab.py run wing --scenario console
 python3 scripts/mixer-lab/lab.py run wing --scenario processors
+python3 scripts/mixer-lab/lab.py run xair
+python3 scripts/mixer-lab/lab.py run xr12 --scenario processing
 python3 scripts/mixer-lab/lab.py run all
 ```
+
+`run xair` covers XR18, X18, MR18, XR16, XR12 and MR12 with a pinned
+[xair-simulator](https://github.com/placidorevilla/xair-simulator). It was measured on
+an XR18 with firmware 1.26; its other five models are derived from product
+specifications, so a pass there checks our model handling, not that hardware.
+Scenarios are `processing`, `sends`, `groups`, `fx`, `routing`, `scenes`, `meters`
+and `lifecycle`. `setup xairsim` fetches only this simulator.
 
 With no models, `run` selects runnable fixtures; `all` also includes blocked
 fixtures. Exit codes: 0 passed, 1 failed, 2 explicit coverage blockers. `--quick`
@@ -59,13 +67,16 @@ emulator to make a compatibility check pass.
 Source and probe files must stay unchanged throughout a run; the runner rejects
 results if their fingerprints change. Each stage records its own exit status.
 
+Simulated X Air runs use a private network namespace through `bwrap`, so they cannot
+reach a mixer on the local network and several runs can work at once.
+
 Each fixture gets fresh emulator and host processes, bounded probes and cleanup
 on failure. Listeners use 127.0.0.1; occupied ports fail without killing existing
 processes. Run sessions sequentially and stop emulators before repository tests,
 which use the same discovery ports. Do not run these probes against live hardware.
 
 Sidecar is AGPL-3.0-only and stays external: its code is neither copied into the
-product nor linked into shipped binaries. Review licensing before distributing
+product nor linked into shipped binaries. xair-simulator is external too. Review licensing before distributing
 the adapter or incorporating upstream code.
 
 ## Manual app connection
@@ -119,7 +130,7 @@ The matrix includes Sidecar profiles plus X Air and DL32S. WING variants and X32
 have runnable command/readback probes. SQ/dLive need drivers; Yamaha needs a MIDI
 adapter and driver. PRO2 lacks a published control protocol in Sidecar's profile;
 XENYX Q1202USB has no physical remote control protocol. Universal is a software
-console. X Air and DL32S have no matching Sidecar emulator. These stay blocked.
+console. DL32S has no matching emulator. These stay blocked.
 
 WING FX checks use independent factual tables from the pinned libwing schema
 linked in `wing/fx-reference.json`; its Apache-2.0 license is retained at

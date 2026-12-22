@@ -1,5 +1,6 @@
 import '../osc.dart';
 import '../../../app/lib/engine_protocol.dart';
+import '../commands.dart';
 import 'client.dart';
 
 extension WingRouting on WingProbe {
@@ -14,7 +15,7 @@ extension WingRouting on WingProbe {
           await remember('$root/${prefix}grp');
           await rememberInteger('$root/${prefix}in', 1, 64);
           try {
-            await command(Cmds.patchSet(ch, 'LCL', 1, target: target));
+            await command(LabCmds.patchSet(ch, 'LCL', 1, target: target));
           } catch (_) {
             final group = await native.read('$root/${prefix}grp');
             final index = await readInteger('$root/${prefix}in', 1, 64);
@@ -40,7 +41,7 @@ extension WingRouting on WingProbe {
           final prefix = target == 'alt' ? 'alt' : '';
           await remember('$root/${prefix}grp');
           await rememberInteger('$root/${prefix}in', 1, 64);
-          await command(Cmds.patchSet(ch, 'A', 1, target: target));
+          await command(LabCmds.patchSet(ch, 'A', 1, target: target));
           await native.agrees('$root/${prefix}grp', 'A');
           await agreesInteger('$root/${prefix}in', 1, 1, 64);
         });
@@ -51,7 +52,7 @@ extension WingRouting on WingProbe {
       final old = await remember(path);
       await remember('/ch/1/in/set/altsrc');
       await command(Cmds.param(0, 'source_select', 0.0));
-      await command(Cmds.patchSet(0, 'A', 1));
+      await command(LabCmds.patchSet(0, 'A', 1));
       await command(
         Cmds.param(0, 'wing:source_mode', 'USB/1:M>ST'),
         reject: true,
@@ -61,7 +62,7 @@ extension WingRouting on WingProbe {
     await check('Source-mode edit pinned to AES50 A source', () async {
       const path = '/io/in/A/1/mode';
       final old = await remember(path);
-      await command(Cmds.patchSet(0, 'A', 1));
+      await command(LabCmds.patchSet(0, 'A', 1));
       final target = old == 'M' ? 'ST' : 'M';
       await command(Cmds.param(0, 'wing:source_mode', 'A/1:$old>$target'));
       await native.agrees(path, target);
@@ -78,7 +79,7 @@ extension WingRouting on WingProbe {
       );
     });
     await check('AES50 A preamp gain with guarded source', () async {
-      await command(Cmds.patchSet(0, 'A', 1));
+      await command(LabCmds.patchSet(0, 'A', 1));
       final path = '/io/in/A/1/g';
       try {
         await remember(path);
@@ -111,7 +112,7 @@ extension WingRouting on WingProbe {
       await native.agrees(path, desired);
     });
     await check('AES50 B half-dB guarded preamp and stale context', () async {
-      await command(Cmds.patchSet(0, 'B', 1));
+      await command(LabCmds.patchSet(0, 'B', 1));
       const path = '/io/in/B/1/g';
       await remember(path);
       await native.write(path, 6.0);

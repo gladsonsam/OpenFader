@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'tuple.dart';
 
 import '../../../app/lib/engine_protocol.dart';
+import '../commands.dart';
 import '../osc.dart';
 import 'client.dart';
 
@@ -298,7 +299,7 @@ extension WingProcessors on WingProbe {
                 captured[field['name'] as String] = read;
               }
               await processorSceneCommand(
-                Cmds.sceneSave(number, 'WING ${entry.key} ${model['id']}'),
+                LabCmds.sceneSave(number, 'WING ${entry.key} ${model['id']}'),
               );
               saved = true;
               for (final field in fields) {
@@ -330,7 +331,7 @@ extension WingProcessors on WingProbe {
                 );
               }
             } finally {
-              if (saved) await processorSceneCommand(Cmds.sceneDelete(number));
+              if (saved) await processorSceneCommand(LabCmds.sceneDelete(number));
               // Retire each disposable model before the next independent case.
               final initial = originalsByDomain[entry.key]!;
               await native.write('$root/mdl', initial['mdl']!);

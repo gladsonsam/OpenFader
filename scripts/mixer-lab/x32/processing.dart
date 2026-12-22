@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../../app/lib/engine_protocol.dart';
+import '../commands.dart';
 import '../../../app/lib/core/channel_views.dart'
     show parameterPresentation, parameterChoices;
 import '../osc.dart';
@@ -241,7 +242,7 @@ extension X32Processing on X32Probe {
           'External alternate source observation',
         );
         final focusSequence = sequence;
-        await command(Cmds.patchSet(ch, 'In', 1));
+        await command(LabCmds.patchSet(ch, 'In', 1));
         await native.agrees(sourcePath, 1);
         Object headamp;
         try {

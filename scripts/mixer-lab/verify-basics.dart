@@ -13,13 +13,14 @@ Future<void> main(List<String> args) async {
     options[args[i]] = args[i + 1];
   }
   final driver = options['--driver'];
-  require(driver == 'wing' || driver == 'x32', 'Missing fixture adapter');
+  final port = {'wing': 2223, 'x32': 10023, 'xair': 10024}[driver];
+  require(port != null, 'Missing fixture adapter');
   final wing = driver == 'wing';
   final uri = Uri.parse(options['--ws'] ?? '');
   require(uri.scheme == 'ws' && uri.host == '127.0.0.1', 'Loopback lab only');
   final reference = OscReference(
     InternetAddress.loopbackIPv4,
-    port: wing ? 2223 : 10023,
+    port: port!,
     wingReplies: wing,
   );
   final checks = <Map<String, Object?>>[];

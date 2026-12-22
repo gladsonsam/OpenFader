@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import datetime as dt
+import fcntl
 import hashlib
 import functools
 import json
@@ -24,6 +25,7 @@ ROOT = HERE.parent.parent
 MATRIX = json.loads((HERE / 'matrix.json').read_text())
 CACHE = Path(os.environ.get('OPENFADER_LAB_HOME', Path.home() / '.cache/openfader-mixer-lab')).resolve()
 SOURCE = CACHE / 'sidecar' / MATRIX['sidecar_commit']
+XAIRSIM = CACHE / 'xairsim' / MATRIX['xairsim_commit']
 ADAPTER = CACHE / 'adapter' / MATRIX['sidecar_commit']
 TARGET = CACHE / 'target'
 
@@ -43,15 +45,28 @@ def dart():
     raise RuntimeError('Dart unavailable: set DART to the Flutter SDK bin/dart')
 
 
-def setup():
-    SOURCE.parent.mkdir(parents=True, exist_ok=True)
-    if not (SOURCE / '.git').exists():
-        SOURCE.mkdir(exist_ok=True)
-        call(['git', 'init', SOURCE])
-        call(['git', '-C', SOURCE, 'remote', 'add', 'origin', MATRIX['sidecar_repository']])
-        call(['git', '-C', SOURCE, 'fetch', '--depth=1', 'origin', MATRIX['sidecar_commit']])
-        call(['git', '-C', SOURCE, 'checkout', '--detach', 'FETCH_HEAD'])
-    verify_source()
+def checkout(directory, repository, commit):
+    directory.mkdir(parents=True, exist_ok=True)
+    if not (directory / '.git').exists():
+        call(['git', 'init', directory])
+        call(['git', '-C', directory, 'remote', 'add', 'origin', repository])
+        call(['git', '-C', directory, 'fetch', '--depth=1', 'origin', commit])
+        call(['git', '-C', directory, 'checkout', '--detach', 'FETCH_HEAD'])
+    verify_source(directory, commit)
+
+
+def setup(source=None):
+    if source in (None, 'xairsim'):
+        import yaml  # noqa: F401  The simulator needs PyYAML and Python 3.11.
+        checkout(XAIRSIM, MATRIX['xairsim_repository'], MATRIX['xairsim_commit'])
+    if source in (None, 'sidecar'):
+        setup_sidecar()
+    build_host()
+    print('Lab ready. Run: python3 scripts/mixer-lab/lab.py run')
+
+
+def setup_sidecar():
+    checkout(SOURCE, MATRIX['sidecar_repository'], MATRIX['sidecar_commit'])
     ADAPTER.mkdir(parents=True, exist_ok=True)
     dependencies = '\n'.join(
         f'{name} = {{ path = {json.dumps(str(SOURCE / "rust/crates" / name))} }}'
@@ -70,24 +85,41 @@ def setup():
     else:
         call(['cargo', 'build', '--locked', '--manifest-path', ADAPTER / 'Cargo.toml',
               '--target-dir', TARGET, '-j', '2'])
-    call(['cargo', 'build', '--locked', '-p', 'openfader-serve'], cwd=ROOT)
-    print('Lab ready. Run: python3 scripts/mixer-lab/lab.py run')
 
 
-def verify_source():
-    sha = subprocess.check_output(['git', '-C', str(SOURCE), 'rev-parse', 'HEAD'], text=True).strip()
-    dirty = subprocess.check_output(['git', '-C', str(SOURCE), 'status', '--porcelain'], text=True).strip()
-    if sha != MATRIX['sidecar_commit'] or dirty:
-        raise RuntimeError('Sidecar source must match the clean pinned commit; never patch the emulator to pass')
+def verify_source(directory, commit):
+    sha = subprocess.check_output(['git', '-C', str(directory), 'rev-parse', 'HEAD'], text=True).strip()
+    dirty = subprocess.check_output(['git', '-C', str(directory), 'status', '--porcelain'], text=True).strip()
+    if sha != commit or dirty:
+        raise RuntimeError(f'{directory} must match its clean pinned commit; never patch the emulator to pass')
 
 
 @functools.lru_cache(maxsize=1)
-def host_binary():
+def cargo_host():
     # Cargo configuration can redirect output even without CARGO_TARGET_DIR.
     metadata = json.loads(subprocess.check_output(
         ['cargo', 'metadata', '--locked', '--no-deps', '--format-version', '1'],
         cwd=ROOT, text=True))
     return Path(metadata['target_directory']) / 'debug/openfader-serve'
+
+
+def host_binary():
+    # Each checkout keeps its own copy, so checkouts can share a target directory.
+    return CACHE / 'hosts' / hashlib.sha256(str(ROOT).encode()).hexdigest()[:16] / 'openfader-serve'
+
+
+def build_host(**kwargs):
+    # The lock also covers the copy. Another checkout must not replace the
+    # binary between this build and its copy.
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with (CACHE / 'build.lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        call(['cargo', 'build', '--locked', '-p', 'openfader-serve'], cwd=ROOT, **kwargs)
+        target = host_binary()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staged = target.with_name(f'{target.name}.{os.getpid()}')
+        shutil.copy2(cargo_host(), staged)
+        staged.replace(target)
 
 
 def fingerprint(path):
@@ -98,20 +130,42 @@ def fingerprint(path):
     return {'path': str(path), 'sha256': digest.hexdigest()}
 
 
-def preflight():
-    verify_source()
-    if (ADAPTER / 'main.rs').read_bytes() != (HERE / 'sidecar-host.rs').read_bytes():
-        raise RuntimeError('Lab adapter changed; run setup')
-    for p in [TARGET / 'debug/openfader-sidecar-lab', host_binary()]:
-        if not p.is_file():
-            raise RuntimeError(f'Missing {p}; run setup')
+def simulated(model):
+    return MATRIX['fixtures'][model].get('source') == 'xairsim'
+
+
+def preflight(models):
+    if not host_binary().is_file():
+        raise RuntimeError(f'Missing {host_binary()}; run setup')
+    if any(simulated(m) for m in models):
+        if not XAIRSIM.is_dir():
+            raise RuntimeError('X Air simulator is not installed; run setup xairsim')
+        verify_source(XAIRSIM, MATRIX['xairsim_commit'])
+    if any(not simulated(m) for m in models):
+        verify_source(SOURCE, MATRIX['sidecar_commit'])
+        if (ADAPTER / 'main.rs').read_bytes() != (HERE / 'sidecar-host.rs').read_bytes():
+            raise RuntimeError('Lab adapter changed; run setup')
+        if not (TARGET / 'debug/openfader-sidecar-lab').is_file():
+            raise RuntimeError('Missing Sidecar adapter; run setup')
+
+
+def emulator_command(model):
+    """Return arguments, extra environment and the ready line."""
+    if simulated(model):
+        # Seeded levels give each meter slot its own value.
+        return ([sys.executable, '-P', '-u', '-m', 'xairsim', '--host', '127.0.0.1', '--no-load',
+                 '--model', MATRIX['fixtures'][model]['expected_model'],
+                 '--meter-random', '--meter-seed', '1', '--meter-jitter', '0', '-vv'],
+                {'PYTHONPATH': str(XAIRSIM / 'src'), 'PYTHONDONTWRITEBYTECODE': '1'}, 'listening on udp')
+    return [TARGET / 'debug/openfader-sidecar-lab', model], {}, 'READY '
 
 
 @contextlib.contextmanager
-def process(args, log):
+def process(args, log, env=None):
     with log.open('w') as output:
         proc = subprocess.Popen(list(map(str, args)), cwd=ROOT, stdout=output,
-                                stderr=subprocess.STDOUT, start_new_session=True)
+                                stderr=subprocess.STDOUT, start_new_session=True,
+                                env={**os.environ, **(env or {})})
         try:
             yield proc
         finally:
@@ -136,7 +190,7 @@ def wait_ready(proc, condition, label, timeout=45):
 
 
 def check_ports(model):
-    ports = [('udp', 10023)] if model == 'x32' else (
+    ports = [('udp', 10023), ('udp', 10024)] if model == 'x32' or simulated(model) else (
         [('tcp', 51325)] + ([('tcp', 51328)] if model == 'dlive' else [])
         if model in ('sq5', 'dlive') else [('udp', 2222), ('udp', 2223), ('tcp', 2222)])
     for kind, port in ports:
@@ -159,10 +213,11 @@ def http_ready(port):
 @contextlib.contextmanager
 def environment(model, directory, with_host=True):
     check_ports(model)
+    command, env, ready = emulator_command(model)
     with contextlib.ExitStack() as stack:
         emulog = directory / 'emulator.log'
-        emulator = stack.enter_context(process([TARGET / 'debug/openfader-sidecar-lab', model], emulog))
-        wait_ready(emulator, lambda: 'READY ' in emulog.read_text(), 'emulator')
+        emulator = stack.enter_context(process(command, emulog, env))
+        wait_ready(emulator, lambda: ready in emulog.read_text(), 'emulator')
         if not with_host:
             yield emulator, None
             return
@@ -225,24 +280,36 @@ def inventory(drivers, output):
     print(f'Inventory: {output}')
 
 
+def isolate():
+    """Restart in a loopback-only network, away from real mixers and other runs."""
+    if os.environ.get('OPENFADER_LAB_ISOLATED'):
+        return
+    if not shutil.which('bwrap'):
+        print('bwrap not found: using the host network. Run one lab at a time.', flush=True)
+        return
+    os.environ.update(OPENFADER_LAB_ISOLATED='1', CARGO_NET_OFFLINE='true')
+    os.execvp('bwrap', ['bwrap', '--dev-bind', '/', '/', '--unshare-net', '--unshare-pid',
+                        '--proc', '/proc', '--die-with-parent', sys.executable, *sys.argv])
+
+
 def run(models, output, quick=False, scenario=None):
     output.mkdir(parents=True, exist_ok=False)
     report = {'time_utc': dt.datetime.now(dt.timezone.utc).isoformat(),
-              'sidecar_commit': MATRIX['sidecar_commit'], 'openfader': revision(),
+              'sidecar_commit': MATRIX['sidecar_commit'],
+              'xairsim_commit': MATRIX['xairsim_commit'], 'openfader': revision(),
               'scope': 'Emulator protocol evidence only; no UI, hardware, audio, USB or simulator proof',
               'tooling_sha256': tooling_fingerprints(),
               'mode': scenario or ('quick' if quick else 'full'),
               'fixtures': []}
     try:
         with (output / 'build.log').open('w') as build_log:
-            call(['cargo', 'build', '--locked', '-p', 'openfader-serve'],
-                 cwd=ROOT, stdout=build_log, stderr=subprocess.STDOUT)
-        preflight()
-        report['executables'] = {
-            'openfader': fingerprint(host_binary()),
-            'emulator': fingerprint(TARGET / 'debug/openfader-sidecar-lab'),
-        }
-        report['adapter_lock_sha256'] = hashlib.sha256((ADAPTER / 'Cargo.lock').read_bytes()).hexdigest()
+            build_host(stdout=build_log, stderr=subprocess.STDOUT)
+        active = [m for m in models if MATRIX['fixtures'][m]['status'] == 'runnable']
+        preflight(active)
+        report['executables'] = {'openfader': fingerprint(host_binary())}
+        if any(not simulated(m) for m in active):
+            report['executables']['emulator'] = fingerprint(TARGET / 'debug/openfader-sidecar-lab')
+            report['adapter_lock_sha256'] = hashlib.sha256((ADAPTER / 'Cargo.lock').read_bytes()).hexdigest()
         for model in models:
             fixture = MATRIX['fixtures'][model]
             result = {'model': model, 'driver': fixture['driver'], 'status': 'blocked'}
@@ -294,28 +361,30 @@ def run(models, output, quick=False, scenario=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    sub.add_parser('setup')
+    p = sub.add_parser('setup')
+    p.add_argument('source', nargs='?', choices=['xairsim', 'sidecar'], help='Install one emulator only')
     sub.add_parser('matrix')
     p = sub.add_parser('inventory', help='Export static engine declarations without connecting to a mixer')
     p.add_argument('drivers', nargs='+', help='Registered driver keys, e.g. xair x32')
     p.add_argument('--output', type=Path, help='New JSON file for the inventory')
     p = sub.add_parser('run')
-    p.add_argument('models', nargs='*', choices=list(MATRIX['fixtures']) + ['all'])
+    p.add_argument('models', nargs='*', choices=list(MATRIX['fixtures']) + ['xair', 'all'],
+                   help='Fixtures to run; xair selects every X Air model')
     p.add_argument('--output', type=Path)
     p.add_argument('--quick', action='store_true', help='Run basic checks and X32 extended checks without full sweeps')
     p.add_argument('--scenario', choices=sorted(set(sum(SCENARIOS.values(), ()))), help='Focused provider verification with fresh isolated processes')
     p = sub.add_parser('emulator', help='Foreground emulator for manual app work; Ctrl-C stops it')
-    p.add_argument('model', choices=['wing', 'wing-compact', 'wing-rack', 'x32', 'sq5', 'dlive'])
+    p.add_argument('model', choices=[m for m, f in MATRIX['fixtures'].items() if f['status'] == 'runnable'] + ['sq5', 'dlive'])
     args = parser.parse_args()
     if args.command == 'setup':
-        setup()
+        setup(args.source)
     elif args.command == 'matrix':
         print(json.dumps(MATRIX, indent=2))
     elif args.command == 'inventory':
         output = args.output or CACHE / 'inventories' / dt.datetime.now().strftime('%Y%m%d-%H%M%S-%f.json')
         inventory(args.drivers, output.resolve())
     elif args.command == 'emulator':
-        preflight()
+        preflight([args.model])
         directory = CACHE / 'sessions' / dt.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
         directory.mkdir(parents=True)
         with environment(args.model, directory, with_host=False) as (emulator, _):
@@ -325,12 +394,14 @@ def main():
         models = args.models or [m for m, f in MATRIX['fixtures'].items() if f['status'] == 'runnable']
         if 'all' in models:
             models = list(MATRIX['fixtures'])
+        if 'xair' in models:
+            models = [m for m in models if m != 'xair'] + [m for m in MATRIX['fixtures'] if simulated(m)]
         output = (args.output or CACHE / 'runs' / dt.datetime.now().strftime('%Y%m%d-%H%M%S-%f')).resolve()
-        if args.scenario and (len(models) != 1 or models[0] == 'all' or
-                              MATRIX['fixtures'][models[0]]['driver'] not in SCENARIOS or args.quick):
-            parser.error('--scenario requires one X32 or WING fixture and cannot combine with --quick')
-        if args.scenario and args.scenario not in SCENARIOS[MATRIX['fixtures'][models[0]]['driver']]:
-            parser.error('Scenario is not supported by this provider')
+        drivers = {MATRIX['fixtures'][m]['driver'] for m in models}
+        if args.scenario and (len(drivers) != 1 or args.quick or
+                              args.scenario not in SCENARIOS.get(next(iter(drivers)), ())):
+            parser.error('--scenario needs fixtures of one provider that supports it, without --quick')
+        isolate()
         return run(list(dict.fromkeys(models)), output, quick=args.quick, scenario=args.scenario)
     return 0
 
