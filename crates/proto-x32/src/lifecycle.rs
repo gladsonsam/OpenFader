@@ -123,7 +123,7 @@ impl X32Driver {
         };
         let (model, firmware) = addrs::info_model_firmware(&strings);
         let facts = models::facts(&model)
-            .with_context(|| openfader_core::unsupported_model("X32 or M32", &model))?;
+            .with_context(|| openfader_core::unsupported_model(models::FAMILY, &model))?;
         // A refused mixer must not end the session that is in use.
         self.link.write().unwrap().take();
         *self.last_control.lock().unwrap() = None;
