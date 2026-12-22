@@ -304,11 +304,7 @@ class _PresetsState extends State<_Presets> {
                       padding: const EdgeInsets.all(10),
                       child: SizedBox(
                         width: double.infinity,
-                        child: FilledButton.icon(
-                          onPressed: enabled ? () => _name() : null,
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text('Save current mix'),
-                        ),
+                        child: ConsoleButton(label: 'Save current mix', variant: ConsoleButtonVariant.primary, onPressed: enabled ? () => _name() : null, leading: const Icon(Icons.add, size: 18)),
                       ),
                     ),
                 ],
