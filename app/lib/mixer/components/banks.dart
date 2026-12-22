@@ -56,65 +56,143 @@ Future<void> showMixerLayout(BuildContext context, MixerController controller,
   if (context.mounted) action?.call();
 }
 
-typedef _MixTool = ({
-  String label,
-  IconData icon,
-  Future<void> Function() open,
-});
+/// What can be done with the mix on the faders. Every tool keeps its place, and
+/// one that is not for this mix is dimmed.
+Future<void> showMixTools(
+    BuildContext context, MixerController controller) async {
+  final store = controller.store;
+  final epoch = store.connectionEpoch;
+  final copyMenu = store.inspectMixCopy();
+  final Future<Object?> groupMenu = store.sendsOnFaders
+      ? store.inspectMonitorGroups()
+      : store.inspectLocalGroups();
+  final tapMenu = store.inspectSendTaps();
+  if (store.masterProcessingTarget == 'main') {
+    unawaited(store.inspectMixDraft());
+  }
+
+  List<(String, IconData, Future<void> Function()?)> tools(
+          MixCopyMenu? copy, Object? groups, SendTapMenu? taps) =>
+      [
+        (
+          'Copy mix',
+          Icons.copy_outlined,
+          copy != null &&
+                  copy.destinations.isNotEmpty &&
+                  store.mixCopyCurrent(copy)
+              ? () async {
+                  if (store.mixCopyCurrent(copy)) {
+                    await showMixCopy(context, store, copy);
+                  }
+                }
+              : null
+        ),
+        (
+          'Presets',
+          Icons.bookmarks_outlined,
+          copy != null && store.monitorPresetsCurrent(copy)
+              ? () async {
+                  if (store.monitorPresetsCurrent(copy)) {
+                    await showMonitorPresets(context, store, copy);
+                  }
+                }
+              : null
+        ),
+        (
+          'Groups',
+          Icons.groups_outlined,
+          groups is LocalGroupMenu && store.localGroupsCurrent(groups)
+              ? () => showLocalGroups(context, store, groups)
+              : groups is MonitorGroupMenu && store.monitorGroupsCurrent(groups)
+                  ? () => showMonitorGroups(context, controller, groups)
+                  : null
+        ),
+        (
+          'Tap points',
+          Icons.call_split,
+          taps != null && store.sendTapsCurrent(taps)
+              ? () => showSendTaps(context, store, taps)
+              : null
+        ),
+        (
+          'Mix draft',
+          Icons.edit_note_outlined,
+          store.masterProcessingTarget == 'main' &&
+                  (store.mixDraft.value.canPull ||
+                      store.mixDraft.value.draft != null)
+              ? () async {
+                  if (store.masterProcessingTarget != 'main') return;
+                  controller.midi.disarm();
+                  await showMixDraft(context, store);
+                }
+              : null
+        ),
+        (
+          'Gain',
+          Icons.mic_none,
+          store.gainFadersAvailable
+              ? () => showGainFaders(context, controller)
+              : null
+        ),
+      ];
+
+  final open = await showAnchoredPopover<Future<void> Function()>(
+      context,
+      (_) => ListenableBuilder(
+          listenable: Listenable.merge([controller, store.mixDraft]),
+          builder: (panel, _) => FutureBuilder<MixCopyMenu?>(
+              future: copyMenu,
+              builder: (_, copy) => FutureBuilder<Object?>(
+                  future: groupMenu,
+                  builder: (_, groups) => FutureBuilder<SendTapMenu?>(
+                      future: tapMenu,
+                      builder: (_, taps) => SingleChildScrollView(
+                              child: Padding(
+                            padding: const EdgeInsets.all(AppDesign.spaceSm),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  ConsoleText(controller.master.name,
+                                      role: ConsoleTextRole.sectionTitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis),
+                                  const SizedBox(height: AppDesign.spaceSm),
+                                  for (final (label, icon, action)
+                                      in store.connectionEpoch == epoch
+                                          ? tools(copy.data, groups.data,
+                                              taps.data)
+                                          : tools(null, null, null))
+                                    Semantics(
+                                        hint: action == null
+                                            ? 'Not for this mix'
+                                            : null,
+                                        child: Padding(
+                                            padding: const EdgeInsets.only(
+                                                bottom: AppDesign.spaceXs),
+                                            child: ConsoleNavigationTile(
+                                                label: label,
+                                                leading: Icon(icon),
+                                                showChevron: false,
+                                                onTap: action == null
+                                                    ? null
+                                                    : () => Navigator.pop(
+                                                        panel, action)))),
+                                ]),
+                          )))))),
+      width: 222);
+  if (open != null && context.mounted && store.connectionEpoch == epoch) {
+    await open();
+  }
+  final copy = await copyMenu;
+  if (copy != null) store.closeMixCopy(copy);
+}
 
 Future<void> showMixerBuses(
     BuildContext context, MixerController controller) async {
   final store = controller.store;
   final epoch = store.connectionEpoch;
   final wide = store.busRows.length > 5;
-  final copyMenu = store.inspectMixCopy();
-  final Future<Object?> groupMenu = store.sendsOnFaders
-      ? store.inspectMonitorGroups()
-      : store.inspectLocalGroups();
-  final tapMenu = store.inspectSendTaps();
-  final menuChanges = Listenable.merge([controller, store.mixDraft]);
-  if (store.masterProcessingTarget == 'main') {
-    unawaited(store.inspectMixDraft());
-  }
-  _MixTool? tool;
-
-  List<_MixTool> tools(MixCopyMenu? copy, Object? groups,
-      SendTapMenu? taps) => [
-    if (copy != null && copy.destinations.isNotEmpty && store.mixCopyCurrent(copy))
-      (label: 'Copy mix', icon: Icons.copy_outlined, open: () async {
-        try {
-          if (store.mixCopyCurrent(copy)) await showMixCopy(context, store, copy);
-        } finally {
-          store.closeMixCopy(copy);
-        }
-      }),
-    if (copy != null && store.monitorPresetsCurrent(copy))
-      (label: 'Presets', icon: Icons.bookmarks_outlined, open: () async {
-        try {
-          if (store.monitorPresetsCurrent(copy)) {
-            await showMonitorPresets(context, store, copy);
-          }
-        } finally {
-          store.closeMixCopy(copy);
-        }
-      }),
-    if (store.masterProcessingTarget == 'main' &&
-        (store.mixDraft.value.canPull || store.mixDraft.value.draft != null))
-      (label: 'Mix draft', icon: Icons.edit_note_outlined, open: () async {
-        if (store.masterProcessingTarget != 'main') return;
-        controller.midi.disarm();
-        await showMixDraft(context, store);
-      }),
-    if (groups is LocalGroupMenu && store.localGroupsCurrent(groups))
-      (label: 'Groups', icon: Icons.groups_outlined,
-          open: () => showLocalGroups(context, store, groups)),
-    if (groups is MonitorGroupMenu && store.monitorGroupsCurrent(groups))
-      (label: 'Groups', icon: Icons.groups_outlined,
-          open: () => showMonitorGroups(context, controller, groups)),
-    if (taps != null && store.sendTapsCurrent(taps))
-      (label: 'Tap points', icon: Icons.call_split,
-          open: () => showSendTaps(context, store, taps)),
-  ];
+  Future<void> Function()? tool;
 
   Widget mixGrid(BuildContext panel, Widget? _) {
     if (store.connectionEpoch != epoch || !controller.connected) {
@@ -143,8 +221,7 @@ Future<void> showMixerBuses(
                 leading: Icon(Icons.mic_none, size: 18, color: palette.phantom),
                 label: 'Gain',
                 onPressed: () {
-                  tool = (label: 'Gain', icon: Icons.mic_none,
-                      open: () => showGainFaders(context, controller));
+                  tool = () => showGainFaders(context, controller);
                   Navigator.pop(panel);
                 });
           }
@@ -169,49 +246,24 @@ Future<void> showMixerBuses(
                   ]),
                   onPressed: () => Navigator.pop(panel, row.id)));
           if (!row.active) return button;
-          // Independent reads keep earlier actions available while the
-          // remaining provider capabilities arrive.
-          return FutureBuilder<MixCopyMenu?>(
-              key: ValueKey(row.id),
-              future: copyMenu,
-              builder: (_, copy) => FutureBuilder<Object?>(
-                  future: groupMenu,
-                  builder: (_, groups) => FutureBuilder<SendTapMenu?>(
-                      future: tapMenu,
-                      builder: (anchor, taps) {
-                        final actions = tools(copy.data, groups.data, taps.data);
-                        if (actions.isEmpty) return button;
-                        final direct = actions.singleOrNull;
-                        return Row(children: [
-                          Expanded(child: button),
-                          Builder(builder: (anchor) => ConsoleIconButton(label: direct?.label ?? 'Mix actions', onPressed: () async {
-                                final action = direct ?? await showAnchoredMenu<_MixTool>(
-                                  anchor, [
-                                    for (final option in actions)
-                                      PopupMenuItem(
-                                          height: 48,
-                                          value: option,
-                                          child: Row(children: [
-                                            Icon(option.icon, size: 18),
-                                            const SizedBox(width: 10),
-                                            Text(option.label),
-                                          ])),
-                                  ],
-                                );
-                                if (action == null || !panel.mounted) return;
-                                tool = action;
-                                Navigator.pop(panel);
-                              }, child: IconTheme.merge(data: IconThemeData(color: color), child: Icon(direct?.icon ?? Icons.more_horiz, size: 20)))),
-                        ]);
-                      })));
+          return Row(children: [
+            Expanded(child: button),
+            ConsoleIconButton(
+                label: 'Mix tools',
+                onPressed: () {
+                  tool = () => showMixTools(context, controller);
+                  Navigator.pop(panel);
+                },
+                child: Icon(Icons.more_horiz, size: 20, color: color)),
+          ]);
         });
   }
 
   final selected = await showAnchoredPopover<String>(context,
-      (_) => ListenableBuilder(listenable: menuChanges, builder: mixGrid),
+      (_) => ListenableBuilder(listenable: controller, builder: mixGrid),
       width: wide ? 332 : 222);
   if (tool case final action?) {
-    if (context.mounted && store.connectionEpoch == epoch) await action.open();
+    if (context.mounted && store.connectionEpoch == epoch) await action();
     return;
   }
   if (context.mounted &&
