@@ -225,7 +225,7 @@ extension MusicianSurface on AppStore {
     if (owner == null) return null;
     final selected = keys.toSet();
     final strips = engine.strips
-        .where((s) => selected.contains(s.key))
+        .where((s) => selected.contains(s.key) && engine.hasConnector(s.ch))
         .toList();
     final mixes = <String, LayoutMix>{};
     for (final row in busRows) {

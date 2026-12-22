@@ -9,7 +9,15 @@ import 'musician_layout.dart';
 /// user layers carry an explicit [channelKeys] order and their own
 /// [stripsPerPage]. The master strip is never part of a layer - it stays
 /// fixed on the mixer page regardless of the active layer.
-typedef LayerChannelOption = ({String key, String name, String? source});
+/// [unavailable] says why a saved channel cannot be used on this mixer.
+typedef LayerChannelOption = ({
+  String key,
+  String name,
+  String? source,
+  String? unavailable,
+});
+
+const noInputReason = 'No input on this mixer';
 
 /// Use the mixer's strip families for display only. Saved layouts and
 /// gestures always refer to the exact key, including non-numeric keys.
@@ -45,12 +53,14 @@ LayerChannelOption layerChannel(EngineState engine, Strip strip) {
     source: unnamed || name.toLowerCase() == source.toLowerCase()
         ? null
         : source,
+    unavailable: engine.hasConnector(strip.ch) ? null : noInputReason,
   );
 }
 
 List<LayerChannelOption> layerChannels(EngineState engine) => [
   for (final strip in engine.strips)
     if (strip.key != 'main' &&
+        engine.hasConnector(strip.ch) &&
         !engine.topology.any((family) {
           if (family['kind'] != 'main') return false;
           final first = family['first'], count = family['count'];
