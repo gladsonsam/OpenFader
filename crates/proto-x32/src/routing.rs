@@ -1755,11 +1755,7 @@ impl UnansweredRoutes {
         self.due = tokio::time::Instant::now();
     }
 
-    fn poll(
-        &mut self,
-        session: &std::sync::Arc<openfader_transport::OscSession>,
-        generation: u64,
-    ) {
+    fn poll(&mut self, session: &std::sync::Arc<openfader_transport::OscSession>, generation: u64) {
         while self.pass.try_join_next().is_some() {}
         if !self.pass.is_empty() || tokio::time::Instant::now() < self.due {
             return;
