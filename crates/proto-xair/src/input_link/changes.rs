@@ -120,6 +120,15 @@ pub(super) fn predict(
     Ok((after, changes))
 }
 
+/// Faders and sends are silent at the bottom of their travel.
+fn level(db: f32) -> String {
+    if db <= -90. {
+        "−∞ dB".into()
+    } else {
+        number(db, "dB")
+    }
+}
+
 pub(crate) fn number(value: f32, unit: &str) -> String {
     let digits = format!("{value:.3}");
     format!(
@@ -237,7 +246,8 @@ pub(crate) fn describe(
     };
     let text = match pv {
         ParamValue::Bool(on) => if on { "On" } else { "Off" }.into(),
-        ParamValue::Float(v) if id == "fader" => number(mix::wire_to_send_db(v)?, "dB"),
+        ParamValue::Float(v) if id == "fader" => level(mix::wire_to_send_db(v)?),
+        ParamValue::Float(v) if id.starts_with("send") && id.ends_with("_level") => level(v),
         ParamValue::Float(v) if id == "automix_weight" => number(24. * v - 12., "dB"),
         ParamValue::Float(v) if id == "pan" || id.ends_with("_pan") => {
             if v == 0. {
