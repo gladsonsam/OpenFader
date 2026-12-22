@@ -73,7 +73,7 @@ impl Engine {
             // On the heap: this future is too large for a worker's stack.
             let pass = Box::pin(self.recall_pass(scene, fade_ms, scope, access, out, &state));
             let error = match pass.await {
-                Ok(done) => break Ok(done),
+                Ok(done) => break check().map(|()| done),
                 Err(error) => error,
             };
             // The same refusal three times will not change by asking again.
@@ -104,8 +104,8 @@ impl Engine {
         result
     }
 
-    /// Preamp and send settings that already hold the saved value. Each of
-    /// them would take many reads to review, one after the other.
+    /// Settings that already hold the saved value. A preamp or a send would
+    /// take many reads to review, one after the other.
     pub(super) async fn scene_params_in_place(
         &self,
         drv: &dyn DynDriver,
@@ -117,8 +117,9 @@ impl Engine {
         let mut reads = Vec::new();
         for (saved, strip) in strips {
             for (id, value) in &saved.params {
-                let reviewed =
-                    matches!(id.as_str(), "gain" | "phantom") || drv.send_edit_fields(id).is_some();
+                let reviewed = (drv.scene_reads_first() && !drv.param_read_only(id))
+                    || matches!(id.as_str(), "gain" | "phantom")
+                    || drv.send_edit_fields(id).is_some();
                 if !reviewed || scope.is_some_and(|s| !s.allows_param_for(drv, id)) {
                     continue;
                 }
@@ -194,7 +195,17 @@ impl Engine {
             ours(now.bus_links[i], before.bus_links[i], wanted.map(|w| w.bus_links[i]))
         }) && (0..now.policies.len())
             .all(|i| ours(now.policies[i], before.policies[i], wanted.map(|w| w.policies[i])));
-        if !settings || links.inputs != start.links.inputs {
+        let topo = self.driver_topology(&access.driver);
+        let saved_link = |pair: usize| {
+            let left = *drv.stereo_pairs().get(pair)?.first()?;
+            let key = openfader_core::strip_key_for_index(&topo, usize::from(left))?;
+            let strip = scene.strips.iter().find(|s| s.key.as_ref() == Some(&key))?;
+            strip.params.get("link")?.as_bool()
+        };
+        let inputs = links.inputs.len() == start.links.inputs.len()
+            && (0..links.inputs.len())
+                .all(|i| ours(links.inputs[i], start.links.inputs[i], saved_link(i)));
+        if !settings || !inputs {
             return Ok(false);
         }
         let levels = self.scene_levels(drv, scene, None, &access.driver).await?;

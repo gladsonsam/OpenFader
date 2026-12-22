@@ -18,6 +18,12 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
 
     // ---- Polling and readback proof ----
     fn needs_hydration(&self) -> bool { true }
+    // The desk pushes nothing to us, so polling is the only way to see a fader
+    // moved on its surface. Keep most of each tick for faders and mutes even
+    // while the long parameter queue drains.
+    fn poll_inflight(&self) -> usize { 12 }
+    fn poll_focus_limit(&self, inflight: usize) -> usize { (inflight / 3).max(1) }
+    fn poll_visible_take(&self, rest: usize) -> usize { (rest / 4).max(1).min(rest) }
     fn essentials_extra_ids(&self, _kind: StripKind) -> &'static [&'static str] { &["solo"] }
     fn static_extra_rows(&self, _topo: &[StripFamily]) -> Vec<(u16, &'static str)> { (0..8).map(|n| (n, "_mute_group")).collect() }
 
@@ -91,11 +97,11 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     async fn routing_source(&self, strip: StripId, target: &str) -> anyhow::Result<String> { Self::routing_source(self, strip, target).await }
     async fn patch_target_set(&self, strip: StripId, target: &str, group: &str, index: u8) -> anyhow::Result<RoutingPatch> {
         let label = self.patch(strip, target, group, index).await?;
-        Ok(RoutingPatch { label, param: None })
+        Ok(RoutingPatch { param: Some(self.patched_source(target, &label)?), label })
     }
     async fn patch_target_clear(&self, strip: StripId, target: &str) -> anyhow::Result<RoutingPatch> {
         let label = self.patch(strip, target, "OFF", 0).await?;
-        Ok(RoutingPatch { label, param: None })
+        Ok(RoutingPatch { param: Some(self.patched_source(target, &label)?), label })
     }
     fn routing_param_ids(&self) -> &'static [&'static str] { &["source_select"] }
     fn routing_strip_kind(&self, kind: StripKind) -> bool { matches!(kind, StripKind::In | StripKind::Ret) }

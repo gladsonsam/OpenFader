@@ -209,6 +209,7 @@ fn examples() -> Vec<(String, Value)> {
                         count: 32,
                         options: Vec::new(),
                         mode: false,
+                        unavailable: Vec::new(),
                     }],
                     per_strip: true,
                     supported: true,

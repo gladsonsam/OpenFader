@@ -44,6 +44,7 @@
 use crate::{
     addrs,
     mapping::{Mapping, WireKind},
+    models::ModelFacts,
     X32Driver,
 };
 use openfader_core::{
@@ -370,6 +371,45 @@ pub fn planes() -> Vec<OutputPlane> {
         }),
     );
     planes
+}
+
+/// 1-based positions of the sources in one group whose connectors this model
+/// does not have. The desk still accepts them and plays silence.
+pub fn missing_sources(model: &ModelFacts, group: &str, options: &[String]) -> Vec<usize> {
+    let after = |have: u16, all: u16| (usize::from(have) + 1..=usize::from(all)).collect();
+    match group {
+        "Local" => after(model.local_inputs, 32),
+        "AuxIn" => after(model.aux_inputs, 6),
+        "Bank" => options
+            .iter()
+            .enumerate()
+            .filter(|(_, option)| !bank_fits(model, option))
+            .map(|(index, _)| index + 1)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// False when a bank starts past the last local input of this model.
+fn bank_fits(model: &ModelFacts, option: &str) -> bool {
+    if option == "AUX1-4" {
+        return model.aux_inputs > 0;
+    }
+    let first = option
+        .strip_prefix("AN")
+        .and_then(|range| range.split('-').next()?.parse::<u16>().ok());
+    first.is_none_or(|first| first <= model.local_inputs)
+}
+
+/// False for a destination whose sockets this model does not have.
+pub fn destination_fits(model: &ModelFacts, id: &str) -> bool {
+    match id {
+        "routing/out-a/01" => model.local_outputs > 0,
+        "routing/out-b/01" => model.local_outputs > 4,
+        "routing/out-a/02" => model.local_outputs > 8,
+        "routing/out-b/02" => model.local_outputs > 12,
+        _ => !id.starts_with("outputs/aes/") || model.has_aes_output(),
+    }
 }
 
 /// One routing-bank destination: the engine-facing socket identity is
@@ -1238,15 +1278,14 @@ pub const ROUTE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(
 
 /// Renewal cadence for the session-owned maintenance task: entries older
 /// than [`ROUTE_RENEW_AFTER`] are re-read every [`ROUTE_RENEW_EVERY`], so
-/// the oldest servable entry stays at most `RENEW_AFTER` plus one bounded
+/// the oldest servable entry stays at most both periods plus one bounded
 /// pass duration old — always under [`ROUTE_CACHE_TTL`] while connected.
 /// No page timers: the shell's 80 ms poll stays the only meter clock.
 const ROUTE_RENEW_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
-const ROUTE_RENEW_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+const ROUTE_RENEW_AFTER: std::time::Duration = std::time::Duration::from_millis(2500);
 
-/// Bounded fanout for route hydration/renewal queries (concurrent lanes;
-/// same-address queries still serialize in the transport shard guard).
-const ROUTE_FANOUT: usize = 8;
+/// Bounded fanout for route hydration/renewal queries.
+const ROUTE_FANOUT: usize = 16;
 
 /// Demand signal from the push plane to the session-owned maintenance
 /// task (see [`route_maintenance_task`]).
@@ -1331,15 +1370,15 @@ pub(crate) fn cached_route_raws(
     fresh_route(session_ptr, id, |hit| (hit.src, hit.tap, hit.invert))
 }
 
-/// Every advertised route destination id: routing-bank rows, output-patch
+/// Every route destination id this model has: routing-bank rows, output-patch
 /// destinations, user planes, the REC/PLAY selector and the 8 FX
-/// insert-source selectors (161 total).
-pub fn all_route_ids() -> Vec<String> {
+/// insert-source selectors (161 on a full-size console).
+pub fn all_route_ids(model: &ModelFacts) -> Vec<String> {
     let mut ids = Vec::with_capacity(161);
     for plane in BANK_PLANES {
         ids.extend(plane.destinations.iter().map(|d| d.id.to_string()));
     }
-    ids.extend(output_tap_ids());
+    ids.extend(output_tap_ids(model));
     for slot in 1..=48u16 {
         ids.push(format!("userrout/out/{slot:02}"));
     }
@@ -1347,6 +1386,7 @@ pub fn all_route_ids() -> Vec<String> {
         ids.push(format!("userrout/in/{slot:02}"));
     }
     ids.extend(fx_source_ids());
+    ids.retain(|id| destination_fits(model, id));
     ids
 }
 
@@ -1670,34 +1710,113 @@ pub(crate) async fn refresh_route_on(
     })
 }
 
-/// Re-read a small id set on the pinned session with bounded fanout.
-/// Per-destination failures are reported and skipped (never cached, never
-/// fatal to the pass); renewal or the next desk push retries them.
-/// Output destinations refresh both the route triple and the
-/// extra-control leaves (`invert`, `delay/on|time` on `main`); a failed
+/// Re-read an id set on the pinned session with bounded fanout. A failed
+/// destination stays unavailable and never fails the pass; one summary line
+/// covers all failures. Output destinations refresh both the route triple and
+/// the extra-control leaves (`invert`, `delay/on|time` on `main`); a failed
 /// extra leaf only drops its own control row, never the route.
 async fn refresh_ids(
     session: &std::sync::Arc<openfader_transport::OscSession>,
     generation: u64,
     ids: &[String],
 ) {
+    let lanes = std::sync::Arc::new(tokio::sync::Semaphore::new(ROUTE_FANOUT));
     let mut set = tokio::task::JoinSet::new();
-    for chunk in ids.chunks(ids.len().div_ceil(ROUTE_FANOUT).max(1)) {
+    for id in ids {
         let session = std::sync::Arc::clone(session);
-        let chunk = chunk.to_vec();
+        let lanes = std::sync::Arc::clone(&lanes);
+        let id = id.clone();
         set.spawn(async move {
-            for id in &chunk {
-                if let Err(error) = refresh_route_on(&session, generation, id).await {
-                    openfader_core::diagnostic!("x32: route refresh {id} unavailable (retry on renewal or desk push): {error:#}");
-                    continue;
-                }
-                if let Err(error) = refresh_output_controls_on(&session, generation, id).await {
-                    openfader_core::diagnostic!("x32: output control refresh {id} unavailable (retry on renewal or desk push): {error:#}");
-                }
-            }
+            let _lane = lanes.acquire().await;
+            let result = match refresh_route_on(&session, generation, &id).await {
+                Ok(_) => refresh_output_controls_on(&session, generation, &id).await,
+                Err(error) => Err(error),
+            };
+            result.err().map(|error| format!("{id}: {error:#}"))
         });
     }
-    while set.join_next().await.is_some() {}
+    let mut failures = Vec::new();
+    while let Some(result) = set.join_next().await {
+        failures.extend(result.ok().flatten());
+    }
+    if let Some(first) = failures.first() {
+        openfader_core::diagnostic!(
+            "x32: {} of {} route reads unavailable, first {first}",
+            failures.len(),
+            ids.len()
+        );
+    }
+}
+
+/// User routing arrived with later firmware. A desk without it never answers
+/// these reads, so they must not hold up the routes every desk has.
+fn is_optional_route(id: &str) -> bool {
+    id.starts_with("userrout/")
+}
+
+/// Advertised destinations without a fresh observation on this session.
+fn unread_route_ids(model: &ModelFacts, generation: u64) -> Vec<String> {
+    let cache = ROUTE_CACHE.lock();
+    all_route_ids(model)
+        .into_iter()
+        .filter(|id| {
+            !cache.as_ref().is_ok_and(|cache| {
+                cache
+                    .get(&(generation, id.clone()))
+                    .is_some_and(|hit| hit.at.elapsed() < ROUTE_CACHE_TTL)
+            })
+        })
+        .collect()
+}
+
+/// Reads of destinations the desk has not answered. They run beside the main
+/// loop, one pass at a time, and wait longer after every pass that leaves some
+/// unanswered. A missing reply stays unavailable.
+struct UnansweredRoutes {
+    pass: tokio::task::JoinSet<()>,
+    wait: std::time::Duration,
+    due: tokio::time::Instant,
+}
+
+impl UnansweredRoutes {
+    const FIRST_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+    const LAST_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+    fn new() -> Self {
+        Self {
+            pass: tokio::task::JoinSet::new(),
+            wait: Self::FIRST_WAIT,
+            due: tokio::time::Instant::now(),
+        }
+    }
+
+    /// Read again now, for example after a desk change.
+    fn restart(&mut self) {
+        self.wait = Self::FIRST_WAIT;
+        self.due = tokio::time::Instant::now();
+    }
+
+    fn poll(
+        &mut self,
+        session: &std::sync::Arc<openfader_transport::OscSession>,
+        model: &ModelFacts,
+        generation: u64,
+    ) {
+        while self.pass.try_join_next().is_some() {}
+        if !self.pass.is_empty() || tokio::time::Instant::now() < self.due {
+            return;
+        }
+        let ids = unread_route_ids(model, generation);
+        if ids.is_empty() {
+            self.wait = Self::FIRST_WAIT;
+            return;
+        }
+        self.due = tokio::time::Instant::now() + self.wait;
+        self.wait = (self.wait * 2).min(Self::LAST_WAIT);
+        let session = std::sync::Arc::clone(session);
+        self.pass
+            .spawn(async move { refresh_ids(&session, generation, &ids).await });
+    }
 }
 
 /// Independently re-read the extra-control leaves behind one
@@ -1758,27 +1877,31 @@ pub(crate) async fn refresh_output_controls_on(
     Ok(())
 }
 
-/// Re-read every advertised route on the pinned session. Same per-id
-/// honesty as [`refresh_ids`]: an unreadable destination stays
-/// unavailable instead of failing (or faking) the whole plane.
-pub(crate) async fn hydrate_all_routes(
-    session: std::sync::Arc<openfader_transport::OscSession>,
+/// Re-read every route that all firmware has. [`UnansweredRoutes`] reads the
+/// rest without delaying these.
+async fn hydrate_core_routes(
+    session: &std::sync::Arc<openfader_transport::OscSession>,
+    model: &ModelFacts,
     generation: u64,
 ) {
-    refresh_ids(&session, generation, &all_route_ids()).await;
+    let mut ids = all_route_ids(model);
+    ids.retain(|id| !is_optional_route(id));
+    refresh_ids(session, generation, &ids).await;
 }
 
-/// Session-owned route maintenance: initial full hydration of all 161
-/// destinations plus the 42 tap rows and the invert/delay control rows,
-/// then desk-push refresh plus TTL renewal. Aborted with the link (see
-/// `Link::Drop`); the fanout [`tokio::task::JoinSet`]s drop their query
-/// children with the task, so no query task outlives the connection.
+/// Session-owned route maintenance: initial hydration, then desk-push refresh
+/// plus TTL renewal. Aborted with the link (see `Link::Drop`); every
+/// [`tokio::task::JoinSet`] drops its query children with the task, so no query
+/// task outlives the connection.
 pub(crate) async fn route_maintenance_task(
     session: std::sync::Arc<openfader_transport::OscSession>,
     generation: u64,
+    model: &'static ModelFacts,
     mut dirty: tokio::sync::mpsc::UnboundedReceiver<RouteRefresh>,
 ) {
-    hydrate_all_routes(session.clone(), generation).await;
+    let mut unanswered = UnansweredRoutes::new();
+    hydrate_core_routes(&session, model, generation).await;
+    unanswered.poll(&session, model, generation);
     let mut ticker = tokio::time::interval(ROUTE_RENEW_EVERY);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Skip the immediate tick: hydration just stamped every row.
@@ -1804,16 +1927,14 @@ pub(crate) async fn route_maintenance_task(
                 }
                 if full {
                     invalidate_all_routes(generation);
-                    hydrate_all_routes(session.clone(), generation).await;
+                    hydrate_core_routes(&session, model, generation).await;
+                    unanswered.restart();
+                    unanswered.poll(&session, model, generation);
                 } else {
                     ids.sort();
                     ids.dedup();
-                    // A storm of single leaves is cheaper as one pass.
-                    if ids.len() > 40 {
-                        hydrate_all_routes(session.clone(), generation).await;
-                    } else {
-                        refresh_ids(&session, generation, &ids).await;
-                    }
+                    ids.retain(|id| destination_fits(model, id));
+                    refresh_ids(&session, generation, &ids).await;
                 }
             }
             _ = ticker.tick() => {
@@ -1821,6 +1942,7 @@ pub(crate) async fn route_maintenance_task(
                 if !stale.is_empty() {
                     refresh_ids(&session, generation, &stale).await;
                 }
+                unanswered.poll(&session, model, generation);
             }
         }
     }
@@ -1843,7 +1965,13 @@ pub(crate) async fn read_route_int(
     session: &std::sync::Arc<openfader_transport::OscSession>,
     path: &str,
 ) -> anyhow::Result<i32> {
-    let reply = session.query_timeout(path, crate::QUERY_TIMEOUT).await?;
+    // Old firmware may never answer these.
+    let optional = path.starts_with("/config/userrout/") || path.starts_with("/outputs/aes/");
+    let reply = if optional {
+        session.query_optional_timeout(path, crate::QUERY_TIMEOUT).await?
+    } else {
+        session.query_timeout(path, crate::QUERY_TIMEOUT).await?
+    };
     crate::mapping::strict_int(&reply).map_err(|e| anyhow::anyhow!("x32: {e}"))
 }
 
@@ -1877,9 +2005,9 @@ fn extra_control_agrees(
     }
 }
 
-/// Every tap-carrying output destination id (`outputs/*` planes only:
-/// routing banks and user planes carry no tap leaf).
-pub(crate) fn output_tap_ids() -> Vec<String> {
+/// Every tap-carrying output destination id of this model (`outputs/*` planes
+/// only: routing banks and user planes carry no tap leaf).
+pub(crate) fn output_tap_ids(model: &ModelFacts) -> Vec<String> {
     let mut ids = Vec::new();
     for (plane, _, count, _) in addrs::OUTPUT_PLANES {
         let prefix = match *plane {
@@ -1893,7 +2021,16 @@ pub(crate) fn output_tap_ids() -> Vec<String> {
             ids.push(format!("{prefix}/{slot:02}"));
         }
     }
+    ids.retain(|id| destination_fits(model, id));
     ids
+}
+
+/// True for a route that decides which preamp a channel plays. A recall sets
+/// these before any gain.
+pub fn feeds_channels(id: &str) -> bool {
+    ["routing/in/", "routing/inaux/", "routing/play/", "routing/playaux/", "routing/mode/", "userrout/in/"]
+        .iter()
+        .any(|plane| id.starts_with(plane))
 }
 
 impl X32Driver {
@@ -1991,6 +2128,15 @@ impl X32Driver {
         anyhow::ensure!(check(), "x32: output engine session or policy changed");
         let session = self.session()?;
         let generation = self.route_generation_for(&session)?;
+        // A recall confirms routes that are already right. That needs a read,
+        // not a write.
+        if source == expected.source && generation == expected.generation {
+            let (src, tap, invert) = self.read_route_triple(&session, &addr).await?;
+            if src == value {
+                remember_route(id, generation, src, tap, invert, source)?;
+                return Ok(());
+            }
+        }
         let _guard = self.writes.lock().await;
         self.ensure_current(&session)?;
         anyhow::ensure!(
@@ -2025,14 +2171,18 @@ impl X32Driver {
         if let Some(sibling) = &sibling {
             invalidate_route(generation, sibling);
         }
-        session.send(&path, vec![OscType::Int(value)]).await?;
-        // Delayed old xremote values must not consume the confirmation slot.
-        // A refused write still fails at the ordinary query deadline.
-        let reply = session
-            .query_matching_timeout(&path, crate::QUERY_TIMEOUT, move |reply| {
-                crate::mapping::strict_int(reply).ok() == Some(value)
-            })
-            .await?;
+        let reply = if session.logging_writes() {
+            self.recall_int(&session, &path, value).await?
+        } else {
+            session.send(&path, vec![OscType::Int(value)]).await?;
+            // Delayed old xremote values must not consume the confirmation
+            // slot. A refused write still fails at the ordinary deadline.
+            session
+                .query_matching_timeout(&path, crate::QUERY_TIMEOUT, move |reply| {
+                    crate::mapping::strict_int(reply).ok() == Some(value)
+                })
+                .await?
+        };
         self.ensure_current(&session)?;
         let read = crate::mapping::strict_int(&reply).map_err(|e| anyhow::anyhow!("x32: {e}"))?;
         anyhow::ensure!(
@@ -2256,7 +2406,7 @@ impl X32Driver {
         let Ok(cache) = ROUTE_CACHE.lock() else {
             return Vec::new();
         };
-        output_tap_ids()
+        output_tap_ids(self.model_facts())
             .into_iter()
             .filter_map(|id| {
                 let hit = cache.get(&(generation, id.clone()))?;
@@ -2302,7 +2452,7 @@ impl X32Driver {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for id in output_tap_ids() {
+        for id in output_tap_ids(self.model_facts()) {
             if id.starts_with("outputs/rec/") {
                 continue;
             }
@@ -2698,10 +2848,7 @@ impl X32Driver {
             _ => anyhow::bail!("x32: tap is outputs/* only"),
         };
         let path = format!("/outputs/{plane}/{slot:02}/pos");
-        session
-            .send(&path, vec![OscType::Int(i32::from(tap))])
-            .await?;
-        let reply = session.query_timeout(&path, crate::QUERY_TIMEOUT).await?;
+        let reply = self.recall_int(&session, &path, i32::from(tap)).await?;
         self.ensure_current(&session)?;
         let read = crate::mapping::strict_int(&reply).map_err(|e| anyhow::anyhow!("x32: {e}"))?;
         anyhow::ensure!(
@@ -2737,23 +2884,21 @@ impl X32Driver {
     /// for scene recall). Both passes must agree; anything unreadable or
     /// disagreement fails the whole capture rather than mixing revisions.
     pub async fn read_output_taps_snapshot(&self) -> anyhow::Result<Vec<OutputTapState>> {
-        let ids = output_tap_ids();
-        let mut first = Vec::with_capacity(ids.len());
-        for id in &ids {
-            let detail = self.output_patch_detail(id).await?;
-            first.push((id.clone(), detail.source, detail.tap));
-        }
+        let ids = output_tap_ids(self.model_facts());
+        let read = || {
+            futures::future::try_join_all(ids.iter().map(|id| self.output_patch_detail(id)))
+        };
+        let first = read().await?;
         let mut out = Vec::with_capacity(ids.len());
-        for (id, source, tap) in &first {
-            let detail = self.output_patch_detail(id).await?;
+        for ((id, detail), before) in ids.iter().zip(read().await?).zip(first) {
             anyhow::ensure!(
-                &detail.source == source && &detail.tap == tap,
+                detail.source == before.source && detail.tap == before.tap,
                 "x32: output routing changed during tap capture at {id}"
             );
             out.push(OutputTapState {
                 target: id.clone(),
-                source: source.clone(),
-                tap: *tap,
+                source: detail.source,
+                tap: detail.tap,
             });
         }
         Ok(out)

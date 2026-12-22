@@ -18,6 +18,7 @@ pub fn input_planes<D: DynDriver + ?Sized>(drv: &D) -> Vec<RoutingPlaneCaps> {
                 format!("input/{}", target.key)
             };
             RoutingPlaneCaps {
+                unavailable: None,
                 key: plane.clone(),
                 label: target.label.to_string(),
                 destinations: topo
@@ -42,6 +43,7 @@ pub fn input_planes<D: DynDriver + ?Sized>(drv: &D) -> Vec<RoutingPlaneCaps> {
                                     count: g.count,
                                     options: Vec::new(),
                                     mode: false,
+                                    unavailable: Vec::new(),
                                 })
                                 .collect(),
                         })
@@ -66,6 +68,7 @@ pub fn output_planes(planes: Vec<openfader_core::routing::OutputPlane>) -> Vec<R
     planes
         .into_iter()
         .map(|p| RoutingPlaneCaps {
+            unavailable: None,
             key: p.key.into(),
             label: p.label.into(),
             destinations: (1..=p.count)
@@ -88,6 +91,7 @@ pub fn output_planes(planes: Vec<openfader_core::routing::OutputPlane>) -> Vec<R
                                 count: *count,
                                 options: Vec::new(),
                                 mode: false,
+                                unavailable: Vec::new(),
                             })
                             .collect(),
                     }

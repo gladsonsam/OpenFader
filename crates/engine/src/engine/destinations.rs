@@ -20,6 +20,7 @@ impl Engine {
                     count: g.count,
                     options: Vec::new(),
                     mode: false,
+                    unavailable: Vec::new(),
                 }
             })
             .collect();

@@ -16,6 +16,18 @@ use anyhow::ensure;
 use openfader_core::{ParamValue, StripId};
 use std::collections::BTreeMap;
 
+/// The strip was read, and its source has no preamp to control.
+#[derive(Debug)]
+struct NoPreamp(String);
+
+impl std::fmt::Display for NoPreamp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoPreamp {}
+
 fn headamp_mapping(index: i32) -> anyhow::Result<(Mapping, Mapping)> {
     anyhow::ensure!(
         (0..=127).contains(&index),
@@ -47,13 +59,19 @@ impl X32Driver {
         );
         ensure!(
             self.source_label(strip).await? != ParamValue::Text("OFF".into()),
-            "x32: input source is off; no active headamp"
+            NoPreamp("The input source is off.".into())
         );
         let addr = ha_index_addr(strip)?;
         let index = self.read_int(&addr).await?;
         ensure!(
             (0..=127).contains(&index),
-            "x32: channel has no routed headamp (internal source)"
+            NoPreamp("This source has no mic preamp.".into())
+        );
+        // 0..=31 are the console's own preamps; higher ones are on AES50.
+        let local = i32::from(self.model_facts().local_inputs);
+        ensure!(
+            index >= 32 || index < local,
+            NoPreamp(format!("This model has no local input {}.", index + 1))
         );
         Ok(index)
     }
@@ -85,7 +103,12 @@ impl X32Driver {
             ParamValue::Text(label) => label,
             _ => anyhow::bail!("x32: invalid source label"),
         };
-        let headamp = self.resolve_headamp(strip).await.ok();
+        let resolved = self.resolve_headamp(strip).await;
+        let reason = resolved
+            .as_ref()
+            .err()
+            .and_then(|error| Some(error.downcast_ref::<NoPreamp>()?.0.clone()));
+        let headamp = resolved.ok();
         ensure!(
             self.source_label(strip).await? == ParamValue::Text(source.clone()),
             "x32: input source changed during preamp context read"
@@ -99,6 +122,8 @@ impl X32Driver {
         Ok(serde_json::json!({
             "source": source,
             "headamp": headamp,
+            "gain_reason": reason,
+            "phantom_reason": reason,
             "gain_available": headamp.is_some(),
             "gain_min": headamp.map(|_| -12.0),
             "gain_max": headamp.map(|_| 60.0),
@@ -130,12 +155,19 @@ impl X32Driver {
 
     /// Every strip consuming the same physical headamp is affected, even
     /// when the strips have different source labels or are not linked.
+    async fn read_ha_index(&self, strip: StripId) -> anyhow::Result<i32> {
+        self.read_int(&ha_index_addr(strip)?).await
+    }
+
     pub async fn preamp_control_members(&self, strip: StripId) -> anyhow::Result<Vec<StripId>> {
         let index = self.resolve_headamp(strip).await?;
         let mut members = self.linked_members(strip).await?;
-        for candidate in 0..40 {
-            let member = StripId(candidate);
-            let observed = self.read_int(&ha_index_addr(member)?).await?;
+        let strips: Vec<_> = (0..40).map(StripId).collect();
+        let reads: Vec<_> = strips
+            .iter()
+            .map(|member| self.read_ha_index(*member))
+            .collect();
+        for (member, observed) in strips.into_iter().zip(futures::future::try_join_all(reads).await?) {
             ensure!(
                 (-1..=127).contains(&observed),
                 "x32: invalid routed headamp index"
@@ -239,19 +271,19 @@ impl X32Driver {
         check(&members)?;
         let (gain, phantom) = headamp_mapping(index)?;
         let m = if param == "gain" { gain } else { phantom };
-        session.send(&m.path, vec![arg]).await?;
-        // Fresh independent readback of the same physical leaf.
-        let actual = session.query_timeout(&m.path, crate::QUERY_TIMEOUT).await?;
-        self.ensure_current(&session)?;
-        let read = m.decode(&actual)?;
-        let ok = match (&value, &read) {
+        let ok = |read: &ParamValue| match (&value, read) {
             // 0.5 dB steps: tolerate one desk quantum.
             (ParamValue::Float(a), ParamValue::Float(b)) => (a - b).abs() <= 0.26,
             (ParamValue::Bool(a), ParamValue::Bool(b)) => a == b,
             _ => false,
         };
+        let agrees = |reply: &rosc::OscMessage| m.decode(reply).is_ok_and(|read| ok(&read));
+        // Fresh independent readback of the same physical leaf.
+        let Some(actual) = self.send_and_read(&session, &m.path, arg, &agrees).await? else {
+            return Ok(());
+        };
         ensure!(
-            ok,
+            ok(&m.decode(&actual)?),
             "x32: headamp readback did not match the requested write"
         );
         Ok(())

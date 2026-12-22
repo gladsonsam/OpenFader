@@ -1,7 +1,7 @@
 //! Scenes saved on one X Air model and recalled on another. All models share
 //! one address tree, so a scene keeps its shape; only connectors differ.
 //! Settings for a connector this model lacks are left out and reported.
-use super::xair_returns;
+use super::{scene_skips::Skipped, xair_returns};
 use crate::drivers::FittedScene;
 use crate::engine::{RecallScope, StoredRoute, StoredScene};
 use anyhow::{anyhow, ensure, Result};
@@ -15,51 +15,7 @@ use openfader_proto_xair::{
     output_routing, XAirDriver, XAIR_CAPABILITIES,
 };
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
-
-/// Skipped items by kind, reported as "Aux out 5-6".
-#[derive(Default)]
-struct Skipped(Vec<(String, BTreeSet<u16>)>);
-
-impl Skipped {
-    fn add(&mut self, kind: &str, number: Option<u16>) {
-        let at = match self.0.iter().position(|(name, _)| name == kind) {
-            Some(at) => at,
-            None => {
-                self.0.push((kind.to_owned(), BTreeSet::new()));
-                self.0.len() - 1
-            }
-        };
-        self.0[at].1.extend(number);
-    }
-
-    fn output(&mut self, label: &str) {
-        match label.rsplit_once(' ') {
-            Some((kind, n)) if n.parse::<u16>().is_ok() => self.add(kind, n.parse().ok()),
-            _ => self.add(label, None),
-        }
-    }
-
-    fn labels(self) -> Vec<String> {
-        self.0
-            .into_iter()
-            .map(|(kind, numbers)| {
-                let mut ranges: Vec<(u16, u16)> = Vec::new();
-                for n in numbers {
-                    match ranges.last_mut() {
-                        Some((_, end)) if *end + 1 == n => *end = n,
-                        _ => ranges.push((n, n)),
-                    }
-                }
-                let list: Vec<_> = ranges
-                    .into_iter()
-                    .map(|(a, b)| if a == b { a.to_string() } else { format!("{a}-{b}") })
-                    .collect();
-                format!("{kind} {}", list.join(", ")).trim_end().to_owned()
-            })
-            .collect()
-    }
-}
+use std::collections::BTreeMap;
 
 fn source_missing(model: &ModelFacts, row: &StoredRoute) -> bool {
     match (row.target.as_str(), row.group.as_str()) {

@@ -42,12 +42,7 @@ impl Engine {
             "Output source/revision/session changed"
         );
         let label = if let Some(source) = source {
-            anyhow::ensure!(
-                dest.source_groups.iter().any(|g| g.key == source.group
-                    && source.index > 0
-                    && usize::from(source.index) <= g.count),
-                "Output source is not advertised"
-            );
+            dest.check_source(&source.group, source.index)?;
             format!("{} {}", source.group, source.index)
         } else {
             anyhow::ensure!(dest.clearable, "Output cannot be cleared");

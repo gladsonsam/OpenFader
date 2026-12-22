@@ -167,7 +167,12 @@ pub async fn fade_strips<D: FadeDriver + Sync + ?Sized>(
         }
         let steps = DEFAULT_FADE_STEPS;
         let step_ms = fade_ms / steps as u64;
-        for step in 1..=steps {
+        let started = std::time::Instant::now();
+        let mut step = 0;
+        while step < steps {
+            // Leave out steps that a slow mixer has no time for.
+            let due = started.elapsed().as_millis() as u64 * steps as u64 / fade_ms;
+            step = (step + 1).max(due as usize).min(steps);
             let t = step as f32 / steps as f32;
             for ((strip, fader, _), start) in targets.iter().zip(starts.iter()) {
                 driver

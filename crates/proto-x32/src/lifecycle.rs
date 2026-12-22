@@ -1,6 +1,6 @@
 //! Session lifecycle: connect, correlated reads, identity validation,
 //! push ingest and control health.
-use crate::{addrs, inbound, mapping::Mapping, X32Driver, QUERY_TIMEOUT};
+use crate::{addrs, inbound, mapping::Mapping, models, X32Driver, QUERY_TIMEOUT};
 use anyhow::{ensure, Context};
 use openfader_core::{MixerInfo, ParamUpdate, ParamValue, StripId};
 use openfader_transport::{osc, KeepaliveConfig, OscSession};
@@ -14,6 +14,7 @@ use tokio::sync::broadcast;
 pub(crate) struct Link {
     pub(crate) session: Arc<OscSession>,
     pub(crate) info: MixerInfo,
+    pub(crate) facts: &'static models::ModelFacts,
     pub(crate) updates: tokio::task::JoinHandle<()>,
     /// Meter subscribe/renew + drain tasks; aborted with the link so no
     /// stream task outlives its connection.
@@ -92,10 +93,9 @@ impl X32Driver {
     /// rather than mis-driven.
     pub(crate) async fn connect_session(&self, addr: &str) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
-        self.link.write().unwrap().take();
-        *self.last_control.lock().unwrap() = None;
         let peer = openfader_transport::session::resolve_peer(addr, addrs::PORT)?;
         let session = Arc::new(OscSession::connect(peer, Some(KeepaliveConfig::xremote())).await?);
+        session.retry_reads();
         // Meter blobs need raw forwarding to the ordered receive plane
         // (the transport level hub cannot carry the X32 BE/LE blob form;
         // the telemetry drain decodes strictly there). Opt-in per
@@ -122,10 +122,14 @@ impl X32Driver {
             );
         };
         let (model, firmware) = addrs::info_model_firmware(&strings);
-        anyhow::ensure!(
-            addrs::is_x32_model(&model),
-            "not an X32 family mixer (model {model:?} at {peer}) - refusing to apply X32 maps"
-        );
+        let facts = models::facts(&model).with_context(|| {
+            format!(
+                "not an X32 family mixer (model {model:?} at {peer}) - refusing to apply X32 maps"
+            )
+        })?;
+        // A refused mixer must not end the session that is in use.
+        self.link.write().unwrap().take();
+        *self.last_control.lock().unwrap() = None;
         let info = MixerInfo {
             name: strings.get(1).cloned().unwrap_or_default(),
             model,
@@ -239,6 +243,7 @@ impl X32Driver {
         *self.link.write().unwrap() = Some(Link {
             session: session.clone(),
             info,
+            facts,
             updates,
             route_refresh: route_dirty_tx,
             solo_refresh: solo_dirty_tx,
@@ -247,6 +252,7 @@ impl X32Driver {
                 tokio::spawn(crate::routing::route_maintenance_task(
                     session.clone(),
                     route_generation,
+                    facts,
                     route_dirty_rx,
                 )),
                 tokio::spawn(crate::solo::solo_maintenance_task(

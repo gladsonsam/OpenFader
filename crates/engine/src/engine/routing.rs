@@ -380,13 +380,14 @@ impl Engine {
         // topology is only used by the compatibility adapter, never by this reader.
         let bulk = drv.source_bulk();
         let mut out = Vec::new();
-        for dest in planes
+        let inputs: Vec<_> = planes
             .into_iter()
             .flat_map(|p| p.destinations)
             .filter(|d| !d.output)
-        {
-            let Some(label) = input_route_label(drv.as_ref(), &dest, input_bulk, &bulk).await
-            else {
+            .collect();
+        let labels = input_route_labels(drv.as_ref(), &inputs, input_bulk, &bulk).await;
+        for (dest, label) in inputs.into_iter().zip(labels) {
+            let Some(label) = label else {
                 continue;
             };
             let route = parse_route_label(&label);
@@ -419,11 +420,14 @@ impl Engine {
         let bulk = drv.source_bulk();
         let input_bulk = input_routes_bulk(drv.as_ref(), &planes).await;
         let mut out = Vec::new();
-        for dest in planes.into_iter().flat_map(|p| p.destinations) {
+        let destinations: Vec<_> = planes.into_iter().flat_map(|p| p.destinations).collect();
+        let labels =
+            input_route_labels(drv.as_ref(), &destinations, input_bulk.as_ref(), &bulk).await;
+        for (dest, label) in destinations.into_iter().zip(labels) {
             let label = if dest.output {
                 Some(drv.output_route(&dest.id)?.source)
             } else {
-                input_route_label(drv.as_ref(), &dest, input_bulk.as_ref(), &bulk).await
+                label
             };
             let label = label.ok_or_else(|| {
                 anyhow::anyhow!("snapshot capture incomplete: route {} unavailable", dest.id)
@@ -462,8 +466,31 @@ impl Engine {
         }
         let driver = self.active_driver();
         let topo = self.driver_topology(&driver);
+        let strip_of = |row: &StoredRoute| {
+            row.key
+                .as_deref()
+                .and_then(|k| openfader_core::strip_index_for_key(&topo, k))
+                .map_or(row.strip, |i| i as u16)
+        };
+        // Leave input routes alone that already play the saved source.
+        let in_place = futures::future::join_all(routing.iter().map(|row| async {
+            if !drv.scene_reads_first() || drv.output_route(&row.target).is_ok() {
+                return false;
+            }
+            let wanted = if row.group.is_empty() && row.index == 0 {
+                "-".to_string()
+            } else {
+                format!("{} {}", row.group, row.index)
+            };
+            let live = drv.routing_source(StripId(strip_of(row)), &row.target);
+            live.await.is_ok_and(|label| label == wanted)
+        }))
+        .await;
         let mut unchanged = Vec::new();
-        for row in routing {
+        for (row, in_place) in routing.iter().zip(in_place) {
+            if in_place {
+                continue;
+            }
             check()?;
             let output_destination = drv
                 .routing_planes()
@@ -497,12 +524,7 @@ impl Engine {
                 "snapshot output {} unavailable",
                 row.target
             );
-            let strip = row
-                .key
-                .as_deref()
-                .and_then(|k| openfader_core::strip_index_for_key(&topo, k))
-                .map(|i| i as u16)
-                .unwrap_or(row.strip);
+            let strip = strip_of(row);
             let patch = if row.group.is_empty() && row.index == 0 {
                 drv.patch_target_clear(StripId(strip), &row.target).await?
             } else {
@@ -535,6 +557,25 @@ async fn input_routes_bulk(
     } else {
         None
     }
+}
+
+/// Labels of the input routes, read at the same time. Outputs have none here.
+async fn input_route_labels(
+    drv: &dyn DynDriver,
+    destinations: &[crate::protocol::RoutingDestinationCaps],
+    input_bulk: Option<&InputBulkMap>,
+    bulk: &Option<std::collections::HashMap<u16, String>>,
+) -> Vec<Option<String>> {
+    let reads: Vec<_> = destinations
+        .iter()
+        .map(|dest| async move {
+            if dest.output {
+                return None;
+            }
+            input_route_label(drv, dest, input_bulk, bulk).await
+        })
+        .collect();
+    futures::future::join_all(reads).await
 }
 
 /// Input route label from the bulk read, the bulk source map (default

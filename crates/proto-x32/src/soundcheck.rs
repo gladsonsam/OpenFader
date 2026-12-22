@@ -2,7 +2,7 @@
 //! mode, capture banks and channel selectors are read from the live desk.
 //! Physical card feeds have no channel-processing tap; processed/user feeds
 //! retain their native identity but cannot establish an automatic return map.
-use crate::X32Driver;
+use crate::{models::ModelFacts, X32Driver};
 use anyhow::{ensure, Context};
 use openfader_core::{MixerDriver, StripId};
 use rosc::OscType;
@@ -25,8 +25,9 @@ pub struct SoundcheckPlan {
     pub output_mask: Vec<bool>,
     pub output_mapping: Vec<Option<usize>>,
 }
-fn physical(bank: i32, offset: usize) -> Option<String> {
-    if bank == 25 && offset < 6 {
+/// The connector behind one lane of a bank, if this model has it.
+fn physical(model: &ModelFacts, bank: i32, offset: usize) -> Option<String> {
+    if bank == 25 && offset < usize::from(model.aux_inputs) {
         return Some(format!("x32:aux/{}:input", offset + 1));
     }
     let (group, base) = match bank {
@@ -35,6 +36,9 @@ fn physical(bank: i32, offset: usize) -> Option<String> {
         10..=15 => ("aes50b", (bank - 10) * 8),
         _ => return None,
     };
+    if group == "local" && base as usize + offset >= usize::from(model.local_inputs) {
+        return None;
+    }
     Some(format!("x32:{group}/{}:preamp", base as usize + offset + 1))
 }
 /// AUX remaps replace only the first 2/4/6 sockets; remaining sockets
@@ -46,14 +50,15 @@ fn aux_width(bank: i32) -> usize {
         [2, 4, 6][(bank as usize - 1) % 3]
     }
 }
-fn aux_physical(bank: i32, offset: usize) -> Option<String> {
+fn aux_physical(model: &ModelFacts, bank: i32, offset: usize) -> Option<String> {
     if offset >= aux_width(bank) {
-        return Some(format!("x32:aux/{}:input", offset + 1));
+        return (offset < usize::from(model.aux_inputs))
+            .then(|| format!("x32:aux/{}:input", offset + 1));
     }
     match bank {
-        1..=3 => physical(0, offset),
-        4..=6 => physical(4, offset),
-        7..=9 => physical(10, offset),
+        1..=3 => physical(model, 0, offset),
+        4..=6 => physical(model, 4, offset),
+        7..=9 => physical(model, 10, offset),
         _ => None,
     }
 }
@@ -111,6 +116,7 @@ impl X32Driver {
 
     pub async fn recorder_inventory(&self) -> anyhow::Result<RecorderInventory> {
         let session = self.session()?;
+        let model = self.model_facts();
         let mut expected = BTreeMap::new();
         let card = self.read_int("/-stat/xcardtype").await?;
         expected.insert("/-stat/xcardtype".into(), card);
@@ -166,7 +172,7 @@ impl X32Driver {
         for lane in 0..usize::from(capture_channels) {
             let bank = expected[&format!("/config/routing/CARD/{}", BANKS[lane / 8])];
             capture_sources.push(
-                physical(bank, lane % 8)
+                physical(model, bank, lane % 8)
                     .unwrap_or_else(|| format!("x32:card-bank/{bank}/{}", lane % 8 + 1)),
             );
         }
@@ -194,9 +200,10 @@ impl X32Driver {
             let identity = if (1..=32).contains(&source) {
                 let lane = (source - 1) as usize;
                 let bank = expected[&format!("/config/routing/{plane}/{}", BANKS[lane / 8])];
-                physical(bank, lane % 8)
+                physical(model, bank, lane % 8)
             } else if (33..=38).contains(&source) {
                 aux_physical(
+                    model,
                     expected[&format!("/config/routing/{plane}/AUX")],
                     (source - 33) as usize,
                 )
@@ -228,6 +235,7 @@ impl X32Driver {
     }
     pub async fn soundcheck_plan(&self) -> anyhow::Result<SoundcheckPlan> {
         let inventory = self.recorder_inventory().await?;
+        let model = self.model_facts();
         let expected = &inventory.expected;
         if let Some(source) = expected.get("/-prefs/card/URECplayb") {
             ensure!(
@@ -278,6 +286,9 @@ impl X32Driver {
                     ((1..=32).contains(&value) && (value as usize - 1) / 8 == bank_index)
                         .then_some((value as usize).wrapping_sub(1) % 8)
                 })
+                // A local bank past this model's last input has no signal to
+                // replace.
+                .filter(|offset| original > 3 || physical(model, original, *offset).is_some())
                 .collect::<Vec<_>>();
             let desired = if !used_offsets.is_empty() && original < 16 {
                 let capture_bank = BANKS.iter().enumerate().find(|(index, capture_range)| {
@@ -304,7 +315,7 @@ impl X32Driver {
         let physical_aux_offsets = aux_offsets
             .iter()
             .copied()
-            .filter(|offset| aux_physical(aux_bank, *offset).is_some())
+            .filter(|offset| aux_physical(model, aux_bank, *offset).is_some())
             .collect::<Vec<_>>();
         ensure!(
             !aux_offsets
@@ -316,7 +327,7 @@ impl X32Driver {
             aux_bank
         } else {
             for offset in &physical_aux_offsets {
-                let source = aux_physical(aux_bank, *offset).unwrap();
+                let source = aux_physical(model, aux_bank, *offset).unwrap();
                 ensure!(*offset < available && !reserved[*offset] && inventory.capture_sources[*offset] == source, "AUX input {} needs its physical capture on USB {}; AUX card returns address channels 1 through 6", offset + 1, offset + 1);
                 output_mask[*offset] = true;
             }
