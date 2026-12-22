@@ -448,15 +448,18 @@
     },
     "stereo_links": {
       "state": "partial",
-      "reason": "Input pairs can be linked and unlinked after a review of both channels, and linked edits check both members. Bus links are read and respected but cannot be changed: the driver does not provide the output link write. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+      "reason": "Input pairs can be linked and unlinked after a review of both channels, and linked edits check both members. On firmware 1.26 the three bus links have the same review: it lists every bus and send setting the mixer copies, and the readback must match it. The mixer copies settings by its link preferences, never names or inserts. What it does with solo is unclear, so both buses need the same solo state. On other firmware the copied settings were not measured and the plain link switch stays. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
       "references": [
         "crates/proto-xair/src/input_link.rs",
         "crates/proto-xair/src/linked_controls.rs",
         "crates/proto-xair/src/linked_edits.rs",
         "crates/proto-xair/src/link_settings.rs",
-        "crates/engine/src/drivers/xair.rs"
+        "crates/engine/src/drivers/xair.rs",
+        "crates/proto-xair/src/bus_link.rs",
+        "crates/proto-xair/src/assignments.rs",
+        "crates/proto-xair/src/setup.rs"
       ],
-      "public_note": "Input stereo links are integrated. Bus links are read only."
+      "public_note": "Input and bus stereo links are integrated."
     },
     "input_routing": {
       "state": "partial",

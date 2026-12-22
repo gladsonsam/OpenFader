@@ -50,6 +50,16 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         self.connected_peer().await
     }
 
+    fn setup_actions(&self) -> Vec<openfader_core::setup_action::SetupAction> {
+        openfader_proto_xair::XAirDriver::setup_actions(self)
+    }
+    async fn read_setup(&self, action: &str) -> anyhow::Result<Vec<openfader_core::setup_action::SetupField>> {
+        openfader_proto_xair::XAirDriver::read_setup(self, action).await
+    }
+    async fn prepare_setup(self: Arc<Self>, action: &str, values: &openfader_core::setup_action::Values, check: openfader_core::setup_action::Check<'_>) -> anyhow::Result<Box<dyn openfader_core::setup_action::PreparedSetup>> {
+        openfader_proto_xair::XAirDriver::prepare_setup(self, action, values, check).await
+    }
+
     // ---- Polling and readback proof ----
     fn initial_read_timeout(&self) -> std::time::Duration { openfader_transport::session::CONNECT_BURST_TIMEOUT }
     fn concurrent_initial_master_reads(&self) -> bool { true }

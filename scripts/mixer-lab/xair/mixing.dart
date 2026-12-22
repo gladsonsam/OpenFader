@@ -263,12 +263,33 @@ extension XairMixing on XairProbe {
     await holds(strip('ch', odd + 1), 'link', on);
   }
 
-  Future<void> linkBuses(int odd, bool on) => changeRow(
-    '/config/buslink/$odd-${odd + 1}',
-    on ? 1 : 0,
-    'bus_links',
-    'bus_link',
-    'pair_${odd}_${odd + 1}',
-    on ? 1 : 0,
-  );
+  /// One step of a reviewed setup action. Apply takes its [preview].
+  Future<Map<String, dynamic>> setup(
+    String operation,
+    String action, [
+    Map<String, String>? values,
+    Map<String, dynamic>? preview,
+    String? secret,
+  ]) => review('setup_action', 'setup_action_result', {
+    'action': action,
+    'operation': operation,
+    'values': ?values,
+    'preview_id': ?preview?['preview_id'],
+    'secret': ?secret,
+  });
+
+  Future<void> linkBuses(int odd, bool on) async {
+    final path = '/config/buslink/$odd-${odd + 1}';
+    final id = 'pair_${odd}_${odd + 1}';
+    await remember(path);
+    final preview = await setup('preview', 'bus_link', {
+      'pair': id,
+      'linked': '$on',
+    });
+    require(preview['status'] == 'preview', 'Bus link review: $preview');
+    final applied = await setup('apply', 'bus_link', null, preview);
+    require(applied['status'] == 'confirmed', 'Bus link: $applied');
+    await settles(path, on ? 1 : 0);
+    await shows('bus_links', 'bus_link', id, on ? 1 : 0);
+  }
 }

@@ -107,6 +107,27 @@ pub trait DynDriver: Send + Sync {
         }
     }
 
+    /// Reviewed changes to setup the whole mixer shares. List an action the
+    /// connected mixer lacks with its reason.
+    fn setup_actions(&self) -> Vec<openfader_core::setup_action::SetupAction> {
+        Vec::new()
+    }
+    /// Current settings of an editable action. Never returns a secret.
+    async fn read_setup(
+        &self,
+        _action: &str,
+    ) -> anyhow::Result<Vec<openfader_core::setup_action::SetupField>> {
+        anyhow::bail!("Setup action unavailable")
+    }
+    async fn prepare_setup(
+        self: Arc<Self>,
+        _action: &str,
+        _values: &openfader_core::setup_action::Values,
+        _check: openfader_core::setup_action::Check<'_>,
+    ) -> anyhow::Result<Box<dyn openfader_core::setup_action::PreparedSetup>> {
+        anyhow::bail!("Setup action unavailable")
+    }
+
     // ---- Polling and readback proof ----
     /// Timeout budget and concurrency policy for initial master readback.
     fn initial_read_timeout(&self) -> std::time::Duration {

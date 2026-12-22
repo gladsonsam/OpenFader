@@ -159,6 +159,24 @@ pub struct InputLinkChange {
     pub after: String,
 }
 
+/// Values carry the chosen settings of a preview. A secret is accepted only
+/// with the confirmed change.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupActionCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub action: String,
+    pub operation: String,
+    #[serde(default)]
+    pub values: openfader_core::setup_action::Values,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<openfader_core::setup_action::Secret>,
+}
+
 /// Only a read-only preset review accepts a stored document. Apply consumes
 /// the server's preview for this client, connection and selection.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -558,6 +576,7 @@ pub enum Cmd {
     MixDraft(MixDraftCommand),
     GainCompensation(GainCompensationCommand),
     InputLink(InputLinkCommand),
+    SetupAction(SetupActionCommand),
     MixCopy(MixCopyCommand),
     SendTapBatch(SendTapBatchCommand),
     MonitorGroup(MonitorGroupCommand),
@@ -867,6 +886,7 @@ impl Cmd {
             "mix_draft",
             "gain_compensation",
             "input_link",
+            "setup_action",
             "mix_copy",
             "send_tap_batch",
             "monitor_group",
@@ -1562,6 +1582,9 @@ pub enum Event {
             Option<Vec<openfader_core::input_processors::GuardedProcessorTargets>>,
         #[serde(default, skip_serializing_if = "is_false")]
         input_link_preview: bool,
+        /// Reviewed setup changes, including unavailable ones with a reason.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        setup_actions: Vec<openfader_core::setup_action::SetupAction>,
         #[serde(default, skip_serializing_if = "is_false")]
         input_processor_guard: bool,
         #[serde(default, skip_serializing_if = "is_false")]
@@ -1973,6 +1996,21 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         preview_id: Option<String>,
     },
+    SetupActionResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        action: String,
+        operation: String,
+        status: String,
+        message: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fields: Vec<openfader_core::setup_action::SetupField>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        review: Option<openfader_core::setup_action::SetupReview>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview_id: Option<String>,
+    },
     MixCopyResult {
         request_id: String,
         driver: String,
@@ -2124,6 +2162,7 @@ impl Event {
             Event::MixDraftResult { .. } => "mix_draft_result",
             Event::GainCompensationResult { .. } => "gain_compensation_result",
             Event::InputLinkResult { .. } => "input_link_result",
+            Event::SetupActionResult { .. } => "setup_action_result",
             Event::MixCopyResult { .. } => "mix_copy_result",
             Event::SendTapBatchResult { .. } => "send_tap_batch_result",
             Event::MonitorGroupResult { .. } => "monitor_group_result",
@@ -2273,6 +2312,9 @@ pub(crate) fn parse_session_cmd(text: &str) -> Result<(Cmd, Option<u64>), String
         }
         if tag == "input_link" && text.len() > 2048 {
             return Err("input link command too large".into());
+        }
+        if tag == "setup_action" && text.len() > 4096 {
+            return Err("setup action command too large".into());
         }
         if tag == "route_step" && text.len() > 128 * 1024 {
             return Err("routing review too large".into());

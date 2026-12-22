@@ -44,8 +44,8 @@ python3 scripts/mixer-lab/lab.py run all
 [xair-simulator](https://github.com/placidorevilla/xair-simulator). It was measured on
 an XR18 with firmware 1.26; its other five models are derived from product
 specifications, so a pass there checks our model handling, not that hardware.
-Scenarios are `processing`, `sends`, `groups`, `fx`, `routing`, `scenes`, `meters`
-and `lifecycle`. `setup xairsim` fetches only this simulator.
+Scenarios are `processing`, `sends`, `groups`, `fx`, `routing`, `scenes`, `meters`,
+`setup` and `lifecycle`. `setup xairsim` fetches only this simulator.
 
 With no models, `run` selects runnable fixtures; `all` also includes blocked
 fixtures. Exit codes: 0 passed, 1 failed, 2 explicit coverage blockers. `--quick`

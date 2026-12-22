@@ -11,6 +11,7 @@ import 'xair/processing.dart';
 import 'xair/routing.dart';
 import 'xair/scenes.dart';
 import 'xair/sends.dart';
+import 'xair/setup.dart';
 
 Future<void> main(List<String> args) async {
   final options = <String, String>{};
@@ -38,6 +39,7 @@ Future<void> main(List<String> args) async {
     'routing': probe.routingPass,
     'scenes': probe.scenesPass,
     'meters': probe.metersPass,
+    'setup': probe.setupPass,
     'lifecycle': probe.lifecyclePass,
   };
   final scenario = options['--scenario'];

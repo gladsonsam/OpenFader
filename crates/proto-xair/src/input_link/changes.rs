@@ -120,7 +120,7 @@ pub(super) fn predict(
     Ok((after, changes))
 }
 
-fn number(value: f32, unit: &str) -> String {
+pub(crate) fn number(value: f32, unit: &str) -> String {
     let digits = format!("{value:.3}");
     format!(
         "{} {unit}",
@@ -130,7 +130,7 @@ fn number(value: f32, unit: &str) -> String {
     .to_owned()
 }
 
-fn describe(
+pub(crate) fn describe(
     driver: &XAirDriver,
     sample: &Sample,
     path: &str,

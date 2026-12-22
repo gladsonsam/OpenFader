@@ -93,6 +93,7 @@ impl XAirDriver {
             (self.known_model() && strings.len() == 4 && reply.args.len() == 4)
                 .then(|| models::fader_grid(&strings[3]))
                 .flatten();
+        *self.firmware.write().unwrap() = strings.get(3).cloned().unwrap_or_default();
         if self.known_model() {
             self.native.lock().unwrap().observe(&session)?;
         }
@@ -814,6 +815,7 @@ impl XAirDriver {
         self.peer.lock().await.clear();
         *self.meter_banks.lock().unwrap() = Default::default();
         *self.fader_grid.write().unwrap() = None;
+        self.firmware.write().unwrap().clear();
         *self.facts.write().unwrap() = Some(models::offline());
         *self.meter_latest.lock().unwrap() = None;
         *self.dyn_cache.lock().await = None;
