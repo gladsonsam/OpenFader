@@ -447,7 +447,9 @@ class _MixerPageState extends State<MixerPage> {
                 stripWidth,
                 MixerStripMetrics.editStripMinWidth,
               );
-              Widget strip(MixerChannel ch) => MixerStrip(
+              Widget strip(MixerChannel ch) => ch.unavailable != null
+                  ? UnavailableStrip(key: ValueKey(ch.key), channel: ch)
+                  : MixerStrip(
                 key: ValueKey(ch.key),
                 channel: ch,
                 controller: controller,

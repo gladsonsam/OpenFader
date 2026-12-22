@@ -733,6 +733,24 @@ class EngineState {
   }
 
   List<Map<String, dynamic>> topology = [];
+
+  /// Strips of [family] this model has a connector for, counted from the
+  /// first. Every strip when the provider reports no limit.
+  static int connectedCount(Map<String, dynamic> family) =>
+      ((family['connected'] ?? family['count']) as num?)?.toInt() ?? 0;
+
+  /// False for a channel the mixer keeps in its memory but has no input for.
+  bool hasConnector(int ch) {
+    for (final family in topology) {
+      final first = (family['first'] as num?)?.toInt() ?? 0;
+      final count = (family['count'] as num?)?.toInt() ?? 0;
+      if (ch >= first && ch < first + count) {
+        return ch < first + connectedCount(family);
+      }
+    }
+    return true;
+  }
+
   List<List<int>> stereoPairs = const [];
   bool inputLinkPreview = false;
   Map<String, dynamic> routingCaps = {};

@@ -901,10 +901,13 @@ mixin _AppStoreStrips on _AppStoreContext {
   // MixerStore
   // ------------------------------------------------------------------
   @override
-  List<Strip> get assignmentStrips => List.unmodifiable(engine.strips);
+  List<Strip> get assignmentStrips => List.unmodifiable(
+    engine.strips.where((s) => engine.hasConnector(s.ch)),
+  );
 
   @override
   bool isMixerStripVisible(Strip strip) {
+    if (!engine.hasConnector(strip.ch)) return false;
     // A stale saved layer or legacy state snapshot cannot extend the current
     // provider's declared geometry. Never derive channel existence from an
     // unhydrated control value (or a permission/lock readiness bit).
@@ -968,7 +971,12 @@ mixin _AppStoreStrips on _AppStoreContext {
     }
     final built = List<Strip>.unmodifiable(
       visible
-          .where(isMixerStripVisible)
+          // A view the user saved keeps a channel this model has no input for.
+          .where(
+            (s) =>
+                isMixerStripVisible(s) ||
+                _bank.startsWith('custom:') && !engine.hasConnector(s.ch),
+          )
           .map(
             (s) => Strip(
               ch: s.ch,
@@ -1062,13 +1070,17 @@ mixin _AppStoreStrips on _AppStoreContext {
     if (cached != null) return cached;
     final Map<String, (int, int)> built = {
       for (final f in engine.topology)
-        for (var offset = 0; offset < (f['count'] as num).toInt(); offset += 16)
+        for (
+          var offset = 0;
+          offset < EngineState.connectedCount(f);
+          offset += 16
+        )
           f['key'] == 'ch'
               ? 'ch${offset ~/ 16 + 1}'
               : "${f['key']}:${(f['first'] as num).toInt() + offset}": (
             (f['first'] as num).toInt() + offset,
             (f['first'] as num).toInt() +
-                math.min(offset + 16, (f['count'] as num).toInt()),
+                math.min(offset + 16, EngineState.connectedCount(f)),
           ),
     };
     _bankRangesCache = built;

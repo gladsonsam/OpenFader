@@ -281,7 +281,8 @@ mixin _AppStoreMeters on _AppStoreContext {
               key: 'in',
               title: 'Channels',
               ladders: [
-                for (final s in engine.strips) ladder(s),
+                for (final s in engine.strips)
+                  if (engine.hasConnector(s.ch)) ladder(s),
               ],
             ),
           ]);
