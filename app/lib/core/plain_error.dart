@@ -41,6 +41,9 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
   ])) {
     return 'The connection was lost.';
   }
+  if (has(const ['not confirmed. check the mixer'])) {
+    return 'The mixer did not confirm that change.';
+  }
   if (has(const ['permission denied', 'errno = 13'])) {
     return 'This device did not allow it.';
   }

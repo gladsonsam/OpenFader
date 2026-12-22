@@ -95,12 +95,24 @@ String noteOptimistic(
   return key;
 }
 
-List<String> sweepPending(PendingMap pending, double nowMs, int timeoutMs) {
-  final expired = <String>[];
+/// Whether a control visibly jumps back from [wanted] to [actual]. Mixers
+/// round numbers to their own steps, which is not a refusal.
+bool jumpsBack(ParamValue wanted, ParamValue? actual) {
+  if (wanted is num && actual is num) {
+    final off = (wanted - actual).abs();
+    return off > .02 && off > wanted.abs() * .05;
+  }
+  return wanted is bool && actual is bool && wanted != actual ||
+      wanted is String && actual is String && wanted != actual;
+}
+
+Map<String, PendingEdit> sweepPending(
+    PendingMap pending, double nowMs, int timeoutMs) {
+  final expired = <String, PendingEdit>{};
   for (final e in pending.entries.toList()) {
     if (nowMs - e.value.atMs >= timeoutMs) {
       pending.remove(e.key);
-      expired.add(e.key);
+      expired[e.key] = e.value;
     }
   }
   return expired;
