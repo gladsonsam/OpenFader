@@ -525,7 +525,7 @@
     },
     "meters": {
       "state": "implemented",
-      "reason": "Live channel meters are implemented. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Shared scalar meter publication suppresses repeated unavailable NaN notifications while retaining availability transitions, silence, peak hold/fall and clip reset; exact-model telemetry acceptance is unchanged. Level, gain reduction, automix, output and RTA streams are renewed every two seconds because the desk stops them after five. Slot positions were compared on firmware 1.20 and with a simulator of 1.26; on other firmware the connector and DCA lanes are marked uncertain. Only connectors that the model has get a meter lane.",
+      "reason": "Live channel meters are implemented. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Shared scalar meter publication suppresses repeated unavailable NaN notifications while retaining availability transitions, silence, peak hold/fall and clip reset; exact-model telemetry acceptance is unchanged. Level, gain reduction, automix, output and RTA streams are renewed every two seconds because the desk stops them after five. Slot positions were compared on firmware 1.20 and with a simulator of 1.26; on other firmware the connector and DCA lanes are marked uncertain. Only connectors that the model has get a meter lane. The RTA can hold peaks for 1 to 8 seconds or until reset. The app holds them, because the mixer never reports its own hold time and its effect on the stream is unknown.",
       "public_note": "Live channel meters are implemented.",
       "references": [
         "crates/proto-xair/src/lib.rs",
@@ -538,7 +538,8 @@
         "crates/proto-xair/src/telemetry.rs",
         "crates/proto-xair/src/rta.rs",
         "crates/proto-xair/src/dyn_gr.rs",
-        "crates/proto-xair/src/models.rs"
+        "crates/proto-xair/src/models.rs",
+        "app/lib/core/audio_spectrum_peaks.dart"
       ],
       "acceptance": {
         "streams": "Compare every lane with an independent subscription on this model and firmware, run past ten seconds, and check that a lost connection never leaves an old level on screen."
