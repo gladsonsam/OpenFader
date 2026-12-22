@@ -1454,6 +1454,7 @@ pub enum Event {
         role: String,
         allowed_strips: Option<Vec<u16>>,
         allow_main: bool,
+        allow_main_faders: bool,
         allow_rename: bool,
         allow_recall: bool,
         allow_files: bool,

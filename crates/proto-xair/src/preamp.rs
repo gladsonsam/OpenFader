@@ -93,6 +93,17 @@ impl ActiveSource {
             phantom: self.index < 16,
         })
     }
+    /// The preamp of a source this model has, or `None` for a line input or
+    /// the USB player. Edits that do not touch a preamp work on those too.
+    fn optional_preamp(&self, model: Option<&ModelFacts>) -> anyhow::Result<Option<PreampTarget>> {
+        let present = model.is_some_and(|m| match self.index {
+            0..=15 => (self.index as u16) < m.inputs,
+            16 | 17 => true,
+            _ => false,
+        });
+        anyhow::ensure!(self.mode == 0 && present, "xair: no such analog input");
+        Ok(self.preamp(model).ok())
+    }
 }
 
 impl XAirDriver {

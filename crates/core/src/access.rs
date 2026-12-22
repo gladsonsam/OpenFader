@@ -4,7 +4,8 @@
 //! (distinct types today for audit/UI gating; same enforcement), while
 //! [`Role::Musician`] is restricted to an allow-list of strips, may not
 //! touch main LR or recall scenes, and may not rename. Their sends use the
-//! mixer's full range. Strip faders, which set the main mix, are capped at
+//! mixer's full range. Strip faders, which set the main mix, need their own
+//! right ([`Policy::with_main_faders`]) and are then capped at
 //! [`MUSICIAN_MAX_DB`] on the connected mixer's own scale.
 //!
 //! Enforcement lives in [`CheckedDriver`], which wraps any
@@ -64,6 +65,9 @@ pub struct Policy {
     /// `None` = all strips allowed; `Some(set)` = allow-list of strip ids.
     pub allowed_strips: Option<HashSet<u16>>,
     pub allow_main: bool,
+    /// Move the faders of allowed strips, which sets the main mix. Sends and
+    /// mutes do not need it.
+    pub allow_main_faders: bool,
     pub allow_rename: bool,
     pub allow_recall: bool,
     /// Desk file upload (scenes/shows to the desk). Reads (download) are
@@ -81,6 +85,7 @@ impl Policy {
             role: Role::Admin,
             allowed_strips: None,
             allow_main: true,
+            allow_main_faders: true,
             allow_rename: true,
             allow_recall: true,
             allow_files: true,
@@ -102,11 +107,18 @@ impl Policy {
             role: Role::Musician,
             allowed_strips: Some(allowed.into_iter().collect()),
             allow_main: false,
+            allow_main_faders: false,
             allow_rename: false,
             allow_recall: false,
             allow_files: false,
             max_fader: None,
         }
+    }
+
+    /// Allow or refuse moving the allowed strips' faders.
+    pub fn with_main_faders(mut self, allowed: bool) -> Self {
+        self.allow_main_faders = allowed;
+        self
     }
 
     /// Place the role's fader limit on one mixer's scale. Strip faders and
@@ -173,6 +185,18 @@ impl Policy {
 
     pub fn allow_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
         self.allow_strip(strip)?;
+        anyhow::ensure!(
+            self.allow_main_faders,
+            "role {:?}: main mix faders are locked",
+            self.role
+        );
+        self.check_level(value)
+    }
+
+    /// Unmuting a strip exposes the level it already has. This needs no right
+    /// to move the fader, but the level must be within the role's limit.
+    pub fn allow_unmute_at(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
+        self.allow_mute(strip)?;
         self.check_level(value)
     }
 
@@ -744,7 +768,9 @@ mod tests {
     #[test]
     fn musician_cap_matches_minus_10db() {
         let cap = |position: fn(f32) -> anyhow::Result<f32>| {
-            Policy::musician([0]).with_level_limit(position)
+            Policy::musician([0])
+                .with_main_faders(true)
+                .with_level_limit(position)
         };
         let policy = cap(|db| Ok((db + 30.0) / 40.0));
         policy.allow_fader(StripId(0), 0.5).unwrap();

@@ -1,5 +1,6 @@
 //! Capture the gain of the active signal only. Shared physical sources are
 //! read once and retained in the same ordered observation as the channel.
+//! Line inputs and the USB player have no gain to capture.
 use super::*;
 use anyhow::{Context, Result};
 use input_link::sample::Sample;
@@ -25,8 +26,9 @@ pub(crate) async fn pin(
             continue;
         }
         let index = sample.int(&format!("{root}/config/insrc"))?;
-        let target = ActiveSource { mode, index }.preamp(model)?;
-        heads.insert(headamp::headamp_gain(target.headamp), target);
+        if let Some(target) = (ActiveSource { mode, index }).optional_preamp(model)? {
+            heads.insert(headamp::headamp_gain(target.headamp), target);
+        }
     }
     let rows = heads
         .iter()
@@ -62,19 +64,22 @@ pub(crate) struct Level {
 }
 
 impl Level {
+    /// `None` when the source has no gain that this driver can read.
     pub(crate) fn new(
         model: Option<&ModelFacts>,
         strip: StripId,
         source: &ActiveSource,
-    ) -> Result<Self> {
+    ) -> Result<Option<Self>> {
         let ch = addrs::channel_in(strip.0, addrs::INPUT_CHANNELS)?;
         let (path, physical) = if source.mode == 1 {
             (input::preamp_rtntrim(ch), None)
         } else {
-            let target = source.preamp(model)?;
+            let Some(target) = source.optional_preamp(model)? else {
+                return Ok(None);
+            };
             (headamp::headamp_gain(target.headamp), Some(target))
         };
-        Ok(Self { path, physical })
+        Ok(Some(Self { path, physical }))
     }
 
     pub(crate) async fn read(&self, driver: &XAirDriver) -> Result<OscType> {

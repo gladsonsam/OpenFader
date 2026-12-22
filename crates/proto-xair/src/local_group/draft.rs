@@ -41,14 +41,17 @@ impl XAirDriver {
             .reviewed_input_level(session, generation, strip, &source)
             .await?;
         // A rebase compares both selectors, the active bank and the exact
-        // gain/trim. The physical address and revisions stay in the private
+        // gain/trim, which a line input does not have. The physical address and revisions stay in the private
         // live identity and never become authority in a local document.
         let analog = input
             .selectors
             .get("analog")
             .context("Missing input source")?;
         let usb = input.selectors.get("usb").context("Missing USB source")?;
-        let witness = format!("v1:{mode}:{analog}:{usb}:{:08x}", level.2);
+        let gain = level
+            .as_ref()
+            .map_or_else(|| "none".to_owned(), |level| format!("{:08x}", level.2));
+        let witness = format!("v1:{mode}:{analog}:{usb}:{gain}");
         Ok((
             serde_json::json!([revision, input.selectors, level]),
             witness,
