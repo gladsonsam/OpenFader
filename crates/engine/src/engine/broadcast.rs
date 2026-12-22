@@ -16,9 +16,10 @@ impl Engine {
         if matches!(event, Event::Locks { .. }) {
             return self.publish_locks(None);
         }
+        let repeats = matches!(&event, Event::State { repeats_params: true, .. });
         let shared = SharedEvent::new(event);
         let clients = self.clients.read().unwrap();
-        for entry in clients.values() {
+        for entry in clients.values().filter(|e| !(repeats && e.strip_params)) {
             Self::push_to(entry, shared.clone());
         }
         drop(clients);

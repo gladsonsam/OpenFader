@@ -380,6 +380,9 @@ pub(super) struct ClientEntry {
     /// One reduction and one automix frame per tick instead of one per
     /// channel. Set by `hello {"meter_batches":true}`; default off.
     pub(super) meter_batches: bool,
+    /// No full `state` after a name, fader or mute write. Set by
+    /// `hello {"strip_params":true}`; default off.
+    pub(super) strip_params: bool,
     /// Whether this client already holds the full `caps` catalogue. Attach
     /// queues the slim caps (essentials lane only, see
     /// [`Engine::caps_slim_message`]); the first `hello` completes it with
