@@ -6,12 +6,17 @@ use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+pub(crate) type Heads =
+    std::sync::Arc<[std::sync::atomic::AtomicI32; addrs::INPUT_CHANNELS as usize]>;
+
 #[derive(Default)]
 pub(crate) struct Cache {
     sample: tokio::sync::Mutex<Option<(Instant, Bank)>>,
     pub(crate) changes: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(crate) gain_revisions:
         std::sync::Arc<[std::sync::atomic::AtomicU64; addrs::INPUT_CHANNELS as usize]>,
+    /// Mic input each channel listens to right now, or -1.
+    pub(crate) heads: Heads,
     // A preset can patch several independent rows from a single review.
     // Revoke only the rows whose own selectors changed, even on reversal.
     pub(crate) routes:

@@ -172,7 +172,7 @@ impl Engine {
                     self.invalidate_preamp(strip, received, param == "_preamp_routes_dirty", false);
                 }
             } else if usize::from(ch) < count {
-                self.invalidate_preamp(ch, received, true, false);
+                self.invalidate_preamp(ch, received, param == "_preamp_routes_dirty", false);
             }
             return;
         }

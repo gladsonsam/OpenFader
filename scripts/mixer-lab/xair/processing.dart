@@ -671,6 +671,26 @@ extension XairProcessing on XairProbe {
         }
       }
     });
+    await check('A 48 V change is shown first on its own channel', () async {
+      final n = console.micPreamps, ch = strip('ch', n);
+      final path = '/headamp/${'$n'.padLeft(2, '0')}/phantom';
+      await _deskSource(ch, n - 1, 'Mic $n');
+      await remember(path);
+      await barrier();
+      for (final on in [1, 0]) {
+        await native.write(path, on);
+        final watch = Stopwatch()..start();
+        await until(
+          () =>
+              _value(ch, 'phantom') == (on == 1) &&
+              _value(ch, 'xair:preamp_state') != null,
+          'Mic $n 48 V',
+        );
+        final took = watch.elapsedMilliseconds;
+        print('Mic $n 48 V shown after $took ms');
+        require(took < 1000, 'Mic $n 48 V took $took ms');
+      }
+    });
     await check('Gain follows the source, not the channel', () async {
       final last = console.micPreamps;
       await _deskSource(ch1, last - 1, 'Mic $last');
