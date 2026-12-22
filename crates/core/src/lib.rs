@@ -19,6 +19,16 @@ macro_rules! diagnostic {
     }};
 }
 
+/// Why a driver does not use a mixer whose model is missing from its table.
+/// The app shows this sentence as it is.
+pub fn unsupported_model(family: &str, model: &str) -> String {
+    if model.trim().is_empty() {
+        format!("A mixer without a model name is not a supported {family} model.")
+    } else {
+        format!("\"{model}\" is not a supported {family} model.")
+    }
+}
+
 pub mod access;
 pub mod console_controls;
 pub mod destinations;
