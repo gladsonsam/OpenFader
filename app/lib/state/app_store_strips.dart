@@ -1730,7 +1730,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     ]);
     final allowed = List<MixerBusRow>.unmodifiable(
       built.where(
-        (row) => accessTargetAllowed(_processingTargetForAccessBus(row.id)),
+        (row) => _mixViewAllowed(row.id),
       ),
     );
     _busRowsCache = allowed;
@@ -2045,7 +2045,7 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   void selectBus(String id) {
-    if (!accessTargetAllowed(_processingTargetForAccessBus(id))) return;
+    if (!_mixViewAllowed(id)) return;
     if (_busId == id || !busRows.any((row) => row.id == id)) return;
     _panMotions.clear();
     _mixLayerRevision++;
