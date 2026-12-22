@@ -141,6 +141,7 @@ class _MixerPageState extends State<MixerPage> {
 
   @override
   void dispose() {
+    widget.controller.clearTouches();
     _gestures.dispose();
     if (!widget.personalMix) {
       widget.controller.scrollOffset = _scroll.hasClients ? _scroll.offset : 0;
@@ -683,7 +684,14 @@ class _MixerPageState extends State<MixerPage> {
       BarActions(onNavigate: widget.onNavigate, onOpenTools: widget.onHome);
 
   @override
-  Widget build(BuildContext context) => Material(
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: (event) => widget.controller.touch(event.pointer, true),
+    onPointerUp: (event) => widget.controller.touch(event.pointer, false),
+    onPointerCancel: (event) => widget.controller.touch(event.pointer, false),
+    child: _page(context),
+  );
+
+  Widget _page(BuildContext context) => Material(
     key: _body,
     color: ConsolePalette.of(context).background,
     child: SafeArea(

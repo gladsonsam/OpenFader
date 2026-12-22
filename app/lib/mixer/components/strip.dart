@@ -16,6 +16,7 @@ import '../strip_layout.dart';
 import 'banks.dart';
 import 'custom_button.dart';
 import 'fader.dart';
+import 'hold_to_edit.dart';
 import 'layout_gestures.dart';
 import 'nameplate.dart';
 import 'pan.dart';
@@ -595,21 +596,32 @@ class _MixerStripState extends State<MixerStrip> {
           isMaster || personal || chIndex == null || !has(chIndex)
           ? const SizedBox.shrink()
           : build();
+      // Not on what a hand rests on: levels, pan, Mute, Solo and own buttons.
+      Widget hold(StripElement row, Widget child) => personal || edit != null
+          ? child
+          : HoldToEdit(
+              controller: controller,
+              onEdit: () => controller.edit.beginAtRow(ch, row),
+              child: child,
+            );
       final rows = <StripElement, Widget>{
         StripElement.processing: place(
           StripElement.processing,
-          IgnorePointer(
-            ignoring: personal,
-            child: ExcludeSemantics(
-              excluding: personal,
-              child: MixerProcessingCell(
-                channel: ch,
-                controller: controller,
-                previews: previews,
-                showPhantom: layout.showPhantom,
-                showGainValue: layout.showGainValue,
-                roomy: roomy,
-                onOpen: _openProcessing,
+          hold(
+            StripElement.processing,
+            IgnorePointer(
+              ignoring: personal,
+              child: ExcludeSemantics(
+                excluding: personal,
+                child: MixerProcessingCell(
+                  channel: ch,
+                  controller: controller,
+                  previews: previews,
+                  showPhantom: layout.showPhantom,
+                  showGainValue: layout.showGainValue,
+                  roomy: roomy,
+                  onOpen: _openProcessing,
+                ),
               ),
             ),
           ),
@@ -652,10 +664,13 @@ class _MixerStripState extends State<MixerStrip> {
           StripElement.source,
           part(
             controller.store.stripHasSource,
-            () => StripSourceCell(
-              channel: ch,
-              store: controller.store,
-              onTap: () => _openProcessing(ChannelTab.input),
+            () => hold(
+              StripElement.source,
+              StripSourceCell(
+                channel: ch,
+                store: controller.store,
+                onTap: () => _openProcessing(ChannelTab.input),
+              ),
             ),
           ),
         ),
@@ -663,10 +678,13 @@ class _MixerStripState extends State<MixerStrip> {
           StripElement.automix,
           part(
             controller.store.stripHasAutomix,
-            () => StripAutomixCell(
-              channel: ch,
-              store: controller.store,
-              onTap: () => _openProcessing(ChannelTab.input),
+            () => hold(
+              StripElement.automix,
+              StripAutomixCell(
+                channel: ch,
+                store: controller.store,
+                onTap: () => _openProcessing(ChannelTab.input),
+              ),
             ),
           ),
         ),
@@ -674,10 +692,13 @@ class _MixerStripState extends State<MixerStrip> {
           StripElement.groups,
           part(
             controller.store.stripHasGroups,
-            () => StripGroupsCell(
-              channel: ch,
-              store: controller.store,
-              onTap: () => _openProcessing(ChannelTab.input),
+            () => hold(
+              StripElement.groups,
+              StripGroupsCell(
+                channel: ch,
+                store: controller.store,
+                onTap: () => _openProcessing(ChannelTab.input),
+              ),
             ),
           ),
         ),
@@ -772,8 +793,16 @@ class _MixerStripState extends State<MixerStrip> {
             onRename: personal ? null : _nameplateRename(isMaster, chIndex),
             // The name of the master chooses the mix.
             gestures: isMaster
-                ? standardNameGestures
+                ? (
+                    tap: standardNameGestures.tap,
+                    doubleTap: NameAction.none,
+                    hold: NameAction.layout,
+                  )
                 : PrefsService.instance.nameGestures,
+            onEditLayout: () {
+              if (!controller.canHoldToEdit) return;
+              controller.edit.beginAtRow(ch, StripElement.nameplate);
+            },
             onMute: () => toggleStripMute(context, controller, ch, ready),
             onSolo: () => toggleStripSolo(context, controller, ch, ready),
           ),

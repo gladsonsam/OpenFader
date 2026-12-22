@@ -7,6 +7,7 @@ import '../../widgets/channel_symbol.dart';
 import '../controller.dart';
 import '../surface_layout.dart';
 import 'banks.dart' show mixerSoloAction, showMixTools;
+import 'hold_to_edit.dart';
 import 'layout_setup_menu.dart';
 import 'talkback_key.dart';
 
@@ -26,6 +27,9 @@ class BarActions {
   final VoidCallback? onHome;
   final String? pageTitle;
   final VoidCallback? onOpenTools, onSnapshotSteps, onRecorder, onEditLayout;
+
+  /// Opens the layout editor at a key.
+  final ValueChanged<BarItem>? onEditKey;
   final BarActivity? activity;
 
   /// Null when the mixer has no talkback to switch.
@@ -41,6 +45,7 @@ class BarActions {
     this.onSnapshotSteps,
     this.onRecorder,
     this.onEditLayout,
+    this.onEditKey,
     this.activity,
     this.talkback,
     this.unavailable = const {},
@@ -150,7 +155,19 @@ class BarKey extends StatelessWidget {
     if (item != BarItem.talkback ||
         talkback == null ||
         actions.unavailable[item] != null) {
-      return _key(context);
+      final edit = actions.onEditKey;
+      // Holding these already does something, or could end what is heard.
+      if (edit == null ||
+          item == BarItem.solo ||
+          item == BarItem.talkback ||
+          item == BarItem.tools && !tile && actions.onSnapshotSteps != null) {
+        return _key(context);
+      }
+      return HoldToEdit(
+        controller: controller,
+        onEdit: () => edit(item),
+        child: _key(context),
+      );
     }
     return TalkbackKey(
       talkback: talkback,

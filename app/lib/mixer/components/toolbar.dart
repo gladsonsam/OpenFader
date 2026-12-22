@@ -13,6 +13,7 @@ import '../../u4law.dart';
 import '../../ui/console.dart';
 import '../surface_layout.dart' show BarItem;
 import 'bar_keys.dart';
+import 'hold_to_edit.dart';
 import 'monitor_group.dart' show showMonitorGroups;
 
 class MixerToolbar extends StatelessWidget {
@@ -114,7 +115,8 @@ class MixerToolbar extends StatelessWidget {
     );
   }
 
-  bool get _silent => controller.connected && controller.store.engine.mixerSilent;
+  bool get _silent =>
+      controller.connected && controller.store.engine.mixerSilent;
 
   Widget _page() => switch (controller.spill) {
     final spill? => _SpillButton(controller, spill),
@@ -1062,28 +1064,32 @@ class _PageButton extends StatelessWidget {
       onTap: open,
       child: InkWell(
         onTap: open,
-        child: SizedBox(
-          height: AppDesign.touchTarget,
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: mixerType(
-                    context,
-                    AppDesign.caption,
-                    weight: FontWeight.w600,
+        child: HoldToEdit(
+          controller: controller,
+          onEdit: () => controller.edit.beginAtPage(controller.selectionKey),
+          child: SizedBox(
+            height: AppDesign.touchTarget,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: mixerType(
+                      context,
+                      AppDesign.caption,
+                      weight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-              Icon(
-                Icons.expand_more,
-                size: AppDesign.removeIconSize,
-                color: ConsolePalette.of(context).mutedText,
-              ),
-            ],
+                Icon(
+                  Icons.expand_more,
+                  size: AppDesign.removeIconSize,
+                  color: ConsolePalette.of(context).mutedText,
+                ),
+              ],
+            ),
           ),
         ),
       ),

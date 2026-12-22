@@ -1583,10 +1583,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     },
   );
 
-  void _editLayout() {
+  void _editLayout([BarItem? key]) {
     _settingsSection = null;
     _go(AppTab.mixer);
-    _mixer.edit.begin();
+    key == null ? _mixer.edit.begin() : _mixer.edit.beginAtKey(key);
   }
 
   Talkback? get _talkback {
@@ -1623,6 +1623,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           : null,
       onRecorder: () => _go(AppTab.recorder),
       onEditLayout: _editLayout,
+      onEditKey: _needsMixer(AppTab.mixer) ? null : _editLayout,
       activity: _activity(context),
       talkback: _talkback,
       unavailable: {

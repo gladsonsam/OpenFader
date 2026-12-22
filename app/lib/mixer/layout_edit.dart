@@ -14,6 +14,9 @@ enum EditTab {
 /// The change that led to [setup] was made on page [from] and left [page] open.
 typedef _EditState = ({MixerSetup setup, String from, String page});
 
+/// What an edit was opened at: a row of one strip, or a key of the bars.
+typedef EditSpot = ({String? channel, StripElement? row, BarItem? key});
+
 /// Edit mode of the mixer. Every change makes a new [MixerSetup]; undo and
 /// redo walk the list of them. Nothing here is sent to the mixer, and nothing
 /// is saved before [done].
@@ -127,8 +130,42 @@ class LayoutEdit {
     _mixer._layersChanged();
   }
 
+  EditSpot? _spot;
+
+  /// Begin with the tools of [row] on the strip [channel].
+  void beginAtRow(MixerChannel channel, StripElement row) {
+    // The main strip has no place of its own to change.
+    if (channel.master && row == StripElement.nameplate) {
+      begin(EditTab.strips);
+      if (_active) target(kind: StripKind.main);
+      return;
+    }
+    begin();
+    if (_active) _spot = (channel: channel.key, row: row, key: null);
+  }
+
+  void beginAtKey(BarItem key) {
+    begin(EditTab.bars);
+    if (_active) _spot = (channel: null, row: null, key: key);
+  }
+
+  Future<void> beginAtPage(String key) async {
+    await _mixer.openPage(key);
+    begin(EditTab.pages);
+  }
+
+  /// Whether the edit was opened at [spot]. The part itself then calls
+  /// [arrive], once it is on screen.
+  bool isAt(EditSpot spot) => _spot == spot;
+  bool arrive(EditSpot spot) {
+    if (_spot != spot || !_active) return false;
+    _spot = null;
+    return true;
+  }
+
   void open(EditTab? next) {
     _pointing = null;
+    _spot = null;
     tab = next;
     lastTab = next ?? lastTab;
     _mixer._editChanged();
@@ -176,6 +213,7 @@ class LayoutEdit {
   }
 
   void _clear() {
+    _spot = null;
     final held = _held;
     _held = null;
     _pointing = null;

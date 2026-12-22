@@ -10,6 +10,7 @@ import '../surface_layout.dart';
 import 'banks.dart';
 import 'bar_keys.dart';
 import 'custom_button.dart';
+import 'hold_to_edit.dart';
 import 'layout_panel.dart' show showMixerPages;
 
 /// Sidebar of the mixer: Mute groups, Pages and Outputs, so a page or an
@@ -270,14 +271,16 @@ class _MixerRailState extends State<MixerRail> {
                 if (pages.isNotEmpty) heading('Pages'),
                 grid([
                   for (var i = 0; i < shownPages; i++)
-                    key(pages[i].page.name,
+                    HoldToEdit(controller: controller,
+                        onEdit: () => controller.edit.beginAtPage(pages[i].key),
+                        child: key(pages[i].page.name,
                         () => pick == null
                             ? controller.openPage(pages[i].key)
                             : pick(ButtonAction(ButtonKind.page, pages[i].key,
                                 pages[i].page.name)),
                         on: pages[i].key == selection,
                         toggle: true,
-                        semanticLabel: 'Page ${pages[i].page.name}'),
+                        semanticLabel: 'Page ${pages[i].page.name}')),
                   if (morePages)
                     Builder(
                         builder: (anchor) {

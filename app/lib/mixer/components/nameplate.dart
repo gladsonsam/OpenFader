@@ -40,7 +40,7 @@ class MixerNameplate extends StatelessWidget {
 
   /// Which action a gesture starts, and what mute and solo do.
   final NameGestures gestures;
-  final VoidCallback? onMute, onSolo;
+  final VoidCallback? onMute, onSolo, onEditLayout;
   const MixerNameplate(
       {super.key,
       required this.channel,
@@ -61,7 +61,8 @@ class MixerNameplate extends StatelessWidget {
       this.onOpenAt,
       this.gestures = standardNameGestures,
       this.onMute,
-      this.onSolo});
+      this.onSolo,
+      this.onEditLayout});
   @override
   Widget build(BuildContext context) => Semantics(
       button: !readOnly,
@@ -209,6 +210,7 @@ class MixerNameplate extends StatelessWidget {
               NameAction.channel => onOpen,
               NameAction.mute => onMute,
               NameAction.solo => onSolo,
+              NameAction.layout => onEditLayout,
               NameAction.select || NameAction.none => null,
             };
 

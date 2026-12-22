@@ -239,6 +239,19 @@ class StripEditOverlay extends StatelessWidget {
               AppDesign.spaceLg,
         );
 
+  /// Opens what a hold on the mixer asked for, once it is on screen.
+  void _arrive(
+    BuildContext anchor,
+    StripElement row,
+    ValueChanged<BuildContext> show,
+  ) {
+    final spot = (channel: channel.key, row: row, key: null);
+    if (!_edit.isAt(spot)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (anchor.mounted && _edit.arrive(spot)) show(anchor);
+    });
+  }
+
   ButtonPlace get _buttonPlace => (sidebar: false, strip: channel.key);
 
   /// An empty place for a button is there to put one in.
@@ -500,64 +513,70 @@ class StripEditOverlay extends StatelessWidget {
     StripElement row, {
     required bool chosen,
   }) => Builder(
-        builder: (anchor) => Semantics(
-          button: true,
-          label: 'Edit ${_label(row)} row',
-          child: MouseRegion(
-            cursor: SystemMouseCursors.grab,
-            child: Listener(
-              onPointerDown: (event) => gestures.press(
-                context,
-                event,
-                (at) => _liftRow(row, at),
-                axis: scrolls && event.kind != PointerDeviceKind.mouse
-                    ? null
-                    : Axis.vertical,
-                patient: scrolls,
-              ),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => _tap(anchor, row),
-                child: _face(palette, row, chosen: chosen),
-              ),
+    builder: (anchor) {
+      _arrive(anchor, row, (anchor) => _tap(anchor, row));
+      return Semantics(
+        button: true,
+        label: 'Edit ${_label(row)} row',
+        child: MouseRegion(
+          cursor: SystemMouseCursors.grab,
+          child: Listener(
+            onPointerDown: (event) => gestures.press(
+              context,
+              event,
+              (at) => _liftRow(row, at),
+              axis: scrolls && event.kind != PointerDeviceKind.mouse
+                  ? null
+                  : Axis.vertical,
+              patient: scrolls,
+            ),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _tap(anchor, row),
+              child: _face(palette, row, chosen: chosen),
             ),
           ),
         ),
       );
+    },
+  );
 
   Widget _name(BuildContext context, ConsolePalette palette) {
     final fixed = channel.master;
     return Builder(
-      builder: (anchor) => Semantics(
-        button: !fixed,
-        label: fixed
-            ? 'Move ${channel.name}'
-            : 'Move, pin or remove ${channel.name}',
-        child: MouseRegion(
-          cursor: SystemMouseCursors.grab,
-          child: Listener(
-            onPointerDown: (event) => gestures.press(context, event, onLift),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: fixed ? null : () => _channelTools(anchor),
-              child: _face(
-                palette,
-                StripElement.nameplate,
-                child: Align(
-                  alignment: Alignment.topRight,
-                  child: Icon(
-                    index == null && !fixed
-                        ? Icons.push_pin
-                        : Icons.drag_indicator,
-                    size: AppDesign.iconSize,
-                    color: palette.text,
+      builder: (anchor) {
+        _arrive(anchor, StripElement.nameplate, _channelTools);
+        return Semantics(
+          button: !fixed,
+          label: fixed
+              ? 'Move ${channel.name}'
+              : 'Move, pin or remove ${channel.name}',
+          child: MouseRegion(
+            cursor: SystemMouseCursors.grab,
+            child: Listener(
+              onPointerDown: (event) => gestures.press(context, event, onLift),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: fixed ? null : () => _channelTools(anchor),
+                child: _face(
+                  palette,
+                  StripElement.nameplate,
+                  child: Align(
+                    alignment: Alignment.topRight,
+                    child: Icon(
+                      index == null && !fixed
+                          ? Icons.push_pin
+                          : Icons.drag_indicator,
+                      size: AppDesign.iconSize,
+                      color: palette.text,
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

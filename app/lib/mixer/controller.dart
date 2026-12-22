@@ -149,6 +149,24 @@ class MixerController extends ChangeNotifier {
     faderTouchActive.value = _heldFaderPointers.isNotEmpty;
   }
 
+  final _touches = <int>{};
+
+  /// Every finger on the mixer, whatever it is on.
+  void touch(int pointer, bool down) =>
+      down ? _touches.add(pointer) : _touches.remove(pointer);
+  void clearTouches() => _touches.clear();
+  bool touchedBeside(int? pointer) =>
+      faderTouchActive.value || _touches.any((other) => other != pointer);
+
+  /// Whether holding a part of the mixer opens the editor at it. A musician
+  /// does not get it, nor anyone while the limits of this device are locked.
+  bool get canHoldToEdit =>
+      !edit.active &&
+      _spill == null &&
+      store.engine.strips.isNotEmpty &&
+      store.engine.clientPolicy?.role != 'musician' &&
+      !store.accessLocked;
+
   /// Readout focus is independent of strip selection. Focus changes rebuild
   /// only the toolbar; control writes retain their existing store behavior.
   final readoutFocus = ValueNotifier<MixerReadoutFocus>(_noFocus);
