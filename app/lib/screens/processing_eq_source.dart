@@ -106,10 +106,7 @@ void _showSourcePicker(
       listenable: Listenable.merge([store, store.audioSpectrum]),
       builder: (context, child) => valid()
           ? child!
-          : TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Source changed'),
-            ),
+          : ConsoleButton(label: 'Source changed', variant: ConsoleButtonVariant.quiet, onPressed: () => Navigator.pop(context)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 352),
         child: ListView(
