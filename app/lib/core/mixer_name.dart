@@ -7,6 +7,9 @@ abstract interface class MixerNameStore implements Listenable {
   String get currentMixerName;
   String get currentMixerModel;
   String? get mixerNameUnavailable;
+
+  /// Whether this mixer can be renamed at all.
+  bool get mixerNameOffered;
   Future<MixerNameTarget> readMixerName();
   bool mixerNameIsCurrent(MixerNameTarget target);
   bool mixerNameChanged(MixerNameTarget target);

@@ -21,6 +21,9 @@ typedef GainFaderEdit = ({
 
 abstract interface class GainFaderStore {
   bool get gainFadersAvailable;
+
+  /// Whether this mixer can show its gains on the faders at all.
+  bool get gainFadersOffered;
   Object? get gainFaderContext;
   bool gainFaderApplies(int ch);
   Map<String, dynamic>? gainPresentationFor(int ch);

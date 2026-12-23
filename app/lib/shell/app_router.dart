@@ -2113,6 +2113,25 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
+  /// Keys for what this mixer does not have. Kept while the mixer is away, so
+  /// no key moves.
+  Set<BarItem> _absent = const {BarItem.talkback};
+
+  Set<BarItem> _absentKeys() {
+    final engine = widget.store.engine;
+    if (!engine.connected || !engine.capsReady) return _absent;
+    // The switch of the talkback is read while the mixer loads.
+    final loading = engine.loadProgress?.finished == false;
+    return _absent = {
+      if (engine.fx.isEmpty && engine.fxSlotCount == 0) BarItem.effects,
+      if (engine.routingCaps['supported'] == false) BarItem.routing,
+      if (_talkback == null &&
+          (!loading || _absent.contains(BarItem.talkback)))
+        BarItem.talkback,
+      if (!hasMixTools(_mixer)) BarItem.mixTools,
+    };
+  }
+
   BarActions _barActions(BuildContext context) {
     final engine = widget.store.engine;
     final waiting = _needsMixer(_tab);
@@ -2137,6 +2156,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       onEditKey: _needsMixer(AppTab.mixer) ? null : _editLayout,
       activity: _activity(context),
       talkback: _talkback,
+      absent: _absentKeys(),
       unavailable: {
         if (_needsMixer(AppTab.mixer))
           for (final item in const [
@@ -2149,13 +2169,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ])
             item: 'Connect a mixer first.',
         if (known && engine.fx.isEmpty)
-          BarItem.effects: 'This mixer has no effects.',
-        if (known && engine.routingCaps['supported'] == false)
-          BarItem.routing: 'This mixer has no routing to change.',
+          BarItem.effects: 'The effects are not read yet.',
         if (widget.api is! HostTransport)
           BarItem.recorder: 'Recording is not possible on this device.',
         if (known && _talkback == null)
-          BarItem.talkback: 'This mixer has no talkback to switch here.',
+          BarItem.talkback: 'The talkback is not read yet.',
         if (!known) BarItem.talkback: 'Connect a mixer to talk.',
         if (engine.strips.isEmpty)
           for (final item in const [BarItem.layout, BarItem.setups])
@@ -2179,8 +2197,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// What the mixer had when it was last here, so no tile moves while it is
   /// away.
   bool _hasSnapshotSteps = false,
-      _hasConsoleControls = false,
-      _hasTalkback = false;
+      _hasConsoleControls = false;
 
   Widget _pageContent(AppTab t, AppStore store) {
     if (store.engine.connected && store.engine.capsReady) {
@@ -2188,7 +2205,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         store.engine.driver,
       ).supportsSnapshotSteps;
       _hasConsoleControls = store.engine.consoleControls;
-      _hasTalkback = _talkback != null;
     }
     if (t == AppTab.scenes && store.blockedAccess.isNotEmpty) {
       return Center(
@@ -2240,7 +2256,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.home => WorkspaceHome(
         snapshotSteps: _hasSnapshotSteps,
         consoleControls: _hasConsoleControls,
-        talkback: _hasTalkback,
+        absent: _absentKeys(),
         setups:
             PrefsService.instance.layoutSetups(_mixer.mixerScope).length > 1,
         onSnapshotSteps: snapshotStepShortcut(

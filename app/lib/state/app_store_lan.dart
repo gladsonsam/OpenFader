@@ -36,6 +36,9 @@ mixin _AppStoreLan on _AppStoreContext {
   int _lanSequence = 0;
 
   @override
+  bool get lanOffered => engine.offers('stored_lan');
+
+  @override
   String? get lanUnavailable {
     if (!engine.connected ||
         engine.linkState != 'connected' ||

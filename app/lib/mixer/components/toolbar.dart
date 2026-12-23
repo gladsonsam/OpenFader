@@ -55,7 +55,9 @@ class MixerToolbar extends StatelessWidget {
   List<BarItem> _items(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     return BarItem.fit(
-      controller.surface.bar(rail: BarMetrics.hasSidebar(size)),
+      actions.shown(
+        controller.surface.bar(rail: BarMetrics.hasSidebar(size)),
+      ),
       BarMetrics.room(size),
     );
   }
