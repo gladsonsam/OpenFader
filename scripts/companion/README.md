@@ -63,6 +63,14 @@ the first mutation, execute sequentially and stop at the first failed receipt;
 partial application remains possible and no rollback is claimed. Host instance
 changes invalidate pending actions and stop remaining macro steps.
 
+A press acts soon or not at all. While the host is away, starts again or answers
+slowly, a press waits for up to 2 seconds and then ends with an error in
+`last_error`. It never acts later when the host is back. The mixer may be silent
+for up to a second more before a mute is given up. Reading the snapshots before a
+native recall is not part of that time. Presses reach the mixer in the order in
+which they were made. A macro stops when one of its steps takes longer than
+2 seconds. The time limit in the host needs a host, CLI and module that all have it.
+
 Set capacity roots to a JSON array such as `["C:\\","D:\\"]` on Windows.
 Only explicit drive roots are accepted there. A read-only PowerShell
 `DriveInfo` query obtains available/total bytes. Missing drives report an error;
@@ -143,7 +151,10 @@ host. Keep an uncertain ID for diagnosis instead of pressing again blindly.
 
 The process holds one WebSocket session and refreshes engine and recorder state
 with GET every 750 ms. Levels come from that session, so they do not wait for a
-refresh. Polling does not spend the 4096 mutation receipt budget.
+refresh.
+
+Feedback has `clock_ms`, the clock of the host. A request may carry `made_ms`, the
+time of its press on that clock. The host does not start one older than 2 seconds.
 
 Section export configuration is `{"take_id":"take","channels":[0,1]}`.
 Channels are explicit recording interface indices, starting at zero. The host
