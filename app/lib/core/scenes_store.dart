@@ -23,6 +23,27 @@ String recallTitle(String target) => 'Recall $target?';
 const recallDetail = 'Can change live levels, routing and locked strips.';
 const recallLabel = 'Recall once';
 
+/// How long the levels can take on a full recall, in ms.
+const usualFade = 400;
+const recallFades = [
+  (0, 'At once'),
+  (usualFade, '0.4 s'),
+  (1000, '1 s'),
+  (2000, '2 s'),
+  (5000, '5 s'),
+  (10000, '10 s'),
+];
+
+extension RecallNote on ScenesStore {
+  /// What a full recall can do, for the question before it.
+  String get recallNote {
+    final ms = fadeMs;
+    return ms == null || ms <= usualFade
+        ? recallDetail
+        : '$recallDetail Levels move in ${ms ~/ 1000} s.';
+  }
+}
+
 // Implemented by the shell over the engine or a fixture sim.
 abstract class ScenesStore extends ChangeNotifier
     implements NativeLibraryStore {
@@ -72,6 +93,11 @@ abstract class ScenesStore extends ChangeNotifier
   /// Whether single settings of a scene can be recalled on this mixer.
   bool get selectiveRecallOffered => true;
   String? get fullRecallUnavailable => 'Unavailable';
+
+  /// How long the levels take, in ms. Null where that cannot be chosen.
+  int? get fadeMs => null;
+  void setFade(int ms) {}
+
   LocalRecallNotice? get recallNotice => null;
   void dismissRecallNotice() {}
   bool get canStopRecall => false;

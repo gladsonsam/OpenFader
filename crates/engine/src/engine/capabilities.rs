@@ -264,6 +264,7 @@ impl Engine {
             ("mixer_name", drv.mixer_name_changes().is_some()),
             ("stored_lan", drv.lan_capabilities().is_some()),
             ("mixer_check", drv.can_be_checked()),
+            ("scene_fade", drv.fades_scene_levels()),
         ]
         .into_iter()
         .filter(|(_, present)| *present)

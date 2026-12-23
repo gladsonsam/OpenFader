@@ -869,6 +869,10 @@ class PrefsService extends ChangeNotifier {
     _applyWakeLock();
   }
 
+  /// How long the levels take on a recall, in ms.
+  int get recallFade => _prefs?.getInt('openfader.recallFade') ?? 400;
+  Future<void> setRecallFade(int ms) => _set('openfader.recallFade', ms);
+
   bool get followSelection =>
       _prefs?.getBool('openfader.followSelection') ?? false;
   Future<void> setMeterRate(int v) => _set('openfader.meterRate', v);
@@ -926,6 +930,7 @@ class PrefsService extends ChangeNotifier {
       'openfader.selectOnFaderTouch',
       'openfader.followLastSolo',
       'openfader.followSelection',
+      'openfader.recallFade',
       'openfader.nameTap',
       'openfader.nameDoubleTap',
       'openfader.nameHold',

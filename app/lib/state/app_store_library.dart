@@ -118,7 +118,8 @@ mixin _AppStoreLibrary on _AppStoreContext {
       !PrefsService.instance.accessSaving;
 
   Future<LocalRecallResult> requestLocalLibraryRecall(
-      LocalRecallTarget target, Object owner, bool Function() current) {
+      LocalRecallTarget target, Object owner, bool Function() current,
+      {int? fadeMs}) {
     const cancelled = LocalRecallResult.refused('Selection or access changed.');
     if (!_recallAllowed || libraryPending || !current() ||
         target.revision != engine.localLibrary?.revision ||
@@ -128,7 +129,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
     final request = _LibraryRecall(
         'recall-$_libraryClientNonce-${++_libraryId}', owner, _clientId,
         engine.session, engine.driver, engine.syncEpoch!, controlAccessEpoch,
-        target, _nowMs() + 90000);
+        target, _nowMs() + 90000 + (fadeMs ?? 0));
     _libraryRecalls.add(request);
     notifyListeners();
     // Synchronous listeners can invalidate the reviewed target or owner.
@@ -142,7 +143,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
       return request.done.future;
     }
     final command = Cmds.localLibraryRecall(
-        request.id, request.driver, request.epoch, target);
+        request.id, request.driver, request.epoch, target, fadeMs: fadeMs);
     request.sent = true;
     // Transport acceptance is not the engine's terminal receipt.
     unawaited(_command(request.client, command).catchError((Object _) {

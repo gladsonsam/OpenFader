@@ -190,6 +190,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         Ok(Box::new(self.review_main_level(strips, check).await?))
     }
     fn guarded_bus_writes(&self) -> bool { true }
+    fn fades_scene_levels(&self) -> bool { true }
 
     // ---- Stereo links ----
     fn input_link_preview(&self) -> bool { self.supports_input_link_review() }

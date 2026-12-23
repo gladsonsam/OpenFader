@@ -271,6 +271,9 @@ pub struct LocalRecallCommand {
     pub driver: String,
     pub epoch: u64,
     pub scene: LayerScene,
+    /// How long the levels take. The usual time without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade_ms: Option<u64>,
 }
 
 /// Success means the engine finished its plan. A hardware write may carry

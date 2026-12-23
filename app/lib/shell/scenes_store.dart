@@ -7,6 +7,7 @@ import '../core/layer_action.dart';
 import '../core/plain_error.dart';
 import '../core/scenes_store.dart';
 import '../mixer/custom_buttons.dart';
+import '../settings/prefs.dart';
 import '../state/app_store.dart' show SceneInputRecall;
 import 'store_adapter.dart';
 import 'native_library_store.dart';
@@ -243,7 +244,9 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     _recallNotice = (text: 'Recalling $target…', pending: true, warning: false);
     notifyListeners();
     try {
-      final result = await app.requestLocalLibraryRecall(scene, this, current);
+      final result = await app.requestLocalLibraryRecall(scene, this, current,
+          // A host without the choice takes its usual time.
+          fadeMs: fadeMs == usualFade ? null : fadeMs);
       if (!isDisposed && run == _runId) {
         final locks = switch (result.overrides) {
           0 => '',
@@ -348,6 +351,22 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     if (engine.localLibrary?.guardedRecall != true) return 'Update host';
     if (engine.syncEpoch == null || engine.driver.isEmpty) return 'Waiting for sync';
     return null;
+  }
+
+  // An older host does not say what it can do.
+  @override
+  int? get fadeMs {
+    if (engine.functions?.contains('scene_fade') != true) return null;
+    final chosen = PrefsService.instance.recallFade;
+    return recallFades.any((fade) => fade.$1 == chosen) ? chosen : usualFade;
+  }
+
+  @override
+  void setFade(int ms) {
+    if (isDisposed || _busy) return;
+    unawaited(PrefsService.instance.setRecallFade(ms).then((_) {
+      if (!isDisposed) notifyListeners();
+    }));
   }
 
   @override
@@ -503,7 +522,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
         result: () => recalled ?? Future.value('Mixer or scene changed'),
         review: (
           title: recallTitle(name),
-          detail: recallDetail,
+          detail: recallNote,
           action: recallLabel,
           confirm: () {
             if (validateActionContext(captured)) recalled = recall();

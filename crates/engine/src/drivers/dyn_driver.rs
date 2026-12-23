@@ -1772,6 +1772,11 @@ pub trait DynDriver: Send + Sync {
     fn reports_changes(&self) -> bool {
         true
     }
+    /// Levels can be read and then moved in small steps, so a recall can take
+    /// a chosen time.
+    fn fades_scene_levels(&self) -> bool {
+        false
+    }
     /// Read every saved setting before the recall and write only those that
     /// differ. For a driver that confirms each write with a read of its own.
     fn scene_reads_first(&self) -> bool {

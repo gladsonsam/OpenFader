@@ -190,7 +190,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
       case 'recall':
         await _confirm(
             title: recallTitle(target),
-            body: recallDetail,
+            body: store.recallNote,
             label: recallLabel,
             action: () => entry == null
                 ? store.recallShow(name)
@@ -254,7 +254,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         onPressed: can
             ? () => _confirm(
                 title: recallTitle('“$name” in “${store.show}”'),
-                body: recallDetail,
+                body: store.recallNote,
                 label: recallLabel,
                 action: () => store.recallShow(name))
             : null,
@@ -266,6 +266,21 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
             line(name ?? end, AppDesign.body, FontWeight.w600),
           ])),
         ]));
+  }
+
+  /// How long the levels take, where the mixer can do that.
+  List<Widget> get _fade {
+    final store = widget.store;
+    final fade = store.fadeMs;
+    return [
+      if (fade != null && store.showLibraryActions && store.canRecall)
+        ConsoleSelectRow<int>(
+            section: false,
+            label: 'Fade',
+            value: fade,
+            options: recallFades,
+            onChanged: _ready ? store.setFade : null),
+    ];
   }
 
   Widget _row(BuildContext context, String name, Object captured,
@@ -374,6 +389,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                 store.previousScene),
             _step('Next', Icons.skip_next, 'End of show', store.nextScene),
           ]),
+        if (scenes.isNotEmpty) ..._fade,
         if (store.showLibraryActions || widget.onOpenSceneFile != null)
           ConsoleKeys(children: [
             if (store.showLibraryActions)
@@ -411,6 +427,8 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
       header: _head('Local snapshots', named: named, children: [
         if (entries.isEmpty)
           const ConsoleText('No snapshots', tone: ConsoleTextTone.muted),
+        // Beside the shows it is there once.
+        if (entries.isNotEmpty && (!named || store.showScenes.isEmpty)) ..._fade,
         if (store.showLibraryActions)
           ConsoleKeys(children: [
             ConsoleKey(
