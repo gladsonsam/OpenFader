@@ -1,4 +1,5 @@
 import '../core/channel_views.dart';
+import '../core/steps.dart';
 
 /// The surface uses left, centre and right at -1, 0 and +1. Typed values
 /// and wire commands use the provider's range and native positions.
@@ -30,7 +31,11 @@ class MixerPanScale {
   double snap(double normalized) => position(value(normalized));
 
   double nudge(double normalized, int direction) {
-    if (!discrete) return (normalized + direction * .05).clamp(-1.0, 1.0);
+    if (!discrete) {
+      final next = stepped(normalized, direction * .05, min: -1);
+      // The middle is a stop too.
+      return next.abs() < .025 ? 0 : next;
+    }
     final current = value(normalized);
     var start = range.first;
     for (final run in _metadata['detents'] as List) {

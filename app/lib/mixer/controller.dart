@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart' show WidgetsBinding;
 
 import '../engine.dart';
 import '../core/channel_name.dart';
+import '../core/steps.dart';
 import '../core/mixer_provider_policy.dart';
 import '../core/monitor_group.dart';
 import '../core/output_meters.dart' show MeterReduction;
@@ -2338,7 +2339,7 @@ class MixerController extends ChangeNotifier {
       if (!live.isFinite) return;
       setPosition(
         ch,
-        MixerFaderScale.fromEngine(live) + delta,
+        stepped(MixerFaderScale.fromEngine(live), delta),
         scope: faderScope(ch),
       );
     }

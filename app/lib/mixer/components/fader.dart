@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import '../../core/haptics.dart';
+import '../../core/steps.dart';
 import '../../ui/console.dart';
 
 import 'dart:math' as math;
@@ -407,13 +408,13 @@ class _MixerFaderState extends State<MixerFader> {
       String? adjacent(bool up) {
         if (!level.isFinite) return null;
         if (native != null) return up ? native.higher : native.lower;
-        return '${fmtDb(MixerFaderScale.toEngine(position + (up ? .01 : -.01)))} dB';
+        return '${fmtDb(MixerFaderScale.toEngine(stepped(position, up ? .01 : -.01)))} dB';
       }
 
       void adjust(bool up) {
         if (native == null) {
           widget.onSelect();
-          widget.onPosition(position + (up ? .01 : -.01));
+          widget.onPosition(stepped(position, up ? .01 : -.01));
         } else if (_contacts.isEmpty) {
           native.adjust(up);
         }
@@ -457,7 +458,13 @@ class _MixerFaderState extends State<MixerFader> {
           foregroundDecoration: widget.framed
               ? MixerPanel.outline(palette, selected: ch.selected || _held)
               : null,
-          child: RepaintBoundary(
+          // A tap beside the cap selects. The cap takes its own touches, and a
+          // swipe goes to what scrolls.
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: level.isFinite && native == null ? widget.onSelect : null,
+            child: RepaintBoundary(
             child: Stack(
               clipBehavior: Clip.none,
               children: [
@@ -698,7 +705,7 @@ class _MixerFaderState extends State<MixerFader> {
                     ),
               ],
             ),
-          ),
+          ),),
         ),
       ),);
       if (native == null) return track;

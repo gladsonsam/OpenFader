@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/steps.dart';
 import '../../state/app_store.dart';
 import '../../ui/console.dart';
 import '../../u4law.dart';
@@ -355,7 +356,7 @@ class _SendState extends State<_Send> {
 
   void _nudge(double level, double by) {
     _begin(level);
-    _move(by);
+    _move(stepped(_at, by) - _at);
     _drag = null;
   }
 
@@ -375,7 +376,7 @@ class _SendState extends State<_Send> {
               : fmtDb(dbToPos(level));
           final reading = level == null ? '–' : read(level);
           String after(double by) =>
-              '${read(posToDb((dbToPos(level!) + by).clamp(0.0, 1.0)))} dB';
+              '${read(posToDb(stepped(dbToPos(level!), by)))} dB';
           return Semantics(
             slider: true,
             enabled: editable,
