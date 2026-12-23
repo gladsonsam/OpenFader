@@ -91,7 +91,8 @@ class MixerToolbar extends StatelessWidget {
           ]))
             pair(keys.first, keys.length > 1 ? keys.last : const _NoKey()),
           // The keys while channels are chosen need two rows here.
-          if (_items(context).length < 2) pair(const _NoKey(), const _NoKey()),
+          if (controller.choice.active && _items(context).length < 2)
+            pair(const _NoKey(), const _NoKey()),
           box(_page()),
           box(
             Stack(

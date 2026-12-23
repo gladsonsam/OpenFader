@@ -2231,6 +2231,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     },
                   );
             return MixerStrip(
+              alone: true,
               channel: ch,
               controller: _mixer,
               identityChannel: ch.master ? _mixer.masterIdentityChannel : null,

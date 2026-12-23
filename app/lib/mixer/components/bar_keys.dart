@@ -65,6 +65,15 @@ abstract final class BarMetrics {
   /// and one to spare.
   static const _rowsOnSide = 3;
 
+  /// The keys that are on the screen, in the toolbar or the sidebar.
+  static List<BarItem> keys(SurfaceLayout surface, Size size) {
+    final rail = hasSidebar(size);
+    return [
+      ...BarItem.fit(surface.bar(rail: rail), room(size)),
+      if (rail) ...surface.sidebar,
+    ];
+  }
+
   /// How many keys the toolbar has room for beside a readable readout.
   static int room(Size size) {
     if (AppDesign.landscapePhone(size)) {
@@ -231,8 +240,20 @@ class BarKey extends StatelessWidget {
     final name = solo && controller.store.exclusiveSoloEnabled
         ? 'Release solo'
         : item.label;
-    final activity = badge && item == BarItem.tools ? actions.activity : null;
-    final label = [name, ?activity?.label].join(', ');
+    final marked = badge && item == BarItem.tools;
+    final activity = marked ? actions.activity : null;
+    final hiddenSolo =
+        marked &&
+        controller.hasSolo &&
+        !BarMetrics.keys(
+          controller.surface,
+          MediaQuery.sizeOf(context),
+        ).contains(BarItem.solo);
+    final label = [
+      name,
+      if (hiddenSolo) 'a channel is soloed',
+      ?activity?.label,
+    ].join(', ');
     // Nothing to clear is no question; what a mixer lacks is.
     final tap = reason == null
         ? action
@@ -297,10 +318,10 @@ class BarKey extends StatelessWidget {
       selected: open || on,
       filled: true,
       onPressed: tap,
-      child: activity == null
+      child: activity == null && !hiddenSolo
           ? icon
           : Badge(
-              backgroundColor: activity.color,
+              backgroundColor: hiddenSolo ? p.solo : activity!.color,
               smallSize: AppDesign.spaceSm,
               child: icon,
             ),

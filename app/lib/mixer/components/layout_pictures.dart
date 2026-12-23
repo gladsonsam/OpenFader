@@ -21,6 +21,7 @@ enum StripPart {
   button('Button', row: StripElement.buttons),
   mute('Mute', row: StripElement.mute),
   solo('Solo', row: StripElement.solo),
+  soloSideways('Solo sideways', row: StripElement.solo),
   meter('Meter', row: StripElement.meter),
   scale('Scale'),
   icon('Icon'),
@@ -35,6 +36,7 @@ enum StripPart {
 
   bool shownIn(StripLayout layout) => switch (this) {
     gainValue => gain.shownIn(layout) && layout.showGainValue,
+    soloSideways => solo.shownIn(layout) && layout.soloSideways,
     StripPart(:final preview?) =>
       layout.shows(StripElement.processing) &&
           layout.previews.contains(preview),
@@ -50,6 +52,9 @@ enum StripPart {
     // The value stands on the gain, so it brings that along.
     gainValue => (on ? gain.change(layout, true) : layout).copyWith(
       showGainValue: on,
+    ),
+    soloSideways => (on ? solo.change(layout, true) : layout).copyWith(
+      soloSideways: on,
     ),
     // The first part turns the row back on by itself.
     StripPart(:final preview?)
@@ -142,6 +147,11 @@ class StripPartPicture extends StatelessWidget {
       ),
       StripPart.mute => key('M', p.mute, p.onDanger),
       StripPart.solo => key('S', p.solo, p.onSolo),
+      StripPart.soloSideways => Icon(
+        Icons.stay_current_landscape,
+        size: AppDesign.iconSize,
+        color: p.solo,
+      ),
       StripPart.phantom => text('48V', p.phantom),
       StripPart.number => text('12', p.text),
       StripPart.icon => Icon(
