@@ -75,7 +75,8 @@ struct Finding {
 struct Tally {
     done: usize,
     read: usize,
-    unused: usize,
+    /// How many strips do not use a setting now, by family and setting.
+    unused: BTreeMap<(usize, &'static str), usize>,
     answered: HashSet<u16>,
     problems: BTreeMap<(Problem, usize, &'static str), Finding>,
 }
@@ -248,7 +249,8 @@ async fn run(row: &RegisteredDriver, mixer: &ReadOnlyMixer, progress: Progress<'
     let _ = writeln!(text, "Driver: {}", row.name);
     let _ = writeln!(text, "Result: {summary}\n");
     let _ = writeln!(text, "Settings read: {} of {}", tally.read, settings.len());
-    let _ = writeln!(text, "Not in use now: {}", tally.unused);
+    let unused: usize = tally.unused.values().sum();
+    let _ = writeln!(text, "Not in use now: {unused}");
     let _ = writeln!(text, "Time: {:.1} s", took.as_secs_f32());
     let _ = writeln!(text, "Messages sent: {}", mixer.traffic().sent());
     let _ = writeln!(text, "Asked again: {}", mixer.traffic().repeated());
@@ -268,6 +270,20 @@ async fn run(row: &RegisteredDriver, mixer: &ReadOnlyMixer, progress: Progress<'
         let _ = writeln!(text, "\nAnswered, of the expected number");
         for (name, found, count) in &counts {
             let _ = writeln!(text, "  {name}: {found} of {count}");
+        }
+    }
+    if unused > 0 {
+        let _ = writeln!(text, "\nNot in use now, by setting");
+        for (index, family) in families.iter().enumerate() {
+            let rows: Vec<_> = tally
+                .unused
+                .iter()
+                .filter(|((f, _), _)| *f == index)
+                .map(|((_, id), count)| format!("{id} {count}"))
+                .collect();
+            if !rows.is_empty() {
+                let _ = writeln!(text, "  {}: {}", family.key, rows.join(", "));
+            }
         }
     }
     for (kind, title) in Problem::ALL {
@@ -327,7 +343,10 @@ impl Tally {
                 return;
             }
             Outcome::Unused => {
-                self.unused += 1;
+                *self
+                    .unused
+                    .entry((setting.family, setting.def.id))
+                    .or_default() += 1;
                 return;
             }
             Outcome::Failed(problem, example) => (problem, example),
