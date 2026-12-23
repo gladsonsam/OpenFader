@@ -121,7 +121,7 @@ impl MixerDriver for WingDriver {
         STRIPS
     }
     fn poll_spectrum(&self) -> Vec<openfader_core::AudioSpectrum> {
-        self.rta_frames()
+        self.rta.frames()
     }
     async fn set_spectrum_target(&self, owner: &str, strip: Option<StripId>) -> anyhow::Result<()> {
         let follow = openfader_core::rta::SpectrumAction::Follow;
@@ -206,7 +206,7 @@ impl MixerDriver for WingDriver {
         &["in", "post", "gr_gate", "gr_comp"]
     }
     fn metered_strips(&self, family: &StripFamily) -> usize {
-        crate::lifecycle::metered_strips(family)
+        crate::meters::metered_strips(family)
     }
     fn poll_meters(&self) -> MeterFrame {
         self.meter_sample()

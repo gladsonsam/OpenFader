@@ -203,15 +203,9 @@ pub(crate) fn output_targets(model: &crate::models::ModelFacts) -> Vec<String> {
     out
 }
 
-/// Validate one level blob: exact content length (`4 + 4*expected`),
-/// LE count-word agreement, then all-LE-f32 samples that are finite and
-/// within [0, 8.0] (documented linear range plus headroom). Wire note:
-/// the doc's BE length word is the OSC blob framing itself (consumed by
-/// the OSC decoder — a `/meters/0` reply is 304 bytes on the wire per
-/// the emulator baseline); the delivered blob content is the LE count
-/// followed by the floats, verified here against `Xprepmeter` shapes
-/// (commit unrecorded). Levels clip to 1.0 for strip frames. Anything else
-/// → `None` (drop the sample, keep the old cache).
+/// Levels from one message: a count and as many floats, all little-endian. A
+/// wrong length or a value outside 0 to 8 drops the message, and what came before
+/// stays. Levels above 1 are cut there.
 pub(crate) fn decode_level_blob(blob: &[u8], expected: usize) -> Option<Vec<f32>> {
     if blob.len() != 4 + expected.checked_mul(4)? {
         return None;
@@ -230,10 +224,8 @@ pub(crate) fn decode_level_blob(blob: &[u8], expected: usize) -> Option<Vec<f32>
     Some(out)
 }
 
-/// Validate a `/meters/16` blob (LE count 48 + 48 words) and extract
-/// the 8 automix gains for ch 1..8 as dB. The 88 linear-gain shorts must
-/// be non-negative (they duplicate m1/m2 GR coverage and are validation
-/// only); the last 8 shorts decode via `log2(gain)*256`.
+/// Automix gains of channels 1 to 8 in dB. They are the last 8 of 96 numbers;
+/// the others repeat the gain reductions and only have to be positive.
 pub(crate) fn decode_m16_automix(blob: &[u8]) -> Option<[f32; 8]> {
     if blob.len() != 4 + 48 * 4 {
         return None;
@@ -256,24 +248,13 @@ pub(crate) fn decode_m16_automix(blob: &[u8]) -> Option<[f32; 8]> {
     Some(db)
 }
 
-/// Meter gains are linear (protocol reference v4.09-02 p.16, unity in the
-/// worked /meters/6 packet; p.19 explicitly confirms the same convention
-/// for packed dynamics gains). Convert attenuation to positive dB.
-/// Zero gain is complete attenuation: use the smallest normal f32 as a
-/// finite logarithm floor. Gains above unity carry no reduction.
+/// Gain reduction in dB from a linear gain (protocol reference v4.09-02 p.16 and
+/// 19). A gain above 1 is no reduction.
 fn gr_db(raw: f32) -> f32 {
     (-20.0 * raw.max(f32::MIN_POSITIVE).log10()).max(0.0)
 }
 
-/// Project the 80-strip frame from validated fresh samples.
-/// `None` when no stream is fresh (unavailable, never fabricated).
-/// Ch inputs prefer `/meters/1` (fall back to `/meters/0`); aux and
-/// fxrtn ride `/meters/0` as eight independent mono strips each (no
-/// stereo folding — the topology is eight separate mono faders per
-/// family); bus/mtx prefer `/meters/2` (fall back to `/meters/0`);
-/// mains ride `/meters/2` (LR folds with max); DCA 1..8 ride
-/// `/meters/5` slots 16..23 (grp 0) and read 0.0 in an otherwise fresh
-/// frame without a fresh m5 (no DCA evidence, never measured).
+/// The values of a message, if it has this many and is new enough.
 fn fresh_sample(sample: &Option<Sample>, len: usize, now: Instant) -> Option<&[f32]> {
     let s = sample.as_ref()?;
     if s.values.len() != len || now.duration_since(s.at) > METER_STALE_AFTER {
@@ -282,15 +263,10 @@ fn fresh_sample(sample: &Option<Sample>, len: usize, now: Instant) -> Option<&[f
     Some(&s.values)
 }
 
-/// Project the 80-strip frame from validated fresh samples.
-/// `None` when no stream is fresh (unavailable, never fabricated).
-/// Ch inputs prefer `/meters/1` (fall back to `/meters/0`); aux and
-/// fxrtn ride `/meters/0` as eight independent mono strips each (no
-/// stereo folding — the topology is eight separate mono faders per
-/// family); bus/mtx prefer `/meters/2` (fall back to `/meters/0`);
-/// mains ride `/meters/2` (LR folds with max); DCA 1..8 ride
-/// `/meters/5` slots 16..23 (grp 0) and read 0.0 in an otherwise fresh
-/// frame without a fresh m5 (no DCA evidence, never measured).
+/// One level for each strip from the newest messages, or `None` if all are old.
+/// Channels, buses and matrices have a message of their own, and the overview in
+/// `/meters/0` steps in for it. The louder side counts for the main mix. A DCA
+/// reads 0 while its message is missing.
 fn project_frame(state: &State, now: Instant) -> Option<MeterFrame> {
     let page0 = fresh_sample(&state.page0, 70, now);
     let chan = fresh_sample(&state.chan, 96, now);
@@ -367,10 +343,8 @@ impl X32Driver {
             .send_if_modified(|now| std::mem::replace(now, rest) != rest);
     }
 
-    /// Subscribe to the meter broadcast, arming the documented `/meters` streams (bare ids plus `/meters/5`
-    /// chn 0 / grp 0 for DCA) plus the 8 s renewal and the strict drain task.
-    /// Idempotent per connection: repeat calls share the task pair.
-    /// Fails when not connected (never a phantom subscription).
+    /// Ask the mixer for its meters and receive them. All callers on one
+    /// connection share the tasks that renew and read the streams.
     pub(crate) async fn telemetry_subscribe(
         &self,
     ) -> anyhow::Result<broadcast::Receiver<MeterFrame>> {

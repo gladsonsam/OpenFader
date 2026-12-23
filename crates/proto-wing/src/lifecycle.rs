@@ -1,11 +1,7 @@
-//! Session lifecycle, correlated reads, discovery identity validation and meters.
-use crate::{
-    mapping::{self, mapping, root, Mapping, STRIPS, TOPOLOGY},
-    models,
-    WingDriver,
-};
+//! Connecting, identity, and reads that belong to one connection.
+use crate::{mapping::Mapping, models, WingDriver};
 use anyhow::{ensure, Context};
-use openfader_core::{MixerInfo, ParamUpdate, ParamValue, StripId};
+use openfader_core::{MixerInfo, ParamUpdate, ParamValue};
 use openfader_transport::{
     discovery::parse_info_reply,
     read_only::{Access, Traffic},
@@ -13,8 +9,7 @@ use openfader_transport::{
 };
 use rosc::OscType;
 use std::{
-    collections::HashMap,
-    sync::{Arc, OnceLock},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::{sync::broadcast, task::JoinHandle};
@@ -37,16 +32,6 @@ impl Drop for Link {
 }
 
 impl WingDriver {
-    pub fn meter_sample(&self) -> Option<openfader_transport::wing::WingMeterSample> {
-        self.link
-            .read()
-            .unwrap()
-            .as_ref()?
-            .meters
-            .as_ref()?
-            .latest()
-            .filter(|s| s.received.elapsed() < Duration::from_secs(1))
-    }
     pub(crate) fn session(&self) -> anyhow::Result<Arc<OscSession>> {
         self.link
             .read()
@@ -160,7 +145,7 @@ impl WingDriver {
         let facts = models::facts(&model)
             .with_context(|| openfader_core::unsupported_model("WING", &model))?;
         // A refused mixer must not end the session that is in use.
-        self.stop_rta().await;
+        self.rta.stop().await;
         self.stop_signals().await;
         self.drop_link();
         let fields: Vec<_> = raw.split(',').collect();
@@ -178,7 +163,7 @@ impl WingDriver {
         let reported_gates = gate_scales.clone();
         let note_shared = self.note_shared();
         let updates = tokio::spawn(async move {
-            let told = told_by_address(&firmware);
+            let told = crate::told::told_by_address(&firmware);
             loop {
                 let (at, msg) = match received.recv().await {
                     Ok(v) => v,
@@ -200,13 +185,7 @@ impl WingDriver {
                 }
             }
         });
-        let meters = match openfader_transport::wing::WingMeterSession::connect(
-            std::net::SocketAddr::new(peer.ip(), 2222),
-            meter_specs(session.reads_only()),
-            session.guard(),
-        )
-        .await
-        {
+        let meters = match crate::meters::connect(peer, &session).await {
             Ok(meters) => Some(meters),
             Err(error) => {
                 openfader_core::diagnostic!("WING: native meters unavailable: {error}");
@@ -235,91 +214,11 @@ impl WingDriver {
         *self.last_control.lock().unwrap() = Some(Instant::now());
         Ok(traffic)
     }
-    pub(crate) async fn refresh_meter_streams(&self) -> anyhow::Result<()> {
-        let _guard = self.lifecycle.lock().await;
-        let (addr, session) = {
-            let mut link = self.link.write().unwrap();
-            let link = link.as_mut().context("WING: not connected")?;
-            link.meters.take();
-            let addr = openfader_transport::resolve_peer(&link.info.addr, 2223)?;
-            (addr, link.session.clone())
-        };
-        let meters = openfader_transport::wing::WingMeterSession::connect(
-            std::net::SocketAddr::new(addr.ip(), 2222),
-            meter_specs(session.reads_only()),
-            session.guard(),
-        )
-        .await?;
-        self.link
-            .write()
-            .unwrap()
-            .as_mut()
-            .context("WING: not connected")?
-            .meters = Some(meters);
-        Ok(())
-    }
     pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
-        self.stop_rta().await;
+        self.rta.stop().await;
         self.stop_signals().await;
         self.drop_link();
         Ok(())
     }
-}
-
-type Told = HashMap<String, Vec<(StripId, &'static str, Mapping)>>;
-
-/// The settings that a message to each address tells. The foreground query
-/// path performs model checks. Only unambiguous, model-independent events
-/// enter the push plane. Built once, because every reply is looked up here.
-fn told_by_address(firmware: &str) -> &'static Told {
-    static TABLES: [OnceLock<Told>; 2] = [OnceLock::new(), OnceLock::new()];
-    let legacy = crate::catalogue::has_legacy_dynamics_selectors(firmware);
-    TABLES[usize::from(legacy)].get_or_init(|| {
-        let mut told = Told::new();
-        for strip in (0..STRIPS as u16).map(StripId) {
-            let Ok((r, _)) = root(strip) else {
-                continue;
-            };
-            let own = format!("{r}/");
-            for &id in crate::catalogue::capabilities_for(firmware) {
-                let Some(m) = mapping::shown(strip, id).or_else(|| mapping(strip, id).ok()) else {
-                    continue;
-                };
-                if m.model.is_none() && m.path.starts_with(&own) {
-                    told.entry(m.path.clone()).or_default().push((strip, id, m));
-                }
-            }
-        }
-        told
-    })
-}
-
-/// The published native meter table exposes DCA 1–8 only, although all 16 DCA
-/// strips remain controllable.
-pub(crate) fn metered_strips(family: &openfader_core::StripFamily) -> usize {
-    if family.key == "dca" {
-        family.count.min(8)
-    } else {
-        family.count
-    }
-}
-
-/// The most meters that share one connection to the mixer.
-const FEW_METERS: usize = 16;
-
-/// All meters, or only as many as show that they arrive. The mixer has places
-/// for a few connections, and other devices need them.
-fn meter_specs(few: bool) -> Vec<openfader_transport::wing::WingMeterSpec> {
-    TOPOLOGY
-        .iter()
-        .enumerate()
-        .flat_map(|(family, f)| {
-            (0..metered_strips(f)).map(move |index| openfader_transport::wing::WingMeterSpec {
-                token: 0xa0 + family as u8,
-                index: index as u8,
-            })
-        })
-        .take(if few { FEW_METERS } else { usize::MAX })
-        .collect()
 }

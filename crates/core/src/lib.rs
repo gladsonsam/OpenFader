@@ -30,6 +30,7 @@ pub fn unsupported_model(family: &str, model: &str) -> String {
 }
 
 pub mod access;
+pub mod analyzer;
 pub mod console_controls;
 pub mod destinations;
 pub mod fx;

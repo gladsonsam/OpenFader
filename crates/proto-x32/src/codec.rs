@@ -1,24 +1,9 @@
-//! Engineering-unit conversions for X32 normalized wire floats.
+//! Conversions between units and the 0 to 1 that X32 and M32 send (protocol
+//! reference v4.09-02, parameter tables and appendix): linear, logarithmic, and
+//! the fader law in four parts.
 //!
-//! All float leaves travel as normalized `0.0..1.0` (protocol reference v4.09-02
-//! §"Float type"); the documented engineering ranges are linear
-//! (`linf`), logarithmic (`logf`) or the 4-segment fader law (`level`).
-//! Conversions here are exact inverses; desk-step quantization lives in
-//! the `*_stepped` helpers below (documented quanta only, endpoints
-//! exact) and in the wire-domain agreement check used at readback.
-//!
-//! Documented quantum sources (same doc, parameter tables + appendix):
-//! pan [-100,100,2], trim [-18,18,.25], delay [0.3,500,.1],
-//! gate thr [-80,0,.5], gate range [3,60,1] (58 values), gate attack
-//! [0,120,1], gate/dyn hold [0.02,2000,101], gate/dyn release
-//! [5,4000,101], dyn thr [-60,0,.5], knee [0,5,1], mgain [0,24,.5],
-//! dyn attack [0,120,1], dyn mix [0,100,5], HPF [20,400,101],
-//! filter/EQ frequency [20,20000,201], EQ gain [-15,15,.25],
-//! Q reversed [10,0.3,72], automix weight [-12,12,.5], headamp gain
-//! [-12,60,.5] (145 values), fader wire 1024 steps (appendix fader
-//! floats), level wire 161 steps (appendix level table).
-//! FX `/fx/N/par/MM` rows (pp88-118) list ranges with no step counts:
-//! continuous, no desk quantum is assumed there.
+//! The mixer rounds to a number of steps, which the `*_stepped` helpers know.
+//! Effect parameters are listed without a number of steps, so none is assumed.
 
 /// Wire-domain agreement tolerance (f32 round-trip only, far below any
 /// documented half-step; the smallest half-step owned here is the
@@ -279,11 +264,8 @@ pub fn wire_is_on_grid(wire: f32, steps: u32) -> bool {
     (wire - quantize_wire(wire, steps)).abs() <= WIRE_EPS
 }
 
-/// Wire-domain agreement for one stepped leaf: exact echo (emulator or
-/// already-on-quantum write) within float roundoff, or a readback that
-/// sits on the documented grid within half a wire step of the request
-/// (desk rounded to the nearest quantum). Anything else is a refused
-/// or misdirected write, never a confirm.
+/// Whether the mixer has what was written: the same value, or a step no further
+/// than half a step away. Anything else means that the write did not arrive.
 pub fn wire_agrees_stepped(written: f32, read: f32, steps: u32) -> bool {
     if steps < 2 || !written.is_finite() || !read.is_finite() {
         return false;

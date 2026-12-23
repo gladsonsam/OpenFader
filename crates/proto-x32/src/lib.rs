@@ -1,11 +1,6 @@
-//! Behringer X32 / Midas M32 family provider. OSC control on UDP 10023.
+//! Behringer X32 and Midas M32. OSC over UDP port 10023.
 //!
-//! Unconfirmed writes are not reported as readback.
-//!
-//! Layout mirrors `proto-wing`: this file owns the session struct,
-//! `addrs` the topology + wire roots, `codec` the engineering-unit
-//! conversions, `mapping` the param plane, `lifecycle` the session +
-//! identity validation, and the remaining modules one domain each.
+//! A setting counts as written only after it was read back.
 pub mod addrs;
 mod codec;
 pub mod console_controls;
@@ -16,7 +11,6 @@ pub mod groups;
 mod inbound;
 mod input_processors;
 mod lifecycle;
-mod link;
 mod mapping;
 pub mod models;
 pub mod native;
@@ -29,11 +23,12 @@ mod rta;
 pub mod sends;
 mod solo;
 pub mod soundcheck;
+mod stereo_link;
 pub(crate) mod telemetry;
 
 pub use addrs::{X32_STRIPS, X32_TOPOLOGY};
 pub use driver::send_level_agrees;
-pub use link::STEREO_PAIRS;
+pub use stereo_link::STEREO_PAIRS;
 
 use lifecycle::Link;
 use openfader_core::ParamUpdate;
@@ -52,12 +47,12 @@ pub struct X32Driver {
     /// Writes to one setting take turns when they share `writes`.
     setting_writes: [tokio::sync::Mutex<()>; 64],
     /// Edits that need the same stereo link read it once.
-    link_reads: [tokio::sync::Mutex<()>; link::STEREO_PAIRS.len()],
+    link_reads: [tokio::sync::Mutex<()>; stereo_link::STEREO_PAIRS.len()],
     console_epoch: std::sync::atomic::AtomicU64,
     updates: broadcast::Sender<ParamUpdate>,
     last_control: Arc<Mutex<Option<Instant>>>,
     pub(crate) telemetry: Arc<telemetry::Telemetry>,
-    rta: Mutex<Option<rta::RtaStream>>,
+    rta: openfader_core::analyzer::Analyzer,
     rta_loan: rta::SharedLoan,
     shared: Arc<openfader_core::shared_controls::SharedControls>,
     pub(crate) native: std::sync::Mutex<native::NativeState>,
@@ -81,7 +76,7 @@ impl X32Driver {
             updates: broadcast::channel(2048).0,
             last_control: Arc::new(Mutex::new(None)),
             telemetry: Arc::new(telemetry::Telemetry::default()),
-            rta: Mutex::new(None),
+            rta: Default::default(),
             rta_loan: rta::SharedLoan::default(),
             shared: Default::default(),
             native: std::sync::Mutex::new(native::NativeState::default()),

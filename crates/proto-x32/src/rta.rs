@@ -5,6 +5,7 @@
 //! afterwards. A source that somebody else picked meanwhile stays.
 use crate::{addrs::X32_TOPOLOGY, telemetry::Telemetry, X32Driver, QUERY_TIMEOUT};
 use openfader_core::{
+    analyzer::{Authorization, Newest, Request},
     rta::{SpectrumAction, SpectrumAuthorization, SpectrumSelection},
     AudioSpectrum, StripId,
 };
@@ -15,7 +16,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 
 const SOURCE: &str = "/-stat/rtasource";
 /// Another way to pick the source, used by other clients.
@@ -29,17 +30,14 @@ const MONITOR: i32 = 72;
 const POST: i32 = 98;
 /// The bands need this long to show a new source.
 const SETTLE: Duration = Duration::from_millis(250);
-const FRESH: Duration = Duration::from_millis(750);
 /// Without an answer for this long, the source is not known any more.
 const CONFIRMED: Duration = Duration::from_secs(2);
 const RENEW: Duration = Duration::from_secs(8);
 const LOOK: Duration = Duration::from_millis(500);
 const GIVE_BACK_AGAIN: Duration = Duration::from_secs(2);
 
-type Authorization = Arc<dyn Fn() -> bool + Send + Sync>;
 type Check<'a> = &'a (dyn Fn() -> anyhow::Result<()> + Send + Sync);
 type Updates = broadcast::Receiver<(Instant, OscMessage)>;
-type Cache = Arc<Mutex<Option<(String, AudioSpectrum, Authorization)>>>;
 
 /// The source to put back. It outlives a lost connection.
 #[derive(Clone)]
@@ -49,20 +47,6 @@ pub(crate) struct Loan {
     selected: i32,
 }
 pub(crate) type SharedLoan = Arc<Mutex<Option<Loan>>>;
-
-struct Request {
-    owner: String,
-    strip: Option<StripId>,
-    action: SpectrumAction,
-    authorize: Authorization,
-    reply: oneshot::Sender<Result<Option<SpectrumSelection>, String>>,
-}
-
-pub(crate) struct RtaStream {
-    tx: mpsc::Sender<Request>,
-    cache: Cache,
-    task: tokio::task::JoinHandle<()>,
-}
 
 struct Lease {
     owner: String,
@@ -82,7 +66,7 @@ struct Actor {
     generation: u64,
     mixer: String,
     loan: SharedLoan,
-    cache: Cache,
+    newest: Newest,
     updates: Updates,
     /// Nobody looks at the analyzer. Its source stays borrowed.
     resting: watch::Receiver<bool>,
@@ -194,10 +178,6 @@ impl Actor {
         self.telemetry.current() == self.generation
     }
 
-    fn drop_frame(&self) {
-        *self.cache.lock().unwrap() = None;
-    }
-
     fn loan(&self) -> Option<Loan> {
         let loan = self.loan.lock().unwrap();
         loan.clone().filter(|loan| loan.mixer == self.mixer)
@@ -212,7 +192,7 @@ impl Actor {
 
     /// Somebody else picked a source. It stays.
     fn taken_over(&mut self) {
-        self.drop_frame();
+        self.newest.clear();
         self.forget_loan();
         if let Some(lease) = self.lease.take() {
             self.suspended.insert(lease.owner);
@@ -276,52 +256,12 @@ impl Actor {
 
     /// Whether this request may use the analyzer now.
     fn admit(&self, req: &Request) -> anyhow::Result<()> {
-        let resume = matches!(req.action, SpectrumAction::Resume);
-        anyhow::ensure!(
-            self.live() && !req.owner.is_empty() && (req.authorize)(),
-            "RTA session changed"
-        );
-        if let Some(lease) = &self.lease {
-            anyhow::ensure!(lease.owner == req.owner, "RTA in use");
-            anyhow::ensure!((lease.authorize)(), "RTA session changed");
-        }
-        anyhow::ensure!(
-            resume || !self.suspended.contains(&req.owner),
-            "RTA source changed"
-        );
-        let frame = self.cache.lock().unwrap();
-        let shown = frame
+        anyhow::ensure!(self.live(), "RTA session changed");
+        let user = self
+            .lease
             .as_ref()
-            .filter(|(owner, f, _)| owner == &req.owner && f.received_at.elapsed() < FRESH)
-            .map(|(_, f, _)| (f.epoch, f.strip));
-        match &req.action {
-            SpectrumAction::Follow => Ok(()),
-            // An old menu must not move an analyzer that runs again.
-            SpectrumAction::Resume => {
-                anyhow::ensure!(shown.is_none(), "RTA already active");
-                Ok(())
-            }
-            // A choice belongs to the measurement that it was made on.
-            SpectrumAction::Retarget {
-                epoch,
-                solo_priority: false,
-            } => {
-                anyhow::ensure!(
-                    shown.is_some_and(|(e, _)| e == *epoch),
-                    "RTA source changed"
-                );
-                Ok(())
-            }
-            SpectrumAction::Position(epoch, label) => {
-                anyhow::ensure!(
-                    POSITIONS.contains(&label.as_str()),
-                    "RTA position unavailable"
-                );
-                anyhow::ensure!(shown == Some((*epoch, req.strip)), "RTA source changed");
-                Ok(())
-            }
-            _ => anyhow::bail!("Solo priority unavailable"),
-        }
+            .map(|l| (l.owner.as_str(), &l.authorize));
+        req.admit(user, &self.suspended, &self.newest, &POSITIONS)
     }
 
     async fn borrow(&mut self, req: &Request, strip: StripId) -> anyhow::Result<SpectrumSelection> {
@@ -349,13 +289,13 @@ impl Actor {
         let (telemetry, generation) = (self.telemetry.clone(), self.generation);
         let authorized = || {
             anyhow::ensure!(
-                !req.reply.is_closed() && telemetry.current() == generation && (req.authorize)(),
+                telemetry.current() == generation && req.stands(),
                 "RTA session changed"
             );
             Ok(())
         };
         authorized()?;
-        self.drop_frame();
+        self.newest.clear();
         self.epoch += 1;
         self.ask_bands().await;
         if selected == before {
@@ -406,7 +346,7 @@ impl Actor {
                 Ok(None)
             }
         };
-        let _ = req.reply.send(result.map_err(|e| e.to_string()));
+        req.answer(result);
     }
 
     /// End the lease of this client, or any lease for an empty name.
@@ -419,7 +359,7 @@ impl Actor {
         let ours = |lease: &Lease| owner.is_empty() || lease.owner == owner;
         if self.lease.as_ref().is_some_and(ours) {
             self.lease = None;
-            self.drop_frame();
+            self.newest.clear();
             self.give_back().await;
         }
     }
@@ -440,7 +380,7 @@ impl Actor {
         };
         if !self.live() || !(lease.authorize)() {
             self.lease = None;
-            self.drop_frame();
+            self.newest.clear();
             self.give_back().await;
             return;
         }
@@ -505,7 +445,7 @@ impl Actor {
             position: position(lease.selected).into(),
             epoch: lease.epoch,
         };
-        *self.cache.lock().unwrap() = Some((lease.owner.clone(), frame, lease.authorize.clone()));
+        self.newest.put(&lease.owner, frame, &lease.authorize);
     }
 
     async fn run(mut self, mut requests: mpsc::Receiver<Request>) {
@@ -526,7 +466,7 @@ impl Actor {
                 update = self.updates.recv() => match update {
                     Ok((at, msg)) => self.receive(at, msg).await,
                     // A change may be among the lost updates. The next answer tells.
-                    Err(broadcast::error::RecvError::Lagged(_)) => self.drop_frame(),
+                    Err(broadcast::error::RecvError::Lagged(_)) => self.newest.clear(),
                     Err(_) => break,
                 },
             }
@@ -535,76 +475,36 @@ impl Actor {
     }
 }
 
-impl RtaStream {
-    fn start(
-        session: Arc<OscSession>,
-        telemetry: Arc<Telemetry>,
-        mixer: String,
-        loan: SharedLoan,
-    ) -> Self {
-        let (tx, requests) = mpsc::channel(16);
-        let cache = Cache::default();
-        let generation = telemetry.current();
-        let now = Instant::now();
-        let actor = Actor {
-            updates: session.subscribe_received_updates(),
-            resting: telemetry.resting(),
-            session,
-            telemetry,
-            generation,
-            mixer,
-            loan,
-            cache: cache.clone(),
-            lease: None,
-            suspended: HashSet::new(),
-            epoch: generation << 32,
-            ready: now,
-            asked: None,
-            heard: None,
-            give_back_at: now,
-        };
-        let task = tokio::spawn(actor.run(requests));
-        Self { tx, cache, task }
-    }
-
-    /// Give the source back and end.
-    async fn stop(self) {
-        let Self { tx, task, .. } = self;
-        drop(tx);
-        let _ = task.await;
-    }
-
-    fn poll(&self) -> Option<AudioSpectrum> {
-        // Never run the callback under the cache lock.
-        let (_, frame, authorize) = self.cache.lock().unwrap().clone()?;
-        (frame.received_at.elapsed() < FRESH && authorize()).then_some(frame)
-    }
-}
-
 impl X32Driver {
     /// A session that only reads never borrows the analyzer.
     pub(crate) fn start_rta(&self, session: Arc<OscSession>, mixer: String) {
-        let stream = (!session.reads_only()).then(|| {
-            let loan = self.rta_loan.clone();
-            RtaStream::start(session, self.telemetry.clone(), mixer, loan)
-        });
-        *self.rta.lock().unwrap() = stream;
-    }
-
-    pub(crate) async fn stop_rta(&self) {
-        let stream = self.rta.lock().unwrap().take();
-        if let Some(stream) = stream {
-            stream.stop().await;
+        if session.reads_only() {
+            return;
         }
-    }
-
-    pub(crate) fn rta_frames(&self) -> Vec<AudioSpectrum> {
-        let stream = self.rta.lock().unwrap();
-        stream
-            .as_ref()
-            .and_then(RtaStream::poll)
-            .into_iter()
-            .collect()
+        let telemetry = self.telemetry.clone();
+        let loan = self.rta_loan.clone();
+        let generation = telemetry.current();
+        let now = Instant::now();
+        self.rta.start(|requests, newest| {
+            let actor = Actor {
+                updates: session.subscribe_received_updates(),
+                resting: telemetry.resting(),
+                session,
+                telemetry,
+                generation,
+                mixer,
+                loan,
+                newest,
+                lease: None,
+                suspended: HashSet::new(),
+                epoch: generation << 32,
+                ready: now,
+                asked: None,
+                heard: None,
+                give_back_at: now,
+            };
+            actor.run(requests)
+        });
     }
 
     pub async fn select_spectrum(
@@ -614,25 +514,6 @@ impl X32Driver {
         action: SpectrumAction,
         authorize: SpectrumAuthorization,
     ) -> anyhow::Result<Option<SpectrumSelection>> {
-        let tx = self.rta.lock().unwrap().as_ref().map(|s| s.tx.clone());
-        let Some(tx) = tx else {
-            anyhow::ensure!(strip.is_none(), "RTA unavailable");
-            return Ok(None);
-        };
-        let (reply, answer) = oneshot::channel();
-        let request = Request {
-            owner: owner.into(),
-            strip,
-            action,
-            authorize: Arc::from(authorize),
-            reply,
-        };
-        let closed = || anyhow::anyhow!("RTA session closed");
-        tx.send(request).await.map_err(|_| closed())?;
-        drop(tx);
-        answer
-            .await
-            .map_err(|_| closed())?
-            .map_err(anyhow::Error::msg)
+        self.rta.select(owner, strip, action, authorize).await
     }
 }

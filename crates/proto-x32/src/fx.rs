@@ -1,19 +1,9 @@
-//! FX rack: 8 slots, `/fx/N/type` (int), `/fx/N/par/NN` (effect-specific
-//! float or integer), `/fx/N/source/l|r` (slots 1..4 only, int 0..17).
+//! FX rack: 8 slots with `/fx/N/type`, `/fx/N/par/NN` and, for slots 1 to 4,
+//! `/fx/N/source/l|r` (protocol reference v4.09-02, appendix p166).
 //!
-//! Type tables from protocol reference v4.09-02, appendix p166. The older independent
-//! emulator reverses several entries (e.g. GEQ/TEQ2); production mappings
-//! follow the documented firmware table, not those emulator discrepancies.
-//! The documented slot domains are:
-//! slots 1..4 select from 61 entries (`Sfxtyp1`, indices 0..60),
-//! slots 5..8 from 34 entries (`Sfxtyp2`, indices 0..33).
-//! Per-effect parameter counts, labels, wire types, ranges and options are
-//! the documented Effects Parameters tables (pp88-118) behind
-//! [`catalogue`]; [`wire`] maps normalized values onto the documented
-//! float/int wire types. Typed reads/writes below are type-bound (the live
-//! `/fx/N/type` selects the decode/encode row) and race-guarded (the type
-//! is re-read after the write; a change mid-write fails instead of
-//! mis-applying a value to an unrelated algorithm).
+//! Slots 1 to 4 choose from 61 effects and slots 5 to 8 from 34. What a parameter
+//! means depends on the effect, which is in [`catalogue`]; [`wire`] converts the
+//! values. A write reads the effect again afterwards and fails if it changed.
 pub mod catalogue;
 pub mod wire;
 

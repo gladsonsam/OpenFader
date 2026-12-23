@@ -1,13 +1,8 @@
-//! Solo switches: `/-stat/solosw/[01..80]` (`1` = soloed).
+//! Solo switches: `/-stat/solosw/01` to `80` (protocol reference v4.09-02).
 //!
-//! Index map (v4.09-02): 01..32 ch, 33..40 auxin, 41..48 fxrtn,
-//! 49..64 bus, 65..70 mtx, 71 main LR, 72 mono, 73..80 DCA 1..8.
-//!
-//! Descriptors serve only fresh independently-observed rows on the live
-//! session (same TTL rule as the route plane); anything cold or stale is
-//! omitted, never synthesized. Canonical UI targets: `dca` masters key
-//! as `vca/NN`, every other family keys as its strip key (`ch/NN`,
-//! `auxin/NN`, `fxrtn/NN`, `bus/NN`, `mtx/NN`, `main`, `mainm`).
+//! 01 to 32 are channels, 33 to 40 aux inputs, 41 to 48 FX returns, 49 to 64
+//! buses, 65 to 70 matrices, 71 the main mix, 72 mono and 73 to 80 DCAs. A solo
+//! is shown only while its latest reading counts, as with routes.
 use crate::{mapping::fam_of, observed::Observed, X32Driver};
 use anyhow::ensure;
 use openfader_core::{
