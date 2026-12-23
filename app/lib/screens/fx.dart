@@ -79,7 +79,7 @@ class FxSlotVm {
   final String type; // display name / desk code
   final bool on;
   final bool bypass;
-  final String ret; // return label, e.g. `FxRet 1`
+  final String ret; // return label, e.g. `FX 1`
   final ValueListenable<OutputMeterVm>? meter;
   final Map<FxMeterTap, ValueListenable<OutputMeterVm>> processorMeters;
   final DestinationControlVm? mode;
@@ -946,7 +946,6 @@ class _NativeFxDetail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
     // The card already says a type that is fixed.
     final selector = controls
         .where((control) => control.id == 'algorithm')
@@ -1016,7 +1015,6 @@ class _NativeFxDetail extends StatelessWidget {
                               (choice.value, choice.label),
                           ],
                           selected: control.value,
-                          onColor: palette.processingPurple,
                           onSelected: store.destinationControlIsCurrent(control)
                               ? (value) => _report(
                                   context,
@@ -1235,7 +1233,6 @@ class _LegacyFxDetail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
     final knobs = store.knobs;
     final keys = [
       if (slot.presetTarget case final target?)
@@ -1285,7 +1282,6 @@ class _LegacyFxDetail extends StatelessWidget {
                       (choice.value, choice.label),
                   ],
                   selected: mode.value,
-                  onColor: palette.processingPurple,
                   onSelected: store.destinationControlIsCurrent(mode)
                       ? (_) => _changeMode(context, mode)
                       : null,
@@ -1316,7 +1312,6 @@ class _LegacyFxDetail extends StatelessWidget {
                   label: 'Side',
                   options: [for (final bank in store.banks) (bank, bank)],
                   selected: store.bank,
-                  onColor: palette.processingPurple,
                   onSelected: store.selectBank,
                 ),
               if (store.canLinkBanks)
