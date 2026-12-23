@@ -274,14 +274,31 @@ impl Engine {
     pub fn set_host_grant(&self, id: &str, grant: &HostGrant) -> bool {
         let mut sync = self.sync_state.lock().unwrap();
         let policy = self.grant_policy(grant);
-        if let Some(client) = self.clients.write().unwrap().get_mut(id) {
-            client.grant = Some(grant.clone());
-        }
+        let before = match self.clients.write().unwrap().get_mut(id) {
+            // A new client has not been sent anything yet.
+            Some(client) => client
+                .grant
+                .replace(grant.clone())
+                .map(|_| client.sight()),
+            None => None,
+        };
         let more = self.apply_sight(id, Some(grant));
         let known =
             self.replace_client_policy(id, policy.unwrap_or_else(|| Policy::musician([])));
         if more {
             self.show_again(id);
+        }
+        let now = self.clients.read().unwrap().get(id).map(|c| c.sight());
+        if more || before.is_some() && before != now {
+            // It drops what it may no longer see, and gets what it now may.
+            for event in [
+                self.caps_message(),
+                self.shows_message(),
+                self.scenes_message(),
+                self.native_snapshots_message(),
+            ] {
+                self.unicast(id, event);
+            }
             self.publish_destination_controls(
                 &mut sync,
                 self.active_drv().destination_controls(),

@@ -2,13 +2,19 @@
 //! every frame as it leaves the mailbox of that client, so they are not sent
 //! at all, whichever part of the engine made the frame.
 use super::*;
-use openfader_core::{strip_key_for_index, StripKind};
+use openfader_core::{
+    shared_controls::{SIGNAL, SURFACE},
+    strip_key_for_index, StripKind,
+};
 
-/// The inputs and returns that a client is not told about.
+/// The inputs and returns that a client is not told about, and with them the
+/// monitor, talkback and oscillator of the mixer.
 #[derive(Default, PartialEq)]
 pub(super) struct Hidden {
     strips: std::collections::BTreeSet<u16>,
     keys: HashSet<String>,
+    /// Target and surface of each part of the monitor page.
+    page: HashSet<(String, String)>,
 }
 
 /// What a client with hidden strips gets of one event.
@@ -165,6 +171,7 @@ impl Hidden {
                 .as_str()
                 .is_some_and(|target| !self.keys.contains(target))
         };
+        let row_shown = |row: &Value| self.row_shown(row);
         let control = |row: &mut Value| {
             if let Some(members) = row.get_mut("members") {
                 self.prune(members);
@@ -205,7 +212,7 @@ impl Hidden {
                 fx_reset_targets,
                 ..
             } => {
-                controls.retain(target);
+                controls.retain(row_shown);
                 controls.iter_mut().for_each(control);
                 output_relationships
                     .retain(|row| !row.members.iter().any(|key| self.keys.contains(key)));
@@ -214,12 +221,19 @@ impl Hidden {
             // Only one from before the strips were hidden. It counts more rows
             // than the client has by then, which makes it ask for all of them.
             Event::DestinationChanges { rows, .. } => {
-                rows.retain(|(_, row)| target(row));
+                rows.retain(|(_, row)| row_shown(row));
                 rows.iter_mut().for_each(|(_, row)| control(row));
             }
             // What only the whole mixer has a use for. Its names and rows can
             // be about any channel.
-            Event::Caps { setup_actions, .. } => setup_actions.clear(),
+            Event::Caps {
+                setup_actions,
+                monitor_page,
+                ..
+            } => {
+                setup_actions.clear();
+                *monitor_page = None;
+            }
             // The rack stays, without the return of an effect that is hidden.
             Event::Fx { slots } => {
                 for slot in slots {
@@ -314,6 +328,22 @@ impl Hidden {
         }
     }
 
+    /// Whether a destination row is for this client. One that does not say what
+    /// it is about is not, and neither is what the whole mixer shares.
+    fn row_shown(&self, row: &Value) -> bool {
+        let (Some(target), Some(surface)) = (row["target"].as_str(), row["surface"].as_str())
+        else {
+            return false;
+        };
+        !self.keys.contains(target)
+            && surface != SURFACE
+            && !matches!(row["gesture"].as_str(), Some(SIGNAL | "talkback"))
+            && !self
+                .page
+                .iter()
+                .any(|(part, on)| part == target && on == surface)
+    }
+
     fn plain(&self, message: &mut Option<String>) {
         if message.as_ref().is_some_and(|text| self.told_in(text)) {
             *message = Some(HIDDEN.into());
@@ -392,6 +422,11 @@ impl Hidden {
             | Cmd::RefreshDevices { .. }
             | Cmd::DiscoverDevices { .. }
             | Cmd::ForgetSavedMixers { .. } => None,
+            Cmd::DestinationParam { target, .. }
+                if self.page.iter().any(|(part, _)| part == target) =>
+            {
+                Some(WHOLE)
+            }
             Cmd::Lock { .. }
             | Cmd::SelectStrip { .. }
             | Cmd::SpectrumTarget { .. }
@@ -411,19 +446,31 @@ impl ClientEntry {
     /// True when the client has not been told about something it may now see.
     fn hide(&self, hidden: Option<Hidden>) -> bool {
         let mut slots = self.rt.lock().unwrap();
-        let next = hidden.filter(|hidden| !hidden.strips.is_empty());
+        // With every strip chosen there is still the rest of the mixer.
         let grew = slots.hidden.as_ref().is_some_and(|before| {
-            before
-                .strips
-                .iter()
-                .any(|ch| next.as_ref().is_none_or(|next| !next.strips.contains(ch)))
+            hidden
+                .as_ref()
+                .is_none_or(|next| before.strips.iter().any(|ch| !next.strips.contains(ch)))
         });
-        slots.hidden = next.map(Arc::new);
+        slots.hidden = hidden.map(Arc::new);
         grew
     }
 
-    pub(super) fn hides_strips(&self) -> bool {
-        self.rt.lock().unwrap().hidden.is_some()
+    pub(super) fn sight(&self) -> Option<Arc<Hidden>> {
+        self.rt.lock().unwrap().hidden.clone()
+    }
+
+    pub(super) fn sees_part(&self) -> bool {
+        self.sight().is_some()
+    }
+
+    /// Whether none of the changed rows is for this client.
+    pub(super) fn misses(&self, changed: &Event) -> bool {
+        let Event::DestinationChanges { rows, .. } = changed else {
+            return false;
+        };
+        self.sight()
+            .is_some_and(|hidden| !rows.iter().any(|(_, row)| hidden.row_shown(row)))
     }
 
     /// For the client itself, so that it leaves no empty places for them.
@@ -455,7 +502,16 @@ impl Engine {
         let (driver, chosen) = grant.choice()?;
         let active = self.active_driver();
         let topology = self.driver_topology(&active);
-        let mut hidden = Hidden::default();
+        let page = self.drv(&active).monitor_page();
+        let parts = page
+            .monitor
+            .into_iter()
+            .chain(page.talkback)
+            .chain(page.oscillator);
+        let mut hidden = Hidden {
+            page: parts.map(|part| (part.target, part.surface)).collect(),
+            ..Hidden::default()
+        };
         for family in &topology {
             if !matches!(family.kind, StripKind::In | StripKind::Ret) {
                 continue;

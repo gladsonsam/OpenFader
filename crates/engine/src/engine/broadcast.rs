@@ -55,7 +55,7 @@ impl Engine {
     ) {
         let clients = self.clients.read().unwrap();
         // Without the names nobody can tell which levels are hidden.
-        let short = |e: &ClientEntry| e.output_levels && !e.hides_strips();
+        let short = |e: &ClientEntry| e.output_levels && !e.sees_part();
         for (wanted, event) in [
             (true, Box::new(levels) as Box<dyn FnOnce() -> Event>),
             (false, Box::new(meters)),
@@ -81,8 +81,12 @@ impl Engine {
         let changed = changed.map(SharedEvent::new);
         let mut all = None;
         for entry in clients.values() {
+            // What only others may see must not send this client its list again.
+            if changed.as_ref().is_some_and(|c| entry.misses(&c.event)) {
+                continue;
+            }
             let frame = match &changed {
-                Some(changed) if entry.destination_changes && !entry.hides_strips() => {
+                Some(changed) if entry.destination_changes && !entry.sees_part() => {
                     changed.clone()
                 }
                 _ => all.get_or_insert_with(|| SharedEvent::new(whole())).clone(),
