@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../boot/boot_controller.dart';
 import '../boot/launch_screen.dart';
 import '../desktop/page_windows.dart';
+import '../mixer/components/banks.dart' show hasMixTools;
 import '../mixer/components/bar_keys.dart';
 import '../mixer/components/meter.dart';
 import '../mixer/components/toolbar.dart';
@@ -194,11 +195,16 @@ class _PageWindowShellState extends State<PageWindowShell>
       onEditKey: _mixer.edit.beginAtKey,
       unavailable: {
         if (known && engine.fx.isEmpty)
-          BarItem.effects: 'This mixer has no effects.',
-        if (known && engine.routingCaps['supported'] == false)
-          BarItem.routing: 'This mixer has no routing to change.',
+          BarItem.effects: 'The effects are not read yet.',
       },
-      absent: const {BarItem.talkback},
+      absent: {
+        BarItem.talkback,
+        // What the mixer does not have, as in the main window.
+        if (known && engine.fx.isEmpty && engine.fxSlotCount == 0)
+          BarItem.effects,
+        if (known && engine.routingCaps['supported'] == false) BarItem.routing,
+        if (known && !hasMixTools(_mixer)) BarItem.mixTools,
+      },
       // The main window does not know which channels are chosen here.
       sharedSettings: false,
     );
