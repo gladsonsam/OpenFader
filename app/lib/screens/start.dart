@@ -82,6 +82,10 @@ class _Row {
   });
 }
 
+/// The row of the mixer that was asked for, and how far it is. Without a
+/// progress it did not answer.
+typedef _Aim = ({String row, ValueListenable<double>? progress});
+
 class _ConnectionsStartState extends State<ConnectionsStartScreen> {
   RecentMixers get _recentsBox => RecentMixers.instance;
   PrefsService get _prefs => PrefsService.instance;
@@ -236,12 +240,21 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
   bool get _entering => _entered != null;
   String? _entered;
 
+  /// It was in the list of those that were found.
+  bool _enteredFound = false;
+
   Future<void> _persistAndEnter(
     String name,
     String addr,
     MixerType mixerType,
   ) async {
-    setState(() => _entered = addr);
+    final host = _store.canonicalHost(addr);
+    setState(() {
+      _entered = addr;
+      _enteredFound = _rows().any(
+        (row) => row.discovered && _store.canonicalHost(row.addr) == host,
+      );
+    });
     try {
       await _persistConnection(name, addr, mixerType);
       if (mounted) widget.onEnterMixer();
@@ -304,152 +317,204 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final wide =
-        MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
     return Scaffold(
       backgroundColor: ConsolePalette.of(context).background,
       body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, area) => ListenableBuilder(
-            listenable: Listenable.merge([
-              widget.store,
-              RecentMixers.instance,
-              PrefsService.instance,
-            ]),
-            builder: (context, _) {
-              // The mixer in use comes first.
-              final rows = _rows();
-              final server = widget.openingServer;
-              final busy = _store.probing || _entering || server != null;
-              // It keeps its place until it opens.
-              if (!busy) {
-                rows.insertAll(0, [
-                  for (final row in [...rows])
-                    if (row.connected && rows.remove(row)) row,
-                ]);
-              }
-              final target = _target();
-              final host = _store.canonicalHost(target ?? '');
-              bool aimed(_Row row) =>
-                  row.addr == target || _store.canonicalHost(row.addr) == host;
-              // One that was typed in has a row from the start.
-              if (target != null && !rows.any(aimed)) {
-                rows.insert(
-                  0,
-                  _Row(
-                    key: 'target',
-                    name: _store.targetName,
-                    addr: target,
-                    mixerType: _store.lastMixerType,
-                    discovered: false,
-                    connected: false,
-                    reachable: false,
+        child: ListenableBuilder(
+          listenable: Listenable.merge([
+            widget.store,
+            RecentMixers.instance,
+            PrefsService.instance,
+          ]),
+          builder: (context, _) {
+            // The mixer in use comes first.
+            final rows = _rows();
+            final server = widget.openingServer;
+            final busy = _store.probing || _entering || server != null;
+            // It keeps its place until it opens.
+            if (!busy) {
+              rows.insertAll(0, [
+                for (final row in [...rows])
+                  if (row.connected && rows.remove(row)) row,
+              ]);
+            }
+            final target = _target();
+            final host = _store.canonicalHost(target ?? '');
+            bool aimed(_Row row) =>
+                row.addr == target || _store.canonicalHost(row.addr) == host;
+            // One that was typed in has a row from the start.
+            if (target != null && !rows.any(aimed)) {
+              rows.insert(
+                0,
+                _Row(
+                  key: 'target',
+                  name: _store.targetName,
+                  addr: target,
+                  mixerType: _store.lastMixerType,
+                  discovered: false,
+                  connected: false,
+                  reachable: false,
+                ),
+              );
+            }
+            // One that is in use without being in a list.
+            if (!busy &&
+                target == null &&
+                _store.isConnected &&
+                !_store.isOffline &&
+                !rows.any((row) => row.connected)) {
+              rows.insert(
+                0,
+                _Row(
+                  key: 'current',
+                  name: _store.title,
+                  addr: _store.connectedHost,
+                  discovered: false,
+                  connected: true,
+                  reachable: true,
+                ),
+              );
+            }
+            final aim = target == null
+                ? null
+                : (
+                    row: rows.firstWhere(aimed).key,
+                    progress: _store.connectError == null
+                        ? server != null
+                              ? _serverProgress
+                              : _store.opening
+                        : null,
+                  );
+            final message = _store.connectError ?? _store.progressHint;
+            // A found mixer is saved as it opens. It stays where it is.
+            bool isFound(_Row row) =>
+                _entering && aimed(row) ? _enteredFound : row.discovered;
+            final own = [
+              for (final row in rows)
+                if (!isFound(row)) row,
+            ];
+            final found = [
+              for (final row in rows)
+                if (isFound(row)) row,
+            ];
+            String about(List<_Row> rows) =>
+                rows.any((row) => row.key == aim?.row) ? message : '';
+            List<Widget> list(List<_Row> rows) => [
+              for (final row in rows) _mixer(row, aim, busy),
+            ];
+            return StartFrame(
+              corner: [
+                ConsoleButton(
+                  label: 'Help',
+                  leading: const DesignIcon(DesignSymbol.help),
+                  variant: ConsoleButtonVariant.quiet,
+                  onPressed: widget.onHelp,
+                ),
+                ConsoleButton(
+                  label: 'Settings',
+                  leading: const DesignIcon(DesignSymbol.settings),
+                  variant: ConsoleButtonVariant.quiet,
+                  onPressed: widget.onSettings,
+                ),
+              ],
+              side: [
+                ConsoleGroup(
+                  title: 'Connect by address',
+                  note: 'For a mixer that is not found',
+                  end: ConsoleKey(
+                    label: 'Add mixer',
+                    icon: Icons.add,
+                    horizontalPadding: AppDesign.spaceSm,
+                    onPressed: busy ? null : _showManualAdd,
+                    unavailableReason: 'Connecting…',
                   ),
-                );
-              }
-              return StartFrame(
-                footer: _WorkOffline(
-                  active: _store.isOffline && !busy,
-                  onTap: _store.isOffline && !busy
+                ),
+                _WithoutMixer(
+                  offline: _store.isOffline && !busy,
+                  onOffline: _store.isOffline && !busy
                       ? widget.onEnterMixer
                       : widget.onWorkOffline,
+                  onOpenFile: widget.onOpenSceneFile,
+                  drafts: widget.drafts,
                 ),
-                corner: [
-                  if (widget.onAddDevice case final add?)
-                    _CornerIcon(
-                      tooltip: 'Add a device',
-                      onTap: add,
-                      child: Icon(
-                        Icons.qr_code_2,
-                        size: 28,
-                        color: ConsolePalette.of(context).mutedText,
-                      ),
-                    ),
-                  if (widget.onOpenSceneFile case final open?)
-                    _CornerIcon(
-                      tooltip: 'Open scene or preset',
-                      onTap: open,
-                      child: Icon(
-                        Icons.folder_open_outlined,
-                        size: 28,
-                        color: ConsolePalette.of(context).mutedText,
-                      ),
-                    ),
-                  _CornerIcon(
-                    tooltip: 'Connection help',
-                    onTap: widget.onHelp,
-                    child: const DesignIcon(DesignSymbol.help, size: 28),
+                if (widget.onAddDevice case final add?)
+                  OtherDevices(onAdd: add),
+              ],
+              children: [
+                if (own.isNotEmpty)
+                  MixerList(
+                    title: 'Your mixers',
+                    rows: list(own),
+                    message: about(own),
                   ),
-                  _CornerIcon(
-                    tooltip: 'Settings',
-                    onTap: widget.onSettings,
-                    child: const DesignIcon(DesignSymbol.settings, size: 28),
+                MixerList(
+                  title: 'Mixers found',
+                  empty: _store.scanning
+                      ? 'Looking on the network'
+                      : _store.lastScan == 'never'
+                      ? 'Not searched yet'
+                      : own.isEmpty
+                      ? 'None found'
+                      : 'No others found',
+                  end: MixerSearchKey(
+                    searching: _store.scanning,
+                    onSearch: _store.scan,
                   ),
-                ],
-                children: [
-                  _Box(
-                    // On a phone on its side the whole card stays in view.
-                    listHeight:
-                        AppDesign.landscapePhone(MediaQuery.sizeOf(context))
-                        ? math.max(
-                            AppDesign.touchTarget * 2,
-                            area.maxHeight -
-                                AppDesign.touchTarget -
-                                2 * AppDesign.spaceSm -
-                                _Box.frameHeight,
-                          )
-                        : wide
-                        ? 460
-                        : 370,
-                    title: rows.any((r) => r.discovered)
-                        ? 'Mixers'
-                        : 'Recent mixers',
-                    target: target == null
-                        ? null
-                        : (
-                            row: rows.firstWhere(aimed).key,
-                            progress: _store.connectError == null
-                                ? server != null
-                                      ? _serverProgress
-                                      : _store.opening
-                                : null,
-                          ),
-                    message: _store.connectError ?? _store.progressHint,
-                    failed: _store.connectError != null,
-                    onCancel: _entering || server != null
-                        ? null
-                        : _cancelConnection,
-                    scanned: _store.lastScan != 'never',
-                    refreshing: _store.scanning,
-                    rows: rows,
-                    pending: busy,
-                    onRetry: _store.lastProbe?.isNotEmpty ?? false
-                        ? _retryConnection
-                        : null,
-                    onConnect: _connectRow,
-                    onDiscover: _store.scan,
-                    onAdd: _showManualAdd,
+                  rows: list(found),
+                  message: about(found),
+                ),
+                if (_store.discoveryPermissionHint case final hint?)
+                  DiscoveryPermission(
+                    hint: hint,
+                    onOpen: _store.openDiscoverySettings,
                   ),
-                  DiscoveryPermissionAction(store: _store),
-                  if (widget.drafts case final drafts?)
-                    _DraftAction(drafts: drafts, busy: false),
-                  if (!busy &&
-                      _store.isConnected &&
-                      !_store.isOffline &&
-                      !rows.any((row) => row.connected)) ...[
-                    const SizedBox(height: AppDesign.spaceMd),
-                    ConsoleButton(
-                      label: 'Open mixer',
-                      variant: ConsoleButtonVariant.primary,
-                      onPressed: widget.onEnterMixer,
-                    ),
-                  ],
-                ],
-              );
-            },
-          ),
+              ],
+            );
+          },
         ),
       ),
+    );
+  }
+
+  Widget _mixer(_Row row, _Aim? aim, bool busy) {
+    final name = row.name == row.addr && row.mixerType != MixerType.automatic
+        ? row.mixerType.label
+        : row.name;
+    final detail = row.mixerType == MixerType.server
+        ? Uri.tryParse(row.addr)?.authority ?? row.addr
+        : row.addr;
+    if (aim?.row == row.key) {
+      final failed = aim!.progress == null;
+      return MixerRow(
+        key: ValueKey(row.key),
+        name: name,
+        detail: failed ? 'Not connected' : 'Connecting',
+        reachable: !failed && row.reachable,
+        progress: aim.progress,
+        action: failed ? 'Try again' : 'Cancel',
+        onAction: failed
+            ? _retryConnection
+            : _entering || widget.openingServer != null
+            ? null
+            : _cancelConnection,
+        unavailableReason: 'Opening the mixer.',
+      );
+    }
+    return MixerRow(
+      key: ValueKey(row.key),
+      name: name,
+      detail: detail == name ? '' : detail,
+      current: row.connected,
+      reachable: row.connected || row.reachable,
+      action: row.opensBrowser
+          ? 'Browser'
+          : row.connected
+          ? 'Open mixer'
+          : 'Connect',
+      onAction: busy || row.unavailableReason != null
+          ? null
+          : () => _connectRow(row),
+      unavailableReason: row.unavailableReason ?? 'Connecting…',
     );
   }
 
@@ -498,119 +563,178 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
   }
 }
 
-/// The brand with one card under it, in the same place for each card.
+/// The brand with surfaces under it, in the same place for each page.
 class StartFrame extends StatelessWidget {
   final List<Widget> children;
-  final Widget? footer;
+
+  /// More surfaces, beside [children] where there is room and under them
+  /// elsewhere.
+  final List<Widget> side;
+
+  /// Keys at the upper right.
   final List<Widget> corner;
 
-  /// Height of the brand with a usual card, to center both.
-  static const _content = 400.0;
+  /// Height of the brand with the usual surfaces, to center both.
+  static const _content = 580.0;
   static const _wideContent = 460.0;
 
   const StartFrame({
     super.key,
     required this.children,
-    this.footer,
+    this.side = const [],
     this.corner = const [],
   });
 
   @override
   Widget build(BuildContext context) {
-    final wide =
-        MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
-    // A phone on its side has room for the card or the brand, not both.
-    final short = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
-    final footerHeight = short
-        ? AppDesign.touchTarget
-        : wide
-        ? 112.0
-        : 100.0;
-    return LayoutBuilder(
-      builder: (context, window) => Stack(
+    final size = MediaQuery.sizeOf(context);
+    final wide = size.width > AppDesign.settingsSidebarBreakpoint;
+    // A phone on its side has no height for the brand over the surfaces.
+    final short = AppDesign.landscapePhone(size);
+    final beside = side.isNotEmpty && (wide || short);
+    Widget column(List<Widget> children) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
+      children: children,
+    );
+    final surfaces = Center(
+      heightFactor: 1,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: beside
+              ? AppDesign.dialogMaxWidth * 2
+              : AppDesign.dialogMaxWidth,
+        ),
+        child: beside
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: AppDesign.spaceMd,
+                children: [
+                  Expanded(child: column(children)),
+                  Expanded(child: column(side)),
+                ],
+              )
+            : column([...children, ...side]),
+      ),
+    );
+    Widget scroll(EdgeInsets padding, Widget child) => ConsoleMoreBelow(
+      surface: ConsolePalette.of(context).background,
+      child: SizedBox.expand(
+        child: SingleChildScrollView(padding: padding, child: child),
+      ),
+    );
+    if (short) {
+      return Column(
         children: [
-          Column(
-            children: [
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, box) {
-                    final content = Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (!short) ...[
-                          _Brand(wide: wide),
-                          SizedBox(height: wide ? 56 : 36),
-                        ],
-                        ...children,
-                      ],
-                    );
-                    if (short) {
-                      return Center(
-                        child: ConsoleMoreBelow(
-                          surface: ConsolePalette.of(context).background,
-                          child: SingleChildScrollView(
-                            padding: const EdgeInsets.all(AppDesign.spaceSm),
-                            child: content,
-                          ),
-                        ),
-                      );
-                    }
-                    // The place of the brand depends on the window alone, not
-                    // on how much is under it.
-                    final room =
-                        box.maxHeight - (wide ? _wideContent : _content);
-                    return Align(
-                      alignment: Alignment.topCenter,
-                      child: SingleChildScrollView(
-                        padding: EdgeInsets.fromLTRB(
-                          wide ? 32 : 24,
-                          math.max(wide ? 60 : 72, room / 2),
-                          wide ? 32 : 24,
-                          wide ? 40 : 20,
-                        ),
-                        child: content,
-                      ),
-                    );
-                  },
-                ),
-              ),
-              SizedBox(
-                // A window can be lower than this while it opens or is resized.
-                height: math.min(footerHeight, window.maxHeight),
-                child: Center(child: footer),
-              ),
-            ],
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+            child: Row(
+              spacing: AppDesign.spaceXs,
+              children: [
+                const _Brand(size: _BrandSize.line),
+                const Spacer(),
+                ...corner,
+              ],
+            ),
           ),
-          Positioned(
-            top: wide ? 32 : 18,
-            right: wide ? 40 : AppDesign.spaceLg,
-            child: Flex(
-              direction: short ? Axis.vertical : Axis.horizontal,
-              mainAxisSize: MainAxisSize.min,
-              spacing: wide ? 12 : 6,
-              children: corner,
+          Expanded(
+            child: scroll(
+              const EdgeInsets.fromLTRB(
+                AppDesign.spaceMd,
+                AppDesign.spaceXs,
+                AppDesign.spaceMd,
+                AppDesign.spaceMd,
+              ),
+              surfaces,
             ),
           ),
         ],
-      ),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, box) {
+        // The place of the brand depends on the window alone, not on how much
+        // is under it.
+        final room = box.maxHeight - (wide ? _wideContent : _content);
+        final top = wide ? AppDesign.spaceXl : AppDesign.spaceLg;
+        return Stack(
+          children: [
+            scroll(
+              EdgeInsets.fromLTRB(
+                wide ? AppDesign.space2xl : AppDesign.spaceMd,
+                math.max(
+                  top + AppDesign.controlHeight + AppDesign.spaceSm,
+                  room / 2,
+                ),
+                wide ? AppDesign.space2xl : AppDesign.spaceMd,
+                AppDesign.spaceXl,
+              ),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _Brand(size: wide ? _BrandSize.wide : _BrandSize.usual),
+                  SizedBox(
+                    height: wide ? AppDesign.space2xl : AppDesign.spaceXl,
+                  ),
+                  surfaces,
+                ],
+              ),
+            ),
+            if (corner.isNotEmpty)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                // The page goes under it.
+                child: ColoredBox(
+                  color: ConsolePalette.of(context).background,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      AppDesign.spaceMd,
+                      top,
+                      wide ? AppDesign.spaceXl : AppDesign.spaceMd,
+                      AppDesign.spaceXs,
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      spacing: AppDesign.spaceXs,
+                      children: corner,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
 
+enum _BrandSize {
+  /// In one line with the keys.
+  line(AppDesign.space2xl, AppDesign.sectionTitle, AppDesign.spaceSm),
+  usual(50, 34, AppDesign.spaceLg),
+  wide(76, 48, AppDesign.spaceXl);
+
+  final double logo, text, gap;
+  const _BrandSize(this.logo, this.text, this.gap);
+}
+
 class _Brand extends StatelessWidget {
-  final bool wide;
-  const _Brand({required this.wide});
+  final _BrandSize size;
+  const _Brand({required this.size});
 
   @override
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
+    spacing: size.gap,
     children: [
-      BrandLogo(size: wide ? 76 : 50, semanticsLabel: 'OpenFader logo'),
-      SizedBox(width: wide ? 24 : 16),
+      BrandLogo(size: size.logo, semanticsLabel: 'OpenFader logo'),
       Text(
         'OpenFader',
         style: AppDesign.type(
-          wide ? 48 : 34,
+          size.text,
           weight: FontWeight.w600,
           color: ConsolePalette.of(context).text,
         ),
@@ -619,211 +743,64 @@ class _Brand extends StatelessWidget {
   );
 }
 
-/// The list of mixers, with the search in its title and the way to add one
-/// at its end.
-class _Box extends StatelessWidget {
-  /// All but the list, with room for large targets.
-  static const frameHeight = AppDesign.controlHeight * 2 + AppDesign.spaceXs;
-  final double listHeight;
-  final String title;
-  final bool scanned;
-  final bool refreshing;
-  final List<_Row> rows;
-
-  /// Nothing else can be connected now.
-  final bool pending;
-
-  /// The row of the mixer that was asked for, and how far it is. Without a
-  /// progress it did not answer.
-  final ({String row, ValueListenable<double>? progress})? target;
-
-  /// Why it takes long, or why it failed.
-  final String message;
-  final bool failed;
-  final VoidCallback? onCancel;
-  final VoidCallback? onRetry;
-  final ValueChanged<_Row> onConnect;
-  final VoidCallback onDiscover;
-  final VoidCallback onAdd;
-
-  const _Box({
-    required this.listHeight,
-    required this.title,
-    required this.scanned,
-    required this.refreshing,
-    required this.rows,
-    required this.pending,
-    required this.target,
-    required this.message,
-    required this.failed,
-    required this.onCancel,
-    required this.onRetry,
-    required this.onConnect,
-    required this.onDiscover,
-    required this.onAdd,
+/// What can be done while no mixer is there.
+class _WithoutMixer extends StatelessWidget {
+  final bool offline;
+  final VoidCallback onOffline;
+  final VoidCallback? onOpenFile;
+  final MixDraftStore? drafts;
+  const _WithoutMixer({
+    required this.offline,
+    required this.onOffline,
+    required this.onOpenFile,
+    required this.drafts,
   });
 
   @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: const BoxConstraints(maxWidth: AppDesign.dialogMaxWidth),
-    child: ConsoleSections(
-      children: [
-        MixerListTitle(
-          title: title,
-          searching: refreshing,
-          onSearch: onDiscover,
-          // The row of the mixer has it then.
-          action: onRetry == null || target != null
-              ? null
-              : ConsoleKey(
-                  label: 'Retry connection',
-                  section: true,
-                  width: AppDesign.touchTarget + AppDesign.spaceSm,
-                  glyph: const Icon(Icons.refresh, size: AppDesign.iconSize),
-                  onPressed: onRetry,
-                ),
-        ),
-        if (rows.isEmpty)
-          Container(
-            height: MixerRow.heightOf(context),
-            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-            alignment: Alignment.centerLeft,
-            child: ConsoleText(
-              refreshing
-                  ? 'Searching…'
-                  : scanned
-                  ? 'No mixers found'
-                  : 'No recent mixers',
-              tone: ConsoleTextTone.muted,
-            ),
-          )
-        else
-          ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: listHeight),
-            child: ConsoleMoreBelow(
-              surface: ConsolePalette.of(context).well,
-              child: SingleChildScrollView(
-                child: ConsoleSectionColumn(
-                  children: [for (final row in rows) _mixer(row)],
-                ),
+  Widget build(BuildContext context) => switch (drafts) {
+    final drafts? => ValueListenableBuilder(
+      valueListenable: drafts.mixDraft,
+      builder: (context, state, _) => _group(
+        draft: state.draft == null && state.storageError == null
+            ? null
+            : ConsoleKey(
+                label: 'Open draft',
+                icon: Icons.edit_note_outlined,
+                expand: true,
+                onPressed: state.busy
+                    ? null
+                    : () => showMixDraft(context, drafts),
               ),
-            ),
-          ),
-        if (message.isNotEmpty)
-          Container(
-            width: double.infinity,
-            color: ConsolePalette.of(context).rowSurface,
-            padding: const EdgeInsets.all(AppDesign.spaceMd),
-            child: Semantics(
-              liveRegion: true,
-              child: ConsoleText(
-                message,
-                tone: failed ? ConsoleTextTone.normal : ConsoleTextTone.muted,
-              ),
-            ),
-          ),
-        ConsoleKey(
-          label: 'Add manually',
-          icon: Icons.add,
-          section: true,
-          onPressed: onAdd,
-        ),
-      ],
-    ),
-  );
-
-  Widget _mixer(_Row row) {
-    final name = row.name == row.addr && row.mixerType != MixerType.automatic
-        ? row.mixerType.label
-        : row.name;
-    final detail = row.mixerType == MixerType.server
-        ? Uri.tryParse(row.addr)?.authority ?? row.addr
-        : row.addr;
-    if (target case final target? when target.row == row.key) {
-      final failed = target.progress == null;
-      return MixerRow(
-        key: ValueKey(row.key),
-        name: name,
-        detail: failed ? 'Not connected' : 'Connecting',
-        reachable: !failed && row.reachable,
-        progress: target.progress,
-        action: failed ? 'Try again' : 'Cancel',
-        onAction: failed ? onRetry : onCancel,
-        unavailableReason: 'Opening the mixer.',
-      );
-    }
-    return MixerRow(
-      key: ValueKey(row.key),
-      name: name,
-      detail: detail == name ? '' : detail,
-      current: row.connected,
-      reachable: row.connected || row.reachable,
-      action: row.opensBrowser
-          ? 'Browser'
-          : row.connected
-          ? 'Open mixer'
-          : 'Connect',
-      onAction: pending || row.unavailableReason != null
-          ? null
-          : () => onConnect(row),
-      unavailableReason: row.unavailableReason ?? 'Connecting…',
-    );
-  }
-}
-
-class _WorkOffline extends StatelessWidget {
-  final VoidCallback onTap;
-  final bool active;
-  const _WorkOffline({required this.onTap, this.active = false});
-
-  @override
-  Widget build(BuildContext context) => ConsoleButton(
-    label: active ? 'Open offline mixer' : 'Work offline',
-    variant: ConsoleButtonVariant.quiet,
-    size: MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint
-        ? ConsoleButtonSize.hero
-        : ConsoleButtonSize.large,
-    trailing: const _ChevronGlyph(),
-    onPressed: onTap,
-  );
-}
-
-class _ChevronGlyph extends StatelessWidget {
-  const _ChevronGlyph();
-  @override
-  Widget build(BuildContext context) => Icon(
-    Icons.chevron_right,
-    size: 22,
-    color: ConsolePalette.of(context).mutedText,
-  );
-}
-
-class _CornerIcon extends StatelessWidget {
-  final String tooltip;
-  final VoidCallback onTap;
-  final Widget child;
-  const _CornerIcon({
-    required this.tooltip,
-    required this.onTap,
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    label: tooltip,
-    child: Tooltip(
-      message: tooltip,
-      child: SizedBox(
-        width: 44,
-        height: 44,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(28),
-          onTap: onTap,
-          child: Center(child: child),
-        ),
       ),
     ),
+    null => _group(),
+  };
+
+  Widget _group({Widget? draft}) => ConsoleGroup(
+    title: 'Without a mixer',
+    children: [
+      ConsoleKeys(
+        children: [
+          ConsoleKey(
+            label: offline ? 'Open offline mixer' : 'Work offline',
+            icon: Icons.cloud_off_outlined,
+            expand: true,
+            horizontalPadding: AppDesign.spaceSm,
+            onPressed: onOffline,
+          ),
+          if (onOpenFile case final open?)
+            ConsoleKey(
+              label: 'Open file',
+              semanticLabel: 'Open scene or preset',
+              icon: Icons.folder_open_outlined,
+              expand: true,
+              horizontalPadding: AppDesign.spaceSm,
+              onPressed: open,
+            ),
+          ?draft,
+        ],
+      ),
+    ],
   );
 }
 
@@ -937,28 +914,4 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
       ],
     );
   }
-}
-
-class _DraftAction extends StatelessWidget {
-  final MixDraftStore drafts;
-  final bool busy;
-  const _DraftAction({required this.drafts, required this.busy});
-
-  @override
-  Widget build(BuildContext context) => ValueListenableBuilder<MixDraftState>(
-    valueListenable: drafts.mixDraft,
-    builder: (context, state, _) =>
-        state.draft == null && state.storageError == null
-        ? const SizedBox.shrink()
-        : Padding(
-            padding: const EdgeInsets.only(top: AppDesign.spaceMd),
-            child: ConsoleButton(
-              label: 'Open draft',
-              icon: Icons.edit_note_outlined,
-              onPressed: busy || state.busy
-                  ? null
-                  : () => showMixDraft(context, drafts),
-            ),
-          ),
-  );
 }
