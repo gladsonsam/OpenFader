@@ -66,6 +66,37 @@ pub fn fx_type_index(slot: u8, name: &str) -> Option<u8> {
         .map(|i| i as u8)
 }
 
+/// The effects that the mixer named on one connection. A value alone does not
+/// say what it means.
+#[derive(Default)]
+pub(crate) struct ReportedFx([Option<u8>; FX_SLOTS as usize]);
+
+impl ReportedFx {
+    /// After lost messages a slot may hold another effect.
+    pub(crate) fn clear(&mut self) {
+        self.0 = Default::default();
+    }
+
+    /// `(slot, id, value)` of an effect or one of its values that the mixer sent.
+    pub(crate) fn note(&mut self, msg: &rosc::OscMessage) -> Option<(u8, String, f32)> {
+        let (slot, leaf) = msg.addr.strip_prefix("/fx/")?.split_once('/')?;
+        let slot = check_slot(slot.parse().ok()?).ok()?;
+        let named = &mut self.0[usize::from(slot) - 1];
+        if leaf == "type" {
+            let index = u8::try_from(crate::mapping::strict_int(msg).ok()?).ok()?;
+            *named = fx_type_name(slot, index).map(|_| index);
+            return named.map(|index| (slot, "_fx_type".into(), f32::from(index)));
+        }
+        let par: u8 = leaf.strip_prefix("par/")?.parse().ok()?;
+        let code = fx_type_name(slot, (*named)?)?;
+        let [arg] = msg.args.as_slice() else {
+            return None;
+        };
+        let value = wire::decode_fx_par(code, par, arg).ok()?;
+        Some((slot, format!("_fx_par{par:02}"), value))
+    }
+}
+
 impl X32Driver {
     fn fx_type_addr(slot: u8) -> anyhow::Result<String> {
         check_slot(slot)?;

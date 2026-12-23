@@ -191,7 +191,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     }
     if (field == 'fader' && !_hasFaderLaw) return false;
     if (field == 'solo') {
-      if (_soloChangePending) return false;
+      if (_allSolosWait) return false;
       if (exclusiveSoloEnabled) {
         final row = _exclusiveSoloRow(ch);
         return row != null && _exclusiveSoloReady(row);
@@ -1273,7 +1273,7 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   bool get _masterSoloReady {
-    if (exclusiveSoloEnabled || _soloChangePending) return false;
+    if (exclusiveSoloEnabled || _allSolosWait) return false;
     if (_guardedSolo) return _manualAction(-1) != null;
     final ch = _masterSoloChannel;
     return ch == null ? _targetSoloReady(-1) : canEditControl(ch, 'solo');
@@ -1390,7 +1390,10 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   String soloUnavailableReason(int ch) {
     if (controlLocked(ch, 'solo')) return 'Solo is not open to you';
-    if (_soloChangePending) return 'Solo change pending';
+    final guarded = _manualSoloRow(ch);
+    if (_allSolosWait || guarded != null && _soloPendingFor(guarded)) {
+      return 'Solo change pending';
+    }
     if (!exclusiveSoloEnabled) {
       if (_guardedSolo &&
           engine.destinationControls.any((r) => r.keyListen && r.value == 1)) {
@@ -2008,7 +2011,7 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   void toggleSolo(int ch) {
-    if (_soloChangePending) return;
+    if (_allSolosWait) return;
     if (exclusiveSoloEnabled) {
       _toggleExclusiveSolo(ch);
       return;
@@ -2060,7 +2063,7 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   bool get canClearSolos {
-    if (_soloChangePending) return false;
+    if (_allSolosWait) return false;
     if (exclusiveSoloEnabled) {
       final held = _ownedSolo;
       return held != null && _exclusiveSoloReady(held);

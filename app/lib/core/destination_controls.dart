@@ -60,6 +60,21 @@ class DestinationControlVm {
     return a.runtimeType == b.runtimeType && a == b;
   }
 
+  /// Whether [other] is this control at another moment, perhaps with another
+  /// value. An effect that was exchanged has other controls.
+  bool sameSetting(DestinationControlVm other) =>
+      epoch == other.epoch &&
+      generation == other.generation &&
+      target == other.target &&
+      surface == other.surface &&
+      id == other.id &&
+      label == other.label &&
+      min == other.min &&
+      max == other.max &&
+      unit == other.unit &&
+      choices.length == other.choices.length &&
+      choices.every((choice) => other.allowsValue(choice.value));
+
   final String target;
   final List<String> members;
   final String targetLabel;

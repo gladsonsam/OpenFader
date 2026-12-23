@@ -7,6 +7,9 @@ use super::*;
 pub(super) const CHANGE_TICK: Duration = Duration::from_millis(50);
 /// One look at every part.
 const LOOK_ROUND: f64 = 10.0;
+/// A value that changed is read once more after this. A look came around
+/// meanwhile, so the search notices what happens later.
+const MOVED_AGAIN: Duration = Duration::from_secs(12);
 /// Reads per second after a change of many settings, such as a scene.
 const MOST_READS: f64 = 400.0;
 /// Looks at the same time during the first round, which only collects what
@@ -129,6 +132,29 @@ impl Engine {
                     state.lost = if answering { state.lost + 1 } else { 0 };
                 }
                 Found::Nothing => {}
+            }
+        }
+        let moved: Vec<_> = {
+            let mut sync = self.sync_state.lock().unwrap();
+            let due: Vec<_> = sync
+                .moved
+                .iter()
+                .filter(|(_, at)| at.elapsed() >= MOVED_AGAIN)
+                .map(|(key, _)| key.clone())
+                .collect();
+            for key in &due {
+                sync.moved.remove(key);
+            }
+            due
+        };
+        if !moved.is_empty() {
+            let list = self.static_poll_list(&driver);
+            for (strip, id) in moved {
+                // The poller follows the solo switches all the time.
+                let leaf = list.iter().find(|(ch, known)| *ch == strip && *known == id);
+                if let Some(&leaf) = leaf.filter(|(_, id)| *id != "solo") {
+                    state.wants(leaf);
+                }
             }
         }
         if state.lost >= MOST_LOST {

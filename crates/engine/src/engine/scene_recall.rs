@@ -1397,8 +1397,12 @@ impl Engine {
                 for saved in &taps.values {
                     check()?;
                     let row = live.iter().find(|v| v.target == saved.target).unwrap();
+                    let route = match drv.output_route(&saved.target) {
+                        Ok(route) => route,
+                        Err(_) => drv.read_output_route(&saved.target).await?,
+                    };
                     anyhow::ensure!(
-                        drv.output_route(&saved.target)?.source == saved.source,
+                        route.source == saved.source,
                         "snapshot output source changed for {}; mixer may be partly changed",
                         saved.target
                     );

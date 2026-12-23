@@ -173,6 +173,7 @@ impl X32Driver {
         let (scene_tx, scene_rx) = tokio::sync::mpsc::unbounded_channel();
         self.scene_names.lock().unwrap().begin(&session, scene_tx.clone());
         let note_shared = self.note_shared();
+        let mut reported_fx = crate::fx::ReportedFx::default();
         let updates = tokio::spawn(async move {
             // After lost messages no route and no solo is known any more.
             let read_all_again = || {
@@ -191,6 +192,7 @@ impl X32Driver {
                         }
                         Err(broadcast::error::RecvError::Lagged(_)) => {
                             reported_links.clear();
+                            reported_fx.clear();
                             read_all_again();
                             continue;
                         }
@@ -246,6 +248,16 @@ impl X32Driver {
                         crate::solo::note_solo_push(&msg, route_generation, &solo_push_tx);
                     }
                     // Other unsolicited leaves already entered `received`.
+                    continue;
+                }
+                if let Some((slot, param, value)) = reported_fx.note(&msg) {
+                    *last_control.lock().unwrap() = Some(at);
+                    let _ = tx.send(ParamUpdate {
+                        received_at: at,
+                        strip: StripId(slot.into()),
+                        param,
+                        value: ParamValue::Float(value),
+                    });
                     continue;
                 }
                 for (strip, param, value) in inbound::parse_inbound(&msg) {

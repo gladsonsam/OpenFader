@@ -363,6 +363,13 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn output_route(&self, id: &str) -> anyhow::Result<openfader_core::routing::RouteState> {
         self.output_route_sync(id)
     }
+    async fn read_output_route(&self, id: &str) -> anyhow::Result<openfader_core::routing::RouteState> {
+        // On a poor network the regular reading may come too late.
+        match self.output_route_sync(id) {
+            Ok(route) => Ok(route),
+            Err(_) => self.output_route_state(id).await,
+        }
+    }
     async fn set_output_route(&self, id: &str, source: &str, expected: &openfader_core::routing::RouteState, context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<()> {
         self.set_output_route_guarded(id, source, expected, context).await
     }

@@ -142,8 +142,9 @@ impl Cache {
 
     fn row(&self, group: usize) -> DestinationControl {
         // Staggered initial and recovery reads must not publish partial
-        // member lists or a changing guard before any switch is usable.
-        let ready = !self.pending && self.complete();
+        // member lists or a changing guard before any switch is usable. While
+        // one group is being switched, the others keep what was read.
+        let ready = self.complete();
         let soft = ready && self.hard.fresh() == Some(false);
         let members = ready
             .then(|| {
