@@ -686,10 +686,20 @@ impl Engine {
             if !yields && running.len() < inflight && !waiting.is_empty() {
                 // The next read is at the end. Sort again only for another
                 // page or a read that came back.
-                let shown = self.visible.read().unwrap().clone();
+                let mut shown = self.visible.read().unwrap().clone();
+                let open = shown.first().copied();
+                // The page that is shown while the mixer loads has no open
+                // strip yet, but previews of all that are in sight.
+                for strips in self.shown.read().unwrap().values() {
+                    for &ch in strips {
+                        if !shown.contains(&ch) {
+                            shown.push(ch);
+                        }
+                    }
+                }
                 let first = self.read_first.read().unwrap().clone();
                 // A strip that opens during the load gets all of its settings.
-                if let Some(&open) = shown.first() {
+                if let Some(open) = open {
                     let own: Vec<_> = later.iter().filter(|(ch, _)| *ch == open).copied().collect();
                     if !own.is_empty() {
                         later.retain(|(ch, _)| *ch != open);

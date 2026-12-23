@@ -339,6 +339,28 @@ mixin _AppStoreStrips on _AppStoreContext {
       !engine.valueKnown(ch, field) &&
       _stripParamApplies(ch, field);
 
+  static final _eqValue = RegExp(
+    r'^(eq\d*_(on|type|freq|gain|q)|hpf_(on|freq|slope))$',
+  );
+
+  /// Everything that the previews of this strip are drawn from and that the
+  /// mixer has to send. [preampReading] knows about a head amp that is routed.
+  Iterable<String> previewValues(int ch) {
+    final policy = mixerProviderPolicy(engine.driver);
+    if (policy.offlineValues) return const [];
+    final others = {
+      if (!policy.requiresRoutedPreamp) ...['gain', 'phantom'],
+      ?policy.eqBandCountLeaf,
+      for (final leaf in const ['eq_on', 'gate_on', 'comp_on'])
+        _providerLeaf(engine, leaf),
+    };
+    return engine.supportedParams.where(
+      (id) =>
+          (others.contains(id) || _eqValue.hasMatch(id)) &&
+          _stripParamApplies(ch, id),
+    );
+  }
+
   /// Until a name is read, a strip carries one made from its number.
   String _readName(Strip strip) =>
       identityPending(strip.ch, 'name') ? '' : strip.name.trim();
@@ -2219,9 +2241,16 @@ mixin _AppStoreStrips on _AppStoreContext {
     _invalidateDerived();
   }
 
+  /// The strips that the page showed last.
+  List<int> stripsOnScreen = const [];
+
   @override
   void showStrips(List<int> channels) {
-    if (!engine.shownFirst || _api is LastKnownEngine) return;
+    stripsOnScreen = channels;
+    // Every mixer loads them first. Later only some need to know.
+    final loading =
+        _api is! RemoteClientEngine && engine.loadProgress?.finished != true;
+    if (!engine.shownFirst && !loading || _api is LastKnownEngine) return;
     final shown = '${engine.clientId}:${channels.join(',')}';
     if (shown == engine.shownStrips) return;
     engine.shownStrips = shown;

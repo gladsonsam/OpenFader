@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/join_link.dart';
-import '../engine.dart' show LoadProgress;
+import '../mixer/components/bar_status.dart' show BarProgressLine;
 import '../ui/console.dart';
 
 // Automatic asks every registered hardware driver to identify the host.
@@ -111,8 +111,13 @@ class MixerRow extends StatelessWidget {
   final String? action;
   final VoidCallback? onAction;
   final String? unavailableReason;
+
+  /// How far it is while it is being connected. A line along the lower edge
+  /// shows it.
+  final ValueListenable<double>? progress;
   const MixerRow({
     super.key,
+    this.progress,
     required this.name,
     this.detail = '',
     this.current = false,
@@ -133,71 +138,88 @@ class MixerRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final height = heightOf(context);
+    Widget row(Widget row) => switch (progress) {
+      final progress? => Stack(
+        children: [
+          row,
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: BarProgressLine(progress),
+          ),
+        ],
+      ),
+      null => row,
+    };
     return Semantics(
       container: true,
       selected: current,
-      child: ColoredBox(
-        color: current ? p.selected : p.rowSurface,
-        child: ConsoleSectionRow(
-          height: height,
-          children: [
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceMd,
-                ),
-                child: Row(
-                  spacing: AppDesign.spaceMd,
-                  children: [
-                    Container(
-                      width: AppDesign.spaceSm,
-                      height: AppDesign.spaceSm,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: reachable ? p.success : null,
-                        border: reachable
-                            ? null
-                            : Border.all(color: p.mutedText),
+      liveRegion: progress != null,
+      child: row(
+        ColoredBox(
+          color: current ? p.selected : p.rowSurface,
+          child: ConsoleSectionRow(
+            height: height,
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDesign.spaceMd,
+                  ),
+                  child: Row(
+                    spacing: AppDesign.spaceMd,
+                    children: [
+                      Container(
+                        width: AppDesign.spaceSm,
+                        height: AppDesign.spaceSm,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: reachable ? p.success : null,
+                          border: reachable
+                              ? null
+                              : Border.all(color: p.mutedText),
+                        ),
                       ),
-                    ),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          ConsoleText(
-                            name,
-                            role: ConsoleTextRole.controlLabel,
-                            weight: FontWeight.w600,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          if (detail.isNotEmpty)
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
                             ConsoleText(
-                              detail,
-                              role: ConsoleTextRole.caption,
-                              tone: ConsoleTextTone.muted,
+                              name,
+                              role: ConsoleTextRole.controlLabel,
+                              weight: FontWeight.w600,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
-                        ],
+                            if (detail.isNotEmpty)
+                              ConsoleText(
+                                detail,
+                                role: ConsoleTextRole.caption,
+                                tone: ConsoleTextTone.muted,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-            if (action case final label?)
-              ConsoleKey(
-                label: label,
-                semanticLabel: '$label, $name',
-                section: true,
-                width: _actionWidth,
-                height: height,
-                onPressed: onAction,
-                unavailableReason: unavailableReason,
-              ),
-          ],
+              if (action case final label?)
+                ConsoleKey(
+                  label: label,
+                  semanticLabel: '$label, $name',
+                  section: true,
+                  width: _actionWidth,
+                  height: height,
+                  onPressed: onAction,
+                  unavailableReason: unavailableReason,
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -294,14 +316,11 @@ abstract class ConnectionStore extends ChangeNotifier {
   /// The name of the mixer being connected, or its address.
   String get targetName;
 
-  /// Steps and counts from the engine.
-  ValueListenable<LoadProgress?> get loadProgress;
-
   /// Why the current step takes long and what to do, or empty.
   String get progressHint;
 
-  /// The mixer is open and has been reading long enough to say so.
-  bool get loadShown;
+  /// How far the mixer is that was asked for, from 0 to 1.
+  ValueListenable<double> get opening;
 
   /// Why the last connection was not made.
   String? get connectError;
@@ -424,6 +443,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                     reachable: store.isConnected && !store.isOffline,
                     action: action,
                     onAction: onAction,
+                    progress: store.probing ? store.opening : null,
                   ),
                   for (final device in found) _deviceRow(device),
                 ],

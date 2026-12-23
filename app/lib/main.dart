@@ -22,6 +22,7 @@ import 'shell/app_router.dart';
 import 'shell/connection_store.dart';
 import 'shell/last_view.dart';
 import 'shell/last_view_screen.dart';
+import 'mixer/components/bar_status.dart';
 import 'shell/page_window_shell.dart';
 import 'theme.dart';
 import 'ui/console.dart';
@@ -222,14 +223,17 @@ class _BootGateState extends State<BootGate> {
   /// The app once it has started. It stays in this place, so that a page from
   /// memory above it is drawn once.
   Widget? _shell;
-  late final _note = ValueNotifier<LastViewNote?>(
+  late final _status = BarStatusSource(
     widget.lastView == null
         ? null
-        : LastViewNote.connecting(
-            RecentMixers.nameOf(PrefsService.instance.lastMixerAddr),
+        : BarStatus(
+            name: RecentMixers.nameOf(PrefsService.instance.lastMixerAddr),
           ),
   );
-  final _opened = Stopwatch()..start();
+
+  /// The page from memory stays as it is for a mixer that answers in this
+  /// time. On a slow device the shell takes time from the connection.
+  static const _calm = Duration(milliseconds: 1500);
 
   /// The app did not start. The launch screen says why, also over a saved view.
   late bool _failed = _boot.error != null;
@@ -237,7 +241,7 @@ class _BootGateState extends State<BootGate> {
   /// One widget for as long as it is shown, so that it is built once.
   late final _view = widget.lastView == null
       ? null
-      : LastViewScreen(view: widget.lastView!, note: _note);
+      : LastViewScreen(view: widget.lastView!, status: _status);
 
   @override
   void initState() {
@@ -279,18 +283,21 @@ class _BootGateState extends State<BootGate> {
           ? await ShellConnectionStore.openLast(api, store)
           : opened.connection;
       final view = widget.lastView;
-      if (view != null) {
-        // The page from memory stays as it is, for a mixer that answers soon.
-        await connection?.opened(LastViewNote.calm);
+      if (view != null && connection != null) {
+        // What is in sight is read before the rest.
+        store.showStrips(view.store.stripsOnScreen);
+        void follow() => _status.advance(connection.opening.value);
+        follow();
+        connection.opening.addListener(follow);
+        await connection.opened(_calm);
+        if (mounted) connection.opening.removeListener(follow);
       }
       if (!mounted) {
         connection?.dispose();
         return views.dispose();
       }
-      final arrived = connection?.arrived == true;
       widget.desktop?.detach(this);
       setState(() {
-        if (arrived) _note.value = null;
         _shell = AppShell(
           desktop: widget.desktop,
           api: api,
@@ -299,20 +306,18 @@ class _BootGateState extends State<BootGate> {
           isRealEngine: _boot.isRealEngine,
           connection: connection,
           views: views,
-          lastView: arrived ? null : view,
-          lastViewNote: view == null || arrived ? null : _note,
+          // The shell knows when all of the page has been read.
+          lastView: view,
+          viewStatus: view == null ? null : _status,
         );
       });
-      if (arrived) unawaited(view?.disposeLater());
-    } else if (_shell == null && _opened.elapsed > LastViewNote.calm) {
-      _note.value = _note.value?.at(_boot.status, _boot.progress);
     }
   }
 
   @override
   void dispose() {
     if (_shell == null) widget.desktop?.detach(this);
-    _note.dispose();
+    _status.dispose();
     _boot.removeListener(_onBoot);
     _boot.dispose();
     super.dispose();
@@ -336,15 +341,13 @@ class _BootGateState extends State<BootGate> {
           ),
         if (_view != null && !_failed)
           ValueListenableBuilder(
-            valueListenable: _note,
-            builder: (context, note, view) =>
-                note == null ? const SizedBox.shrink() : view!,
+            valueListenable: _status.at,
+            builder: (context, status, view) =>
+                status == null ? const SizedBox.shrink() : view!,
             child: _view,
           ),
-        // It would lie over the toolbar of a page from memory.
-        if (widget.desktop != null &&
-            _shell == null &&
-            (_view == null || _failed))
+        // While the app starts it could not quit yet.
+        if (widget.desktop != null && _shell == null && _failed)
           Positioned(
             top: 8,
             right: 8,
