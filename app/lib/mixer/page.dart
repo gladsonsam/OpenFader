@@ -73,7 +73,9 @@ enum _Over { strips, panel, page, itsPage }
 
 class _MixerPageState extends State<MixerPage> {
   late final ScrollController _scroll;
-  final _focus = FocusNode(debugLabel: 'Mixer keyboard');
+  /// Has the keyboard while no control of the page has it. The arrows then go
+  /// to the selected strip.
+  final _focus = FocusNode(debugLabel: 'Mixer keyboard', skipTraversal: true);
   String? _shownPage;
   String? _spillId;
   double? _beforeSpillOffset;
@@ -299,6 +301,14 @@ class _MixerPageState extends State<MixerPage> {
     final scroll = wanted.clamp(0.0, last);
     position.correctPixels(scroll);
     _gestures.shift.value = scroll - wanted;
+  }
+
+  void _stepWidth(bool wider) {
+    final now = (_grid.width / _gestures.zoom).round();
+    final next = (now + (wider ? AppDesign.spaceSm : -AppDesign.spaceSm))
+        .clamp(_grid.least, _grid.most)
+        .round();
+    if (next != now) widget.controller.edit.setWidth(next);
   }
 
   /// [slot] is the place of the strip whose edge is dragged. Null is the main
@@ -680,6 +690,16 @@ class _MixerPageState extends State<MixerPage> {
     final toggle =
         key == LogicalKeyboardKey.keyM || key == LogicalKeyboardKey.keyS;
     if (event is! KeyRepeatEvent) _levelPress = null;
+    if (!_focus.hasPrimaryFocus) {
+      if (event is KeyDownEvent &&
+          key == LogicalKeyboardKey.escape &&
+          !ConsoleFocus.typing) {
+        _focus.requestFocus();
+        return KeyEventResult.handled;
+      }
+      // The arrows belong to the control that has the focus, or go to the next.
+      return KeyEventResult.ignored;
+    }
     if (!(level || move || toggle) ||
         event is KeyUpEvent ||
         event.synthesized ||
@@ -1097,6 +1117,8 @@ class _MixerPageState extends State<MixerPage> {
                                               at,
                                               fromPanel: false,
                                             ),
+                                      // Once is enough, it is for all.
+                                      onWidthStep: index == 0 ? _stepWidth : null,
                                       onWidth: (at) => _dragWidth(
                                         at,
                                         ch.master
@@ -1151,8 +1173,10 @@ class _MixerPageState extends State<MixerPage> {
                         }
                       },
                     );
-              Widget strip(MixerChannel ch, {int? index}) => StripNames(
+              // Tab goes down one strip and then to the next.
+              Widget strip(MixerChannel ch, {int? index}) => FocusTraversalGroup(
                 key: ValueKey(ch.key),
+                child: StripNames(
                 fit: _names,
                 child: editing || widget.personalMix || ch.spacer
                     ? newStrip(ch, index: index)
@@ -1165,7 +1189,7 @@ class _MixerPageState extends State<MixerPage> {
                         child: _keepStrip(ch, mobile, () => newStrip(ch)),
                       )
                     : _keepStrip(ch, mobile, () => newStrip(ch)),
-              );
+              ));
               Widget emptyState() {
                 if (widget.personalMix) {
                   return controller.monitorOptions.isEmpty
@@ -1290,7 +1314,7 @@ class _MixerPageState extends State<MixerPage> {
               final showColumn = column && !sidePanel;
               final showSide = sidePanel || sideRail;
 
-              Widget list() => ScrollConfiguration(
+              Widget list() => FocusTraversalGroup(child: ScrollConfiguration(
                 behavior: const MaterialScrollBehavior().copyWith(
                   scrollbars: false,
                   dragDevices: {
@@ -1354,7 +1378,7 @@ class _MixerPageState extends State<MixerPage> {
                     ),
                   ),
                 ),
-              );
+              ));
 
               Widget withPanel(Widget strips) => !tabs
                   ? strips
@@ -1426,14 +1450,14 @@ class _MixerPageState extends State<MixerPage> {
                       Column(
                         children: [
                           if (!widget.embedded && !widget.personalMix)
-                            MixerToolbar(
+                            FocusTraversalGroup(child: MixerToolbar(
                               controller: controller,
                               actions: _bar,
                               onHome: widget.onHome,
                               compact:
                                   constraints.maxWidth <
                                   AppDesign.compactToolbarBreakpoint,
-                            ),
+                            )),
                           if (meters == MeterBarPlace.top)
                             NotLive.still(
                               context,
