@@ -811,6 +811,7 @@ impl XAirDriver {
                 strings
                     .get(3)
                     .is_some_and(|f| models::combined_rta_write(f)),
+                self.meters_rest.subscribe(),
             ));
             *self.rta.lock().unwrap() = Some(stream);
             self.start_settings(&super::desk_settings::RTA, session.clone(), connection);

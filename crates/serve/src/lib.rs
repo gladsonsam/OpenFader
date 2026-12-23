@@ -864,6 +864,10 @@ async fn recorder_request(
                     "ok" | "error" | "transport" | "input_mode" | "soundcheck_pending"
                 )
             });
+            // The text can name a channel or a file.
+            if let Some(error) = fields.get_mut("error").filter(|error| !error.is_null()) {
+                *error = serde_json::json!("The recorder reports a problem");
+            }
         }
     }
     (StatusCode::OK, Json(value))

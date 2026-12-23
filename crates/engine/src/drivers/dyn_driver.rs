@@ -219,6 +219,11 @@ pub trait DynDriver: Send + Sync {
     async fn changed_settings(&self, part: usize) -> anyhow::Result<Vec<(StripId, Option<&'static str>)>> {
         anyhow::bail!("part {part} has no change report")
     }
+    /// Settings that [`changed_settings`](Self::changed_settings) cannot see.
+    /// They are read again all the time for the strips that are open.
+    fn unseen_params(&self) -> &'static [&'static str] {
+        &[]
+    }
     /// Values that only [`changed_settings`](Self::changed_settings) follows.
     /// They are read one by one when that search does not work.
     fn unsearched_parts(&self) -> usize {

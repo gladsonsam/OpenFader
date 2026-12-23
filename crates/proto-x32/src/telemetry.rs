@@ -123,6 +123,11 @@ impl Telemetry {
         self.generation.load(Ordering::Acquire)
     }
 
+    /// Tells when nobody looks at the meters, and when somebody does again.
+    pub(crate) fn resting(&self) -> watch::Receiver<bool> {
+        self.resting.subscribe()
+    }
+
     /// Whether this `/meters` stream sent nothing lately.
     fn stopped(&self, stream: &str) -> bool {
         let state = self.state.lock().unwrap();
