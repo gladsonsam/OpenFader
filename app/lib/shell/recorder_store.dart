@@ -78,7 +78,6 @@ class ShellRecorderStore extends RecorderStore {
   bool _uncertainAutomatic = false;
   Completer<void>? _verification;
   bool _observedUncertainPending = false;
-  String? _uncertainTransferInstance;
   final _random = Random.secure();
   @override
   bool get connected => _connected;
@@ -107,6 +106,7 @@ class ShellRecorderStore extends RecorderStore {
     'peak_right',
     'queue_frames',
     'drift_ppm',
+    'done_bytes',
   };
 
   /// Whether two states differ in nothing but the values that move. The number
@@ -352,9 +352,6 @@ class ShellRecorderStore extends RecorderStore {
       _lastRefresh = _remoteLastRefresh = DateTime.fromMillisecondsSinceEpoch(0);
     }
     _workspaceOpen = workspaceOpen;
-    // File transfers serialize on the recorder worker. State requests queued
-    // behind a large transfer would time out and falsely show a lost host.
-    if (_transferring) return;
     final now = DateTime.now();
     // Paired clients depend on the host's current macOS microphone grant
     // even while the desktop operator is on another page.
@@ -366,7 +363,9 @@ class ShellRecorderStore extends RecorderStore {
     if (_meterWanted && now.difference(_meterSentAt) >= _meterRenewal) {
       unawaited(_sendInputMeter(true));
     }
-    final verifying = _state['soundcheck_pending'] == true &&
+    final copying = workspaceOpen &&
+        (_transferring || (canAdminRemote && _state['transfer'] != null));
+    final verifying = (_state['soundcheck_pending'] == true || copying) &&
         (!_progressAge.isRunning || _progressAge.elapsedMilliseconds >= 400);
     final active = _meterWanted ||
         _state['transport'] == 'recording' ||
@@ -432,11 +431,9 @@ class ShellRecorderStore extends RecorderStore {
 
   Future<bool> _readSnapshot() async {
     _stateGeneration++;
-    final transferInstance = _uncertainTransferInstance;
     // The recorder answers in order. What it says after a command that got no
     // answer in time is the outcome of that command.
-    final overdue =
-        _uncertain && !_uncertainAutomatic && transferInstance == null;
+    final overdue = _uncertain && !_uncertainAutomatic;
     _lastRefresh = DateTime.now();
     Future<(Map<String, dynamic>?, String?)> read(String path) async {
       try {
@@ -471,17 +468,7 @@ class ShellRecorderStore extends RecorderStore {
       _connected = state != null;
       if (state != null) {
         _state = state;
-        if (transferInstance != null &&
-            _uncertainTransferInstance == transferInstance &&
-            host is DesktopHost &&
-            (host as DesktopHost).instanceId == transferInstance) {
-          // This state request was queued behind the transfer on the same host.
-          // Preserve the unknown-outcome error and staging for inspection.
-          _uncertainTransferInstance = null;
-          _uncertain = false;
-        } else if (_uncertain &&
-            _uncertainTransferInstance == null &&
-            state['soundcheck_pending'] == true) {
+        if (_uncertain && state['soundcheck_pending'] == true) {
           _observedUncertainPending = true;
         } else if (_uncertain &&
             _observedUncertainPending &&
@@ -552,13 +539,7 @@ class ShellRecorderStore extends RecorderStore {
       }
       _error = null;
       _notify();
-      final id = List.generate(
-              16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'))
-          .join();
-      final commandInstance =
-          host is DesktopHost ? (host as DesktopHost).instanceId : null;
-      final transferring = action == 'import_take' || action == 'export_take';
-      _transferring = transferring;
+      final id = _requestId();
       final verification = automatic ? Completer<void>() : null;
       final stopping = action == 'stop' && _state['soundcheck_pending'] == true
           ? _verification
@@ -593,31 +574,13 @@ class ShellRecorderStore extends RecorderStore {
         // Only the original automatic take can need a full PCM read. The
         // helper enforces a 30-minute ceiling plus setup and cleanup time.
         if (verification != null) _verification = verification;
-        Future<Map<String, dynamic>> send() async {
-          while (true) {
-            try {
-              return await _request(
-                'command',
-                body: {'request_id': id, 'action': action, 'args': args},
-                timeout: automatic
-                    ? const Duration(minutes: 32)
-                    : const Duration(seconds: 60),
-              );
-            } on TimeoutException {
-              if (!transferring ||
-                  _disposed ||
-                  commandInstance == null ||
-                  host is! DesktopHost ||
-                  (host as DesktopHost).instanceId != commandInstance) {
-                rethrow;
-              }
-              // Keep waiting for the same operation. The host caches results
-              // by request ID, so this cannot export/import twice.
-            }
-          }
-        }
-
-        final response = send();
+        final response = _request(
+          'command',
+          body: {'request_id': id, 'action': action, 'args': args},
+          timeout: automatic
+              ? const Duration(minutes: 32)
+              : const Duration(seconds: 60),
+        );
         // A positively acknowledged Stop for this observed verification
         // releases the gate even if the long request's response was lost.
         final result = verification == null
@@ -650,10 +613,6 @@ class ShellRecorderStore extends RecorderStore {
           _uncertainAutomatic = true;
           _observedUncertainPending = _state['soundcheck_pending'] == true;
         }
-        if ((action == 'import_take' || action == 'export_take') &&
-            commandInstance != null) {
-          _uncertainTransferInstance = commandInstance;
-        }
         debugPrint('Recorder command $action timed out: $e');
         _error = automatic
             ? 'Playback unconfirmed. Stop and check the mixer.'
@@ -667,7 +626,6 @@ class ShellRecorderStore extends RecorderStore {
             ? 'The recorder computer disconnected. Reconnect before trying again.'
             : recorderError(e, action);
       } finally {
-        _transferring = false;
         if (starting) {
           _startAge
             ..stop()
@@ -697,6 +655,56 @@ class ShellRecorderStore extends RecorderStore {
       }
     });
   }
+
+  @override
+  Future<String?> transferTake(String action, Map<String, dynamic> args) async {
+    if (pending || _transferring || _disposed) {
+      return 'Wait for the current operation.';
+    }
+    if (!canOperate) return 'This device may not control the recorder.';
+    String? instance() =>
+        host is DesktopHost ? (host as DesktopHost).instanceId : null;
+    final begun = instance();
+    final id = _requestId();
+    _transferring = true;
+    _notify();
+    try {
+      while (true) {
+        try {
+          final result = await _request(
+            'command',
+            body: {'request_id': id, 'action': action, 'args': args},
+            timeout: const Duration(seconds: 60),
+          );
+          if (result['request_id'] != id || result['ok'] != true) {
+            throw StateError(
+                '${result['error'] ?? 'Command was not acknowledged'}');
+          }
+          return null;
+        } on TimeoutException {
+          // Asks for the same transfer again. The recorder knows it by its
+          // request ID, so this cannot copy a take twice.
+          if (_disposed || begun == null || instance() != begun) rethrow;
+        }
+      }
+    } catch (e) {
+      debugPrint('Recorder command $action failed: $e');
+      return switch (e) {
+        TimeoutException() => 'The recorder took too long. Try again.',
+        IOException() =>
+          'The recorder computer disconnected. Reconnect before trying again.',
+        _ => recorderError(e, action),
+      };
+    } finally {
+      _transferring = false;
+      _notify();
+      await _freshSnapshot();
+    }
+  }
+
+  String _requestId() => List.generate(
+          16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'))
+      .join();
 
   @override
   Future<Map<String, dynamic>> inspectTake(String takeId) async {
