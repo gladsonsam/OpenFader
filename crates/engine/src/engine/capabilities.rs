@@ -299,6 +299,19 @@ impl Engine {
         !clients.is_empty() && clients.values().all(|e| e.quiet)
     }
 
+    /// While nobody looks, the loops that keep up with the mixer take a longer
+    /// pause here. It ends at once when somebody looks again.
+    pub(super) async fn rest_unseen(&self) {
+        const REST: Duration = Duration::from_millis(500);
+        let looked = self.looked_at.notified();
+        tokio::pin!(looked);
+        // First, so that nobody comes between the look and the pause.
+        looked.as_mut().enable();
+        if self.all_quiet() {
+            let _ = tokio::time::timeout(REST, looked).await;
+        }
+    }
+
     /// Max concurrent poller queries for one tick (config override or
     /// per-driver default; clamped to 1..=16). Unknown providers use one query.
     pub fn max_inflight(&self, driver: &str) -> usize {

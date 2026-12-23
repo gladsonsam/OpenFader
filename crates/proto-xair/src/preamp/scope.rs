@@ -11,8 +11,36 @@ mod load;
 pub(crate) type Heads =
     std::sync::Arc<[std::sync::atomic::AtomicI32; addrs::INPUT_CHANNELS as usize]>;
 
+/// How long display reads go by a sweep that one channel did not answer.
+const GAP_KEPT: Duration = Duration::from_secs(10);
+/// A second sweep in this time shows that no packet got lost.
+const GAP_AGAIN: Duration = Duration::from_secs(60);
+
+/// One channel does not tell its input, while others do. It may share any
+/// preamp, so nobody knows who shares one.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Unanswered {
+    pub(super) channel: u16,
+    /// Not for the first time.
+    pub(super) again: bool,
+}
+
+impl std::fmt::Display for Unanswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "xair: input of channel {} timed out", self.channel)
+    }
+}
+
+impl std::error::Error for Unanswered {}
+
+fn timed_out(error: &anyhow::Error) -> bool {
+    format!("{error:#}").contains("timed out")
+}
+
 #[derive(Default)]
 pub(crate) struct Cache {
+    /// The last sweep with a gap, and its connection.
+    gap: std::sync::Mutex<Option<(Instant, u64, Unanswered)>>,
     sample: tokio::sync::Mutex<Option<(Instant, Bank)>>,
     pub(crate) changes: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(crate) gain_revisions:
@@ -403,15 +431,33 @@ impl XAirDriver {
         let owners = self.preamp_scope.owners();
         let session = self.session().await?.as_ref().unwrap().clone();
         let mut links = [false; 8];
-        let (routes, pairs) = tokio::try_join!(
-            futures::future::try_join_all(
+        let (read, pairs) = tokio::join!(
+            futures::future::join_all(
                 (1..=addrs::INPUT_CHANNELS).map(|ch| InputRoute::for_preamp(&session, ch)),
             ),
             futures::future::try_join_all(
                 (0..links.len() as u16).map(|pair| self.read_stereo_link(StripId(pair * 2))),
             ),
-        )?;
-        links.copy_from_slice(&pairs);
+        );
+        links.copy_from_slice(&pairs?);
+        let mut routes = Vec::new();
+        let mut silent = None;
+        for (channel, route) in (1..).zip(read) {
+            match route {
+                Ok(route) => routes.push(route),
+                Err(error) if timed_out(&error) => {
+                    silent.get_or_insert((channel, error));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if let Some((channel, error)) = silent {
+            if routes.is_empty() {
+                return Err(error);
+            }
+            let again = false;
+            return Err(Unanswered { channel, again }.into());
+        }
         let preamp_link = if links.contains(&true) {
             let msg = session.query("/config/linkcfg/preamp").await?;
             input::source_selector(&msg, 1)? == 1
@@ -456,7 +502,29 @@ impl XAirDriver {
                 return bank.scope(strip);
             }
         }
-        let bank = self.read_preamp_bank().await?;
+        // The others that wait must not ask a silent channel one by one.
+        let generation = self.connection_generation.load(Ordering::Acquire);
+        let gap = *self.preamp_scope.gap.lock().unwrap();
+        let gap = gap.filter(|(_, session, _)| *session == generation);
+        if let Some((at, _, gap)) = gap {
+            if gap.again && at.elapsed() < GAP_KEPT {
+                return Err(gap.into());
+            }
+        }
+        let bank = match self.read_preamp_bank().await {
+            Ok(bank) => bank,
+            Err(error) => {
+                let Some(mut now) = error.downcast_ref::<Unanswered>().copied() else {
+                    return Err(error);
+                };
+                now.again = gap.is_some_and(|(at, _, before)| {
+                    before.channel == now.channel && at.elapsed() < GAP_AGAIN
+                });
+                *self.preamp_scope.gap.lock().unwrap() = Some((Instant::now(), generation, now));
+                return Err(now.into());
+            }
+        };
+        *self.preamp_scope.gap.lock().unwrap() = None;
         let scope = bank.scope(strip)?;
         anyhow::ensure!(scope.source == *source, "xair: input changed while reading");
         *cache = Some((Instant::now(), bank));

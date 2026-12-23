@@ -3,7 +3,11 @@
 //! 01 to 32 are channels, 33 to 40 aux inputs, 41 to 48 FX returns, 49 to 64
 //! buses, 65 to 70 matrices, 71 the main mix, 72 mono and 73 to 80 DCAs. A solo
 //! is shown only while its latest reading counts, as with routes.
-use crate::{mapping::fam_of, observed::Observed, X32Driver};
+use crate::{
+    mapping::fam_of,
+    observed::{Observed, REST_RENEW_AFTER},
+    X32Driver,
+};
 use anyhow::ensure;
 use openfader_core::{
     destinations::{DestinationChoice, DestinationControl, DestinationValue},
@@ -134,6 +138,17 @@ fn stale_solo_ids(generation: u64, older_than: Duration) -> Vec<u8> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Nobody looks at the values of this session now, or somebody does again.
+fn rest_solos(generation: u64, resting: bool) {
+    if let Ok(mut cache) = SOLO_CACHE.lock() {
+        for ((gen, _), entry) in cache.iter_mut() {
+            if *gen == generation {
+                entry.seen.rest(resting);
+            }
+        }
+    }
 }
 
 /// Demand signal from the push plane to the session-owned solo task.
@@ -384,7 +399,9 @@ pub(crate) async fn solo_maintenance_task(
     session: std::sync::Arc<openfader_transport::OscSession>,
     generation: u64,
     mut dirty: tokio::sync::mpsc::UnboundedReceiver<SoloRefresh>,
+    mut resting: tokio::sync::watch::Receiver<bool>,
 ) {
+    let mut rested = false;
     let began = Instant::now();
     hydrate_all_solos(session.clone(), generation).await;
     let mut took = began.elapsed();
@@ -393,6 +410,8 @@ pub(crate) async fn solo_maintenance_task(
     ticker.tick().await;
     loop {
         tokio::select! {
+            // Somebody looks again, and old values are read at once.
+            Ok(()) = resting.changed() => ticker.reset_immediately(),
             msg = dirty.recv() => {
                 let Some(first) = msg else { break };
                 let mut ids = Vec::new();
@@ -423,11 +442,20 @@ pub(crate) async fn solo_maintenance_task(
                 }
             }
             _ = ticker.tick() => {
-                let stale = stale_solo_ids(generation, SOLO_RENEW_AFTER.saturating_sub(took));
+                let rest = *resting.borrow();
+                let mut after = SOLO_RENEW_AFTER.saturating_sub(took);
+                if rest {
+                    rest_solos(generation, true);
+                    after = REST_RENEW_AFTER;
+                }
+                let stale = stale_solo_ids(generation, after);
                 if !stale.is_empty() {
                     let began = Instant::now();
                     refresh_ids(&session, generation, &stale).await;
                     took = began.elapsed();
+                }
+                if std::mem::replace(&mut rested, rest) && !rest {
+                    rest_solos(generation, false);
                 }
             }
         }

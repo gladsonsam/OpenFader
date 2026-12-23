@@ -125,7 +125,15 @@ impl Engine {
                 loop {
                     tick.tick().await;
                     match weak.upgrade() {
-                        Some(engine) => engine.poll_tick().await,
+                        Some(engine) => {
+                            engine.poll_tick().await;
+                            // What somebody asked for does not wait.
+                            if engine.focus_queue.read().unwrap().is_empty()
+                                && engine.hydrating.load(Ordering::Acquire) == 0
+                            {
+                                engine.rest_unseen().await;
+                            }
+                        }
                         None => break,
                     }
                 }
@@ -141,7 +149,10 @@ impl Engine {
                 loop {
                     tick.tick().await;
                     match weak.upgrade() {
-                        Some(engine) => engine.recheck_tick(&mut state),
+                        Some(engine) => {
+                            engine.recheck_tick(&mut state);
+                            engine.rest_unseen().await;
+                        }
                         None => break,
                     }
                 }
@@ -156,7 +167,10 @@ impl Engine {
                 loop {
                     tick.tick().await;
                     match weak.upgrade() {
-                        Some(engine) => engine.change_tick(&mut state),
+                        Some(engine) => {
+                            engine.change_tick(&mut state);
+                            engine.rest_unseen().await;
+                        }
                         None => break,
                     }
                 }
@@ -232,6 +246,7 @@ impl Engine {
                     let Some(engine) = weak.upgrade() else {
                         break;
                     };
+                    engine.rest_unseen().await;
                     let meter_generation = engine.connection_gen.load(Ordering::Acquire);
                     let drv = engine.active_drv();
                     // Offline telemetry is generated on demand. After the last
@@ -750,6 +765,7 @@ impl Engine {
                         }
                     }
                     engine.fx_refilling.store(false, Ordering::Release);
+                    engine.rest_unseen().await;
                 }
             });
         }

@@ -505,7 +505,10 @@ impl Engine {
             }
             let write = self.write_value(run, row, strip, &leg.to);
             let sent = if row.param == "mute" && opens(run.drv.as_ref(), row) {
-                run.presses.open_once(StripId(strip), &members, write).await
+                let presses = &run.presses;
+                presses
+                    .open_once(run.drv.as_ref(), StripId(strip), &members, write)
+                    .await
             } else {
                 write.await.map(|()| true)
             };
