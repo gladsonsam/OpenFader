@@ -155,14 +155,7 @@ class _EqValueTileState extends State<_EqValueTile> {
                     opacity: enabled ? 1 : .4,
                     child: SizedBox(
                         height: math.max(height, AppDesign.touchTarget),
-                        child: DecoratedBox(
-                            decoration: BoxDecoration(
-                                color: p.well,
-                                borderRadius: AppDesign.actionCorners,
-                                border: Border.all(color: p.linePanel)),
-                            child: ClipRRect(
-                                borderRadius: AppDesign.actionCorners,
-                                child: Stack(children: [
+                        child: Stack(children: [
                                   Positioned.fill(
                                       child: CustomPaint(
                                           painter: _TileBarPainter(
@@ -196,7 +189,7 @@ class _EqValueTileState extends State<_EqValueTile> {
                                         // centred in the tile.
                                         const SizedBox(width: AppDesign.iconSize),
                                       ])),
-                                ])))))));
+                                ])))));
   }
 
   Widget _value(BuildContext context) => FittedBox(

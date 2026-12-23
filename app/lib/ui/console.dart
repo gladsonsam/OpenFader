@@ -21,6 +21,7 @@ export 'icons/brand_logo.dart';
 export 'icons/design_icon.dart';
 export 'layout/console_navigation_tile.dart';
 export 'layout/console_panel.dart';
+export 'layout/console_sections.dart';
 export 'layout/console_control_bar.dart';
 export 'layout/console_more_below.dart';
 export 'layout/console_preference_row.dart';
