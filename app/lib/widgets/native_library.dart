@@ -722,7 +722,6 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
             button: true,
             enabled: !busy,
             child: InkWell(
-              borderRadius: BorderRadius.circular(8),
               onTap: busy ? null : () => hasBanks
                   ? _openBanks(context)
                   : hasSlots
@@ -731,7 +730,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
               child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 48),
                   child: Row(children: [
-                    const SizedBox(width: 4),
+                    const SizedBox(width: AppDesign.spaceMd),
                     Icon(Icons.storage_rounded,
                         color: issue ? palette.amber : palette.accent, size: 21),
                     const SizedBox(width: 12),
@@ -774,22 +773,17 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
   Widget build(BuildContext context) => InlineFeedbackScope(builder: _build);
 
   Widget _build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
     final view = store.nativeLibrary;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: palette.well,
-        border: Border.all(color: palette.railBorder),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _header(context, view),
-          ConsoleBusyBar(busy: store.nativeBusy),
-        ],
-      ),
+    return ConsoleSections(
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _header(context, view),
+            ConsoleBusyBar(busy: store.nativeBusy),
+          ],
+        ),
+      ],
     );
   }
 
