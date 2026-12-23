@@ -33,6 +33,93 @@ class _BlockedEqGesture implements EqGesture {
   void finish({bool cancel = false}) {}
 }
 
+/// A touch of an EQ band whose values the mixer still has to confirm, for
+/// example right after the page opened. It sends nothing itself. It starts the
+/// guarded drag once that is possible, from the values that were touched.
+class _EqWait implements EqGesture {
+  _EqWait(this.store, this.ch, this.initial, this.ids)
+    : session = (store.connectionEpoch, store.controlAccessEpoch);
+
+  /// How long a drag that ended still waits for the values.
+  static const _lateMs = 2000;
+
+  final _AppStoreEqMotion store;
+  final int ch;
+  final EqBandVm initial;
+  final Map<String, String> ids;
+  final Object session;
+  final wanted = <String, double>{};
+  EqGesture? drag;
+  double? releasedAt;
+
+  bool get waiting => identical(store._eqWait, this);
+
+  @override
+  bool get active => drag?.active ?? waiting;
+
+  void end([String? reason]) {
+    if (!waiting) return;
+    store._eqWait = null;
+    if (reason != null) store._reportControlNotice(reason);
+    if (wanted.isNotEmpty) store._showEq(ch, ids.values);
+  }
+
+  /// Something else is touched before the values came.
+  void drop() => end(wanted.isEmpty ? null : 'EQ was not ready. Try again.');
+
+  EqBandVm? start() {
+    if (!waiting) return null;
+    if (store._channel != ch ||
+        session != (store.connectionEpoch, store.controlAccessEpoch)) {
+      end();
+      return null;
+    }
+    final next = store._startEqGesture(initial);
+    if (next == null) {
+      return initial.copyWith(f: wanted['f'], g: wanted['g'], q: wanted['q']);
+    }
+    if (!next.active) {
+      end(wanted.isEmpty ? null : 'EQ changed on the mixer.');
+      return null;
+    }
+    drag = next;
+    store._eqWait = null;
+    return next.move(f: wanted['f'], g: wanted['g'], q: wanted['q']);
+  }
+
+  @override
+  EqBandVm? move({double? f, double? g, double? q}) {
+    if (drag case final drag?) return drag.move(f: f, g: g, q: q);
+    if (!waiting || releasedAt != null) return null;
+    for (final entry in {'f': f, 'g': g, 'q': q}.entries) {
+      final value = entry.value;
+      if (value != null && value.isFinite) wanted[entry.key] = value;
+    }
+    return start();
+  }
+
+  @override
+  void finish({bool cancel = false}) {
+    if (drag case final drag?) return drag.finish(cancel: cancel);
+    if (!waiting || releasedAt != null) return;
+    if (cancel || wanted.isEmpty) return end();
+    releasedAt = store._nowMs();
+    store._showEq(ch, ids.values);
+  }
+
+  void poll() {
+    if (wanted.isEmpty) return;
+    start();
+    final released = releasedAt;
+    if (released == null) return;
+    if (drag != null) {
+      drag!.finish();
+    } else if (store._nowMs() - released > _lateMs) {
+      drop();
+    }
+  }
+}
+
 /// One touch of an EQ band. A later touch of the band takes over its motion.
 class _EqDrag implements EqGesture {
   _EqDrag(this.motion, this.initial, this.ids);
@@ -398,6 +485,7 @@ class _LinkedMotion {
 
 mixin _AppStoreEqMotion on _AppStoreContext {
   final _linkedMotions = <_LinkedMotion>[];
+  _EqWait? _eqWait;
 
   /// Per strip and setting: the value before this device moved it, and the
   /// values that it had since then.
@@ -415,6 +503,12 @@ mixin _AppStoreEqMotion on _AppStoreContext {
       if (motion.ch != ch) continue;
       final value = motion.desired[field];
       if (value != null) return value;
+    }
+    final wait = _eqWait;
+    if (wait != null && wait.ch == ch) {
+      for (final id in wait.ids.entries) {
+        if (id.value == field) return wait.wanted[id.key];
+      }
     }
     return null;
   }
@@ -468,12 +562,15 @@ mixin _AppStoreEqMotion on _AppStoreContext {
   }
 
   /// Redraw the control after its shown value changed.
-  void _showMotion(_LinkedMotion motion) {
+  void _showMotion(_LinkedMotion motion) =>
+      _showEq(motion.ch, motion.desired.keys);
+
+  void _showEq(int ch, Iterable<String> fields) {
     _invalidateDerived();
-    var rest = motion.desired.isEmpty;
-    for (final id in motion.desired.keys) {
+    var rest = fields.isEmpty;
+    for (final id in fields) {
       if (_AppStorePoll._eqHotField.hasMatch(id)) {
-        _noteEq(motion.ch, id);
+        _noteEq(ch, id);
       } else {
         rest = true;
       }
@@ -509,10 +606,41 @@ mixin _AppStoreEqMotion on _AppStoreContext {
 
   @override
   EqGesture? beginEqGesture(EqBandVm band) {
-    final ids = {
-      for (final prop in ['f', 'g', 'q'])
-        prop: _providerLeaf(engine, 'eq${band.band}_$prop'),
-    };
+    final earlier = _eqWait;
+    if (earlier != null &&
+        earlier.ch == _channel &&
+        earlier.initial.band == band.band) {
+      // The same band again. What it shows is not on the mixer yet.
+      final next = _EqWait(this, _channel, earlier.initial, earlier.ids)
+        ..wanted.addAll(earlier.wanted);
+      return _eqWait = next;
+    }
+    earlier?.drop();
+    final gesture = _startEqGesture(band);
+    if (gesture != null) return gesture;
+    final ids = _eqIds(band);
+    if (_linkedEditFields(ids['f']!) == null) return null;
+    final holder = engine.locks[_channel];
+    if (!engine.connected ||
+        !engine.capsReady ||
+        engine.syncEpoch == null ||
+        holder != null && holder != engine.clientId ||
+        !accessTargetAllowed(stripKey) ||
+        !ids.values.any((id) => _accessParamAllowed(_channel, id))) {
+      return const _BlockedEqGesture();
+    }
+    return _eqWait = _EqWait(this, _channel, band, ids);
+  }
+
+  Map<String, String> _eqIds(EqBandVm band) => {
+    for (final prop in ['f', 'g', 'q'])
+      prop: _providerLeaf(engine, 'eq${band.band}_$prop'),
+  };
+
+  /// Null when the provider has no guarded edit for the band, or when its
+  /// values are not all confirmed right now.
+  EqGesture? _startEqGesture(EqBandVm band) {
+    final ids = _eqIds(band);
     final primary = ids['f']!;
     final fields = _linkedEditFields(primary);
     if (fields == null) return null;
@@ -533,7 +661,7 @@ mixin _AppStoreEqMotion on _AppStoreContext {
     var motion = _linkedMotion(_channel, fields);
     if (motion == null) {
       final capture = _linkedEdit(_channel, primary, fields);
-      if (capture == null) return const _BlockedEqGesture();
+      if (capture == null) return null;
       final visible = capture.rows['$_channel'];
       if (visible?[ids['f']] != band.f ||
           visible?[ids['g']] != band.g ||
@@ -620,6 +748,7 @@ mixin _AppStoreEqMotion on _AppStoreContext {
 
   @override
   void _pollLinkedMotions() {
+    _eqWait?.poll();
     for (final motion in _linkedMotions.toList()) {
       motion.settle();
     }
@@ -628,6 +757,7 @@ mixin _AppStoreEqMotion on _AppStoreContext {
   /// Another strip opens. What was let go still reaches the mixer.
   @override
   void _releaseLinkedMotions() {
+    _eqWait?.drop();
     for (final motion in _linkedMotions.toList()) {
       motion.holder = null;
       if (motion.desired.isEmpty) motion.stop();
