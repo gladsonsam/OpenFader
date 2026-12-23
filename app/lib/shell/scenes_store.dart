@@ -17,7 +17,6 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   }
 
   String? _show;
-  bool _newShow = false;
   bool _busy = false;
   int _runId = 0;
   int _surfaceRevision = 0;
@@ -32,7 +31,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
 
   Object get _mixer => (engine.session, engine.syncEpoch, engine.driver,
       engine.clientId, app.controlAccessEpoch);
-  Object get _context => (engine.session, _show, _newShow);
+  Object get _context => (engine.session, _show);
   bool get _canRun => !isDisposed && !_busy && !nativeBusy && online && app.libraryWritable;
 
   @override
@@ -69,7 +68,8 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   bool get busy => _busy || nativeBusy || app.libraryResetting || app.libraryActive;
 
   /// What was there before its permissions or the library went for a moment.
-  bool _offered = true, _recallOffered = true;
+  bool _offered = true, _recallOffered = true, _fades = false;
+  List<ProtectedStrip> _protectable = const [];
 
   // What can be done keeps its place while it cannot be used, as during a
   // recall. Only a lasting limit takes it away.
@@ -342,10 +342,15 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   }
 
   @override
-  List<ProtectedStrip> get protectable =>
-      engine.localLibrary?.protect == true && engine.connected
+  List<ProtectedStrip> get protectable {
+    final library = engine.localLibrary;
+    if (library != null && engine.connected && engine.strips.isNotEmpty) {
+      _protectable = library.protect
           ? _strips(engine.protectedStrips[show] ?? const {})
           : const [];
+    }
+    return _protectable;
+  }
 
   @override
   int protectedIn(String show) {
@@ -420,11 +425,9 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   }
 
   @override
-  String? get show => _newShow
-      ? null
-      : engine.shows.containsKey(_show)
-          ? _show
-          : engine.shows.keys.firstOrNull;
+  String? get show => engine.shows.containsKey(_show)
+      ? _show
+      : engine.shows.keys.firstOrNull;
 
   // Each shows event already includes all scene names. Switching between
   // these lists neither queries the mixer nor grants permission to recall.
@@ -449,7 +452,12 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   // An older host does not say what it can do.
   @override
   int? get fadeMs {
-    if (engine.functions?.contains('scene_fade') != true) return null;
+    if (engine.functions case final functions?) {
+      _fades = functions.contains('scene_fade');
+    } else if (engine.connected && engine.capsReady) {
+      _fades = false;
+    }
+    if (!_fades) return null;
     final chosen = PrefsService.instance.recallFade;
     return recallFades.any((fade) => fade.$1 == chosen) ? chosen : usualFade;
   }
@@ -545,15 +553,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
         !engine.shows.containsKey(show)) {
       return;
     }
-    _newShow = false;
     _show = show;
-    notifyListeners();
-  }
-
-  @override
-  void beginShow() {
-    if (isDisposed || _busy) return;
-    _newShow = true;
     notifyListeners();
   }
 
@@ -562,13 +562,11 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
       engine.shows[inShow]?.contains(name) ?? false;
 
   @override
-  void captureShow(String name) {
+  void captureShow(String name, {required String inShow}) {
     name = name.trim();
-    if (!_canRun || name.isEmpty) return;
-    final selected = show ?? name;
-    _newShow = false;
-    _show = selected;
-    unawaited(_mutate(LocalLibraryAction.capture(selected, name)));
+    if (!_canRun || name.isEmpty || inShow.isEmpty) return;
+    _show = inShow;
+    unawaited(_mutate(LocalLibraryAction.capture(inShow, name)));
   }
 
   @override

@@ -57,7 +57,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
       widget.store.online && !widget.store.busy && !widget.store.nativeBusy;
 
   Future<String?> _name(String title, String verb,
-      {String initial = ''}) async {
+      {String initial = '', bool typeOver = false}) async {
     final store = widget.store;
     if (!_ready) return null;
     final captured = store.actionContext;
@@ -65,6 +65,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         title: title,
         fieldLabel: 'Name',
         initialValue: initial,
+        typeOver: typeOver,
         confirmLabel: verb);
     if (!mounted ||
         !identical(store, widget.store) ||
@@ -76,20 +77,33 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     return result.trim();
   }
 
-  Future<void> _capture({bool newShow = false}) async {
+  Future<void> _newShow() async {
     final store = widget.store;
-    final name = await _name(
-        newShow || store.show == null ? 'New show' : 'Capture in ${store.show}',
-        'Capture');
-    if (name == null || !mounted) return;
-    final show = newShow ? name : store.show ?? name;
-    void save() {
-      if (newShow) store.beginShow();
-      store.captureShow(name);
+    if (!_ready) return;
+    final captured = store.actionContext;
+    final made = await showConsoleDialog<({String show, String scene})>(context,
+        builder: (_) => _NewShow(store.shows));
+    if (made == null ||
+        !mounted ||
+        !identical(store, widget.store) ||
+        !store.validateActionContext(captured)) {
+      return;
     }
+    store.captureShow(made.scene, inShow: made.show);
+  }
 
-    // Check a new show's name against existing shows before changing the
-    // selection. Cancelling the dialog must not select another show.
+  Future<void> _capture() async {
+    final store = widget.store;
+    final show = store.show;
+    if (show == null) return _newShow();
+    var number = store.showScenes.length + 1;
+    while (store.showScenes.contains('Scene $number')) {
+      number++;
+    }
+    final name = await _name('Save scene in “$show”', 'Save',
+        initial: 'Scene $number', typeOver: true);
+    if (name == null || !mounted) return;
+    void save() => store.captureShow(name, inShow: show);
     if (store.captureWillOverwrite(name, inShow: show)) {
       await _confirm(
           title: 'Replace scene?',
@@ -142,7 +156,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
           action: () => store.deleteEmptyShow(emptyShow, captured));
     } else if (index == -1) {
       if (!canCreate || !store.validateActionContext(captured)) return;
-      await _capture(newShow: true);
+      await _newShow();
     } else if (index >= 0 && index < shows.length) {
       store.selectShow(shows[index], captured);
     }
@@ -311,7 +325,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
   /// What recalls from the open show leave as it is.
   List<Widget> get _protected {
     final store = widget.store;
-    if (!store.showLibraryActions || !store.canRecall) return const [];
+    if (!store.showRecall) return const [];
     final strips = store.protectable;
     if (strips.isEmpty) return const [];
     final count = strips.where((strip) => strip.chosen).length;
@@ -442,7 +456,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
       id: ('shows', store.show),
       count: math.max(1, scenes.length),
       item: (index) => scenes.isEmpty
-          ? _none(context, 'No scenes yet')
+          ? _none(context, 'No scenes yet. Each keeps the whole mix.')
           : _row(context, scenes[index], captured,
                 position: ordered ? index + 1 : null),
       header: _head('Shows', named: named, children: [
@@ -465,7 +479,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
           ConsoleKeys(fill: true, children: [
             if (store.showLibraryActions)
               ConsoleKey(
-                  label: store.show == null ? 'New show' : 'Capture scene',
+                  label: store.show == null ? 'New show' : 'Save scene',
                   icon: Icons.add,
                   expand: true,
                   unavailableReason: store.heldReason,
@@ -764,6 +778,86 @@ class SceneRecallBar extends StatelessWidget {
       });
 }
 
+/// The name of a new show and of its first scene.
+class _NewShow extends StatefulWidget {
+  final List<String> taken;
+  const _NewShow(this.taken);
+
+  @override
+  State<_NewShow> createState() => _NewShowState();
+}
+
+class _NewShowState extends State<_NewShow> {
+  static const _first = 'Scene 1';
+  final _show = TextEditingController();
+  final _scene = TextEditingController(text: _first);
+  final _sceneFocus = FocusNode();
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _sceneFocus.addListener(_typeOver);
+  }
+
+  @override
+  void dispose() {
+    _show.dispose();
+    _scene.dispose();
+    _sceneFocus.dispose();
+    super.dispose();
+  }
+
+  /// The first letter replaces the name that is there.
+  void _typeOver() {
+    if (!_sceneFocus.hasFocus || _scene.text != _first) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _scene.selection = const TextSelection(
+          baseOffset: 0, extentOffset: _first.length);
+    });
+  }
+
+  void _submit() {
+    final show = _show.text.trim(), scene = _scene.text.trim();
+    final error = show.isEmpty
+        ? 'Enter a name.'
+        : widget.taken.contains(show)
+        ? 'This name is taken.'
+        : null;
+    if (error != null) return setState(() => _error = error);
+    Navigator.pop(
+        context, (show: show, scene: scene.isEmpty ? _first : scene));
+  }
+
+  @override
+  Widget build(BuildContext context) => ConsoleDialog(
+      title: 'New show',
+      content: SizedBox(
+          width: AppDesign.dialogMaxWidth,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+                controller: _show,
+                autofocus: true,
+                decoration: InputDecoration(
+                    labelText: 'Show',
+                    // Keeps the room of the error.
+                    helperText: ' ',
+                    errorText: _error),
+                onChanged: (_) {
+                  if (_error != null) setState(() => _error = null);
+                },
+                onEditingComplete: _submit),
+            TextField(
+                controller: _scene,
+                focusNode: _sceneFocus,
+                decoration: const InputDecoration(labelText: 'First scene'),
+                onEditingComplete: _submit),
+          ])),
+      actions: consoleDialogActions(context,
+          confirmLabel: 'Save', onConfirm: _submit));
+}
+
 /// Every channel and mix, to choose what recalls from a show leave alone.
 class _ProtectedStrips extends StatefulWidget {
   final List<ProtectedStrip> strips;
@@ -779,11 +873,18 @@ class _ProtectedStripsState extends State<_ProtectedStrips> {
       if (strip.chosen) ...strip.keys,
   };
 
+  /// The chosen ones first. Nothing moves while it is open.
+  late final _rows = [
+    for (final chosen in const [true, false])
+      for (final strip in widget.strips)
+        if (strip.chosen == chosen) strip,
+  ];
+
   @override
   Widget build(BuildContext context) => ConsoleDialog(
       title: 'Not changed by a recall',
       content: ConsoleSections(children: [
-        for (final strip in widget.strips)
+        for (final strip in _rows)
           ConsoleCheckRow(
               label: strip.label,
               checked: _chosen.contains(strip.keys.first),

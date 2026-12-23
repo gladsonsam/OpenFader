@@ -52,7 +52,8 @@ enum SettingsSection {
   connections('Startup & saved mixers', Icons.history),
   layout('Edit mixer', Icons.dashboard_customize_outlined),
   mixer('Mixer setup', Icons.tune),
-  mixes('Mixes & backups', Icons.library_music_outlined),
+  mixes('Mixes & layouts', Icons.library_music_outlined),
+  backup('Backup', Icons.save_alt),
   access('Access limits', Icons.lock_outline),
   data('App data', Icons.storage_outlined),
   appearance('Appearance & controls', Icons.palette_outlined),
@@ -227,6 +228,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       widget.store.mixes.unavailableReason == null ||
           widget.store.layouts.unavailable == null ||
           widget.store.layouts.hasPrevious,
+    SettingsSection.backup => widget.store.mixes.unavailableReason == null,
     _ => true,
   };
 
@@ -651,6 +653,10 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             toast: _showFeedback,
             confirm: _confirm,
             onOpenMixer: widget.onOpenMixer,
+          ),
+          SettingsSection.backup => _BackupDetail(
+            store: widget.store,
+            toast: _showFeedback,
           ),
           SettingsSection.access => AccessLimitsDetail(
             store: widget.store.accessLimits,

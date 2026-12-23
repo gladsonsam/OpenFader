@@ -71,6 +71,10 @@ abstract class RecorderStore extends ChangeNotifier {
   );
 }
 
+/// What to say while there is nothing to record from, and nothing recorded.
+const noRecorderInterface = 'No interface found. Connect one by USB.';
+const noRecorderTakes = 'No takes yet. Each recording is a take.';
+
 /// What went wrong with a recording, without the words of the recorder itself.
 /// Short enough for two lines beside a key on a phone.
 String _captureProblem(String error) {
@@ -2022,9 +2026,9 @@ class _RecorderPageState extends State<RecorderPage> {
                 (_draftId != null && _draftDeviceId != s['selected_device_id']
                     ? 'The audio interface changed. Review the named take.'
                     : device == null
-                    ? '${s['device_restore_reason'] ?? 'Choose an audio interface in Recording setup.'}'
+                    ? '${s['device_restore_reason'] ?? (store.devices.isEmpty ? noRecorderInterface : 'Choose an audio interface first.')}'
                     : (device['input_channels'] as num? ?? 0) <= 0
-                    ? 'This interface has no capture inputs. Choose another in Recording setup.'
+                    ? 'This interface has no inputs. Choose another.'
                     : null);
       final canExport =
           take?['complete'] == true &&
@@ -2767,7 +2771,9 @@ class _RecorderPageState extends State<RecorderPage> {
         spacing: AppDesign.spaceSm,
         children: [
           ConsoleText(
-            _localTransferAvailable
+            store.takes.isEmpty
+                ? noRecorderTakes
+                : _localTransferAvailable
                 ? 'Choose a saved take, or import audio.'
                 : 'Choose a saved take.',
             tone: ConsoleTextTone.muted,
