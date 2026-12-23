@@ -98,7 +98,7 @@ pub use models::{
 use models::{
     bus_event_key, mute_group_event_key, pv_bool, strip_is_kind, subgroup_event_key,
     CommitDisposition, FxSlotRt, ReadFailures, SyncState, DIRECT_IDENTIFY_TIMEOUT,
-    SCAN_VERIFY_TIMEOUT,
+    LINK_CHECK_PAUSE, LINK_CHECK_TIMEOUT, SCAN_VERIFY_TIMEOUT, SLEPT_AFTER,
 };
 use models::{StoredNamedScene as Scene, StoredShow as Show};
 use poll_lanes::*;
@@ -323,6 +323,8 @@ pub struct Engine {
     /// retained-session replay) to keep the ticker quiet afterwards.
     native_last: RwLock<(u64, Option<NativeSnapshots>)>,
     data_dir: Option<PathBuf>,
+    /// `data_dir`, when the addresses of mixers are kept there too.
+    address_dir: Option<PathBuf>,
     /// R2 FX cache: engine-side mirror of the active driver's rack
     /// (rebuilt on every driver switch; in-memory for Design racks,
     /// live-read for numbered racks).
@@ -331,6 +333,10 @@ pub struct Engine {
     fx_cursor: AtomicU64,
     fx_tick: AtomicU64,
     fx_refill_requested: AtomicBool,
+    fx_refilling: AtomicBool,
+    /// The connection whose values are all read again after a console setting
+    /// changed, or 0.
+    reread: AtomicU64,
     sync_state: std::sync::Mutex<SyncState>,
     /// What a joining device gets without asking the mixer. Lock it last.
     known_frames: std::sync::Mutex<known_frames::KnownFrames>,
@@ -346,6 +352,13 @@ pub struct Engine {
     health_strikes: AtomicU8,
     /// The connected mixer has not answered for [`SILENT_AFTER`].
     silent: AtomicBool,
+    /// When the clock was last looked at. Only this clock goes on while the
+    /// device sleeps.
+    awake_at: std::sync::Mutex<std::time::SystemTime>,
+    /// Wakes the link ticker for a check ahead of its next turn.
+    link_check: Arc<Notify>,
+    /// Such a check is under way.
+    checking_link: AtomicBool,
     // Long-lived selector leases must also see a complete interruption
     // between their checks, without changing the connection generation.
     control_recoveries: Arc<AtomicU64>,
@@ -411,7 +424,7 @@ pub struct Engine {
     /// Last connected/probed address per driver (the `addr` of
     /// [`Engine::connect`]): broadcast discovery never crosses subnets, so a
     /// hardware `scan` also verifies these addresses and lists the linked
-    /// desk when it answers. Persisted as `desks.json` under `data_dir` so
+    /// desk when it answers. Persisted as `desks.json` under `address_dir` so
     /// a restart still re-finds a manually added desk.
     desk_addrs: RwLock<HashMap<String, String>>,
     /// Wakeups for edge adapters (P0): notified on every mailbox write
@@ -459,6 +472,7 @@ impl Engine {
     /// first [`attach`](Engine::attach).
     pub fn new(config: EngineConfig) -> Arc<Self> {
         let data_dir = config.data_dir.clone();
+        let address_dir = data_dir.clone().filter(|_| config.keep_addresses);
         // Strict whole-document load of the combined v2 library (numbered +
         // named). Failures latch a visible error, empty the in-memory
         // libraries, keep the source file untouched, and block overwriting
@@ -470,7 +484,7 @@ impl Engine {
         // Remembered desk addresses survive a restart (scan re-verify +
         // directed unicast sweep need them; broadcast never crosses
         // subnets). In-memory only when no data dir is configured.
-        let mut desk_addrs = load_desks(data_dir.as_deref());
+        let mut desk_addrs = load_desks(address_dir.as_deref());
         // Registry definition order is the device-claim precedence
         // (sim fallback first, then hardware in priority order).
         let rows = crate::drivers::registered_drivers(config.preset);
@@ -572,16 +586,22 @@ impl Engine {
             lib_temp: AtomicU64::new(0),
             native_last: RwLock::new((1, None)),
             data_dir,
+            address_dir,
             fx_cache: RwLock::new(Vec::new()),
             fx_cursor: AtomicU64::new(0),
             fx_tick: AtomicU64::new(0),
             fx_refill_requested: AtomicBool::new(false),
+            fx_refilling: AtomicBool::new(false),
+            reread: AtomicU64::new(0),
             sync_state: std::sync::Mutex::new(SyncState::default()),
             known_frames: std::sync::Mutex::default(),
             checking_desk: AtomicBool::new(false),
             repair_dirty: AtomicBool::new(false),
             health_strikes: AtomicU8::new(0),
             silent: AtomicBool::new(false),
+            awake_at: std::sync::Mutex::new(std::time::SystemTime::now()),
+            link_check: Arc::new(Notify::new()),
+            checking_link: AtomicBool::new(false),
             control_recoveries: Arc::default(),
             read_failures: RwLock::new(HashMap::new()),
             offline: RwLock::new(OfflineState::default()),

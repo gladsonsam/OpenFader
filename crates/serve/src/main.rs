@@ -138,6 +138,11 @@ async fn main() -> anyhow::Result<()> {
     if desktop_host {
         anyhow::bail!("secure desktop host is not available on this platform");
     }
+    if desktop_host {
+        // Only after the host lock is held: a second copy must not write here.
+        opts.data_dir = openfader_serve::desktop_library_dir();
+        opts.keep_addresses = false;
+    }
     openfader_serve::run_with_full(
         listener,
         opts,

@@ -2,12 +2,16 @@ package com.openfader.app
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import java.net.Inet4Address
 import java.net.InetAddress
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -16,6 +20,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var localWatch: ConnectivityManager.NetworkCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,10 +43,12 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(
+        val wifiNet = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "openfader/wifi_net"
-        ).setMethodCallHandler { call, result ->
+        )
+        watchLocalNetwork(wifiNet)
+        wifiNet.setMethodCallHandler { call, result ->
             when (call.method) {
                 "sdkInt" -> result.success(Build.VERSION.SDK_INT)
                 "bindWifi" -> result.success(bindWifi())
@@ -65,6 +72,63 @@ class MainActivity : FlutterActivity() {
 
     private fun connectivity(): ConnectivityManager? =
         getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+
+    // Sockets stay with the network they were opened in. Another Wi-Fi, the same
+    // one after a gap or a new address leaves them dead, so the app is told to
+    // look at its connection. All of this runs on the main thread.
+    private fun watchLocalNetwork(channel: MethodChannel) {
+        endLocalWatch()
+        val cm = connectivity() ?: return
+        val main = Handler(Looper.getMainLooper())
+        val watch = object : ConnectivityManager.NetworkCallback() {
+            private var last: Pair<Network, Set<String>>? = null
+
+            override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
+                // Temporary IPv6 addresses change all the time.
+                val addresses = link.linkAddresses.map { it.address }
+                    .filterIsInstance<Inet4Address>()
+                    .mapNotNull { it.hostAddress }.toSet()
+                if (addresses.isEmpty()) return
+                main.post {
+                    if (localWatch !== this) return@post
+                    val before = last
+                    last = network to addresses
+                    if (before != null && before != last) {
+                        channel.invokeMethod("networkChanged", null)
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                main.post {
+                    if (localWatch !== this) return@post
+                    // New sockets would go to the network that is gone.
+                    if (cm.boundNetworkForProcess == network) cm.bindProcessToNetwork(null)
+                }
+            }
+        }
+        localWatch = watch
+        try {
+            cm.registerNetworkCallback(
+                NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                    .build(),
+                watch
+            )
+        } catch (_: Exception) {
+            localWatch = null
+        }
+    }
+
+    private fun endLocalWatch() {
+        val watch = localWatch ?: return
+        localWatch = null
+        try {
+            connectivity()?.unregisterNetworkCallback(watch)
+        } catch (_: Exception) {
+        }
+    }
 
     // Resolve routing before opening any Rust sockets. Keep VPN routing for
     // remote desks; pin an on-link Wi-Fi desk even when Android prefers mobile
@@ -174,6 +238,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        endLocalWatch()
         scanStop()
         unbindWifi()
         super.onDestroy()

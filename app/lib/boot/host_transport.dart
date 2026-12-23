@@ -32,8 +32,68 @@ mixin HostMailbox implements SessionEngineApi {
   bool _ready = false;
   bool _binary = true;
 
+  final _clock = Stopwatch()..start();
+  Duration _heard = Duration.zero, _polled = Duration.zero;
+
+  /// When the host was asked for a sign of life. Null once it has answered.
+  Duration? _asked;
+  Object? _failure;
+  Duration _nextTry = Duration.zero;
+
+  /// A host says something at least every two seconds.
+  static const _silent = Duration(seconds: 3);
+  static const _patience = Duration(seconds: 2);
+
+  /// Whether the socket is dead although it looks open, as after a sleep or in
+  /// another network. The owner of the socket asks on each poll and then drops
+  /// it. [send] writes to that socket.
+  bool hostGone(void Function(String json) send) {
+    final now = _clock.elapsed;
+    final slept = now - _polled > _silent;
+    _polled = now;
+    // What came meanwhile is not read yet, so the wait starts now.
+    if (slept) return _ask(send);
+    if (_asked case final at?) return now - at >= _patience;
+    return now - _heard >= _silent && _ask(send);
+  }
+
+  bool _ask(void Function(String json) send) {
+    _asked = _clock.elapsed;
+    send(Cmds.stats());
+    return false;
+  }
+
+  /// The app shows again, or the network is another one. Finds out now whether
+  /// the host is still there. [send] is null without a socket.
+  void askHost(void Function(String json)? send) {
+    _failure = null;
+    if (send != null) _ask(send);
+  }
+
+  /// Opens a connection. After a failure it waits a moment before the next one.
+  Future<void> openPaced(Future<void> Function() open) async {
+    if (_failure case final failure? when _clock.elapsed < _nextTry) {
+      throw failure;
+    }
+    try {
+      await open();
+      _failure = null;
+    } catch (error) {
+      _failure = error;
+      _nextTry = _clock.elapsed + const Duration(milliseconds: 500);
+      rethrow;
+    }
+  }
+
+  void _noteHeard() {
+    _heard = _clock.elapsed;
+    _asked = null;
+  }
+
   void resetMailbox() {
     _session++;
+    _polled = _clock.elapsed;
+    _noteHeard();
     _ready = false;
     _binary = true;
     _frames.clear();
@@ -43,6 +103,7 @@ mixin HostMailbox implements SessionEngineApi {
   /// It keeps its position relative to sync_epoch and disconnect. [send]
   /// answers on the same socket.
   void receiveHostData(Object? data, void Function(String json) send) {
+    _noteHeard();
     if (data is String) {
       // One message can hold several events, one per line.
       _frames.addAll(data.split('\n'));
@@ -78,7 +139,12 @@ mixin HostMailbox implements SessionEngineApi {
   }
 
   void checkHostCommand(String json) {
-    if (_ready) return;
+    // An edit that waits in a dead socket could still arrive much later.
+    final asked = _asked;
+    final late =
+        asked != null &&
+        _clock.elapsed - asked >= const Duration(seconds: 1);
+    if (_ready && !late) return;
     // Boot and resume request metadata before the first poll. These
     // queries carry no mixer edits or stored configuration.
     final command = jsonDecode(json);
@@ -95,6 +161,10 @@ mixin HostMailbox implements SessionEngineApi {
         }.contains(command['cmd'])) {
       return;
     }
-    throw StateError('Waiting for server permissions. No command sent.');
+    throw StateError(
+      late
+          ? 'Host does not answer. No command sent.'
+          : 'Waiting for server permissions. No command sent.',
+    );
   }
 }

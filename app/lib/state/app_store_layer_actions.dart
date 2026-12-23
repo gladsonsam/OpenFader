@@ -67,7 +67,7 @@ mixin _AppStoreLayerActions on _AppStoreContext, _AppStoreMixCopy, _AppStoreStri
           pair.any(
             (ch) =>
                 ps.isPending(_maps, ch, 'link') ||
-                !engine.valueKnown(ch, 'link') ||
+                !engine.valueCurrent(ch, 'link') ||
                 engine.params[ch]?['link'] != true,
           )) {
         return false;

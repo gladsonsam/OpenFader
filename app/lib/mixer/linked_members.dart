@@ -90,7 +90,8 @@ extension LinkedMembers on MixerController {
   Object get _memberScope => (
     store.connectionEpoch,
     store.engine.syncEpoch,
-    store.controlAccessEpoch,
+    // The strips stay as they are after a console setting changed.
+    store.levelAccessEpoch,
     store.bank,
     store.masterProcessingTarget,
     activeLayer.id,

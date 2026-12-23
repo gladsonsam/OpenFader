@@ -422,7 +422,7 @@ impl Engine {
         }
         let mut addrs = self.desk_addrs.write().unwrap();
         addrs.insert(driver.to_string(), addr.to_string());
-        let Some(dir) = self.data_dir.clone() else {
+        let Some(dir) = self.address_dir.clone() else {
             return;
         };
         // Best-effort atomic persist while holding the write lock (never
@@ -451,7 +451,7 @@ impl Engine {
             results: Vec::new(),
             error: Some(message),
         };
-        let Some(dir) = self.data_dir.clone() else {
+        let Some(dir) = self.address_dir.clone() else {
             self.desk_addrs.write().unwrap().clear();
             return ok(request_id);
         };

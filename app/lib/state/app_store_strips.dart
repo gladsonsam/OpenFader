@@ -917,7 +917,10 @@ mixin _AppStoreStrips on _AppStoreContext {
     if (guard?.call() == false || !_scopeReady(scope, field)) return true;
     final session = engine.session;
     final epoch = engine.syncEpoch;
-    final access = controlAccessEpoch;
+    int accessNow() => field == 'fader' || _MixSend.levelPattern.hasMatch(field)
+        ? levelAccessEpoch
+        : controlAccessEpoch;
+    final access = accessNow();
     final layer = _mixLayerRevision;
     final now = _nowMs();
     final offered = <String, ps.PendingEdit>{};
@@ -958,7 +961,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     _coalescer.offer(lane, () {
       if (engine.session != session) return;
       final current = _inputScope(ch, field);
-      if (epoch != engine.syncEpoch || access != controlAccessEpoch ||
+      if (epoch != engine.syncEpoch || access != accessNow() ||
           current == null || !current.native ||
           !listEquals(current.members, scope.members) ||
           !listEquals(current.fields, scope.fields) ||

@@ -504,7 +504,11 @@ impl Engine {
                 }
                 Ok(None)
             }
-            Cmd::Info => Ok(Some(self.info_message().await?)),
+            Cmd::Info => {
+                // Whoever asks wants to know whether the mixer is still there.
+                self.check_link();
+                Ok(Some(self.info_message().await?))
+            }
 
             _ => unreachable!("command routed to the wrong family"),
         }

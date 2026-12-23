@@ -50,6 +50,30 @@ impl Engine {
         self.routing_dirty.store(true, Ordering::Release);
         self.fx_tick.store(0, Ordering::Release);
         self.fx_refill_requested.store(true, Ordering::Release);
+        // Last, so whoever sees it also sees that the reads are still to come.
+        self.reread.store(generation, Ordering::Release);
+    }
+
+    /// Tell the clients once everything was read again. They show the values of
+    /// before until then.
+    pub(super) fn finish_reread(&self, driver: &str) {
+        if self.reread.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let _sync = self.sync_state.lock().unwrap();
+        let effects_wait = self.active_drv().fx_flavor() == FxFlavor::Numbered
+            && (self.fx_refill_requested.load(Ordering::Acquire)
+                || self.fx_refilling.load(Ordering::Acquire));
+        if effects_wait
+            || self.repair_dirty.load(Ordering::Acquire)
+            || self.focus_queue.read().unwrap().iter().any(|(d, ..)| d == driver)
+        {
+            return;
+        }
+        let epoch = self.reread.swap(0, Ordering::AcqRel);
+        if epoch == self.connection_gen.load(Ordering::Acquire) {
+            self.broadcast(Event::NativeControlsRead { epoch });
+        }
     }
 
     fn invalidate_preamp(&self, ch: u16, received: Instant, source: bool, keep_source: bool) {

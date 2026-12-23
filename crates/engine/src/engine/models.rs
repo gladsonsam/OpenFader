@@ -112,6 +112,14 @@ impl StoredShow {
 pub const LINK_INTERVAL: Duration = Duration::from_secs(2);
 /// Clients hear that a connected mixer does not answer after this long.
 pub const SILENT_AFTER: Duration = Duration::from_secs(2);
+/// A longer gap between two looks at the clock means that this device slept.
+/// Mixers stop to report changes ten seconds after the last request, and that
+/// one can be five seconds old when the sleep starts.
+pub const SLEPT_AFTER: Duration = Duration::from_secs(4);
+/// How long the mixer has to answer when somebody waits for the verdict.
+pub const LINK_CHECK_TIMEOUT: Duration = Duration::from_secs(1);
+/// Pause after a missed answer in such a check.
+pub const LINK_CHECK_PAUSE: Duration = Duration::from_millis(300);
 
 /// R2 file-transfer upload cap (16 MiB): bounds one WS JSON frame's base64
 /// payload so a bad client cannot blow the engine's memory.
@@ -610,6 +618,9 @@ pub struct EngineConfig {
     /// until reset or restart. `None` = in-memory only (tests default
     /// here and pass a temp dir when they want persistence).
     pub data_dir: Option<PathBuf>,
+    /// Also keep the addresses of found mixers in `data_dir`, so that a scan
+    /// asks them again after a restart.
+    pub keep_addresses: bool,
     /// R2 poller pipelining: max concurrent driver queries per tick.
     /// `None` in config = per-driver default (see [`DynDriver::poll_inflight`]).
     /// `--poll-inflight` sets this.
@@ -627,6 +638,7 @@ impl Default for EngineConfig {
             hydrate_on_connect: false,
             preset: None,
             data_dir: None,
+            keep_addresses: true,
             poll_inflight: None,
             scanner: None,
         }

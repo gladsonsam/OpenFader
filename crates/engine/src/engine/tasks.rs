@@ -680,12 +680,22 @@ impl Engine {
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 // Skip the immediate first tick (connect paths emit link).
                 tick.tick().await;
+                let Some(check) = weak.upgrade().map(|e| Arc::clone(&e.link_check)) else {
+                    return;
+                };
                 loop {
-                    tick.tick().await;
+                    let asked = tokio::select! {
+                        _ = tick.tick() => false,
+                        () = check.notified() => true,
+                    };
                     let Some(engine) = weak.upgrade() else {
                         break;
                     };
-                    engine.publish_link().await;
+                    if asked {
+                        engine.run_link_check().await;
+                    } else {
+                        engine.publish_link().await;
+                    }
                 }
             });
         }
@@ -699,6 +709,7 @@ impl Engine {
                     let Some(engine) = weak.upgrade() else {
                         break;
                     };
+                    engine.notice_sleep();
                     engine.watch_silence();
                     if engine.signals_due() {
                         // A mixer that does not answer must not hold up the rest.
@@ -725,6 +736,8 @@ impl Engine {
                     {
                         continue;
                     }
+                    // Set first, so there is no moment without either flag.
+                    engine.fx_refilling.store(true, Ordering::Release);
                     if engine.active_drv().fx_flavor() == FxFlavor::Numbered
                         && engine.fx_refill_requested.swap(false, Ordering::AcqRel)
                     {
@@ -736,6 +749,7 @@ impl Engine {
                             _ = engine.refresh_fx_cache() => {},
                         }
                     }
+                    engine.fx_refilling.store(false, Ordering::Release);
                 }
             });
         }
