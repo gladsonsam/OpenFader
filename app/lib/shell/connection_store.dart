@@ -376,8 +376,35 @@ class ShellConnectionStore extends ShellStoreAdapter
     super.dispose();
   }
 
+  (String, String, String)? _reported;
+
+  /// A mixer that was added by its address gets the name that it reports.
+  void _saveReported() {
+    if (!reached || engine.linkState != 'connected') return;
+    final host = canonicalHost(engine.linkIp);
+    if (host.isEmpty) return;
+    final saved = RecentMixers.instance.items
+        .where((row) => canonicalHost(row.addr) == host)
+        .firstOrNull;
+    if (saved == null) {
+      _reported = null;
+      return;
+    }
+    final model = engine.model.trim(), name = engine.linkName.trim();
+    // Before its name is read, the link has the model in its place.
+    final report = (saved.addr, name == model ? '' : name, model);
+    if (model.isEmpty || report == _reported) return;
+    _reported = report;
+    unawaited(
+      RecentMixers.instance
+          .report(saved.addr, name: report.$2, model: model)
+          .catchError((Object _) {}),
+    );
+  }
+
   void _settle() {
     _watchRefill();
+    _saveReported();
     if (!_maySwitch && (_scanning || _probing)) {
       _cancelConnection();
       if (_scanning) {
@@ -503,6 +530,7 @@ class ShellConnectionStore extends ShellStoreAdapter
         id: d.id,
         name: d.name,
         mixerType: MixerType.automatic,
+        model: d.model,
         sub: [d.model, d.ip, d.firmware].where((s) => s.isNotEmpty).join(', '),
         state: d.state == 'connected' && !engine.connected
             ? 'available'

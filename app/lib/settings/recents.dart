@@ -1,4 +1,4 @@
-// Persisted recent mixers (name, address, driver), shared by the Connections
+// Persisted recent mixers (name, model, address, driver), shared by the Connections
 // screen and the Settings forget flows. One JSON list.
 library;
 
@@ -14,8 +14,25 @@ class RecentMixerEntry {
   final String name;
   final String addr;
   final String driver;
+
+  /// What the mixer said of itself when it was last connected.
+  final String model, reportedName;
   const RecentMixerEntry(
-      {required this.name, required this.addr, this.driver = 'auto'});
+      {required this.name,
+      required this.addr,
+      this.driver = 'auto',
+      this.model = '',
+      this.reportedName = ''});
+
+  /// Its name, or the address where none is known.
+  String get title => _named ? name.trim() : addr;
+  bool get _named => name.trim().isNotEmpty && name.trim() != addr;
+
+  /// What the title leaves out.
+  String get detail => [
+        if (model.isNotEmpty && model != title) model,
+        if (addr != title) addr,
+      ].join(', ');
 }
 
 class RecentMixers extends ChangeNotifier {
@@ -50,7 +67,9 @@ class RecentMixers extends ChangeNotifier {
             RecentMixerEntry(
                 name: '${e['name'] ?? ''}',
                 addr: '${e['addr'] ?? ''}',
-                driver: '${e['driver'] ?? 'auto'}'),
+                driver: '${e['driver'] ?? 'auto'}',
+                model: '${e['model'] ?? ''}',
+                reportedName: '${e['reported_name'] ?? ''}'),
       ];
     } catch (_) {
       return [];
@@ -63,7 +82,13 @@ class RecentMixers extends ChangeNotifier {
         key,
         jsonEncode([
           for (final r in _items)
-            {'name': r.name, 'addr': r.addr, 'driver': r.driver}
+            {
+              'name': r.name,
+              'addr': r.addr,
+              'driver': r.driver,
+              if (r.model.isNotEmpty) 'model': r.model,
+              if (r.reportedName.isNotEmpty) 'reported_name': r.reportedName,
+            }
         ]));
     if (!saved) {
       await prefs.reload();
@@ -121,9 +146,12 @@ class RecentMixers extends ChangeNotifier {
     final i = _items.indexWhere((r) => r.addr == addr);
     final previous = i < 0 ? null : _items[i];
     final entry = RecentMixerEntry(
-        name: name.isEmpty ? previous?.name ?? '' : name,
+        // An address is no name and does not replace one.
+        name: name.isEmpty || name == addr ? previous?.name ?? '' : name,
         addr: addr,
-        driver: driver ?? previous?.driver ?? 'auto');
+        driver: driver ?? previous?.driver ?? 'auto',
+        model: previous?.model ?? '',
+        reportedName: previous?.reportedName ?? '');
     if (previous != null) {
       if (i == 0 &&
           previous.name == entry.name &&
@@ -133,6 +161,30 @@ class RecentMixers extends ChangeNotifier {
       _items.removeAt(i);
     }
     _items.insert(0, entry);
+    await _save();
+  }
+
+  /// Keeps the name and model that a saved mixer reports. A name that the user
+  /// gave it stays. Empty values change nothing.
+  Future<void> report(String addr, {String name = '', String model = ''}) async {
+    final i = _items.indexWhere((r) => r.addr == addr);
+    if (i < 0) return;
+    final old = _items[i];
+    final own = old._named &&
+        old.name.trim() != old.reportedName &&
+        old.name.trim() != model;
+    final entry = RecentMixerEntry(
+        name: name.isEmpty || own ? old.name : name,
+        addr: addr,
+        driver: old.driver,
+        model: model.isEmpty ? old.model : model,
+        reportedName: name.isEmpty ? old.reportedName : name);
+    if (entry.name == old.name &&
+        entry.model == old.model &&
+        entry.reportedName == old.reportedName) {
+      return;
+    }
+    _items[i] = entry;
     await _save();
   }
 

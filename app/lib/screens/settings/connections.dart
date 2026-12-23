@@ -58,10 +58,10 @@ class _ConnectionsDetail extends StatelessWidget {
                 children: [
                   for (final r in recents)
                     _SavedMixerRow(
-                      name: r.name.isEmpty ? r.addr : r.name,
-                      addr: r.addr,
+                      name: r.title,
+                      detail: r.detail,
                       onForget: () => confirm(
-                        title: 'Forget ${r.name.isEmpty ? r.addr : r.name}?',
+                        title: 'Forget ${r.title}?',
                         body: 'Remove this saved address from this device. Your mixes will stay.',
                         action: 'Forget mixer',
                         onConfirm: () async {
@@ -96,11 +96,11 @@ class _ConnectionsDetail extends StatelessWidget {
 
 class _SavedMixerRow extends StatelessWidget {
   final String name;
-  final String addr;
+  final String detail;
   final FutureOr<void> Function() onForget;
   const _SavedMixerRow({
     required this.name,
-    required this.addr,
+    required this.detail,
     required this.onForget,
   });
 
@@ -108,7 +108,7 @@ class _SavedMixerRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return ConsolePreferenceRow(
       label: name,
-      description: name == addr ? null : addr,
+      description: detail.isEmpty ? null : detail,
       inset: 0,
       trailing: _IconBtnInline(tooltip: 'Forget $name', onTap: onForget),
     );
