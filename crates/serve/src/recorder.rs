@@ -546,15 +546,17 @@ fn pump_monitor_scan(
 }
 /// Muted and soloed tracks of a take, counted from zero.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-#[derive(Clone, Default, serde::Serialize)]
+#[derive(Clone, Default)]
 struct TrackMix {
     muted: std::collections::BTreeSet<usize>,
     solo: std::collections::BTreeSet<usize>,
-    #[serde(skip)]
     tracks: usize,
 }
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 impl TrackMix {
+    fn to_json(&self) -> Value {
+        json!({"muted": self.muted, "solo": self.solo})
+    }
     /// A mute wins from a solo.
     fn audible(&self) -> Vec<bool> {
         (0..self.tracks)
@@ -1552,7 +1554,11 @@ async fn worker_with_config(
                                 "manual_routing".into(),
                                 json!(root.join("manual-routing-pending").exists()),
                             );
-                            o.insert("track_mix".into(), json!(track_mix));
+                            let mixes: serde_json::Map<_, _> = track_mix
+                                .iter()
+                                .map(|(take, mix)| (take.clone(), mix.to_json()))
+                                .collect();
+                            o.insert("track_mix".into(), Value::Object(mixes));
                             o.insert("soundcheck_pending".into(), json!(backend_task.is_some()));
                             o.insert("soundcheck_overdue".into(), json!(backend_overdue));
                             let monitor_status = monitor_status.as_ref();
