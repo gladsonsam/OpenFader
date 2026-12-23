@@ -881,6 +881,24 @@ impl OscSession {
             .map(|(_, message)| message)
     }
 
+    /// A read whose request carries arguments. It may repeat like any other
+    /// read, so the operation must not change anything in the mixer.
+    pub async fn read_with_args_timeout(
+        &self,
+        addr: &str,
+        args: Vec<OscType>,
+        timeout: Duration,
+        accepts: fn(&OscMessage) -> bool,
+    ) -> anyhow::Result<OscMessage> {
+        let accepts = ReplyPredicate::Shape(accepts);
+        crate::edit::read(
+            &self.silence,
+            self.query_received(addr, args, timeout, accepts, true),
+        )
+        .await
+        .map(|(_, message)| message)
+    }
+
     async fn query_received_filtered_timeout(
         &self,
         addr: &str,
@@ -888,9 +906,10 @@ impl OscSession {
         timeout: Duration,
         accepts: ReplyPredicate,
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
+        let repeat = args.is_empty();
         crate::edit::read(
             &self.silence,
-            self.query_received(addr, args, timeout, accepts, true),
+            self.query_received(addr, args, timeout, accepts, repeat),
         )
         .await
     }
@@ -904,7 +923,7 @@ impl OscSession {
         repeat: bool,
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
         let repeats = self.retry.enabled.load(Ordering::Relaxed);
-        let read = args.is_empty() && repeats && repeat;
+        let read = repeats && repeat;
         let bytes = osc::encode_message(addr, args)?;
         // The few reads of an edit do not queue behind a load or a poll.
         let background = read && crate::edit::current().is_none();

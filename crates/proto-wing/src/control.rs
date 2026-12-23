@@ -84,13 +84,7 @@ impl WingDriver {
                 if !matches!(group, "LCL" | "A" | "B" | "C") {
                     return Ok(false);
                 }
-                if group == "LCL" {
-                    let index: u8 = index.parse()?;
-                    if index == 0 || index > self.local_input_count() {
-                        return Ok(false);
-                    }
-                }
-                return Ok(true);
+                return Ok(self.check_source(group, index.parse()?).is_ok());
             }
             if matches!(group, "BUS" | "MAIN" | "MTX") {
                 return Ok(false);
@@ -171,7 +165,13 @@ impl WingDriver {
         }
         ensure!(param != delay::STATE, "WING: delay state is read-only");
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _shared = self.writes.read().await;
+        let _strip = self
+            .strip_writes
+            .get(usize::from(strip.0))
+            .context("WING: strip out of range")?
+            .lock()
+            .await;
         self.ensure_current(&session)?;
         if let Some((kind, group)) = group_assignment(param) {
             let ParamValue::Bool(member) = value else {
@@ -183,10 +183,17 @@ impl WingDriver {
             };
             let tags = groups::edit(&tags, kind, group, member)?;
             self.ensure_current(&session)?;
-            session
-                .send(&m.path, vec![OscType::String(tags.clone())])
-                .await?;
-            let actual = self.read(&m).await?;
+            let mut actual = ParamValue::Bool(false);
+            // During a recall a lost write goes out again.
+            for _ in 0..self.write_rounds(&session) {
+                session
+                    .send(&m.path, vec![OscType::String(tags.clone())])
+                    .await?;
+                actual = self.read(&m).await?;
+                if matches!(&actual, ParamValue::Text(now) if groups::equivalent(&tags, now)) {
+                    break;
+                }
+            }
             self.ensure_current(&session)?;
             let ParamValue::Text(actual) = actual else {
                 anyhow::bail!("WING: invalid group tag readback")
@@ -237,7 +244,7 @@ impl WingDriver {
             !self_send(strip, param)?,
             "WING: a bus cannot send to itself"
         );
-        let arg = m.encode(value)?;
+        let arg = m.encode(value.clone())?;
         for (id, wanted) in expected {
             ensure!(
                 self.get_param(strip, id).await? == *wanted,
@@ -254,11 +261,61 @@ impl WingDriver {
         // The physical address was pinned before checking context. A later
         // desk-side route change cannot redirect this command to another preamp.
         self.ensure_current(&session)?;
-        session.send(&m.path, vec![arg]).await
+        let rounds = self.write_rounds(&session);
+        // The recall reads levels and mutes back itself: a fade sends many.
+        if rounds == 1 || matches!(param, "fader" | "mute") {
+            return session.send(&m.path, vec![arg]).await;
+        }
+        let before = self.read(&m).await?;
+        if same_step(&before, &value) {
+            return Ok(());
+        }
+        for _ in 0..rounds {
+            session.send(&m.path, vec![arg.clone()]).await?;
+            // The mixer rounds to its own steps, so any other value than the
+            // one before the write shows that it arrived.
+            if self.read(&m).await? != before {
+                return Ok(());
+            }
+        }
+        anyhow::bail!("the mixer did not take this setting")
+    }
+    /// How often a write may go out. Only a recall confirms and repeats them:
+    /// a hand on a control sends the next value anyway.
+    pub(crate) fn write_rounds(&self, session: &openfader_transport::OscSession) -> usize {
+        if session.logging_writes() {
+            5
+        } else {
+            1
+        }
+    }
+    /// The engine does not read stereo links of this mixer, so a recall
+    /// relies on none and can start again after a network fault.
+    pub fn scene_link_state(&self) -> openfader_core::link_settings::SceneLinkState {
+        openfader_core::link_settings::SceneLinkState {
+            settings: openfader_core::link_settings::StereoLinkSettings {
+                bus_links: [false; 3],
+                policies: [false; 4],
+            },
+            inputs: Vec::new(),
+        }
+    }
+    pub fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
+        self.session()?.log_writes(on);
+        Ok(())
+    }
+    /// Reads that may be under way at the same time on this network.
+    pub fn read_window(&self) -> usize {
+        self.session().map_or(12, |session| session.read_window())
+    }
+    /// Strips or processors that are read or set at the same time. A long round
+    /// trip allows more of them, for the same number of packets per second.
+    pub fn blocks_at_once(&self) -> usize {
+        (self.read_window() / 4).max(8)
     }
     pub async fn clear_solos(&self) -> anyhow::Result<()> {
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         for strip in 0..STRIPS as u16 {
             session
@@ -269,5 +326,15 @@ impl WingDriver {
                 .await?;
         }
         Ok(())
+    }
+}
+
+/// Whether two values can be the same step of the mixer's own scale.
+fn same_step(now: &ParamValue, wanted: &ParamValue) -> bool {
+    match (now, wanted) {
+        (ParamValue::Float(now), ParamValue::Float(wanted)) => {
+            (now - wanted).abs() <= (wanted.abs() * 0.004).max(0.01)
+        }
+        _ => now == wanted,
     }
 }

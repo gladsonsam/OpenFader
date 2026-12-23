@@ -184,6 +184,7 @@ pub(crate) const RANGES: &[(&str, f32, f32)] = &[
     ("comp_rel", 4.0, 4000.0),
     ("comp_makeup", -6.0, 12.0),
     ("comp_knee", 0.0, 5.0),
+    ("eq1_type", 0.0, 15.0),
     ("eq1_freq", 20.0, 2000.0),
     ("eq6_freq", 20.0, 20000.0),
     ("eq1_q", 0.442, 10.0),
@@ -289,6 +290,23 @@ pub(crate) fn capabilities() -> &'static [&'static str] {
         }
         ids
     })
+}
+
+/// The legacy selector table comes from a 3.0 schema; later or
+/// unrecognized firmware must use the live native descriptor instead.
+pub(crate) fn has_legacy_dynamics_selectors(firmware: &str) -> bool {
+    firmware
+        .strip_prefix("3.0")
+        .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(['.', '-', '+', ' ']))
+}
+
+/// What a mixer with this firmware offers.
+pub(crate) fn capabilities_for(firmware: &str) -> &'static [&'static str] {
+    if has_legacy_dynamics_selectors(firmware) {
+        capabilities()
+    } else {
+        capabilities_without_legacy_dynamics_selectors()
+    }
 }
 
 /// Version 3.1 changes dynamics model option identities and ordering.

@@ -14,11 +14,13 @@ pub mod fx;
 pub mod groups;
 mod lifecycle;
 pub mod mapping;
+pub mod models;
 pub mod native;
 mod presentation;
 mod processors;
 mod routing;
 pub mod sends;
+mod shared_reads;
 mod show_library;
 pub mod soundcheck;
 pub mod source;
@@ -42,7 +44,11 @@ pub struct WingDriver {
     show_library: Mutex<show_library::State>,
     color_domains: Mutex<std::collections::HashMap<String, (i32, i32)>>,
     lifecycle: tokio::sync::Mutex<()>,
-    writes: tokio::sync::Mutex<()>,
+    shared_reads: shared_reads::SharedReads,
+    /// Held alone by a change that other strips depend on, and shared by the
+    /// plain settings, which only exclude others on the same strip.
+    writes: tokio::sync::RwLock<()>,
+    strip_writes: Vec<tokio::sync::Mutex<()>>,
     updates: broadcast::Sender<ParamUpdate>,
     last_control: Arc<Mutex<Option<Instant>>>,
 }
@@ -60,22 +66,17 @@ impl WingDriver {
             show_library: Mutex::new(show_library::State::default()),
             color_domains: Mutex::new(std::collections::HashMap::new()),
             lifecycle: tokio::sync::Mutex::new(()),
-            writes: tokio::sync::Mutex::new(()),
+            shared_reads: Default::default(),
+            writes: tokio::sync::RwLock::new(()),
+            strip_writes: (0..mapping::STRIPS).map(|_| Default::default()).collect(),
             updates: broadcast::channel(2048).0,
             last_control: Arc::new(Mutex::new(None)),
         }
     }
-    /// The legacy selector table comes from a 3.0 schema; later or
-    /// unrecognized firmware must use the live native descriptor instead.
     pub(crate) fn has_legacy_dynamics_selectors(&self) -> bool {
         let link = self.link.read().unwrap();
-        let Some(link) = link.as_ref() else {
-            return false;
-        };
-        link.info
-            .firmware
-            .strip_prefix("3.0")
-            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(['.', '-', '+', ' ']))
+        link.as_ref()
+            .is_some_and(|link| catalogue::has_legacy_dynamics_selectors(&link.info.firmware))
     }
     /// Advance the native barrier under the cache lock and drop cached proof.
     pub(crate) fn invalidate_native(&self) {

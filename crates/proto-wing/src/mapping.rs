@@ -352,10 +352,11 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
                     if n == 1 || n == bands {
                         return Ok(Mapping {
                             path: format!("{r}/eq/{band}eq"),
-                            kind: WireKind::Choices(if n == 1 {
-                                &[("PEQ", 2.), ("SHV", 1.)]
-                            } else {
-                                &[("PEQ", 2.), ("SHV", 4.)]
+                            kind: WireKind::Choices(match (n == 1, bands == 8) {
+                                (true, false) => &LOW_TYPES[..2],
+                                (false, false) => &HIGH_TYPES[..2],
+                                (true, true) => LOW_TYPES,
+                                (false, true) => HIGH_TYPES,
                             }),
                             model,
                         });
@@ -418,6 +419,37 @@ pub const COMP_MODELS: &[&str] = &[
 ];
 pub const EQ_MODELS: &[&str] = &[
     "STD", "SOUL", "E88", "E84", "F110", "PULSAR", "MACH4", "PIA",
+];
+/// Types of the outer EQ bands. Input strips have only the first two.
+pub const LOW_TYPES: &[(&str, f32)] = &[
+    ("PEQ", 2.),
+    ("SHV", 1.),
+    ("CUT", 0.),
+    ("BW6", 6.),
+    ("BW12", 7.),
+    ("BS12", 8.),
+    ("LR12", 9.),
+    ("BW18", 10.),
+    ("BW24", 11.),
+    ("BS24", 12.),
+    ("LR24", 13.),
+    ("BW48", 14.),
+    ("LR48", 15.),
+];
+pub const HIGH_TYPES: &[(&str, f32)] = &[
+    ("PEQ", 2.),
+    ("SHV", 4.),
+    ("CUT", 5.),
+    ("BW6", 6.),
+    ("BW12", 7.),
+    ("BS12", 8.),
+    ("LR12", 9.),
+    ("BW18", 10.),
+    ("BW24", 11.),
+    ("BS24", 12.),
+    ("LR24", 13.),
+    ("BW48", 14.),
+    ("LR48", 15.),
 ];
 pub const RATIOS: &[f32] = &[
     1.1, 1.2, 1.3, 1.5, 1.7, 2., 2.5, 3., 3.5, 4., 5., 6., 8., 10., 20., 50., 100.,

@@ -951,7 +951,7 @@ impl Engine {
         fade.prepare(&strips, want_fader, want_mute, scope, &topo)
             .await
             .map_err(surface::incomplete)?;
-        if fade.positions.is_empty() && drv.scene_reads_first() {
+        if fade.positions.is_empty() && !drv.reports_changes() {
             fade.before = fade.read_before(&strips).await?;
         }
         fade.switches(true).await.map_err(surface::incomplete)?;
@@ -970,6 +970,13 @@ impl Engine {
                 fade.write(StripId(*r), "mute", ParamValue::Bool(s.mute))
                     .await?;
             }
+        }
+        if !drv.reports_changes() {
+            let sent: Vec<_> = strips
+                .iter()
+                .map(|(s, r)| (*r, want_fader.then_some(s.fader), want_mute.then_some(s.mute)))
+                .collect();
+            fade.confirm_sent(&sent).await.map_err(surface::incomplete)?;
         }
         // Preserve ordinary scene event order. Guarded unmute echoes must
         // wait for the corresponding physical release and final readback.
@@ -1015,6 +1022,11 @@ impl Engine {
             }
         }
         if let Some(snapshot) = &native_processors {
+            // A recall from the library holds this lane from its start.
+            let _lane = match attempt.progress {
+                Some(_) => None,
+                None => Some(self.native_lane.lock().await),
+            };
             self.restore_scene_native_processors(snapshot, &driver, generation, writer, &topo)
                 .await?;
         }
@@ -1050,12 +1062,27 @@ impl Engine {
                 "Snapshot recall incomplete: 1 setting(s) failed: {key} {field}: {error}; mixer may be partly changed"
             )
         };
-        let settled = if attempt.repeatable {
-            self.scene_params_in_place(drv.as_ref(), &strips, scope, &check)
-                .await?
-        } else {
-            Default::default()
+        let settled = async {
+            if !attempt.repeatable {
+                return Ok(Default::default());
+            }
+            let covered = |strip: u16, id: &str| {
+                native_processors.as_ref().is_some_and(|snapshot| {
+                    openfader_core::strip_key_for_index(&topo, usize::from(strip))
+                        .is_some_and(|key| providers::native_processors::covers(snapshot, &key, id))
+                })
+            };
+            self.scene_params_in_place(drv.as_ref(), &strips, scope, &covered, &check)
+                .await
         };
+        // Somebody may have changed a processor since the recall set it.
+        let live_processors = async {
+            match native_processors.is_some() && !drv.reports_changes() {
+                true => drv.capture_native_processors(&|| check().is_ok()).await,
+                false => Ok(None),
+            }
+        };
+        let (settled, live_processors) = futures::try_join!(settled, live_processors)?;
         // Remaining params in safe order (names ride along unless the
         // scope excludes them). Strips do not depend on each other, but the
         // two of a stereo pair stay in order.
@@ -1097,10 +1124,30 @@ impl Engine {
                         let mut ids: Vec<&String> = s.params.keys().collect();
                         ids.sort_by_key(|id| safe_order_key(id));
                         for id in ids {
-                            if native_processors.as_ref().is_some_and(|snapshot| {
-                                openfader_core::strip_key_for_index(&topo, r as usize)
-                                    .is_some_and(|key| providers::native_processors::covers(snapshot, &key, id))
-                            }) || insert_fields.contains(&id.as_str())
+                            let key = openfader_core::strip_key_for_index(&topo, r as usize);
+                            let block_in = |snapshot: &Option<openfader_core::native_processor::NativeProcessorSnapshot>| {
+                                providers::native_processors::block_of(snapshot.as_ref()?, key.as_deref()?, id)
+                                    .cloned()
+                            };
+                            let block = block_in(&native_processors);
+                            let covered = block.is_some();
+                            if covered && !drv.reports_changes() {
+                                // The processor was set as a whole. Show its
+                                // settings, or read what someone changed since.
+                                if block == block_in(&live_processors) {
+                                    echoes.lock().unwrap().push(Event::Param {
+                                        ch: r,
+                                        field: id.clone(),
+                                        value: s.params[id].clone(),
+                                        by: Some(writer.to_string()),
+                                        key: key.clone(),
+                                        authority: authority(),
+                                    });
+                                } else {
+                                    self.settle_read(r, id);
+                                }
+                            }
+                            if covered || insert_fields.contains(&id.as_str())
                                 || membership_fields.is_some_and(|ids| ids.contains(&id.as_str()))
                             {
                                 continue;
@@ -1211,6 +1258,10 @@ impl Engine {
                             rr.map_err(|error| setting_error(r, &id, error))?;
                             check()?;
                             self.reconcile_scene_write(StripId(r), &id, value).await;
+                            // Somebody may move it again before the recall ends.
+                            if !settled && !drv.reports_changes() {
+                                self.settle_read(r, &id);
+                            }
                             // Recall-path echo: provenance per the `proven` flag above
                             // (no readback on this path).
                             echoes.lock().unwrap().push(Event::Param {
@@ -1454,6 +1505,12 @@ impl Engine {
                     .find(|f| f.kind == openfader_core::StripKind::Main)
                 {
                     check()?;
+                    if !drv.reports_changes() {
+                        fade.confirm_sent(&[(fam.first as u16, Some(m), None)])
+                            .await
+                            .map_err(surface::incomplete)?;
+                    }
+                    check()?;
                     self.reconcile_scene_write(StripId(fam.first as u16), "fader", &json!(m))
                         .await;
                 }
@@ -1650,7 +1707,7 @@ struct ScopedSceneFade<'a> {
     positions: BTreeMap<u16, surface::Position>,
     input_links: Option<surface::InputLinks>,
     recall_mutes: bool,
-    /// Levels and mutes before the recall, of a driver that reads first.
+    /// Levels and mutes before the recall, of a mixer that reports no changes.
     before: BTreeMap<u16, (f32, bool)>,
     driver: Arc<dyn DynDriver>,
     check: &'a (dyn Fn() -> anyhow::Result<()> + Send + Sync),

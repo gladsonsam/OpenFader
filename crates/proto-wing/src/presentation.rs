@@ -1,7 +1,7 @@
 //! Model selectors and conditional standard-plugin controls. Reference manual
 //! pp. 42–56. Alternative plugins retain their identity; standard parameters
 //! are hidden unless that model is positively selected.
-use crate::mapping::{COMP_MODELS, EQ_MODELS, GATE_MODELS};
+use crate::mapping::{COMP_MODELS, EQ_MODELS, GATE_MODELS, HIGH_TYPES, LOW_TYPES};
 use openfader_core::{params::*, StripKind};
 use std::sync::OnceLock;
 
@@ -146,7 +146,7 @@ pub fn defs() -> &'static [ParamDef] {
             ("eq8_gain", "EQ 8 gain", -15., 15., "dB"),
             ("eq8_freq", "EQ 8 frequency", 50., 20000., "Hz"),
             ("eq8_q", "EQ 8 Q", 0.442, 10., ""),
-            ("eq8_type", "EQ 8 type", 0., 5., ""),
+            ("eq8_type", "EQ 8 type", 0., 15., ""),
         ] {
             defs.push(ParamDef {
                 id,
@@ -183,6 +183,33 @@ fn choices(models: &'static [&'static str]) -> Vec<ParamChoice> {
         .enumerate()
         .map(|(i, label)| choice(i as f32, label))
         .collect()
+}
+const STANDARD_EQ: ParamCondition = ParamCondition::Equals {
+    id: "eq_mode",
+    value: 0.,
+};
+const OUTPUT_EQ: ParamCondition = ParamCondition::Equals {
+    id: "wing:eq_bands",
+    value: 8.,
+};
+/// In the order of the types in the mapping.
+const CUT_SLOPES: [&str; 10] = [
+    "BW 6 dB/oct",
+    "BW 12 dB/oct",
+    "BS 12 dB/oct",
+    "LR 12 dB/oct",
+    "BW 18 dB/oct",
+    "BW 24 dB/oct",
+    "BS 24 dB/oct",
+    "LR 24 dB/oct",
+    "BW 48 dB/oct",
+    "LR 48 dB/oct",
+];
+/// The presentation table is built once and kept.
+fn all(conditions: &[ParamCondition]) -> ParamCondition {
+    ParamCondition::All {
+        all: conditions.to_vec().leak(),
+    }
 }
 pub fn presentations() -> &'static [ParamPresentation] {
     static GATE: OnceLock<Vec<ParamChoice>> = OnceLock::new();
@@ -404,6 +431,33 @@ pub fn presentations() -> &'static [ParamPresentation] {
                 }),
                 ..row(id)
             });
+        }
+        // Only outputs have eight bands, and only their outer bands can cut.
+        for (id, shelf, cut, types) in [
+            ("eq1_type", "Low shelf", "Low cut", LOW_TYPES),
+            ("eq8_type", "High shelf", "High cut", HIGH_TYPES),
+        ] {
+            let shapes = [
+                choice(types[1].1, shelf),
+                choice(types[0].1, "Bell"),
+                choice(types[2].1, cut),
+            ];
+            rows.push(ParamPresentation {
+                when: Some(all(&[STANDARD_EQ, OUTPUT_EQ])),
+                choices: shapes.to_vec().leak(),
+                ..row(id)
+            });
+            // The slope in use gets a key. The app does not offer the others.
+            for (&(_, value), label) in types[3..].iter().zip(CUT_SLOPES) {
+                let in_use = ParamCondition::Equals { id, value };
+                let mut shapes = shapes.to_vec();
+                shapes.push(choice(value, label));
+                rows.push(ParamPresentation {
+                    when: Some(all(&[STANDARD_EQ, OUTPUT_EQ, in_use])),
+                    choices: shapes.leak(),
+                    ..row(id)
+                });
+            }
         }
         for id in ["eq2_type", "eq3_type", "eq4_type", "eq5_type", "eq7_type"] {
             rows.push(ParamPresentation {

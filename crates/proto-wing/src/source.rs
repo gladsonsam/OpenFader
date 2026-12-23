@@ -82,15 +82,7 @@ impl WingDriver {
             "WING: internal source mode is read-only; use the effective input mode"
         );
         let index: u8 = index.parse()?;
-        let count = ROUTING_GROUPS
-            .iter()
-            .find(|(g, _, _)| *g == group)
-            .context("WING: unknown source group")?
-            .2;
-        ensure!(
-            (1..=count).contains(&index),
-            "WING: source index out of range"
-        );
+        self.check_source(group, index)?;
         ensure!(
             self.read(&mapping(strip, "source_select")?).await? == selector,
             "WING: selected source changed during read"
@@ -158,7 +150,7 @@ impl WingDriver {
         let (token, old, new) =
             tagged(tagged_value).context("WING: source mode requires source-tagged text")?;
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         let target = self.source_mode_target(strip).await?;
         ensure!(

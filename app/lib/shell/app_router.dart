@@ -1184,6 +1184,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(RemoteHost.deviceKey(fingerprint));
     await LastViews.forget(address);
+    // The next start would sign in without the code, with other rights.
+    await PrefsService.instance.setReconnectArmed(false);
     if (!mounted) return;
     _endJoining();
     setState(
@@ -1326,7 +1328,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     if (_personalMix.active) return say('Leave your mix before you join.');
     final here = widget.api;
-    if (here is RemoteHost && here.fingerprint == link.fingerprint) {
+    final again =
+        here is RemoteHost && here.fingerprint == link.fingerprint;
+    if (again && here.deviceToken != null) {
       // Joining again would give this device other rights.
       return say('This device has already joined.', problem: false);
     }
@@ -1346,7 +1350,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final host = await showJoinDialog<RemoteHost>(
       context,
       link: link,
-      leaving: here is RemoteHost
+      leaving: again
+          ? null
+          : here is RemoteHost
           ? here.endpoint.host
           : _conn.isConnected && !_mixer.demo
           ? _mixer.connectionDisplayName

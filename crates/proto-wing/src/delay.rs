@@ -143,7 +143,7 @@ impl WingDriver {
         let value: f32 = value.parse().context("WING: invalid delay number")?;
         ensure!(value.is_finite(), "WING: invalid delay number");
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         ensure!(
             self.delay_unit(strip).await? == unit,
@@ -190,7 +190,7 @@ impl WingDriver {
         };
         let argument: OscType = mapping.encode(value.clone())?;
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         session.send(&mapping.path, vec![argument]).await?;
         ensure!(
