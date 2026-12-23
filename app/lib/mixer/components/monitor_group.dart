@@ -337,11 +337,8 @@ class _GroupsState extends State<_Groups> {
           ),
         ],
       ),
-      _list(
-        ListView.separated(
-            padding: EdgeInsets.zero,
+      ConsolePanelList(
             itemCount: keys.length,
-            separatorBuilder: (_, _) => const ConsoleSectionLine(),
             itemBuilder: (context, index) {
               final key = keys[index];
               final scope = menu.levelScope(key);
@@ -385,25 +382,10 @@ class _GroupsState extends State<_Groups> {
                 ],
               );
             },
-          ),
       ),
       ?_note,
     ];
   }
-
-  /// The surface that takes the rest of the height.
-  Widget _list(Widget list) => Expanded(
-    child: ConsoleSections(
-      children: [
-        Expanded(
-          child: ConsoleMoreBelow(
-            surface: ConsolePalette.of(context).well,
-            child: list,
-          ),
-        ),
-      ],
-    ),
-  );
 
   List<Widget> _editorKeys(ConsolePalette colors) {
     final enabled = current && !busy;
@@ -467,42 +449,33 @@ class _GroupsState extends State<_Groups> {
     return [
       ConsoleSections(
         children: [
-          Padding(
-            padding: AppDesign.panelPadding,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: AppDesign.spaceSm,
-              children: [
-                Builder(
-                  builder: (anchor) => ConsoleChoiceRow(
-                    label: 'Group',
-                    value: '${target.name} · ${levels.length}',
-                    onTap: enabled ? () => _choose(anchor, target) : null,
-                  ),
+          ConsoleSectionBody(
+            children: [
+              Builder(
+                builder: (anchor) => ConsoleChoiceRow(
+                  label: 'Group',
+                  value: '${target.name} · ${levels.length}',
+                  onTap: enabled ? () => _choose(anchor, target) : null,
                 ),
-                if (fresh == null && busy)
-                  _heldSlider(target)
-                else if (fresh != null && fresh.offsets.length > 1)
-                  ValueListenableBuilder<double>(
-                    key: ObjectKey(fresh),
-                    valueListenable: offset,
-                    builder: (context, delta, _) =>
-                        _slider(fresh, delta, current && !busy),
-                  ),
-              ],
-            ),
+              ),
+              if (fresh == null && busy)
+                _heldSlider(target)
+              else if (fresh != null && fresh.offsets.length > 1)
+                ValueListenableBuilder<double>(
+                  key: ObjectKey(fresh),
+                  valueListenable: offset,
+                  builder: (context, delta, _) =>
+                      _slider(fresh, delta, current && !busy),
+                ),
+            ],
           ),
         ],
       ),
       if (fresh == null)
         const Expanded(child: SizedBox.expand())
       else
-        _list(
-          ListView.separated(
+        ConsolePanelList(
             itemCount: levels.length,
-            padding: EdgeInsets.zero,
-            separatorBuilder: (_, _) => const ConsoleSectionLine(),
             itemBuilder: (context, i) => ValueListenableBuilder<double>(
               valueListenable: offset,
               builder: (context, delta, _) => _member(
@@ -511,8 +484,7 @@ class _GroupsState extends State<_Groups> {
                 colors,
               ),
             ),
-          ),
-        ),
+      ),
       ?_note,
     ];
   }

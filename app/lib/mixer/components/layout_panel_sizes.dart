@@ -53,21 +53,7 @@ class _SizeKey extends StatelessWidget {
           child: Icon(_sizeIcon(size), color: open ? p.text : p.mutedText),
         ),
         if (open)
-          Positioned.fill(
-            top: (AppDesign.touchTarget - AppDesign.keyRegularHeight) / 2,
-            bottom: (AppDesign.touchTarget - AppDesign.keyRegularHeight) / 2,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: AppDesign.actionCorners,
-                  border: Border.all(
-                    color: p.selectedLine,
-                    width: p.selectedWidth,
-                  ),
-                ),
-              ),
-            ),
-          ),
+          const _KeyOutline(),
       ],
     );
   }
