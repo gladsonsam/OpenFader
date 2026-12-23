@@ -311,7 +311,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
   /// What recalls from the open show leave as it is.
   List<Widget> get _protected {
     final store = widget.store;
-    if (!store.showLibraryActions || !store.canRecall) return const [];
+    if (!store.showRecall) return const [];
     final strips = store.protectable;
     if (strips.isEmpty) return const [];
     final count = strips.where((strip) => strip.chosen).length;
