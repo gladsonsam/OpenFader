@@ -17,6 +17,7 @@ abstract interface class _AppStoreStripsContract {
   bool get exclusiveSoloEnabled;
   void _soloStateChanged();
   Map<String, DestinationControlVm> get _ownedManualSolos;
+  Map<String, double> get _soloWanted;
   DestinationControlVm? get _ownedSolo;
   set _ownedSolo(DestinationControlVm? row);
   Map<int, double> get _confirmedFader;
@@ -150,6 +151,10 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   final Map<String, DestinationControlVm> _ownedManualSolos = {};
+
+  /// What the last tap asked for while the mixer still switched that solo.
+  @override
+  final Map<String, double> _soloWanted = {};
   @override
   DestinationControlVm? _ownedSolo;
   bool _lastSoloMode = false;
@@ -191,6 +196,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     }
     if (field == 'fader' && !_hasFaderLaw) return false;
     if (field == 'solo') {
+      if (_soloUnderWay(ch) != null) return true;
       if (_allSolosWait) return false;
       if (exclusiveSoloEnabled) {
         final row = _exclusiveSoloRow(ch);
@@ -1273,7 +1279,9 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   bool get _masterSoloReady {
-    if (exclusiveSoloEnabled || _allSolosWait) return false;
+    if (exclusiveSoloEnabled) return false;
+    if (_guardedSolo && _soloUnderWay(-1) != null) return true;
+    if (_allSolosWait) return false;
     if (_guardedSolo) return _manualAction(-1) != null;
     final ch = _masterSoloChannel;
     return ch == null ? _targetSoloReady(-1) : canEditControl(ch, 'solo');
@@ -2011,6 +2019,12 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   void toggleSolo(int ch) {
+    final underWay = _soloUnderWay(ch);
+    if (underWay != null) {
+      final key = underWay.target.target;
+      _soloWanted[key] = 1 - (_soloWanted[key] ?? underWay.recalledValue!);
+      return;
+    }
     if (_allSolosWait) return;
     if (exclusiveSoloEnabled) {
       _toggleExclusiveSolo(ch);
