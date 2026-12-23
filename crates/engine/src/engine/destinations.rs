@@ -31,7 +31,10 @@ impl Engine {
         let supported = planes.iter().any(|p| !p.destinations.is_empty());
         let per_strip = !groups.is_empty();
         crate::protocol::RoutingCaps {
-            planes,
+            planes: planes
+                .into_iter()
+                .map(crate::protocol::RoutingPlaneCaps::without_repeats)
+                .collect(),
             epoch: Some(self.connection_gen.load(Ordering::Acquire)),
             targets: self
                 .drv(driver)
@@ -372,12 +375,15 @@ impl Engine {
                 out.push(m);
             }
         }
-        for group in 0..mute_groups {
-            if let Ok(name) = drv.get_mute_group_name(group).await {
+        let reads = (0..mute_groups).map(|group| {
+            futures::future::join(drv.get_mute_group_name(group), drv.get_mute_group(group))
+        });
+        let groups = futures::future::join_all(reads).await;
+        for (group, (name, muted)) in (0..mute_groups).zip(groups) {
+            if let Ok(name) = name {
                 out.push(Event::MuteGroupName { group, name });
             }
-            let muted = drv.get_mute_group(group).await.ok();
-            if let Some(muted) = muted {
+            if let Ok(muted) = muted {
                 out.push(Event::MuteGroup {
                     group,
                     muted,

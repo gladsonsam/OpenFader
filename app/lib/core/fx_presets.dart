@@ -99,7 +99,7 @@ typedef FxPresetSlot = ({
   int slot,
   String algorithm,
   int effect,
-  Object guard,
+  Object? guard, // null where the mixer keeps no revisions
   Map<String, double> params,
   List<String> fields,
 });
@@ -133,7 +133,7 @@ class FxPresetTarget {
       {
         'slot': slot.slot,
         'algorithm': slot.algorithm,
-        'guard': slot.guard,
+        'guard': ?slot.guard,
         'expected': slot.params,
       },
     ],

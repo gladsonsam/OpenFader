@@ -17,6 +17,8 @@ const LOOKS_IN_ROUND: usize = 3;
 /// Lost looks in a row, while other reads are answered, that end the search:
 /// the mixer or the network does not carry these replies.
 const MOST_LOST: usize = 16;
+/// Reads per second of what only the search follows, once it has ended.
+const READS_APART: f64 = 4.0;
 /// Tries for one part before it waits for the next round.
 const TRIES: usize = 3;
 /// The mixer does not answer now. The load reads everything after a loss.
@@ -83,11 +85,13 @@ impl Engine {
             };
         }
         if parts == 0
-            || state.stopped
             || !self.can_snapshot_desk()
             || self.levels_read.load(Ordering::Acquire) != generation
         {
             return;
+        }
+        if state.stopped {
+            return self.read_apart(state, drv);
         }
         let loading = self.hydrating.load(Ordering::Acquire) != 0;
         let driver = self.active_driver();
@@ -191,6 +195,40 @@ impl Engine {
                     true => Found::Nothing,
                     false => Found::Unanswered(leaf),
                 }
+            });
+        }
+    }
+
+    /// Without the search, read what nothing else reads: all of it once, then
+    /// one value after the other.
+    fn read_apart(&self, state: &mut ChangeWatch, drv: Arc<dyn DynDriver>) {
+        while state.looking.try_join_next().is_some() {}
+        let parts = drv.unsearched_parts();
+        let now = Instant::now();
+        let passed = state
+            .last
+            .replace(now)
+            .map_or(0.0, |last| (now - last).as_secs_f64().min(1.0));
+        if parts == 0
+            || drv.silent_for() >= SILENT
+            || Self::poller_yields(self.writes_in_flight.load(Ordering::Relaxed))
+        {
+            return;
+        }
+        state.looks = (state.looks + passed * READS_APART).min(1.0);
+        while match state.asked {
+            false => state.looking.len() < FIRST_LOOKS,
+            true => state.looks >= 1.0 && state.looking.is_empty(),
+        } {
+            state.looks = (state.looks - 1.0).max(0.0);
+            let part = state.part % parts;
+            state.part = part + 1;
+            state.asked |= state.part == parts;
+            let drv = Arc::clone(&drv);
+            state.looking.spawn(async move {
+                // The next round tries again.
+                let _ = drv.read_unsearched(part).await;
+                Found::Nothing
             });
         }
     }

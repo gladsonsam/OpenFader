@@ -50,6 +50,16 @@ pub struct Slot {
     pub expected: BTreeMap<String, f32>,
 }
 
+/// The same for a mixer whose slots carry no revisions. What the user saw is
+/// compared with the present values only.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlainSlot {
+    pub slot: u8,
+    pub algorithm: String,
+    pub expected: BTreeMap<String, f32>,
+}
+
 /// A driver samples all three fields under the same lock. Empty parameter
 /// maps leave an unavailable or just-replaced algorithm uneditable.
 #[derive(PartialEq)]

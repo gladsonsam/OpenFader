@@ -210,8 +210,13 @@ class _RowState extends State<_Row> {
     final target = _editing;
     _editing = null;
     if (target == null || _text.text == target.name) return;
+    final followed = widget.store.followsSourceName(target) == true;
     final error = await widget.store.renameChannel(target, _text.text);
-    if (quiet || !mounted || error == null) return;
+    if (quiet || !mounted) return;
+    if (error == null) {
+      if (followed) showSourceNameEnded(context, widget.store, target);
+      return;
+    }
     if (_editing == null) _showCurrent();
     _say(error);
   }

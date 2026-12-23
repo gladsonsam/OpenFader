@@ -266,7 +266,7 @@ impl Engine {
     pub(super) fn load_inflight(&self, driver: &str) -> usize {
         self.poll_inflight
             .unwrap_or_else(|| self.drv(driver).load_inflight())
-            .clamp(1, 128)
+            .clamp(1, 2048)
     }
 
     /// Adaptive effective inflight: halves while the batch-RTT EMA exceeds

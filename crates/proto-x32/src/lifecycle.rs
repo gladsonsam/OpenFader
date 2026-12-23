@@ -319,6 +319,12 @@ impl X32Driver {
         link.as_ref().map_or(1, |link| link.session.read_window())
     }
 
+    /// The same for the load, which takes more while the network carries them.
+    pub fn load_window(&self) -> usize {
+        let link = self.link.read().unwrap();
+        link.as_ref().map_or(1, |link| link.session.load_window())
+    }
+
     pub fn hold_writes(&self, hold: bool) {
         if let Some(link) = self.link.read().unwrap().as_ref() {
             link.session.hold_writes(hold);

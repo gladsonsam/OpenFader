@@ -8,7 +8,7 @@ use openfader_core::MeterFrame;
 use rosc::{OscMessage, OscType};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::UdpSocket;
@@ -47,6 +47,18 @@ const QUERY_WINDOW: usize = 128;
 const QUERY_WINDOW_NEAR: usize = 16;
 /// The round trip in microseconds from which on the whole window is open.
 const QUERY_WINDOW_FAR: u64 = 80_000;
+/// Over a round trip of at least this many microseconds the window grows up to
+/// `QUERY_WINDOW_MOST` times while no more replies get lost than before.
+const QUERY_WINDOW_GROWS: u64 = 10_000;
+const QUERY_WINDOW_MOST: u32 = 4;
+/// What the whole window is divided into.
+const QUERY_WINDOW_PARTS: usize = QUERY_WINDOW * QUERY_WINDOW_MOST as usize;
+/// Replies that one decision about the window is based on.
+const PACE_SAMPLE: u32 = 200;
+/// The share of lost replies above the usual one that makes the window shrink.
+const PACE_LOSS: f32 = 0.05;
+/// Decisions without growth after the window had to shrink.
+const PACE_REST: u32 = 10;
 
 /// Nothing confirms a keepalive, and changes made on the mixer are missed
 /// without it. So it is sent more than once when the mixer is heard again.
@@ -55,6 +67,9 @@ const KEEPALIVE_AGAIN: [Duration; 2] = [Duration::from_millis(100), Duration::fr
 struct ReadRetry {
     enabled: AtomicBool,
     window: tokio::sync::Semaphore,
+    /// How many times the usual window is open.
+    growth: AtomicU32,
+    pace: std::sync::Mutex<Pace>,
     /// Smoothed round trip in microseconds, 0 before the first reply.
     round_trip: AtomicU64,
     /// The round trip without the time a request waits in a busy mixer, 0
@@ -68,6 +83,20 @@ struct ReadRetry {
     late: std::sync::Mutex<HashMap<String, Late>>,
     /// Optional addresses that this mixer has answered.
     answered: std::sync::Mutex<HashSet<String>>,
+}
+
+/// What the last replies say about the size of the window.
+#[derive(Default)]
+struct Pace {
+    answered: u32,
+    repeated: u32,
+    /// Replies to reads that left before the last change.
+    skip: u32,
+    rest: u32,
+    /// A read had to wait for the window.
+    full: bool,
+    /// Lost replies with the usual window.
+    usual: Option<f32>,
 }
 
 /// An address that was read more than once.
@@ -110,7 +139,9 @@ impl Default for ReadRetry {
     fn default() -> Self {
         Self {
             enabled: AtomicBool::default(),
-            window: tokio::sync::Semaphore::new(QUERY_WINDOW),
+            window: tokio::sync::Semaphore::new(QUERY_WINDOW_PARTS),
+            growth: AtomicU32::new(1),
+            pace: Default::default(),
             round_trip: AtomicU64::default(),
             network_trip: AtomicU64::default(),
             heard: AtomicU64::default(),
@@ -142,7 +173,8 @@ impl ReadRetry {
     /// queue would get even more reads.
     fn observe_network(&self, sample: u64) {
         let old = self.network_trip.load(Ordering::Relaxed);
-        let quiet = QUERY_WINDOW - self.window.available_permits() <= QUERY_WINDOW / 8;
+        let used = QUERY_WINDOW_PARTS - self.window.available_permits();
+        let quiet = used * self.growth.load(Ordering::Relaxed) as usize <= QUERY_WINDOW_PARTS / 8;
         let next = if old == 0 || sample < old {
             sample
         } else if quiet {
@@ -194,11 +226,70 @@ impl ReadRetry {
         }
     }
 
-    /// The part of the window that one read takes.
-    fn share(&self) -> u32 {
+    /// How much smaller than the whole usual window it is on this network.
+    fn narrowing(&self) -> u32 {
         let most = (QUERY_WINDOW / QUERY_WINDOW_NEAR) as u64;
         let trip = self.network_trip.load(Ordering::Relaxed).max(1);
         (QUERY_WINDOW_FAR / trip).clamp(1, most) as u32
+    }
+
+    /// The part of the window that one read takes.
+    fn share(&self) -> u32 {
+        self.narrowing() * QUERY_WINDOW_MOST / self.growth.load(Ordering::Relaxed)
+    }
+
+    async fn enter(&self) -> Result<tokio::sync::SemaphorePermit<'_>, tokio::sync::AcquireError> {
+        let share = self.share();
+        if self.window.available_permits() < share as usize {
+            self.pace.lock().unwrap().full = true;
+        }
+        self.window.acquire_many(share).await
+    }
+
+    /// Count a read that ended. The window doubles while it is used up and
+    /// loses no more replies than usual, and halves when it loses more.
+    fn paced(&self, repeated: bool) {
+        let mut pace = self.pace.lock().unwrap();
+        let growth = self.growth.load(Ordering::Relaxed);
+        if self.network_trip.load(Ordering::Relaxed) < QUERY_WINDOW_GROWS {
+            if growth != 1 {
+                self.growth.store(1, Ordering::Relaxed);
+                *pace = Pace::default();
+            }
+            return;
+        }
+        if pace.skip > 0 {
+            pace.skip -= 1;
+            return;
+        }
+        pace.answered += 1;
+        pace.repeated += u32::from(repeated);
+        if pace.answered < PACE_SAMPLE {
+            return;
+        }
+        let lost = pace.repeated as f32 / pace.answered as f32;
+        let full = std::mem::take(&mut pace.full);
+        pace.answered = 0;
+        pace.repeated = 0;
+        let usual = *pace.usual.get_or_insert(lost);
+        let next = if growth > 1 && lost > usual + PACE_LOSS {
+            pace.rest = PACE_REST;
+            growth / 2
+        } else if pace.rest > 0 {
+            pace.rest -= 1;
+            growth
+        } else if full {
+            (growth * 2).min(QUERY_WINDOW_MOST)
+        } else {
+            growth
+        };
+        if growth == 1 {
+            pace.usual = Some(lost);
+        }
+        if next != growth {
+            pace.skip = QUERY_WINDOW as u32 / self.narrowing() * growth;
+            self.growth.store(next, Ordering::Relaxed);
+        }
     }
 
     fn interval(&self) -> Duration {
@@ -256,7 +347,7 @@ impl QueryLocks {
     /// Idle locks are dropped above this count.
     const IDLE_LIMIT: usize = 512;
     /// More than the window, or reads would wait for each other by chance.
-    const LANES: u64 = 256;
+    const LANES: u64 = 4096;
 
     fn of(&self, addr: &str, lanes: bool) -> Arc<Lane> {
         use std::hash::{Hash, Hasher};
@@ -648,7 +739,12 @@ impl OscSession {
     /// How many reads may be under way now: more of them over a long round
     /// trip, for the same number per second.
     pub fn read_window(&self) -> usize {
-        QUERY_WINDOW / self.retry.share() as usize
+        QUERY_WINDOW / self.retry.narrowing() as usize
+    }
+
+    /// The same for a long row of reads: more while the network carries them.
+    pub fn load_window(&self) -> usize {
+        QUERY_WINDOW_PARTS / self.retry.share() as usize
     }
 
     /// Repeat unanswered reads for as long as the mixer is still heard.
@@ -986,7 +1082,11 @@ impl OscSession {
             return Err(error.into());
         }
         let reply = if read {
-            self.await_read(addr, &bytes, begun, timeout, rx).await
+            let reply = self.await_read(addr, &bytes, begun, timeout, rx).await;
+            if reply.is_none() {
+                self.retry.paced(true);
+            }
+            reply
         } else {
             tokio::time::timeout(timeout, rx).await.ok()
         };
@@ -1006,7 +1106,7 @@ impl OscSession {
     async fn background_turn(&self, addr: &str) -> anyhow::Result<Turn<'_>> {
         let lane = self.query_locks.of(addr, true);
         let mut guard = lane.turn.clone().lock_owned().await;
-        let slot = self.retry.window.acquire_many(self.retry.share());
+        let slot = self.retry.enter();
         tokio::pin!(slot);
         loop {
             tokio::select! {
@@ -1074,6 +1174,7 @@ impl OscSession {
             };
             if let Some(reply) = reply {
                 self.retry.observe(sent.elapsed(), repeated || unclear);
+                self.retry.paced(repeated);
                 if repeated {
                     self.retry.drain(addr);
                 }

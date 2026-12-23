@@ -43,7 +43,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn needs_hydration(&self) -> bool { true }
     /// Every value is a read of its own here, so a slow network needs more
     /// of them under way. Not confirmed on a real mixer.
-    fn load_inflight(&self) -> usize { self.read_window() }
+    fn load_inflight(&self) -> usize { self.load_window() }
     fn param_section(&self, strip: StripId, param: &str) -> Option<String> {
         openfader_proto_x32::X32Driver::param_section(self, strip, param)
     }
@@ -220,7 +220,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                 source_groups: groups.clone(),
             });
         }
-        let mut planes = vec![RoutingPlaneCaps {
+        let mut planes = vec![RoutingPlaneCaps { shared_sources: false, source_groups: Vec::new(),
             key: "input".into(),
             label: "Input source".into(),
             destinations,
@@ -232,7 +232,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         // (`INS`, `MIX1..16`, `M/C`) ride the caps `options` list so the
         // shared `{Group} {index}` capture/recall path parses them
         // without a model branch.
-        planes.push(RoutingPlaneCaps {
+        planes.push(RoutingPlaneCaps { shared_sources: false, source_groups: Vec::new(),
             key: "fx/source".into(),
             label: "FX source".into(),
             unavailable: None,
@@ -272,7 +272,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                 .collect(),
         });
         for bank in openfader_proto_x32::routing::BANK_PLANES {
-            planes.push(RoutingPlaneCaps {
+            planes.push(RoutingPlaneCaps { shared_sources: false, source_groups: Vec::new(),
                 key: bank.key.into(),
                 label: bank.label.into(),
                 unavailable: None,
@@ -462,7 +462,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         use openfader_proto_x32::fx as xfx;
         let mut out = Vec::new();
         for (slot, table) in [(1u8, xfx::FX_TYPES_1_4), (5u8, xfx::FX_TYPES_5_8)] {
-            for name in table {
+            for (position, name) in table.iter().enumerate() {
                 // Full documented catalogue: actual counts, names, wire
                 // types, ranges and options from the Effects Parameters
                 // tables (no raw-`parNN`-only rows). Units are absent from
@@ -515,7 +515,8 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                     });
                 }
                 out.push(crate::protocol::FxTypeCaps {
-                number: None,
+                    // An effect that is in both tables has the number of the first.
+                    number: Some(position as u32 + if slot == 1 { 0 } else { 100 }),
                     tap_target: None,
                     slots: ((slot)..(slot + 4)).collect(),
                     id: (*name).to_string(),
