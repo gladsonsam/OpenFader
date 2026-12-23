@@ -381,7 +381,14 @@ impl Engine {
             && self.param_cache.read().unwrap().get(&ch)
                 .and_then(|values| values.get("source"))
                 .is_some_and(|old| *old != v);
-        let changed = cache_store(&mut self.param_cache.write().unwrap(), ch, param, v);
+        let (changed, known) = {
+            let mut cache = self.param_cache.write().unwrap();
+            let known = cache.get(&ch).is_some_and(|values| values.contains_key(param));
+            (cache_store(&mut cache, ch, param, v), known)
+        };
+        if changed && known && self.active_drv().change_parts() > 0 {
+            sync.moved.insert((ch, param.to_string()), Instant::now());
+        }
         if changed && self.active_drv().routing_param_ids().contains(&param) {
             self.routing_dirty.store(true, Ordering::Release);
         }

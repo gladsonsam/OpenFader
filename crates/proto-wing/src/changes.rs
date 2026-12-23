@@ -164,7 +164,9 @@ impl WingDriver {
             }
             texts.last.insert(part, text.clone())
         };
-        if before.as_ref() == Some(&text) {
+        // A write from here is known without a look. When the console takes it
+        // back before the next one, the text is the same as before.
+        if before.as_ref() == Some(&text) && !matches!(looked, Part::Outputs(_)) {
             return Ok(Vec::new());
         }
         Ok(match looked {

@@ -485,6 +485,9 @@ pub(super) struct SyncState {
     /// When a write ended that the mixer did not confirm yet. A read sent
     /// before then may hold the value from before the write.
     pub(super) unconfirmed: HashMap<(u16, String), Instant>,
+    /// When a value changed on a mixer that is searched for changes. The
+    /// search cannot see one that changes back before the next look.
+    pub(super) moved: HashMap<(u16, String), Instant>,
     pub(super) typed: BTreeMap<String, Event>,
     pub(super) master_recovery: Option<super::master_recovery::MasterRecovery>,
     pub(super) destination_controls: Vec<openfader_core::destinations::DestinationControl>,
@@ -503,6 +506,7 @@ impl Default for SyncState {
             revision: 0,
             received: HashMap::new(),
             unconfirmed: HashMap::new(),
+            moved: HashMap::new(),
             typed: BTreeMap::new(),
             master_recovery: None,
             destination_controls: Vec::new(),
