@@ -83,7 +83,10 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
         name: name,
       );
       await PrefsService.instance.setJoinName(name).catchError((_) {});
-      if (!mounted) return host.disconnect();
+      if (!mounted) {
+        await host.disconnect();
+        return;
+      }
       setState(() => _host = host);
     } catch (error) {
       if (!mounted) return;

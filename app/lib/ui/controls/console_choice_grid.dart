@@ -34,7 +34,13 @@ class ConsoleChoiceGrid<T> extends StatelessWidget {
           tone: ConsoleKeyTone.accent,
           horizontalPadding: AppDesign.spaceSm,
           onPressed: () => onTap(option),
-          glyph: ConsoleFitText([name]),
+          glyph: ConsoleFitText(
+            [name],
+            style: AppDesign.type(
+              AppDesign.controlLabel,
+              weight: FontWeight.w600,
+            ),
+          ),
         ),
     ],
   );

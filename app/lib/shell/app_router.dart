@@ -37,6 +37,7 @@ import '../mixer/components/midi_sheet.dart';
 import '../mixer/components/talkback_key.dart';
 import '../mixer/components/meter.dart';
 import '../mixer/components/bar_keys.dart';
+import '../mixer/components/channel_choice.dart' show SharedSettingsBar;
 import '../mixer/components/toolbar.dart';
 import '../mixer/surface_layout.dart' show BarItem;
 import '../widgets/feedback_eq.dart';
@@ -1442,7 +1443,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   Future<void> _addDevice() async {
     StripsAsked? answer;
-    while (mounted) {
+    while (true) {
+      if (!mounted) return;
       final shown = answer;
       final page = MaterialPageRoute<StripsAsked>(
         builder: (_) => JoinHostPage(

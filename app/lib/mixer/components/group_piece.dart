@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../ui/console.dart';
 import '../controller.dart';
-import '../design.dart';
 import '../musician_layout.dart';
 import 'fader.dart';
 import 'musician_label.dart';

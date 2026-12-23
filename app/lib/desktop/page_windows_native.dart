@@ -5,7 +5,6 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart' show debugPrint, listEquals;
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart' show Size;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:window_manager/window_manager.dart';
