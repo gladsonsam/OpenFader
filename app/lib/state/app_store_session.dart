@@ -163,6 +163,10 @@ mixin _AppStoreSession on _AppStoreContext {
     }
   }
 
+  /// Sends what still waits for its turn. A timer that sleeps with the device
+  /// would send it when the app shows again, over what was set meanwhile.
+  void sendWaitingEdits() => _coalescer.flushAll();
+
   // Raw Cmd JSON write for commands with no dedicated store method.
 
   void sendRaw(String json) {

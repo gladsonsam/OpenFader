@@ -9,6 +9,7 @@ import '../core/plain_error.dart';
 import '../boot/host_transport.dart';
 import '../core/app_window.dart';
 import '../core/client_policy.dart';
+import '../core/held_pointers.dart';
 import '../core/join_link.dart';
 import '../boot/browser_session.dart';
 import '../boot/desktop_host.dart';
@@ -180,6 +181,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late AppTab _tab;
 
   // Soft-close resume: host stashed while backgrounded, verdict after return.
+  final _pointers = HeldPointers();
   Timer? _resumeVerdict;
   int _resumeGen = 0;
   String? _resumeHost;
@@ -1133,6 +1135,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _mixer.midi.release();
       _scenes.suspendRecall();
     }
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _pointers.release();
+      widget.store.sendWaitingEdits();
+    }
     if (state == AppLifecycleState.resumed) _conn.resumeDiscovery();
     _rest(switch (state) {
       AppLifecycleState.resumed || AppLifecycleState.inactive => false,
@@ -1328,6 +1335,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     widget.store.removeListener(_updateDesktopStatus);
     _recorder.removeListener(_updateDesktopStatus);
     WidgetsBinding.instance.removeObserver(this);
+    _pointers.dispose();
     widget.store.removeListener(_watchColdReconnect);
     _resumeVerdict?.cancel();
     _shellLoop?.cancel();
