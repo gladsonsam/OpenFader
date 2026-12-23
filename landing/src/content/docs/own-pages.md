@@ -33,9 +33,15 @@ A fader follows the mix that is open. To keep it in one mix, tap it, tap **Which
 
 A page can have several screens. Swipe sideways to reach the next one. The dots show where you are.
 
-A phone arranges the page by itself, so every control stays large enough to touch.
-
 If the connected mixer does not have something on the page, that piece is left out and the others keep their place. It comes back with a mixer that has it.
+
+### Page sizes
+
+One page can look different on each kind of screen: **Tablet and computer**, **Phone** and **Phone on its side**. A phone arranges the page by itself, so every control stays large enough to touch.
+
+1. While you edit, tap the key with the icon of the screen. Where there is little room, one key opens the list.
+2. Move and resize the pieces for it.
+3. To go back, tap **Arrange automatically**.
 
 ### Manage pages
 

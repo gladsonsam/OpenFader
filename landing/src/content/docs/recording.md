@@ -33,6 +33,8 @@ The recorder uses the interface's current sample rate. Set the rate, buffer size
 2. Tap the red **Record** key. OpenFader names the take and records every input of the interface.
 3. Tap **Stop**. The take stays open.
 
+The recorder shows how much recording time is left on the disk. It stops by itself before the disk is full.
+
 To choose a name before you record, tap **More**, then **New take**.
 
 ### Track names

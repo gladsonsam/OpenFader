@@ -28,7 +28,7 @@ If the camera cannot open the code, tap the copy button and send the link. In th
 ## Choose which channels a musician sees
 
 1. In **Add device**, choose **Musician**.
-2. Choose the mix. It is the one the musician controls.
+2. Choose the mix. It is the one the musician controls. With **Every mix** they choose it themselves.
 3. Tap the microphone key with the number. When the mixer is open, you choose the channels on their strips.
 4. Tap the strips the musician needs. **All** and **None** choose them together. Tap **Done**.
 
@@ -54,7 +54,12 @@ In **Add device**, tap **Joined devices**.
 
 Each device shows what it can do, and whether it is connected or when it was last here.
 
-- Tap a device to change what it can do or which channels it has.
+- Tap a device to change what it can do. **Channels** and **Sends** choose what a musician can use.
+- **Move main-mix faders**, under **Main mix**, lets a musician move the chosen channels in the main mix too, up to -10 dB.
 - Tap the bin next to it to remove it. It disconnects right away and loses its access. To come back, it joins with a new code, or connects again and waits until you give it access.
 
 A device that has joined before gets the same rights when it comes back, also after the computer has restarted. It does not need another code.
+
+If a new password is set on the computer, every device has to join again.
+
+If a musician's device has locked a channel, a device with full access can tap **Take over lock**.

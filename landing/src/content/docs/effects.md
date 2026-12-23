@@ -32,7 +32,9 @@ Where the mixer supports it, each slot has **Presets**. **Store** saves the sett
 
 ## On and bypass
 
-Some mixers can switch a whole slot with **On** and **Bypass**. The switches only appear on those.
+**State** takes an effect out and brings it back with its settings: **On** or **Bypassed**. It is there on X Air, X32, M32 and WING, for effects used as an insert or with a switch of their own. If it cannot be used, the reason is shown.
+
+The DL32S has no switch for a whole slot.
 
 ## Getting signal into an effect
 
