@@ -94,9 +94,7 @@ mixin _AppStoreChannel on _AppStoreContext {
   String get displayName {
     if (stripKey == 'main') return 'Main LR';
     for (final s in engine.strips) {
-      if (s.ch != _channel) continue;
-      final name = rememberedName(s) ?? s.name;
-      if (name.isNotEmpty) return name;
+      if (s.ch == _channel && s.name.isNotEmpty) return s.name;
     }
     return 'CH${(_channel + 1).toString().padLeft(2, '0')}';
   }

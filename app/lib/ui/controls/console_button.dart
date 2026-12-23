@@ -91,6 +91,9 @@ class ConsoleButton extends StatelessWidget {
   final ConsoleButtonPadding padding;
   final MainAxisAlignment alignment;
 
+  /// Below 1 for a label that is not confirmed yet.
+  final double labelOpacity;
+
   /// Optional muted second line under the label.
   final String? subtitle;
   const ConsoleButton({
@@ -108,6 +111,7 @@ class ConsoleButton extends StatelessWidget {
     this.padding = ConsoleButtonPadding.standard,
     this.alignment = MainAxisAlignment.center,
     this.subtitle,
+    this.labelOpacity = 1,
   }) : assert(icon == null || leading == null);
 
   @override
@@ -205,13 +209,16 @@ class ConsoleButton extends StatelessWidget {
             ],
             Flexible(
               child: subtitle == null
-                  ? Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: alignment == MainAxisAlignment.start
-                          ? TextAlign.start
-                          : TextAlign.center,
+                  ? Opacity(
+                      opacity: labelOpacity,
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: alignment == MainAxisAlignment.start
+                            ? TextAlign.start
+                            : TextAlign.center,
+                      ),
                     )
                   : Column(
                       mainAxisSize: MainAxisSize.min,

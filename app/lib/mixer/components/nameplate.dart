@@ -113,7 +113,7 @@ class MixerNameplate extends StatelessWidget {
               const CustomSemanticsAction(label: 'Change icon'): () =>
                   _rename(context, icons: true),
             },
-      label: '${channel.name}, channel ${members.where((m) => m.active).singleOrNull?.number ?? channel.number}',
+      label: '${channel.shownName}${channel.rememberedName == null ? '' : ', name from last time'}, channel ${members.where((m) => m.active).singleOrNull?.number ?? channel.number}',
       child: GestureDetector(
           onTap: readOnly ? null : () {
             onSelect();
@@ -159,7 +159,7 @@ class MixerNameplate extends StatelessWidget {
             final nameStyle = mixerType(context, fontSize,
                 color: ink, weight: FontWeight.w600);
             final names =
-                StripNames.of(context) ?? ConsoleSharedFit({channel.name});
+                StripNames.of(context) ?? ConsoleSharedFit({channel.shownName});
             final nameSize = names.size(
                 context, nameStyle, box.maxWidth - 2 * nameInset);
             final numbered = showNumber &&
@@ -236,12 +236,16 @@ class MixerNameplate extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(
                               horizontal: nameInset),
                           child: Center(
-                              child: Text(channel.name,
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: nameStyle.copyWith(
-                                      fontSize: nameSize)))))),
+                              child: Opacity(
+                                  opacity: channel.rememberedName == null
+                                      ? 1
+                                      : AppDesign.lastKnownOpacity,
+                                  child: Text(channel.shownName,
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: nameStyle.copyWith(
+                                          fontSize: nameSize))))))),
               if (showNumber && channel.master)
                 Positioned(
                     right: 0,

@@ -163,7 +163,8 @@ class _MixerRailState extends State<MixerRail> {
                   ConsoleKeyTone tone = ConsoleKeyTone.accent,
                   Color? onColor,
                   String? semanticLabel,
-                  String? unavailableReason}) =>
+                  String? unavailableReason,
+                  Widget? glyph}) =>
               SizedBox(
                   height: rowHeight,
                   child: ConsoleKey(
@@ -175,6 +176,7 @@ class _MixerRailState extends State<MixerRail> {
                       toggle: toggle,
                       tone: tone,
                       onColor: onColor,
+                      glyph: glyph,
                       size: keySize,
                       expand: true,
                       horizontalPadding: AppDesign.spaceXs));
@@ -204,7 +206,17 @@ class _MixerRailState extends State<MixerRail> {
                           ButtonKind.mix, output.id, output.name)),
                   on: output.active,
                   toggle: true,
-                  semanticLabel: 'Output ${output.name}');
+                  // A name from last time, until the mixer sends its own.
+                  glyph: output.remembered == null
+                      ? null
+                      : Opacity(
+                          opacity: AppDesign.lastKnownOpacity,
+                          child: Text(output.remembered!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis)),
+                  semanticLabel: output.remembered == null
+                      ? 'Output ${output.name}'
+                      : 'Output ${output.remembered}, name from last time');
 
           Widget grid(List<Widget> keys, int cols) => Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),

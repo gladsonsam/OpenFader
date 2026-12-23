@@ -30,7 +30,6 @@ abstract interface class _AppStoreStripsContract {
   Map<String, _MixSend> get _routes;
   Map<String, (int, int)> get _bankRanges;
   List<MixerBank> get banks;
-  String? rememberedName(Strip strip);
   ValueNotifier<double> faderOf(int ch);
   Object? _directFaderIdentity(int ch);
   void setFader(int ch, double v);
@@ -332,9 +331,7 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   /// Until a name is read, a strip carries one made from its number.
   String _readName(Strip strip) =>
-      (identityPending(strip.ch, 'name') ? rememberedName(strip) : strip.name)
-          ?.trim() ??
-      '';
+      identityPending(strip.ch, 'name') ? '' : strip.name.trim();
 
   KnownNames? _knownNames;
 
@@ -349,18 +346,44 @@ mixin _AppStoreStrips on _AppStoreContext {
     if (before || shown()) notifyListeners();
   }
 
-  /// Only to look at, until the mixer has sent the name.
+  /// Only to look at, and only dimmed, until the mixer has sent the name.
+  /// Dialogs, saved buttons and everything else use the live name.
   @override
   String? rememberedName(Strip strip) {
     final known = _knownNames;
-    return known != null &&
-            identityPending(strip.ch, 'name') &&
-            known.addr == engine.linkIp &&
-            known.driver == engine.driver &&
-            known.model == engine.model &&
-            known.console == engine.consoleName
-        ? known.names[strip.key]
+    if (known == null ||
+        !identityPending(strip.ch, 'name') ||
+        known.addr != engine.linkIp ||
+        known.driver != engine.driver ||
+        known.model != engine.model ||
+        known.console != engine.consoleName) {
+      return null;
+    }
+    final name = known.names[strip.key]?.trim() ?? '';
+    return name.isEmpty ? null : name;
+  }
+
+  /// Only where [_busDisplayName] has nothing better than the number.
+  String? _rememberedBusName(int index) {
+    if (_busDisplayName(index) != 'BUS ${index + 1}') return null;
+    final key = 'bus/${(index + 1).toString().padLeft(2, '0')}';
+    final strip = engine.strips.where((s) => s.key == key).firstOrNull;
+    return strip == null ? null : rememberedName(strip);
+  }
+
+  @override
+  String? get rememberedMasterName {
+    if (_stripMix) {
+      final master = _mixMaster;
+      return master == null ? null : rememberedName(master);
+    }
+    final bus = _busId.startsWith('bus')
+        ? int.tryParse(_busId.substring(3))
         : null;
+    // Linked outputs have a name of their own.
+    return bus == null || masterName != _busDisplayName(bus)
+        ? null
+        : _rememberedBusName(bus);
   }
 
   String _mixName(_MixSend route, Strip strip) {
@@ -383,6 +406,7 @@ mixin _AppStoreStrips on _AppStoreContext {
       yield MixerBusRow(
         id: id,
         name: _mixName(route, strip),
+        remembered: rememberedName(strip),
         insert: _insertMode(route),
         sub: !engine.valueKnown(strip.ch, 'mute')
             ? 'Send master'
@@ -1807,6 +1831,11 @@ mixin _AppStoreStrips on _AppStoreContext {
           MixerBusRow(
             id: 'bus$b',
             name: _masterRowLabel('bus$b', _busDisplayName(b)),
+            remembered:
+                _masterRowLabel('bus$b', _busDisplayName(b)) ==
+                    _busDisplayName(b)
+                ? _rememberedBusName(b)
+                : null,
             sub: _masterRowStatus('bus$b', engine.busMuted[b]),
             muted: engine.busMuted[b] ?? false,
             active: _masterRowActive('bus$b'),
