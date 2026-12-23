@@ -226,25 +226,46 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
           if (backupPartClosed(part) == null) part,
       };
 
+  bool _backupBusy = false;
+
+  /// One at a time. A second tap would add everything twice, or ask twice
+  /// where to save.
+  Future<T> _alone<T>(Future<T> Function() run) async {
+    if (_backupBusy) throw StateError('Wait until the last backup is done.');
+    _backupBusy = true;
+    try {
+      return await run();
+    } finally {
+      _backupBusy = false;
+    }
+  }
+
   @override
   Future<void> exportBackup() async {
-    final parts = backupParts;
-    await BackupFile(
-      mixes: await _mixes.backupMixes(),
-      library: parts.contains(BackupPart.shows)
-          ? await app.readLocalLibrary()
-          : null,
-      layouts:
-          parts.contains(BackupPart.layouts) ? layouts.backupSetups : const [],
-      presets: await app.readPresets(),
-    ).save();
+    final file = await _alone(() async {
+      final parts = backupParts;
+      return BackupFile(
+        mixes: await _mixes.backupMixes(),
+        library: parts.contains(BackupPart.shows)
+            ? await app.readLocalLibrary()
+            : null,
+        layouts: parts.contains(BackupPart.layouts)
+            ? layouts.backupSetups
+            : const [],
+        presets: await app.readPresets(),
+      );
+    });
+    await file.save();
   }
 
   @override
   Future<BackupFile?> pickBackup() => BackupFile.pick();
 
   @override
-  Future<void> addBackup(BackupFile file, Set<BackupPart> parts) async {
+  Future<void> addBackup(BackupFile file, Set<BackupPart> parts) =>
+      _alone(() => _addBackup(file, parts));
+
+  Future<void> _addBackup(BackupFile file, Set<BackupPart> parts) async {
     for (final part in parts) {
       if (backupPartClosed(part) case final reason?) {
         throw StateError('${part.label}: $reason. Nothing was changed.');
