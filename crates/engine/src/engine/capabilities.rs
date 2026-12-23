@@ -230,6 +230,7 @@ impl Engine {
                 .drv(&driver)
                 .console_controls_capability()
                 .available,
+            monitor_page: Some(self.drv(&driver).monitor_page()).filter(|page| !page.is_empty()),
             shown_first: self.drv(&driver).poll_shown_take(1) > 0,
             functions: self.optional_functions(&driver),
             fx: self.fx_caps(&driver),

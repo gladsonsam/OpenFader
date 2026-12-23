@@ -102,6 +102,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn group_assign_caps(&self) -> (bool, bool) { (true, false) }
 
     // ---- Solo and monitoring ----
+    fn monitor_page(&self) -> openfader_core::shared_controls::MonitorPage { openfader_proto_wing::monitor_page() }
     fn live_solo_bank(&self) -> bool { true }
     async fn clear_solo(&self) -> anyhow::Result<()> { self.clear_solos().await }
     async fn owned_key_listen(&self, writer: &str, epoch: u64) -> Option<openfader_core::destinations::DestinationControl> {

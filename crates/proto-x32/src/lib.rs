@@ -59,6 +59,7 @@ pub struct X32Driver {
     pub(crate) telemetry: Arc<telemetry::Telemetry>,
     rta: Mutex<Option<rta::RtaStream>>,
     rta_loan: rta::SharedLoan,
+    shared: Arc<openfader_core::shared_controls::SharedControls>,
     pub(crate) native: std::sync::Mutex<native::NativeState>,
 }
 
@@ -82,6 +83,7 @@ impl X32Driver {
             telemetry: Arc::new(telemetry::Telemetry::default()),
             rta: Mutex::new(None),
             rta_loan: rta::SharedLoan::default(),
+            shared: Default::default(),
             native: std::sync::Mutex::new(native::NativeState::default()),
         }
     }

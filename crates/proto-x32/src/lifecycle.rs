@@ -144,6 +144,7 @@ impl X32Driver {
             .with_context(|| openfader_core::unsupported_model(models::FAMILY, &model))?;
         // A refused mixer must not end the session that is in use.
         self.stop_rta().await;
+        self.stop_signals().await;
         self.link.write().unwrap().take();
         *self.last_control.lock().unwrap() = None;
         let info = MixerInfo {
@@ -178,12 +179,15 @@ impl X32Driver {
             tokio::sync::mpsc::unbounded_channel::<crate::solo::SoloRefresh>();
         let solo_push_tx = solo_dirty_tx.clone();
         let solo_push_tx2 = solo_dirty_tx.clone();
+        self.shared.begin(route_generation, &info.addr);
+        let note_shared = self.note_shared();
         let updates = tokio::spawn(async move {
             loop {
                 let (at, msg, unsolicited) = tokio::select! {
                     value = received.recv() => match value {
                         Ok((at, msg)) => {
                             reported_links.note(at, &msg);
+                            note_shared(at, &msg);
                             (at, msg, false)
                         }
                         Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -268,6 +272,30 @@ impl X32Driver {
             }
         });
         let (analyzer, mixer) = (session.clone(), info.addr.clone());
+        let mut route_tasks = vec![
+            tokio::spawn(crate::link::renew_links(
+                session.clone(),
+                pair_links.clone(),
+                link_renew_rx,
+            )),
+            tokio::spawn(crate::routing::route_maintenance_task(
+                session.clone(),
+                route_generation,
+                facts,
+                route_dirty_rx,
+            )),
+            tokio::spawn(crate::solo::solo_maintenance_task(
+                session.clone(),
+                route_generation,
+                solo_dirty_rx,
+            )),
+        ];
+        // A connection that only reads offers nothing to change.
+        if access == Access::Full {
+            let desk = crate::console_controls::shared::SharedDesk(session.clone());
+            let shared = self.shared.clone();
+            route_tasks.push(tokio::spawn(shared.follow(desk, route_generation)));
+        }
         *self.link.write().unwrap() = Some(Link {
             session: session.clone(),
             info,
@@ -277,24 +305,7 @@ impl X32Driver {
             route_refresh: route_dirty_tx,
             solo_refresh: solo_dirty_tx,
             meter_tasks: Vec::new(),
-            route_tasks: vec![
-                tokio::spawn(crate::link::renew_links(
-                    session.clone(),
-                    pair_links,
-                    link_renew_rx,
-                )),
-                tokio::spawn(crate::routing::route_maintenance_task(
-                    session.clone(),
-                    route_generation,
-                    facts,
-                    route_dirty_rx,
-                )),
-                tokio::spawn(crate::solo::solo_maintenance_task(
-                    session,
-                    route_generation,
-                    solo_dirty_rx,
-                )),
-            ],
+            route_tasks,
         });
         // Fresh epoch before any subscriber task can store: no sample
         // ever survives a session change.
@@ -311,6 +322,8 @@ impl X32Driver {
     pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
         self.stop_rta().await;
+        self.stop_signals().await;
+        self.shared.end();
         self.link.write().unwrap().take();
         *self.last_control.lock().unwrap() = None;
         // New epoch + cleared caches: late in-flight blobs cannot

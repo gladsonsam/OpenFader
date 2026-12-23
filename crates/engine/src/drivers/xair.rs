@@ -492,6 +492,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
 
     // ---- Solo and monitoring ----
+    fn monitor_page(&self) -> openfader_core::shared_controls::MonitorPage {
+        openfader_proto_xair::monitor_settings::monitor_page()
+    }
     async fn set_guarded_solo(
         &self,
         row: &openfader_core::destinations::DestinationControl,

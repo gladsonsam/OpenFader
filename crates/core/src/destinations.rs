@@ -73,7 +73,8 @@ pub struct DestinationControl {
     /// two values, such as pre and post fader.
     pub switch: Option<DestinationSwitch>,
     /// Explicit provider opt-in to control interactions. `talkback` and
-    /// `insert_power` are separate verified 0/1 switches. `insert_source`
+    /// `insert_power` are separate verified 0/1 switches. `signal` is such a
+    /// switch for a sound that ends with the client that turned it on. `insert_source`
     /// is a selector only. `insert_source_pairs` presents the unassigned
     /// choice first, followed by adjacent pairs of independent choices.
     /// `tap_mute_pairs` presents each tap immediately before its mute-aware

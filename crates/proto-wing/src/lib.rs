@@ -26,6 +26,7 @@ mod processors;
 mod routing;
 mod section_read;
 pub mod sends;
+mod shared;
 mod shared_reads;
 mod show_library;
 mod sidechain;
@@ -34,6 +35,7 @@ pub mod source;
 pub(crate) use catalogue::capabilities;
 pub use processors::validate_complete_native_processor_snapshot;
 pub use routing::{side_names, ROUTING_GROUPS};
+pub use shared::monitor_page;
 pub use sidechain::{listen as key_listen_of, loads_later};
 
 use lifecycle::Link;
@@ -55,6 +57,8 @@ pub struct WingDriver {
     changes: changes::Changes,
     outputs: outputs::Outputs,
     key_listen: key_listen::KeyListen,
+    shared: Arc<openfader_core::shared_controls::SharedControls>,
+    shared_defs: shared::Definitions,
     /// Held alone by a change that other strips depend on, and shared by the
     /// plain settings, which only exclude others on the same strip.
     writes: tokio::sync::RwLock<()>,
@@ -79,6 +83,8 @@ impl WingDriver {
             changes: Default::default(),
             outputs: Default::default(),
             key_listen: Default::default(),
+            shared: Default::default(),
+            shared_defs: Default::default(),
             writes: tokio::sync::RwLock::new(()),
             strip_writes: (0..mapping::STRIPS).map(|_| Default::default()).collect(),
             updates: broadcast::channel(2048).0,
