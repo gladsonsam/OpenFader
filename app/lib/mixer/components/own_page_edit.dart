@@ -673,28 +673,34 @@ class _Inert extends StatelessWidget {
         child: DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: AppDesign.radius,
-            border: Border.all(color: p.line),
+            border: Border.all(color: p.panelLine),
           ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                Icons.link_off,
-                size: AppDesign.iconSize,
-                color: p.mutedText,
-              ),
-              ConsoleFitText(
-                [name],
-                leastSize: AppDesign.microText,
-                style: AppDesign.type(AppDesign.caption, color: p.mutedText),
-              ),
-              ConsoleFitText(
-                [missing],
-                leastSize: AppDesign.microText,
-                wrap: true,
-                style: AppDesign.type(AppDesign.minorText, color: p.mutedText),
-              ),
-            ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.link_off,
+                  size: AppDesign.iconSize,
+                  color: p.mutedText,
+                ),
+                ConsoleFitText(
+                  [name],
+                  leastSize: AppDesign.microText,
+                  style: AppDesign.type(AppDesign.caption, color: p.mutedText),
+                ),
+                ConsoleFitText(
+                  [missing],
+                  leastSize: AppDesign.microText,
+                  wrap: true,
+                  style: AppDesign.type(
+                    AppDesign.minorText,
+                    color: p.mutedText,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       );

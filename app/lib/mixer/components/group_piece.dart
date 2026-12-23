@@ -218,7 +218,7 @@ Future<List<String>> chooseGroupMembers(
     (_) => SingleChildScrollView(
       primary: false,
       child: Padding(
-        padding: const EdgeInsets.all(AppDesign.spaceSm),
+        padding: AppDesign.panelPadding,
         child: StatefulBuilder(
           builder: (context, setState) => LayoutBuilder(
             builder: (context, box) {
@@ -238,7 +238,7 @@ Future<List<String>> chooseGroupMembers(
                         on: chosen.any((key) => stripOf(key) == channel.key),
                         tone: ConsoleKeyTone.accent,
                         expand: true,
-                        horizontalPadding: AppDesign.spaceXs,
+                        horizontalPadding: AppDesign.spaceSm,
                         height: AppDesign.touchTarget,
                         onPressed: () => setState(() {
                           final before = chosen.length;

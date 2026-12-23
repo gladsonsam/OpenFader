@@ -433,7 +433,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
             foreground: off ? p.disabledText : null,
             height: widget.height,
             expand: true,
-            horizontalPadding: AppDesign.spaceXs,
+            horizontalPadding: AppDesign.spaceSm,
             onPressed: edit != null ? () => edit(context) : _run,
             glyph: Column(
               mainAxisSize: MainAxisSize.min,
@@ -528,7 +528,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
               foreground: off ? p.disabledText : null,
               height: widget.height,
               expand: true,
-              horizontalPadding: AppDesign.spaceXs,
+              horizontalPadding: AppDesign.spaceSm,
               onPressed: edit != null ? () => edit(context) : _run,
               glyph: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -864,7 +864,7 @@ Future<void> showButtonSteps(
         ),
       );
       return SingleChildScrollView(
-        padding: const EdgeInsets.all(AppDesign.spaceSm),
+        padding: AppDesign.panelPadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1078,7 +1078,7 @@ class _ActionListState extends State<_ActionList> {
       key: ValueKey(open?.$1),
       shrinkWrap: true,
       primary: false,
-      padding: const EdgeInsets.all(AppDesign.spaceSm),
+      padding: AppDesign.panelPadding,
       itemCount: open == null ? widget.groups.length : open.$2.length + 1,
       itemBuilder: (context, index) {
         if (open == null) {

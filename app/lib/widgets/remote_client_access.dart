@@ -103,14 +103,21 @@ class RemoteClientAccess extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final note = TextStyle(color: p.mutedText);
+    // Every row has a picture of the same size, so all names start in line.
+    Widget picture(IconData icon) =>
+        Icon(icon, size: AppDesign.iconSize, color: p.mutedText);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
+          spacing: AppDesign.spaceMd,
           children: [
+            picture(Icons.person_add_alt),
             Expanded(
               child: Text(
                 view.persistent ? 'New clients' : 'New clients · this session',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: note,
               ),
             ),
@@ -129,10 +136,12 @@ class RemoteClientAccess extends StatelessWidget {
         for (final client in view.clients)
           ListTile(
             contentPadding: EdgeInsets.zero,
+            horizontalTitleGap: AppDesign.spaceMd,
+            minLeadingWidth: AppDesign.iconSize,
             enabled: !busy,
-            leading: client.device == null
-                ? null
-                : Icon(Icons.phonelink, color: p.mutedText),
+            leading: picture(
+              client.device == null ? Icons.person_outline : Icons.phonelink,
+            ),
             title: Text(
               client.name,
               maxLines: 1,
@@ -147,6 +156,8 @@ class RemoteClientAccess extends StatelessWidget {
                       if (client.connections > 1)
                         '${client.connections} connections',
                     ].join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
             onTap: busy ? null : () => _client(context, client),
             trailing: Row(
@@ -236,8 +247,8 @@ class _RoleEditorState extends State<_RoleEditor> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Wrap(
-              spacing: 6,
-              runSpacing: 6,
+              spacing: AppDesign.spaceSm,
+              runSpacing: AppDesign.spaceSm,
               children: [
                 for (final choice in RemoteRole.values)
                   ConsoleButton(
@@ -248,88 +259,83 @@ class _RoleEditorState extends State<_RoleEditor> {
               ],
             ),
             // Stays in place for the other roles, so nothing moves.
-            ExcludeSemantics(
-              excluding: !musician,
-              child: IgnorePointer(
-                ignoring: !musician,
-                child: Opacity(
-                  opacity: musician ? 1 : .35,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            Visibility.maintain(
+              visible: musician,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: AppDesign.spaceMd),
+                  Text(
+                    view.targets.any((t) => t.source)
+                        ? 'Allows mutes, processing and selected sends. The main mix stays locked.'
+                        : 'No inputs available for this mixer.',
+                    style: TextStyle(color: p.mutedText),
+                  ),
+                  const SizedBox(height: AppDesign.spaceSm),
+                  Row(
+                    spacing: AppDesign.spaceMd,
                     children: [
-                      const SizedBox(height: 12),
-                      Text(
-                        view.targets.any((t) => t.source)
-                            ? 'Allows mutes, processing and selected sends. The main mix stays locked.'
-                            : 'No inputs available for this mixer.',
-                        style: TextStyle(color: p.mutedText),
-                      ),
-                      const SizedBox(height: AppDesign.spaceSm),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Move main-mix faders',
-                                  style: TextStyle(color: p.text),
-                                ),
-                                Text(
-                                  'Selected inputs, up to -10 dB',
-                                  style: TextStyle(color: p.mutedText),
-                                ),
-                              ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Move main-mix faders',
+                              style: TextStyle(color: p.text),
                             ),
-                          ),
-                          ConsoleSwitch(
-                            label: 'Move main-mix faders',
-                            value: mainFaders,
-                            onChanged: (value) =>
-                                setState(() => mainFaders = value),
-                          ),
-                        ],
-                      ),
-                      for (final source in [true, false])
-                        if (view.targets.any((t) => t.source == source)) ...[
-                          const SizedBox(height: 14),
-                          Text(
-                            source ? 'Inputs & returns' : 'Sends',
-                            style: TextStyle(color: p.text),
-                          ),
-                          const SizedBox(height: 6),
-                          if (source && widget.onStrips)
-                            ConsoleKey(
-                              label:
-                                  '${view.targets.where((t) => t.source && selected.contains(t.key)).length}',
-                              semanticLabel: 'Choose channels on the mixer',
-                              icon: Icons.mic_none,
-                              trailing: const Icon(Icons.chevron_right),
-                              onPressed: _askStrips,
-                            )
-                          else
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              children: [
-                                for (final target in view.targets.where(
-                                  (t) => t.source == source,
-                                ))
-                                  ConsoleButton(
-                                    label: target.label,
-                                    selected: selected.contains(target.key),
-                                    onPressed: () => setState(() {
-                                      if (!selected.remove(target.key)) {
-                                        selected.add(target.key);
-                                      }
-                                    }),
-                                  ),
-                              ],
+                            Text(
+                              'Selected inputs, up to -10 dB',
+                              style: TextStyle(color: p.mutedText),
                             ),
-                        ],
+                          ],
+                        ),
+                      ),
+                      ConsoleSwitch(
+                        label: 'Move main-mix faders',
+                        value: mainFaders,
+                        onChanged: (value) =>
+                            setState(() => mainFaders = value),
+                      ),
                     ],
                   ),
-                ),
+                  for (final source in [true, false])
+                    if (view.targets.any((t) => t.source == source)) ...[
+                      const SizedBox(height: AppDesign.spaceMd),
+                      Text(
+                        source ? 'Inputs & returns' : 'Sends',
+                        style: TextStyle(color: p.text),
+                      ),
+                      const SizedBox(height: AppDesign.spaceSm),
+                      if (source && widget.onStrips)
+                        ConsoleKey(
+                          label:
+                              '${view.targets.where((t) => t.source && selected.contains(t.key)).length}',
+                          semanticLabel: 'Choose channels on the mixer',
+                          icon: Icons.mic_none,
+                          trailing: const Icon(Icons.chevron_right),
+                          onPressed: _askStrips,
+                        )
+                      else
+                        Wrap(
+                          spacing: AppDesign.spaceSm,
+                          runSpacing: AppDesign.spaceSm,
+                          children: [
+                            for (final target in view.targets.where(
+                              (t) => t.source == source,
+                            ))
+                              ConsoleButton(
+                                label: target.label,
+                                selected: selected.contains(target.key),
+                                onPressed: () => setState(() {
+                                  if (!selected.remove(target.key)) {
+                                    selected.add(target.key);
+                                  }
+                                }),
+                              ),
+                          ],
+                        ),
+                    ],
+                ],
               ),
             ),
           ],

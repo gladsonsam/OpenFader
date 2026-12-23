@@ -510,9 +510,9 @@ class _Tile extends StatelessWidget {
           width: double.infinity,
           color: foot,
           padding: const EdgeInsets.fromLTRB(
+            AppDesign.spaceXs,
             AppDesign.spaceXs / 2,
-            1,
-            AppDesign.spaceXs / 2,
+            AppDesign.spaceXs,
             AppDesign.spaceXs,
           ),
           child: ConsoleFitText(

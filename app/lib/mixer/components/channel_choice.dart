@@ -533,6 +533,7 @@ class _GroupPicker extends StatelessWidget {
           padding: const EdgeInsets.all(AppDesign.spaceMd),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceXs,
             children: [
               for (final group in choice.groups)
                 ConsoleKey(

@@ -145,7 +145,7 @@ class _MidiSheetState extends State<_MidiSheet> {
       onColor: learning ? p.meterAmber : null,
       tone: ConsoleKeyTone.accent,
       expand: true,
-      horizontalPadding: AppDesign.spaceXs,
+      horizontalPadding: AppDesign.spaceSm,
       height: AppDesign.touchTarget,
       unavailableReason: 'Choose a control surface',
       onPressed: midi.status == MidiStatus.off ? null : () => _learn(target),

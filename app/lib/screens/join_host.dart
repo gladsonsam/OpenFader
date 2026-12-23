@@ -263,7 +263,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
           on: on,
           tone: ConsoleKeyTone.accent,
           expand: true,
-          horizontalPadding: AppDesign.spaceXs,
+          horizontalPadding: AppDesign.spaceSm,
           height: AppDesign.controlHeight + AppDesign.spaceLg,
           onPressed: onTap,
           glyph: Column(
@@ -287,7 +287,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
       spacing: AppDesign.spaceMd,
       children: [
         Row(
-          spacing: AppDesign.spaceXs,
+          spacing: AppDesign.spaceMd,
           children: [
             big('App', Icons.phone_android, !_browser, () {
               setState(() => _browser = false);
@@ -302,7 +302,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
           ],
         ),
         Row(
-          spacing: AppDesign.spaceXs,
+          spacing: AppDesign.spaceMd,
           children: [
             for (final (role, icon) in const [
               (RemoteRole.readOnly, Icons.visibility_outlined),
@@ -321,7 +321,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
         Visibility.maintain(
           visible: musician,
           child: Row(
-            spacing: AppDesign.spaceXs,
+            spacing: AppDesign.spaceMd,
             children: [
               Expanded(
                 flex: 2,
@@ -852,6 +852,7 @@ class _DevicesPageState extends State<_DevicesPage> {
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: AppDesign.spaceMd,
                         children: [
                           if (store.access case final view?)
                             RemoteClientAccess(

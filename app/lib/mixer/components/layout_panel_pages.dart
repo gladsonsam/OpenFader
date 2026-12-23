@@ -203,7 +203,7 @@ class _PagesTab extends StatelessWidget {
       final tapes = ConsolePalette.of(context).tapes;
       final now = controller.activeLayer.color;
       return Padding(
-        padding: const EdgeInsets.all(AppDesign.spaceSm),
+        padding: AppDesign.panelPadding,
         child: _Tiles(
           least: AppDesign.touchTarget,
           children: [
@@ -324,7 +324,7 @@ class _PagesTab extends StatelessWidget {
                     child: Container(
                       height: AppDesign.touchTarget,
                       padding: const EdgeInsets.symmetric(
-                        horizontal: AppDesign.spaceSm,
+                        horizontal: AppDesign.spaceMd,
                       ),
                       child: Row(
                         spacing: AppDesign.spaceSm,
@@ -522,7 +522,7 @@ Future<bool> showMixerPages(
         listenable: controller,
         builder: (context, _) => SingleChildScrollView(
           primary: false,
-          padding: const EdgeInsets.all(AppDesign.spaceSm),
+          padding: AppDesign.panelPadding,
           child: _Tiles(
             least: AppDesign.touchTarget * 2,
             children: [
@@ -575,7 +575,7 @@ Future<void> showMonitorChannels(
       );
       return SingleChildScrollView(
         primary: false,
-        padding: const EdgeInsets.all(AppDesign.spaceSm),
+        padding: AppDesign.panelPadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -650,7 +650,7 @@ Future<void> showPutOnPage(
   anchor,
   (popup) => SingleChildScrollView(
     primary: false,
-    padding: const EdgeInsets.all(AppDesign.spaceSm),
+    padding: AppDesign.panelPadding,
     child: _Tiles(
       least: AppDesign.touchTarget * 2,
       children: [
