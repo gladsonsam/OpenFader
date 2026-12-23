@@ -78,7 +78,8 @@ class _PluginsViewState extends State<PluginsView> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        LiveInsertBar(inserts: store.inserts),
+        // The shell has the bar over this page.
+        LiveInsertNote(inserts: store.inserts),
         Expanded(
           child: PluginScopeGate(
             store: store,

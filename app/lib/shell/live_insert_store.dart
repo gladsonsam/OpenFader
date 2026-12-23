@@ -28,6 +28,7 @@ class ShellLiveInserts extends LiveInserts {
 
   static const _often = Duration(milliseconds: 100);
   static const _seldom = Duration(seconds: 1);
+  static const _unwatched = Duration(seconds: 2);
 
   /// Opening the interface alone may take 30 s.
   static const _startLimit = Duration(seconds: 60);
@@ -39,6 +40,7 @@ class ShellLiveInserts extends LiveInserts {
   final _levels = <int, ValueNotifier<double>>{};
   final _peaks = <int, ValueNotifier<double>>{};
   final _refused = ValueNotifier<String?>(null);
+  final _live = ValueNotifier(false);
   final _starting = <int>{};
   final _sinceRead = Stopwatch();
   int _reading = 0;
@@ -67,6 +69,14 @@ class ShellLiveInserts extends LiveInserts {
       _uncertain ||
       _state?.pending == true ||
       _state?.inserts.any((insert) => insert.on) == true;
+  @override
+  ValueListenable<bool> get live => _live;
+  @override
+  void notifyListeners() {
+    _live.value = active || _state?.inserts.isNotEmpty == true;
+    super.notifyListeners();
+  }
+
   @override
   bool isStarting(int input) => _starting.contains(input);
   @override
@@ -97,7 +107,8 @@ class ShellLiveInserts extends LiveInserts {
     );
   }
 
-  /// [watched] while a screen shows live inserts.
+  /// [watched] while a screen shows live inserts. The toolbar needs to know
+  /// at any time, also of those somebody else turned on.
   void tick({required bool watched}) {
     if (_disposed) return;
     if (!_mayShow) {
@@ -107,8 +118,12 @@ class ShellLiveInserts extends LiveInserts {
       }
       return;
     }
-    if (!watched || _reading > 0) return;
-    final wait = active ? _often : _seldom;
+    if (_reading > 0) return;
+    final wait = watched && active
+        ? _often
+        : watched || _live.value
+        ? _seldom
+        : _unwatched;
     if (_sinceRead.isRunning && _sinceRead.elapsed < wait) return;
     unawaited(_read());
   }
@@ -385,6 +400,7 @@ class ShellLiveInserts extends LiveInserts {
       value.dispose();
     }
     _refused.dispose();
+    _live.dispose();
     super.dispose();
   }
 }

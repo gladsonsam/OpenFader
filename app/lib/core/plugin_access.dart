@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 
 import 'plugin_rack.dart';
@@ -38,6 +39,12 @@ abstract class PluginAccess implements Listenable {
 
   /// All channels of [target] with their plugins.
   Widget view(PluginTarget target);
+
+  /// A live insert is on, or was muted: the way to turn all off has to be in
+  /// reach on every page, as [stopKey] in the toolbar or as [stopBar].
+  ValueListenable<bool> get live;
+  Widget stopKey();
+  Widget stopBar();
 
   /// The recorder track that carries the mixer channel [strip], as the host
   /// reports it. Null when it carries none.

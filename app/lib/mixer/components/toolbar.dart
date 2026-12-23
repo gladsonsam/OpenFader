@@ -25,6 +25,9 @@ class MixerToolbar extends StatelessWidget {
   final String homeLabel;
   final Widget? readoutContent;
   final Widget? pendingAction;
+
+  /// A key of its own while something has to be in reach.
+  final Widget? alert;
   final bool compact;
 
   /// Stacked for the sidebar in place of a bar over the strips.
@@ -38,6 +41,7 @@ class MixerToolbar extends StatelessWidget {
     this.homeLabel = 'Mixer',
     this.readoutContent,
     this.pendingAction,
+    this.alert,
     required this.compact,
   });
 
@@ -93,6 +97,7 @@ class MixerToolbar extends StatelessWidget {
           // The keys while channels are chosen need two rows here.
           if (controller.choice.active && _items(context).length < 2)
             pair(const _NoKey(), const _NoKey()),
+          ?alert,
           if (_page(named: true) case final page?) box(page),
           box(
             Stack(
@@ -379,7 +384,7 @@ class MixerToolbar extends StatelessWidget {
             Align(alignment: Alignment.centerRight, child: action),
         ],
       ),
-      actions: [for (final item in _items(context)) _key(item)],
+      actions: [?alert, for (final item in _items(context)) _key(item)],
     );
   }
 }

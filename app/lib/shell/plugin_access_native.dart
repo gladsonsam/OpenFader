@@ -1,5 +1,6 @@
 import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 
 import '../boot/host_transport.dart';
@@ -7,6 +8,7 @@ import '../core/plugin_access.dart';
 import '../core/plugin_rack.dart';
 import '../screens/plugins.dart';
 import '../screens/plugins_chain.dart';
+import '../screens/plugins_parts.dart' show LiveInsertBar, LiveInsertKey;
 import '../screens/recorder.dart'
     show RecorderStore, recorderChannelCount, recorderChannelNames;
 import 'plugin_store.dart';
@@ -46,6 +48,13 @@ class _Plugins implements PluginAccess {
   @override
   Widget view(PluginTarget target) =>
       PluginsView(store: _store, target: target);
+
+  @override
+  ValueListenable<bool> get live => _store.inserts.live;
+  @override
+  Widget stopKey() => LiveInsertKey(inserts: _store.inserts);
+  @override
+  Widget stopBar() => LiveInsertBar(inserts: _store.inserts);
 
   @override
   int? trackOf(Map recorder, List<Map> takes, int strip) {

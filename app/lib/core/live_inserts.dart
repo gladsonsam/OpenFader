@@ -159,6 +159,9 @@ abstract class LiveInserts extends ChangeNotifier {
   /// At least one is on or starting, or it is not certain that none is.
   bool get active;
 
+  /// True as well while one that was muted waits for an answer.
+  ValueListenable<bool> get live;
+
   /// This app waits for [input] to come on.
   bool isStarting(int input);
 

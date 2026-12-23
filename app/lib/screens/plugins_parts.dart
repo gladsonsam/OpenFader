@@ -90,8 +90,20 @@ class PluginDialog extends StatelessWidget {
   }
 }
 
-/// Turns every live insert off, for as long as one is on or starting. Nothing
-/// disables it. It also says why they ended when nobody turned them off.
+/// How many live inserts are on, in words.
+String _liveInserts(LiveInserts inserts) {
+  final known = inserts.state?.inserts ?? const <LiveInsert>[];
+  final on = known.where((insert) => insert.on).length;
+  if (on > 1) return '$on live inserts are on';
+  if (on == 1) return '1 live insert is on';
+  if (inserts.active) return 'A live insert may be starting';
+  return known.length > 1
+      ? 'Live inserts were muted'
+      : 'A live insert was muted';
+}
+
+/// Turns every live insert off, for as long as one is on, starting or muted.
+/// Nothing disables it. After that it says why they ended.
 class LiveInsertBar extends StatelessWidget {
   final LiveInserts inserts;
   const LiveInsertBar({super.key, required this.inserts});
@@ -100,14 +112,7 @@ class LiveInsertBar extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: inserts,
     builder: (context, _) {
-      final state = inserts.state;
-      if (!inserts.active) {
-        final error = state?.error;
-        return error == null
-            ? const SizedBox.shrink()
-            : PluginNote(title: 'Live inserts ended', text: error);
-      }
-      final on = state?.inserts.where((insert) => insert.on).length ?? 0;
+      if (!inserts.live.value) return LiveInsertNote(inserts: inserts);
       return Padding(
         padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
         child: Row(
@@ -120,11 +125,7 @@ class LiveInsertBar extends StatelessWidget {
             ),
             Expanded(
               child: ConsoleText(
-                on == 0
-                    ? 'A live insert may be starting'
-                    : on == 1
-                    ? '1 live insert is on'
-                    : '$on live inserts are on',
+                _liveInserts(inserts),
                 role: ConsoleTextRole.controlLabel,
                 weight: FontWeight.w600,
                 maxLines: 2,
@@ -139,6 +140,53 @@ class LiveInsertBar extends StatelessWidget {
               onPressed: () => changePlugins(context, inserts.allOff),
             ),
           ],
+        ),
+      );
+    },
+  );
+}
+
+/// Why the live inserts ended when nobody turned them off.
+class LiveInsertNote extends StatelessWidget {
+  final LiveInserts inserts;
+  const LiveInsertNote({super.key, required this.inserts});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: inserts,
+    builder: (context, _) {
+      final error = inserts.live.value ? null : inserts.state?.error;
+      return error == null
+          ? const SizedBox.shrink()
+          : PluginNote(title: 'Live inserts ended', text: error);
+    },
+  );
+}
+
+/// The same as [LiveInsertBar] as one key of the toolbar.
+class LiveInsertKey extends StatelessWidget {
+  final LiveInserts inserts;
+  const LiveInsertKey({super.key, required this.inserts});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: inserts,
+    builder: (context, _) {
+      final text = _liveInserts(inserts);
+      final wide =
+          MediaQuery.sizeOf(context).width >=
+          AppDesign.compactToolbarBreakpoint;
+      return Tooltip(
+        message: text,
+        excludeFromSemantics: true,
+        child: ConsoleKey(
+          label: 'Stop inserts',
+          semanticLabel: '$text. Turn all off',
+          icon: wide ? Icons.volume_up_outlined : null,
+          tone: ConsoleKeyTone.danger,
+          on: true,
+          horizontalPadding: AppDesign.spaceSm,
+          onPressed: () => changePlugins(context, inserts.allOff),
         ),
       );
     },

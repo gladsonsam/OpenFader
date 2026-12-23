@@ -1707,8 +1707,56 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     onPopInvokedWithResult: (didPop, _) {
       if (!didPop) _systemBack();
     },
-    child: _screen(context),
+    child: _withStopBar(_screen(context)),
   );
+
+  /// The toolbar has the key to stop live inserts. Where it is not on screen
+  /// a bar takes its place.
+  Widget _withStopBar(Widget screen) {
+    final plugins = _plugins;
+    if (plugins == null) return screen;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        plugins.live,
+        _mixer,
+        _conn,
+        _personalMix,
+      ]),
+      child: Expanded(child: screen),
+      builder: (context, screen) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (plugins.live.value && !_toolbarOpen)
+            Material(
+              key: const ValueKey('stop live inserts'),
+              color: ConsolePalette.of(context).background,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppDesign.spaceMd,
+                  AppDesign.spaceSm,
+                  AppDesign.spaceMd,
+                  0,
+                ),
+                child: plugins.stopBar(),
+              ),
+            )
+          else
+            const SizedBox.shrink(key: ValueKey('stop live inserts')),
+          screen!,
+        ],
+      ),
+    );
+  }
+
+  bool get _toolbarOpen =>
+      !_showStart &&
+      !_personalMix.active &&
+      !_choosingRole &&
+      _tab != AppTab.recorder &&
+      (_tab != AppTab.mixer ||
+          !_mixer.edit.active &&
+              !_mixer.choice.active &&
+              (_lastView == null || !_needsMixer(_tab)));
 
   Widget _screen(BuildContext context) {
     final store = widget.store;
@@ -2051,6 +2099,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _fxReadout,
       _channelFocus,
       _recorder,
+      _plugins?.live,
     ]),
     builder: (context, _) {
       final compact =
@@ -2104,6 +2153,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         controller: _mixer,
         side: side,
         pendingAction: PendingFeedbackEqButton(store: store.feedbackEq),
+        alert: _plugins?.live.value == true ? _plugins?.stopKey() : null,
         compact: compact,
         actions: _barActions(context),
         onHome: () =>
