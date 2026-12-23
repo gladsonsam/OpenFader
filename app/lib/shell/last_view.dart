@@ -1,5 +1,7 @@
-/// What a mixer looked like when it was last read. The app shows it while it
-/// connects. Nothing in it reaches a mixer: its store has no engine behind it.
+/// What a mixer looked like when it was last read. The app shows it when it
+/// starts, until the mixer is read, and after a lost connection where the open
+/// page could not be kept as a picture. Nothing in it reaches a mixer: its
+/// store has no engine behind it.
 library;
 
 import 'dart:async';
