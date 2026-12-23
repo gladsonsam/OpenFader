@@ -585,7 +585,7 @@ Future<void> showMixerMuteGroups(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const ConsolePopoverTitle('Mute groups'),
-                ConsoleKeyGrid(
+                ConsoleKeys(
                   columns: columns,
                   children: [
                     for (final g in controller.openMuteGroups)

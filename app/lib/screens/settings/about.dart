@@ -43,114 +43,132 @@ class _AboutDetail extends StatelessWidget {
               ],
             ),
           ),
-        _Section(
-          first: true,
-          title: 'Support',
+        _Sections(
           children: [
-            _ActionRow(
-              label: 'Report a bug',
-              icon: Icons.open_in_new,
-              onTap: () => _open('$_repo/issues/new?labels=bug'),
-            ),
-            _ActionRow(
-              label: 'Request a feature',
-              icon: Icons.open_in_new,
-              onTap: () => _open('$_repo/issues/new?labels=enhancement'),
-            ),
-            if (store.mixes.unavailableReason == null)
-              _ActionRow(
-                label: 'Export diagnostics',
-                desc: 'App settings and counts. No mixer addresses or mix contents.',
-                icon: Icons.download_outlined,
-                onTap: () async {
-                  await store.exportDiagnostics();
-                  toast('Diagnostics exported');
-                },
-              ),
-          ],
-        ),
-        _Section(
-          title: 'Connection help',
-          children: [
-            _HelpAccordion(
-              title: 'My mixer does not appear',
-              body: 'Connect this device and the mixer or server to the same network. Tap Find mixers on Connection. Enable app or browser access on the hosting computer for server discovery.\n\nYou can also add a mixer or app server manually with its address.',
-            ),
-            _HelpAccordion(
-              title: 'A mixer will not reconnect',
-              body: 'Check the mixer is powered on and its network address has not changed. Try a fresh connection from the Connections screen.',
-            ),
-          ],
-        ),
-        _Section(
-          title: 'Project',
-          children: [
-            _ActionRow(
-              label: 'Source code',
-              icon: Icons.open_in_new,
-              onTap: () => _open(_repo),
-            ),
-            _ActionRow(
-              label: 'Contributors',
-              icon: Icons.open_in_new,
-              onTap: () => _open('$_repo/graphs/contributors'),
-            ),
-            _ActionRow(
-              label: 'Licences & credits',
-              icon: Icons.chevron_right,
-              onTap: () => showConsoleDialog<void>(
-                context,
-                builder: (context) => ConsoleDialog(
-                  title: 'Licences & credits',
-                  content: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'OpenFader is free and open source. The project repository contains the current licence and contributor information.',
-                        style: AppDesign.text(
-                          family: AppDesign.font,
-                          size: AppDesign.rowLabel,
-                          height: 1.5,
-                          color: ConsolePalette.of(context).mutedText,
-                        ),
+            _Section(
+              title: 'Support',
+              children: [
+                _Keys(
+                  children: [
+                    _ActionRow(
+                      label: 'Report a bug',
+                      icon: Icons.open_in_new,
+                      onTap: () => _open('$_repo/issues/new?labels=bug'),
+                    ),
+                    _ActionRow(
+                      label: 'Request a feature',
+                      icon: Icons.open_in_new,
+                      onTap: () =>
+                          _open('$_repo/issues/new?labels=enhancement'),
+                    ),
+                    if (store.mixes.unavailableReason == null)
+                      _ActionRow(
+                        label: 'Export diagnostics',
+                        desc: 'App settings and counts. No mixer addresses or mix contents.',
+                        icon: Icons.download_outlined,
+                        onTap: () async {
+                          await store.exportDiagnostics();
+                          toast('Diagnostics exported');
+                        },
                       ),
-                      const SizedBox(height: AppDesign.spaceMd),
-                      Text(
-                        'Interface typeface: Barlow. Toolbar symbols and the OpenFader logo are vector artwork.',
-                        style: AppDesign.text(
-                          family: AppDesign.font,
-                          size: AppDesign.rowLabel,
-                          height: 1.5,
-                          color: ConsolePalette.of(context).mutedText,
-                        ),
-                      ),
-                      const SizedBox(height: AppDesign.spaceLg),
-                      GestureDetector(
-                        onTap: () =>
-                            _runSettingsAction(context, () => _open(_repo)),
-                        child: Text(
-                          'Open project repository',
-                          style: AppDesign.text(
-                            family: AppDesign.font,
-                            size: AppDesign.rowLabel,
-                            weight: FontWeight.w600,
-                            color: ConsolePalette.of(context).accent,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  actions: [
-                    ConsoleButton(
-                      label: 'Close',
-                      variant: ConsoleButtonVariant.quiet,
-                      size: ConsoleButtonSize.regular,
-                      onPressed: () => Navigator.pop(context),
+                  ],
+                ),
+              ],
+            ),
+            _Section(
+              title: 'Connection help',
+              children: [
+                ConsoleSectionColumn(
+                  children: [
+                    _HelpAccordion(
+                      title: 'My mixer does not appear',
+                      body: 'Connect this device and the mixer or server to the same network. Tap Find mixers on Connection. Enable app or browser access on the hosting computer for server discovery.\n\nYou can also add a mixer or app server manually with its address.',
+                    ),
+                    _HelpAccordion(
+                      title: 'A mixer will not reconnect',
+                      body: 'Check the mixer is powered on and its network address has not changed. Try a fresh connection from the Connections screen.',
                     ),
                   ],
                 ),
-              ),
+              ],
+            ),
+            _Section(
+              title: 'Project',
+              children: [
+                _Keys(
+                  children: [
+                    _ActionRow(
+                      label: 'Source code',
+                      icon: Icons.open_in_new,
+                      onTap: () => _open(_repo),
+                    ),
+                    _ActionRow(
+                      label: 'Contributors',
+                      icon: Icons.open_in_new,
+                      onTap: () => _open('$_repo/graphs/contributors'),
+                    ),
+                    _ActionRow(
+                      label: 'Licences & credits',
+                      icon: Icons.chevron_right,
+                      onTap: () => showConsoleDialog<void>(
+                        context,
+                        builder: (context) => ConsoleDialog(
+                          title: 'Licences & credits',
+                          content: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'OpenFader is free and open source. The project repository contains the current licence and contributor information.',
+                                style: AppDesign.text(
+                                  family: AppDesign.font,
+                                  size: AppDesign.rowLabel,
+                                  height: 1.5,
+                                  color: ConsolePalette.of(context).mutedText,
+                                ),
+                              ),
+                              const SizedBox(height: AppDesign.spaceMd),
+                              Text(
+                                'Interface typeface: Barlow. Toolbar symbols and the OpenFader logo are vector artwork.',
+                                style: AppDesign.text(
+                                  family: AppDesign.font,
+                                  size: AppDesign.rowLabel,
+                                  height: 1.5,
+                                  color: ConsolePalette.of(context).mutedText,
+                                ),
+                              ),
+                              const SizedBox(height: AppDesign.spaceLg),
+                              GestureDetector(
+                                onTap: () => _runSettingsAction(
+                                  context,
+                                  () => _open(_repo),
+                                ),
+                                child: Text(
+                                  'Open project repository',
+                                  style: AppDesign.text(
+                                    family: AppDesign.font,
+                                    size: AppDesign.rowLabel,
+                                    weight: FontWeight.w600,
+                                    color: ConsolePalette.of(context).accent,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          actions: [
+                            ConsoleButton(
+                              label: 'Close',
+                              variant: ConsoleButtonVariant.quiet,
+                              size: ConsoleButtonSize.regular,
+                              onPressed: () => Navigator.pop(context),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ],
         ),
@@ -200,6 +218,7 @@ class _HelpAccordionState extends State<_HelpAccordion> {
           child: InkWell(
             onTap: () => setState(() => _expanded = !_expanded),
             child: ConsolePreferenceRow(
+              inset: 0,
               label: widget.title,
               trailing: ConsoleEndIcon(
                 _expanded ? Icons.expand_more : Icons.chevron_right,
@@ -213,12 +232,7 @@ class _HelpAccordionState extends State<_HelpAccordion> {
         ),
         if (_expanded)
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppDesign.spaceMd,
-              0,
-              AppDesign.spaceMd,
-              AppDesign.spaceMd,
-            ),
+            padding: const EdgeInsets.only(bottom: AppDesign.spaceMd),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

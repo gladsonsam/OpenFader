@@ -174,7 +174,7 @@ class _MidiSheetState extends State<_MidiSheet> {
   }
 
   Widget _grid(List<(MidiTarget, String)> targets) => LayoutBuilder(
-    builder: (context, box) => ConsoleKeyGrid(
+    builder: (context, box) => ConsoleKeys(
       columns: (box.maxWidth ~/ (AppDesign.touchTarget * 2)).clamp(1, 8),
       children: [for (final (target, name) in targets) _key(target, name)],
     ),

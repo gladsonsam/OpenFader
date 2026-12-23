@@ -40,60 +40,57 @@ class _MixerSetupDetail extends StatelessWidget {
         (actions[action.group] ??= []).add(action);
       }
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return _Sections(
       children: [
         ConsoleSections(children: [MixerIdentityRow(store: store.mixerName)]),
-        for (final group in groups.values) ...[
-          _section(context, group, first: false),
-          if (group.first.surface == 'clock_rate')
-            const _Note('Mute Main LR before changing the sample rate.'),
-        ],
+        for (final group in groups.values) _section(context, group),
         for (final MapEntry(key: name, value: group) in actions.entries)
           _Section(
             title: name,
             children: [
-              for (final action in group)
-                if (store.setup.setupUnavailable case final reason?)
-                  _PrefRow(
-                    label: action.label,
-                    desc: reason,
-                    trailing: const SizedBox.shrink(),
-                  )
-                else
-                  _ActionRow(
-                    label: action.label,
-                    onTap: () => showSetupAction(context, store.setup, action),
-                  ),
+              _Keys(
+                children: [
+                  for (final action in group)
+                    if (store.setup.setupUnavailable case final reason?)
+                      _PrefRow(
+                        label: action.label,
+                        desc: reason,
+                        trailing: const SizedBox.shrink(),
+                      )
+                    else
+                      _ActionRow(
+                        label: action.label,
+                        onTap: () =>
+                            showSetupAction(context, store.setup, action),
+                      ),
+                ],
+              ),
             ],
           ),
-        if (store.storedLan.lanOffered) _Section(
-          title: 'Network',
-          children: [
-            _ActionRow(
-              label: 'Stored LAN settings',
-              desc: lanBlock,
-              onTap: () => showStoredLan(context, store.storedLan),
-            ),
-          ],
-        ),
+        if (store.storedLan.lanOffered)
+          _Section(
+            title: 'Network',
+            children: [
+              _ActionRow(
+                label: 'Stored LAN settings',
+                desc: lanBlock,
+                onTap: () => showStoredLan(context, store.storedLan),
+              ),
+            ],
+          ),
       ],
     );
   }
 
-  Widget _section(
-    BuildContext context,
-    List<DestinationControlVm> group, {
-    required bool first,
-  }) {
+  Widget _section(BuildContext context, List<DestinationControlVm> group) {
     final head = group.first;
     final title = _mixerSetupGroup(head);
     return _Section(
-      first: first,
       title: title,
-      children: [
-        for (final control in group) _row(context, control, title),
-      ],
+      note: head.surface == 'clock_rate'
+          ? 'Mute Main LR before changing the sample rate.'
+          : null,
+      children: [for (final control in group) _row(context, control, title)],
     );
   }
 

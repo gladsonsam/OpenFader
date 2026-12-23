@@ -236,6 +236,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
           _SectionRow(
             icon: link.icon,
             label: link.label,
+            quiet: wide,
             chevron: true,
             onTap: link.onOpen,
           ),
@@ -246,6 +247,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
         _SectionRow(
           icon: section.icon,
           label: section.label,
+          quiet: wide,
           selected: wide && section == _sel,
           // Leaves Settings, or opens a page over this one.
           chevron: !wide || section == SettingsSection.layout,
@@ -650,7 +652,6 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             _DisplayPreferences(
               store: widget.store,
               prefs: widget.store.prefs,
-              first: true,
             ),
           SettingsSection.appearance => _AppearanceDetail(
             desktop: widget.desktop,

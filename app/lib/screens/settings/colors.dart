@@ -25,7 +25,7 @@ class _LookRow extends StatelessWidget {
     return _Findable(
       label: 'Appearance',
       child: Padding(
-        padding: const EdgeInsets.all(AppDesign.spaceLg),
+        padding: const EdgeInsets.only(bottom: AppDesign.spaceXs),
         child: Row(
           spacing: AppDesign.spaceSm,
           children: [
@@ -109,7 +109,6 @@ class _AccentRow extends StatelessWidget {
         );
     return _PrefRow(
       label: 'Accent color',
-      endAir: AppDesign.spaceXs,
       trailing: Wrap(
         children: [
           for (final (value, label) in const [
