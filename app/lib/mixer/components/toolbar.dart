@@ -15,6 +15,7 @@ import '../../ui/console.dart';
 import '../surface_layout.dart' show BarItem;
 import 'bar_keys.dart';
 import 'bar_status.dart';
+import '../geometry.dart';
 import 'hold_to_edit.dart';
 import 'monitor_group.dart' show showMonitorGroups;
 import 'nameplate.dart' show mixerPageColor;
@@ -58,7 +59,13 @@ class MixerToolbar extends StatelessWidget {
   });
 
   ValueChanged<MixerDestination> get onNavigate => actions.onNavigate;
-  BarActivity? get activity => actions.activity;
+
+  /// What goes on in the background, at the end of the readout. The keys show it
+  /// where that has no room.
+  Widget? get _lane =>
+      compact || actions.activity == null && actions.access == null
+      ? null
+      : _ActivityLane(actions.activity, actions.access);
   String? get pageTitle => actions.pageTitle;
 
   Widget _key(BarItem item) => BarKey(
@@ -109,8 +116,6 @@ class MixerToolbar extends StatelessWidget {
   Widget _side(BuildContext context, [BarStatus? status]) {
     Widget still(Widget child) =>
         status == null ? child : NotLive.still(context, child);
-    Widget pair(Widget a, Widget b) =>
-        Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [a, b]);
     final away = pageTitle != null || readoutContent != null;
     final leave = _leaveGain();
     final page = switch (away ? null : _page(named: true)) {
@@ -122,53 +127,32 @@ class MixerToolbar extends StatelessWidget {
       ),
       null => null,
     };
-    return Padding(
-      padding: const EdgeInsets.all(AppDesign.spaceXs),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: AppDesign.spaceXs,
-        children: [
-          for (final keys in pairs([
-            status == null
-                ? _BrandButton(onHome: onHome, label: homeLabel)
-                : _BrandButton(onHome: status.onLeave, label: 'Connections'),
-            for (final item in _items(context)) still(_key(item)),
-          ]))
-            pair(keys.first, keys.length > 1 ? keys.last : const _NoKey()),
-          // The keys while channels are chosen need two rows here.
-          if (controller.choice.active && _items(context).length < 2)
-            pair(const _NoKey(), const _NoKey()),
-          ?alert,
-          // Notices lie here, so that every key stays free.
-          ConsoleNoticeSlot(corners: ConsoleSections.corners, child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: AppDesign.spaceXs,
-            children: [
-          // The open page opens the others, the value in use can be typed.
-          if (page != null) ConsoleSections(children: [still(page)]),
-          ConsoleSections(
-            children: [
-              Container(
-                // As tall with one page as with many, so that the keys of an
-                // edit fit over it and nothing below has two places.
-                height: page == null
-                    ? AppDesign.touchTarget * 2 + AppDesign.spaceXs
-                    : AppDesign.touchTarget,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceSm,
-                ),
-                child: _besideKeys(context, page == null ? leave : null, Stack(
+    return MixerSideFrame(
+      onHome: status == null ? onHome : status.onLeave,
+      homeLabel: status == null ? homeLabel : 'Connections',
+      keys: [
+        for (final item in _items(context)) still(_key(item)),
+        // The keys while channels are chosen need two rows here.
+        if (controller.choice.active && _items(context).length < 2) ...[
+          const _NoKey(),
+          const _NoKey(),
+        ],
+      ],
+      mark: status == null && controller.prepared
+          ? const PreparedShowMark(wide: true)
+          : null,
+      alert: alert,
+      page: page == null ? null : still(page),
+      readout: _besideKeys(context, page == null ? leave : null, Stack(
                   fit: StackFit.expand,
                   children: [
                     if (status != null)
-                      _SideConnecting(status.name)
+                      MixerSideConnecting(status.name)
                     else if (readoutContent case final content?)
                       content
                     else if (pageTitle case final title?)
                       Center(
-                        child: ConsoleFitText(
+                        child: Semantics(header: true, child: ConsoleFitText(
                           [title],
                           wrap: true,
                           style: mixerType(
@@ -176,7 +160,7 @@ class MixerToolbar extends StatelessWidget {
                             AppDesign.controlLabel,
                             weight: FontWeight.w600,
                           ),
-                        ),
+                        )),
                       )
                     else
                       ValueListenableBuilder<MixerReadoutFocus>(
@@ -193,13 +177,6 @@ class MixerToolbar extends StatelessWidget {
                       Align(alignment: Alignment.centerRight, child: action),
                   ],
                 )),
-              ),
-            ],
-          ),
-            ],
-          )),
-        ],
-      ),
     );
   }
 
@@ -215,51 +192,6 @@ class MixerToolbar extends StatelessWidget {
             ],
           );
   }
-
-  /// Two keys and a few words need the whole height, whatever is under them.
-  Widget _sideStatus(BuildContext context, BarStatusSource source) =>
-      ValueListenableBuilder(
-        valueListenable: source.at,
-        builder: (context, at, _) {
-          final status = at ?? const BarStatus(name: '');
-          return Stack(
-            children: [
-              Visibility.maintain(
-                visible: !status.troubled,
-                child: _side(context, status),
-              ),
-              if (status.troubled)
-                Positioned.fill(
-                  child: Padding(
-                    padding: const EdgeInsets.all(AppDesign.spaceXs),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: BarTrouble(status, align: TextAlign.center),
-                        ),
-                        for (final key in BarTrouble.keys(status, expand: true))
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              top: AppDesign.spaceXs,
-                            ),
-                            child: key,
-                          ),
-                      ],
-                    ),
-                  ),
-                )
-              else
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: BarProgressLine(source.progress),
-                ),
-            ],
-          );
-        },
-      );
 
   bool get _silent =>
       controller.connected && controller.store.engine.mixerSilent;
@@ -340,7 +272,12 @@ class MixerToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (status case final status?) {
-      if (side) return _sideStatus(context, status);
+      if (side) {
+        return MixerSideStatus(
+          source: status,
+          bar: (status) => _side(context, status),
+        );
+      }
       return MixerStatusBar(
         source: status,
         compact: compact,
@@ -395,18 +332,27 @@ class MixerToolbar extends StatelessWidget {
                   color: ConsolePalette.of(context).line,
                 ),
               ],
-              Expanded(child: _level(context, focus, beside: true)),
+              Expanded(flex: 7, child: _level(context, focus, beside: true)),
+              if (_lane case final lane?) Expanded(flex: 3, child: lane),
             ],
           );
         }
-        return readoutContent ??
-            (pageTitle != null
+        if (readoutContent case final content?) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(flex: 7, child: content),
+              if (_lane case final lane?) Expanded(flex: 3, child: lane),
+            ],
+          );
+        }
+        return pageTitle != null
                 ? Row(
                     children: [
                       Expanded(
                         child: Align(
                           alignment: Alignment.centerLeft,
-                          child: ConsoleShrink(child: Text(
+                          child: Semantics(header: true, child: ConsoleShrink(child: Text(
                             pageTitle!,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -417,10 +363,12 @@ class MixerToolbar extends StatelessWidget {
                                   : AppDesign.parameterValue,
                               weight: FontWeight.w600,
                             ),
-                          )),
+                          ))),
                         ),
                       ),
-                      if (!compact && !controller.demo)
+                      if (_lane case final lane?)
+                        Expanded(child: lane)
+                      else if (!compact && !controller.noMixer)
                         Expanded(
                           child: Align(
                             alignment: Alignment.centerRight,
@@ -446,8 +394,9 @@ class MixerToolbar extends StatelessWidget {
                       if (controller.spill case final spill?)
                         Expanded(child: _SpillButton(controller, spill))
                       else
+                        // The level beside it tells the same names.
                         Expanded(
-                          child: GestureDetector(
+                          child: ExcludeSemantics(child: GestureDetector(
                             onTap: channel == null || channel.master
                                 ? null
                                 : () {
@@ -470,7 +419,7 @@ class MixerToolbar extends StatelessWidget {
                               ),
                               compact,
                             ),
-                          ),
+                          )),
                         ),
                       Expanded(
                         child: Center(
@@ -483,18 +432,26 @@ class MixerToolbar extends StatelessWidget {
                         ),
                       ),
                       Expanded(
-                        child: controller.error.isNotEmpty
-                            ? Align(
-                                alignment: Alignment.centerRight,
-                                child: _issue(context),
+                        child: controller.error.isNotEmpty || _lane != null
+                            ? Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  if (controller.error.isNotEmpty)
+                                    _issue(context),
+                                  if (_lane case final lane?)
+                                    Flexible(child: lane),
+                                ],
                               )
                             : !compact &&
                                   controller.connected &&
-                                  !controller.demo
+                                  !controller.noMixer
                             ? Semantics(
                                 button: true,
                                 label:
                                     'Connected to ${controller.connectionDisplayName}',
+                                onTap: () =>
+                                    onNavigate(MixerDestination.connect),
+                                excludeSemantics: true,
                                 child: Tooltip(
                                   message: controller.connectionDisplayName,
                                   child: InkWell(
@@ -516,7 +473,7 @@ class MixerToolbar extends StatelessWidget {
                             : const SizedBox.shrink(),
                       ),
                     ],
-                  ));
+                  );
       },
     );
     if (side) return _side(context);
@@ -531,19 +488,11 @@ class MixerToolbar extends StatelessWidget {
           _paged(context) &&
           _page() != null,
       endKey: leave,
+      mark: controller.prepared ? PreparedShowMark(compact: compact) : null,
       readout: Stack(
         fit: StackFit.expand,
         children: [
           readout,
-          if (activity != null && !compact)
-            Align(
-              alignment: Alignment.centerRight,
-              child: FractionallySizedBox(
-                widthFactor: .3,
-                heightFactor: 1,
-                child: _ActivityLane(activity!),
-              ),
-            ),
           if (_silent)
             MixerSilentLane(
               compact: compact,
@@ -561,6 +510,179 @@ class MixerToolbar extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Beside a page instead of over it, on a phone on its side.
+class MixerSideBar extends StatelessWidget {
+  final bool left;
+  final Widget Function(BoxConstraints box) bar;
+  final Widget child;
+  const MixerSideBar({
+    super.key,
+    required this.left,
+    required this.bar,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final side = SizedBox(
+        width: MixerGeometry.mixerRailWidth(box.maxWidth),
+        child: Material(
+          color: ConsolePalette.of(context).railSurface,
+          child: SafeArea(left: false, right: false, child: bar(box)),
+        ),
+      );
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (left) side,
+          Expanded(
+            key: const ValueKey('page'),
+            child: SafeArea(left: false, right: false, child: child),
+          ),
+          if (!left) side,
+        ],
+      );
+    },
+  );
+}
+
+/// The keys in pairs, and under them what is in use.
+class MixerSideFrame extends StatelessWidget {
+  final VoidCallback? onHome;
+  final String homeLabel;
+
+  /// As in [MixerBarFrame].
+  final IconData? homeIcon;
+  final List<Widget> keys;
+
+  /// As in [MixerBarFrame], in a row of its own.
+  final Widget? mark;
+
+  /// As in [MixerToolbar], in a row of its own.
+  final Widget? alert;
+
+  /// Over the readout, where there is a choice of pages.
+  final Widget? page;
+  final Widget readout;
+  const MixerSideFrame({
+    super.key,
+    required this.onHome,
+    required this.homeLabel,
+    this.homeIcon,
+    required this.keys,
+    this.mark,
+    this.alert,
+    this.page,
+    required this.readout,
+  });
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(AppDesign.spaceXs),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceXs,
+      children: [
+        for (final keys in pairs([
+          _BrandButton(onHome: onHome, label: homeLabel, icon: homeIcon),
+          ...keys,
+        ]))
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              keys.first,
+              keys.length > 1 ? keys.last : const _NoKey(),
+            ],
+          ),
+        ?alert,
+        ?mark,
+        // Notices lie here, so that every key stays free.
+        ConsoleNoticeSlot(
+          corners: ConsoleSections.corners,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceXs,
+            children: [
+              // The open page opens the others, the value in use can be typed.
+              if (page case final page?) ConsoleSections(children: [page]),
+              ConsoleSections(
+                children: [
+                  Container(
+                    // As tall with one page as with many, so that the keys of
+                    // an edit fit over it and nothing below has two places.
+                    height: page == null
+                        ? AppDesign.touchTarget * 2 + AppDesign.spaceXs
+                        : AppDesign.touchTarget,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppDesign.spaceSm,
+                    ),
+                    child: readout,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// The side bar over a page that is not live. Two keys and a few words need
+/// the whole height, whatever is under them.
+class MixerSideStatus extends StatelessWidget {
+  final BarStatusSource source;
+  final Widget Function(BarStatus status) bar;
+  const MixerSideStatus({super.key, required this.source, required this.bar});
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+        valueListenable: source.at,
+        builder: (context, at, _) {
+          final status = at ?? const BarStatus(name: '');
+          return Stack(
+            children: [
+              Visibility.maintain(
+                visible: !status.troubled,
+                child: bar(status),
+              ),
+              if (status.troubled)
+                Positioned.fill(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppDesign.spaceXs),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: BarTrouble(status, align: TextAlign.center),
+                        ),
+                        for (final key in BarTrouble.keys(status, expand: true))
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              top: AppDesign.spaceXs,
+                            ),
+                            child: key,
+                          ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: BarProgressLine(source.progress),
+                ),
+            ],
+          );
+        },
+      );
 }
 
 /// The bar over a page that is not live. All of it is where it is on the live
@@ -648,9 +770,9 @@ class MixerStatusBar extends StatelessWidget {
 }
 
 /// The same under each other, for the sidebar.
-class _SideConnecting extends StatelessWidget {
+class MixerSideConnecting extends StatelessWidget {
   final String name;
-  const _SideConnecting(this.name);
+  const MixerSideConnecting(this.name, {super.key});
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -756,33 +878,66 @@ class MixerSilentLane extends StatelessWidget {
   }
 }
 
-/// In place of the connection at the end of the readout.
+/// In place of the connection at the end of the readout. What waits for somebody
+/// is before what goes on, and has its name while it is alone.
 class _ActivityLane extends StatelessWidget {
-  final BarActivity activity;
-  const _ActivityLane(this.activity);
+  final BarActivity? activity, access;
+  const _ActivityLane(this.activity, this.access);
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: ConsolePalette.of(context).panel,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        if (access case final access?)
+          if (activity == null) Flexible(child: _named(access)) else _key(access),
+        if (activity case final activity?)
+          if (access != null && box.maxWidth < AppDesign.touchTarget * 4)
+            _key(activity)
+          else
+            Flexible(child: _named(activity)),
+      ],
+    ),
+  );
+
+  Widget _key(BarActivity activity) => ConsoleIconButton(
+    label: activity.label,
+    onPressed: activity.onOpen,
+    child: Icon(
+      activity.icon,
+      size: AppDesign.removeIconSize,
+      color: activity.color,
+    ),
+  );
+
+  Widget _named(BarActivity activity) => Semantics(
+    button: true,
     child: InkWell(
       onTap: activity.onOpen,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        spacing: AppDesign.spaceSm,
-        children: [
-          Icon(
-            activity.icon,
-            size: AppDesign.removeIconSize,
-            color: activity.color,
-          ),
-          Flexible(
-            child: ConsoleText(
-              activity.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minWidth: AppDesign.touchTarget,
+          minHeight: double.infinity,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.end,
+          spacing: AppDesign.spaceSm,
+          children: [
+            Icon(
+              activity.icon,
+              size: AppDesign.removeIconSize,
+              color: activity.color,
             ),
-          ),
-        ],
+            Flexible(
+              child: ConsoleText(
+                activity.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
       ),
     ),
   );
@@ -887,12 +1042,20 @@ class MixerBarFrame extends StatelessWidget {
     required this.actions,
     this.startsWithKey = false,
     this.endKey,
+    this.mark,
     this.homeStays = false,
+    this.homeIcon,
   });
   final bool compact;
 
+  /// What the whole page is about, beside the readout and never over it.
+  final Widget? mark;
+
   /// A notice leaves [onHome] free too. It is the only way out of the page.
   final bool homeStays;
+
+  /// Instead of the logo, where [onHome] leaves the page.
+  final IconData? homeIcon;
 
   /// The readout begins with a key, which has its own space around the icon.
   final bool startsWithKey;
@@ -910,7 +1073,10 @@ class MixerBarFrame extends StatelessWidget {
     final gap = SizedBox(
       width: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
     );
-    final home = [_BrandButton(onHome: onHome, label: homeLabel), gap];
+    final home = [
+      _BrandButton(onHome: onHome, label: homeLabel, icon: homeIcon),
+      gap,
+    ];
     return ConsoleControlBar(
         verticalPadding: AppDesign.toolbarVerticalPadding,
         minHeight: compact
@@ -936,7 +1102,9 @@ class MixerBarFrame extends StatelessWidget {
               child: Container(
                 padding: EdgeInsets.only(
                   left: startsWithKey ? 0 : AppDesign.spaceMd,
-                  right: endKey == null ? AppDesign.spaceMd : 0,
+                  right: endKey == null && mark == null
+                      ? AppDesign.spaceMd
+                      : 0,
                 ),
                 height: AppDesign.touchTarget,
                 decoration: BoxDecoration(
@@ -944,13 +1112,14 @@ class MixerBarFrame extends StatelessWidget {
                   borderRadius: AppDesign.radius,
                   border: Border.all(color: palette.line),
                 ),
-                child: endKey == null
+                child: endKey == null && mark == null
                     ? readout
                     : Row(
                         children: [
                           Expanded(child: readout),
+                          ?mark,
                           // The frame takes a line of the height.
-                          FittedBox(child: endKey),
+                          if (endKey case final key?) FittedBox(child: key),
                         ],
                       ),
               ),
@@ -962,6 +1131,84 @@ class MixerBarFrame extends StatelessWidget {
             for (final action in actions) ...[gap, action],
           ],
         ),
+    );
+  }
+}
+
+/// In the place of the mixer name while a show is prepared: what is changed
+/// here reaches no mixer.
+class PreparedShowMark extends StatelessWidget {
+  final bool compact;
+
+  /// A row of its own in the sidebar.
+  final bool wide;
+  const PreparedShowMark({super.key, this.compact = false, this.wide = false});
+
+  /// Wide enough for its two lines on a phone, also with larger text.
+  static double _compactWidth(BuildContext context) =>
+      AppDesign.spaceLg +
+      AppDesign.touchTarget *
+          (MediaQuery.textScalerOf(context).scale(1).clamp(1, 1.5));
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    void tell() => showConsoleNotice(
+      context,
+      const ConsoleNotice(
+        'Saved here. Connect the mixer, then open Scenes, Prepared shows.',
+      ),
+    );
+    return Semantics(
+      container: true,
+      button: true,
+      label: 'Prepared show, no mixer connected',
+      excludeSemantics: true,
+      onTap: tell,
+      child: Padding(
+        padding: wide
+            ? EdgeInsets.zero
+            : const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: tell,
+            borderRadius: AppDesign.radius,
+            child: SizedBox(
+              width: compact ? _compactWidth(context) : null,
+              height: AppDesign.touchTarget,
+              child: Center(
+                widthFactor: compact || wide ? null : 1,
+                child: Container(
+                  width: wide ? double.infinity : null,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDesign.spaceXs,
+                    vertical: AppDesign.spaceXs / 2,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: palette.accent),
+                    borderRadius: AppDesign.radius,
+                  ),
+                  // Two short lines on a phone, where the readout needs the
+                  // width.
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      compact ? 'Prepared\nshow' : 'Prepared show',
+                      textAlign: TextAlign.center,
+                      style: mixerType(
+                        context,
+                        AppDesign.caption,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1578,9 +1825,30 @@ class _PageButton extends StatelessWidget {
 class _BrandButton extends StatelessWidget {
   final VoidCallback? onHome;
   final String label;
-  const _BrandButton({required this.onHome, required this.label});
+
+  /// In the place of the logo, where the key leaves the page.
+  final IconData? icon;
+  const _BrandButton({required this.onHome, required this.label, this.icon});
   @override
   Widget build(BuildContext context) {
+    if (icon case final icon?) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppDesign.spaceXs,
+          vertical: AppDesign.spaceXs / 2,
+        ),
+        child: ConsoleIconButton(
+          label: label,
+          filled: true,
+          onPressed: onHome,
+          child: Icon(
+            icon,
+            size: AppDesign.iconSize,
+            color: ConsolePalette.of(context).text,
+          ),
+        ),
+      );
+    }
     const logo = BrandLogo(size: AppDesign.touchTarget);
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -1637,8 +1905,9 @@ class SelectedControlReadout extends StatelessWidget {
         ? CrossAxisAlignment.stretch
         : CrossAxisAlignment.center,
     children: [
+      // The value tells the same names.
       Expanded(
-        child: compact && !stacked
+        child: ExcludeSemantics(child: compact && !stacked
             ? _readoutName(context, data.target, data.label)
             : _readoutLabels(
                 context,
@@ -1646,7 +1915,7 @@ class SelectedControlReadout extends StatelessWidget {
                 data.label,
                 compact,
                 centered: stacked,
-              ),
+              )),
       ),
       Expanded(
         child: Semantics(

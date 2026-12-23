@@ -14,7 +14,7 @@ enum MixerType {
   x32('Behringer X32', 'x32'),
   dl32s('Mackie DL32S', 'dl32s'),
   wing('Behringer WING', 'wing'),
-  server('OpenFader server', 'openfader-server');
+  server('OpenFader computer', 'openfader-server');
 
   const MixerType(this.label, this.driver);
   final String label;
@@ -230,20 +230,24 @@ class MixerRow extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ConsoleText(
-                    name,
-                    role: ConsoleTextRole.controlLabel,
-                    weight: FontWeight.w600,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (detail.isNotEmpty)
-                    ConsoleText(
-                      detail,
-                      role: ConsoleTextRole.caption,
-                      tone: ConsoleTextTone.muted,
+                  ConsoleShrink(
+                    child: ConsoleText(
+                      name,
+                      role: ConsoleTextRole.controlLabel,
+                      weight: FontWeight.w600,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (detail.isNotEmpty)
+                    ConsoleShrink(
+                      child: ConsoleText(
+                        detail,
+                        role: ConsoleTextRole.caption,
+                        tone: ConsoleTextTone.muted,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                 ],
               ),
@@ -354,6 +358,9 @@ abstract class ConnectionStore extends ChangeNotifier {
   String get sub;
   bool get isConnected;
   bool get isOffline;
+
+  /// A model is open to make a show for it, without a mixer.
+  bool get showOpen;
   bool get scanning;
   String get lastScan;
   String? get scanError;
@@ -716,7 +723,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
           ? 'Connecting…'
           : device.opensBrowser
           ? 'No browser is available.'
-          : 'Leave the current server in Settings before connecting to another.',
+          : 'Disconnect the computer in Settings first.',
     );
   }
 
@@ -732,7 +739,8 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
-              width: AppDesign.touchTarget * 2 - AppDesign.spaceMd,
+              width: MediaQuery.textScalerOf(context)
+                  .scale(AppDesign.touchTarget * 2 - AppDesign.spaceMd),
               child: ConsoleText(name, tone: ConsoleTextTone.muted),
             ),
             Expanded(child: ConsoleText(value.isEmpty ? '-' : value)),

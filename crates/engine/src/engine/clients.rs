@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// What a newcomer is here for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Joins {
+    Stay,
+    Read,
+    Command,
+}
+
 impl Engine {
     pub(super) fn can_snapshot_desk(&self) -> bool {
         !self.active_drv().is_hardware()
@@ -50,20 +58,49 @@ impl Engine {
     /// async detach. Starts the background poller/sweeper/meter tasks on
     /// first call (requires a Tokio runtime).
     pub async fn attach(self: &Arc<Self>, label: Option<String>) -> ClientHandle {
-        self.attach_with_policy(label, Policy::admin()).await
+        self.attach_with_policy(label, Policy::admin(), Joins::Stay)
+            .await
+    }
+
+    /// For somebody who reads the snapshot and goes. The others are not told,
+    /// and the mixer is not asked for anything.
+    pub async fn attach_to_read(self: &Arc<Self>, label: Option<String>) -> ClientHandle {
+        self.attach_with_policy(label, Policy::admin(), Joins::Read)
+            .await
+    }
+
+    /// For somebody who sends a command and goes. The snapshot has only the
+    /// strips, the scenes, the link and what the mixer can do.
+    pub async fn attach_to_command(self: &Arc<Self>, label: Option<String>) -> ClientHandle {
+        self.attach_with_policy(label, Policy::admin(), Joins::Command)
+            .await
+    }
+
+    /// The output pair that a strip belongs to. An edit has to name it.
+    pub fn output_relationship(
+        &self,
+        target: &str,
+    ) -> Option<openfader_core::output_relationships::OutputRelationship> {
+        self.active_drv()
+            .output_relationships()
+            .into_iter()
+            .find(|pair| pair.members.iter().any(|member| member == target))
     }
 
     /// Remote sockets start without edit authority until the trusted
     /// host binds the authenticated identity to this attachment.
     pub async fn attach_remote(self: &Arc<Self>, label: Option<String>) -> ClientHandle {
-        self.attach_with_policy(label, Policy::musician([])).await
+        self.attach_with_policy(label, Policy::musician([]), Joins::Stay)
+            .await
     }
 
     async fn attach_with_policy(
         self: &Arc<Self>,
         label: Option<String>,
         policy: Policy,
+        joins: Joins,
     ) -> ClientHandle {
+        let whole = joins != Joins::Command;
         self.ensure_tasks();
         let (id, clean) = self.alloc_client(label.as_deref());
         let (tx, rx) = mpsc::unbounded_channel();
@@ -115,14 +152,14 @@ impl Engine {
                     continue;
                 }
                 let link = self.link_message_cached();
-                let params = if live {
+                let params = if live && whole {
                     self.params_snapshot()
                 } else {
                     Vec::new()
                 };
                 let fx = self.fx_message_cached();
                 let mut clients = self.clients.write().unwrap();
-                if known {
+                if known && whole {
                     (info, routing, masters) = self.known_desk();
                 }
                 self.policy_revisions.write().unwrap().insert(id.clone(), 0);
@@ -148,6 +185,7 @@ impl Engine {
                         binary_outputs: false,
                         joined_params: false,
                         quiet: false,
+                        spectrum: true,
                         caps_full: false,
                     },
                 );
@@ -161,14 +199,16 @@ impl Engine {
                     count: clients.len(),
                     writers,
                 };
+                self.looked_at.notify_waiters();
                 let entry = clients.get(&id).expect("client just inserted");
                 // Sample under the registration barrier after the async
                 // desk reads. Later lock broadcasts queue behind this replay.
                 let locks = self.locks_message();
+                let limited = self.limited_locks_message(entry, &clients);
                 // Read-only native slots ride after the param plane (past
                 // every position existing snapshots assert) and before the
                 // epoch barrier.
-                for frame in [you, state, shows, roster, locks, caps, devices, link]
+                let frames = [you, state, shows, roster, locks, caps, devices, link]
                     .into_iter()
                     .chain(info)
                     .chain([scenes, fx])
@@ -178,19 +218,32 @@ impl Engine {
                     .chain(params)
                     .chain(std::iter::once(native))
                     .chain(self.device_library_status())
+                    .chain(limited)
                     .chain(
                         sync.typed
                             .values()
                             .filter(|event| live && !matches!(event, Event::Master { .. }))
                             .cloned(),
                     )
-                    .chain(std::iter::once(Event::SyncEpoch { epoch: generation }))
-                {
+                    .chain(std::iter::once(Event::SyncEpoch { epoch: generation }));
+                for frame in frames {
+                    let needed = matches!(
+                        frame,
+                        Event::You { .. }
+                            | Event::State { .. }
+                            | Event::Caps { .. }
+                            | Event::Link { .. }
+                            | Event::Scenes { .. }
+                            | Event::SyncEpoch { .. }
+                    );
+                    if !whole && !needed {
+                        continue;
+                    }
                     if let Some(event) = self.reconcile_event(frame, &sync, snapshot_started) {
                         Self::push_to(entry, SharedEvent::new(event));
                     }
                 }
-                if live {
+                if live && whole {
                     self.publish_destination_controls(
                         &mut sync,
                         self.active_drv().destination_controls(),
@@ -202,7 +255,7 @@ impl Engine {
                     if let Some(event) = self.known_load() {
                         Self::push_to(entry, SharedEvent::new(event));
                     }
-                } else {
+                } else if whole {
                     // The newcomer has no controls that a change could name.
                     sync.destination_extras = None;
                 }
@@ -213,15 +266,21 @@ impl Engine {
                 self.record_native_view();
             }
             // Siblings learn about the join; the newcomer already has it.
-            self.broadcast_except(self.clients_message(), &id);
+            let stays = joins == Joins::Stay;
+            if stays {
+                self.broadcast_except(self.clients_message(), &id);
+            }
             // A fresh page on a seeded-but-incomplete FX cache (boot with a
             // numbered rack) completes the params in the background instead of
             // waiting out the one-param-per-tick poller trickle.
-            if live && (self.hydrating.load(Ordering::Acquire) != 0 || !self.fx_cache_complete()) {
+            if live
+                && stays
+                && (self.hydrating.load(Ordering::Acquire) != 0 || !self.fx_cache_complete())
+            {
                 self.kick_fill();
             }
             // A running load tells everything at its end.
-            if known && self.hydrating.load(Ordering::Acquire) == 0 {
+            if known && stays && self.hydrating.load(Ordering::Acquire) == 0 {
                 self.check_known_desk(generation);
             }
             return ClientHandle {
@@ -483,6 +542,8 @@ impl Engine {
         }
         if released {
             self.broadcast(self.locks_message_inner());
+        } else {
+            self.publish_limited_locks();
         }
         true
     }

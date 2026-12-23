@@ -3,6 +3,7 @@ import '../widgets/inline_feedback.dart';
 import '../core/control_reset.dart';
 import '../ui/console.dart';
 import 'dart:math' as math;
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/destination_controls.dart';
@@ -622,10 +623,14 @@ class _ControlTileState extends State<_ControlTile> {
             Expanded(
               child: Semantics(
                 label: spoken,
-                hint: enabled && reset != null
-                    ? 'Double-tap to reset to $reset ${control.unit}'
+                customSemanticsActions: enabled && reset != null
+                    ? {
+                        const CustomSemanticsAction(label: 'Reset'): () =>
+                            _commit(control, reset),
+                      }
                     : null,
                 child: GestureDetector(
+                  excludeFromSemantics: true,
                   onDoubleTap: enabled && reset != null
                       ? () => _commit(control, reset)
                       : null,

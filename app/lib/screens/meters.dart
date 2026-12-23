@@ -1,7 +1,7 @@
 // Meter bridge: read-only ladders.
 // Unavailable ladders render dark because levels come only from the live engine.
 // Freshness comes from the single shell-owned 80 ms loop; this page sends
-// spectrum_target for the visible strip while visible and clears it on dispose.
+// nothing to the mixer.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -88,8 +88,6 @@ abstract class MetersStore extends ChangeNotifier {
   ValueListenable<OutputMeterVm> outputMeterFor(String target);
 
   Future<void> pollMeters();
-
-  void setSpectrumTarget(int? ch);
 }
 
 class U4MetersPage extends StatefulWidget {
@@ -111,50 +109,6 @@ class U4MetersPage extends StatefulWidget {
 }
 
 class _U4MetersPageState extends State<U4MetersPage> {
-  int? _target;
-
-  @override
-  void didUpdateWidget(covariant U4MetersPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.store != widget.store) {
-      oldWidget.store.removeListener(_retarget);
-      oldWidget.store.setSpectrumTarget(null);
-      _target = null;
-      widget.store.addListener(_retarget);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _retarget();
-      });
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    widget.store.addListener(_retarget);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _retarget());
-  }
-
-  /// Analyser follows the first visible ladder.
-  void _retarget() {
-    final first = widget.store.groups
-        .where((g) => g.ladders.isNotEmpty)
-        .firstOrNull
-        ?.ladders
-        .first
-        .ch;
-    if (first != _target) {
-      _target = first;
-      widget.store.setSpectrumTarget(first);
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.store.removeListener(_retarget);
-    widget.store.setSpectrumTarget(null);
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
@@ -291,8 +245,9 @@ double _ladderHeight(
         (row.length == 1 ? _MeterRow.rowsOf(row.single.lanes, width) : 1),
   );
   final names =
-      AppDesign.spaceMd +
-      scale.scale(AppDesign.caption + AppDesign.minorText) * 1.3;
+      AppDesign.spaceXs +
+      _Ladder.nameHeight(scale) +
+      scale.scale(AppDesign.minorText) * 1.3;
   final around =
       AppDesign.spaceMd * 2 +
       banks.length *
@@ -465,6 +420,7 @@ class _LadderGroup extends StatelessWidget {
     buildLadders: (width, height) => [
       for (final ladder in group.ladders)
         Tooltip(
+          excludeFromSemantics: true,
           message: [
             ladder.sub,
             if (ladder.label != null) ladder.label,
@@ -484,7 +440,8 @@ class _LadderGroup extends StatelessWidget {
 
   Widget _opens(BridgeLadder ladder, Widget child) =>
       switch (openChannel?.call(ladder.ch)) {
-        final open? => Semantics(
+        final open? => MergeSemantics(
+          child: Semantics(
           button: true,
           onTap: open,
           child: ConsoleFocus(onTap: open, child: GestureDetector(
@@ -493,7 +450,7 @@ class _LadderGroup extends StatelessWidget {
             onTap: open,
             child: MouseRegion(cursor: SystemMouseCursors.click, child: child),
           ),),
-        ),
+        )),
         null => child,
       };
 }
@@ -598,6 +555,10 @@ class _Ladder extends StatelessWidget {
     required this.height,
   });
 
+  /// Two lines for every name, so that the numbers stay on one line.
+  static double nameHeight(TextScaler scale) =>
+      scale.scale(AppDesign.caption) * 2.2;
+
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
@@ -607,7 +568,22 @@ class _Ladder extends StatelessWidget {
         : null;
     final name = numbered?[1] ?? ladder.label ?? '-';
     final number = numbered?[2] ?? ladder.sub;
-    return SizedBox(
+    // The level moves too fast to be told, but not that it was too high.
+    return ValueListenableBuilder(
+      valueListenable: tap.clip,
+      builder: (context, clip, child) => Semantics(
+        container: true,
+        label: [
+          ladder.label ?? '',
+          ladder.sub,
+        ].where((part) => part.isNotEmpty).join(', ')
+            .replaceAll('—', 'unavailable')
+            .replaceAll('?', 'unverified'),
+        value: clip ? 'Clipped' : null,
+        excludeSemantics: true,
+        child: child,
+      ),
+      child: SizedBox(
       width: width,
       child: Column(
         children: [
@@ -620,18 +596,23 @@ class _Ladder extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: AppDesign.spaceMd),
-          ConsoleShrink(child: Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: AppDesign.text(
-              family: AppDesign.font,
-              size: width < 49 ? AppDesign.minorText : AppDesign.caption,
-              color: palette.text,
+          const SizedBox(height: AppDesign.spaceXs),
+          Container(
+            height: nameHeight(MediaQuery.textScalerOf(context)),
+            alignment: Alignment.bottomCenter,
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppDesign.spaceXs / 2,
             ),
-          )),
+            child: ConsoleFitText(
+              [name],
+              wrap: true,
+              style: AppDesign.text(
+                family: AppDesign.font,
+                size: width < 49 ? AppDesign.minorText : AppDesign.caption,
+                color: palette.text,
+              ),
+            ),
+          ),
           ConsoleShrink(child: Text(
             number.isEmpty ? " " : number,
             maxLines: 1,
@@ -644,6 +625,7 @@ class _Ladder extends StatelessWidget {
             ),
           )),
         ],
+      ),
       ),
     );
   }

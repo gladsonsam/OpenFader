@@ -204,6 +204,7 @@ class MixerNameplate extends StatelessWidget {
       button: !readOnly,
       selected: channel.selected,
       explicitChildNodes: members.length > 1,
+      container: true,
       customSemanticsActions: onRename == null
           ? null
           : {
@@ -213,15 +214,26 @@ class MixerNameplate extends StatelessWidget {
                   _rename(context, icons: true),
             },
       onTapHint: readOnly ? null : opens,
-      label: '${channel.shownName}${channel.rememberedName == null ? '' : ', name from last time'}, channel ${members.where((m) => m.active).singleOrNull?.number ?? channel.number}',
+      label: [
+        channel.shownName,
+        if (channel.rememberedName != null) 'name from last time',
+        if (channel.master)
+          'output'
+        else
+          'channel ${members.where((m) => m.active).singleOrNull?.number ?? channel.number}',
+      ].join(', '),
+      onTap: readOnly ? null : () => _tap(context),
+      onLongPress: _action(context, gestures.hold),
       child: ConsoleFocus(onTap: readOnly ? null : () => _tap(context), onHold: _action(context, gestures.hold), child: GestureDetector(
+          excludeFromSemantics: true,
           onTap: readOnly ? null : () => _tap(context),
           // With nothing to wait for, a single tap answers at once.
           onDoubleTap: _action(context, gestures.doubleTap),
           onLongPress: _action(context, gestures.hold),
           onSecondaryTap: _action(context, gestures.hold),
           behavior: HitTestBehavior.opaque,
-          child: LayoutBuilder(builder: (context, box) {
+          // All of it is told already, but for the numbers of a pair.
+          child: ExcludeSemantics(excluding: members.length <= 1, child: LayoutBuilder(builder: (context, box) {
             final sx = box.maxWidth / (compact ? 104.2 : 192.2);
             final palette = ConsolePalette.of(context);
             final hue = mixerTapeColor(palette, channel);
@@ -322,7 +334,7 @@ class MixerNameplate extends StatelessWidget {
                   right: 0,
                   top: nameOffset,
                   height: nameHeight,
-                  child: ColoredBox(
+                  child: ExcludeSemantics(child: ColoredBox(
                       color: tape,
                       child: Padding(
                           padding: EdgeInsets.symmetric(
@@ -337,7 +349,7 @@ class MixerNameplate extends StatelessWidget {
                                       softWrap: false,
                                       overflow: TextOverflow.ellipsis,
                                       style: nameStyle.copyWith(
-                                          fontSize: nameSize))))))),
+                                          fontSize: nameSize)))))))),
               if (showNumber && channel.master)
                 Positioned(
                     right: 0,
@@ -355,7 +367,7 @@ class MixerNameplate extends StatelessWidget {
                                     color: ink,
                                     weight: FontWeight.w700))))),
             ]);
-          })),));
+          }))),));
 
   VoidCallback? _action(BuildContext context, NameAction action) =>
       readOnly

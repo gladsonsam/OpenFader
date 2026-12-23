@@ -147,7 +147,7 @@ impl Engine {
     }
 
     /// Reserve a one-shot operation in the same session as its cancellation.
-    pub(super) fn reserve_native_request(&self, writer: &str, epoch: u64, id: &str) -> bool {
+    pub(in crate::engine) fn reserve_native_request(&self, writer: &str, epoch: u64, id: &str) -> bool {
         let mut requests = self.native_requests.lock().unwrap();
         if id.is_empty() || id.len() > 128 || epoch != self.connection_gen.load(Ordering::Acquire) {
             return false;
@@ -161,7 +161,7 @@ impl Engine {
         requests.seen.insert((writer, id))
     }
 
-    pub(super) fn native_access(
+    pub(in crate::engine) fn native_access(
         &self,
         writer: &str,
         driver: &str,

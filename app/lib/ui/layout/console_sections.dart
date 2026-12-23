@@ -28,7 +28,11 @@ class ConsoleSections extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    return DecoratedBox(
+    // Read as a whole before the panel beside it.
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      child: DecoratedBox(
       position: DecorationPosition.foreground,
       decoration: BoxDecoration(
         borderRadius: corners,
@@ -43,6 +47,7 @@ class ConsoleSections extends StatelessWidget {
         borderRadius: corners,
         clipBehavior: clip ? Clip.antiAlias : Clip.none,
         child: ConsoleSectionColumn(children: children),
+      ),
       ),
     );
   }

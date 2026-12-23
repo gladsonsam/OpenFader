@@ -68,6 +68,8 @@ class _OverviewBrand extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     button: true,
     label: 'Open Connections home',
+    onTap: onHome,
+    excludeSemantics: true,
     child: ConsoleFocus(
       onTap: onHome,
       child: GestureDetector(
@@ -102,7 +104,7 @@ class _SettingsQuit extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Tooltip(
-    message: 'Stop recording and close the local recorder host',
+    message: 'Stop recording and close OpenFader',
     child: ConsoleSections(
       children: [
         _SectionRow(

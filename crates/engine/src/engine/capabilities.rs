@@ -265,6 +265,7 @@ impl Engine {
             ("stored_lan", drv.lan_capabilities().is_some()),
             ("mixer_check", drv.can_be_checked()),
             ("scene_fade", drv.follows_hands()),
+            ("prepared_shows", !drv.offline_models().is_empty()),
         ]
         .into_iter()
         .filter(|(_, present)| *present)
@@ -296,6 +297,19 @@ impl Engine {
     pub(super) fn all_quiet(&self) -> bool {
         let clients = self.clients.read().unwrap();
         !clients.is_empty() && clients.values().all(|e| e.quiet)
+    }
+
+    /// While nobody looks, the loops that keep up with the mixer take a longer
+    /// pause here. It ends at once when somebody looks again.
+    pub(super) async fn rest_unseen(&self) {
+        const REST: Duration = Duration::from_millis(500);
+        let looked = self.looked_at.notified();
+        tokio::pin!(looked);
+        // First, so that nobody comes between the look and the pause.
+        looked.as_mut().enable();
+        if self.all_quiet() {
+            let _ = tokio::time::timeout(REST, looked).await;
+        }
     }
 
     /// Max concurrent poller queries for one tick (config override or

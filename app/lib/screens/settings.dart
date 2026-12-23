@@ -98,6 +98,22 @@ typedef _SettingsConfirm = Future<void> Function({
   required Future<void> Function() onConfirm,
 });
 
+/// The setup of a mixer as it was last read, for while it is away.
+class KeptMixerSetup {
+  final String name, model;
+  final bool renames, lan;
+  final List<DestinationControlVm> controls;
+  final List<SetupAction> actions;
+  const KeptMixerSetup({
+    required this.name,
+    required this.model,
+    required this.renames,
+    required this.lan,
+    required this.controls,
+    required this.actions,
+  });
+}
+
 // Implemented by the shell over prefs, recents, mixes, and platform plugins.
 abstract class SettingsStore extends ChangeNotifier {
   PrefsService get prefs;
@@ -114,6 +130,9 @@ abstract class SettingsStore extends ChangeNotifier {
   SetupActionStore get setup;
   MixerNameStore get mixerName;
   List<DestinationControlVm> get mixerSetupControls;
+
+  /// Null while a mixer is connected, or when none was.
+  KeptMixerSetup? get keptMixerSetup;
   int get controlAccessEpoch;
   bool mixerSetupControlIsCurrent(DestinationControlVm control);
   Future<String?> setMixerSetupControl(
@@ -599,7 +618,8 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       children: [
         _topbar(
           title: widget.displayOnly ? 'Settings' : s.label,
-          showBack: true,
+          // There is only one page, and it has a key to close it.
+          showBack: !widget.displayOnly,
         ),
         Expanded(child: _detailScroll(s, wide: false)),
       ],
@@ -671,6 +691,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             _DisplayPreferences(
               store: widget.store,
               prefs: widget.store.prefs,
+              ownMix: true,
             ),
           SettingsSection.appearance => _AppearanceDetail(
             desktop: widget.desktop,

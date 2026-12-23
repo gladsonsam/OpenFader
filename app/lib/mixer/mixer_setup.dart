@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'mixer_layers.dart';
+import 'page_layout.dart' show PageLayout;
 import 'strip_layout.dart';
 import 'surface_layout.dart';
 
@@ -249,6 +250,52 @@ class MixerSetup {
         entry.key: [for (final item in entry.value) item.toJson()],
     },
   });
+
+  /// How pages are arranged on other sizes of window, each with the page this
+  /// was for. An earlier version that saves a layout leaves it out.
+  static const sizesKey = 'openfader.layout.sizes';
+  static String _place(MixerLayer page) => '${page.scope ?? ''} ${page.id}';
+
+  /// Null when every page arranges itself.
+  String? encodeSizes() {
+    final kept = <String, Map<String, PageLayout>>{};
+    for (final page in pages) {
+      for (final MapEntry(:key, :value) in page.arrangements.entries) {
+        if (value.sizesJson.isNotEmpty) {
+          (kept[_place(page)] ??= {})[key] = value;
+        }
+      }
+    }
+    return kept.isEmpty ? null : jsonEncode(kept);
+  }
+
+  /// Puts back what [encodeSizes] kept, on pages that lost it.
+  MixerSetup withSizes(String? raw) {
+    Object? kept;
+    try {
+      kept = jsonDecode(raw ?? 'null');
+    } on FormatException {
+      return this;
+    }
+    if (kept is! Map) return this;
+    var next = this;
+    for (final page in pages) {
+      final had = kept[_place(page)];
+      if (had is! Map) continue;
+      final found = {
+        for (final MapEntry(:key, :value) in page.arrangements.entries)
+          if (value.sizesJson.isEmpty)
+            if (PageLayout.decode(had[key]) case final before?)
+              // The page can have changed since.
+              key: before.changedOn(before.madeOn, before, value),
+      };
+      if (found.isEmpty) continue;
+      next = next.withPage(
+        page.copyWith(arrangements: {...page.arrangements}..addAll(found)),
+      );
+    }
+    return next;
+  }
 
   static MixerSetup? decode(String? raw) {
     try {

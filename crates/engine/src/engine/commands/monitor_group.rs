@@ -222,6 +222,11 @@ impl Engine {
     /// A group cancel retains its normal ordered acknowledgement.
     pub fn interrupt_monitor_write(&self, writer: &str, active: &Cmd) {
         match active {
+            Cmd::Prepare { request_id, .. }
+                if !request_id.is_empty() && request_id.len() <= 128 =>
+            {
+                self.cancel_native_library(writer, request_id.clone());
+            }
             Cmd::LocalLibraryRecall(req)
                 if req.epoch == self.connection_gen.load(Ordering::Acquire)
                     && !req.request_id.is_empty()

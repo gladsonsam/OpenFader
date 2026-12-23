@@ -420,6 +420,9 @@ pub(super) struct ClientEntry {
     /// Nobody looks at this client, so it gets no meters. Set by
     /// `hello {"quiet":true}`; default off.
     pub(super) quiet: bool,
+    /// It shows an analyzer, or never said. Without it no spectrum is sent.
+    /// Set by `hello {"spectrum":false}`; default on.
+    pub(super) spectrum: bool,
     /// No full `state` after a name, fader or mute write. Set by
     /// `hello {"strip_params":true}`; default off.
     pub(super) strip_params: bool,
@@ -428,4 +431,12 @@ pub(super) struct ClientEntry {
     /// [`Engine::caps_slim_message`]); the first `hello` completes it with
     /// a unicast full `caps` and flips this. Later hellos are pure re-acks.
     pub(super) caps_full: bool,
+}
+
+impl ClientEntry {
+    /// Whether this client has full access, and so may take over the channel
+    /// lock of one that has not.
+    pub(super) fn takes_locks(&self) -> bool {
+        self.policy.allow_shared_change().is_ok()
+    }
 }

@@ -47,6 +47,11 @@ impl Engine {
                 && check(),
             "Mute group unavailable or member locked."
         );
+        let number = row.target.strip_prefix("mgroup/");
+        let number = number.and_then(|n| n.parse::<u16>().ok());
+        if let Some(group) = number.and_then(|n| n.checked_sub(1)) {
+            self.press_group(group, value != 0.0).await;
+        }
         driver.set_guarded_mute_group(row, value, &check).await
     }
 }

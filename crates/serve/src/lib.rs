@@ -1374,7 +1374,7 @@ async fn remote_admin(
     let result = match (method.as_str(), uri.path()) {
         ("GET", "/api/remote/v1/status") => {
             let mut status = web_host::status(&app).await;
-            status.as_object_mut().unwrap().extend(serde_json::json!({"enabled":listener.is_some(),"port":listener.as_ref().map(|v| v.0.port()),"fingerprint":app.remote.access.fingerprint(),"password_required":app.remote.access.password_required(),"paired":app.remote.access.paired()}).as_object().unwrap().clone());
+            status.as_object_mut().unwrap().extend(serde_json::json!({"enabled":listener.is_some(),"port":listener.as_ref().map(|v| v.0.port()),"fingerprint":app.remote.access.fingerprint(),"password_required":app.remote.access.password_required(),"paired":app.remote.access.paired(),"waiting":app.remote.access.waiting(&app.engine)}).as_object().unwrap().clone());
             status
         }
         ("POST", "/api/remote/v1/web_enable") => {
@@ -1572,12 +1572,39 @@ async fn remote_connect_info(
         ),
     )
 }
+/// Set for each connection by the listener that took it.
+type Peer = axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>;
+
+/// Checks a password away from the tasks that serve the connections. [kept] is
+/// what the client has from its last sign-in, or empty.
+async fn sign_in(
+    remote: Arc<RemoteHost>,
+    peer: Option<Peer>,
+    body: serde_json::Value,
+    kept: Option<(remote_access::Keeper, String)>,
+) -> Result<anyhow::Result<remote_access::ClientCredential>, tokio::task::JoinError> {
+    let address = peer.map(|peer| peer.0 .0.ip().to_canonical());
+    tokio::task::spawn_blocking(move || {
+        remote.access.connect_from(
+            address,
+            body["password"].as_str().unwrap_or(""),
+            body["device"].as_str(),
+            kept.as_ref()
+                .map(|(keeper, token)| (*keeper, token.as_str())),
+        )
+    })
+    .await
+}
 async fn remote_connect(
     AxumState(app): AxumState<AppState>,
+    peer: Option<Peer>,
     Json(body): Json<serde_json::Value>,
 ) -> (StatusCode, Json<serde_json::Value>) {
-    let password = body["password"].as_str().unwrap_or("").to_owned();
-    let result = tokio::task::spawn_blocking(move || app.remote.access.connect(&password)).await;
+    // An older app does not send it and is a new client each time.
+    let kept = body["kept"]
+        .as_str()
+        .map(|token| (remote_access::Keeper::App, token.to_owned()));
+    let result = sign_in(app.remote.clone(), peer, body, kept).await;
     match result {
         Ok(Ok(c)) => (
             StatusCode::OK,
@@ -1865,11 +1892,15 @@ pub async fn run_with_full(
         .transpose()?;
     let access = {
         if let Some(root) = remote_settings_dir.as_ref() {
+            // Without the desktop app nobody could give the rights.
+            if desktop_instance.is_some() {
+                remote_access::start_read_only(root)?;
+            }
             remote_access::RemoteAccess::new(&remote_access::FileIdentity(
                 root.join("remote-identity.json"),
             ))?
             .with_password_file(root.join("remote-password.json"))?
-            .with_access_marker(root.join("new-clients-read-only"))?
+            .with_access_marker(root.join(remote_access::NEW_CLIENTS))?
             .with_devices_file(root.join("remote-devices.json"))?
         } else {
             remote_access::RemoteAccess::new(&MemoryIdentity::default())?
@@ -1968,6 +1999,7 @@ pub async fn run_with_full(
 
     eprintln!("openfader-serve: listening on http://{local} (ws://{local}/ws)");
     let result = serve_loop(listener, app, shutdown).await;
+    state.engine.save_prepared();
     remote.access.set_enabled(false);
     web_host::disable(&state, false).await;
     stop_listener(remote.listener.lock().await.take()).await;

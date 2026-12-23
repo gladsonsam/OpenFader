@@ -37,6 +37,7 @@ class ConsolePopoverTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     header: true,
+    namesRoute: true,
     child: Padding(
       padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
       child: ConsoleText(

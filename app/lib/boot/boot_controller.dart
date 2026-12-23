@@ -43,7 +43,7 @@ class BootController extends ChangeNotifier {
   List<String> get stageLabels => kIsWeb
       ? const [
           'Preparing the screen',
-          'Connecting to the server',
+          'Connecting to the computer',
           'Starting the session',
           'Reading the mixer',
         ]
@@ -116,7 +116,7 @@ class BootController extends ChangeNotifier {
       if (_api == null) {
         if (kIsWeb) {
           throw StateError(
-              'Connect to the hosting server before starting the browser app.');
+              'Connect to the computer before starting the browser app.');
         }
         if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
           _api = await DesktopHost.start();

@@ -72,23 +72,31 @@ impl Engine {
 
     /// Send the rows that `changed` to the clients that follow changes, and
     /// the `whole` view to the others. It is not made when nobody wants it.
-    /// A client that is not told everything gets the whole view: only
-    /// there can their rows be taken out.
-    pub(super) fn broadcast_controls(&self, changed: Option<Event>, whole: impl Fn() -> Event) {
+    /// A client that is not told everything has fewer `controls`, so it gets
+    /// its own rows with its own places, and nothing when none is for it.
+    pub(super) fn broadcast_controls(
+        &self,
+        changed: Option<Event>,
+        controls: &[openfader_core::destinations::DestinationControl],
+        whole: impl Fn() -> Event,
+    ) {
         let clients = self.clients.read().unwrap();
         let changed = changed.map(SharedEvent::new);
         let mut all = None;
         for entry in clients.values() {
-            // What only others may see must not send this client its list again.
-            if changed.as_ref().is_some_and(|c| entry.misses(&c.event)) {
-                continue;
-            }
-            let frame = match &changed {
-                Some(changed) if entry.destination_changes && !entry.sees_part() => {
-                    changed.clone()
+            let mut own = changed.clone();
+            if let (Some(changed), Some(hidden)) = (&changed, entry.sight()) {
+                own = hidden
+                    .own_changes(&changed.event, controls)
+                    .map(SharedEvent::new);
+                // What only others may see must not send this client its list again.
+                if own.is_none() {
+                    continue;
                 }
-                _ => all.get_or_insert_with(|| SharedEvent::new(whole())).clone(),
-            };
+            }
+            let frame = own
+                .filter(|_| entry.destination_changes)
+                .unwrap_or_else(|| all.get_or_insert_with(|| SharedEvent::new(whole())).clone());
             Self::push_to(entry, frame);
         }
         drop(clients);
@@ -136,7 +144,8 @@ impl Engine {
     /// set no matter how fast the ticker runs.
     pub(super) fn push_to(entry: &ClientEntry, frame: SharedEvent) {
         if let Some(key) = rt_slot_key(&frame) {
-            if entry.quiet {
+            let analyzer = matches!(key, RtSlot::Spectrum(_) | RtSlot::Audio(_));
+            if entry.quiet || analyzer && !entry.spectrum {
                 return;
             }
             let mut rt = entry.rt.lock().unwrap();
@@ -202,6 +211,8 @@ impl Engine {
         self.input_links.revoke(id);
         self.setup_actions.revoke(id);
         self.feedback_eq.lock().unwrap().revoke(id, true);
+        self.prepared.revoke(id);
+        self.save_prepared();
         // Drop can run after the runtime is gone; asynchronous cleanup is best effort.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let drv = self.active_drv();
@@ -383,14 +394,63 @@ impl Engine {
         let clients = self.clients.read().unwrap();
         let locks = self.locks.read().unwrap();
         let shared = SharedEvent::new(Self::live_locks(&locks));
+        let limited = Self::limited_locks(&locks, &clients);
+        let limited =
+            (!limited.is_empty()).then(|| SharedEvent::new(Event::LimitedLocks { chs: limited }));
         for (id, entry) in clients.iter() {
             if only.is_none_or(|target| target == id) {
                 Self::push_to(entry, shared.clone());
+                if let Some(limited) = limited.as_ref().filter(|_| entry.takes_locks()) {
+                    Self::push_to(entry, limited.clone());
+                }
             }
         }
         drop(locks);
         drop(clients);
         self.notify.notify_one();
+    }
+
+    /// The same locks after the access of a client changed.
+    pub(super) fn publish_limited_locks(&self) {
+        let clients = self.clients.read().unwrap();
+        let locks = self.locks.read().unwrap();
+        if locks.is_empty() {
+            return;
+        }
+        let chs = Self::limited_locks(&locks, &clients);
+        let shared = SharedEvent::new(Event::LimitedLocks { chs });
+        for entry in clients.values().filter(|entry| entry.takes_locks()) {
+            Self::push_to(entry, shared.clone());
+        }
+        drop(locks);
+        drop(clients);
+        self.notify.notify_one();
+    }
+
+    /// The list for a client that has just been attached, if there is one.
+    pub(super) fn limited_locks_message(
+        &self,
+        entry: &ClientEntry,
+        clients: &HashMap<String, ClientEntry>,
+    ) -> Option<Event> {
+        let chs = Self::limited_locks(&self.locks.read().unwrap(), clients);
+        (entry.takes_locks() && !chs.is_empty()).then_some(Event::LimitedLocks { chs })
+    }
+
+    /// Strips whose lock belongs to a client without full access.
+    fn limited_locks(
+        locks: &HashMap<u16, StripLock>,
+        clients: &HashMap<String, ClientEntry>,
+    ) -> Vec<u16> {
+        let now = Instant::now();
+        let mut chs: Vec<u16> = locks
+            .iter()
+            .filter(|(_, lock)| now < lock.expires_at)
+            .filter(|(_, lock)| clients.get(&lock.holder).is_none_or(|c| !c.takes_locks()))
+            .map(|(ch, _)| *ch)
+            .collect();
+        chs.sort_unstable();
+        chs
     }
 
     fn live_locks(locks: &HashMap<u16, StripLock>) -> Event {

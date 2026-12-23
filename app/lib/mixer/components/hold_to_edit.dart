@@ -37,10 +37,8 @@ class _HoldToEditState extends State<HoldToEdit> {
   @override
   Widget build(BuildContext context) => !widget.controller.canHoldToEdit
       ? widget.child
-      : Semantics(
-          onLongPressHint: 'Edit mixer',
-          onLongPress: widget.onEdit,
-          child: Listener(
+      // A screen reader has Edit mixer in Settings.
+      : Listener(
             onPointerDown: (event) => _pointer = event.pointer,
             child: RawGestureDetector(
               excludeFromSemantics: true,
@@ -55,6 +53,5 @@ class _HoldToEditState extends State<HoldToEdit> {
               },
               child: widget.child,
             ),
-          ),
         );
 }

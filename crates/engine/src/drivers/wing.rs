@@ -22,6 +22,16 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }
     fn is_hardware(&self) -> bool { true }
     fn display_name(&self, model: &str) -> String { format!("Behringer WING ({model})") }
+    fn offline_models(&self) -> Vec<OfflineModel> {
+        let models = openfader_proto_wing::models::ALL.iter();
+        models.map(|(id, facts)| offline_model(format!("Behringer {}", facts.name), id)).collect()
+    }
+    fn offline_model(&self, model: &str) -> Option<(OfflineModel, Arc<dyn DynDriver>)> {
+        let mut models = DynDriver::offline_models(self).into_iter();
+        let model = models.find(|known| known.id.eq_ignore_ascii_case(model))?;
+        let plan = Self::planned(&model.id)?;
+        Some((model, Arc::new(plan)))
+    }
 
     // ---- Polling and readback proof ----
     fn needs_hydration(&self) -> bool { true }
@@ -56,6 +66,8 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn param_read_only(&self, param: &str) -> bool {
         openfader_proto_wing::key_listen_of(param).is_some() || matches!(param, "wing:input_mode" | "wing:source_mode_writable" | "wing:delay_state" | "source" | "wing:eq_bands" | openfader_proto_wing::mapping::GATE_LOADED | openfader_proto_wing::mapping::COMP_LOADED | "eq2_type" | "eq3_type" | "eq4_type" | "eq5_type" | "eq7_type")
     }
+    fn param_numeric_default(&self, param: &str) -> Option<f32> { (param == "automix_weight").then_some(0.) }
+    fn param_step(&self, param: &str) -> Option<f32> { (param == "automix_weight").then_some(openfader_proto_wing::AUTOMIX_WEIGHT_STEP) }
     fn extra_param_strips(&self, id: &str) -> Vec<StripId> { Self::extra_param_strips(self, id) }
     fn scope_restrictions(&self) -> Vec<(&'static str, &'static [StripKind])> { Self::param_scopes() }
 
@@ -213,7 +225,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         // Stored presets hold the number, so the order of the models must stay.
         openfader_proto_wing::fx::MODELS.iter().enumerate().map(|(number, model)| crate::protocol::FxTypeCaps {
             number: Some(number as u32),
-            tap_target: None,
+            tap_target: model.tap_target().map(|index| format!("par{:02}", index + 1)),
             // Its effects only have switches for their sections.
             switches: Vec::new(),
             id: model.id.into(), label: model.title(), slots: (1..=if model.premium { 8 } else { 16 }).collect(),

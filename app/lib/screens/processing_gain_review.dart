@@ -164,13 +164,10 @@ class _GainDialogState extends State<_GainDialog> {
                   runSpacing: 6,
                   children: [
                     for (final delta in options)
-                      Semantics(
+                      ConsoleButton(
+                        label: _db(delta, sign: true),
                         selected: preview == delta,
-                        child: ConsoleButton(
-                          label: _db(delta, sign: true),
-                          selected: preview == delta,
-                          onPressed: () => setState(() => _selected = delta),
-                        ),
+                        onPressed: () => setState(() => _selected = delta),
                       ),
                   ],
                 ),

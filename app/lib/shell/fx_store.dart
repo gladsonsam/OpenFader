@@ -458,6 +458,19 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
               (type['id'] ?? type['label']) as String,
         ];
 
+  final _typed = <Object>{};
+
+  @override
+  bool get typeShown {
+    if (!_globalAccessAllowed || engine.clientPolicy?.allowRecall == false) {
+      return false;
+    }
+    final slot = (engine.driver, engine.linkIp, _cur?.target);
+    // A mixer that is silent for a moment takes back what the choice needs.
+    if (typeOptions.isNotEmpty) _typed.add(slot);
+    return _typed.contains(slot);
+  }
+
   Map<String, dynamic>? _typeMetadata(String type) {
     for (final metadata in engine.fxTypes) {
       final id = metadata['id'] as String?;
@@ -816,7 +829,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
         .whereType<Map>()
         .where((p) => p['id'] == id)
         .singleOrNull;
-    final sequence = fxPositionScale(engine.driver, param)?.startTapping();
+    final sequence = fxTapSequence(engine.driver, param);
     return sequence == null ? null : (id: id, sequence: sequence);
   }
 

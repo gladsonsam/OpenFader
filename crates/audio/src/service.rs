@@ -776,9 +776,14 @@ impl RecorderService {
                     0
                 };
                 if ins > 0 || outs > 0 {
+                    let id = id.to_string();
+                    let name = match desc.name().trim() {
+                        "" => id.clone(),
+                        name => name.to_owned(),
+                    };
                     result.push(DeviceInfo {
-                        id: id.to_string(),
-                        name: desc.name().to_owned(),
+                        id,
+                        name,
                         input_channels: ins,
                         output_channels: outs,
                         sample_rate: rate,

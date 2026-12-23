@@ -6,6 +6,7 @@ Future<void> showMonitorChannels(
   BuildContext anchor,
   MixerController controller,
 ) => showAnchoredPopover<void>(
+  label: 'Monitor sources',
   anchor,
   (_) => ListenableBuilder(
     listenable: controller,

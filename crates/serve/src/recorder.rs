@@ -527,6 +527,28 @@ fn inserts_run(inserts: &Option<Value>) -> bool {
 fn monitor_runs(monitor: &Option<Value>) -> bool {
     monitor.as_ref().is_some_and(|m| m["active"] == true)
 }
+/// Ends a take that failed. The live inserts are on the same stream and go on
+/// where [keep] is set. Otherwise the helper ends too.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+async fn end_failed_take(
+    c: crate::capture_client::CaptureClient,
+    keep: bool,
+) -> (
+    Option<crate::capture_client::CaptureClient>,
+    Result<Value, String>,
+) {
+    if keep {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        match c.stop_recording(deadline).await {
+            Ok(ended) if ended["status"]["transport"] == "stopped" => {
+                return (Some(c), Ok(ended));
+            }
+            _ => {}
+        }
+    }
+    let ended = c.stop(Instant::now() + Duration::from_secs(2)).await;
+    (None, ended)
+}
 /// Why this input cannot go to this output, as far as that is known without
 /// asking the helper. It has the last word.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -905,6 +927,32 @@ async fn worker_with_config(
                             capture_error = Some(e);
                         }
                     }
+                }
+            }
+        };
+    }
+    // A helper that neither records nor monitors nor runs live inserts only
+    // keeps the interface busy, and with it everything that needs a stopped
+    // recorder.
+    macro_rules! close_idle {
+        () => {
+            if client.is_some()
+                && !meter_only
+                && capture_status
+                    .as_ref()
+                    .is_some_and(|status| status["transport"] == "stopped")
+                && monitor_status
+                    .as_ref()
+                    .is_none_or(|status| status["active"] != true)
+                && !inserts_run(&insert_status)
+                && !recording!()
+            {
+                generation = generation.wrapping_add(1);
+                monitor_status = None;
+                if let Some(c) = client.take() {
+                    // The take is finished already. Dropping the client ends a
+                    // helper that does not answer.
+                    let _ = c.stop(Instant::now() + Duration::from_secs(2)).await;
                 }
             }
         };
@@ -1512,10 +1560,10 @@ async fn worker_with_config(
                                     {
                                         // Same finalization as the UI state path.
                                         if let Some(c) = client.take() {
-                                            match c
-                                                .stop(Instant::now() + Duration::from_secs(2))
-                                                .await
-                                            {
+                                            let keep = inserts_run(&insert_status);
+                                            let (kept, ended) = end_failed_take(c, keep).await;
+                                            client = kept;
+                                            match ended {
                                                 Ok(stopped) => {
                                                     capture_error = capture_stop_error(&stopped)
                                                         .or_else(|| {
@@ -1595,10 +1643,10 @@ async fn worker_with_config(
                                     {
                                         // Failed capture must release its stream before recovery.
                                         if let Some(c) = client.take() {
-                                            match c
-                                                .stop(Instant::now() + Duration::from_secs(2))
-                                                .await
-                                            {
+                                            let keep = inserts_run(&insert_status);
+                                            let (kept, ended) = end_failed_take(c, keep).await;
+                                            client = kept;
+                                            match ended {
                                                 Ok(stopped) => {
                                                     capture_error = capture_stop_error(&stopped)
                                                         .or_else(|| {
@@ -1923,6 +1971,7 @@ async fn worker_with_config(
                     "devices" | "refresh_devices" => {
                         if request["op"] == "refresh_devices" {
                             close_meter!();
+                            close_idle!();
                         }
                         // One that is opening keeps the interface it was asked for.
                         let opening = monitor_pending
@@ -2400,6 +2449,15 @@ async fn worker_with_config(
                                     | "select_device"
                                     | "probe_output"
                             );
+                            let needs_stop = matches!(
+                                action,
+                                "delete_take"
+                                    | "set_take_gain"
+                                    | "recover_take"
+                                    | "import_take"
+                                    | "export_take"
+                            );
+                            let excluded = excluded || needs_stop && !recording!();
                             if excluded && insert_client.is_some() {
                                 // They may have ended since the last look.
                                 if let Some(c) = &client {
@@ -2511,6 +2569,7 @@ async fn worker_with_config(
                                     | "analyze_channels"
                             ) {
                                 close_meter!();
+                                close_idle!();
                             }
                             let capture_active = pending.is_some()
                                 || monitor_pending.is_some()
@@ -2857,6 +2916,9 @@ async fn worker_with_config(
                                         }
                                     }
                                 };
+                                if outcome.is_ok() && action == "stop_recording" {
+                                    close_idle!();
+                                }
                                 let response = match outcome {
                                     Ok(()) => json!({"ok":true,"request_id":id,"error":null}),
                                     Err(e) => json!({"ok":false,"request_id":id,"error":e}),
@@ -3319,7 +3381,19 @@ async fn worker_with_config(
                                             } else {
                                                 (Vec::new(), Vec::new())
                                             };
-                                        active_capture_names = automatic_names;
+                                        // A take needs a name for each input, also where the
+                                        // mixer has none.
+                                        active_capture_names = automatic_names
+                                            .into_iter()
+                                            .enumerate()
+                                            .map(|(index, name)| {
+                                                if name.trim().is_empty() {
+                                                    format!("Channel {}", index + 1)
+                                                } else {
+                                                    name
+                                                }
+                                            })
+                                            .collect();
                                         if active_capture_names.is_empty() {
                                             descriptor_reason = Some("Fresh capture mapping could not be verified for the selected interface at record start".into());
                                         }
@@ -3492,6 +3566,10 @@ async fn worker_with_config(
                                                     Err(error)
                                                 }
                                             }
+                                        } else if inserts_run(&insert_status) {
+                                            // The take has ended by itself. This
+                                            // must not take the inserts with it.
+                                            Ok(())
                                         } else {
                                             // Legacy stop stays terminal for a session
                                             // that is not recording.
@@ -3758,6 +3836,9 @@ async fn worker_with_config(
                                 "accept_current_routing" => Err("Stop recording and input monitoring before accepting routing recovery.".into()),
                                 _ => Err("unknown action".to_string()),
                             };
+                            if result.is_ok() && action == "stop" {
+                                close_idle!();
+                            }
                             if result.is_ok() && matches!(action, "recover_take" | "delete_take") {
                                 capture_status = None;
                                 capture_error = None;

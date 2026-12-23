@@ -534,7 +534,7 @@ class ServerEntry {
       id: node['id'] as String,
       name: node['name'] is String
           ? node['name'] as String
-          : 'OpenFader server',
+          : 'OpenFader computer',
       url: uri.replace(path: '').toString(),
       opensBrowser: browser,
     );
@@ -799,6 +799,12 @@ class EngineState {
   }
 
   String driver = 'sim';
+
+  /// A model of [driver] is open to make a show for it, without a mixer.
+  bool prepared = false;
+
+  /// Nothing that is changed goes to a mixer.
+  bool get noMixer => driver == 'sim' || prepared;
   List<Strip> _strips = [];
 
   /// Without those the host does not show to this device.
@@ -1013,7 +1019,7 @@ class EngineState {
   /// The mixer has controls of its own to browse.
   bool consoleControls = false;
 
-  /// What a page for monitor, talkback and oscillator shows.
+  /// What a page for monitor, talkback, oscillator and player shows.
   MonitorPageCaps monitorPage = MonitorPageCaps.none;
   Set<int>? dynamicsMeterChannels;
   Map<int, Map<String, double>> dynamicsMeters = {};
@@ -1098,6 +1104,10 @@ class EngineState {
   Map<String, bool> subgroupAssign = {};
   Map<String, bool> muteGroupAssign = {};
   Map<int, String> locks = {};
+
+  /// Locks of devices with limited access, which full access can take over.
+  /// Empty from an older host.
+  Set<int> limitedLocks = const {};
   LocalLibraryStatus? localLibrary;
   int _localLibraryRevision = 0;
 
@@ -1433,6 +1443,7 @@ class EngineState {
     solos.clear();
     _observedSolos.clear();
     locks.clear();
+    limitedLocks = const {};
     fx = [];
     routing = [];
     _sourceSockets = const {};
@@ -2384,9 +2395,10 @@ class EngineState {
           // is lost, before an optional reconnect establishes its new epoch.
           session++;
         }
-        final before = (linkIp, linkState, linkName, mixerSilent);
+        final before = (linkIp, linkState, linkName, mixerSilent, prepared);
         linkIp = e['ip'] as String? ?? '';
         linkState = (e['state'] as String?) ?? linkState;
+        prepared = e['offline'] == true;
         mixerSilent = linkState == 'connected' && e['silent'] == true;
         if (linkState != 'connected') {
           _dropKept();
@@ -2396,7 +2408,8 @@ class EngineState {
         }
         linkName = (e['name'] as String?) ?? linkName;
         // The engine repeats this with a fresh round trip every two seconds.
-        return before != (linkIp, linkState, linkName, mixerSilent);
+        return before !=
+            (linkIp, linkState, linkName, mixerSilent, prepared);
       case 'strip_selected':
         final key = e['key'];
         if (key is! String) return false;
@@ -2406,10 +2419,23 @@ class EngineState {
       case 'locks':
         final holds = e['holds'];
         if (holds is! Map) return false;
+        final before = locks;
         locks = {
           for (final kv in holds.entries)
             if (int.tryParse(kv.key.toString()) != null && kv.value is String)
               int.parse(kv.key.toString()): kv.value as String,
+        };
+        // The list for these comes a moment later. Until then it is known for
+        // the locks that nobody else took.
+        limitedLocks = {
+          for (final ch in limitedLocks)
+            if (locks[ch] != null && locks[ch] == before[ch]) ch,
+        };
+        return true;
+      case 'limited_locks':
+        limitedLocks = {
+          for (final ch in e['chs'] as List? ?? const [])
+            if (ch is int) ch,
         };
         return true;
       case 'offline_diff':

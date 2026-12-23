@@ -263,7 +263,7 @@ class _InputTab extends StatelessWidget {
 
   Future<void> _editSources(BuildContext context) async {
     final current = _sameStrip(store);
-    await showAnchoredPopover<void>(
+    await showAnchoredPopover<void>(label: 'Input sources', 
       context,
       (popupContext) => ListenableBuilder(
         listenable: store,

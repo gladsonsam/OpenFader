@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/name_action.dart';
+import '../../core/timings.dart';
 import '../../settings/prefs.dart';
 import '../../ui/console.dart';
 import '../../state/app_store.dart' show StripParts;
@@ -701,7 +702,7 @@ class _MixerStripState extends State<MixerStrip> {
             // A gesture never ends on the channel of another page.
             key: ValueKey(controller.stripLayer),
             channel: ch,
-            members: controller.linkedMembers(ch),
+            members: personal ? const [] : controller.linkedMembers(ch),
             showArtwork: layout.showArtwork && ch.showsArtwork,
             showNumber: layout.showNumber,
             iconHeight:
@@ -912,6 +913,7 @@ class _PanelLines extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    Timings.painted('strip');
     for (final rect in sections) {
       if (rect.top > 0) {
         mixerBox(

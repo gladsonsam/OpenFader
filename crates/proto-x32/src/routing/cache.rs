@@ -433,6 +433,24 @@ pub(crate) fn stale_route_ids(generation: u64, older_than: std::time::Duration) 
     ids.into_iter().collect()
 }
 
+/// Nobody looks at the values of this session now, or somebody does again.
+pub(super) fn rest_routes(generation: u64, resting: bool) {
+    if let Ok(mut cache) = ROUTE_CACHE.lock() {
+        for ((gen, _), entry) in cache.iter_mut() {
+            if *gen == generation {
+                entry.seen.rest(resting);
+            }
+        }
+    }
+    if let Ok(mut cache) = OUTPUT_CTL_CACHE.lock() {
+        for ((gen, _, _), entry) in cache.iter_mut() {
+            if *gen == generation {
+                entry.seen.rest(resting);
+            }
+        }
+    }
+}
+
 /// Generation bound to one exact session [`Arc`], without borrowing the
 /// driver: session-owned worker tasks pin this identity across every read
 /// so a reconnect can never mix generations or sessions inside one pass.
@@ -481,7 +499,7 @@ pub(super) fn unread_route_ids(model: &ModelFacts, generation: u64) -> Vec<Strin
             !cache.as_ref().is_ok_and(|cache| {
                 cache
                     .get(&(generation, id.clone()))
-                    .is_some_and(|hit| hit.seen.proven(ROUTE_CACHE_TTL))
+                    .is_some_and(|hit| !hit.seen.is_doubted() && hit.seen.shown(ROUTE_CACHE_TTL))
             })
         })
         .collect()

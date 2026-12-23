@@ -1,6 +1,6 @@
 //! Start a recall again when the network spoiled one attempt. Every write
 //! of a recall is an absolute value, so a second attempt is safe as long as
-//! the links still hold and nobody took a source down in the meantime.
+//! the links still hold and nobody pulled a source down in the meantime.
 use super::*;
 use openfader_core::link_settings::SceneLinkState;
 
@@ -27,7 +27,6 @@ struct Level {
     fader: f32,
     muted: bool,
     target: f32,
-    target_mute: bool,
 }
 
 struct Start {
@@ -75,6 +74,10 @@ impl Engine {
             self.scene_levels(drv.as_ref(), scene, scope, &access.driver)
         })
         .await?;
+        let presses = self.recall_presses();
+        for row in &levels {
+            presses.look(row.strip, row.muted);
+        }
         let start = Start { links, levels };
         state.repeatable = true;
         let events = out.len();
@@ -206,7 +209,6 @@ impl Engine {
                     fader,
                     muted,
                     target: saved.fader,
-                    target_mute: saved.mute,
                 })
             });
         }
@@ -214,7 +216,8 @@ impl Engine {
     }
 
     /// False when a link moved to something this scene did not ask for, or
-    /// when someone muted or pulled down a strip while the recall ran.
+    /// when someone pulled down a strip while the recall ran. A strip that
+    /// someone muted stays muted and stops nothing.
     async fn unchanged_since(
         &self,
         start: &Start,
@@ -247,14 +250,17 @@ impl Engine {
             return Ok(false);
         }
         let levels = self.scene_levels(drv, scene, None, &access.driver).await?;
+        let presses = self.recall_presses();
         Ok(start.levels.iter().all(|before| {
+            if presses.levels.taken(before.strip) {
+                // Somebody wanted that, and the recall goes on around it.
+                return true;
+            }
             let Some(now) = levels.iter().find(|now| now.strip == before.strip) else {
                 return false;
             };
-            // A fade only moves between the two levels, and the recall only
-            // mutes what the scene has muted.
+            // A fade only moves between the two levels.
             now.fader >= before.fader.min(before.target) - 0.01
-                && !(now.muted && !before.muted && !before.target_mute)
         }))
     }
 }

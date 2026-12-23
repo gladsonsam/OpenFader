@@ -252,31 +252,48 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (row != null && _position == view.guard['last_slot'])
-          Text(
-            'Last reported',
-            style: consoleTextStyle(context, ConsoleTextRole.smallLabel).copyWith(color: ConsolePalette.of(context).mutedText),
-          ),
+        // The lines keep their place, so the arrows stay under the finger.
+        ConsoleText(
+          row != null && _position == view.guard['last_slot']
+              ? 'Last reported'
+              : '',
+          role: ConsoleTextRole.smallLabel,
+          tone: ConsoleTextTone.muted,
+        ),
         Row(
           children: [
             arrow('Previous named snapshot', Icons.chevron_left, previous),
             Expanded(
               child: Semantics(
                 liveRegion: true,
-                child: Text(
-                  row == null ? 'Choose a slot' : '$_position · ${row["name"]}',
-                  textAlign: TextAlign.center,
-                  style: consoleTextStyle(context, ConsoleTextRole.sectionTitle).copyWith(fontWeight: FontWeight.w600),
+                child: ConsoleShrink(
+                  child: Text(
+                    row == null ? 'Choose a slot' : '$_position · ${row["name"]}',
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: consoleTextStyle(context, ConsoleTextRole.sectionTitle).copyWith(fontWeight: FontWeight.w600),
+                  ),
                 ),
               ),
             ),
             arrow('Next named snapshot', Icons.chevron_right, next),
           ],
         ),
-        if (row != null)
-          ConsoleButton(label: 'Scope · $enabled/${mask!.length}', variant: ConsoleButtonVariant.quiet, onPressed: _reviewing
+        Visibility(
+          visible: row != null,
+          maintainSize: true,
+          maintainAnimation: true,
+          maintainState: true,
+          child: ConsoleButton(
+            label: 'Scope · ${enabled ?? 0}/${mask?.length ?? 0}',
+            variant: ConsoleButtonVariant.quiet,
+            onPressed: _reviewing || row == null
                 ? null
-                : () => _scope(context, view, row, readOnly: true), leading: const Icon(Icons.tune, size: 18)),
+                : () => _scope(context, view, row, readOnly: true),
+            leading: const Icon(Icons.tune, size: AppDesign.iconSize),
+          ),
+        ),
       ],
     );
   }
@@ -300,7 +317,9 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
       final waiting = _reading || _reviewing && store.nativeBusy;
       final message =
           _notice ?? (_sameEndpoint ? 'Read again' : 'Mixer or access changed');
-      final row = available ? _selected : null;
+      // What was read stays in its place while the recall is sent.
+      final view = available || waiting ? _view : null;
+      final row = view == null ? null : _selected;
       return PopScope(
         canPop: !_reviewing && !_reading,
         onPopInvokedWithResult: (popped, _) {
@@ -308,7 +327,7 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
         },
         child: ConsoleDialog(
           title: 'Snapshots',
-          insetPadding: const EdgeInsets.all(16),
+          insetPadding: const EdgeInsets.all(AppDesign.spaceLg),
           maxWidth: 380,
           titleWidget: Row(
             children: [
@@ -318,25 +337,50 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
           ),
           content: SizedBox(
             width: 304,
-            child: waiting
-                ? LinearProgressIndicator(
-                    semanticsLabel: _reading
-                        ? 'Reading snapshots'
-                        : 'Sending recall',
-                  )
-                : available
-                ? _picker(_view!)
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Semantics(liveRegion: true, child: Text(message)),
-                      if (_detail != null && _sameEndpoint)
-                        ExpansionTile(
-                          title: const Text('Details'),
-                          children: [Text(_detail!)],
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ConsoleBusyBar(busy: waiting),
+                const SizedBox(height: AppDesign.spaceSm),
+                if (view != null)
+                  _picker(view)
+                else
+                  ConstrainedBox(
+                    // As tall as the picker that takes its place.
+                    constraints: BoxConstraints(
+                      minHeight:
+                          AppDesign.touchTarget * 2 +
+                          MediaQuery.textScalerOf(
+                            context,
+                          ).scale(AppDesign.smallLabel) * 1.4,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Semantics(
+                          liveRegion: true,
+                          child: ConsoleText(
+                            waiting ? 'Reading snapshots' : message,
+                            tone: waiting
+                                ? ConsoleTextTone.muted
+                                : ConsoleTextTone.normal,
+                          ),
                         ),
-                    ],
+                        if (!waiting && _detail != null && _sameEndpoint)
+                          ExpansionTile(
+                            tilePadding: EdgeInsets.zero,
+                            shape: const Border(),
+                            collapsedShape: const Border(),
+                            title: Semantics(button: true, child: const Text('Details')),
+                            children: [Text(_detail!)],
+                          ),
+                      ],
+                    ),
                   ),
+              ],
+            ),
           ),
           actions: [
             ConsoleButton(

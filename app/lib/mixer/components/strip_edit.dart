@@ -163,6 +163,7 @@ class StripEditOverlay extends StatelessWidget {
       gestures.dragging
       ? null
       : showAnchoredPopover<void>(
+          label: '${row.label} row',
           anchor,
           (context) => ListenableBuilder(
             listenable: controller,
@@ -273,6 +274,7 @@ class StripEditOverlay extends StatelessWidget {
       : gestures.showMenuOf(
           channel.key,
           () => showAnchoredPopover<void>(
+            label: channel.name,
             anchor,
             (context) {
               final key = channel.key;

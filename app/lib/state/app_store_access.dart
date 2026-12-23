@@ -81,7 +81,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     final role = engine.clientPolicy?.summary;
     if (api is! RemoteClientEngine) return role;
     return [
-      'Client ${api.publicSessionCode}',
+      'Device ${api.publicSessionCode}',
       ?role,
     ].join(' · ');
   }
@@ -1116,9 +1116,18 @@ mixin _AppStoreAccess on _AppStoreContext {
     _interruptInputLink();
     _failNameEdits('Access limits changed. Reopen the name editor.');
     _invalidateDerived();
+    _dropClosedUndo();
     _syncControlNotes();
     notifyListeners();
   }
+
+  /// Puts a prepared show on the mixer, or takes it back.
+  static bool _preparedWrite(Map command) =>
+      command['cmd'] == 'prepare' &&
+      switch (command['action']) {
+        {'op': 'put' || 'undo'} => true,
+        _ => false,
+      };
 
   bool _accessCommandAllowed(Map command) {
     final cmd = command['cmd'];
@@ -1137,6 +1146,7 @@ mixin _AppStoreAccess on _AppStoreContext {
             'connect', 'connect_device', 'disconnect', 'scan', 'probe',
             'probe_desk', 'refresh_devices', 'discover_devices',
             'forget_saved_mixers', 'offline', 'offline_push', 'offline_discard',
+            'prepare',
             'capture_scene', 'recall_scene', 'delete_scene', 'scene_save',
             'scene_recall', 'scene_rename', 'scene_delete', 'scene_clear',
             'local_library_mutate', 'local_library_recall',
@@ -1149,6 +1159,7 @@ mixin _AppStoreAccess on _AppStoreContext {
           !policy.allowRecall &&
               (const {'recall_scene', 'scene_recall', 'local_library_recall', 'offline_push'}.contains(cmd) ||
                   cmd == 'layer_action' && command['scene'] != null ||
+                  _preparedWrite(command) ||
                   const {'fx_set_type', 'fx_set_type_guarded', 'fx_on', 'fx_bypass', 'fx_param', 'fx_param_guarded'}.contains(cmd)) ||
           !policy.allowMain &&
               (const {'mute_group', 'mute_group_assign'}.contains(cmd) ||
@@ -1400,6 +1411,7 @@ mixin _AppStoreAccess on _AppStoreContext {
       }
     }
     // Bulk state changes cannot be safely split around restricted fields.
+    if (_blockedAccess.isNotEmpty && _preparedWrite(command)) return false;
     if (_blockedAccess.isNotEmpty &&
         const [
           'recall_scene',

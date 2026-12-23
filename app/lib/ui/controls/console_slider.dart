@@ -214,12 +214,17 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
       enabled: usable,
       label: widget.semanticLabel ?? widget.label,
       value: widget.text,
-      hint: usable && reset != null ? 'Double-tap to reset to $reset' : null,
       increasedValue: usable ? spoken(moved(v, widget.increment)) : null,
       decreasedValue: usable ? spoken(moved(v, -widget.increment)) : null,
-      customSemanticsActions: type == null
-          ? null
-          : {const CustomSemanticsAction(label: 'Type a value'): enter},
+      customSemanticsActions: {
+        if (type != null)
+          const CustomSemanticsAction(label: 'Type a value'): enter,
+        if (usable && reset != null)
+          const CustomSemanticsAction(label: 'Reset'): () {
+            _focusControl();
+            _commit(reset);
+          },
+      },
       onIncrease: usable ? () => nudge(widget.increment) : null,
       onDecrease: usable ? () => nudge(-widget.increment) : null,
       child: ConsoleFocus(onTap: type == null ? null : enter, onStep: usable ? (up) => nudge(up ? widget.increment : -widget.increment) : null, child: GestureDetector(

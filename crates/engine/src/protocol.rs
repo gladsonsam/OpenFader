@@ -261,6 +261,59 @@ pub struct LayerScene {
     pub show: Option<String>,
 }
 
+/// What to do with a show that was prepared without a connection. What touches
+/// a mixer names the connection it was meant for.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PrepareAction {
+    /// Every model with a driver, and what was prepared for it.
+    Models,
+    /// Forget what was prepared for a model.
+    Discard { driver: String, model: String },
+    /// Take what the connected mixer has now, to work on it later. Without
+    /// `replace`, earlier work is kept and its size is the answer.
+    Take {
+        epoch: u64,
+        #[serde(default)]
+        replace: bool,
+    },
+    /// Show where the connected mixer differs from the changes made to
+    /// `model`, or with `whole` from everything known about it. The answer
+    /// names what each row reaches of the `protected` strip keys.
+    Compare {
+        epoch: u64,
+        model: String,
+        #[serde(default)]
+        whole: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        protected: Vec<String>,
+    },
+    /// Put these rows and effect slots of a comparison on the mixer, and
+    /// nothing else. A row whose `needs` are not all there is refused. What
+    /// reaches one of the `protected` strip keys is left out.
+    Put {
+        epoch: u64,
+        review: u64,
+        #[serde(default)]
+        rows: Vec<usize>,
+        #[serde(default)]
+        effects: Vec<u8>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        protected: Vec<String>,
+    },
+    /// Show what `undo` would bring back, as rows of a comparison.
+    Undoable { epoch: u64 },
+    /// Bring back what was on the mixer before.
+    Undo { epoch: u64, review: u64 },
+}
+
+impl PrepareAction {
+    /// Whether it asks or changes the connected mixer.
+    pub fn uses_mixer(&self) -> bool {
+        !matches!(self, Self::Models | Self::Discard { .. })
+    }
+}
+
 /// Full local recall uses the same reviewed identity as selective recall.
 /// The engine owns the fade and scope. A partial selection is never promoted
 /// to full recall by ignoring unknown fields.
@@ -718,10 +771,22 @@ pub enum Cmd {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
     },
-    /// Open the local simulator under a requested model label. Its
-    /// topology and starting values come from the simulator itself.
+    /// Open a model of `driver` without a connection, to prepare a show for
+    /// it. `fresh` forgets what was prepared so far. Without a driver, open
+    /// the local simulator under a requested model label. Its topology and
+    /// starting values come from the simulator itself then.
     Offline {
         model: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        driver: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fresh: bool,
+    },
+    /// Shows prepared without a connection. Answered by `prepare_result`, with
+    /// `prepare_progress` before it while something is sent.
+    Prepare {
+        request_id: String,
+        action: PrepareAction,
     },
     /// Confirm retained local edits at the current epoch. This command
     /// has no device-bound review or hardware write authority.
@@ -755,6 +820,9 @@ pub enum Cmd {
     /// events, one per line.
     /// `"quiet":true`: nobody looks at this client now. It gets no meters
     /// until it sends `"quiet":false`. Everything else still arrives.
+    /// `"spectrum":false`: the client shows no analyzer now. It gets no
+    /// `spectrum` or `audio_spectrum` until it sends `"spectrum":true`.
+    /// Without it a client gets them.
     Hello {
         binary_meters: Option<bool>,
         #[serde(default)]
@@ -773,6 +841,8 @@ pub enum Cmd {
         joined_params: Option<bool>,
         #[serde(default)]
         quiet: Option<bool>,
+        #[serde(default)]
+        spectrum: Option<bool>,
     },
     /// Provider-backed complete-block capture or guarded input recall step.
     InputProcessor {
@@ -975,6 +1045,7 @@ impl Cmd {
             "patch_set",
             "patch_clear",
             "offline",
+            "prepare",
             "offline_push",
             "offline_discard",
             "bus_fader",
@@ -1915,6 +1986,12 @@ pub enum Event {
     Locks {
         holds: BTreeMap<String, String>,
     },
+    /// Which of the locks belong to a client with limited access. Sent to
+    /// clients with full access, which can take these over. `locks` clears
+    /// the list; this follows it when there are any.
+    LimitedLocks {
+        chs: Vec<u16>,
+    },
     Clients {
         count: usize,
         writers: Vec<String>,
@@ -1995,6 +2072,9 @@ pub enum Event {
         latency_ms: f32,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         silent: bool,
+        /// A model that is prepared without a connection, by its name.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        offline: bool,
     },
     /// R2 desk identity: model, firmware, sample rate, console name.
     /// Sent on connect and as the `info` reply.
@@ -2274,6 +2354,17 @@ pub enum Event {
         request_id: String,
         result: Value,
     },
+    /// The answer to [`Cmd::Prepare`], only for the client that asked.
+    PrepareResult {
+        request_id: String,
+        result: Value,
+    },
+    /// How far a prepared show is, only for the client that sends it.
+    PrepareProgress {
+        request_id: String,
+        done: usize,
+        total: usize,
+    },
     ProcessorGroupResult {
         request_id: String,
         driver: String,
@@ -2455,6 +2546,7 @@ impl Event {
             Event::Params { .. } => "params",
             Event::ParamInvalidated { .. } => "param_invalidated",
             Event::Locks { .. } => "locks",
+            Event::LimitedLocks { .. } => "limited_locks",
             Event::Clients { .. } => "clients",
             Event::Error { .. } => "error",
             Event::EditNotSent { .. } => "edit_not_sent",
@@ -2494,6 +2586,8 @@ impl Event {
             Event::NativeSnapshots { .. } => "native_snapshots",
             Event::LanResult { .. } => "lan_result",
             Event::SceneFileResult { .. } => "scene_file_result",
+            Event::PrepareResult { .. } => "prepare_result",
+            Event::PrepareProgress { .. } => "prepare_progress",
             Event::ProcessorGroupResult { .. } => "processor_group_result",
             Event::LocalGroupResult { .. } => "local_group_result",
             Event::MixDraftResult { .. } => "mix_draft_result",
@@ -2836,6 +2930,17 @@ impl Cmd {
             }
             _ => false,
         }
+    }
+
+    /// Whether it ends the connection that is there now.
+    pub fn leaves_mixer(&self) -> bool {
+        matches!(
+            self,
+            Self::Connect { .. }
+                | Self::ConnectDevice { .. }
+                | Self::Disconnect
+                | Self::Offline { .. }
+        )
     }
 
     /// Edits that must not arrive long after they were made.

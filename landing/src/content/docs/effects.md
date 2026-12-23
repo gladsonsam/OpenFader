@@ -24,7 +24,7 @@ Some settings are a list of options. Tap one to open the list.
 
 OpenFader writes the names of the settings in full, such as **Reverb delay**. On a computer, point at a name to see how the mixer writes it.
 
-For delays that support it, tap **Tap tempo** in time with the music and the delay time follows.
+For delays that support it, tap **TAP** or **Tap tempo** in time with the music and the delay time follows. On some effects, such as a chorus, it sets the speed.
 
 ## Presets
 

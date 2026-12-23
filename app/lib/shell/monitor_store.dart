@@ -1,4 +1,4 @@
-// Shell adapter: monitor, talkback and oscillator. The shell owns polling.
+// Shell adapter: monitor, talkback, oscillator and USB player. The shell owns polling.
 import 'dart:async';
 
 import '../core/destination_controls.dart';
@@ -41,9 +41,14 @@ class ShellMonitorStore extends ShellStoreAdapter implements MonitorStore {
   List<MonitorPart> get talkback => engine.monitorPage.talkback(_controls);
   @override
   List<MonitorPart> get oscillator => engine.monitorPage.oscillator(_controls);
+  @override
+  List<MonitorPart> get player => engine.monitorPage.player(_controls);
 
   bool get offered =>
-      monitor.isNotEmpty || talkback.isNotEmpty || oscillator.isNotEmpty;
+      monitor.isNotEmpty ||
+      talkback.isNotEmpty ||
+      oscillator.isNotEmpty ||
+      player.isNotEmpty;
 
   _Lane? _laneOf(DestinationControlVm control) =>
       _lanes[(control.target, control.surface)];

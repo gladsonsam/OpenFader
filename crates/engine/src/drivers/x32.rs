@@ -36,9 +36,20 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn display_name(&self, model: &str) -> String {
         openfader_proto_x32::models::display_name(model)
     }
+    fn offline_models(&self) -> Vec<OfflineModel> {
+        let models = openfader_proto_x32::models::ALL.iter();
+        models.map(|facts| offline_model(DynDriver::display_name(self, facts.name), facts.name)).collect()
+    }
+    fn offline_model(&self, model: &str) -> Option<(OfflineModel, Arc<dyn DynDriver>)> {
+        let name = openfader_proto_x32::models::facts(model)?.name;
+        let model = offline_model(DynDriver::display_name(self, name), name);
+        Some((model, Arc::new(Self::planned(name)?)))
+    }
     fn dial_addr(&self, ip: &str) -> String {
         openfader_transport::session::dial_addr_with_port(ip, openfader_proto_x32::addrs::PORT)
     }
+
+    fn param_numeric_default(&self, param: &str) -> Option<f32> { (param == "automix_weight").then_some(0.) }
 
     // ---- Polling and readback proof ----
     fn param_readback_equivalent(&self, param: &str, read: &ParamValue, written: &ParamValue) -> Option<bool> {
@@ -111,10 +122,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         if matches!(param, "gain" | "phantom") {
             return self.write_active_preamp_guarded_checked(strip, param, value, expected, check).await;
         }
-        // Linked pairs share the desk control surface: authorize every
+        // Linked pairs share most of the desk control surface: authorize every
         // affected member before the write. Unreadable link state rejects
         // the write because the partner may also be affected.
-        let members = self.linked_members(strip).await?;
+        let members = MixerDriver::control_members(self, strip, param).await?;
         check(&members)?;
         self.set_guarded(strip, param, value, expected).await
     }
@@ -381,6 +392,9 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
     fn fx_flavor(&self) -> FxFlavor { FxFlavor::Numbered }
     fn fx_slot_count(&self) -> usize { 8 }
+    fn fx_return_strips(&self, slot: u8) -> Vec<String> {
+        openfader_proto_x32::fx_return_strips(slot)
+    }
     fn fx_control_target(&self, slot: u8) -> Option<String> {
         openfader_proto_x32::fx_target(slot)
     }
@@ -497,7 +511,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                 // Full documented catalogue: actual counts, names, wire
                 // types, ranges and options from the Effects Parameters
                 // tables (no raw-`parNN`-only rows). A unit is empty where
-                // it is not known; tap targets are not documented. Defaults are neutral UI midpoints
+                // it is not known. Defaults are neutral UI midpoints
                 // (0.5 continuous, first option), never desk defaults.
                 let effect = xfx::catalogue::effect_by_code(name);
                 let count = effect
@@ -549,7 +563,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                 out.push(crate::protocol::FxTypeCaps {
                     // An effect that is in both tables has the number of the first.
                     number: Some(position as u32 + if slot == 1 { 0 } else { 100 }),
-                    tap_target: None,
+                    tap_target: xfx::catalogue::tap_target(name).map(|par| format!("par{par:02}")),
                     switches: effect.map_or_else(Vec::new, |e| {
                         let switches = xfx::catalogue::switches(e.code).into_iter();
                         switches.map(|par| format!("par{par:02}")).collect()

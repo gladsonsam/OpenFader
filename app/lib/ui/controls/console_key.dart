@@ -307,7 +307,10 @@ class ConsoleKey extends StatelessWidget {
       enabled: onPressed != null,
       onTap: onPressed,
       toggled: toggle ? on : null,
-      label: reason == null ? name : '$name, $reason',
+      // A name can end with the reason itself.
+      label: reason == null || name.endsWith(reason)
+          ? name
+          : '$name, $reason',
       child: Tooltip(
         message: reason ?? '',
         child: ConsoleReasonTap(

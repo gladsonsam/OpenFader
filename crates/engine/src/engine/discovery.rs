@@ -104,10 +104,10 @@ impl Engine {
     pub(super) async fn probe_desk(&self, driver: &str, addr: &str) -> Option<DeviceDesc> {
         let ip = Self::discovery_ip(addr).await?;
         let reply = self
-            .drv(driver)
+            .real_drv(driver)
             .identify(ip, Duration::from_millis(1800))
             .await?;
-        let name = self.drv(driver).discovered_name(&reply);
+        let name = self.real_drv(driver).discovered_name(&reply);
         Some(device_row(reply, "manual", name))
     }
 
@@ -142,7 +142,7 @@ impl Engine {
         let mut probes: FuturesUnordered<_> = self
             .driver_order
             .iter()
-            .map(|name| self.drv(name))
+            .map(|name| self.real_drv(name))
             .filter(|driver| driver.is_hardware())
             .map(|driver| async move {
                 tokio::time::timeout(budget, driver.identify(ip, budget))
@@ -153,7 +153,7 @@ impl Engine {
             .collect();
         while let Some(result) = probes.next().await {
             if let Some(reply) = result {
-                let name = self.drv(reply.driver).discovered_name(&reply);
+                let name = self.real_drv(reply.driver).discovered_name(&reply);
                 return Some(device_row(reply, "manual", name));
             }
         }

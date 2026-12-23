@@ -132,6 +132,17 @@ impl HostGrant {
         (!engine.mixer_confirmed() || !engine.lock_scope_known.load(Ordering::Acquire))
             .then_some(GrantHold::Waiting)
     }
+
+    /// Whether only a new decision of the host gives access again. That is not
+    /// known before the present mixer has said which one it is.
+    pub fn needs_decision(&self, engine: &Engine) -> bool {
+        engine.mixer_confirmed()
+            && engine.lock_scope_known.load(Ordering::Acquire)
+            && matches!(
+                self.hold(engine),
+                Some(GrantHold::Changed | GrantHold::Ended)
+            )
+    }
 }
 
 #[derive(Serialize)]

@@ -7,7 +7,8 @@ import 'package:flutter/scheduler.dart';
 ///
 /// Each step prints `openfader-mark <name> <milliseconds since 1970>` and adds
 /// an instant event with the same name to the timeline. Frames print
-/// `openfader-frames <build>/<raster> ...` in microseconds, about once a second.
+/// `openfader-frames <build>/<raster> ...` in microseconds, about once a second,
+/// and then `openfader-painted <what>=<times> ...` for what [painted] counted.
 abstract final class Timings {
   static const enabled = bool.fromEnvironment('OPENFADER_TIMINGS');
   static final _seen = <String>{};
@@ -25,6 +26,12 @@ abstract final class Timings {
     SchedulerBinding.instance.addPostFrameCallback((_) => mark(name));
   }
 
+  static final _painted = <String, int>{};
+
+  static void painted(String what) {
+    if (enabled) _painted[what] = (_painted[what] ?? 0) + 1;
+  }
+
   static void watchFrames() {
     if (!enabled) return;
     SchedulerBinding.instance.addTimingsCallback((frames) {
@@ -34,6 +41,10 @@ abstract final class Timings {
       ].join(' ');
       // ignore: avoid_print
       print('openfader-frames $line');
+      final painted = _painted.entries.map((e) => '${e.key}=${e.value}');
+      // ignore: avoid_print
+      print('openfader-painted ${painted.join(' ')}');
+      _painted.clear();
     });
   }
 }

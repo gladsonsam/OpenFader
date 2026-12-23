@@ -280,6 +280,9 @@ impl MixerDriver for X32Driver {
             self.stereo_link_members(strip)
         } else if matches!(param, "gain" | "phantom") {
             self.preamp_control_members(strip).await
+        } else if matches!(param, "name" | "color" | "icon") {
+            // No document names these for a linked pair, and nobody hears them.
+            Ok(vec![strip])
         } else {
             self.linked_members(strip).await
         }

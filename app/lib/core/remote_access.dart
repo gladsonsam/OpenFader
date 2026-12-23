@@ -1,7 +1,7 @@
 /// Local host administration. IDs here identify an authorized session,
 /// never a credential or the engine actor assigned to one of its sockets.
 enum RemoteRole {
-  readOnly('read_only', 'Read only'),
+  readOnly('read_only', 'View only'),
   musician('musician', 'Musician'),
   full('full', 'Full access');
 
@@ -37,7 +37,7 @@ class RemoteControlTarget {
 enum RemoteGrantHold {
   waiting('waiting for mixer'),
   changed('mixer changed'),
-  ended('grant access again');
+  ended('give access again');
 
   const RemoteGrantHold(this.label);
   final String label;
@@ -56,7 +56,11 @@ class RemoteClientGrant {
     this.hold,
     this.mainFaders,
     this.device,
-  );
+    this.label,
+    this.waiting, {
+    this.shared = false,
+    this.seen,
+  });
   final String id;
   final RemoteRole role;
   final int connections;
@@ -66,11 +70,28 @@ class RemoteClientGrant {
   /// May move the selected strips' faders in the main mix.
   final bool mainFaders;
 
-  /// The name of a device that joined. It stays until it is removed. Null for
-  /// a sign-in, which ends with the host.
+  /// The name of a device that is kept until it is removed. Null for a sign-in
+  /// that nobody has decided about, which ends with the host.
   final String? device;
 
-  String get name => device ?? remoteClientCode(id);
+  /// What a sign-in calls itself.
+  final String? label;
+
+  /// Whether nobody has decided yet what it may do.
+  final bool waiting;
+
+  /// When it was last connected, by the clock of this computer.
+  final DateTime? seen;
+
+  /// Whether another one calls itself the same.
+  final bool shared;
+
+  /// With the code that the device itself shows, where its name is not enough.
+  String get name => switch (device ?? label) {
+    null => remoteClientCode(id),
+    final name when shared => '$name · ${remoteClientCode(id)}',
+    final name => name,
+  };
 }
 
 class RemoteAccessView {
@@ -132,6 +153,16 @@ class RemoteAccessView {
         mix: row['kind'] == 'bus',
       );
     }
+    String? named(Object? row) => row is! Map
+        ? null
+        : switch (row['device'] ?? row['label']) {
+            final String name => name,
+            _ => null,
+          };
+    final names = <String, int>{};
+    for (final row in data['clients']) {
+      if (named(row) case final name?) names[name] = (names[name] ?? 0) + 1;
+    }
     final ids = <String>{};
     final clients = <RemoteClientGrant>[];
     for (final row in data['clients']) {
@@ -166,6 +197,15 @@ class RemoteAccessView {
           RemoteGrantHold.read(row),
           row['main_faders'] == true,
           row['device'],
+          row['label'] is String ? row['label'] : null,
+          row['waiting'] == true,
+          shared: (names[named(row)] ?? 0) > 1,
+          seen: switch (row['seen']) {
+            final int seconds => DateTime.fromMillisecondsSinceEpoch(
+              seconds * 1000,
+            ),
+            _ => null,
+          },
         ),
       );
     }

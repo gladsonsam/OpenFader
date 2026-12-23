@@ -1,7 +1,11 @@
+import 'dart:convert';
 import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart' show listEquals;
 
 import '../core/layer_action.dart';
 import 'custom_buttons.dart';
+import 'page_fit.dart' show PageSize;
 
 export '../core/layer_action.dart';
 
@@ -236,7 +240,7 @@ class PagePiece {
     height: height ?? this.height,
   );
 
-  Map<String, Object> toJson() => {
+  Map<String, Object> get _shown => {
     'control': control.name,
     if (mix.isNotEmpty) 'mix': mix,
     'strip': ?strip,
@@ -245,6 +249,13 @@ class PagePiece {
       'actions': [for (final step in actions) step.toStep()],
     'button': ?button?.toJson(),
     if (members.isNotEmpty) 'members': members,
+  };
+
+  /// The same for two pieces that differ only in where they are.
+  String get what => jsonEncode(_shown);
+
+  Map<String, Object> toJson() => {
+    ..._shown,
     if (screen != 0) 'screen': screen,
     'x': x,
     'y': y,
@@ -314,8 +325,19 @@ class PageLayout {
   /// Whether the main strip stays beside the screens.
   final bool main;
 
-  PageLayout(Iterable<PagePiece> tiles, {this.main = true})
-    : tiles = List.unmodifiable(tiles);
+  /// The size of window it was made on, which its own pieces are for.
+  final PageSize madeOn;
+
+  /// The pieces on other sizes, where someone arranged them there. A size
+  /// that is not here arranges the page by itself.
+  final Map<PageSize, List<PagePiece>> sizes;
+
+  PageLayout(
+    Iterable<PagePiece> tiles, {
+    this.main = true,
+    this.madeOn = PageSize.computer,
+    this.sizes = const {},
+  }) : tiles = List.unmodifiable(tiles);
 
   /// The strips of a page as they are in a row, four to a screen. Null is an
   /// empty place between them.
@@ -358,7 +380,97 @@ class PageLayout {
       );
 
   PageLayout withTiles(Iterable<PagePiece> tiles, {bool? main}) =>
-      PageLayout(tiles, main: main ?? this.main);
+      PageLayout(tiles, main: main ?? this.main, madeOn: madeOn, sizes: sizes);
+
+  /// The same page with [tiles] on [size], or arranged by itself there.
+  PageLayout withSize(PageSize size, List<PagePiece>? tiles) => PageLayout(
+    this.tiles,
+    main: main,
+    madeOn: madeOn,
+    sizes: {...sizes}
+      ..remove(size)
+      ..addAll({size: ?tiles}),
+  );
+
+  /// This page after [next] took the place of what it [shown] on [size]. A
+  /// change on a phone stays there. One on a wide window, or on the size the
+  /// page was made on, is made to the page: what comes and goes there does so
+  /// on the other sizes too, and what is left keeps its place on them.
+  PageLayout changedOn(PageSize size, PageLayout shown, PageLayout next) {
+    final same = listEquals(shown.tiles, next.tiles);
+    if (size != madeOn && size != PageSize.computer) {
+      final page = same ? this : withSize(size, next.tiles);
+      return PageLayout(
+        page.tiles,
+        main: next.main,
+        madeOn: madeOn,
+        sizes: page.sizes,
+      );
+    }
+    if (same) return withTiles(tiles, main: next.main);
+    return PageLayout(
+      next.tiles,
+      main: next.main,
+      madeOn: size,
+      sizes: {
+        for (final MapEntry(key: other, value: there) in {
+          ...sizes,
+          if (size != madeOn) madeOn: tiles,
+        }.entries)
+          if (other != size) other: _follow(other, there, tiles, next.tiles),
+      },
+    );
+  }
+
+  /// [there] after the page went from [before] to [after].
+  static List<PagePiece> _follow(
+    PageSize size,
+    List<PagePiece> there,
+    List<PagePiece> before,
+    List<PagePiece> after,
+  ) {
+    final gone = [for (final tile in before) tile.what];
+    final added = [
+      for (final tile in after)
+        if (!gone.remove(tile.what)) tile,
+    ];
+    if (gone.isEmpty && added.isEmpty) return there;
+    var layout = PageLayout(there);
+    int at(String what) => layout.tiles.indexWhere((tile) => tile.what == what);
+    // One that became another keeps its place.
+    if (gone.length == 1 && added.length == 1) {
+      final index = at(gone.single);
+      if (index < 0) return there;
+      final old = layout.tiles[index];
+      final (width, height) = added.single.control.smallest;
+      final next = added.single.place(
+        screen: old.screen,
+        x: math.min(old.x, columns - math.max(old.width, width)),
+        y: math.min(old.y, rows - math.max(old.height, height)),
+        width: math.max(old.width, width),
+        height: math.max(old.height, height),
+      );
+      if (layout.fits(next, replacing: index)) {
+        return layout.replace(index, next).tiles;
+      }
+    }
+    for (final what in gone) {
+      final index = at(what);
+      if (index >= 0) {
+        layout = layout.withTiles([...layout.tiles]..removeAt(index));
+      }
+    }
+    for (final tile in added) {
+      final (_, height) = tile.control.normal;
+      final next = layout.free(
+        size == PageSize.side && tile.height < height
+            ? tile.place(x: 0, y: 0, height: height)
+            : tile,
+      );
+      if (next != null) layout = layout.withTiles([...layout.tiles, next]);
+    }
+    return layout.tiles;
+  }
 
   PageLayout replace(int index, PagePiece tile) =>
       withTiles([...tiles]..[index] = tile);
@@ -407,19 +519,63 @@ class PageLayout {
   ]);
 
   /// Buttons that open a page follow it to its new key.
-  PageLayout withPageKeys(Map<String, String> keys) => withTiles([
-    for (final tile in tiles)
-      switch (tile.button) {
-        final button? => tile.withButton(button.withPageKeys(keys)),
-        null => tile,
+  PageLayout withPageKeys(Map<String, String> keys) {
+    List<PagePiece> moved(List<PagePiece> tiles) => [
+      for (final tile in tiles)
+        switch (tile.button) {
+          final button? => tile.withButton(button.withPageKeys(keys)),
+          null => tile,
+        },
+    ];
+    return PageLayout(
+      moved(tiles),
+      main: main,
+      madeOn: madeOn,
+      sizes: {
+        for (final MapEntry(:key, :value) in sizes.entries) key: moved(value),
       },
-  ]);
+    );
+  }
 
   Map<String, Object> toJson() => {
     'version': version,
     if (!main) 'main': false,
     'tiles': [for (final tile in tiles) tile.toJson()],
+    // An earlier version leaves these out and shows the pieces above.
+    ...sizesJson,
   };
+
+  /// What is only for other sizes. Empty for most pages.
+  Map<String, Object> get sizesJson => {
+    if (madeOn != PageSize.computer) 'madeOn': madeOn.name,
+    if (sizes.isNotEmpty)
+      'sizes': {
+        for (final MapEntry(:key, :value) in sizes.entries)
+          key.name: {
+            'version': version,
+            'tiles': [for (final tile in value) tile.toJson()],
+          },
+      },
+  };
+
+  /// This page with what [sizesJson] had.
+  PageLayout withSizes(Map data) {
+    final sizes = data['sizes'];
+    return PageLayout(
+      tiles,
+      main: main,
+      madeOn:
+          PageSize.values
+              .where((size) => size.name == data['madeOn'])
+              .firstOrNull ??
+          PageSize.computer,
+      sizes: {
+        if (sizes is Map)
+          for (final size in PageSize.values)
+            size: ?decode(sizes[size.name])?.tiles,
+      },
+    );
+  }
 
   static PageLayout? decode(Object? data) {
     if (data is! Map || data['version'] is! int || data['tiles'] is! List) {
@@ -437,7 +593,9 @@ class PageLayout {
         layout = layout.withTiles([...layout.tiles, tile]);
       }
     }
-    return layout;
+    return data['sizes'] == null && data['madeOn'] == null
+        ? layout
+        : layout.withSizes(data);
   }
 
   /// Earlier versions had one tall grid of four columns that scrolled. Its rows

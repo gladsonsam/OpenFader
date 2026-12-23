@@ -1,8 +1,8 @@
 //! Owner-only grants follow authenticated identities across WebSockets.
-//! Only joined devices keep theirs over a restart. The default for a newly
+//! Only kept devices have theirs after a restart. The default for a newly
 //! authenticated identity lives on disk.
 
-use super::{Client, RecorderPermit, RemoteAccess, State};
+use super::{Client, Keeper, RecorderPermit, RemoteAccess, State};
 use openfader_engine::{engine::HostGrant, Engine};
 use serde_json::{json, Value};
 use std::{io::ErrorKind, path::PathBuf};
@@ -16,6 +16,34 @@ impl State {
         }
     }
 }
+
+/// On the first start new clients begin without rights. An installation that
+/// was used before keeps what it had, also if it never chose.
+pub(crate) fn start_read_only(root: &std::path::Path) -> anyhow::Result<()> {
+    let used = [
+        "remote-identity.json",
+        "remote-password.json",
+        "remote-devices.json",
+        "web-host.json",
+    ]
+    .iter()
+    .any(|name| {
+        !matches!(std::fs::symlink_metadata(root.join(name)),
+            Err(error) if error.kind() == ErrorKind::NotFound)
+    });
+    if used {
+        return Ok(());
+    }
+    std::fs::create_dir_all(root)?;
+    match std::fs::File::create_new(root.join(NEW_CLIENTS)) {
+        Ok(file) => Ok(file.sync_all()?),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// While this file is there, new clients begin without rights.
+pub(crate) const NEW_CLIENTS: &str = "new-clients-read-only";
 
 impl RemoteAccess {
     pub(crate) fn with_access_marker(mut self, path: PathBuf) -> anyhow::Result<Self> {
@@ -76,12 +104,15 @@ impl RemoteAccess {
             return false;
         }
         client.actors.insert(actor.to_owned());
+        self.note_seen(&mut state, id);
         true
     }
 
     pub(crate) fn unbind_actor(&self, id: &str, actor: &str) {
-        if let Some(client) = self.state.lock().unwrap().clients.get_mut(id) {
-            client.actors.remove(actor);
+        let mut state = self.state.lock().unwrap();
+        let client = state.clients.get_mut(id);
+        if client.is_some_and(|client| client.actors.remove(actor)) {
+            self.note_seen(&mut state, id);
         }
     }
 
@@ -111,6 +142,24 @@ impl RemoteAccess {
         })
     }
 
+    /// The clients that need a decision of the owner, also those that are away.
+    pub(crate) fn waiting(&self, engine: &Engine) -> Vec<Value> {
+        let state = self.state.lock().unwrap();
+        let mut waiting = state
+            .clients
+            .iter()
+            .filter(|(_, client)| client.waiting || client.grant.needs_decision(engine))
+            .collect::<Vec<_>>();
+        waiting.sort_unstable_by_key(|(id, _)| *id);
+        waiting
+            .into_iter()
+            .map(|(id, client)| {
+                json!({"id":id, "name":client.device.as_ref().or(client.label.as_ref()),
+                "connected":!client.actors.is_empty()})
+            })
+            .collect()
+    }
+
     pub(crate) fn client_access(&self, engine: &Engine) -> Value {
         let state = self.state.lock().unwrap();
         let mut ids = state.clients.keys().collect::<Vec<_>>();
@@ -119,8 +168,9 @@ impl RemoteAccess {
         let clients = ids
             .iter()
             .map(|&id| {
-                let Client { grant, actors, device, .. } = &state.clients[id];
+                let Client { grant, actors, device, label, waiting, seen, .. } = &state.clients[id];
                 let hold = grant.hold(engine);
+                let waiting = *waiting || grant.needs_decision(engine);
                 let stale = hold.is_some();
                 let role = if grant.is_full() {
                     "full"
@@ -129,7 +179,7 @@ impl RemoteAccess {
                 } else {
                     "musician"
                 };
-                json!({"id":id, "device":device, "role":role, "stale":stale, "hold":hold, "connections":actors.len(),
+                json!({"id":id, "device":device, "label":label, "waiting":waiting, "role":role, "stale":stale, "hold":hold, "connections":actors.len(), "seen":seen,
                 "main_faders":!stale && grant.main_faders(),
                 "strips":if stale {&[]} else {grant.selection()}})
             })
@@ -203,15 +253,29 @@ impl RemoteAccess {
         if !grant.is_full() && !state.read_only_default && state.password.is_none() {
             anyhow::ensure!(
                 body["protect_new"] == true,
-                "Confirm that new clients will start read-only."
+                "Confirm that new devices can only view."
             );
         }
         self.guard_new_clients(&mut state, &grant)?;
+        let room = self.devices_file.is_some() && self.room_for_device(&state);
         let client = state.clients.get_mut(id).expect("checked above");
         let before = std::mem::replace(&mut client.grant, grant.clone());
+        let waited = std::mem::replace(&mut client.waiting, false);
+        let stays = client.keeper.filter(|_| room && client.device.is_none());
+        if let Some(keeper) = stays {
+            let name = client.label.as_deref().unwrap_or_default();
+            client.device = Some(super::devices::plain_name(name));
+            client.browser = keeper == Keeper::Browser;
+        }
         if client.device.is_some() {
             if let Err(error) = self.save_devices(&state) {
-                state.clients.get_mut(id).expect("checked above").grant = before;
+                let client = state.clients.get_mut(id).expect("checked above");
+                client.grant = before;
+                client.waiting = waited;
+                if stays.is_some() {
+                    client.device = None;
+                    client.browser = false;
+                }
                 return Err(error);
             }
         }

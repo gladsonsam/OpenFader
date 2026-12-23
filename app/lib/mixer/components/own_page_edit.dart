@@ -20,12 +20,16 @@ extension OwnPageEdit on OwnPageState {
   Rect _screenRect(int screen) {
     final pager = _global(_pager);
     final width = pager.width / _shown;
-    return Rect.fromLTWH(
+    final rect = Rect.fromLTWH(
       pager.left + (screen - _at) * width,
       pager.top,
       width,
       pager.height,
     );
+    final framed = _framed;
+    return framed == null
+        ? rect
+        : _Frame.inset(framed, screen).deflateRect(rect);
   }
 
   Rect _tileRect(PagePiece tile) {

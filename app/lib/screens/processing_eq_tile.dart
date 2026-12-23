@@ -138,9 +138,15 @@ class _EqValueTileState extends State<_EqValueTile> {
             decreasedValue: enabled
                 ? (v - step).clamp(widget.min, widget.max).toStringAsPrecision(3)
                 : null,
-            hint: enabled
-                ? (reset != null ? 'Double-tap to reset to $reset' : null)
-                : widget.unavailableReason,
+            hint: enabled ? null : widget.unavailableReason,
+            customSemanticsActions: enabled && reset != null
+                ? {
+                    const CustomSemanticsAction(label: 'Reset'): () {
+                      widget.onFocus?.call();
+                      widget.onChanged(reset);
+                    },
+                  }
+                : null,
             onIncrease: enabled ? () => nudge(step) : null,
             onDecrease: enabled ? () => nudge(-step) : null,
             child: ConsoleFocus(onTap: enabled ? widget.onFocus : null, onStep: enabled ? (up) => nudge(up ? step : -step) : null, child: GestureDetector(

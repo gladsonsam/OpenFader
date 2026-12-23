@@ -7,11 +7,16 @@ use std::time::{Duration, Instant};
 
 /// A new reading normally arrives well before this.
 const READ_SOON: Duration = Duration::from_millis(500);
+/// How old a value is read again while nobody looks, and how long it stays.
+pub(crate) const REST_RENEW_AFTER: Duration = Duration::from_secs(20);
+const REST_TTL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy)]
 pub(crate) struct Observed {
     at: Instant,
     doubted: Option<Instant>,
+    /// Nobody looks, so it is read again later than usual.
+    resting: bool,
 }
 
 impl Observed {
@@ -19,6 +24,7 @@ impl Observed {
         Self {
             at: Instant::now(),
             doubted: None,
+            resting: false,
         }
     }
 
@@ -40,8 +46,15 @@ impl Observed {
         self.doubted.is_none() && self.at.elapsed() < ttl
     }
 
+    /// While nobody looks, a value stays longer than its time. It still decides
+    /// about no write then.
+    pub(crate) fn rest(&mut self, resting: bool) {
+        self.resting = resting;
+    }
+
     /// Good enough to show while it is read again.
     pub(crate) fn shown(&self, ttl: Duration) -> bool {
+        let ttl = if self.resting { ttl.max(REST_TTL) } else { ttl };
         self.doubted.unwrap_or(self.at).elapsed() < ttl
     }
 

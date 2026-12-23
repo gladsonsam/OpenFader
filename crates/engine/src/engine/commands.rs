@@ -227,9 +227,12 @@ impl Engine {
                 | Cmd::Offline { .. }
         );
         if connecting {
+            // A prepared show on its way to the mixer ends for this.
+            let leaving = cmd.leaves_mixer().then(|| self.prepared.leave());
             let completed = self
-                .run_connection_intent(async {
+                .run_connection_intent(async move {
                     let _session = self.command_session.write().await;
+                    drop(leaving);
                     if !self.check_command_epoch(writer, session) {
                         return;
                     }
@@ -486,6 +489,9 @@ impl Engine {
             Cmd::SceneFile { request_id, action } => {
                 Ok(Some(self.scene_file_result(request_id, action, writer).await))
             }
+            Cmd::Prepare { request_id, action } => Ok(Some(
+                self.apply_prepare(request_id, action, writer, policy_revision, out).await,
+            )),
             // Guarded recalls try the routing, native and library lanes
             // together. Never queue a live recall behind a soundcheck.
             Cmd::LocalLibraryRecall(request) => Ok(self

@@ -216,7 +216,9 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
                         constraints.maxHeight,
                       );
                       return Semantics(
-                        label: 'Local Graphic EQ curve. Use the band selector and gain slider to adjust individual bands.',
+                        container: true,
+                        label: 'Graphic EQ curve',
+                        hint: 'Draw a curve, or set each band with Band and Gain below.',
                         child: U4GraphTouchSurface(
                           onDown: (event) => _drawDown(event, size),
                           onMove: (event) {

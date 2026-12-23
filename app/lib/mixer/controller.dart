@@ -27,6 +27,7 @@ import 'mixer_setup.dart';
 import 'store.dart' show MixerBusRole;
 import 'strip_layout.dart';
 import 'surface_layout.dart';
+import 'page_fit.dart';
 import 'page_layout.dart';
 import 'pan_control.dart';
 
@@ -194,6 +195,7 @@ class MixerController extends ChangeNotifier {
   void touch(int pointer, bool down) =>
       down ? _touches.add(pointer) : _touches.remove(pointer);
   void clearTouches() => _touches.clear();
+  bool get touched => faderTouchActive.value || _touches.isNotEmpty;
   bool touchedBeside(int? pointer) =>
       faderTouchActive.value || _touches.any((other) => other != pointer);
 
@@ -242,6 +244,17 @@ class MixerController extends ChangeNotifier {
   /// home lands on the same mixer view.
   double scrollOffset = 0;
 
+  /// What pages built from pieces have to fit, as the mixer page found it.
+  PageFit? pageFit;
+  ({PageLayout from, PageFit fit, PageLayout page})? _fitted;
+
+  /// The same once the window has come to rest.
+  void fitPages(PageFit fit) {
+    if (_disposed || fit == pageFit) return;
+    pageFit = fit;
+    notifyListeners();
+  }
+
   /// The screen each page built from pieces was left on.
   final pageScreens = <String, int>{};
   bool _disposed = false;
@@ -255,6 +268,12 @@ class MixerController extends ChangeNotifier {
     _maybeRestoreSelection();
   }
   bool get demo => store.engine.driver == 'sim';
+
+  /// A show is open for a mixer that is not here.
+  bool get prepared => store.engine.prepared;
+
+  /// There is no name of a mixer to show as connected.
+  bool get noMixer => store.engine.noMixer;
   bool get connected => store.engine.connected && !store.lastKnown;
   String get connectionDisplayName {
     final model = store.engine.model.trim();

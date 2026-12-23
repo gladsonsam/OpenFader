@@ -36,6 +36,19 @@ pub struct FxModel {
 }
 include!("schema/fx.rs");
 
+impl FxModel {
+    /// The position of the parameter that follows a tapped tempo: the time of a
+    /// delay, else the speed of a modulation.
+    pub fn tap_target(self) -> Option<usize> {
+        let find = |labels: &[&str], unit: &str| {
+            self.params
+                .iter()
+                .position(|p| labels.contains(&p.label) && p.unit_symbol() == unit)
+        };
+        find(&["TIME"], "ms").or_else(|| find(&["SPEED", "LO SPEED"], "Hz"))
+    }
+}
+
 impl FxParameter {
     pub fn encode(self, v: f32) -> anyhow::Result<OscType> {
         anyhow::ensure!(

@@ -199,7 +199,7 @@ impl Engine {
             }
             self.notify.notify_one();
         } else {
-            self.broadcast_controls(moved, whole);
+            self.broadcast_controls(moved, &controls, whole);
         }
         sync.destination_controls = controls;
         sync.destination_extras = Some(extras);

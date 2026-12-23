@@ -21,6 +21,9 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
   Future<void>? _connecting;
   bool _stopping = false;
 
+  /// Counts what was asked to change about the access of other devices.
+  int adminChanges = 0;
+
   // Lease a client per concurrent read. Timing out a slow take list must
   // never cancel a live status request or a command on the same host.
   final _idleReads = <HttpClient>[];
@@ -222,7 +225,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     throw StateError(
-      'Could not discover a secure recorder host (launch PID ${process.pid}).',
+      'Could not find a secure recorder (launch PID ${process.pid}).',
     );
   }
 
@@ -248,10 +251,10 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
           .join()
           .timeout(const Duration(seconds: 3));
       final value = jsonDecode(text);
-      if (value is! Map) throw const FormatException('Invalid host response');
+      if (value is! Map) throw const FormatException('Invalid response');
       if (response.statusCode != 200 || (post && value['ok'] != true)) {
         throw StateError(
-          '${value['error'] ?? 'Host returned HTTP ${response.statusCode}'}',
+          '${value['error'] ?? 'Recorder returned HTTP ${response.statusCode}'}',
         );
       }
       return Map<String, dynamic>.from(value);
@@ -288,7 +291,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
       final text = await utf8.decoder.bind(response).join().timeout(ioTimeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException(
-          'Recorder host returned HTTP ${response.statusCode}: $text',
+          'Recorder returned HTTP ${response.statusCode}: $text',
         );
       }
       final value = jsonDecode(text);
@@ -302,6 +305,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
     String path, {
     Map<String, dynamic>? body,
   }) => _withClient(body == null, (client) async {
+      if (body != null) adminChanges++;
       final uri = endpoint.resolve('/api/remote/v1/$path');
       final request =
           await (body == null ? client.getUrl(uri) : client.postUrl(uri))
@@ -365,7 +369,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
         }
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
-      throw StateError('The local recorder host did not finish shutting down.');
+      throw StateError('The recorder did not finish shutting down.');
     } catch (_) {
       _stopping = false;
       rethrow;
@@ -373,7 +377,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
   }
 
   Future<void> _connect() {
-    if (_stopping) throw StateError('The desktop host is shutting down.');
+    if (_stopping) throw StateError('OpenFader is shutting down.');
     return _connecting ??= _open().whenComplete(() => _connecting = null);
   }
 
@@ -422,7 +426,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
   Future<void> cmd(String clientId, String json) async {
     final socket = _socket;
     if (_stopping || socket == null || socket.readyState != WebSocket.open) {
-      throw StateError('Host disconnected. No command sent.');
+      throw StateError('Recorder disconnected. No command sent.');
     }
     checkHostCommand(json);
     socket.add(json);

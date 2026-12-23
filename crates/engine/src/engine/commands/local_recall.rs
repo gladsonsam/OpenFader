@@ -324,6 +324,8 @@ impl Engine {
                 .try_lock()
                 .map_err(|_| anyhow!(BUSY))?;
             let _library = self.lib_lock.try_lock().map_err(|_| anyhow!(BUSY))?;
+            self.begin_presses();
+            self.prepared.forget_undo();
             revision = self.lib_revision.load(Ordering::Acquire);
             let (scene, strips) = self.reviewed_scene(&req.scene, &req.driver)?;
             let protected = match &req.scene.show {
@@ -389,9 +391,7 @@ impl Engine {
             let glides = std::mem::take(&mut done.glides);
             if !glides.is_empty() {
                 // Known before the lanes open for the next command.
-                let started = Glide::new(glides);
-                *self.glide.lock().unwrap() = Some(started.clone());
-                glide = Some(started);
+                glide = Some(self.begin_glide(glides));
             }
             Ok(done)
         }

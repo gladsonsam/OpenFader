@@ -557,6 +557,16 @@ class FakeSimEngine implements EngineApi {
           },
         }));
         return;
+      case 'prepare':
+        _mailbox.add(jsonEncode({
+          'type': 'prepare_result',
+          'request_id': c['request_id'],
+          'result': {
+            'ok': false,
+            'message': 'Shows for a mixer require the local Rust engine.',
+          },
+        }));
+        return;
       case 'mixer_name':
         _mailbox.add(jsonEncode({
           'type': 'mixer_name_result',
@@ -657,7 +667,7 @@ class FakeSimEngine implements EngineApi {
             'request_id': c['request_id'],
             'list': [],
             'scanned_at': 0,
-            'error': 'Server discovery is unavailable in the fallback engine.',
+            'error': 'Searching for computers is unavailable in the fallback engine.',
           });
         }
         _emit({'type': 'devices', 'list': [], 'scanned_at': 0});

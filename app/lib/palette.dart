@@ -69,17 +69,27 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   static final _own = <(String, bool, bool), Color>{};
 
   /// A chosen colour, lighter or darker until it can be read on the page.
-  Color _ownAccent() => _own.putIfAbsent((accentName, isLight, contrast), () {
-    var color = HSLColor.fromColor(accentOfCode(accentName));
+  Color _ownAccent() => _own.putIfAbsent(
+    (accentName, isLight, contrast),
+    () => _clear(accentOfCode(accentName), background),
+  );
+
+  static final _signals = <(Color, bool), Color>{};
+
+  /// [tint] itself where it can be read on [ground], or else its nearest step.
+  Color _clear(Color tint, Color ground) {
+    var color = HSLColor.fromColor(tint);
     final least = contrast ? 7.0 : 4.5;
-    while (_ratio(color.toColor(), background) < least &&
+    var result = tint;
+    while (_ratio(result, ground) < least &&
         (isLight ? color.lightness > 0 : color.lightness < 1)) {
       color = color.withLightness(
         (color.lightness + (isLight ? -.02 : .02)).clamp(0, 1),
       );
+      result = color.toColor();
     }
-    return color.toColor();
-  });
+    return result;
+  }
 
   Color get arrangementLane => pair(0xff171717, 0xffc8c8c8, 0xff171717, 0xffffffff);
   Color get arrangementLaneAlt => pair(0xff191919, 0xffbebebe, 0xff191919, 0xffececec);
@@ -139,7 +149,7 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get solo => pair(0xfff5c542, 0xfff7b500);
   Color get onDanger => const Color(0xffffffff);
   Color get onSolo => const Color(0xff272000);
-  Color get bus => pair(0xff4aa8ff, 0xff0d3f8a, 0xff6bb8ff, 0xff0b3a80);
+  Color get bus => pair(0xff4aa8ff, 0xff0b3677, 0xff6bb8ff, 0xff0b3a80);
   Color get over => pair(0xff3d1006, 0xff7c140b);
   Color get greenBack => pair(0xff1a2a00, 0xff1c1c1c);
   Color get slot => pair(0xff161616, 0xffc8c8c8, 0xff000000, 0xffffffff);
@@ -155,12 +165,12 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get eqPreviewCurve => const Color(0xfff6f9e4);
   Color get eqBg => inset ? const Color(0xff101010) : const Color(0xff1f2314);
   Color get comp => pair(0xffff4b06, 0xffff4b06, 0xffff6a30, 0xffff6a30);
-  Color get phantom => pair(0xffef5548, 0xff870c05, 0xffff7a6e, 0xff870c05);
+  Color get phantom => pair(0xffef5548, 0xff750a04, 0xffff7a6e, 0xff870c05);
   Color get processingBlue => const Color(0xff59b0c4);
   Color get processingPurple => const Color(0xffa285d6);
   Color get errorContainer => pair(0xff3b1414, 0xfff8d8d2);
   Color get onErrorContainer => pair(0xffffb4a9, 0xff7c140b);
-  Color get success => pair(0xffa8e05f, 0xff0a4a18);
+  Color get success => pair(0xffa8e05f, 0xff094316);
   Color get successContainer => pair(0xff1a2a12, 0xffcfe8d3);
   Color get onSuccessContainer => pair(0xffbce996, 0xff0a4a18);
   Color get overlay => text.withValues(alpha: .08);
@@ -168,7 +178,7 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   /// White on white cannot be seen without it.
   Color? get panKnobEdge => isLight && contrast ? capBorder : null;
   Color get panGrip => pair(0xff8e8e8a, 0xff7a7a7a, 0xff8e8e8a, 0xff5a5a5a);
-  Color get capBorder => pair(0xff555555, 0xff2a2a2a, 0xffc8c8c8, 0xff000000);
+  Color get capBorder => pair(0xff636363, 0xff2a2a2a, 0xffc8c8c8, 0xff000000);
   Color get faderSlot => pair(0xff161616, 0xff161616, 0xff161616, 0xff000000);
   Color get faderSlotBorder => pair(0xff2a2a2a, 0xff161616, 0xff8c8c8c, 0xff000000);
   Color get faderAccent => isLight ? text : accentFill;
@@ -262,15 +272,24 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   /// What is off is dimmed on black only; on grey it could not be read.
   double dimmed(double dark) => isLight ? 1 : dark;
 
-  /// A signal colour as text, icon or line, dark enough for the page.
-  Color readable(Color tint) => isLight ? Color.lerp(tint, text, .55)! : tint;
+  /// A signal colour as text, icon or line: dark enough for the grey page, or
+  /// light enough for a dark key.
+  Color readable(Color tint) => isLight
+      ? Color.lerp(tint == meterRed ? mute : tint, text, .55)!
+      : tint == mute || tint == meterRed
+      ? _redInk
+      : _signals.putIfAbsent((tint, contrast), () => _clear(tint, keyFill));
+
+  /// The red of a mute as text. The fill is too dark for that on black.
+  Color get _redInk =>
+      contrast ? const Color(0xffff7a6e) : const Color(0xfff66150);
 
   /// Text on a key filled with a colour that is not the accent.
   Color onFill(Color fill) => isLight ? inkOn(fill) : onAccent;
 
   /// Around a filled key and a switch, as a bright fill is close to the grey.
   Color? keyEdge(Color fill) =>
-      isLight ? Color.lerp(fill, const Color(0xff000000), .6) : null;
+      isLight ? Color.lerp(fill, const Color(0xff000000), .67) : null;
   Color? get switchEdge => isLight ? keyBorder : null;
 
   /// One step heavier on grey.
@@ -320,7 +339,7 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get tileBg => control;
   Color get tileBorder => line;
   Color get textSecondary => pair(0xffc8c8c8, 0xff000000, 0xffffffff, 0xff000000);
-  Color get textSubtle => pair(0xff808080, 0xff202020, 0xffd0d0d0, 0xff000000);
+  Color get textSubtle => pair(0xff929292, 0xff202020, 0xffd0d0d0, 0xff000000);
   Color get meterGreen => meter;
   Color get meterAmber => pair(0xffe0a400, 0xffffb400);
   Color get meterRed => pair(0xffd63a2c, 0xffff3b28);

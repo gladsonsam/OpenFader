@@ -10,7 +10,7 @@ use futures::{
     StreamExt,
 };
 use openfader_engine::{parse_cmd, Cmd, Engine};
-use std::{collections::HashSet, time::Instant};
+use std::{collections::HashMap, time::Instant};
 
 /// What the client sends, for as long as somebody can answer.
 pub(super) type Incoming = TakeUntil<SplitStream<WebSocket>, tokio::sync::oneshot::Receiver<()>>;
@@ -39,7 +39,8 @@ pub(super) struct Inbox {
     /// The moves on their way to the mixer, one of each control. Each ends
     /// with its control.
     moving: FuturesUnordered<BoxFuture<'static, String>>,
-    controls: HashSet<String>,
+    /// True for a level, false for a switch.
+    controls: HashMap<String, bool>,
     /// The frame that was handed out last.
     current: Option<Waiting>,
     gone: tokio::sync::watch::Sender<Gone>,
@@ -78,6 +79,7 @@ fn monitor_write(text: &str) -> Option<Cmd> {
         && !text.contains("gain_compensation")
         && !text.contains("monitor_group")
         && !text.contains("local_library_recall")
+        && !text.contains("prepare")
         && !text.contains("\\u")
     {
         return None;
@@ -95,6 +97,7 @@ fn monitor_write(text: &str) -> Option<Cmd> {
         Cmd::GainCompensation(req) if req.operation == "apply" => Some(cmd),
         Cmd::MonitorGroup(req) if req.operation == "move" => Some(cmd),
         Cmd::LocalLibraryRecall(_) => Some(cmd),
+        Cmd::Prepare { action, .. } if action.uses_mixer() => Some(cmd),
         _ => None,
     }
 }
@@ -113,6 +116,11 @@ fn stops(active: &Cmd, text: &str) -> bool {
         (Cmd::LocalLibraryRecall(req), Ok(Cmd::NativeLibraryCancel { request_id })) => {
             req.request_id == request_id
         }
+        (Cmd::Prepare { request_id: active, .. }, Ok(Cmd::NativeLibraryCancel { request_id })) => {
+            *active == request_id
+        }
+        // Leaving the mixer does not wait for a show that is being sent.
+        (Cmd::Prepare { .. }, Ok(cmd)) => cmd.leaves_mixer(),
         (Cmd::FxParamGuarded(req), Ok(Cmd::FxPresetCancel(cancel))) => cancel.cancels(req),
         (Cmd::ProcessorGroup(req), Ok(Cmd::ProcessorGroup(cancel))) => cancel.cancels(req),
         (Cmd::LocalGroup(req), Ok(Cmd::LocalGroup(cancel))) => cancel.cancels(req),
@@ -123,9 +131,9 @@ fn stops(active: &Cmd, text: &str) -> bool {
     }
 }
 
-/// A mute must not wait for a recall that fades.
+/// A mute must not wait for a recall that fades, or for a prepared show.
 fn silences(active: &Cmd, text: &str) -> bool {
-    matches!(active, Cmd::LocalLibraryRecall(_))
+    matches!(active, Cmd::LocalLibraryRecall(_) | Cmd::Prepare { .. })
         && text.contains("mute")
         && matches!(
             parse_cmd(text),
@@ -145,7 +153,7 @@ impl Inbox {
             writer,
             waiting: VecDeque::new(),
             moving: FuturesUnordered::new(),
-            controls: HashSet::new(),
+            controls: HashMap::new(),
             current: None,
             gone: tokio::sync::watch::Sender::new(Gone::Not),
         }
@@ -182,7 +190,7 @@ impl Inbox {
                 }
                 frame = self.rx.next(), if open && !full => {
                     let moved = self.take(frame);
-                    if let Some(control) = moved.filter(|moved| self.controls.contains(moved)) {
+                    if let Some(control) = moved.filter(|moved| self.controls.contains_key(moved)) {
                         self.engine.note_newer_move(&self.writer, control);
                     }
                 }
@@ -196,11 +204,47 @@ impl Inbox {
             let Some(control) = frame.control.as_ref().filter(|_| frame.level) else {
                 return (index == 0 && self.moving.is_empty()).then_some(index);
             };
-            if self.moving.len() < MAX_MOVING && !self.controls.contains(control) {
+            if self.free(control) {
                 return Some(index);
             }
         }
         None
+    }
+
+    /// Whether a move of this level can start. A mute goes before it.
+    fn free(&self, control: &str) -> bool {
+        self.moving.len() < MAX_MOVING
+            && !self.controls.contains_key(control)
+            && self.controls.values().all(|level| *level)
+    }
+
+    fn start(&mut self, control: String, text: Utf8Bytes, received: Instant, level: bool) {
+        let (engine, writer) = (self.engine.clone(), self.writer.clone());
+        self.controls.insert(control.clone(), level);
+        self.moving.push(Box::pin(async move {
+            engine.handle_json_made(&writer, &text, received).await;
+            control
+        }));
+    }
+
+    /// Start the levels that need not wait for the show that is being sent.
+    /// The show leaves alone what somebody moves.
+    fn go_past(&mut self) {
+        let mut index = 0;
+        while let Some(frame) = self.waiting.get(index) {
+            if monitor_write(&frame.text).is_some() {
+                // It may set the same levels, and it was asked for before.
+                return;
+            }
+            let control = frame.control.clone().filter(|_| frame.level);
+            let Some(control) = control.filter(|control| self.free(control)) else {
+                index += 1;
+                continue;
+            };
+            if let Some(frame) = self.waiting.remove(index) {
+                self.start(control, frame.text, frame.received, true);
+            }
+        }
     }
 
     fn full(&self) -> bool {
@@ -260,12 +304,7 @@ impl Inbox {
         let Some(control) = control else { return };
         self.waiting
             .retain(|frame| frame.control.as_ref() != Some(&control));
-        let (engine, writer) = (self.engine.clone(), self.writer.clone());
-        self.controls.insert(control.clone());
-        self.moving.push(Box::pin(async move {
-            engine.handle_json_made(&writer, &text, received).await;
-            control
-        }));
+        self.start(control, text, received, false);
     }
 
     /// Run a command and note when the next ones come in, so that a move
@@ -300,11 +339,7 @@ impl Inbox {
         let (engine, writer) = (self.engine.clone(), self.writer.clone());
         let (text, received) = (frame.text, frame.received);
         if let Some(control) = frame.control.clone().filter(|_| frame.level) {
-            self.controls.insert(control.clone());
-            self.moving.push(Box::pin(async move {
-                engine.handle_json_made(&writer, &text, received).await;
-                control
-            }));
+            self.start(control, text, received, true);
             return true;
         }
         let work = engine.handle_json_made(&writer, &text, received);
@@ -317,6 +352,11 @@ impl Inbox {
         // This operation and its stop may both have queued behind a write.
         let mut stop = self.waiting.iter().position(|frame| stops(&active, &frame.text));
         let mut connected = self.open();
+        // Whoever sends a show still has the faders.
+        let past = matches!(active, Cmd::Prepare { .. });
+        if past && connected && stop.is_none() {
+            self.go_past();
+        }
         // Moves of one control take one place, so a long recall goes on while
         // somebody moves a fader.
         while connected && stop.is_none() && self.waiting.len() < MAX_WAITING && bytes < MAX_BYTES {
@@ -331,7 +371,14 @@ impl Inbox {
                         if stops(&active, &frame) {
                             stop = Some(self.waiting.len());
                         }
-                        self.keep(frame);
+                        let moved = self.keep(frame);
+                        if past && stop.is_none() {
+                            let moving = moved.filter(|moved| self.controls.contains_key(moved));
+                            if let Some(control) = moving {
+                                self.engine.note_newer_move(&self.writer, control);
+                            }
+                            self.go_past();
+                        }
                         bytes = self.waiting.iter().map(|frame| frame.text.len()).sum();
                     }
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
@@ -343,6 +390,9 @@ impl Inbox {
                 },
                 Some(control) = self.moving.next(), if !self.moving.is_empty() => {
                     self.controls.remove(&control);
+                    if past {
+                        self.go_past();
+                    }
                 }
                 () = &mut work => return true,
             }
@@ -351,18 +401,32 @@ impl Inbox {
         // to write while unable to observe the next cancellation or close.
         engine.interrupt_monitor_write(&writer, &active);
         if let Some(index) = stop {
-            if matches!(
-                active,
+            let consumed = match active {
                 Cmd::MixCopy(_)
-                    | Cmd::SendTapBatch(_)
-                    | Cmd::LocalLibraryRecall(_)
-                    | Cmd::FxParamGuarded(_)
-            ) {
+                | Cmd::SendTapBatch(_)
+                | Cmd::LocalLibraryRecall(_)
+                | Cmd::FxParamGuarded(_) => true,
+                // A new connection stops it too, and still has to run.
+                Cmd::Prepare { .. } => matches!(
+                    parse_cmd(&self.waiting[index].text),
+                    Ok(Cmd::NativeLibraryCancel { .. })
+                ),
+                _ => false,
+            };
+            if consumed {
                 // These cancellations have no reply and were consumed above.
                 self.waiting.remove(index);
             }
         }
-        work.await;
-        connected
+        // A move on its way can hold what this still waits for.
+        loop {
+            tokio::select! {
+                biased;
+                () = &mut work => return connected,
+                Some(control) = self.moving.next(), if !self.moving.is_empty() => {
+                    self.controls.remove(&control);
+                }
+            }
+        }
     }
 }

@@ -142,6 +142,10 @@ class Cmds {
   /// then. Everything else still arrives.
   static String quiet(bool on) => '{"cmd":"hello","quiet":$on}';
 
+  /// Whether this device shows an analyzer now. The host sends it no spectrum
+  /// otherwise.
+  static String spectrum(bool on) => '{"cmd":"hello","spectrum":$on}';
+
   /// Ask for all outputs again. The host sends only changes otherwise.
   static String wholeDestinations() =>
       '{"cmd":"hello","destination_changes":true}';
@@ -343,8 +347,20 @@ class Cmds {
   static String fxOn(int slot, bool on) =>
       '{"cmd":"fx_on","slot":$slot,"on":$on}';
 
-  static String offline(String model) =>
-      '{"cmd":"offline","model":${_q(model)}}';
+  /// Opens a model without a mixer. [fresh] forgets what was prepared so far.
+  static String offline(String driver, String model, {bool fresh = false}) =>
+      jsonEncode({
+        'cmd': 'offline',
+        'driver': driver,
+        'model': model,
+        if (fresh) 'fresh': true,
+      });
+  static String prepare(String requestId, Map<String, dynamic> action) =>
+      jsonEncode({
+        'cmd': 'prepare',
+        'request_id': requestId,
+        'action': action,
+      });
 
   static String busFader(
     int bus,

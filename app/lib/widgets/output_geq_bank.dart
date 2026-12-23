@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/destination_controls.dart';
@@ -142,6 +143,14 @@ class _OutputGeqBankState extends State<OutputGeqBank> {
         : '${value > 0 ? '+' : ''}${value.toStringAsFixed(band.decimals)}';
     final reset = band.allowsValue(0);
     final changed = reset && value != null && value != 0;
+    final clear = enabled && reset && move == null
+        ? () {
+            if (_begin(band) != null) {
+              _change(band, 0);
+              _release(band);
+            }
+          }
+        : null;
     final color = active || changed ? palette.accent : palette.textSecondary;
     return SizedBox(
       width: width,
@@ -166,16 +175,14 @@ class _OutputGeqBankState extends State<OutputGeqBank> {
                   ? const SizedBox.shrink()
                   : Semantics(
                       label: band.label,
-                      hint: enabled && reset ? 'Double-tap to reset' : null,
+                      customSemanticsActions: clear == null
+                          ? null
+                          : {
+                              const CustomSemanticsAction(label: 'Reset'):
+                                  clear,
+                            },
                       child: GestureDetector(
-                        onDoubleTap: enabled && reset && move == null
-                            ? () {
-                                if (_begin(band) != null) {
-                                  _change(band, 0);
-                                  _release(band);
-                                }
-                              }
-                            : null,
+                        onDoubleTap: clear,
                         child: Stack(
                           alignment: Alignment.center,
                           children: [
@@ -271,20 +278,33 @@ class _OutputGeqBankState extends State<OutputGeqBank> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (scrollable) ...[
-                GestureDetector(
-                  onTapUp: (details) => reveal(details.localPosition.dx),
-                  onHorizontalDragUpdate: (details) =>
-                      reveal(details.localPosition.dx),
-                  child: SizedBox(
-                    height: AppDesign.controlHeight,
-                    child: CustomPaint(
-                      painter: _Overview(
-                        bands,
-                        palette.display,
-                        _scroll,
-                        total,
-                        _active?.band.id,
-                        _active?.shown,
+                ConsoleScrollMap(
+                  label: 'Shown bands',
+                  controller: _scroll,
+                  view: box.maxWidth,
+                  total: total,
+                  text: (from, to) {
+                    final last = bands.length - 1;
+                    final first = (from * bands.length).round().clamp(0, last);
+                    final end = (to * bands.length).round() - 1;
+                    return '${bands[first].label} to '
+                        '${bands[end.clamp(first, last)].label}';
+                  },
+                  child: GestureDetector(
+                    onTapUp: (details) => reveal(details.localPosition.dx),
+                    onHorizontalDragUpdate: (details) =>
+                        reveal(details.localPosition.dx),
+                    child: SizedBox(
+                      height: AppDesign.controlHeight,
+                      child: CustomPaint(
+                        painter: _Overview(
+                          bands,
+                          palette.display,
+                          _scroll,
+                          total,
+                          _active?.band.id,
+                          _active?.shown,
+                        ),
                       ),
                     ),
                   ),

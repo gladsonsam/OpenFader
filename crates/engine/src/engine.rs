@@ -60,6 +60,7 @@ mod metadata;
 mod models;
 mod offline;
 mod output_levels;
+mod prepared;
 mod poll_catalogue;
 mod poll_lanes;
 mod poll_reads;
@@ -84,7 +85,7 @@ use cache::*;
 use discovery::{device_row, push_row};
 pub use discovery::{DeviceScanner, RealScanner};
 use library_status::*;
-use mailbox::{rt_slot_key, ClientEntry, RtSlots};
+use mailbox::{rt_slot_key, ClientEntry, RtSlot, RtSlots};
 pub use mailbox::{ClientHandle, ClientMailbox};
 pub use models::{
     check_filename, now_unix, param_scope_group, validate_scene_n, EngineConfig, LinkState,
@@ -292,6 +293,8 @@ pub struct Engine {
     native_lane: Mutex<()>,
     /// The levels of a recall that are still on their way.
     glide: std::sync::Mutex<Option<Arc<scene_recall::Glide>>>,
+    /// The mutes that somebody pressed since the last recall began.
+    presses: std::sync::Mutex<Option<Arc<scene_recall::Presses>>>,
     fx_preset_stops: commands::FxPresetStops,
     processor_groups: commands::ProcessorGroups,
     local_groups: commands::LocalGroups,
@@ -367,6 +370,9 @@ pub struct Engine {
     read_failures: RwLock<ReadFailures>,
     /// R2 offline-editing state.
     offline: RwLock<OfflineState>,
+    /// The model that is open to prepare a show, instead of a mixer.
+    offline_desk: RwLock<Option<Arc<crate::drivers::OfflineDesk>>>,
+    prepared: prepared::Prepared,
     /// R2 visible strips (most-recent `focus`, capped): the poller's
     /// visible-group lane serves these strips' EQ/dyn/sends first.
     visible: RwLock<Vec<u16>>,
@@ -393,8 +399,8 @@ pub struct Engine {
     /// Lane splitter tick: alternates the background reservation (see
     /// [`Engine::poll_tick`]).
     lane_tick: AtomicU64,
-    /// Counts the poller ticks while every client is quiet.
-    quiet_tick: AtomicU64,
+    /// Told when somebody looks at a client again.
+    looked_at: Notify,
     /// R2 poller pipelining: max concurrent driver queries per tick
     /// (`None` in config = per-driver default).
     poll_inflight: Option<usize>,
@@ -571,6 +577,7 @@ impl Engine {
             lib_lock: Mutex::new(()),
             native_lane: Mutex::new(()),
             glide: Default::default(),
+            presses: Default::default(),
             fx_preset_stops: Default::default(),
             processor_groups: Default::default(),
             local_groups: Default::default(),
@@ -608,6 +615,8 @@ impl Engine {
             control_recoveries: Arc::default(),
             read_failures: RwLock::new(HashMap::new()),
             offline: RwLock::new(OfflineState::default()),
+            offline_desk: RwLock::new(None),
+            prepared: Default::default(),
             visible: RwLock::new(Vec::new()),
             open_fx: AtomicU8::new(0),
             read_first: RwLock::new(Vec::new()),
@@ -619,7 +628,7 @@ impl Engine {
             prio_taken: AtomicU64::new(0),
             prio_armed: AtomicBool::new(false),
             lane_tick: AtomicU64::new(0),
-            quiet_tick: AtomicU64::new(0),
+            looked_at: Notify::new(),
             poll_inflight: config.poll_inflight,
             rtt_ema_us: AtomicU64::new(0),
             scanner,

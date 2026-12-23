@@ -143,7 +143,12 @@ class _InputAssignments extends StatelessWidget {
             tilePadding: EdgeInsets.zero,
             childrenPadding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
             shape: const Border(),
-            title: Row(children: [
+            title: Semantics(
+                button: true,
+                label: 'Groups',
+                value: selected.join(', '),
+                excludeSemantics: true,
+                child: Row(children: [
               const ConsoleText('Groups', role: ConsoleTextRole.sectionTitle),
               const SizedBox(width: 8),
               Expanded(
@@ -152,7 +157,7 @@ class _InputAssignments extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.right,
                       style: consoleTextStyle(context, ConsoleTextRole.caption).copyWith(color: ConsolePalette.of(context).mutedText))),
-            ]),
+            ])),
             children: [
               for (final row in rows)
                 Padding(padding: const EdgeInsets.only(top: 8), child: row),
@@ -358,7 +363,7 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
                                     ? () {}
                                     : () => choose(off))),
               if (settings.isNotEmpty)
-                Semantics(
+                MergeSemantics(child: Semantics(
                     expanded: _expanded,
                     child: ConsoleKey(
                         label: 'Settings',
@@ -367,7 +372,7 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
                         on: _expanded,
                         outlined: true,
                         onPressed: () =>
-                            setState(() => _expanded = !_expanded))),
+                            setState(() => _expanded = !_expanded)))),
             ]),
           ]),
       if (_expanded && settings.isNotEmpty) ...[
@@ -962,8 +967,7 @@ class _SendDestinationChoiceState extends State<_SendDestinationChoice> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        Semantics(
-          label: '${control.destinationName} ${control.label}',
+        MergeSemantics(child: Semantics(
           hint: 'Shared by all inputs feeding this destination',
           child: ConsoleSelect<double>(
             key: ValueKey(control),
@@ -1005,7 +1009,7 @@ class _SendDestinationChoiceState extends State<_SendDestinationChoice> {
                     }
                   },
           ),
-        ),
+        )),
         ConsoleFeedback(message: _error),
       ],
     );

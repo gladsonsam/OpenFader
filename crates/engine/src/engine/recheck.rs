@@ -10,6 +10,8 @@ pub(super) const RECHECK_TICK: Duration = Duration::from_millis(50);
 const SHOWN_ROUND: f64 = 8.0;
 /// One round of everything else.
 const REST_ROUND: f64 = 50.0;
+/// How much longer a round takes while nobody looks.
+const UNSEEN: f64 = 6.0;
 /// Reads per second, whatever the size of the mixer. The round gets longer.
 const MOST_SHOWN: f64 = 120.0;
 const MOST: f64 = 200.0;
@@ -52,6 +54,9 @@ pub(super) struct Recheck {
     all: Vec<LoadRead>,
     shown: Round,
     rest: Round,
+    unseen: bool,
+    /// What is on the screens is read first when somebody looks again.
+    hurry: usize,
     last: Option<Instant>,
     running: tokio::task::JoinSet<()>,
 }
@@ -122,12 +127,22 @@ impl Engine {
         }
         let shown = (state.shown.reads.len() as f64 / SHOWN_ROUND).min(MOST_SHOWN);
         let rest = (state.rest.reads.len() as f64 / REST_ROUND).min(MOST - shown);
-        state.shown.earn(shown * passed);
-        state.rest.earn(rest * passed);
+        let unseen = self.all_quiet();
+        if std::mem::replace(&mut state.unseen, unseen) && !unseen {
+            state.hurry = state.shown.reads.len();
+        }
+        let pace = if unseen { passed / UNSEEN } else { passed };
+        let shown = if state.hurry > 0 { MOST_SHOWN } else { shown };
+        state.shown.earn(shown * pace);
+        state.rest.earn(rest * pace);
         // Far less than a load, so that a write never waits for these.
         let most = (self.load_inflight(&driver) / 2).max(1);
         while state.running.len() < most {
-            let Some(at) = state.shown.next().or_else(|| state.rest.next()) else {
+            let next = state.shown.next();
+            if next.is_some() {
+                state.hurry = state.hurry.saturating_sub(1);
+            }
+            let Some(at) = next.or_else(|| state.rest.next()) else {
                 break;
             };
             let engine = Arc::clone(self);

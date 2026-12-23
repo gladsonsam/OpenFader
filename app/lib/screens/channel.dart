@@ -236,6 +236,9 @@ abstract class ChannelStore extends ChangeNotifier
   bool? subgroupAssigned(int g);
   bool? muteGroupAssigned(int g);
   bool get locked;
+
+  /// What the lock offers now, or null while another device keeps it.
+  String? get lockAction;
   bool get focused;
 
   // --- tab + selection state ---
@@ -584,6 +587,8 @@ class _ChannelPageState extends State<ChannelPage> {
     if (step == null) return widget.mixerControls ?? const SizedBox.shrink();
     return Semantics(
       container: true,
+      explicitChildNodes: true,
+      label: 'Channel strip',
       customSemanticsActions: {
         const CustomSemanticsAction(label: 'Next channel'): () => step(1),
         const CustomSemanticsAction(label: 'Previous channel'): () => step(-1),

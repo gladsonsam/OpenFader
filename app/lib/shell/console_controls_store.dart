@@ -63,10 +63,10 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
   String? get _restriction => _editable
       ? null
       : app.blockedAccess.isNotEmpty
-      ? 'Read only while access limits are on.'
+      ? 'View only while access limits are on.'
       : engine.locks.values.any((owner) => owner != engine.clientId)
       ? 'Another device holds a channel lock.'
-      : 'Read only.';
+      : 'View only.';
   @override
   String? get receipt => _receipt;
   @override

@@ -1226,7 +1226,7 @@ Future<void> showButtonSteps(
   MixerController controller,
   ButtonPlace place,
   String id,
-) => showAnchoredPopover<void>(
+) => showAnchoredPopover<void>(label: 'Button', 
   anchor,
   (_) => ListenableBuilder(
     listenable: controller,
@@ -1467,7 +1467,7 @@ Future<void> showButtonActions(
   BuildContext anchor,
   MixerController controller,
 ) async {
-  final chosen = await showAnchoredPopover<ButtonAction>(
+  final chosen = await showAnchoredPopover<ButtonAction>(label: 'Choose an action', 
     anchor,
     (_) => _ActionList(buttonChoices(controller)),
   );

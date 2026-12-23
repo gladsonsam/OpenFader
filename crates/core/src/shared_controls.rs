@@ -1,4 +1,5 @@
-//! Settings that the whole mixer shares: monitor, talkback and oscillator.
+//! Settings that the whole mixer shares: monitor, talkback, oscillator and
+//! USB player.
 //!
 //! A provider names its settings and reads and writes them. This part keeps
 //! what was read, guards a change, and turns a signal off that was turned on
@@ -30,6 +31,9 @@ const RARE_ROUNDS: usize = 6;
 const CONFIRMED: u32 = 3;
 /// A lost packet must not leave a switch as it was.
 const ROUNDS: usize = 3;
+/// Further looks at a setting that takes a moment, before it is sent again.
+const SLOW_LOOKS: usize = 5;
+const SLOW_PAUSE: Duration = Duration::from_millis(100);
 /// A mixer that is gone must not hold up the end of the connection.
 const STOP_WITHIN: Duration = Duration::from_millis(1500);
 
@@ -39,8 +43,8 @@ type Admit<'a> = &'a (dyn Fn() -> anyhow::Result<()> + Send + Sync);
 /// and value, with straight lines between them.
 pub type Law = Vec<(f32, f32)>;
 
-/// One monitor, talkback or oscillator of the mixer. Its settings are the
-/// controls with this target and surface. Without any, the mixer lacks it.
+/// One monitor, talkback, oscillator or player of the mixer. Its settings are
+/// the controls with this target and surface. Without any, the mixer lacks it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Part {
     pub target: String,
@@ -66,7 +70,7 @@ impl Part {
     }
 }
 
-/// What a page for monitor, talkback and oscillator shows.
+/// What a page for monitor, talkback, oscillator and player shows.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MonitorPage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -76,11 +80,26 @@ pub struct MonitorPage {
     pub talkback: Vec<Part>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub oscillator: Vec<Part>,
+    /// Plays from a USB drive in the mixer, and may record to it. Its
+    /// `transport` setting is what it does now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub player: Vec<Part>,
 }
 
 impl MonitorPage {
     pub fn is_empty(&self) -> bool {
-        self.monitor.is_empty() && self.talkback.is_empty() && self.oscillator.is_empty()
+        self.monitor.is_empty()
+            && self.talkback.is_empty()
+            && self.oscillator.is_empty()
+            && self.player.is_empty()
+    }
+
+    pub fn parts(self) -> impl Iterator<Item = Part> {
+        self.monitor
+            .into_iter()
+            .chain(self.talkback)
+            .chain(self.oscillator)
+            .chain(self.player)
     }
 }
 
@@ -104,6 +123,9 @@ pub struct Setting {
     /// A switch that goes off before this setting changes.
     pub off_first: Option<String>,
     pub rare: bool,
+    /// The mixer needs a moment for this one, and may not be able to do it.
+    /// This is said then.
+    pub refused: Option<&'static str>,
     pub control: DestinationControl,
 }
 
@@ -114,6 +136,7 @@ impl Setting {
             bit: None,
             off_first: None,
             rare: false,
+            refused: None,
             control: DestinationControl {
                 active_when: None,
                 read_only: false,
@@ -457,7 +480,9 @@ impl SharedControls {
             }
         }
         let wanted = setting.native(live, value);
-        let read = self.change(desk, generation, path, live, wanted).await;
+        let read = self
+            .change(desk, generation, path, live, wanted, setting.refused)
+            .await;
         let mut state = self.state.lock().unwrap();
         ensure!(state.generation == generation, "Connection changed");
         let read = match read {
@@ -491,7 +516,7 @@ impl SharedControls {
     ) -> anyhow::Result<()> {
         let now = desk.read(path).await?;
         if now != 0. {
-            self.change(desk, generation, path, now, 0.).await?;
+            self.change(desk, generation, path, now, 0., None).await?;
         }
         self.note(path, 0., Instant::now());
         Ok(())
@@ -505,6 +530,7 @@ impl SharedControls {
         path: &str,
         before: f32,
         value: f32,
+        refused: Option<&'static str>,
     ) -> anyhow::Result<f32> {
         let admit = || -> anyhow::Result<()> {
             ensure!(self.current(generation), "Connection changed");
@@ -512,13 +538,22 @@ impl SharedControls {
         };
         for _ in 0..ROUNDS {
             desk.write(path, value, &admit).await?;
-            let read = desk.read(path).await?;
+            let mut read = desk.read(path).await?;
+            if refused.is_some() {
+                for _ in 0..SLOW_LOOKS {
+                    if read != before {
+                        break;
+                    }
+                    tokio::time::sleep(SLOW_PAUSE).await;
+                    read = desk.read(path).await?;
+                }
+            }
             if desk.agrees(path, value, read) {
                 return Ok(read);
             }
             ensure!(read == before, "Setting changed on the mixer");
         }
-        anyhow::bail!("The mixer did not change the setting")
+        anyhow::bail!(refused.unwrap_or("The mixer did not change the setting"))
     }
 
     /// Turn off what was turned on from here, before the connection ends.

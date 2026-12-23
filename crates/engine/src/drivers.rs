@@ -19,6 +19,7 @@
 mod descriptors;
 mod dl32s;
 mod dyn_driver;
+mod offline;
 mod prepared;
 mod registry;
 pub mod routing;
@@ -31,6 +32,7 @@ mod xair;
 pub use descriptors::*;
 pub use dyn_driver::DynDriver;
 use dyn_driver::impl_dyn_driver;
+pub use offline::*;
 pub use prepared::*;
 pub use registry::*;
 
