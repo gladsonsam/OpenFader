@@ -5,7 +5,14 @@ part of 'app_store.dart';
 typedef _UndoKey = ({int? ch, String output, String field});
 
 /// What a control was before a change that was made here, and after it.
-typedef _UndoValue = ({_UndoKey key, Object before, Object after});
+/// [moved] are the channels that a change of it moved, more than one for a
+/// linked pair.
+typedef _UndoValue = ({
+  _UndoKey key,
+  Object before,
+  Object after,
+  List<int>? moved,
+});
 
 /// A change that can still go on.
 class _OpenChange {
@@ -19,6 +26,10 @@ class _OpenChange {
   Object? press;
   final before = <_UndoKey, Object>{};
   double at = 0;
+
+  /// What the mixer made of it, read as soon as it has answered. What somebody
+  /// else moves after that is no part of it.
+  List<_UndoValue>? values;
   _OpenChange(this.part, this.shared);
 }
 
@@ -128,13 +139,18 @@ mixin _AppStoreUndo on _AppStoreContext {
       field,
       if (others is String) ...(jsonDecode(others) as Map).keys.cast<String>(),
     }) {
-      final before = _canUndo(id) ? settingOf(ch, id) : null;
+      // While the mixer is read again, what was shown is what comes back.
+      final before = _canUndo(id)
+          ? settingOf(ch, id) ?? (_maps.confirmed[ch]?[id])
+          : null;
       if (before == null) continue;
       change.before.putIfAbsent((ch: ch, output: '', field: id), () => before);
     }
     if (change.before.isEmpty) return;
     change.press ??= Zone.current[#undoPress];
-    change.at = _nowMs();
+    change
+      ..at = _nowMs()
+      ..values = null;
     _openChanges[id] = change;
   }
 
@@ -152,9 +168,14 @@ mixin _AppStoreUndo on _AppStoreContext {
     }
     if (change.before.isEmpty) return;
     change.press ??= Zone.current[#undoPress];
-    change.at = _nowMs();
+    change
+      ..at = _nowMs()
+      ..values = null;
     _openChanges[id] = change;
   }
+
+  List<int>? _undoMoves(_UndoKey key) =>
+      key.ch == null ? null : _inputScope(key.ch!, key.field)?.members;
 
   Object? _undoValue(_UndoKey key) {
     final ch = key.ch;
@@ -180,17 +201,26 @@ mixin _AppStoreUndo on _AppStoreContext {
       if (change.before.keys.any(
         (key) => key.ch != null && ps.isPending(_maps, key.ch!, key.field),
       )) {
-        change.at = now;
+        change
+          ..at = now
+          ..values = null;
         continue;
       }
       final rested = now - change.at;
-      if (held || rested < (atOnce ? _echoMs : _restMs)) continue;
-      final values = <_UndoValue>[
+      if (rested < _echoMs) continue;
+      final values = change.values ?? <_UndoValue>[
         for (final MapEntry(:key, value: before) in change.before.entries)
           if (_undoValue(key) case final after?
               when !sameSetting(after, before))
-            (key: key, before: before, after: after),
+            (
+              key: key,
+              before: before,
+              after: after,
+              moved: _undoMoves(key),
+            ),
       ];
+      if (values.isNotEmpty) change.values = values;
+      if (held || !atOnce && rested < _restMs) continue;
       if (values.isEmpty && rested < ps.confirmTimeoutMs) continue;
       _openChanges.remove(id);
       if (values.isNotEmpty) _keepUndo(change, values);
@@ -234,7 +264,12 @@ mixin _AppStoreUndo on _AppStoreContext {
       if (sameSetting(before, value.after)) {
         step.values.removeAt(at);
       } else {
-        step.values[at] = (key: value.key, before: before, after: value.after);
+        step.values[at] = (
+          key: value.key,
+          before: before,
+          after: value.after,
+          moved: value.moved,
+        );
       }
     }
   }
@@ -360,8 +395,11 @@ mixin _AppStoreUndo on _AppStoreContext {
     }
   }
 
+  /// The mixer may still do these, or do them the next time.
+  static const _undoLater = {'Not confirmed', 'Not read', 'Not possible now'};
+
   Future<String?> _takeBack(_UndoStep step) async {
-    final run = _undoRun;
+    final run = _undoRun, place = _undoSteps.length;
     final name = _stepName(step);
     if (step.values.any((value) => _undoValue(value.key) == null)) {
       _undoSteps.add(step);
@@ -373,7 +411,12 @@ mixin _AppStoreUndo on _AppStoreContext {
     for (final value in step.values) {
       final key = value.key, now = _undoValue(key);
       if (sameSetting(now, value.before)) continue;
-      if (!sameSetting(now, value.after)) {
+      final moved = _undoMoves(key);
+      if (!sameSetting(now, value.after) ||
+          // Linked or taken apart since, so it would move another channel.
+          moved != null &&
+              value.moved != null &&
+              !listEquals(moved, value.moved)) {
         stayed++;
         continue;
       }
@@ -385,6 +428,11 @@ mixin _AppStoreUndo on _AppStoreContext {
       failed ??= error;
     }
     if (failed != null) {
+      // The next Undo is for this one again, not for an older change.
+      if (_undoLater.contains(failed)) {
+        _undoSteps.insert(math.min(place, _undoSteps.length), step);
+        _nameUndo();
+      }
       return 'Not undone: $name. ${failed.replaceFirst(RegExp(r'\.$'), '')}.';
     }
     if (stayed == 0) return null;
