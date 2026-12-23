@@ -23,7 +23,7 @@ use std::{
 /// How long a verified solo observation stays servable to sync readers.
 pub const SOLO_CACHE_TTL: Duration = Duration::from_secs(5);
 /// Renewal cadence for the session-owned maintenance task.
-const SOLO_RENEW_EVERY: Duration = Duration::from_secs(1);
+const SOLO_RENEW_EVERY: Duration = Duration::from_millis(500);
 /// Less the time that reading all of them took, so none expires meanwhile.
 const SOLO_RENEW_AFTER: Duration = Duration::from_millis(3500);
 /// Reads at once. A slow network takes more, as far as the session allows.

@@ -23,6 +23,15 @@ impl Engine {
         }
     }
 
+    /// The state as observed. Rows are asked for only while one is missing,
+    /// such as right after a write.
+    pub(super) async fn known_state_message(&self) -> Event {
+        match self.observed_state_message(None) {
+            Event::State { strips, .. } if strips.is_empty() => self.state_message(None).await,
+            state => state,
+        }
+    }
+
     /// Collect the writer-tagged `state` broadcast for `out` (flushed after
     /// the unicast reply, mirroring the relay socket order).
     pub(super) async fn push_state_with_by(&self, by: &str, out: &mut Vec<Event>) {

@@ -32,7 +32,8 @@ const RETRY_LIMIT: Duration = Duration::from_millis(3000);
 const RETRY_RECENT: Duration = Duration::from_millis(1000);
 const RETRY_FIRST: Duration = Duration::from_millis(250);
 const RETRY_MIN: Duration = Duration::from_millis(40);
-const RETRY_MAX: Duration = Duration::from_millis(500);
+/// Above the round trip of a slow network, or every read there would repeat.
+const RETRY_MAX: Duration = Duration::from_millis(800);
 /// Repeats slow down to this pace, unless the round trip is longer.
 const RETRY_SLOWEST: Duration = Duration::from_millis(200);
 /// Time for a second reply to land before the address is read again.
@@ -46,6 +47,10 @@ const QUERY_WINDOW: usize = 128;
 const QUERY_WINDOW_NEAR: usize = 16;
 /// The round trip in microseconds from which on the whole window is open.
 const QUERY_WINDOW_FAR: u64 = 80_000;
+
+/// Nothing confirms a keepalive, and changes made on the mixer are missed
+/// without it. So it is sent more than once when the mixer is heard again.
+const KEEPALIVE_AGAIN: [Duration; 2] = [Duration::from_millis(100), Duration::from_millis(400)];
 
 struct ReadRetry {
     enabled: AtomicBool,
@@ -450,8 +455,8 @@ impl OscSession {
                     };
                     let received = std::time::Instant::now();
                     let at = (received - started).as_micros() as u64;
-                    retry.heard.store(at, Ordering::Relaxed);
-                    if silence.heard() {
+                    let first = retry.heard.swap(at.max(1), Ordering::Relaxed) == 0;
+                    if silence.heard() || first {
                         back.notify_one();
                     }
                     for msg in osc::flatten(packet) {
@@ -544,12 +549,17 @@ impl OscSession {
                 let mut ticker = keepalive_ticker(cfg.interval);
                 loop {
                     // A mixer that restarted has forgotten this client and
-                    // reports no changes until it hears from it again.
-                    tokio::select! {
-                        _ = ticker.tick() => {}
-                        () = back.notified() => {}
-                    }
+                    // reports no changes until it hears from it again. A new
+                    // session may have asked while the network was still away.
+                    let again: &[Duration] = tokio::select! {
+                        _ = ticker.tick() => &[],
+                        () = back.notified() => &KEEPALIVE_AGAIN,
+                    };
                     let _ = socket.send(&bytes).await;
+                    for wait in again {
+                        tokio::time::sleep(*wait).await;
+                        let _ = socket.send(&bytes).await;
+                    }
                 }
             })
         });
@@ -901,6 +911,8 @@ impl OscSession {
         let since = (sent - self.started).as_micros() as u64;
         let mut interval = self.retry.interval();
         let mut repeated = false;
+        // A late reply to an earlier repeat would look like a very short trip.
+        let unclear = self.retry.maybe_late(addr);
         loop {
             let heard = self.retry.heard.load(Ordering::Relaxed);
             let limit = if heard > since {
@@ -912,7 +924,7 @@ impl OscSession {
             };
             let left = limit.checked_sub(sent.elapsed()).filter(|d| !d.is_zero())?;
             if let Ok(reply) = tokio::time::timeout(interval.min(left), &mut rx).await {
-                self.retry.observe(sent.elapsed(), repeated);
+                self.retry.observe(sent.elapsed(), repeated || unclear);
                 if repeated {
                     let due = std::time::Instant::now() + RETRY_DRAIN.max(self.retry.interval());
                     let mut draining = self.retry.draining.lock().unwrap();

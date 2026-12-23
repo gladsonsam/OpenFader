@@ -449,7 +449,6 @@ mixin _AppStorePoll on _AppStoreContext {
         _observeEqGesture(e);
         if (e['type'] == 'error' || notSent != null) {
           final reason = notSent?.message ?? plainError(e['message']);
-          if (notSent == null) _engineErrorAt = DateTime.now();
           _stopPresetRecalls(
               'The mixer reported an error during recall. $reason '
               'The last setting may have changed; its result is uncertain.');
@@ -511,12 +510,10 @@ mixin _AppStorePoll on _AppStoreContext {
     }
     _pollEqGesture();
     _pollPresetRecalls(_nowMs());
-    _trackEngineError();
     // A successful poll carrying control traffic clears a stale transport
     // failure so a transient hiccup does not stick forever.
     if (_transportError.isNotEmpty && frames.isNotEmpty) {
       _transportError = '';
-      _transportErrorAt = null;
       dirty = true;
     }
     _pollGainFaders();
