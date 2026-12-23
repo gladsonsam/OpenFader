@@ -8,7 +8,6 @@ import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
 import '../page_layout.dart';
 import 'fader.dart';
-import 'hold_to_edit.dart';
 import 'piece_label.dart';
 
 /// This tile controls one send, even while another mix is selected. The
@@ -163,17 +162,10 @@ class _TargetFaderState extends State<SendPiece> {
             padding: const EdgeInsets.all(AppDesign.spaceXs),
             child: LayoutBuilder(builder: (context, box) => Column(
               children: [
-                HoldToEdit(
-                  controller: controller,
-                  onEdit: () => controller.edit.beginAtPiece(tile),
-                  child: ColoredBox(
-                    color: p.panel,
-                    child: Column(children: [
-                      PieceName(name, color: p.text),
-                      PieceLabel(mix, secondary: true, color: p.bus),
-                    ]),
-                  ),
-                ),
+                PieceHead(controller, tile, children: [
+                  PieceName(name, color: p.text),
+                  PieceLabel(mix, secondary: true, color: p.bus),
+                ]),
                 Expanded(
                   child: Center(
                     child: input == null && retry && controller.loadsTarget(tile)

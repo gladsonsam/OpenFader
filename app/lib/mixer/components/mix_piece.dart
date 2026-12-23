@@ -9,7 +9,6 @@ import '../controller.dart';
 import '../page_layout.dart';
 import 'button_face.dart';
 import 'fader.dart';
-import 'hold_to_edit.dart';
 import 'layer_action_review.dart';
 import 'piece_label.dart';
 import 'send_piece.dart';
@@ -282,17 +281,10 @@ class MixPiece extends StatelessWidget {
                   padding: const EdgeInsets.all(AppDesign.spaceXs),
                   child: LayoutBuilder(builder: (context, box) => Column(
                     children: [
-                      HoldToEdit(
-                        controller: controller,
-                        onEdit: () => controller.edit.beginAtPiece(tile),
-                        child: ColoredBox(
-                          color: p.panel,
-                          child: Column(children: [
-                            PieceName(name, color: live.selected ? p.accent : p.text),
-                            PieceLabel(mix, secondary: true),
-                          ]),
-                        ),
-                      ),
+                      PieceHead(controller, tile, children: [
+                        PieceName(name, color: live.selected ? p.accent : p.text),
+                        PieceLabel(mix, secondary: true),
+                      ]),
                       Expanded(
                         child: Center(
                           child: ConstrainedBox(

@@ -7,7 +7,6 @@ import '../../ui/console.dart';
 import '../controller.dart';
 import '../page_layout.dart';
 import 'fader.dart';
-import 'hold_to_edit.dart';
 import 'piece_label.dart';
 import 'piece_face.dart';
 import 'toggle.dart';
@@ -159,22 +158,17 @@ class _GroupPieceState extends State<GroupPiece> {
                           ),
                   ),
                 ),
-                HoldToEdit(
-                  controller: controller,
-                  onEdit: () => controller.edit.beginAtPiece(widget.tile),
-                  child: ColoredBox(
-                    color: p.panel,
-                    child: Column(
-                      children: [
-                        PieceName(name),
-                        // The travel comes first.
-                        if (store.sendsOnFaders &&
-                            box.maxHeight >= AppDesign.touchTarget * 4)
-                          PieceLabel(store.masterName, secondary: true),
-                        const SizedBox(height: AppDesign.spaceXs),
-                      ],
-                    ),
-                  ),
+                PieceHead(
+                  controller,
+                  widget.tile,
+                  children: [
+                    PieceName(name),
+                    // The travel comes first.
+                    if (store.sendsOnFaders &&
+                        box.maxHeight >= AppDesign.touchTarget * 4)
+                      PieceLabel(store.masterName, secondary: true),
+                    const SizedBox(height: AppDesign.spaceXs),
+                  ],
                 ),
               ],
             ),
