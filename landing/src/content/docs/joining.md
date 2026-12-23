@@ -21,7 +21,7 @@ A computer running OpenFader can let other devices control its mixer. They join 
 
 Both devices must be on the same network. Each code works once and for two minutes. The computer then shows a new one, so you can add the next person right away.
 
-If the camera cannot open the code, tap the copy button and send the link. In the app, open **Connections** and paste the link as the **Address** under **Connect by address**. On the screen the app starts with, tap **Add mixer** first.
+If the camera cannot open the code, tap the copy button and send the link. In the app, open **Connections** and paste the link as the **Address** under **Connect by address**. On the screen the app starts with, tap **Paste link**, or tap **Add mixer** if that is not there.
 
 > Give a full access code only to someone you trust. They can change the whole mixer, scenes and recordings.
 
