@@ -17,6 +17,7 @@ pub(super) struct OutputLayout {
     epoch: u64,
     number: u64,
     outputs: Vec<Output>,
+    names: Arc<Vec<String>>,
     named: Option<Instant>,
     first: u8,
 }
@@ -74,6 +75,7 @@ impl OutputLayout {
                 .map(output)
                 .map(|(name, inferred, gr)| (name.to_owned(), inferred, gr))
                 .collect();
+            self.names = Arc::new(rows.iter().map(|row| row.target.clone()).collect());
         }
         if !same || refresh {
             self.first = NAMES_AT_FIRST;
@@ -99,6 +101,7 @@ impl OutputLayout {
                     Some((i, short(db)))
                 })
                 .collect(),
+            names: Arc::clone(&self.names),
         }
     }
 }
