@@ -152,11 +152,13 @@ class ClientPolicy {
   bool allowsUnmuteAt(Object? value) =>
       value is num && value.isFinite && value >= 0 && value <= maxFader;
 
+  /// Whether this device sees the mix and changes nothing.
+  bool get viewOnly =>
+      !waiting && allowedStrips?.isEmpty == true && !allowMain && !allowRecall;
+
   String get summary {
     if (waiting) return 'Waiting for server permissions';
-    if (allowedStrips?.isEmpty == true && !allowMain && !allowRecall) {
-      return 'Server · Read only';
-    }
+    if (viewOnly) return 'Server · View only';
     return [
       'Server · ${role[0].toUpperCase()}${role.substring(1)}',
       if (allowedStrips case final strips?)

@@ -171,13 +171,15 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   }
 
   static Future<RemoteHost> connect(RemoteServer server,
-      {String? password, bool trustIdentityChange = false}) async {
+      {String? password,
+      String? name,
+      bool trustIdentityChange = false}) async {
     if (server.identityChanged && !trustIdentityChange) {
       throw const HandshakeException('Server identity changed');
     }
     final result = await _request(
         server.endpoint, server.fingerprint, '/connect',
-        body: {'password': ?password});
+        body: {'password': ?password, 'device': ?name});
     if (result['client_id'] is! String ||
         (result['client_id'] as String).isEmpty ||
         result['token'] is! String ||

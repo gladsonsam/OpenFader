@@ -448,7 +448,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
               store.protectsNew
                   ? note(
                       Icons.lock_outline,
-                      'Other new devices will start read only',
+                      'Other new devices will start view only',
                       low: tight,
                     )
                   : note(

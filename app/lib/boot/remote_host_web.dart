@@ -74,9 +74,11 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   }
 
   static Future<RemoteHost> connect(RemoteServer server,
-      {String? password, bool trustIdentityChange = false}) async {
+      {String? password,
+      String? name,
+      bool trustIdentityChange = false}) async {
     final response = await _request(server.endpoint, '/web/connect',
-        body: {'password': ?password});
+        body: {'password': ?password, 'device': ?name});
     final id = response['client_id'];
     if (id is! String || id.isEmpty) {
       throw const FormatException('Invalid server authentication response');

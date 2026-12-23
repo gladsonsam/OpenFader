@@ -31,6 +31,9 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   int? _paired;
   Map<String, dynamic> _status = const {};
 
+  /// How many devices look on until the owner decides what they may do.
+  int waiting = 0;
+
   @override
   RemoteAccessView? access;
   @override
@@ -222,15 +225,54 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
     }
     busy = false;
     _notify();
-    await _poll();
+    await (_open ? _poll() : _look());
   }
 
   /// From the shell loop.
   void tick() {
-    if (_open &&
-        DateTime.now().difference(_polled) >= const Duration(seconds: 1)) {
-      unawaited(_poll());
+    final age = DateTime.now().difference(_polled);
+    if (_open) {
+      if (age >= const Duration(seconds: 1)) unawaited(_poll());
+    } else if (age >= const Duration(seconds: 3)) {
+      unawaited(_look());
     }
+  }
+
+  /// Only sees who waits, while the page is closed.
+  Future<void> _look() async {
+    if (_polling || _disposed) return;
+    _polling = true;
+    _polled = DateTime.now();
+    final before = waiting;
+    try {
+      _seen(await _host.remoteAdminRequest('status'));
+    } catch (_) {
+      // The next look can answer.
+    } finally {
+      _polling = false;
+    }
+    if (_open) return _poll();
+    if (waiting != before) _notify();
+  }
+
+  void _seen(Map<String, dynamic> status) {
+    _status = status;
+    waiting = switch (status['waiting']) {
+      final int count => count,
+      _ => 0,
+    };
+  }
+
+  /// Reads the joined devices for an editor outside the page.
+  Future<RemoteAccessView?> readAccess() async {
+    error = null;
+    try {
+      access = RemoteAccessView.read(await _host.remoteAdminRequest('clients'));
+    } catch (e) {
+      error = _plain(e);
+      return null;
+    }
+    return access;
   }
 
   Future<void> _poll() async {
@@ -244,7 +286,7 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
         await _host.remoteAdminRequest('clients'),
       );
       if (_disposed || !_open || turn != _turn) return;
-      _status = status;
+      _seen(status);
       final before = access;
       access = view;
       if (before != null &&

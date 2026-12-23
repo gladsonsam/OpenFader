@@ -29,6 +29,9 @@ class WorkspaceHome extends StatelessWidget {
   /// stay where they are. Null while there is nothing to take back.
   final Widget? undo;
 
+  /// What waits for the user, such as a device without access. It comes last.
+  final Widget? notice;
+
   /// The most a tile takes of a large screen.
   static const _widest = AppDesign.touchTarget * 4.5;
   static const _tallest = AppDesign.touchTarget * 3.25;
@@ -38,6 +41,7 @@ class WorkspaceHome extends StatelessWidget {
     this.absent = const {},
     required this.item,
     this.undo,
+    this.notice,
   });
 
   @override
@@ -76,7 +80,7 @@ class WorkspaceHome extends StatelessWidget {
             spacing: gap,
             runSpacing: gap,
             children: [
-              for (final tile in [...places, ?undo])
+              for (final tile in [...places, ?undo, ?notice])
                 SizedBox(
                   width: width,
                   child: ConsoleSections(

@@ -109,7 +109,8 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
     });
     try {
       final host = await RemoteHost.connect(server,
-          password: server.passwordRequired ? _password.text : null);
+          password: server.passwordRequired ? _password.text : null,
+          name: PrefsService.instance.joinName);
       _password.clear();
       if (!mounted) {
         await host.disconnect();

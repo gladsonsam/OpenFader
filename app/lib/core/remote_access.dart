@@ -1,7 +1,7 @@
 /// Local host administration. IDs here identify an authorized session,
 /// never a credential or the engine actor assigned to one of its sockets.
 enum RemoteRole {
-  readOnly('read_only', 'Read only'),
+  readOnly('read_only', 'View only'),
   musician('musician', 'Musician'),
   full('full', 'Full access');
 
@@ -56,6 +56,8 @@ class RemoteClientGrant {
     this.hold,
     this.mainFaders,
     this.device,
+    this.label,
+    this.waiting,
   );
   final String id;
   final RemoteRole role;
@@ -70,7 +72,13 @@ class RemoteClientGrant {
   /// a sign-in, which ends with the host.
   final String? device;
 
-  String get name => device ?? remoteClientCode(id);
+  /// What a sign-in calls itself.
+  final String? label;
+
+  /// Whether nobody has decided yet what it may do.
+  final bool waiting;
+
+  String get name => device ?? label ?? remoteClientCode(id);
 }
 
 class RemoteAccessView {
@@ -166,6 +174,8 @@ class RemoteAccessView {
           RemoteGrantHold.read(row),
           row['main_faders'] == true,
           row['device'],
+          row['label'] is String ? row['label'] : null,
+          row['waiting'] == true,
         ),
       );
     }

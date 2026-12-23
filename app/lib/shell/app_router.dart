@@ -18,6 +18,7 @@ import '../boot/remote_host.dart';
 import '../desktop/desktop_integration.dart';
 import '../desktop/page_windows.dart';
 import '../ui/console.dart';
+import '../widgets/remote_client_access.dart';
 
 import 'dart:async';
 import 'dart:ui' show ViewFocusEvent, ViewFocusState;
@@ -335,7 +336,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             widget.store.mixName(key),
         widget.store.isPersonalMix,
         widget.store.mixMembers,
-      );
+      )..addListener(_deviceWaits);
     }
     openedJoinLink.addListener(_takeJoinLink);
     WidgetsBinding.instance.addPostFrameCallback((_) => _takeJoinLink());
@@ -1761,10 +1762,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           : _conn.isConnected && !_mixer.demo
           ? _mixer.connectionDisplayName
           : null,
-      name: switch (PrefsService.instance.joinName) {
-        '' => RemoteHost.deviceName,
-        final name => name,
-      },
+      name: _deviceName,
       onJoin: (name) => _join(link, endpoints, prefs, name),
       onDrop: (host) => unawaited(host.disconnect()),
     );
@@ -1824,6 +1822,90 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return host..name = link.name;
   }
 
+  /// What a host calls this device in its list.
+  String get _deviceName => switch (PrefsService.instance.joinName) {
+    '' => RemoteHost.deviceName,
+    final name => name,
+  };
+
+  int _waitingDevices = 0;
+
+  /// Whether the user of this computer can decide about devices that wait.
+  bool get _devicesWait => _onAddDevice != null && _joinHost!.waiting > 0;
+
+  void _deviceWaits() {
+    final before = _waitingDevices, now = _joinHost?.waiting ?? 0;
+    if (now == before || !mounted) return;
+    setState(() => _waitingDevices = now);
+    if (now < before || !_devicesWait) return;
+    // Not over the page that has the list, or over a dialog.
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    showConsoleNotice(
+      context,
+      ConsoleNotice(
+        'A device waits for access.',
+        icon: Icons.phonelink_lock,
+        action: 'Choose',
+        onAction: _reviewDevice,
+      ),
+    );
+  }
+
+  /// Opens what the first device that waits may do.
+  Future<void> _reviewDevice() async {
+    final host = _joinHost;
+    if (host == null || !_devicesWait) return;
+    final view = await host.readAccess();
+    if (!mounted) return;
+    final client = view?.clients
+        .where((client) => client.waiting && client.connections > 0)
+        .firstOrNull;
+    if (view != null && client != null) {
+      await RemoteClientAccess.edit(
+        context,
+        view,
+        client,
+        onApply: host.applyAccess,
+      );
+    }
+    if (!mounted) return;
+    if (host.error case final error?) {
+      showConsoleNotice(
+        context,
+        ConsoleNotice(error, icon: Icons.phonelink_lock, problem: true),
+      );
+    }
+  }
+
+  /// The computer that can give this device access, or null for a host.
+  String? get _givesAccess => switch (widget.api) {
+    RemoteHost(:final name) => name.isEmpty ? 'the computer you joined' : name,
+    _ => null,
+  };
+
+  /// What waits for somebody: a device here, or this one at its host.
+  BarActivity? _access(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    if (_devicesWait) {
+      return (
+        label: 'Device waiting',
+        icon: Icons.phonelink_lock,
+        color: palette.amber,
+        onOpen: _reviewDevice,
+      );
+    }
+    final host = _givesAccess;
+    if (host == null || widget.store.engine.clientPolicy?.viewOnly != true) {
+      return null;
+    }
+    return (
+      label: 'View only',
+      icon: Icons.visibility_outlined,
+      color: palette.mutedText,
+      onOpen: () => showConsoleNotice(context, viewOnlyNotice(host)),
+    );
+  }
+
   Future<void> _addDevice() async {
     StripsAsked? answer;
     while (true) {
@@ -1879,6 +1961,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (!server.passwordRequired) {
       return RemoteHost.connect(
         server,
+        name: _deviceName,
         trustIdentityChange: server.identityChanged,
       );
     }
@@ -1901,6 +1984,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 final host = await RemoteHost.connect(
                   server,
                   password: password.text,
+                  name: _deviceName,
                   trustIdentityChange: server.identityChanged,
                 );
                 if (dialogContext.mounted) {
@@ -2218,6 +2302,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       store: store,
       mixerName: _mixer.connectionDisplayName,
       onReconnect: _personalMix.active ? null : () => _go(AppTab.connect),
+      host: _givesAccess,
       barTells: () =>
           store.engine.driver != 'sim' &&
           (store.losingHost || !store.engine.connected) &&
@@ -2439,7 +2524,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onOpen: open,
       );
     }
-    if (mode != 'soundcheck') return null;
+    if (mode != 'soundcheck') return _access(context);
     return (
       label: 'Playback',
       icon: Icons.play_arrow,
@@ -3171,6 +3256,18 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   ),
                   onTap: () => undoMixChange(store),
                 ),
+          notice: switch (_access(context)) {
+            final access? => ConsoleTile(
+              label: access.label,
+              icon: Icon(
+                access.icon,
+                size: AppDesign.iconSize,
+                color: access.color,
+              ),
+              onTap: access.onOpen,
+            ),
+            null => null,
+          },
         ),
       ),
       AppTab.mixer => _mixerPage(),

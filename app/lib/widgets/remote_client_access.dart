@@ -34,11 +34,11 @@ class RemoteClientAccess extends StatelessWidget {
       context,
       title: full
           ? 'Give new devices full access?'
-          : 'Start new devices read only?',
+          : 'Start new devices view only?',
       message: full
           ? 'Anyone signing in again can get full access. Current sessions keep their roles.'
           : 'Current sessions keep their roles. New sign-ins need your approval to edit.',
-      confirmLabel: full ? 'Allow full access' : 'Set read only',
+      confirmLabel: full ? 'Allow full access' : 'Set view only',
       danger: full,
     );
     if (!confirmed || !context.mounted) return;
@@ -79,7 +79,7 @@ class RemoteClientAccess extends StatelessWidget {
             : 'Restrict this device?',
         message: full
             ? 'This device can edit the full mixer, scenes and recorder.'
-            : 'New sign-ins will start read only. Other joined devices keep their roles.',
+            : 'New sign-ins will start view only. Other joined devices keep their roles.',
         confirmLabel: full ? 'Grant full access' : 'Apply',
         danger: full,
       );
@@ -198,7 +198,9 @@ class RemoteClientAccess extends StatelessWidget {
                       ),
                       ConsoleText(
                         client.hold != null
-                            ? 'Read only · ${client.hold!.label}'
+                            ? 'View only · ${client.hold!.label}'
+                            : client.waiting
+                            ? 'View only · waiting for access'
                             : [
                                 client.role.label,
                                 if (client.connections == 0) 'Offline',
@@ -285,17 +287,18 @@ class _RoleEditorState extends State<_RoleEditor> {
     final musician = role == RemoteRole.musician;
     final changed =
         role != client.role ||
+        client.waiting ||
         client.hold != null ||
         musician &&
             (mainFaders != client.mainFaders ||
                 selected.length != client.stripKeys.length ||
                 !selected.containsAll(client.stripKeys));
+    final mixes = view.targets.any((t) => t.mix);
+    final hasMix = view.targets.any((t) => t.mix && selected.contains(t.key));
     final valid =
         !musician ||
         view.targets.any((t) => t.source && selected.contains(t.key)) &&
             (hasMix || !mixes);
-    final mixes = view.targets.any((t) => t.mix);
-    final hasMix = view.targets.any((t) => t.mix && selected.contains(t.key));
     return ConsoleDialog(
       title: client.device ?? 'Device ${client.name}',
       content: SizedBox(

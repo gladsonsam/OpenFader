@@ -13,7 +13,7 @@ A computer running OpenFader can let other devices control its mixer. They join 
 2. Under **Opens in**, choose **App** if the device has OpenFader, or **Browser** if it does not.
 3. If you see **Allow other devices** or **Start web access**, tap it.
 4. Under **Access**, choose what the device can do:
-   - **Read only** sees the mix and changes nothing.
+   - **View only** sees the mix and changes nothing.
    - **Musician** controls its own monitor mix.
    - **Full access** controls the whole mixer. This is for the app only.
 5. Scan the code with the camera of the phone or tablet.
