@@ -91,7 +91,7 @@ const _reasons = [
   (['no space left', 'os error 28)', 'disk full'], _full),
   (
     ['permission denied', 'os error 13)', 'read-only file system'],
-    'OpenFader may not write to that folder.',
+    'OpenFader may not write to the recordings folder.',
   ),
   (
     [
