@@ -21,7 +21,7 @@ pub(super) struct Position {
     muted: bool,
     target_mute: bool,
     contexts: BTreeMap<&'static str, String>,
-    faders: Vec<StripId>,
+    pub(super) faders: Vec<StripId>,
     mutes: Vec<StripId>,
 }
 
@@ -247,7 +247,7 @@ impl ScopedSceneFade<'_> {
                         self.positions
                             .get(&member.0)
                             .is_some_and(|peer| match control {
-                                Control::Fader => row.start == peer.start,
+                                Control::Fader => row.start == peer.start || self.by_hand(index),
                                 _ => row.muted == peer.muted,
                             }),
                         "Linked scene controls disagree"
@@ -345,6 +345,7 @@ impl ScopedSceneFade<'_> {
     /// The levels are where they belong and the muted strips are closed. A
     /// strip that somebody muted meanwhile stays closed and stops nothing.
     async fn verify(&self, released: bool) -> Result<()> {
+        // Reads and reports of a hand cross, so this looks at the hands last.
         // An echo of an earlier fade step can still be on its way and look
         // like the reply. A real change is still there on the third read.
         let mut levels = Vec::new();
@@ -352,7 +353,7 @@ impl ScopedSceneFade<'_> {
             tokio::time::sleep(Duration::from_millis(wait)).await;
             levels = self.levels(self.positions.keys().copied()).await?;
             let settled = self.positions.iter().zip(&levels).all(|((&strip, row), now)| {
-                row.matches_level(self.driver.as_ref(), now.0)
+                (self.by_hand(strip) || row.matches_level(self.driver.as_ref(), now.0))
                     && match now.1 {
                         true => row.target_mute || self.may_be_muted(strip, row, released),
                         false => !row.target_mute,
@@ -371,7 +372,8 @@ impl ScopedSceneFade<'_> {
                 row.check(self.driver.as_ref(), strip, "mute", &members)?;
             }
             ensure!(
-                row.matches_level(self.driver.as_ref(), level) && (muted || !row.target_mute),
+                (self.by_hand(index) || row.matches_level(self.driver.as_ref(), level))
+                    && (muted || !row.target_mute),
                 "Strip {} level or mute changed during scene recall",
                 usize::from(index) + 1
             );
@@ -460,13 +462,21 @@ impl ScopedSceneFade<'_> {
             if self.presses.stays(index) {
                 continue;
             }
+            let mut moving = false;
+            for member in &row.mutes {
+                if let Some(row) = self.positions.get(&member.0) {
+                    moving |= !self.level_known(member.0, row).await?;
+                }
+            }
+            if moving {
+                // Somebody still moves one of the levels that this open lets
+                // through. They stay closed, and they are named.
+                for member in &row.mutes {
+                    self.presses.leave(member.0);
+                }
+                continue;
+            }
             (self.check)()?;
-            let level = validate_fader(self.driver.get_fader(strip).await?)?;
-            ensure!(
-                row.matches_level(self.driver.as_ref(), level),
-                "Scene level changed on strip {}",
-                usize::from(index) + 1
-            );
             // An open that got lost goes out again, and one that stays without
             // effect leaves the strip muted. See `send_open`.
             while self.send_open(strip, &row.mutes).await? {
@@ -477,6 +487,24 @@ impl ScopedSceneFade<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Whether this strip has the level of the scene, or the one where a hand
+    /// left it.
+    async fn level_known(&self, index: u16, row: &Position) -> Result<bool> {
+        // The report of a hand can come after the level it explains.
+        for wait in [0, 100, 200] {
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            (self.check)()?;
+            if self.by_hand(index) {
+                return Ok(self.hand_level(index).await?.is_some());
+            }
+            let level = validate_fader(self.driver.get_fader(StripId(index)).await?)?;
+            if row.matches_level(self.driver.as_ref(), level) && !self.by_hand(index) {
+                return Ok(true);
+            }
+        }
+        anyhow::bail!("Scene level changed on strip {}", usize::from(index) + 1)
     }
 
     pub(super) async fn after_levels(&self) -> Result<()> {
@@ -570,6 +598,7 @@ impl ScopedSceneFade<'_> {
             .positions
             .iter()
             .zip(levels)
+            .filter(|((strip, _), _)| !self.by_hand(**strip))
             .filter(|((_, row), (now, _))| {
                 let way = row.start.min(row.level)..=row.start.max(row.level);
                 !row.matches_level(self.driver.as_ref(), *now) && way.contains(now)
