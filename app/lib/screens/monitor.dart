@@ -275,6 +275,7 @@ class _Part extends StatelessWidget {
     List<DestinationControlVm> controls, {
     bool small = false,
   }) => ConsoleKeys(
+    fill: true,
     leastWidth: AppDesign.touchTarget * (small ? 1.5 : 2),
     most: small ? 6 : _mostKeys,
     children: [

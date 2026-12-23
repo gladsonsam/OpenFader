@@ -369,13 +369,13 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                       : null,
                   onTap: choose ? () => _chooseShow(anchor) : null)),
         if (scenes.isNotEmpty && store.showLibraryActions && store.canRecall)
-          ConsoleKeys(columns: 2, children: [
+          ConsoleKeys(fill: true, columns: 2, children: [
             _step('Previous', Icons.skip_previous, 'Start of show',
                 store.previousScene),
             _step('Next', Icons.skip_next, 'End of show', store.nextScene),
           ]),
         if (store.showLibraryActions || widget.onOpenSceneFile != null)
-          ConsoleKeys(children: [
+          ConsoleKeys(fill: true, children: [
             if (store.showLibraryActions)
               ConsoleKey(
                   label: store.show == null ? 'New show' : 'Capture scene',

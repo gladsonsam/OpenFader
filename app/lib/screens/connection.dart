@@ -616,6 +616,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                   if (_details) ...[
                     _facts(store),
                     ConsoleKeys(
+                      fill: true,
                       children: [
                         ConsoleKey(
                           label: 'Refresh',

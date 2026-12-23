@@ -1034,6 +1034,7 @@ class _NativeFxDetail extends StatelessWidget {
                 ),
               if (presets || tapControls.isNotEmpty)
                 ConsoleKeys(
+                  fill: true,
                   children: [
                     if (presets)
                       FxPresetActions(store: store, target: selector.target),
@@ -1309,7 +1310,7 @@ class _LegacyFxDetail extends StatelessWidget {
                   onChanged: store.setBypass,
                 ),
               ],
-              if (keys.isNotEmpty) ConsoleKeys(children: keys),
+              if (keys.isNotEmpty) ConsoleKeys(fill: true, children: keys),
             ],
           ),
         if (knobs.isNotEmpty || store.banks.isNotEmpty)

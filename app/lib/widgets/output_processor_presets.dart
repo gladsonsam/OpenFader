@@ -30,7 +30,7 @@ class OutputProcessorPresetActions extends StatelessWidget {
     final listen = surface == 'output_comp' && target != null
         ? store.keyListenFor(target, gate: false)
         : null;
-    final keys = ConsoleKeys(leastWidth: AppDesign.touchTarget * 2, children: [
+    final keys = ConsoleKeys(fill: true, leastWidth: AppDesign.touchTarget * 2, children: [
       ConsoleKey(
           expand: true,
           icon: Icons.folder_open,

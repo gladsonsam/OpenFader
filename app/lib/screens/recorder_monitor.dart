@@ -322,6 +322,7 @@ class RecorderMonitorPanel extends StatelessWidget {
             ),
             if (notice != null) RecorderNotice(notice),
             ConsoleKeys(
+              fill: true,
               children: [
                 ConsoleKey(
                   label: active ? 'Stop' : 'Start',
