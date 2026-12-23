@@ -7,21 +7,25 @@ import '../ui/console.dart';
 
 class MixerIdentityRow extends StatelessWidget {
   final MixerNameStore store;
-  const MixerIdentityRow({super.key, required this.store});
+
+  /// What it was called, while it is away.
+  final ({String name, String model, bool renames})? kept;
+  const MixerIdentityRow({super.key, required this.store, this.kept});
 
   @override
   Widget build(BuildContext context) {
-    final name = store.currentMixerName;
-    final model = store.currentMixerModel;
-    final offered = store.mixerNameOffered;
-    final reason = offered ? store.mixerNameUnavailable : null;
+    final kept = this.kept;
+    final name = kept?.name ?? store.currentMixerName;
+    final model = kept?.model ?? store.currentMixerModel;
+    final offered = kept?.renames ?? store.mixerNameOffered;
+    final reason = offered && kept == null ? store.mixerNameUnavailable : null;
     return ConsolePreferenceRow(
       label: name.isEmpty ? 'Mixer name' : name,
       description: reason ?? (model.isEmpty || model == name ? null : model),
       endAir: offered ? AppDesign.keyAir : 0,
       trailing: !offered ? const SizedBox.shrink() : ConsoleIconButton(
         label: 'Rename mixer',
-        onPressed: reason != null
+        onPressed: reason != null || kept != null
             ? null
             : () => showConsoleDialog<void>(context,
                 barrierDismissible: false,
