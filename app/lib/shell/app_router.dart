@@ -87,6 +87,7 @@ import '../screens/settings.dart';
 import 'connection_store.dart';
 import 'last_view.dart';
 import 'last_view_screen.dart';
+import '../mixer/components/bar_status.dart';
 import 'routing_store.dart';
 import 'scenes_store.dart';
 import 'layout_file_store.dart';
@@ -151,11 +152,11 @@ class AppShell extends StatefulWidget {
   final LastView? lastView;
 
   /// Set when the page above the shell shows [lastView]. It takes the view
-  /// away when this becomes null.
-  final ValueNotifier<LastViewNote?>? lastViewNote;
+  /// away when this says nothing any more.
+  final BarStatusSource? viewStatus;
 
-  /// What the page before this one said over [lastView]. It goes on.
-  final LastViewNote? firstNote;
+  /// How far the page before this one was with the same view.
+  final double progress;
 
   const AppShell({
     super.key,
@@ -167,8 +168,8 @@ class AppShell extends StatefulWidget {
     this.connection,
     this.views,
     this.lastView,
-    this.lastViewNote,
-    this.firstNote,
+    this.viewStatus,
+    this.progress = 0,
   });
 
   @override
@@ -239,10 +240,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// The mixer from memory, while the real one is not there.
   LastView? _lastView;
   late final LastViewRecorder _views;
-  late final _ownNote = ValueNotifier<LastViewNote?>(widget.firstNote);
-  final _opened = Stopwatch()..start();
-  late ValueNotifier<LastViewNote?> _viewNote =
-      widget.lastViewNote ?? _ownNote;
+  late final _ownStatus = BarStatusSource(
+    widget.lastView == null || widget.viewStatus != null
+        ? null
+        : BarStatus(name: _viewName),
+  )..advance(widget.progress);
+  late BarStatusSource _viewStatus = widget.viewStatus ?? _ownStatus;
+
+  /// What has been read of the page that waits under the view.
+  ({bool read, double part}) _page = (read: false, part: 0);
+
+  /// The mix and the page to go on with once a view from the last time is
+  /// replaced by the mixer.
+  late String? _mixBefore = widget.lastView?.personal.active != false
+      ? null
+      : widget.lastView!.store.selectedMixId;
+  String? _pageAfter;
 
   /// How this device mixed on its host before. Null once the host has said
   /// what it may do now.
@@ -370,6 +383,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     PrefsService.instance.addListener(_onPrefs);
     // Single shared ticker: the only poll loop in the app because pages own no timer.
 
+    _conn.page = _loadedPage;
+    _views.absentKeys = _absentKeys;
     _restartLoop();
     _tick();
     // Auto-reconnect stays off unless the preference enables it.
@@ -385,6 +400,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _coldReconnectEntered = true;
         _showStart = false;
         _resumeRole(prefs.lastMixerAddr);
+        if (_lastView != null) _pageAfter = prefs.lastMixerAddr;
         scheduleMicrotask(_followView);
         return;
       }
@@ -572,7 +588,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (!engine.connected || engine.driver == 'sim' || engine.linkIp.isEmpty) {
       return;
     }
-    // The connection card stays until the faders are in.
+    // The row of the mixer shows the progress until its page is complete.
     if (_conn.probing) return;
     if (_conn.canonicalHost(engine.linkIp) == _conn.canonicalHost(addr)) {
       _coldReconnectEntered = true;
@@ -584,7 +600,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _resumeRole(addr);
       });
       // Where the page from memory is on screen, nothing moves.
-      if (_lastView == null) _resumePage(addr);
+      _lastView == null ? _resumePage(addr) : _pageAfter = addr;
     }
   }
 
@@ -694,7 +710,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final view = _lastView;
     if (view == null) return;
     _lastView = null;
-    _setViewNote(null);
+    _mixBefore = null;
+    _setViewStatus(null);
     if (mounted) setState(() {});
     unawaited(view.disposeLater());
   }
@@ -737,6 +754,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// Keep the view of a mixer that was read, show it when the connection is
   /// lost, and drop it when another mixer answers.
   void _followView() {
+    _resumeMix();
+    _readPage();
     _resumeHostRole();
     _personalMix.follow();
     if (_personalMix.active) _conn.acceptCurrentView();
@@ -762,6 +781,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ..reset();
     } else {
       _viewWait.start();
+      _keepPace();
     }
     if (view != null) {
       final live = !_showStart && !_needsMixer(AppTab.mixer);
@@ -773,6 +793,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 const {'offline', 'disconnected'}.contains(engine.linkState);
       if (live || left || _conn.viewUnavailable || view.contradicts(engine)) {
         _dropView();
+        final page = _pageAfter;
+        _pageAfter = null;
+        // In the same frame, so that nothing is seen of the mixer page.
+        if (live && page != null) _resumePage(page);
       } else {
         _updateViewNote();
       }
@@ -789,6 +813,51 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     unawaited(_showLost(lost.view));
   }
 
+  /// The strips whose previews are in sight on the mixer page.
+  Iterable<int> get _inSight {
+    if (_lastView case final view?) return view.store.stripsOnScreen;
+    final window = WidgetsBinding.instance.platformDispatcher.views.first;
+    final width = window.physicalSize.width / window.devicePixelRatio;
+    return widget.store.engine.strips
+        .take((width / MixerGeometry.maxStripWidth).ceil() * 2)
+        .map((strip) => strip.ch);
+  }
+
+  ({bool read, double part}) _loadedPage() {
+    final strips = [..._inSight];
+    widget.store.showStrips(strips);
+    if (_mixBefore != null) return (read: false, part: 0);
+    return _mixer.pageLoad(
+      personalMix: _personalMix.active,
+      onScreen: strips,
+    );
+  }
+
+  void _readPage() {
+    if (_lastView == null || !_conn.reached) return;
+    _page = _loadedPage();
+  }
+
+  /// The faders go on with the mix that they had.
+  void _resumeMix() {
+    final mix = _mixBefore, store = widget.store;
+    if (mix == null ||
+        !_conn.reached ||
+        !store.engine.capsReady ||
+        _lastView?.contradicts(store.engine) != false) {
+      return;
+    }
+    if (_personalMix.active || mix == store.selectedMixId) {
+      _mixBefore = null;
+    } else if (store.busRows.any((row) => row.id == mix)) {
+      _mixBefore = null;
+      store.selectBus(mix);
+    } else if (store.engine.loadProgress?.levelsReady == true) {
+      // The mixer has no such mix any more.
+      _mixBefore = null;
+    }
+  }
+
   Future<void> _showLost(String text) async {
     final view = await LastView.open(
       text,
@@ -801,7 +870,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return view.dispose();
     }
     view.mixer.selectLike(_mixer);
-    _viewNote = _ownNote;
+    _page = (read: false, part: 0);
+    _viewStatus = _ownStatus
+      ..again(fromStart: true)
+      ..at.value = BarStatus(name: _viewName);
     setState(() => _lastView = view);
     _updateViewNote();
   }
@@ -835,7 +907,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     if (!_joining ||
         _serverConnecting ||
-        _viewNote.value?.failed != true ||
+        !_viewFailed ||
         lifecycle == AppLifecycleState.paused ||
         lifecycle == AppLifecycleState.hidden) {
       _hostLooked
@@ -886,10 +958,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _retryView() {
+    _viewStatus.again(fromStart: true);
     if (_joining) {
+      // The attempt that takes long opens nothing any more.
+      _serverRun++;
+      _serverConnecting = false;
       unawaited(_connectServer(PrefsService.instance.lastMixerAddr));
       return;
     }
+    _conn.leaveAttempt();
     final addr = _conn.lastProbe;
     final host = addr == null || addr.isEmpty
         ? PrefsService.instance.lastMixerAddr
@@ -908,81 +985,71 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
-  /// The same name in every note, so that nothing changes on the way.
-  late final _viewName = switch (widget.api) {
+  String get _viewName => switch (widget.api) {
     RemoteHost(:final endpoint) => RecentMixers.nameOf('$endpoint'),
     _ => RecentMixers.nameOf(PrefsService.instance.lastMixerAddr),
   };
 
-  /// The page over the shell that shows the view has the notes too.
-  Widget _lastViewScreen(LastView view) => _viewNote == widget.lastViewNote
+  /// The page over the shell that shows the view has its status too.
+  Widget _lastViewScreen(LastView view) => _viewStatus == widget.viewStatus
       ? const SizedBox.expand()
-      : LastViewScreen(view: view, note: _viewNote);
+      : LastViewScreen(view: view, status: _viewStatus);
+
+  /// Nothing goes on by itself under the view.
+  bool _viewFailed = false;
+  bool _viewReached = false;
 
   void _updateViewNote() {
-    if (_lastView == null) return;
-    final at = _conn.loadProgress.value;
+    final view = _lastView;
+    if (view == null) return;
+    final engine = widget.store.engine;
     final joined = widget.api is RemoteHost;
     final error = _joining ? _serverConnectionError : _conn.connectError;
-    final hint = joined || _joining ? '' : _conn.progressHint;
     final waiting = _joining
         ? error == null
         : joined || _showStart ||
         _conn.probing ||
         _conn.recovering ||
-        widget.store.engine.connected && _viewWaits;
-    final failed = error != null || !waiting;
-    final reading = at != null && !at.finished &&
-        (_showStart || _conn.probing || widget.store.engine.connected);
-    if ((_showStart || _joining || joined && widget.firstNote != null) &&
-        !failed &&
-        hint.isEmpty &&
-        _opened.elapsed < LastViewNote.calm) {
-      return;
-    }
-    _setViewNote(
-      LastViewNote(
-        step: failed
-            ? 'Not connected'
-            : reading
-            ? at.label
-            : _showStart || _joining || joined && _hostRole != null
-            ? 'Connecting to $_viewName'
-            : 'Connection lost. Trying again',
-        count: failed || !reading ? '' : at.count,
-        progress: reading ? at.fraction : null,
-        message: error ?? (failed ? 'The mixer did not answer.' : hint),
-        failed: failed,
-        actions: [
-          // Someone who joined for one mix has no other mixer to go to.
-          if (failed || !_lastView!.personal.assigned)
-            ConsoleButton(
-              label: 'Connections',
-              variant: ConsoleButtonVariant.secondary,
-              onPressed: _leaveView,
-            ),
-          if (failed || hint.isNotEmpty)
-            ConsoleButton(
-              label: 'Try again',
-              variant: ConsoleButtonVariant.primary,
-              onPressed: _retryView,
-            ),
-        ],
+        engine.connected && _viewWaits;
+    _viewFailed = error != null || !waiting;
+    final reached = _conn.reached && !engine.mixerSilent && !_joining;
+    if (reached && !_viewReached) _viewStatus.again();
+    _viewReached = reached;
+    _viewStatus.advance(_conn.partOf(_page));
+    final trouble = _viewFailed
+        ? 'Not connected'
+        : !_viewStatus.slow
+        ? ''
+        : reached
+        ? 'Connecting takes long'
+        : _joining || widget.store.transportError.isNotEmpty
+        ? 'Host not answering'
+        : 'Mixer not answering';
+    _setViewStatus(
+      BarStatus(
+        name: _viewName,
+        trouble: trouble,
+        detail: trouble.isEmpty
+            ? ''
+            : error ?? (joined || _joining ? '' : _conn.progressHint),
+        // Someone who joined for one mix has no other mixer to go to.
+        onLeave: _viewFailed || !view.personal.assigned ? _leaveView : null,
+        // A joined device has no say in what its host is doing.
+        onRetry: joined && !_viewFailed ? null : _retryView,
       ),
     );
   }
 
-  /// The page that shows the note may be above this one.
-  void _setViewNote(LastViewNote? note) {
-    final shown = _viewNote;
-    if (note != null && shown.value?.sameAs(note) == true) return;
+  /// The page that shows the status may be above this one.
+  void _setViewStatus(BarStatus? status) {
+    final shown = _viewStatus.at;
     if (SchedulerBinding.instance.schedulerPhase !=
         SchedulerPhase.persistentCallbacks) {
-      shown.value = note;
+      shown.value = status;
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) shown.value = note;
+      if (mounted) shown.value = status;
     });
   }
 
@@ -1194,7 +1261,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int? _loopMs;
   int get _loopEvery => _resting
       ? 1000
+      // A page waits for what the mixer sends.
+      : _viewWait.isRunning || _conn.probing
+      ? 20
       : (1000 / PrefsService.instance.meterRate).round().clamp(16, 250);
+
+  /// The loop runs faster while a page waits.
+  void _keepPace() {
+    if (mounted && _shellLoop?.isActive == true && _loopMs != _loopEvery) {
+      _restartLoop();
+    }
+  }
 
   void _restartLoop() {
     _shellLoop?.cancel();
@@ -1215,6 +1292,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         unawaited(_mixer.midi.tick());
       }
       _conn.tickRecovery();
+      _keepPace();
       if (_personalMix.look() && mounted) setState(() {});
       final waiting = _personalMix.waiting;
       _viewWait.isRunning || waiting || _hostRole != null
@@ -1225,7 +1303,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _conn.look(
         enabled:
             _lastView != null &&
-            _viewNote.value?.failed == true &&
+            _viewFailed &&
             (lifecycle == null ||
                 lifecycle == AppLifecycleState.resumed ||
                 lifecycle == AppLifecycleState.inactive),
@@ -1259,7 +1337,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _conn.loadProgress.removeListener(_updateViewNote);
     _views.dispose();
     _lastView?.dispose();
-    _ownNote.dispose();
+    _ownStatus.dispose();
     _mixer.dispose();
     _channelFocus.dispose();
     _fxReadout.dispose();
@@ -1280,6 +1358,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   bool _serverConnecting = false;
   String? _serverConnectionError;
+  String _serverAddress = '';
 
   /// Counts the attempts. One that was left opens nothing when it ends.
   int _serverRun = 0;
@@ -1293,6 +1372,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     bool left() => !mounted || run != _serverRun;
     setState(() {
       _serverConnecting = true;
+      _serverAddress = address;
       _serverConnectionError = null;
     });
     if (_joining) _updateViewNote();
@@ -1445,10 +1525,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       setState(() => _serverConnectionError = null);
       _shellLoop?.cancel();
       // The server page goes on with the same view, in the same place.
-      final view = _lastView, note = _viewNote.value;
+      final view = _lastView, progress = _viewStatus.progress.value;
       _lastView = null;
       _joining = false;
-      _setViewNote(null);
+      _setViewStatus(null);
       final route = _ServerRoute(
         still: view != null,
         builder: (_) => AppShell(
@@ -1457,8 +1537,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           isRealEngine: true,
           views: views,
           lastView: view,
-          // One with buttons is made anew there.
-          firstNote: note?.actions.isEmpty == true ? note : null,
+          progress: progress,
         ),
       );
       final navigator = Navigator.of(context);
@@ -1569,6 +1648,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return;
     }
     _serverConnecting = true;
+    _serverAddress = '${host.endpoint}';
     try {
       await _openServer(host);
     } catch (error) {
@@ -1955,6 +2035,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           store: _conn,
           drafts: store,
           serverError: _serverConnectionError,
+          openingServer: _serverConnecting ? _serverAddress : null,
           onConnectServer: widget.api is RemoteHost ? null : _connectServer,
           onOpenBrowser: _openServerBrowser,
           onAddDevice: _onAddDevice,
@@ -2076,10 +2157,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               _pageFor(_tab, store),
             ),
           );
-          return Stack(
-            fit: StackFit.expand,
-            children: [shell, SafeArea(child: _LoadBar(_conn))],
-          );
+          return shell;
         },
       ),
     );
@@ -2275,7 +2353,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool get _viewWaitsForPage =>
       _lastView != null &&
       _viewWait.elapsed < ShellConnectionStore.levelsLimit &&
-      !_mixer.pageRead(personalMix: _personalMix.active);
+      !_page.read;
 
   /// Nor does a musician lose sight of the mix while the mixer shows whether
   /// it is still there.
@@ -3009,31 +3087,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             ],
           );
         },
-      );
-    },
-  );
-}
-
-/// The rest of a mixer's first load, drawn over the top edge so the page
-/// under it never moves.
-class _LoadBar extends StatelessWidget {
-  final ConnectionStore store;
-  const _LoadBar(this.store);
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([store, store.loadProgress]),
-    builder: (context, _) {
-      final at = store.loadProgress.value;
-      if (at == null || !store.loadShown) return const SizedBox.shrink();
-      return IgnorePointer(
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: ConsoleProgressBar(
-            value: at.fraction,
-            label: '${at.label}, ${at.count}',
-          ),
-        ),
       );
     },
   );

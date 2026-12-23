@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../settings/prefs.dart';
 import '../ui/console.dart';
+import 'launch_screen.dart';
 import 'remote_host.dart';
 
 /// Browser entry connects only to the origin serving the real Flutter app.
@@ -138,6 +139,10 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
     if (host != null) return widget.connected(host);
     final palette = ConsolePalette.of(context);
     final joining = _secret != null && _server != null;
+    // The page of the browser shows the same until the app draws.
+    if (_pending && !joining && _server?.passwordRequired != true) {
+      return const LaunchMark(label: 'Connecting to OpenFader');
+    }
     return Scaffold(
         backgroundColor: palette.page,
         body: Center(
@@ -178,7 +183,7 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
                                       else
                                         Text(_server?.passwordRequired == true
                                             ? 'Enter the server password to connect.'
-                                            : 'Connecting to the OpenFader server…'),
+                                            : 'The OpenFader server does not answer.'),
                                       if (!joining &&
                                           _server?.passwordRequired ==
                                               true) ...[

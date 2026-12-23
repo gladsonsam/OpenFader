@@ -13,9 +13,11 @@ import '../../u4law.dart';
 import '../../ui/console.dart';
 import '../surface_layout.dart' show BarItem;
 import 'bar_keys.dart';
+import 'bar_status.dart';
 import 'hold_to_edit.dart';
 import 'monitor_group.dart' show showMonitorGroups;
 import 'nameplate.dart' show mixerPageColor;
+import 'not_live.dart';
 
 class MixerToolbar extends StatelessWidget {
   final MixerController controller;
@@ -33,8 +35,12 @@ class MixerToolbar extends StatelessWidget {
 
   /// What stands under it in the sidebar and has to stay in sight.
   final double below;
+
+  /// In the place of the value in use, over a page that is not live.
+  final BarStatusSource? status;
   const MixerToolbar({
     super.key,
+    this.status,
     this.side = false,
     this.below = 0,
     required this.controller,
@@ -93,7 +99,9 @@ class MixerToolbar extends StatelessWidget {
   static bool _paged(BuildContext context) =>
       MediaQuery.sizeOf(context).width < AppDesign.mixerRailBreakpoint;
 
-  Widget _side(BuildContext context) {
+  Widget _side(BuildContext context, [BarStatus? status]) {
+    Widget still(Widget child) =>
+        status == null ? child : NotLive.still(context, child);
     Widget pair(Widget a, Widget b) =>
         Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [a, b]);
     final away = pageTitle != null || readoutContent != null;
@@ -115,8 +123,10 @@ class MixerToolbar extends StatelessWidget {
         spacing: AppDesign.spaceXs,
         children: [
           for (final keys in pairs([
-            _BrandButton(onHome: onHome, label: homeLabel),
-            for (final item in _items(context)) _key(item),
+            status == null
+                ? _BrandButton(onHome: onHome, label: homeLabel)
+                : _BrandButton(onHome: status.onLeave, label: 'Connections'),
+            for (final item in _items(context)) still(_key(item)),
           ]))
             pair(keys.first, keys.length > 1 ? keys.last : const _NoKey()),
           // The keys while channels are chosen need two rows here.
@@ -125,7 +135,7 @@ class MixerToolbar extends StatelessWidget {
           // The open page and the value in use, in one panel.
           ConsoleSections(
             children: [
-              ?page,
+              if (page != null) still(page),
               Container(
                 // As tall with one page as with many, so that the keys of an
                 // edit fit over it and nothing below has two places.
@@ -138,7 +148,9 @@ class MixerToolbar extends StatelessWidget {
                 child: _besideKeys(context, page == null ? leave : null, Stack(
                   fit: StackFit.expand,
                   children: [
-                    if (readoutContent case final content?)
+                    if (status != null)
+                      _SideConnecting(status.name)
+                    else if (readoutContent case final content?)
                       content
                     else if (pageTitle case final title?)
                       Center(
@@ -157,7 +169,7 @@ class MixerToolbar extends StatelessWidget {
                         valueListenable: controller.readoutFocus,
                         builder: (context, focus, _) => _level(context, focus),
                       ),
-                    if (_silent)
+                    if (status == null && _silent)
                       MixerSilentLane(
                         wide: true,
                         compact: true,
@@ -187,6 +199,45 @@ class MixerToolbar extends StatelessWidget {
             ],
           );
   }
+
+  /// Two keys and a few words need the whole height, whatever is under them.
+  Widget _sideStatus(BuildContext context, BarStatusSource source) =>
+      ValueListenableBuilder(
+        valueListenable: source.at,
+        builder: (context, at, _) {
+          final status = at ?? const BarStatus(name: '');
+          return Stack(
+            children: [
+              Visibility.maintain(
+                visible: !status.troubled,
+                child: _side(context, status),
+              ),
+              if (status.troubled)
+                Positioned.fill(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppDesign.spaceXs),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: BarTrouble(status, align: TextAlign.center),
+                        ),
+                        ...BarTrouble.keys(status),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: BarProgressLine(source.progress),
+                ),
+            ],
+          );
+        },
+      );
 
   bool get _silent =>
       controller.connected && controller.store.engine.mixerSilent;
@@ -266,6 +317,16 @@ class MixerToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (status case final status?) {
+      if (side) return ConsoleNoticeSlot(child: _sideStatus(context, status));
+      return MixerStatusBar(
+        source: status,
+        compact: compact,
+        page: _paged(context) ? _page() : null,
+        over: _pageName ?? 'Mixer',
+        keys: [for (final item in _items(context)) _key(item)],
+      );
+    }
     final instead = pageTitle != null || readoutContent != null
         ? null
         : controller.choice.active
@@ -477,6 +538,118 @@ class MixerToolbar extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The bar over a page that is not live. All of it is where it is on the live
+/// page, but for the name of the mixer and what is being done.
+class MixerStatusBar extends StatelessWidget {
+  final BarStatusSource source;
+  final bool compact;
+
+  /// The key that opens other pages, where the bar has it.
+  final Widget? page;
+  final String over;
+  final List<Widget> keys;
+  const MixerStatusBar({
+    super.key,
+    required this.source,
+    required this.compact,
+    this.page,
+    required this.over,
+    required this.keys,
+  });
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: source.at,
+    builder: (context, at, _) {
+      final status = at ?? const BarStatus(name: '');
+      final page = status.troubled ? null : this.page;
+      final frame = MixerBarFrame(
+        compact: compact,
+        onHome: status.onLeave,
+        homeLabel: 'Connections',
+        startsWithKey: page != null,
+        readout: status.troubled
+            ? BarTrouble(status)
+            : Row(
+                children: [
+                  if (page != null) ...[
+                    SizedBox(
+                      width: AppDesign.touchTarget,
+                      child: NotLive.still(context, page),
+                    ),
+                    Container(
+                      width: 1,
+                      height: AppDesign.space2xl,
+                      margin: const EdgeInsets.only(right: AppDesign.spaceMd),
+                      color: ConsolePalette.of(context).line,
+                    ),
+                  ],
+                  Expanded(
+                    child: Semantics(
+                      liveRegion: true,
+                      label: 'Connecting to ${status.name}',
+                      excludeSemantics: true,
+                      child: Row(
+                        spacing: AppDesign.spaceSm,
+                        children: [
+                          Expanded(
+                            child: _readoutName(context, over, status.name),
+                          ),
+                          const BarConnecting(),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+        actions: status.troubled
+            ? BarTrouble.keys(status)
+            : [for (final key in keys) NotLive.still(context, key)],
+      );
+      return Stack(
+        children: [
+          frame,
+          if (!status.troubled)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: BarProgressLine(source.progress),
+            ),
+        ],
+      );
+    },
+  );
+}
+
+/// The same under each other, for the sidebar.
+class _SideConnecting extends StatelessWidget {
+  final String name;
+  const _SideConnecting(this.name);
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    label: 'Connecting to $name',
+    excludeSemantics: true,
+    child: Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        ConsoleFitText(
+          [name],
+          leastSize: AppDesign.microText,
+          style: mixerType(
+            context,
+            AppDesign.caption,
+            color: ConsolePalette.of(context).mutedText,
+          ),
+        ),
+        const BarConnecting(),
+      ],
+    ),
+  );
 }
 
 class _NoKey extends StatelessWidget {

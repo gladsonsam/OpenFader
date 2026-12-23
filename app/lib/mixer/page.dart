@@ -27,6 +27,7 @@ import 'components/layout_panel.dart';
 import 'components/meter_bar.dart';
 import 'components/rail.dart';
 import 'components/nameplate.dart' show StripNames;
+import 'components/not_live.dart';
 import 'components/own_page.dart';
 import 'components/space_strip.dart';
 import 'components/strip.dart';
@@ -1240,12 +1241,15 @@ class _MixerPageState extends State<MixerPage> {
                         left: layout.railLeft,
                       ),
               );
-              Widget buttonStrip(Axis axis) => IgnorePointer(
-                ignoring: pointing,
-                child: CustomButtonStrip(
-                  controller: controller,
-                  buttons: buttons,
-                  axis: axis,
+              Widget buttonStrip(Axis axis) => NotLive.still(
+                context,
+                IgnorePointer(
+                  ignoring: pointing,
+                  child: CustomButtonStrip(
+                    controller: controller,
+                    buttons: buttons,
+                    axis: axis,
+                  ),
                 ),
               );
               final showColumn = column && !sidePanel;
@@ -1357,7 +1361,8 @@ class _MixerPageState extends State<MixerPage> {
 
               return Focus(
                 focusNode: _focus,
-                autofocus: true,
+                autofocus: !NotLive.of(context),
+                canRequestFocus: !NotLive.of(context),
                 onFocusChange: (focused) {
                   if (!focused) _levelPress = null;
                 },
@@ -1391,7 +1396,10 @@ class _MixerPageState extends State<MixerPage> {
                                   AppDesign.compactToolbarBreakpoint,
                             ),
                           if (meters == MeterBarPlace.top)
-                            MeterBar(controller: controller),
+                            NotLive.still(
+                              context,
+                              MeterBar(controller: controller),
+                            ),
                           if (buttonRow > 0) buttonStrip(Axis.horizontal),
                           Expanded(
                             child: withPanel(
@@ -1412,7 +1420,7 @@ class _MixerPageState extends State<MixerPage> {
                                         if (showColumn && layout.railLeft)
                                           buttonStrip(Axis.vertical),
                                         Expanded(
-                                          child: Listener(
+                                          child: NotLive.still(context, Listener(
                                             key: _strips,
                                             onPointerDown: !editing
                                                 ? null
@@ -1495,7 +1503,7 @@ class _MixerPageState extends State<MixerPage> {
                                                   master(),
                                               ],
                                             ),
-                                          ),
+                                          )),
                                         ),
                                         if (showColumn && !layout.railLeft)
                                           buttonStrip(Axis.vertical),
@@ -1506,7 +1514,10 @@ class _MixerPageState extends State<MixerPage> {
                             ),
                           ),
                           if (meters == MeterBarPlace.bottom)
-                            MeterBar(controller: controller),
+                            NotLive.still(
+                              context,
+                              MeterBar(controller: controller),
+                            ),
                           // The system gesture area belongs to no channel.
                           if (bottomInset > 0)
                             SizedBox(

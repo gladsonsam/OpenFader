@@ -14,6 +14,7 @@ import 'custom_button.dart';
 import 'hold_to_edit.dart';
 import 'layout_panel.dart' show showMixerPages;
 import 'nameplate.dart' show PageMark, mixerPageColor;
+import 'not_live.dart';
 
 /// Sidebar of the mixer: Mute groups, Pages and Outputs, so a page or an
 /// output is one tap away. Everything is read from the controller (the
@@ -269,7 +270,7 @@ class _MixerRailState extends State<MixerRail> {
             return Column(children: [
               toolbar,
               Expanded(
-                  child: IgnorePointer(
+                  child: NotLive.still(context, IgnorePointer(
                       ignoring: widget.locked,
                       child: ListView(padding: EdgeInsets.zero, children: [
                 if (buttons.isNotEmpty)
@@ -289,11 +290,11 @@ class _MixerRailState extends State<MixerRail> {
                         for (final output in outputs) outputKey(output),
                       ], 1),
                   ],
-              ]))),
+              ])))),
             ]);
           }
 
-          return IgnorePointer(ignoring: widget.locked, child: Column(
+          return NotLive.still(context, IgnorePointer(ignoring: widget.locked, child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (final section in layout.sections) ...switch (section) {
@@ -411,7 +412,7 @@ class _MixerRailState extends State<MixerRail> {
                                         controller: controller,
                                         actions: widget.actions, badge: true),
                               ])))),
-              ]));
+              ])));
         })));
   }
 

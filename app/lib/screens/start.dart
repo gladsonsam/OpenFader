@@ -6,6 +6,7 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/join_link.dart';
@@ -35,6 +36,9 @@ class ConnectionsStartScreen extends StatefulWidget {
   final ValueChanged<String>? onOpenBrowser;
   final String? serverError;
 
+  /// The server that is being connected.
+  final String? openingServer;
+
   const ConnectionsStartScreen({
     super.key,
     required this.store,
@@ -48,6 +52,7 @@ class ConnectionsStartScreen extends StatefulWidget {
     this.onConnectServer,
     this.onOpenBrowser,
     this.serverError,
+    this.openingServer,
   });
 
   @override
@@ -117,6 +122,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
   @override
   void dispose() {
     widget.store.removeListener(_onStore);
+    _serverProgress.dispose();
     super.dispose();
   }
 
@@ -197,7 +203,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
     if (!mounted) return;
     final err = _store.scanError;
     if (err == null || err.isEmpty) _lastError = null;
-    // The connection card says why a connection failed.
+    // The list says why a connection failed.
     if (_store.connectError != null) {
       _pending = null;
       _pendingName = null;
@@ -227,19 +233,20 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
           _store.devices.any((d) => d.connected && 'id:${d.id}' == addr));
 
   /// Connected, and the mixer opens next. The list does not come back.
-  bool _entering = false;
+  bool get _entering => _entered != null;
+  String? _entered;
 
   Future<void> _persistAndEnter(
     String name,
     String addr,
     MixerType mixerType,
   ) async {
-    setState(() => _entering = true);
+    setState(() => _entered = addr);
     try {
       await _persistConnection(name, addr, mixerType);
       if (mounted) widget.onEnterMixer();
     } catch (error) {
-      if (mounted) setState(() => _entering = false);
+      if (mounted) setState(() => _entered = null);
       _showFeedback(
         'Connected, but this mixer could not be saved: $error. Tap Open mixer to continue.',
       );
@@ -312,16 +319,38 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
             builder: (context, _) {
               // The mixer in use comes first.
               final rows = _rows();
-              rows.insertAll(0, [
-                for (final row in [...rows])
-                  if (row.connected && rows.remove(row)) row,
-              ]);
-              final connecting =
-                  _store.probing || _store.connectError != null || _entering;
+              final server = widget.openingServer;
+              final busy = _store.probing || _entering || server != null;
+              // It keeps its place until it opens.
+              if (!busy) {
+                rows.insertAll(0, [
+                  for (final row in [...rows])
+                    if (row.connected && rows.remove(row)) row,
+                ]);
+              }
+              final target = _target();
+              final host = _store.canonicalHost(target ?? '');
+              bool aimed(_Row row) =>
+                  row.addr == target || _store.canonicalHost(row.addr) == host;
+              // One that was typed in has a row from the start.
+              if (target != null && !rows.any(aimed)) {
+                rows.insert(
+                  0,
+                  _Row(
+                    key: 'target',
+                    name: _store.targetName,
+                    addr: target,
+                    mixerType: _store.lastMixerType,
+                    discovered: false,
+                    connected: false,
+                    reachable: false,
+                  ),
+                );
+              }
               return StartFrame(
                 footer: _WorkOffline(
-                  active: _store.isOffline && !connecting,
-                  onTap: _store.isOffline && !connecting
+                  active: _store.isOffline && !busy,
+                  onTap: _store.isOffline && !busy
                       ? widget.onEnterMixer
                       : widget.onWorkOffline,
                 ),
@@ -358,54 +387,62 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                   ),
                 ],
                 children: [
-                  if (connecting)
-                    _ConnectCard(
-                      store: _store,
-                      onRetry: _retryConnection,
-                      onCancel: _cancelConnection,
-                    )
-                  else ...[
-                    _Box(
-                      // On a phone on its side the whole card stays in view.
-                      listHeight:
-                          AppDesign.landscapePhone(MediaQuery.sizeOf(context))
-                          ? math.max(
-                              AppDesign.touchTarget * 2,
-                              area.maxHeight -
-                                  AppDesign.touchTarget -
-                                  2 * AppDesign.spaceSm -
-                                  _Box.frameHeight,
-                            )
-                          : wide
-                          ? 460
-                          : 370,
-                      title: rows.any((r) => r.discovered)
-                          ? 'Mixers'
-                          : 'Recent mixers',
-                      scanned: _store.lastScan != 'never',
-                      refreshing: _store.scanning,
-                      rows: rows,
-                      pending: _pending,
-                      onRetry: _store.lastProbe?.isNotEmpty ?? false
-                          ? _retryConnection
-                          : null,
-                      onConnect: _connectRow,
-                      onDiscover: _store.scan,
-                      onAdd: _showManualAdd,
+                  _Box(
+                    // On a phone on its side the whole card stays in view.
+                    listHeight:
+                        AppDesign.landscapePhone(MediaQuery.sizeOf(context))
+                        ? math.max(
+                            AppDesign.touchTarget * 2,
+                            area.maxHeight -
+                                AppDesign.touchTarget -
+                                2 * AppDesign.spaceSm -
+                                _Box.frameHeight,
+                          )
+                        : wide
+                        ? 460
+                        : 370,
+                    title: rows.any((r) => r.discovered)
+                        ? 'Mixers'
+                        : 'Recent mixers',
+                    target: target == null
+                        ? null
+                        : (
+                            row: rows.firstWhere(aimed).key,
+                            progress: _store.connectError == null
+                                ? server != null
+                                      ? _serverProgress
+                                      : _store.opening
+                                : null,
+                          ),
+                    message: _store.connectError ?? _store.progressHint,
+                    failed: _store.connectError != null,
+                    onCancel: _entering || server != null
+                        ? null
+                        : _cancelConnection,
+                    scanned: _store.lastScan != 'never',
+                    refreshing: _store.scanning,
+                    rows: rows,
+                    pending: busy,
+                    onRetry: _store.lastProbe?.isNotEmpty ?? false
+                        ? _retryConnection
+                        : null,
+                    onConnect: _connectRow,
+                    onDiscover: _store.scan,
+                    onAdd: _showManualAdd,
+                  ),
+                  DiscoveryPermissionAction(store: _store),
+                  if (widget.drafts case final drafts?)
+                    _DraftAction(drafts: drafts, busy: false),
+                  if (!busy &&
+                      _store.isConnected &&
+                      !_store.isOffline &&
+                      !rows.any((row) => row.connected)) ...[
+                    const SizedBox(height: AppDesign.spaceMd),
+                    ConsoleButton(
+                      label: 'Open mixer',
+                      variant: ConsoleButtonVariant.primary,
+                      onPressed: widget.onEnterMixer,
                     ),
-                    DiscoveryPermissionAction(store: _store),
-                    if (widget.drafts case final drafts?)
-                      _DraftAction(drafts: drafts, busy: false),
-                    if (_store.isConnected &&
-                        !_store.isOffline &&
-                        !rows.any((row) => row.connected)) ...[
-                      const SizedBox(height: AppDesign.spaceMd),
-                      ConsoleButton(
-                        label: 'Open mixer',
-                        variant: ConsoleButtonVariant.primary,
-                        onPressed: widget.onEnterMixer,
-                      ),
-                    ],
                   ],
                 ],
               );
@@ -415,6 +452,15 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
       ),
     );
   }
+
+  /// The mixer that is being connected, or the one that did not answer.
+  String? _target() =>
+      _store.probing || _store.connectError != null || _entering
+      ? _entered ?? _store.lastProbe
+      : widget.openingServer;
+
+  /// A server tells no steps, only that it is on its way.
+  final _serverProgress = ValueNotifier(.2);
 
   void _retryConnection() {
     if (_store.lastProbe == null) return;
@@ -452,55 +498,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
   }
 }
 
-/// What the connection is doing, or why it was not made.
-class _ConnectCard extends StatelessWidget {
-  final ConnectionStore store;
-  final VoidCallback onRetry;
-  final VoidCallback onCancel;
-  const _ConnectCard({
-    required this.store,
-    required this.onRetry,
-    required this.onCancel,
-  });
-
-  @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: store.loadProgress,
-    builder: (context, at, _) {
-      final error = store.connectError;
-      final hint = store.progressHint;
-      final name = store.targetName;
-      final addr = store.lastProbe ?? '';
-      return ConsoleProgressCard(
-        title: name,
-        detail: name == addr ? store.lastMixerType.label : addr,
-        step: error != null ? 'Not connected' : at?.label ?? 'Connecting',
-        count: error != null ? '' : at?.count ?? '',
-        value: at?.fraction,
-        message: error ?? hint,
-        failed: error != null,
-        actions: [
-          ConsoleButton(
-            label: error != null ? 'Back' : 'Cancel',
-            variant: ConsoleButtonVariant.secondary,
-            size: ConsoleButtonSize.large,
-            onPressed: onCancel,
-          ),
-          if (error != null || hint.isNotEmpty)
-            ConsoleButton(
-              label: 'Try again',
-              variant: ConsoleButtonVariant.primary,
-              size: ConsoleButtonSize.large,
-              onPressed: onRetry,
-            ),
-        ],
-      );
-    },
-  );
-}
-
-/// The brand with one card under it. Starting, connecting and the list of
-/// mixers share it, so nothing moves from one to the next.
+/// The brand with one card under it, in the same place for each card.
 class StartFrame extends StatelessWidget {
   final List<Widget> children;
   final Widget? footer;
@@ -631,7 +629,18 @@ class _Box extends StatelessWidget {
   final bool scanned;
   final bool refreshing;
   final List<_Row> rows;
-  final String? pending;
+
+  /// Nothing else can be connected now.
+  final bool pending;
+
+  /// The row of the mixer that was asked for, and how far it is. Without a
+  /// progress it did not answer.
+  final ({String row, ValueListenable<double>? progress})? target;
+
+  /// Why it takes long, or why it failed.
+  final String message;
+  final bool failed;
+  final VoidCallback? onCancel;
   final VoidCallback? onRetry;
   final ValueChanged<_Row> onConnect;
   final VoidCallback onDiscover;
@@ -644,6 +653,10 @@ class _Box extends StatelessWidget {
     required this.refreshing,
     required this.rows,
     required this.pending,
+    required this.target,
+    required this.message,
+    required this.failed,
+    required this.onCancel,
     required this.onRetry,
     required this.onConnect,
     required this.onDiscover,
@@ -659,7 +672,8 @@ class _Box extends StatelessWidget {
           title: title,
           searching: refreshing,
           onSearch: onDiscover,
-          action: onRetry == null
+          // The row of the mixer has it then.
+          action: onRetry == null || target != null
               ? null
               : ConsoleKey(
                   label: 'Retry connection',
@@ -695,6 +709,19 @@ class _Box extends StatelessWidget {
               ),
             ),
           ),
+        if (message.isNotEmpty)
+          Container(
+            width: double.infinity,
+            color: ConsolePalette.of(context).rowSurface,
+            padding: const EdgeInsets.all(AppDesign.spaceMd),
+            child: Semantics(
+              liveRegion: true,
+              child: ConsoleText(
+                message,
+                tone: failed ? ConsoleTextTone.normal : ConsoleTextTone.muted,
+              ),
+            ),
+          ),
         ConsoleKey(
           label: 'Add manually',
           icon: Icons.add,
@@ -712,6 +739,19 @@ class _Box extends StatelessWidget {
     final detail = row.mixerType == MixerType.server
         ? Uri.tryParse(row.addr)?.authority ?? row.addr
         : row.addr;
+    if (target case final target? when target.row == row.key) {
+      final failed = target.progress == null;
+      return MixerRow(
+        key: ValueKey(row.key),
+        name: name,
+        detail: failed ? 'Not connected' : 'Connecting',
+        reachable: !failed && row.reachable,
+        progress: target.progress,
+        action: failed ? 'Try again' : 'Cancel',
+        onAction: failed ? onRetry : onCancel,
+        unavailableReason: 'Opening the mixer.',
+      );
+    }
     return MixerRow(
       key: ValueKey(row.key),
       name: name,
@@ -723,7 +763,7 @@ class _Box extends StatelessWidget {
           : row.connected
           ? 'Open mixer'
           : 'Connect',
-      onAction: pending != null || row.unavailableReason != null
+      onAction: pending || row.unavailableReason != null
           ? null
           : () => onConnect(row),
       unavailableReason: row.unavailableReason ?? 'Connecting…',
