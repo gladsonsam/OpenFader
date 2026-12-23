@@ -69,6 +69,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   bool _stopping = false;
   bool _pickingSource = false;
   RoutingStore get store => widget.store;
+  static const _refused = 'Not now. Check locks and access limits.';
 
   Offset? _popupPoint;
 
@@ -173,7 +174,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
         .firstOrNull;
     if (tile == null || !store.canPatch) {
       if (mounted) {
-        _report('This destination is unavailable or protected.');
+        _report(_refused);
       }
       return;
     }
@@ -371,7 +372,10 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
 
   Widget _modeRows() {
     final p = ConsolePalette.of(context);
-    final strips = store.strips;
+    final strips = [
+      for (final strip in store.strips)
+        if (strip.modes.isNotEmpty) strip,
+    ];
     return _page(
       _rows(strips.length, (index) {
         final strip = strips[index];
@@ -396,10 +400,10 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
               ),
               SizedBox(
                 width: min(400.0, bounds.maxWidth * .6),
-                child: strip.modes.isEmpty || strip.sourceKey == null
+                child: strip.sourceKey == null
                     ? Center(
                         child: Text(
-                          'Unavailable',
+                          '–',
                           style: TextStyle(color: p.mutedText),
                         ),
                       )
@@ -457,7 +461,11 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       ConsoleSectionRow(
         children: [
           Expanded(child: _targetSelector()),
-          _mapButton(),
+          // Without a mode that every row has there is nothing to map.
+          if (!store.isModeSelector ||
+              store.strips.isEmpty ||
+              _commonModes().isNotEmpty)
+            _mapButton(),
         ],
       ),
       if (_progress case final progress?)
@@ -578,7 +586,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     if (plan == null || changes == null || changes.isEmpty) {
       _report(
         plan == null
-            ? 'Destination protected or unavailable.'
+            ? _refused
             : 'Routes already match.',
       );
       return;
@@ -866,17 +874,18 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                 label: 'Unpatch',
                               ),
                             for (final control in store.routingControls)
-                              ConsoleKey(
-                                section: true,
-                                label:
-                                    '${control.label}: ${control.valueLabel ?? 'Unavailable'}',
-                                onPressed:
-                                    valid &&
-                                        control.value != null &&
-                                        store.routingControlIsCurrent(control)
-                                    ? () => Navigator.pop(sheetContext, control)
-                                    : null,
-                              ),
+                              if (!control.readOnly)
+                                ConsoleKey(
+                                  section: true,
+                                  label:
+                                      '${control.label}: ${control.valueLabel ?? '–'}',
+                                  onPressed:
+                                      valid &&
+                                          control.value != null &&
+                                          store.routingControlIsCurrent(control)
+                                      ? () => Navigator.pop(sheetContext, control)
+                                      : null,
+                                ),
                           ],
                         ),
                       ],
@@ -884,7 +893,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                         const Padding(
                           padding: AppDesign.panelPadding,
                           child: Text(
-                            'This destination is unavailable or routing has changed.',
+                            'Routing changed. Select again.',
                           ),
                         ),
                       Expanded(
@@ -1388,7 +1397,11 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     final target = store.target;
     final key = store.operationKey;
     final epoch = store.controlAccessEpoch;
-    final snapshot = List<DestinationControlVm>.of(store.routingControls);
+    final snapshot = [
+      for (final control in store.routingControls)
+        if (!control.readOnly) control,
+    ];
+    if (!store.canClear && snapshot.isEmpty) return;
     final choice = !store.canClear && snapshot.length == 1
         ? 'control:${snapshot.single.id}'
         : await showAnchoredMenu<String>(anchor, [
@@ -1406,7 +1419,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                     control.value != null &&
                     store.routingControlIsCurrent(control),
                 child: Text(
-                  '${control.label}: ${control.valueLabel ?? 'Unavailable'}',
+                  '${control.label}: ${control.valueLabel ?? '–'}',
                 ),
               ),
           ]);

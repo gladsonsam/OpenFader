@@ -519,7 +519,7 @@ class _FxCard extends StatelessWidget {
               ? 'On'
               : 'Off'
         : target.controls.any((c) => !c.available)
-        ? 'Unavailable'
+        ? ''
         : target.controls.any((c) => c.authority == 'accepted')
         ? 'Unconfirmed'
         : target.controls.any((c) => c.isMute && c.value == 1)
@@ -601,7 +601,7 @@ class _FxCard extends StatelessWidget {
                 )
               else
                 ConsoleShrink(child: Text(
-                  control!.valueLabel ?? 'Unavailable',
+                  control!.valueLabel ?? '–',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppDesign.text(
@@ -674,10 +674,10 @@ class _FxMeter extends StatelessWidget {
       ConsoleTextRole.micro,
     ).copyWith(color: palette.mutedText);
     Widget unavailable() => Tooltip(
-      message: '$label meter unavailable',
-      child: Text('—', style: style),
+      message: '$label has no level yet',
+      child: Text('–', style: style),
     );
-    if (source == null) return unavailable();
+    if (source == null) return const SizedBox.shrink();
     return ValueListenableBuilder<OutputMeterVm>(
       valueListenable: source,
       builder: (context, sample, _) {
@@ -839,14 +839,21 @@ class _NativeFxDetail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The card already says a type that is fixed.
     final selector = controls
         .where((control) => control.id == 'algorithm')
         .firstOrNull;
+    final chooses = selector != null && !selector.readOnly;
     final tapControls = controls
         .where((control) => control.canTapTempo)
         .toList();
     final binaryControls = controls
-        .where((control) => !control.numeric && control.choices.length == 2)
+        .where(
+          (control) =>
+              !control.readOnly &&
+              !control.numeric &&
+              control.choices.length == 2,
+        )
         .toList();
     final knobControls = [
       for (final control in controls)
@@ -854,22 +861,26 @@ class _NativeFxDetail extends StatelessWidget {
     ];
     return _DetailSections(
       children: [
-        if (selector != null)
+        if (selector != null &&
+            (chooses || controls.any((control) => control.preset)))
           _DetailKeys(
-            type: Builder(
-              builder: (anchor) => _TypeKey(
-                label: selector.valueLabel ?? 'Choose effect',
-                onPressed: store.destinationControlIsCurrent(selector)
-                    ? () => _choose(anchor, selector)
-                    : null,
-              ),
-            ),
+            type: !chooses
+                ? null
+                : Builder(
+                    builder: (anchor) => _TypeKey(
+                      label: selector.valueLabel ?? 'Choose effect',
+                      onPressed: store.destinationControlIsCurrent(selector)
+                          ? () => _choose(anchor, selector)
+                          : null,
+                    ),
+                  ),
             actions: [
-              FxPresetActions(
-                store: store,
-                target: selector.target,
-                section: true,
-              ),
+              if (controls.any((control) => control.preset))
+                FxPresetActions(
+                  store: store,
+                  target: selector.target,
+                  section: true,
+                ),
             ],
           ),
         if (binaryControls.isNotEmpty)
@@ -886,7 +897,7 @@ class _NativeFxDetail extends StatelessWidget {
                     message: control.description,
                     child: _FxToggle(
                       label:
-                          '${control.label}: ${control.valueLabel ?? 'Unavailable'}'
+                          '${control.label}: ${control.valueLabel ?? '–'}'
                           '${control.authority == 'accepted' ? ' (unconfirmed)' : ''}',
                       active: control.value == control.choices.last.value,
                       onTap: store.destinationControlIsCurrent(control)
@@ -909,11 +920,16 @@ class _NativeFxDetail extends StatelessWidget {
           _KnobLayout(
             children: [
               for (final control in knobControls)
-                if (control.choices.isNotEmpty)
+                if (control.readOnly)
+                  _FxValue(
+                    label: control.label,
+                    text: control.valueLabel ?? '–',
+                  )
+                else if (control.choices.isNotEmpty)
                   Builder(
                     builder: (anchor) => _FxChoice(
                       label: control.label,
-                      text: control.valueLabel ?? 'Unavailable',
+                      text: control.valueLabel ?? '–',
                       onTap: store.destinationControlIsCurrent(control)
                           ? () => _choose(anchor, control)
                           : null,
@@ -928,7 +944,7 @@ class _NativeFxDetail extends StatelessWidget {
                     )),
                     label: control.label,
                     text:
-                        '${control.valueLabel ?? 'Unavailable'}'
+                        '${control.valueLabel ?? '–'}'
                         '${control.authority == 'accepted' ? ' (unconfirmed)' : ''}',
                     fraction: control.numeric && control.value != null
                         ? ((control.value! - control.min!) /
@@ -1114,14 +1130,12 @@ class _LegacyFxDetail extends StatelessWidget {
         ),
       if (slot.presetTarget case final target?)
         FxPresetActions(store: store, target: target, section: true),
-      if (slot.mode case final mode?)
+      if (slot.mode case final mode?
+          when !mode.readOnly && mode.choices.length == 2)
         _FxToggle(
-          label: mode.valueLabel ?? 'Unavailable',
-          active:
-              mode.choices.length == 2 && mode.value == mode.choices.last.value,
-          onTap:
-              mode.choices.length == 2 &&
-                  store.destinationControlIsCurrent(mode)
+          label: mode.valueLabel ?? '–',
+          active: mode.value == mode.choices.last.value,
+          onTap: store.destinationControlIsCurrent(mode)
               ? () => _changeMode(context, mode)
               : null,
         ),
@@ -1376,6 +1390,25 @@ class _FxChoice extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// What the mixer only tells, among the knobs.
+class _FxValue extends StatelessWidget {
+  final String label, text;
+  const _FxValue({required this.label, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final compact = _onPhone(MediaQuery.sizeOf(context));
+    return MergeSemantics(
+      child: Column(
+        children: [
+          SizedBox(height: _knobSize(compact)),
+          _KnobText(label: label, text: text, compact: compact),
+        ],
       ),
     );
   }

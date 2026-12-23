@@ -15,10 +15,17 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
 
   List _list(Object? value) => value is List ? value : const [];
 
-  List<Map> get _planes => [
-        for (final p in _list(engine.routingCaps['planes']))
-          if (p is Map && p['key'] is String && p['label'] is String) p,
-      ];
+  /// Without those that have nothing to route on this mixer, as long as there
+  /// are others.
+  List<Map> get _planes {
+    final all = [
+      for (final p in _list(engine.routingCaps['planes']))
+        if (p is Map && p['key'] is String && p['label'] is String) p,
+    ];
+    final open = all.where((p) => p['unavailable'] == null).toList();
+    return open.isEmpty ? all : open;
+  }
+
   Map? get _plane => _planes.where((p) => p['key'] == target).firstOrNull;
   List<Map> get _destinations => [
         for (final d in _list(_plane?['destinations']))
@@ -308,7 +315,8 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
           ? _tilesFor(d, modesOnly: true)
           : const [],
       hasOptions:
-          (d['clearable'] == true || controls.isNotEmpty) && _canEdit(d),
+          (d['clearable'] == true || controls.any((c) => !c.readOnly)) &&
+              _canEdit(d),
     );
   }
 
