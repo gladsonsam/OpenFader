@@ -1,6 +1,6 @@
 //! Session lifecycle, correlated reads, discovery identity validation and meters.
 use crate::{
-    mapping::{mapping, root, Mapping, STRIPS, TOPOLOGY},
+    mapping::{self, mapping, root, Mapping, STRIPS, TOPOLOGY},
     models,
     WingDriver,
 };
@@ -155,7 +155,8 @@ impl WingDriver {
                         continue;
                     }
                     for &id in offered {
-                        if let Ok(m) = mapping(StripId(strip), id) {
+                        let row = StripId(strip);
+                        if let Some(m) = mapping::shown(row, id).or_else(|| mapping(row, id).ok()) {
                             if m.model.is_none() && m.path == msg.addr {
                                 if let Ok(value) = m.decode(&msg) {
                                     *last_control.lock().unwrap() = Some(at);

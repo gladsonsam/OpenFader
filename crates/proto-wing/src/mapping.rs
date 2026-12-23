@@ -270,6 +270,19 @@ impl Mapping {
     }
 }
 
+/// Where an input strip tells the name and color that it shows. They are those
+/// of its source while it follows the source, and else its own.
+pub fn shown(strip: StripId, param: &str) -> Option<Mapping> {
+    let (_, kind) = root(strip).ok()?;
+    if !matches!(param, "name" | "color") || !matches!(kind, StripKind::In | StripKind::Ret) {
+        return None;
+    }
+    let mut shown = mapping(strip, param).ok()?;
+    let (base, leaf) = shown.path.rsplit_once('/')?;
+    shown.path = format!("{base}/${leaf}");
+    Some(shown)
+}
+
 pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
     let (r, kind) = root(strip)?;
     let input = matches!(kind, StripKind::In | StripKind::Ret);
@@ -299,6 +312,7 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
         "pan" if dsp => ("pan".into(), WireKind::Float(-100., 100.)),
         "trim" if dsp => ("in/set/trim".into(), WireKind::Float(-18., 18.)),
         "wing:input_mode" if input => ("in/set/$mode".into(), WireKind::Enum(crate::source::MODES)),
+        crate::source::LINK if input => ("clink".into(), WireKind::Bool),
         "wing:source_auto" if input => ("in/set/srcauto".into(), WireKind::Bool),
         "wing:input_balance" if dsp => ("in/set/bal".into(), WireKind::Float(-9., 9.)),
         "wing:width" if dsp => ("wid".into(), WireKind::Float(-150., 150.)),

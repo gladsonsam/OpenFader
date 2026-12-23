@@ -323,7 +323,7 @@ pub(super) fn is_core_id(id: &str, first: bool) -> bool {
 pub(super) fn safe_order_key(id: &str) -> (u8, u8, &str) {
     let lane = if matches!(
         id,
-        "source_a" | "source_b" | "source_select" | "wing:source_mode"
+        "source_a" | "source_b" | "source_select" | "wing:source_mode" | "wing:source_link"
     ) {
         1u8
     } else if [

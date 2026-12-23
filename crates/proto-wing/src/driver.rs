@@ -264,6 +264,8 @@ impl MixerDriver for WingDriver {
         }
         let m = if matches!(param, "gain" | "phantom") {
             self.preamp_mapping(strip, param).await?
+        } else if let Some(shown) = mapping::shown(strip, param) {
+            shown
         } else {
             mapping(strip, param)?
         };
@@ -426,7 +428,9 @@ impl MixerDriver for WingDriver {
             }
         }
         for row in &snapshot.strips {
-            self.set_name(row.id, &row.name).await?;
+            if !self.follows_source(row.id).await? {
+                self.set_name(row.id, &row.name).await?;
+            }
             self.set_fader(row.id, row.fader).await?;
             self.set_mute(row.id, row.mute).await?;
             if row.id.0 < 76 {

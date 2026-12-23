@@ -31,7 +31,6 @@ pub mod source;
 pub(crate) use catalogue::capabilities;
 pub use processors::validate_complete_native_processor_snapshot;
 pub use routing::{side_names, ROUTING_GROUPS};
-pub use sidechain::loads_later;
 
 use lifecycle::Link;
 use openfader_core::ParamUpdate;
@@ -40,6 +39,10 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::broadcast;
+/// Only the page of a strip shows these.
+pub fn loads_later(param: &str) -> bool {
+    sidechain::is_sidechain(param) || param == source::LINK
+}
 const QUERY_TIMEOUT: Duration = Duration::from_millis(700);
 
 pub struct WingDriver {

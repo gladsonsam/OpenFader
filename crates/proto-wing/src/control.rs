@@ -43,6 +43,14 @@ impl WingDriver {
         })
         .await
     }
+    /// Whether an input strip shows the name and color of its source.
+    pub(crate) async fn follows_source(&self, strip: StripId) -> anyhow::Result<bool> {
+        let Ok(link) = mapping(strip, source::LINK) else {
+            return Ok(false);
+        };
+        Ok(self.read(&link).await? == ParamValue::Bool(true)
+            && !self.selected_source(strip).await?.starts_with("OFF"))
+    }
     /// The route feeding the strip's selected main/alternate input.
     pub(crate) async fn selected_source(&self, strip: StripId) -> anyhow::Result<String> {
         let selector = self.read(&mapping(strip, "source_select")?).await?;
@@ -103,6 +111,10 @@ impl WingDriver {
         // Fixed middle-band types are derived from the loaded standard EQ,
         // not writable leaves (notably band six on 8-band outputs).
         if matches!(m.kind, WireKind::Fixed(_)) {
+            return Ok(false);
+        }
+        // A color that comes from the source is not one of the strip.
+        if param == "color" && self.follows_source(strip).await? {
             return Ok(false);
         }
         if let Some(block) = crate::sidechain::filter_block(param) {
@@ -253,6 +265,14 @@ impl WingDriver {
             !self_send(strip, param)?,
             "WING: a bus cannot send to itself"
         );
+        if matches!(param, "name" | "color") && self.follows_source(strip).await? {
+            // A recall restores the source and the link, which decide this.
+            ensure!(
+                self.write_rounds(&session) > 1,
+                "This {param} follows the source. Change it there, or turn off Follow source name."
+            );
+            return Ok(());
+        }
         let arg = m.encode(value.clone())?;
         for (id, wanted) in expected {
             ensure!(

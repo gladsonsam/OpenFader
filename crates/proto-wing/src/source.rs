@@ -15,6 +15,8 @@ pub const MODE: &str = "wing:source_mode";
 pub const WRITABLE: &str = "wing:source_mode_writable";
 pub const EFFECTIVE: &str = "wing:input_mode";
 pub const AUTO: &str = "wing:source_auto";
+/// The strip shows the name, icon and color of its source.
+pub const LINK: &str = "wing:source_link";
 pub const BALANCE: &str = "wing:input_balance";
 pub const WIDTH: &str = "wing:width";
 pub const NAME: &str = "wing:source_name";
@@ -250,6 +252,15 @@ pub const DEFS: &[ParamDef] = &[
     def(
         AUTO,
         "Automatic alternate source",
+        ParamKind::Bool,
+        0.,
+        1.,
+        "",
+        SCOPES_INPUT_AUX,
+    ),
+    def(
+        LINK,
+        "Follow source name",
         ParamKind::Bool,
         0.,
         1.,

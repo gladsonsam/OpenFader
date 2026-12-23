@@ -32,6 +32,9 @@ const SOCKET: &[&str] = &[
     source::NAME,
     source::COLOR,
     source::MUTE,
+    // Of the strips that follow their source.
+    "name",
+    "color",
 ];
 
 /// A setting to read again, or everything of the strip.
@@ -195,6 +198,16 @@ impl WingDriver {
             // The model and the source decide what other settings mean.
             if path.ends_with("mdl") || path.starts_with("in/conn/") || path == "in/set/altsrc" {
                 return all;
+            }
+            let shown: &[&'static str] = match path.as_str() {
+                "name" | "$name" => &["name"],
+                "col" | "$col" => &["color"],
+                "clink" => &[source::LINK, "name", "color"],
+                _ => &[],
+            };
+            if !shown.is_empty() {
+                changes.extend(shown.iter().map(|id| (strip, Some(*id))));
+                continue;
             }
             let path = format!("{base}/{path}");
             let known = changes.len();
