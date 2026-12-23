@@ -14,7 +14,10 @@ class WorkspaceHome extends StatelessWidget {
   final VoidCallback? onSnapshotSteps;
 
   /// What the mixer has. A tile stays while the mixer is away.
-  final bool snapshotSteps, consoleControls, talkback, setups;
+  final bool snapshotSteps, consoleControls, setups;
+
+  /// Keys without a tile, for what the mixer does not have.
+  final Set<BarItem> absent;
 
   /// The tile of a key that can also be in the toolbar or the sidebar.
   final Widget Function(BarItem item) item;
@@ -33,8 +36,8 @@ class WorkspaceHome extends StatelessWidget {
       this.onSnapshotSteps,
       this.snapshotSteps = false,
       this.consoleControls = false,
-      this.talkback = false,
       this.setups = false,
+      this.absent = const {},
       required this.item,
       this.onQuit,
       this.onLeaveServer,
@@ -77,17 +80,20 @@ class WorkspaceHome extends StatelessWidget {
                               BarItem.meters,
                               BarItem.scenes,
                             ])
-                              item(key),
+                              if (!absent.contains(key)) item(key),
                             if (snapshotSteps)
                               tile('Snapshot steps',
                                   Icons.view_carousel_outlined,
                                   onSnapshotSteps),
-                            item(BarItem.routing),
-                            item(BarItem.recorder),
-                            if (talkback) item(BarItem.talkback),
-                            item(BarItem.mixTools),
-                            item(BarItem.names),
-                            item(BarItem.channels),
+                            for (final key in const [
+                              BarItem.routing,
+                              BarItem.recorder,
+                              BarItem.talkback,
+                              BarItem.mixTools,
+                              BarItem.names,
+                              BarItem.channels,
+                            ])
+                              if (!absent.contains(key)) item(key),
                             Builder(
                                 builder: (anchor) => tile(
                                     'Pages',

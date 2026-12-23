@@ -298,13 +298,13 @@ mixin _AppStoreChannel on _AppStoreContext {
             paramMetadata('send${sendPan[1]}_level')?['destination'])) {
       return false;
     }
-    final cutControl = RegExp(r'^eq([1-6])_(gain|q)$').firstMatch(desk);
+    final cutControl = RegExp(r'^eq([1-9]\d*)_(gain|q)$').firstMatch(desk);
     if (cutControl != null && _eqFixedCut(int.parse(cutControl[1]!))) {
       return false;
     }
     // Fixed-slope shelves retain the bell Q but cannot edit it, including
     // through pinch or a previously focused numeric readout.
-    final eqQ = RegExp(r'^eq([1-6])_q$').firstMatch(desk);
+    final eqQ = RegExp(r'^eq([1-9]\d*)_q$').firstMatch(desk);
     if (eqQ != null) {
       final band = int.parse(eqQ[1]!);
       final shape = EqFilterShape.fromValue(_eqPresentationType(band));
@@ -396,7 +396,7 @@ mixin _AppStoreChannel on _AppStoreContext {
     final isDspRange =
         desk == 'hpf_freq' ||
         mixerProviderPolicy(engine.driver).isProviderDspRange(desk) ||
-        RegExp(r'^eq[1-8]_(freq|gain|q)$').hasMatch(desk) ||
+        RegExp(r'^eq[1-9]\d*_(freq|gain|q)$').hasMatch(desk) ||
         RegExp(
           r'^(gate|comp)_(thr|range|att|hold|rel|ratio|knee|makeup|filter_freq|mix)$',
         ).hasMatch(desk);

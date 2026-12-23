@@ -1028,6 +1028,15 @@ class EngineState {
   int nativeProofRevision = 0;
   bool inputProcessorGuard = false;
   bool channelProcessingGuard = false;
+
+  /// The optional functions of the mixer. Null when the host does not say.
+  Set<String>? functions;
+
+  /// How many effect slots the mixer has.
+  int fxSlotCount = 0;
+
+  /// Whether the mixer has this optional function. What it lacks is not shown.
+  bool offers(String function) => functions?.contains(function) ?? true;
   final Map<int, Set<String>> knownValues = {};
 
   bool valueKnown(int ch, String field) =>
@@ -1096,6 +1105,8 @@ class EngineState {
     inputProcessorGuard = false;
     guardedProcessorTargets = null;
     channelProcessingGuard = false;
+    functions = null;
+    fxSlotCount = 0;
     supportedParams.clear();
     parameterMetadata = {};
     factoryProcessorPresets = const [];
@@ -1485,6 +1496,11 @@ class EngineState {
             : const [];
         inputProcessorGuard = e['input_processor_guard'] == true;
         channelProcessingGuard = e['channel_processing_guard'] == true;
+        final offered = e['functions'];
+        // Left out while the mixer is away. What was known then stays.
+        if (offered is List) {
+          functions = Set.unmodifiable(offered.whereType<String>());
+        }
         final nativeCaps = NativeSnapshotsVm.fromCaps(
           driver,
           e['native_snapshots'],
@@ -1522,6 +1538,8 @@ class EngineState {
           }
         }
         final types = e['fx'] is Map ? (e['fx'] as Map)['types'] : null;
+        final slots = e['fx'] is Map ? (e['fx'] as Map)['slots'] : null;
+        fxSlotCount = slots is num ? slots.toInt() : 0;
         fxStateControls =
             e['fx'] is Map && (e['fx'] as Map)['state_controls'] == true;
         fxTypes = [

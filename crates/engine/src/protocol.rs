@@ -1748,6 +1748,10 @@ pub enum Event {
         /// [`Cmd::Shown`].
         #[serde(default, skip_serializing_if = "is_false")]
         shown_first: bool,
+        /// Optional functions this mixer has. Clients leave out the others.
+        /// Absent from hosts that do not say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        functions: Option<Vec<String>>,
         /// R2 FX family (`slots` + type tables). `#[serde(default)]` so old
         /// `caps` fixtures still parse.
         #[serde(default)]

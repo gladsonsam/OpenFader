@@ -37,6 +37,9 @@ class BarActions {
 
   /// Why a key does nothing here. It keeps its place and says so.
   final Map<BarItem, String> unavailable;
+
+  /// Keys for what this mixer does not have. They are not shown.
+  final Set<BarItem> absent;
   const BarActions({
     required this.onNavigate,
     this.onHome,
@@ -49,7 +52,15 @@ class BarActions {
     this.activity,
     this.talkback,
     this.unavailable = const {},
+    this.absent = const {},
   });
+
+  List<BarItem> shown(List<BarItem> items) => absent.isEmpty
+      ? items
+      : [
+          for (final item in items)
+            if (!absent.contains(item)) item,
+        ];
 }
 
 List<List<T>> pairs<T>(List<T> items) => [
@@ -66,11 +77,15 @@ abstract final class BarMetrics {
   static const _rowsOnSide = 3;
 
   /// The keys that are on the screen, in the toolbar or the sidebar.
-  static List<BarItem> keys(SurfaceLayout surface, Size size) {
+  static List<BarItem> keys(
+    SurfaceLayout surface,
+    Size size,
+    BarActions actions,
+  ) {
     final rail = hasSidebar(size);
     return [
-      ...BarItem.fit(surface.bar(rail: rail), room(size)),
-      if (rail) ...surface.sidebar,
+      ...BarItem.fit(actions.shown(surface.bar(rail: rail)), room(size)),
+      if (rail) ...actions.shown(surface.sidebar),
     ];
   }
 
@@ -248,6 +263,7 @@ class BarKey extends StatelessWidget {
         !BarMetrics.keys(
           controller.surface,
           MediaQuery.sizeOf(context),
+          actions,
         ).contains(BarItem.solo);
     final label = [
       name,
