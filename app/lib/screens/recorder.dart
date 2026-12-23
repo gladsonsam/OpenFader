@@ -23,6 +23,7 @@ import '../ui/console.dart';
 import '../widgets/remote_client_access.dart';
 import 'recorder_arrangement.dart';
 import 'recorder_header.dart';
+import 'recorder_monitor.dart';
 import 'recorder_setup.dart';
 import 'recorder_takes.dart';
 
