@@ -633,9 +633,24 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
         ? sources.indexWhere((s) => _sameSource(_pickedSource, s))
         : 0;
     if (firstRow < 0 || firstColumn < 0) return;
-    final count = (strips.length - firstRow) < (sources.length - firstColumn)
-        ? strips.length - firstRow
-        : sources.length - firstColumn;
+    var count = min(strips.length - firstRow, sources.length - firstColumn);
+    if (mode == 'selected' && count > 1) {
+      if (!anchor.mounted) return;
+      // A drag ends where the finger does. Here the last row is chosen.
+      final last = await showAnchoredMenu<int>(anchor, [
+        for (final i in [count - 1, for (var i = 1; i < count - 1; i++) i])
+          PopupMenuItem(
+            height: 52,
+            value: i,
+            child: Text(
+              '${i == count - 1 ? 'All up to' : 'Up to'} '
+              '${strips[firstRow + i].name}',
+            ),
+          ),
+      ]);
+      if (!mounted || last == null || store.target != target) return;
+      count = last + 1;
+    }
     await _reviewMappings([
       for (var i = 0; i < count; i++)
         (
