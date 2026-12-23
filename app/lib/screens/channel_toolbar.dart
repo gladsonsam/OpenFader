@@ -361,7 +361,7 @@ class _FocusedValueState extends State<_FocusedValue> {
         keyboardType:
             const TextInputType.numberWithOptions(signed: true, decimal: true),
         textInputAction: TextInputAction.done,
-        textAlign: TextAlign.center,
+        textAlign: widget.compact ? TextAlign.end : TextAlign.center,
         style: style,
         decoration: InputDecoration(
           isDense: true,
@@ -392,7 +392,9 @@ class _FocusedValueState extends State<_FocusedValue> {
         onTap: enabled ? _start : null,
         child: SizedBox(
             height: AppDesign.touchTarget,
-            child: Center(
+            child: Align(
+                alignment:
+                    widget.compact ? Alignment.centerRight : Alignment.center,
                 child: Text(text,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
