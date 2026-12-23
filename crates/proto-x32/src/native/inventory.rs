@@ -323,6 +323,14 @@ impl X32Driver {
         let mut lib_mon = Vec::new();
         if libs_supported {
             for bank in ["ch", "fx", "r", "mon"] {
+                // One question tells that a mixer lacks a bank. Asking for all
+                // of its slots would hold up the rest of the library.
+                if let Err(error) =
+                    read_int(&session, &format!("/-libs/{bank}/001/hasdata")).await
+                {
+                    failures.push(format!("Preset bank {bank}: {error}"));
+                    continue;
+                }
                 let presence = fan_out_simple((1..=LIB_SLOTS as u8).collect(), |slot| {
                     let session = session.clone();
                     async move {
