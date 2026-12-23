@@ -35,7 +35,7 @@ Tap **Save snapshot** to save the mix in the next free number, from 001 to 999. 
 
 ## Fade
 
-**Fade** sets how long the faders take to reach their new places when you recall a whole scene or snapshot, from **At once** to **10 s**. It applies to shows and local snapshots recalled from this device, and is shown only where the mixer supports it. Mutes, sends and everything else change at once. On some mixers a channel that opens does so at the end of the fade. **Stop recall** ends it where it is.
+**Fade** sets how long the faders take to reach their new places when you recall a whole scene or snapshot, from **At once** to **10 s**. It applies to shows and local snapshots recalled from this device, and is shown only where the mixer supports it. Mutes, sends and everything else change at once. A fader that somebody moves meanwhile, in OpenFader or on the mixer, leaves the fade and stays where it was put. **Stop recall** ends it where it is.
 
 ## Mixer snapshots
 

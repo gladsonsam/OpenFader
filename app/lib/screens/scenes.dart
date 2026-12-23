@@ -12,6 +12,10 @@ import '../ui/console.dart';
 
 String _slotNumber(int number) => number.toString().padLeft(3, '0');
 
+/// Digits of one width, so that the names after them start at one place.
+TextStyle _numberStyle(Color color) => AppDesign.text(
+    color: color, features: const [FontFeature.tabularFigures()]);
+
 class U4ScenesPage extends StatefulWidget {
   final ScenesStore store;
   final VoidCallback? onOpenSceneFile;
@@ -177,8 +181,8 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
       return;
     }
     final target = entry == null
-        ? '“$name” in “${store.show}”'
-        : '${_slotNumber(entry.number)} · $name';
+        ? sceneTarget(name, store.show)
+        : snapshotTarget(entry.number, name);
     switch (choice) {
       case 'inputs':
         await showSelectiveRecall(
@@ -253,7 +257,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         foreground: can ? null : p.disabledText,
         onPressed: can
             ? () => _confirm(
-                title: recallTitle('“$name” in “${store.show}”'),
+                title: recallTitle(sceneTarget(name, store.show)),
                 body: store.recallNote,
                 label: recallLabel,
                 action: () => store.recallShow(name))
@@ -305,12 +309,12 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                 child: Row(children: [
                   if (entry != null)
                     Text(_slotNumber(entry.number),
-                        style: TextStyle(
-                            color: active ? palette.accent : palette.mutedText))
+                        style: _numberStyle(
+                            active ? palette.accent : palette.mutedText))
                   else if (position != null)
                     Text(position.toString().padLeft(2, '0'),
-                        style: TextStyle(
-                            color: active ? palette.accent : palette.mutedText))
+                        style: _numberStyle(
+                            active ? palette.accent : palette.mutedText))
                   else
                     Icon(Icons.layers_outlined,
                         size: AppDesign.iconSize, color: palette.mutedText),
@@ -734,7 +738,7 @@ class _ScenePositionPickerState extends State<_ScenePositionPicker> {
                 padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
                 child: Row(children: [
                   Text((index + 1).toString().padLeft(2, '0'),
-                      style: TextStyle(color: palette.mutedText)),
+                      style: _numberStyle(palette.mutedText)),
                   const SizedBox(width: AppDesign.spaceMd),
                   Expanded(
                       child: ConsoleShrink(child: Text(label,

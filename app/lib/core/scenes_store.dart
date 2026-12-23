@@ -20,6 +20,9 @@ typedef LocalRecallNotice = ({String text, bool pending, bool warning});
 
 /// Asked before every full recall, wherever it is started.
 String recallTitle(String target) => 'Recall $target?';
+String sceneTarget(String name, String? show) => '“$name” in “$show”';
+String snapshotTarget(int number, String name) =>
+    '${number.toString().padLeft(3, '0')} · $name';
 const recallDetail = 'Can change live levels, routing and locked strips.';
 const recallLabel = 'Recall once';
 

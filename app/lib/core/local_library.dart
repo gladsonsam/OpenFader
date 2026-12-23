@@ -101,7 +101,7 @@ enum LocalRecallStatus { success, partial, refused, unconfirmed }
 
 class LocalRecallResult {
   const LocalRecallResult._(this.status, this.overrides, this.message,
-      [this.skipped = const []]);
+      [this.skipped = const [], this.kept = 0]);
   const LocalRecallResult.refused(String reason)
       : this._(LocalRecallStatus.refused, 0, reason);
   const LocalRecallResult.unconfirmed()
@@ -112,6 +112,9 @@ class LocalRecallResult {
 
   /// Saved settings that the connected mixer has no hardware for.
   final List<String> skipped;
+
+  /// Levels that somebody moved while they were on their way.
+  final int kept;
   final String? message;
 
   /// Only an exact terminal engine receipt can release a dispatched recall.
@@ -122,6 +125,7 @@ class LocalRecallResult {
     final message = frame['message'];
     final locks = frame['overrode_locks'];
     final skipped = frame['skipped'] ?? const [];
+    final kept = frame['kept_levels'] ?? 0;
     if (frame['type'] != 'local_library_recall_result' ||
         frame['request_id'] != requestId ||
         frame['driver'] != driver ||
@@ -129,6 +133,7 @@ class LocalRecallResult {
         frame['epoch'] != epoch ||
         !target.matches(frame['scene']) ||
         !_unsigned(revision) ||
+        !_unsigned(kept) ||
         skipped is! List ||
         skipped.any((s) => s is! String || s.trim().isEmpty) ||
         locks is! List ||
@@ -139,7 +144,7 @@ class LocalRecallResult {
     if (frame['status'] == 'success' && message == null &&
         revision == target.revision) {
       return LocalRecallResult._(LocalRecallStatus.success, locks.length, null,
-          skipped.cast<String>());
+          skipped.cast<String>(), kept as int);
     }
     if (message is! String || message.trim().isEmpty || locks.isNotEmpty) {
       return null;

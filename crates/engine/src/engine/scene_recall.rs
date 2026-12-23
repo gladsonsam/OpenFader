@@ -1,12 +1,14 @@
 //! Scene recall operations.
 
 use super::*;
+mod glide;
 mod inserts;
 mod mute_groups;
 mod output_taps;
 mod retry;
 mod settings;
 mod surface;
+pub(super) use glide::Glide;
 use mute_groups::{selected_mute_members, validate_mute_group_snapshot};
 use output_taps::validate_scene_output_taps;
 pub(super) use settings::snapshot_control_allows;
@@ -29,6 +31,8 @@ pub(super) struct SceneRecallAccess<'a> {
 pub(super) struct Recalled {
     pub(super) locks: Vec<u16>,
     pub(super) skipped: Vec<String>,
+    /// Levels that still have to go their way.
+    pub(super) glides: BTreeMap<u16, glide::Row>,
 }
 
 /// Checked by the same guard that protects each stage of the scene plan,
@@ -87,6 +91,10 @@ impl Engine {
         pin_driver: &str,
         generation: u64,
     ) -> anyhow::Result<StoredScene> {
+        anyhow::ensure!(
+            self.glide.lock().unwrap().is_none(),
+            "The levels are still moving. Save when the recall is complete"
+        );
         let driver = pin_driver.to_string();
         let native_generation = self.native_control_generation.load(Ordering::Acquire);
         let native_processors = self
@@ -947,11 +955,17 @@ impl Engine {
                 .collect(),
             affected: &late_affected_preamp,
             released: &attempt.released,
-            shown: (fade_ms > DEFAULT_FADE_MS).then(Default::default),
+            glide: attempt.glide,
+            glides: BTreeMap::new(),
         };
         fade.prepare(&strips, want_fader, want_mute, scope, &topo)
             .await
             .map_err(surface::incomplete)?;
+        if attempt.glide && want_fader && fade.positions.is_empty() {
+            fade.choose_glides(&strips, want_mute)
+                .await
+                .map_err(surface::incomplete)?;
+        }
         if fade.positions.is_empty() && !drv.reports_changes() {
             fade.before = fade.read_before(&strips).await?;
         }
@@ -984,6 +998,7 @@ impl Engine {
         let mut release_echoes = Vec::new();
         for (s, r) in &strips {
             let key = openfader_core::strip_key_for_index(&topo, *r as usize);
+            let want_fader = want_fader && !fade.glides.contains_key(r);
             if want_fader {
                 check()?;
                 self.reconcile_scene_write(StripId(*r), "fader", &json!(s.fader))
@@ -1506,7 +1521,11 @@ impl Engine {
             .await?;
         }
         if scope.is_none_or(|sc| sc.allows_global("main")) {
-            if let Some(m) = scene.main_fader {
+            let glides = topo.iter().any(|family| {
+                family.kind == openfader_core::StripKind::Main
+                    && fade.glides.contains_key(&(family.first as u16))
+            });
+            if let Some(m) = scene.main_fader.filter(|_| !glides) {
                 check()?;
                 drv.set_main_fader(m).await?;
                 if let Some(fam) = topo
@@ -1532,6 +1551,7 @@ impl Engine {
             .await?;
         drv.confirm_scene_writes(&check).await?;
         fade.finish().await.map_err(surface::incomplete)?;
+        let glides = std::mem::take(&mut fade.glides);
         out.extend(release_echoes);
         self.refresh_fx_cache().await;
         check()?;
@@ -1556,6 +1576,7 @@ impl Engine {
         Ok(Recalled {
             locks: overrode,
             skipped,
+            glides,
         })
     }
 
@@ -1723,32 +1744,11 @@ struct ScopedSceneFade<'a> {
     checked_buses: std::collections::BTreeSet<u16>,
     affected: &'a std::sync::Mutex<std::collections::BTreeSet<u16>>,
     released: &'a AtomicBool,
-    /// When each level was last shown, in a fade that is long enough to see.
-    shown: Option<std::sync::Mutex<BTreeMap<u16, Instant>>>,
+    /// The levels take longer than the rest of the recall.
+    glide: bool,
+    glides: BTreeMap<u16, glide::Row>,
 }
 impl ScopedSceneFade<'_> {
-    /// Let every client follow a level on its way. The result of the recall
-    /// has the last one.
-    fn show(&self, strip: StripId, value: f32) {
-        let Some(shown) = &self.shown else { return };
-        let now = Instant::now();
-        let mut shown = shown.lock().unwrap();
-        if shown.get(&strip.0).is_some_and(|at| now.duration_since(*at) < Duration::from_millis(90))
-        {
-            return;
-        }
-        shown.insert(strip.0, now);
-        drop(shown);
-        self.engine.broadcast(Event::Param {
-            ch: strip.0,
-            field: "fader".to_string(),
-            value: json!(value),
-            by: None,
-            key: self.engine.active_strip_key(strip.0),
-            authority: Some("accepted".to_string()),
-        });
-    }
-
     async fn read_before(
         &self,
         strips: &[(&StoredStrip, u16)],
@@ -1823,8 +1823,6 @@ impl openfader_core::show::FadeDriver for ScopedSceneFade<'_> {
         {
             return Ok(());
         }
-        self.write(strip, "fader", ParamValue::Float(value)).await?;
-        self.show(strip, value);
-        Ok(())
+        self.write(strip, "fader", ParamValue::Float(value)).await
     }
 }

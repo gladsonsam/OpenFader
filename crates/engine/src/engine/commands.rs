@@ -481,10 +481,9 @@ impl Engine {
             }
             // Guarded recalls try the routing, native and library lanes
             // together. Never queue a live recall behind a soundcheck.
-            Cmd::LocalLibraryRecall(request) => Ok(Some(
-                self.apply_local_recall(request, writer, policy_revision, out)
-                    .await,
-            )),
+            Cmd::LocalLibraryRecall(request) => Ok(self
+                .apply_local_recall(request, writer, policy_revision, out)
+                .await),
             Cmd::ProcessorGroup(request) => Ok(Some(
                 self.apply_processor_group(request, writer, policy_revision).await,
             )),
