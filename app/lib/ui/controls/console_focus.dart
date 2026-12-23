@@ -1,0 +1,310 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import '../../design.dart';
+import '../../palette.dart';
+
+/// Lets a keyboard reach something that is drawn or dragged. What it is called
+/// and does for a screen reader is told by the [Semantics] around it.
+class ConsoleFocus extends StatelessWidget {
+  /// Enter and Space, as a tap.
+  final VoidCallback? onTap;
+
+  /// The menu key and Shift+F10, as holding or a secondary tap.
+  final VoidCallback? onHold;
+
+  /// The arrows along [axis] move the value by a step, up for true. The other
+  /// two go on to the next control.
+  final ValueChanged<bool>? onStep;
+  final Axis axis;
+
+  /// Enter and Space for as long as they are held, instead of [onTap].
+  final VoidCallback? onPress, onRelease;
+  final Widget child;
+  const ConsoleFocus({
+    super.key,
+    this.onTap,
+    this.onHold,
+    this.onStep,
+    this.axis = Axis.horizontal,
+    this.onPress,
+    this.onRelease,
+    required this.child,
+  });
+
+  static final _taps = {
+    LogicalKeyboardKey.enter,
+    LogicalKeyboardKey.numpadEnter,
+    LogicalKeyboardKey.space,
+    LogicalKeyboardKey.select,
+    LogicalKeyboardKey.gameButtonA,
+  };
+
+  /// Whether [event] does what a tap does.
+  static bool taps(KeyEvent event) => _taps.contains(event.logicalKey);
+
+  /// Whether [event] does what holding does.
+  static bool holds(KeyEvent event) =>
+      event.logicalKey == LogicalKeyboardKey.contextMenu ||
+      event.logicalKey == LogicalKeyboardKey.f10 &&
+          HardwareKeyboard.instance.isShiftPressed;
+
+  /// Whether the keys go to a text field now.
+  static bool get typing =>
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorWidgetOfExactType<EditableText>() !=
+      null;
+
+  static KeyEvent? _used;
+
+  /// For a handler that is asked before the focus is: nothing else acts on
+  /// [event] any more.
+  static void use(KeyEvent event) => _used = event;
+  static bool isUsed(KeyEvent event) => identical(event, _used);
+
+  KeyEventResult _key(FocusNode node, KeyEvent event) {
+    final keyboard = HardwareKeyboard.instance;
+    if (taps(event)) {
+      if (onPress != null) {
+        if (event is KeyDownEvent) onPress!();
+        if (event is KeyUpEvent) onRelease?.call();
+        return KeyEventResult.handled;
+      }
+      if (onTap == null) return KeyEventResult.ignored;
+      if (event is KeyDownEvent) onTap!();
+      return KeyEventResult.handled;
+    }
+    if (onHold != null && event is KeyDownEvent && holds(event)) {
+      onHold!();
+      return KeyEventResult.handled;
+    }
+    if (onStep == null ||
+        event is KeyUpEvent ||
+        keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final across = axis == Axis.horizontal;
+    final key = event.logicalKey;
+    final up =
+        key ==
+        (across ? LogicalKeyboardKey.arrowRight : LogicalKeyboardKey.arrowUp);
+    if (!up &&
+        key !=
+            (across
+                ? LogicalKeyboardKey.arrowLeft
+                : LogicalKeyboardKey.arrowDown)) {
+      return KeyEventResult.ignored;
+    }
+    onStep!(up);
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus:
+        onTap != null || onHold != null || onStep != null || onPress != null,
+    includeSemantics: false,
+    onKeyEvent: _key,
+    onFocusChange: onRelease == null
+        ? null
+        : (focused) {
+            if (!focused) onRelease!();
+          },
+    child: child,
+  );
+}
+
+/// Draws a line around the control that has the keyboard, over everything, and
+/// slows down keys that are held. The line is there from the first Tab or
+/// arrow until the next touch or click.
+class ConsoleFocusRing extends StatefulWidget {
+  final Widget child;
+  const ConsoleFocusRing({super.key, required this.child});
+
+  /// Between two steps of a held arrow. Each step is a change for the mixer.
+  static const pace = Duration(milliseconds: 80);
+
+  @override
+  State<ConsoleFocusRing> createState() => _ConsoleFocusRingState();
+}
+
+class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
+  static final _moves = {
+    LogicalKeyboardKey.tab,
+    LogicalKeyboardKey.arrowUp,
+    LogicalKeyboardKey.arrowDown,
+    LogicalKeyboardKey.arrowLeft,
+    LogicalKeyboardKey.arrowRight,
+  };
+  final _place = ValueNotifier<Rect?>(null);
+  final _sinceStep = Stopwatch()..start();
+  bool _shown = false, _waits = false;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance
+      ..addListener(_follow)
+      ..addEarlyKeyEventHandler(_early)
+      ..addLateKeyEventHandler(_late);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_pointer);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance
+      ..removeListener(_follow)
+      ..removeEarlyKeyEventHandler(_early)
+      ..removeLateKeyEventHandler(_late);
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointer);
+    _place.dispose();
+    super.dispose();
+  }
+
+  void _pointer(PointerEvent event) {
+    if (event is! PointerDownEvent || !_shown) return;
+    _shown = false;
+    _place.value = null;
+  }
+
+  KeyEventResult _early(KeyEvent event) {
+    final key = event.logicalKey;
+    if (event is KeyDownEvent) {
+      _sinceStep.reset();
+      if (!_shown && _moves.contains(key) && !ConsoleFocus.typing) {
+        _shown = true;
+        _follow();
+      } else if (!_shown && key == LogicalKeyboardKey.tab) {
+        _shown = true;
+        _follow();
+      }
+      return KeyEventResult.ignored;
+    }
+    if (event is! KeyRepeatEvent ||
+        ConsoleFocus.typing ||
+        key == LogicalKeyboardKey.tab) {
+      return KeyEventResult.ignored;
+    }
+    // A held key presses once. Only the arrows go on, and not faster than a
+    // mixer can follow.
+    if (!_moves.contains(key)) {
+      return ConsoleFocus.taps(event) || key == LogicalKeyboardKey.escape
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (_sinceStep.elapsed < ConsoleFocusRing.pace) {
+      return KeyEventResult.handled;
+    }
+    _sinceStep.reset();
+    return KeyEventResult.ignored;
+  }
+
+  /// Escape ends typing on a page. In a dialog it has closed that already.
+  KeyEventResult _late(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.escape ||
+        !ConsoleFocus.typing) {
+      return KeyEventResult.ignored;
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    return KeyEventResult.handled;
+  }
+
+  /// The control can move or change its size in any frame. This asks for no
+  /// frame of its own.
+  void _follow() {
+    if (!_shown || _waits) return;
+    _waits = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _waits = false;
+      if (!mounted || !_shown) return;
+      _place.value = _find();
+      _follow();
+    });
+    // A new focus alone may draw nothing.
+    if (_place.value != _find()) WidgetsBinding.instance.scheduleFrame();
+  }
+
+  Rect? _find() {
+    final node = FocusManager.instance.primaryFocus;
+    final area = context.findRenderObject();
+    if (node == null ||
+        node is FocusScopeNode ||
+        node.skipTraversal ||
+        // A text field has its own line and a cursor.
+        ConsoleFocus.typing ||
+        area is! RenderBox ||
+        !area.hasSize) {
+      return null;
+    }
+    final focused = node.context;
+    if (focused == null || !focused.mounted) return null;
+    final box = focused.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    final place = MatrixUtils.transformRect(
+      box.getTransformTo(area),
+      Offset.zero & box.size,
+    ).intersect(Offset.zero & area.size);
+    return place.width <= 0 || place.height <= 0 ? null : place;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        widget.child,
+        Positioned.fill(
+          child: IgnorePointer(
+            child: ExcludeSemantics(
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: _RingPainter(_place, p.text, p.background),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _RingPainter extends CustomPainter {
+  final ValueListenable<Rect?> place;
+  final Color line, ground;
+  _RingPainter(this.place, this.line, this.ground) : super(repaint: place);
+
+  static const _width = AppDesign.spaceXs / 2;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final at = place.value;
+    if (at == null) return;
+    // Inside the control, and dark beside it, so it shows on every colour.
+    final outer = AppDesign.actionCorners.toRRect(at).deflate(_width / 2);
+    final paint = Paint()..style = PaintingStyle.stroke;
+    canvas
+      ..drawRRect(
+        outer.deflate(_width),
+        paint
+          ..color = ground
+          ..strokeWidth = _width,
+      )
+      ..drawRRect(
+        outer,
+        paint
+          ..color = line
+          ..strokeWidth = _width,
+      );
+  }
+
+  @override
+  bool shouldRepaint(_RingPainter old) =>
+      old.place != place || old.line != line || old.ground != ground;
+}
