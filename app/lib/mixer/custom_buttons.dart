@@ -11,17 +11,20 @@ enum ButtonKind {
   tap('Tap tempo'),
   page('Page'),
   mix('Mix'),
-  scene('Scene'),
+  scene('Scene', recalls: true),
 
   /// To the scene after or before the last one of the open show.
-  sceneStep('Show'),
-  snapshot('Snapshot');
+  sceneStep('Show', recalls: true),
+  snapshot('Snapshot', recalls: true);
 
   final String label;
 
   /// Has an on and an off, so it can also act only while it is held.
   final bool switches;
-  const ButtonKind(this.label, {this.switches = false});
+
+  /// Changes the whole mix.
+  final bool recalls;
+  const ButtonKind(this.label, {this.switches = false, this.recalls = false});
 }
 
 /// One thing a button does. [target] is the key the mixer, or the layout for a
@@ -34,11 +37,23 @@ class ButtonAction {
   /// What it switches to. Null switches to the other side each time, which only
   /// a button with one step can do.
   final bool? to;
-  const ButtonAction(this.kind, this.target, this.name, {this.to});
+
+  /// A recall asks before it starts.
+  final bool ask;
+  const ButtonAction(
+    this.kind,
+    this.target,
+    this.name, {
+    this.to,
+    this.ask = true,
+  });
 
   /// The same as one of several steps.
   ButtonAction get asStep => kind.switches && to == null ? withTo(true) : this;
-  ButtonAction withTo(bool? to) => ButtonAction(kind, target, name, to: to);
+  ButtonAction withTo(bool? to) =>
+      ButtonAction(kind, target, name, to: to, ask: ask);
+  ButtonAction withAsk(bool ask) =>
+      ButtonAction(kind, target, name, to: to, ask: ask);
 
   static ButtonAction? decode(Object? data) {
     if (data is! Map) return null;
@@ -53,6 +68,7 @@ class ButtonAction {
       target,
       name is String ? name : target,
       to: kind.switches && to is bool ? to : null,
+      ask: !kind.recalls || data['ask'] != false,
     );
   }
 
@@ -61,6 +77,7 @@ class ButtonAction {
     'on': target,
     'name': name,
     'to': ?to,
+    if (!ask) 'ask': false,
   };
 
   @override
@@ -69,10 +86,11 @@ class ButtonAction {
       kind == other.kind &&
       target == other.target &&
       name == other.name &&
-      to == other.to;
+      to == other.to &&
+      ask == other.ask;
 
   @override
-  int get hashCode => Object.hash(kind, target, name, to);
+  int get hashCode => Object.hash(kind, target, name, to, ask);
 }
 
 class CustomButton {
@@ -154,6 +172,7 @@ class CustomButton {
                 moved[action.target]!,
                 action.name,
                 to: action.to,
+                ask: action.ask,
               )
             : action,
     ],

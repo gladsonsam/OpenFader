@@ -25,7 +25,7 @@ Use a show for one service or one band, for example.
 
 Tap a scene for **Recall scene**, **Selective recall…**, **Move…** and **Delete**. Capturing with a name that already exists asks before replacing it.
 
-**Previous** and **Next** recall the scene before or after the last one you recalled, after asking. Each key has the name of its scene, and a check mark shows where you are. To do this from the mixer or from a MIDI control, add **Previous scene** or **Next scene** as a button.
+**Previous** and **Next** recall the scene before or after the last one you recalled, after asking. Each key has the name of its scene, and a check mark shows where you are. To do this from the mixer or from a MIDI control, add **Previous scene** or **Next scene** as a button. A button or MIDI control that recalls asks first. Turn off **Ask first** for that button, or for that control in the MIDI settings, to recall at once.
 
 ## Local snapshots
 
