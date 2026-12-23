@@ -33,7 +33,7 @@ pub(crate) use cache::{
 };
 use cache::{
     cached_output_control_value, cached_route_raws, cached_route_state, invalidate_route,
-    remember_output_control, remember_route, shown_route_state, OUTPUT_CTL_CACHE, ROUTE_CACHE,
+    remember_output_controls, remember_route, shown_route_state, OUTPUT_CTL_CACHE, ROUTE_CACHE,
 };
 use refresh::{read_output_invert, read_route_int, refresh_output_controls_on, refresh_route_on};
 pub(crate) use refresh::{route_maintenance_task, RouteRefresh};
@@ -1306,15 +1306,11 @@ impl X32Driver {
             after_detail.source == bound_source,
             "x32: output source changed during write; reconnect to refresh"
         );
-        if let Some(invert) = after_detail.invert {
-            let _ =
-                remember_output_control(id, "invert", generation, if invert { 1.0 } else { 0.0 })?;
-        }
-        if let (Some(on), Some(ms)) = (after_detail.delay_on, after_detail.delay_ms) {
-            let _ =
-                remember_output_control(id, "delay_on", generation, if on { 1.0 } else { 0.0 })?;
-            let _ = remember_output_control(id, "delay_time", generation, ms)?;
-        }
+        let mut values = Vec::with_capacity(3);
+        values.extend(after_detail.invert.map(|on| ("invert", f32::from(on))));
+        values.extend(after_detail.delay_on.map(|on| ("delay_on", f32::from(on))));
+        values.extend(after_detail.delay_ms.map(|ms| ("delay_time", ms)));
+        remember_output_controls(id, generation, std::time::Instant::now(), &values)?;
         let row = self
             .extra_control_rows()
             .into_iter()

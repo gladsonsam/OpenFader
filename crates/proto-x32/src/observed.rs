@@ -26,6 +26,11 @@ impl Observed {
         self.at.elapsed()
     }
 
+    /// Something was heard of this value after `begun`.
+    pub(crate) fn newer_than(&self, begun: Instant) -> bool {
+        self.at > begun || self.doubted.is_some_and(|doubted| doubted > begun)
+    }
+
     pub(crate) fn is_doubted(&self) -> bool {
         self.doubted.is_some()
     }

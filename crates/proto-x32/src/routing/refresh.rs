@@ -3,8 +3,8 @@
 use super::{
     all_route_ids,
     cache::{
-        generation_for_session, invalidate_all_routes, proof_stamp, remember_output_control,
-        remember_route, stale_route_ids, unread_route_ids, with_proof,
+        generation_for_session, invalidate_all_routes, proof_stamp, remember_output_controls,
+        renew_route, stale_route_ids, unread_route_ids, with_proof,
     },
     destination_fits, route_addr, route_source_label, route_src_addr, RouteAddr,
 };
@@ -45,6 +45,7 @@ pub(crate) async fn refresh_route_on(
     generation: u64,
     id: &str,
 ) -> anyhow::Result<RouteState> {
+    let begun = std::time::Instant::now();
     let proof = proof_stamp()?;
     let addr = route_addr(id)?;
     anyhow::ensure!(
@@ -76,7 +77,7 @@ pub(crate) async fn refresh_route_on(
     );
     let source = route_source_label(&addr, src)?;
     with_proof(proof, || {
-        remember_route(id, generation, src, tap, invert, &source)
+        renew_route(id, generation, begun, (src, tap, invert), &source)
     })
 }
 
@@ -181,6 +182,7 @@ pub(crate) async fn refresh_output_controls_on(
     generation: u64,
     id: &str,
 ) -> anyhow::Result<()> {
+    let begun = std::time::Instant::now();
     let proof = proof_stamp()?;
     let addr = route_addr(id)?;
     let RouteAddr::OutputPatch { plane, slot } = &addr else {
@@ -194,37 +196,58 @@ pub(crate) async fn refresh_output_controls_on(
     if *plane == "rec" {
         return Ok(());
     }
-    let invert = read_output_invert(session, plane, *slot).await?;
-    anyhow::ensure!((0..=1).contains(&invert), "x32: output invert invalid");
-    with_proof(proof, || {
-        remember_output_control(id, "invert", generation, invert as f32)
-    })?;
+    let invert = async {
+        let invert = read_output_invert(session, plane, *slot).await?;
+        anyhow::ensure!((0..=1).contains(&invert), "x32: output invert invalid");
+        anyhow::Ok(invert as f32)
+    };
+    let mut read = vec![("invert", invert.await)];
     if *plane == "main" {
-        let on = read_route_int(session, &format!("/outputs/{plane}/{slot:02}/delay/on")).await?;
-        anyhow::ensure!((0..=1).contains(&on), "x32: output delay switch invalid");
-        with_proof(proof, || {
-            remember_output_control(id, "delay_on", generation, on as f32)
-        })?;
-        let mapping = Mapping {
-            path: format!("/outputs/{plane}/{slot:02}/delay/time"),
-            kind: WireKind::Linf(addrs::OUTPUT_DELAY_MIN_MS, addrs::OUTPUT_DELAY_MAX_MS),
-        };
-        let reply = session
-            .query_timeout(&mapping.path, crate::QUERY_TIMEOUT)
-            .await?;
-        anyhow::ensure!(
-            generation_for_session(session)? == generation,
-            "x32: output session changed during control refresh"
-        );
-        let value = mapping.decode(&reply)?;
-        let openfader_core::ParamValue::Float(ms) = value else {
-            anyhow::bail!("x32: invalid delay readback")
-        };
-        with_proof(proof, || {
-            remember_output_control(id, "delay_time", generation, ms)
-        })?;
+        read.push(("delay_on", read_delay_switch(session, *slot).await));
+        read.push(("delay_time", read_delay_time(session, *slot).await));
     }
-    Ok(())
+    anyhow::ensure!(
+        generation_for_session(session)? == generation,
+        "x32: output session changed during control refresh"
+    );
+    let mut failed = None;
+    let mut values = Vec::with_capacity(read.len());
+    for (control, value) in read {
+        match value {
+            Ok(value) => values.push((control, value)),
+            Err(error) => failed = failed.or(Some(error)),
+        }
+    }
+    with_proof(proof, || {
+        remember_output_controls(id, generation, begun, &values)
+    })?;
+    failed.map_or(Ok(()), Err)
+}
+
+async fn read_delay_switch(
+    session: &std::sync::Arc<openfader_transport::OscSession>,
+    slot: u16,
+) -> anyhow::Result<f32> {
+    let on = read_route_int(session, &addrs::output_addr("main", slot, "delay/on")?).await?;
+    anyhow::ensure!((0..=1).contains(&on), "x32: output delay switch invalid");
+    Ok(on as f32)
+}
+
+async fn read_delay_time(
+    session: &std::sync::Arc<openfader_transport::OscSession>,
+    slot: u16,
+) -> anyhow::Result<f32> {
+    let mapping = Mapping {
+        path: addrs::output_addr("main", slot, "delay/time")?,
+        kind: WireKind::Linf(addrs::OUTPUT_DELAY_MIN_MS, addrs::OUTPUT_DELAY_MAX_MS),
+    };
+    let reply = session
+        .query_timeout(&mapping.path, crate::QUERY_TIMEOUT)
+        .await?;
+    match mapping.decode(&reply)? {
+        openfader_core::ParamValue::Float(ms) => Ok(ms),
+        _ => anyhow::bail!("x32: invalid delay readback"),
+    }
 }
 
 /// Re-read every route that all firmware has. [`UnansweredRoutes`] reads the
