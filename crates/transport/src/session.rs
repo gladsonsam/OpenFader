@@ -24,6 +24,9 @@ const RECV_BUF: usize = 65535;
 /// Steady-state poller traffic keeps `DEFAULT_QUERY_TIMEOUT` (venue-wifi
 /// safety: a slow gig reply must not drop a poll read).
 pub const CONNECT_BURST_TIMEOUT: Duration = Duration::from_millis(300);
+/// The first question of a connection repeats for this long. A weak network
+/// loses some of the packets and delays the others.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Read retries over a lossy network. A read may repeat, a write never does.
 /// This long when the mixer sent something since the read started.
