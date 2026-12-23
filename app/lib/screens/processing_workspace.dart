@@ -4,6 +4,9 @@ class _ProcessingButton extends StatelessWidget {
   final String label;
   final String? detail, semanticsLabel;
   final bool active;
+
+  /// One of several, so [active] outlines it. Otherwise it is switched on.
+  final bool choice;
   final bool? enabled;
 
   /// Paints the key as wide as its place, so that keys in a row end in line.
@@ -15,6 +18,7 @@ class _ProcessingButton extends StatelessWidget {
       this.detail,
       this.semanticsLabel,
       this.active = false,
+      this.choice = false,
       this.enabled,
       this.fill = false,
       this.fontSize = AppDesign.body,
@@ -29,7 +33,7 @@ class _ProcessingButton extends StatelessWidget {
           semanticLabel: semanticsLabel,
           toggle: active,
           on: active,
-          tone: ConsoleKeyTone.accent,
+          outlined: choice,
           expand: fill,
           onPressed: usable ? onTap : null);
     }

@@ -99,7 +99,7 @@ class _MixerPageState extends State<MixerPage> {
 
   /// Rows without a use on the open page. They stay as they are while the
   /// mixer is away.
-  Set<StripElement> _emptyRows = const {};
+  Set<StripElement> _emptyRows = const {}, _absentRows = const {};
 
   /// The strip built before when nothing it shows has changed. A new
   /// selection then costs the two strips it moves between, not all of them.
@@ -1203,6 +1203,9 @@ class _MixerPageState extends State<MixerPage> {
                         ?controller.pieceStrip(tile.strip!),
                   ],
                 ], personal: widget.personalMix);
+                _absentRows = widget.personalMix
+                    ? _emptyRows
+                    : controller.absentRows;
               }
               Widget master() => SizedBox(
                 key: const ValueKey('fixed-master'),
@@ -1390,6 +1393,7 @@ class _MixerPageState extends State<MixerPage> {
                       ),
                 child: StripRows(
                   empty: _emptyRows,
+                  absent: _absentRows,
                   child: Stack(
                     children: [
                       Column(
