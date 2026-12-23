@@ -225,10 +225,13 @@ class _NamedPiece extends StatelessWidget {
             label: label,
             excludeSemantics: true,
             onTap: onTap,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: ConsoleFocus(
               onTap: onTap,
-              child: body,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onTap,
+                child: body,
+              ),
             ),
           );
   }

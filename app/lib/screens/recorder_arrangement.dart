@@ -1529,52 +1529,55 @@ class _LaneHeader extends StatelessWidget {
       label: ['Track ${index + 1}', ?_ownName].join(', '),
       excludeSemantics: true,
       onTap: onSelect,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: ConsoleFocus(
         onTap: onSelect,
-        child: Container(
-          height: height,
-          decoration: BoxDecoration(
-            color: selected ? p.selected : p.arrangementLane,
-            border: Border(top: BorderSide(color: p.line)),
-          ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: _stripe,
-                child: ColoredBox(color: color),
-              ),
-              // The number starts where the text of the rows below starts.
-              const SizedBox(width: AppDesign.spaceMd - _stripe),
-              if (_ownName case final name?) ...[
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onSelect,
+          child: Container(
+            height: height,
+            decoration: BoxDecoration(
+              color: selected ? p.selected : p.arrangementLane,
+              border: Border(top: BorderSide(color: p.line)),
+            ),
+            child: Row(
+              children: [
                 SizedBox(
-                  width: AppDesign.spaceXl - AppDesign.spaceXs,
-                  child: ConsoleText(
-                    '${index + 1}',
-                    role: ConsoleTextRole.minor,
-                    tone: ConsoleTextTone.subtle,
-                  ),
+                  width: _stripe,
+                  child: ColoredBox(color: color),
                 ),
-                Expanded(
-                  child: ConsoleText(
-                    name,
-                    role: ConsoleTextRole.body,
-                    weight: FontWeight.w600,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                // The number starts where the text of the rows below starts.
+                const SizedBox(width: AppDesign.spaceMd - _stripe),
+                if (_ownName case final name?) ...[
+                  SizedBox(
+                    width: AppDesign.spaceXl - AppDesign.spaceXs,
+                    child: ConsoleText(
+                      '${index + 1}',
+                      role: ConsoleTextRole.minor,
+                      tone: ConsoleTextTone.subtle,
+                    ),
                   ),
-                ),
-              ] else
-                Expanded(
-                  child: ConsoleText(
-                    '${index + 1}',
-                    role: ConsoleTextRole.body,
-                    weight: FontWeight.w600,
-                    maxLines: 1,
+                  Expanded(
+                    child: ConsoleText(
+                      name,
+                      role: ConsoleTextRole.body,
+                      weight: FontWeight.w600,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
-              const SizedBox(width: AppDesign.spaceXs),
-            ],
+                ] else
+                  Expanded(
+                    child: ConsoleText(
+                      '${index + 1}',
+                      role: ConsoleTextRole.body,
+                      weight: FontWeight.w600,
+                      maxLines: 1,
+                    ),
+                  ),
+                const SizedBox(width: AppDesign.spaceXs),
+              ],
+            ),
           ),
         ),
       ),

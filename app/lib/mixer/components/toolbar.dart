@@ -5,6 +5,7 @@ import 'layout_panel.dart';
 import '../../core/selected_control_readout.dart';
 import '../../core/channel_views.dart' show ParameterStepValues;
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../controller.dart';
@@ -1375,7 +1376,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
           minWidth: AppDesign.touchTarget,
           minHeight: AppDesign.touchTarget,
         ),
-        child: TextField(
+        child: CallbackShortcuts(bindings: {const SingleActivator(LogicalKeyboardKey.escape): _cancel}, child: TextField(
           controller: _text,
           focusNode: _focus,
           autofocus: true,
@@ -1401,7 +1402,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
           },
           onSubmitted: (_) => _submit(),
           onTapOutside: (_) => _cancel(),
-        ),
+        ),),
       );
     }
     final style = _valueStyle(context, compact);
@@ -1415,7 +1416,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
           : '${_targetLabel(ch)} ${_controlLabel(control, sendMix: ch.master ? null : controller.sendsOnFadersBusName)}, $text',
       hint: onEdit == null ? null : 'Activate to type a value',
       onTap: onEdit,
-      child: GestureDetector(
+      child: ConsoleFocus(onTap: onEdit, child: GestureDetector(
         onTap: onEdit,
         behavior: HitTestBehavior.opaque,
         child: ConstrainedBox(
@@ -1434,7 +1435,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
                 )
               : _lanes(context, text, style, beside: false),
         ),
-      ),
+      ),),
     );
   }
 

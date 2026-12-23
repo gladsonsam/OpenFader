@@ -1033,7 +1033,7 @@ class _MenuRow extends StatelessWidget {
       label: '${_tabLabels[tab]} processing',
       value: status == null ? null : status ? 'On' : 'Off',
       onTap: onTap,
-      child: GestureDetector(
+      child: ConsoleFocus(onTap: onTap, child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
@@ -1079,7 +1079,7 @@ class _MenuRow extends StatelessWidget {
                   ],
                 ),
         ),
-      ),
+      ),),
     );
   }
 }
@@ -1292,7 +1292,7 @@ class _BottomCell extends StatelessWidget {
       label: '${_tabLabels[tab]} processing',
       value: status == null ? null : status ? 'On' : 'Off',
       onTap: onTap,
-      child: GestureDetector(
+      child: ConsoleFocus(onTap: onTap, child: GestureDetector(
         onTap: onTap,
         child: Container(
           color: active ? palette.navigationSelected : palette.navigationTile,
@@ -1335,7 +1335,7 @@ class _BottomCell extends StatelessWidget {
             ],
           ),
         ),
-      ),
+      ),),
     );
   }
 }

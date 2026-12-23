@@ -935,7 +935,9 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                         .clamp(0, size.height - AppDesign.graphNodeHitRadius * 2),
                     width: AppDesign.graphNodeHitRadius * 2,
                     height: AppDesign.graphNodeHitRadius * 2,
-                    child: Semantics(
+                    // The controls below tell and set the same values.
+                    child: ExcludeSemantics(
+                        child: Semantics(
                         slider: true,
                         label: switch (prop) {
                           'thr' => 'Threshold',
@@ -1012,7 +1014,7 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                                   }
                                 },
                                 onCancel: (_) => _finish(),
-                                child: const SizedBox.expand()))),
+                                child: const SizedBox.expand())))),
             ]);
       });
 }

@@ -683,7 +683,7 @@ class _EqTabState extends State<_EqTab> {
               '${on ? '' : ', off'}',
           excludeSemantics: true,
           onTap: () => _pick(band),
-          child: GestureDetector(
+          child: ConsoleFocus(onTap: () => _pick(band), child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => _pick(band),
               child: Container(
@@ -719,7 +719,7 @@ class _EqTabState extends State<_EqTab> {
                                     tone: selected
                                         ? ConsoleTextTone.normal
                                         : ConsoleTextTone.muted))),
-                      ]))));
+                      ]))),));
     }
 
     final cells = [

@@ -332,14 +332,17 @@ extension OwnPageEdit on OwnPageState {
                       : Axis.vertical,
                   patient: true,
                 ),
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
+                child: ConsoleFocus(
                   onTap: () => _tap(index),
-                  child: _Inert(
-                    page: this,
-                    tile: tile,
-                    missing: missing,
-                    name: name,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _tap(index),
+                    child: _Inert(
+                      page: this,
+                      tile: tile,
+                      missing: missing,
+                      name: name,
+                    ),
                   ),
                 ),
               ),

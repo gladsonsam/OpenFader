@@ -50,42 +50,45 @@ class ChoiceOverlay extends StatelessWidget {
           excludeSemantics: true,
           label: 'Choose ${channel.name}',
           onTap: tap,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
+          child: ConsoleFocus(
             onTap: tap,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Opacity(opacity: on ? 1 : p.dimmed(.5), child: child),
-                Container(
-                  margin: const EdgeInsets.only(right: 1),
-                  decoration: BoxDecoration(
-                    border: on ? Border.all(color: p.accent, width: 3) : null,
-                  ),
-                ),
-                // In the same place on every strip, over the fader.
-                Center(
-                  child: Container(
-                    width: AppDesign.space2xl,
-                    height: AppDesign.space2xl,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: tap,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Opacity(opacity: on ? 1 : p.dimmed(.5), child: child),
+                  Container(
+                    margin: const EdgeInsets.only(right: 1),
                     decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: on ? p.accentFill : p.panel,
-                      border: Border.all(
-                        color: on ? p.accent : p.mutedText,
-                        width: 2,
-                      ),
+                      border: on ? Border.all(color: p.accent, width: 3) : null,
                     ),
-                    child: on
-                        ? Icon(
-                            Icons.check,
-                            size: AppDesign.iconSize,
-                            color: p.onAccent,
-                          )
-                        : null,
                   ),
-                ),
-              ],
+                  // In the same place on every strip, over the fader.
+                  Center(
+                    child: Container(
+                      width: AppDesign.space2xl,
+                      height: AppDesign.space2xl,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: on ? p.accentFill : p.panel,
+                        border: Border.all(
+                          color: on ? p.accent : p.mutedText,
+                          width: 2,
+                        ),
+                      ),
+                      child: on
+                          ? Icon(
+                              Icons.check,
+                              size: AppDesign.iconSize,
+                              color: p.onAccent,
+                            )
+                          : null,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         );

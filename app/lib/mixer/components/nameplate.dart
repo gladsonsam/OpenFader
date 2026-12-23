@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/semantics.dart';
+import '../../ui/controls/console_focus.dart';
 import '../../palette.dart';
 import '../../design.dart';
 import '../../ui/text/console_fit_text.dart';
@@ -189,6 +190,15 @@ class MixerNameplate extends StatelessWidget {
       this.onSolo,
       this.onEditLayout,
       this.onChoose});
+  void _tap(BuildContext context) {
+    onSelect();
+    if (onOpenAt != null) {
+      onOpenAt!(context);
+    } else {
+      _action(context, gestures.tap)?.call();
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Semantics(
       button: !readOnly,
@@ -204,15 +214,8 @@ class MixerNameplate extends StatelessWidget {
             },
       onTapHint: readOnly ? null : opens,
       label: '${channel.shownName}${channel.rememberedName == null ? '' : ', name from last time'}, channel ${members.where((m) => m.active).singleOrNull?.number ?? channel.number}',
-      child: GestureDetector(
-          onTap: readOnly ? null : () {
-            onSelect();
-            if (onOpenAt != null) {
-              onOpenAt!(context);
-            } else {
-              _action(context, gestures.tap)?.call();
-            }
-          },
+      child: ConsoleFocus(onTap: readOnly ? null : () => _tap(context), onHold: _action(context, gestures.hold), child: GestureDetector(
+          onTap: readOnly ? null : () => _tap(context),
           // With nothing to wait for, a single tap answers at once.
           onDoubleTap: _action(context, gestures.doubleTap),
           onLongPress: _action(context, gestures.hold),
@@ -352,7 +355,7 @@ class MixerNameplate extends StatelessWidget {
                                     color: ink,
                                     weight: FontWeight.w700))))),
             ]);
-          })));
+          })),));
 
   VoidCallback? _action(BuildContext context, NameAction action) =>
       readOnly
