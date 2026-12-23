@@ -1478,14 +1478,9 @@ class EngineState {
         knownValues.clear();
         params.clear();
         consoleControlNodes.clear();
-        destinationControls = const [];
+        // Guarded controls and routes stay on the screen. The engine sends all
+        // of them again, and it checks every change against its own reading.
         _destinationsWhole = _destinationsAsked = destinationsWanted = false;
-        outputRelationships = const [];
-        outputRelationshipsValid = true;
-        factoryFxPresets = const [];
-        fxResetTargets = const {};
-        routing = [];
-        _sourceSockets = const {};
         fx = [];
         mainFader = null;
         mainMuted = null;

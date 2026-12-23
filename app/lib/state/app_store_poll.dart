@@ -382,7 +382,6 @@ mixin _AppStorePoll on _AppStoreContext {
         if (e['type'] == 'native_controls_invalidated' && frameDirty) {
           const reason = 'Console settings changed. Reopen this control.';
           _invalidatePresetOperations(reason);
-          _interruptDestinationEdits(reason);
           _interruptAssignmentEdit(reason);
           _failNameEdits(reason);
           _coalescer.clear();
