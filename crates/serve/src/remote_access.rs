@@ -647,6 +647,9 @@ impl RemoteAccess {
             Some(client) => {
                 client.active.send_replace(false);
                 state.clients.remove(client_id);
+                state.access_revision += 1;
+                // It was not stored.
+                return;
             }
             None => return,
         }
