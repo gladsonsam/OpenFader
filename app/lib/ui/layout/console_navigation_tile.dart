@@ -49,6 +49,8 @@ class ConsoleNavigationTile extends StatelessWidget {
       enabled: enabled,
       selected: selected,
       label: label,
+      value: detail,
+      onTap: onTap,
       excludeSemantics: true,
       child: ConsolePressFeedback(
         enabled: enabled,
