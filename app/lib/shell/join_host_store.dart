@@ -57,10 +57,17 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   }
 
   @override
-  List<RemoteControlTarget> get mixes => [
-    for (final target in access?.targets ?? const <RemoteControlTarget>[])
-      if (!target.source && _isMix(target.key)) target,
-  ];
+  List<RemoteControlTarget> get mixes {
+    final list = <RemoteControlTarget>[];
+    final seen = <String>{};
+    for (final target in access?.targets ?? const <RemoteControlTarget>[]) {
+      if (target.source || !_isMix(target.key)) continue;
+      // Both sides of a stereo mix are one choice.
+      if (seen.add(target.key)) list.add(target);
+      seen.addAll(_mixMembers(target.key));
+    }
+    return list;
+  }
 
   @override
   Set<String> mixStrips(String key) => {

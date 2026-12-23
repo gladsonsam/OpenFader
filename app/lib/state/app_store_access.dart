@@ -806,14 +806,26 @@ mixin _AppStoreAccess on _AppStoreContext {
   bool isPersonalMix(String target) =>
       busRows.any((row) => personalMixRoute(row.id)?.target == target);
 
-  /// The strips that [target] stands for: itself, and the other side when it is
-  /// linked.
+  /// The strips that [target] stands for: itself, and the other side of a
+  /// stereo mix. A link that is not read yet does not count.
   Set<String> mixMembers(String target) {
-    final linked = _outputRelationship(_targetKey(target));
+    final key = _targetKey(target);
+    final link = engine.destinationControls
+        .where(
+          (control) =>
+              (control.surface == 'bus_link' ||
+                  control.surface == 'bus_link_state') &&
+              control.members.contains(key),
+        )
+        .firstOrNull;
+    final read =
+        link == null || link.available && link.authority == 'verified';
+    final related = _outputRelationship(key);
     final keys = {
-      _targetKey(target),
-      if (linked != null && linked.state != OutputRelationshipState.unlinked)
-        ...linked.members.map(_targetKey),
+      key,
+      if (read) ..._targetMembers(key),
+      if (related?.state == OutputRelationshipState.linked)
+        ...related!.members.map(_targetKey),
     };
     return {
       for (final strip in engine.strips)

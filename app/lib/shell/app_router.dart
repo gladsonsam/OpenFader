@@ -892,6 +892,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         unawaited(_mixer.midi.tick());
       }
       _conn.tickRecovery();
+      if (_personalMix.look() && mounted) setState(() {});
       final waiting = _personalMix.waiting;
       _viewWait.isRunning || waiting ? _followView() : _updateViewNote();
       if (_mixWaited != waiting && mounted) setState(() => _mixWaited = waiting);
