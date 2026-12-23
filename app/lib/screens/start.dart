@@ -63,6 +63,7 @@ class _Row {
   final String key;
   final String name;
   final String addr;
+  final String model;
   final bool discovered;
   final bool connected;
   final bool reachable;
@@ -73,6 +74,7 @@ class _Row {
     required this.key,
     required this.name,
     required this.addr,
+    this.model = '',
     required this.discovered,
     required this.connected,
     required this.reachable,
@@ -150,15 +152,13 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
       seen.add(_store.canonicalHost(r.addr));
       final isServer = r.driver == MixerType.server.driver;
       final d = isServer ? null : byHost[_store.canonicalHost(r.addr)];
-      final savedName = r.name.trim();
-      final name = savedName.isEmpty || savedName == r.addr
-          ? d?.name.trim() ?? ''
-          : savedName;
+      final name = r.title == r.addr ? d?.name.trim() ?? '' : r.title;
       rows.add(
         _Row(
           key: 'recent:${r.addr}',
           name: name.isEmpty ? r.addr : name,
           addr: r.addr,
+          model: r.model.isEmpty ? d?.model ?? '' : r.model,
           mixerType: r.driver == 'auto' && d != null
               ? d.mixerType
               : MixerType.fromDriver(r.driver),
@@ -186,6 +186,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
           key: 'dev:${d.id}',
           name: d.name.isEmpty ? host : d.name,
           addr: host,
+          model: d.model,
           mixerType: d.mixerType,
           opensBrowser: d.opensBrowser,
           discovered: true,
@@ -477,12 +478,20 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
   }
 
   Widget _mixer(_Row row, _Aim? aim, bool busy) {
-    final name = row.name == row.addr && row.mixerType != MixerType.automatic
+    final name = row.name != row.addr
+        ? row.name
+        : row.model.isNotEmpty
+        ? row.model
+        : row.mixerType != MixerType.automatic
         ? row.mixerType.label
-        : row.name;
-    final detail = row.mixerType == MixerType.server
+        : row.addr;
+    final place = row.mixerType == MixerType.server
         ? Uri.tryParse(row.addr)?.authority ?? row.addr
         : row.addr;
+    final detail = [
+      if (row.model.isNotEmpty && row.model != name) row.model,
+      if (place != name) place,
+    ].join(', ');
     if (aim?.row == row.key) {
       final failed = aim!.progress == null;
       return MixerRow(
@@ -503,7 +512,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
     return MixerRow(
       key: ValueKey(row.key),
       name: name,
-      detail: detail == name ? '' : detail,
+      detail: detail,
       current: row.connected,
       reachable: row.connected || row.reachable,
       action: row.opensBrowser

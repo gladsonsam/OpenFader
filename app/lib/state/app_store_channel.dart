@@ -13,6 +13,19 @@ abstract interface class _AppStoreChannelContract {
   bool _observeSent(Map<String, dynamic> frame);
   bool _pollSent(double now);
   void _forgetSent();
+
+  /// Whether an open page follows this value by itself, so that it can move
+  /// without the store.
+  bool _movesAlone(int ch, String field);
+  void _noteValue(int ch, String field);
+
+  /// Whether values that moved alone have come to rest.
+  bool _pollValues(double now);
+}
+
+class _ValueNote extends ChangeNotifier {
+  bool get heard => hasListeners;
+  void moved() => notifyListeners();
 }
 
 mixin _AppStoreChannel on _AppStoreContext {
@@ -149,6 +162,55 @@ mixin _AppStoreChannel on _AppStoreContext {
       field = canonical;
     }
     return (ch, field);
+  }
+
+  // What moves with every step of a drag on the Gate, Comp and Input pages.
+  static final _movingField = RegExp(r'^(?:gain|trim|(?:gate|comp)_'
+      r'(?:thr|range|att|hold|rel|ratio|knee|makeup|mix|filter_freq|filter_q))$');
+
+  // One for each value and, without a field, one for the whole channel.
+  final Map<(int, String), _ValueNote> _valueNotes = {};
+  double? _valueMovedAt;
+
+  /// After this long without a move, everything else reads the values too.
+  static const _valueRestMs = 300;
+
+  @override
+  Listenable get valueChanges => _valueNote(_channel, '');
+
+  @override
+  Listenable valueChangesOf(String leaf) {
+    final (ch, field) = _paramSlot(leaf) ?? (_channel, leaf);
+    return _valueNote(ch, field);
+  }
+
+  _ValueNote _valueNote(int ch, String field) =>
+      _valueNotes.putIfAbsent((ch, field), _ValueNote.new);
+
+  @override
+  bool _movesAlone(int ch, String field) =>
+      _movingField.hasMatch(field) &&
+      (_valueNotes[(ch, field)]?.heard == true ||
+          _valueNotes[(_channel, '')]?.heard == true) &&
+      _paramSlot(field) == (ch, field) &&
+      // The first reading and a shared or linked value change what is offered.
+      engine.valueKnown(ch, field) &&
+      _linkedEditFields(field) == null &&
+      (field != 'gain' || preampScope == null);
+
+  @override
+  void _noteValue(int ch, String field) {
+    _valueMovedAt = _nowMs();
+    _valueNotes[(ch, field)]?.moved();
+    _valueNotes[(_channel, '')]?.moved();
+  }
+
+  @override
+  bool _pollValues(double now) {
+    final at = _valueMovedAt;
+    if (at == null || (now - at).abs() < _valueRestMs) return false;
+    _valueMovedAt = null;
+    return true;
   }
 
   Object? _paramValue(String leaf) {
@@ -626,6 +688,8 @@ mixin _AppStoreChannel on _AppStoreContext {
       _syncSendParamNotes();
     } else if (_AppStorePoll._eqHotField.hasMatch(desk)) {
       _noteEq(ch, desk);
+    } else if (_movesAlone(ch, desk)) {
+      _noteValue(ch, desk);
     } else {
       notifyListeners();
     }

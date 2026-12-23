@@ -213,6 +213,13 @@ abstract class ChannelStore extends ChangeNotifier
 
   /// Counts those moves for one band; 0 is the high-pass filter.
   int eqBandRevision(int band);
+
+  /// Fires when a gate, compressor or preamp value of this channel moves while
+  /// a page shows it. The store itself follows once the value rests.
+  Listenable get valueChanges;
+
+  /// The same for one parameter.
+  Listenable valueChangesOf(String leaf);
   ChannelDynVm get gate;
   ChannelDynVm get comp;
   List<ChannelSendVm> get sends;
@@ -1108,7 +1115,14 @@ class _NavPreview extends StatelessWidget {
   const _NavPreview({required this.store, required this.tab});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => tab == ChannelTab.eq
+      ? _preview(context)
+      : ListenableBuilder(
+          listenable: store.valueChanges,
+          builder: (context, _) => _preview(context),
+        );
+
+  Widget _preview(BuildContext context) {
     final palette = ConsolePalette.of(context);
     switch (tab) {
       case ChannelTab.input:

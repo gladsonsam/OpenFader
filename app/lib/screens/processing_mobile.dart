@@ -19,7 +19,9 @@ class _PhoneNavPreview extends StatelessWidget {
           listenable: store.eqChanges,
           builder: (context, _) => _preview(context));
     }
-    return _preview(context);
+    return ListenableBuilder(
+        listenable: store.valueChanges,
+        builder: (context, _) => _preview(context));
   }
 
   Widget _preview(BuildContext context) => tab == ChannelTab.eq

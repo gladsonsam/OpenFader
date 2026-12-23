@@ -103,7 +103,7 @@ ChannelFocus _parameterFocus(ChannelStore store, String leaf, String title,
       matchesTarget: target == null ? null : () => sourceContext() == target,
       valueListenable: leaf.startsWith('eq')
           ? Listenable.merge([store, store.eqChanges])
-          : store,
+          : Listenable.merge([store, store.valueChangesOf(leaf)]),
       text: () => current() ? text() : '—',
       editIdentity: () => (
         store.inputStageContext(leaf),
