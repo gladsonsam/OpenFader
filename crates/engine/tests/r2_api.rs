@@ -1764,6 +1764,7 @@ async fn new_xair_strip_ids_roundtrip_on_sim() {
             output_levels: None,
             destination_changes: None,
             binary_outputs: None,
+            joined_params: None,
         })
         .await
         .unwrap();

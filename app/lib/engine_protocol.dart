@@ -122,6 +122,7 @@ class Cmds {
     bool? taps,
     bool? destinationChanges,
     bool? binaryOutputs,
+    bool? joinedParams,
   ]) => jsonEncode({
     'cmd': 'hello',
     'binary_meters': binaryMeters,
@@ -131,6 +132,7 @@ class Cmds {
     'taps': ?taps,
     'destination_changes': ?destinationChanges,
     'binary_outputs': ?binaryOutputs,
+    'joined_params': ?joinedParams,
   });
 
   /// Ask for all outputs again. The host sends only changes otherwise.

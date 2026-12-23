@@ -735,6 +735,8 @@ pub enum Cmd {
     /// one sends this again and gets the whole `destination_controls`.
     /// `"binary_outputs":true`: `output_levels` without names arrive as
     /// binary frames, see [`Event::levels_to_binary`].
+    /// `"joined_params":true`: one text message can hold several `params`
+    /// events, one per line.
     Hello {
         binary_meters: Option<bool>,
         #[serde(default)]
@@ -749,6 +751,8 @@ pub enum Cmd {
         destination_changes: Option<bool>,
         #[serde(default)]
         binary_outputs: Option<bool>,
+        #[serde(default)]
+        joined_params: Option<bool>,
     },
     /// Provider-backed complete-block capture or guarded input recall step.
     InputProcessor {

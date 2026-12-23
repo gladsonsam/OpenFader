@@ -44,7 +44,7 @@ use std::{
     collections::{HashMap, VecDeque},
     path::{Path as StdPath, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -163,6 +163,16 @@ enum StreamKind {
     Control,
 }
 
+/// Values that follow a message with values this soon wait, so the next
+/// message holds all of them. The first one always goes at once.
+const JOIN_PARAMS: Duration = Duration::from_millis(10);
+/// About the largest message with several values.
+const JOINED_BYTES: usize = 64 * 1024;
+
+fn is_params(frame: &openfader_engine::SharedEvent) -> bool {
+    matches!(&*frame.event, openfader_engine::Event::Params { .. })
+}
+
 /// Per-connection latest-only outbox (MR1).
 ///
 /// Meter-class events land in bounded slots of 1 (`meters`, per-tap
@@ -179,6 +189,11 @@ struct Outbox {
     taps_binary: bool,
     /// Output levels without names go as binary frames.
     outputs_binary: bool,
+    /// One message may hold several `params` events, one per line.
+    join_params: bool,
+    params_sent: Option<Instant>,
+    /// Until when the queued values wait for more. Set by `take_next`.
+    held_until: Option<Instant>,
     seq: u32,
     meters: Option<openfader_engine::SharedEvent>,
     meters_sent: u64,
@@ -301,11 +316,17 @@ impl Outbox {
     /// clients and count into the meters stream (the `stats` shape is
     /// pinned, so taps fold into `meters_sent`/`meters_dropped`).
     fn take_next(&mut self, engine: &openfader_engine::Engine) -> Option<(Message, StreamKind)> {
-        if let Some(frame) = self.control.pop_front() {
-            return Some((
-                Message::Text(frame.json.to_string().into()),
-                StreamKind::Control,
-            ));
+        self.held_until = self.hold_params();
+        if self.held_until.is_none() {
+            if let Some(text) = self.take_params() {
+                return Some((Message::Text(text.into()), StreamKind::Control));
+            }
+            if let Some(frame) = self.control.pop_front() {
+                return Some((
+                    Message::Text(frame.json.to_string().into()),
+                    StreamKind::Control,
+                ));
+            }
         }
         let t_ms = engine.now_ms();
         if let Some(frame) = self.outputs.take() {
@@ -339,6 +360,36 @@ impl Outbox {
             (pop_any(&mut self.automix)?, false, StreamKind::Gr)
         };
         Some((encode_stream(event, &mut self.seq, t_ms, binary), kind))
+    }
+
+    /// When the values that wait may go, or `None` for now. Anything else in
+    /// the queue goes at once, and what is before it.
+    fn hold_params(&self) -> Option<Instant> {
+        if !self.join_params || self.pump_closed || self.control.is_empty() {
+            return None;
+        }
+        let until = self.params_sent? + JOIN_PARAMS;
+        (Instant::now() < until && self.control.iter().all(is_params)).then_some(until)
+    }
+
+    /// The `params` events at the front of the queue, one per line.
+    fn take_params(&mut self) -> Option<String> {
+        if !self.join_params || !self.control.front().is_some_and(is_params) {
+            return None;
+        }
+        let mut text = String::new();
+        while let Some(frame) = self.control.front().filter(|frame| is_params(frame)) {
+            if !text.is_empty() {
+                if text.len() + frame.json.len() > JOINED_BYTES {
+                    break;
+                }
+                text.push('\n');
+            }
+            text.push_str(&frame.json);
+            self.control.pop_front();
+        }
+        self.params_sent = Some(Instant::now());
+        Some(text)
     }
 
     fn mark_sent(&mut self, kind: StreamKind) {
@@ -536,6 +587,7 @@ async fn handle_socket(
                     outbox.binary = engine.client_binary_meters(&id);
                     outbox.taps_binary = engine.client_taps(&id);
                     outbox.outputs_binary = engine.client_binary_outputs(&id);
+                    outbox.join_params = engine.client_joined_params(&id);
                 }
             }
             engine.detach_client(&id).await;
@@ -578,7 +630,11 @@ async fn handle_socket(
                         let text = stats_json(&outbox.lock().await.snapshot());
                         tx.send(Message::Text(text.into())).await?;
                     }
-                    let next = outbox.lock().await.take_next(&engine);
+                    let (next, held) = {
+                        let mut outbox = outbox.lock().await;
+                        let next = outbox.take_next(&engine);
+                        (next, outbox.held_until)
+                    };
                     if let Some((msg, kind)) = next {
                         // Frames that wait go out together. Over TLS each
                         // write is a record of its own, which costs a phone
@@ -599,12 +655,23 @@ async fn handle_socket(
                     // received here must be answered, not dropped (the
                     // top-of-loop drain only sees jobs queued while a
                     // frame was ready).
+                    // Values that are held go when their time is up.
+                    let due = async {
+                        match held {
+                            Some(at) => tokio::time::sleep_until(at.into()).await,
+                            None => std::future::pending().await,
+                        }
+                    };
                     let job = if job_rx.is_closed() {
-                        notify.notified().await;
+                        tokio::select! {
+                            _ = notify.notified() => {}
+                            _ = due => {}
+                        }
                         None
                     } else {
                         tokio::select! {
                             _ = notify.notified() => None,
+                            _ = due => None,
                             res = job_rx.recv() => res,
                         }
                     };
