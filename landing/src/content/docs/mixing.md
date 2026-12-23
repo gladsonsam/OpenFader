@@ -35,7 +35,7 @@ The meter is green below -12 dB and amber from -12 dB to 0 dB, with a clip light
 ### Mute, solo and pan
 
 - Tap **Mute**. It turns red when the channel is muted.
-- Tap **Solo**. **Clear solos** turns every solo off. It is in the sidebar and under **Tools**.
+- Tap **Solo**. **Clear solos** turns every solo off. It is in the sidebar. Without a sidebar it comes into the top bar while a channel is soloed.
 - Drag the pan bar left or right. It snaps to centre, and a double-tap centres it.
 
 ### Keyboard
@@ -53,17 +53,17 @@ On a computer, select a channel and use:
 
 Banks are groups of channels, such as inputs 1 to 16 or the effects returns. The banks you see come from the mixer you are connected to, so their names and number change from mixer to mixer. The **All** bank shows every input and return.
 
-To switch bank, tap **Tools**, then **Banks & groups**, then pick a bank. The current one has a check mark.
+To switch bank, tap the page button in the top bar, or swipe the strips sideways.
 
 ## Pages
 
 A page is your own set of channels in your own order, for example just the vocal mics. The main strip stays where it is on every page.
 
-To open a page, tap the page button in the top bar, or use **Tools**, then **Pages**. On a tablet or computer the pages are also in the sidebar.
+To open a page, tap the page button in the top bar. On a tablet or computer the pages are also in the sidebar.
 
 To make one:
 
-1. Tap **Tools**, then **Edit layout**. You can also hold an empty place on the mixer.
+1. Tap **Tools**, then **Edit mixer**. You can also hold an empty place on the mixer.
 2. Open **Pages** and tap **New page**.
 3. Choose **Row of strips**, **Copy this page**, or a template: **Vocals**, **Drums**, **Band** or **Stream**. Templates pick channels by name. **Build your own** is for a page you put together piece by piece. See [Your own pages](/docs/own-pages).
 4. Open **Channels**. Tap a channel to show or hide it, or drag it to its place.
@@ -75,17 +75,17 @@ To take pages to another device, tap **More**, then **Copy pages as text**. On t
 
 If a page has a channel the connected mixer does not have, that channel is left out.
 
-## Edit layout
+## Edit mixer
 
-**Edit layout** changes what the mixer screen shows. The mix does not change while you edit. **Undo** and **Redo** step through your changes, **Cancel** drops them and **Done** keeps them.
+**Edit mixer** changes what the mixer screen shows. The mix does not change while you edit. **Undo** and **Redo** step through your changes, **Cancel** drops them and **Done** keeps them.
 
 - **Strips:** choose what a strip shows. **This page** or **Every page** sets where it counts. **Start from** has ready-made strips: **Full**, **Essential**, **Monitor** and **Phone**.
 - **Channels:** choose the channels of the page and their order. **Add a space** puts a gap between strips.
-- **Pages:** make, order, hide and delete pages.
-- **Bars:** choose which keys go in the **Toolbar**, in the **Sidebar** or **Only in Tools**. You can also pin channels to every page and add a bar with the meters of all channels.
+- **Pages:** make, order, hide and delete pages. **Channel names**, **Several channels** and **Group members** are here too.
+- **Bars:** choose which keys go in the **Toolbar**, in the **Sidebar** or **Not on a bar**. You can also pin channels to every page and add a bar with the meters of all channels.
 - **Buttons:** add a button to the page, to the sidebar or to a strip.
 
-To keep a layout under a name, use **Saved layouts** in **Bars**. To save it to a file or go back to an earlier one, use **Settings**, **Mixer layout**.
+To keep a layout under a name, use **Saved layouts** in **Bars**. To save it to a file or go back to an earlier one, use **Settings**, **Mixes & backups**.
 
 ## Monitor mixes
 
@@ -110,9 +110,9 @@ Picking a subgroup does not turn the faders into sends.
 
 ## Mute groups and DCAs
 
-If your mixer has mute groups, tap a group under **Mute** in the sidebar to turn it on or off. Without a sidebar, use **Tools**, **Banks & groups**, **Mute groups**.
+If your mixer has mute groups, tap a group under **Mute** in the sidebar to turn it on or off. Without a sidebar, use **Tools**, **Edit mixer**, **Pages**, **Mute groups**.
 
-To change which channels are in a group, open **Banks & groups** and tap **Group members**. You can also do it on the **Input** page of [channel processing](/docs/channel-processing).
+To change which channels are in a group, tap **Tools**, **Edit mixer**, **Pages**, **Group members**. You can also do it on the **Input** page of [channel processing](/docs/channel-processing).
 
 DCAs show up as their own strips when the mixer has them.
 
@@ -126,7 +126,7 @@ Open the channel settings, tap **More**, then tap the key that links the channel
 
 ## Phone layout
 
-On a phone there is no sidebar. Pages are in the top bar, and everything else is under **Tools**.
+On a phone there is no sidebar. Pages are in the top bar, the other screens are under **Tools**, and the rest is in **Settings**.
 
 ![The mixer on a phone](/screenshots/ipad-2026-11-07/mixer-phone-detail.png)
 

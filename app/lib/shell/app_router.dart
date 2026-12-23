@@ -5,7 +5,6 @@
 // Stats frames are not yet parsed into EngineState.
 library;
 
-import '../core/native_library_policy.dart';
 import '../core/plain_error.dart';
 import '../boot/host_transport.dart';
 import '../core/app_window.dart';
@@ -58,7 +57,7 @@ import '../screens/channel_names.dart';
 import '../screens/output_processing.dart';
 import '../mixer/components/banks.dart';
 import '../mixer/components/layout_panel.dart'
-    show MonitorChannelsButton, cancelLayoutEdit, showMixerPages;
+    show MonitorChannelsButton, cancelLayoutEdit;
 import '../mixer/components/rail.dart';
 import '../mixer/components/strip.dart';
 import '../screens/channel_toolbar.dart';
@@ -2470,7 +2469,152 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _editLayout([BarItem? key]) {
     _settingsSection = null;
     _go(AppTab.mixer);
-    key == null ? _mixer.edit.begin() : _mixer.edit.beginAtKey(key);
+    // With its panel, which leads to all that can be changed.
+    key == null
+        ? _mixer.edit.begin(_mixer.edit.lastTab)
+        : _mixer.edit.beginAtKey(key);
+  }
+
+  /// Goes to the mixer and does [action] there.
+  void _onMixer(void Function(BuildContext context) action) {
+    _settingsSection = null;
+    _go(AppTab.mixer);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _tab == AppTab.mixer && !_needsMixer(AppTab.mixer)) {
+        action(context);
+      }
+    });
+  }
+
+  /// All that is not for every show, for the list and the search of Settings.
+  List<SettingsLink> _settingsLinks() {
+    void to(AppTab page) {
+      _settingsSection = null;
+      _go(page);
+    }
+
+    final absent = _absentKeys();
+    final open = widget.store.engine.strips.isNotEmpty;
+    return [
+      SettingsLink(
+        'Connections',
+        Icons.router_outlined,
+        words: 'mixer network find address wifi',
+        row: SettingsLinkPlace.first,
+        onOpen: () => to(AppTab.connect),
+      ),
+      if (_hasConsoleControls)
+        SettingsLink(
+          'Console controls',
+          Icons.account_tree_outlined,
+          words: 'mixer all parameters',
+          row: SettingsLinkPlace.last,
+          onOpen: () => to(AppTab.consoleControls),
+        ),
+      if (_mixer.midi.supported)
+        SettingsLink(
+          'MIDI',
+          Icons.piano_outlined,
+          words: 'control surface faders usb',
+          row: SettingsLinkPlace.last,
+          onOpen: () => _onMixer(
+            (context) => unawaited(showMidiControls(context, _mixer)),
+          ),
+        ),
+      SettingsLink(
+        'Diagnostics',
+        Icons.monitor_heart_outlined,
+        words: 'log network messages support',
+        row: SettingsLinkPlace.last,
+        onOpen: () => to(AppTab.debug),
+      ),
+      if (widget.api is RemoteHost) ...[
+        if (kIsWeb && widget.store.transportError.isNotEmpty)
+          SettingsLink(
+            'Server sign in',
+            Icons.login,
+            row: SettingsLinkPlace.last,
+            onOpen: reloadBrowserSession,
+          ),
+        SettingsLink(
+          kIsWeb ? 'Sign out' : 'Disconnect server',
+          Icons.logout,
+          row: SettingsLinkPlace.last,
+          onOpen: () => unawaited(_leaveServer()),
+        ),
+      ],
+      if (open) ...[
+        SettingsLink(
+          'Pages',
+          Icons.layers_outlined,
+          words: 'layers banks new build own',
+          place: BarItem.layout.label,
+          onOpen: () => _onMixer((_) => _mixer.edit.begin(EditTab.pages)),
+        ),
+        SettingsLink(
+          'Group members',
+          Icons.view_column_outlined,
+          words: 'banks groups dca mute',
+          place: BarItem.layout.label,
+          onOpen: () => _onMixer(
+            (context) => unawaited(showMixerGroupMembership(context, _mixer)),
+          ),
+        ),
+        if (!absent.contains(BarItem.names))
+          SettingsLink(
+            BarItem.names.label,
+            Icons.label_outline,
+            words: 'rename label color icon',
+            place: BarItem.layout.label,
+            onOpen: () => to(AppTab.names),
+          ),
+        if (!absent.contains(BarItem.channels))
+          SettingsLink(
+            BarItem.channels.label,
+            Icons.checklist,
+            words: 'select choose multiple gang',
+            place: BarItem.layout.label,
+            onOpen: () => _onMixer((_) => _mixer.choice.start()),
+          ),
+        if (!absent.contains(BarItem.mixTools))
+          SettingsLink(
+            BarItem.mixTools.label,
+            Icons.handyman_outlined,
+            words: 'copy mix presets groups tap points draft gain',
+            place: AppTab.mixer.label,
+            onOpen: () => _onMixer(
+              (context) => unawaited(showMixTools(context, _mixer)),
+            ),
+          ),
+        if (!absent.contains(BarItem.solo) && _mixer.store.canClearSolos)
+          SettingsLink(
+            BarItem.solo.label,
+            Icons.headset_off,
+            words: 'solo off release',
+            place: AppTab.mixer.label,
+            onOpen: () => _onMixer(
+              (context) => mixerSoloAction(context, _mixer),
+            ),
+          ),
+        if (!absent.contains(BarItem.talkback))
+          SettingsLink(
+            BarItem.talkback.label,
+            Icons.record_voice_over_outlined,
+            words: 'talk microphone',
+            place: BarItem.monitor.label,
+            onOpen: () => to(AppTab.monitor),
+          ),
+      ],
+      if (snapshotStepShortcut(context, _scenes, _mixer.midi.release)
+          case final steps?)
+        SettingsLink(
+          'Snapshot steps',
+          Icons.view_carousel_outlined,
+          words: 'next previous cue',
+          place: BarItem.scenes.label,
+          onOpen: steps,
+        ),
+    ];
   }
 
   Talkback? get _talkback {
@@ -2581,18 +2725,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget _pageFor(AppTab t, AppStore store) =>
       KeyedSubtree(key: ValueKey(t), child: _pageContent(t, store));
 
-  /// What the mixer had when it was last here, so no tile moves while it is
-  /// away.
-  bool _hasSnapshotSteps = false,
-      _hasConsoleControls = false;
+  /// Whether the mixer had them when it was last here, so no row moves while
+  /// it is away.
+  bool _hasConsoleControls = false;
 
   Widget _pageContent(AppTab t, AppStore store) {
     if (store.engine.connected &&
         store.engine.capsReady &&
         store.engine.clientPolicy?.waiting != true) {
-      _hasSnapshotSteps =
-          store.engine.serverNativeWriteAllowed &&
-          nativeLibraryPolicy(store.engine.driver).supportsSnapshotSteps;
       _hasConsoleControls =
           store.engine.consoleControls &&
           store.engine.clientPolicy?.allowsSharedChanges != false;
@@ -2641,52 +2781,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     return switch (t) {
       AppTab.home => WorkspaceHome(
-        snapshotSteps: _hasSnapshotSteps,
-        consoleControls: _hasConsoleControls,
         absent: _absentKeys(),
-        setups:
-            PrefsService.instance.layoutSetups(_mixer.mixerScope).length > 1,
-        onSnapshotSteps: snapshotStepShortcut(
-          context,
-          _scenes,
-          _mixer.midi.release,
-        ),
-        onMidi: !_mixer.midi.supported
-            ? null
-            : () {
-                _go(AppTab.mixer);
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted) unawaited(showMidiControls(context, _mixer));
-                });
-              },
-        serverError: widget.api is RemoteHost ? store.transportError : '',
-        onReloadServer: widget.api is RemoteHost && kIsWeb
-            ? reloadBrowserSession
-            : null,
-        onLeaveServer: widget.api is RemoteHost ? _leaveServer : null,
-        leaveServerLabel: kIsWeb ? 'Sign out' : 'Disconnect server',
-        onQuit: widget.desktop?.requestQuit,
-        onMixer: () => _go(AppTab.mixer),
-        onPages: (anchor) async {
-          final chosen = await showMixerPages(anchor, _mixer);
-          if (mounted && chosen) _go(AppTab.mixer);
-        },
-        onConsoleControls: store.engine.consoleControls
-            ? () => _go(AppTab.consoleControls)
-            : null,
         item: (item) => BarKey(
           item,
           controller: _mixer,
           actions: _barActions(context),
           tile: true,
-        ),
-        onNavigate: _navigateMixer,
-        onLayout: (anchor) => showMixerLayout(
-          anchor,
-          _mixer,
-          _navigateMixer,
-          locked: widget.store.locked,
-          onLock: _toggleLock,
         ),
       ),
       AppTab.mixer => _mixerPage(),
@@ -2737,6 +2837,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               )),
       AppTab.scenes => U4ScenesPage(
         store: _scenes,
+        onSteps: _mixer.midi.release,
         onOpenSceneFile: _openSceneFile,
       ),
       AppTab.fx => U4FxPage(
@@ -2784,6 +2885,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onEditLayout: _showStart || store.engine.strips.isEmpty
             ? null
             : _editLayout,
+        // Before a mixer or a role is chosen there is nowhere to go.
+        links: _showStart ? const [] : _settingsLinks(),
+        serverError: widget.api is RemoteHost ? store.transportError : '',
         onOpenMixer: () {
           _showStart = false;
           _frontOfHouseRun = null;

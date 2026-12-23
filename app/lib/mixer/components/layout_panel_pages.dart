@@ -4,7 +4,9 @@ part of 'layout_panel.dart';
 class _PagesTab extends StatelessWidget {
   final MixerController controller;
   final LayoutGestures gestures;
-  const _PagesTab(this.controller, this.gestures);
+  final Set<BarItem> absent;
+  final VoidCallback onNames;
+  const _PagesTab(this.controller, this.gestures, this.absent, this.onNames);
 
   LayoutEdit get edit => controller.edit;
 
@@ -177,6 +179,52 @@ class _PagesTab extends StatelessWidget {
     );
   }
 
+  /// Leaves the edit for [then], unless there are changes to keep.
+  Future<void> _leave(BuildContext context, VoidCallback then) async {
+    await cancelLayoutEdit(context, controller);
+    if (!edit.active) then();
+  }
+
+  /// What is not about pages, but is set up at the same time.
+  List<Widget> _others(BuildContext context) {
+    Widget row(String label, IconData icon, ValueChanged<BuildContext> open) =>
+        Builder(
+          builder: (anchor) => ConsoleKey(
+            label: label,
+            icon: icon,
+            section: true,
+            width: double.infinity,
+            trailing: const ConsoleEndIcon(Icons.chevron_right),
+            onPressed: () => open(anchor),
+          ),
+        );
+    return [
+      if (!absent.contains(BarItem.names))
+        row(
+          BarItem.names.label,
+          Icons.label_outline,
+          (_) => _leave(context, onNames),
+        ),
+      if (!absent.contains(BarItem.channels))
+        row(
+          BarItem.channels.label,
+          Icons.checklist,
+          (_) => _leave(context, controller.choice.start),
+        ),
+      row(
+        'Group members',
+        Icons.groups_outlined,
+        (_) => showMixerGroupMembership(context, controller),
+      ),
+      if (controller.openMuteGroups.isNotEmpty)
+        row(
+          'Mute groups',
+          Icons.volume_off_outlined,
+          (anchor) => showMixerMuteGroups(anchor, controller),
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final page = controller.activeLayer;
@@ -305,6 +353,8 @@ class _PagesTab extends StatelessWidget {
             ),
           ),
         ),
+        _gap,
+        ConsoleSections(children: _others(context)),
       ],
     );
   }

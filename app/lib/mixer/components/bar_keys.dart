@@ -265,14 +265,9 @@ class BarKey extends StatelessWidget {
         : item.label;
     final marked = badge && item == BarItem.tools;
     final activity = marked ? actions.activity : null;
+    // Where it can be cleared, the toolbar has a key for it.
     final hiddenSolo =
-        marked &&
-        controller.hasSolo &&
-        !BarMetrics.keys(
-          controller.surface,
-          actions,
-          MediaQuery.sizeOf(context),
-        ).contains(BarItem.solo);
+        marked && controller.hasSolo && actions.absent.contains(BarItem.solo);
     final label = [
       name,
       if (hiddenSolo) 'a channel is soloed',
@@ -293,15 +288,7 @@ class BarKey extends StatelessWidget {
       return ConsoleTile(
         label: name,
         reason: reason,
-        icon: BarItemIcon(
-          item,
-          on: on,
-          color: soloed
-              ? p.soloInk
-              : on
-              ? p.accent
-              : p.text,
-        ),
+        icon: BarItemIcon(item, on: on, color: on ? p.accent : null),
         onTap: tap,
       );
     }

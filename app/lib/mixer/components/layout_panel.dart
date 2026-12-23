@@ -15,6 +15,7 @@ import '../mixer_layers.dart';
 import '../page_layout.dart';
 import '../strip_layout.dart';
 import '../surface_layout.dart';
+import 'banks.dart' show showMixerGroupMembership, showMixerMuteGroups;
 import 'bar_keys.dart';
 import 'custom_button.dart';
 import 'layout_gestures.dart';
@@ -278,6 +279,9 @@ class LayoutPanel extends StatelessWidget {
   /// Keys this mixer has no use for. They keep their place in the layout.
   final Set<BarItem> absent;
 
+  /// Opens the names of all channels.
+  final VoidCallback onNames;
+
   const LayoutPanel({
     super.key,
     required this.controller,
@@ -291,6 +295,7 @@ class LayoutPanel extends StatelessWidget {
     this.toolbarLeft = false,
     this.unavailable = const {},
     this.absent = const {},
+    required this.onNames,
   });
 
   @override
@@ -325,7 +330,7 @@ class LayoutPanel extends StatelessWidget {
           EditTab.channels when controller.pageLayout != null =>
             _PiecesTab(controller, gestures, pieces),
           EditTab.channels => _ChannelsTab(controller, gestures, onCarry),
-          EditTab.pages => _PagesTab(controller, gestures),
+          EditTab.pages => _PagesTab(controller, gestures, absent, onNames),
           EditTab.bars => _BarsTab(controller, gestures, unavailable, absent),
           EditTab.buttons => _ButtonsTab(controller, gestures),
         },

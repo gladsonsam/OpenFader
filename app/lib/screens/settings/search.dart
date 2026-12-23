@@ -9,7 +9,13 @@ class SettingsPlace {
 
 /// A setting that search finds. [row] is the label of its row, or the title
 /// of its group. [words] are other names for it.
-typedef _Found = ({SettingsSection section, String row, String words});
+/// A [link] leads out of Settings.
+typedef _Found = ({
+  SettingsSection section,
+  String row,
+  String words,
+  SettingsLink? link,
+});
 
 /// Keep the names here the same as on the pages.
 const _settingsRows = <(SettingsSection, List<(String, String)>)>[
@@ -25,7 +31,7 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
   ),
   (
     SettingsSection.layout,
-    [('Mixer layout', 'edit strips pages bars buttons meters customize')],
+    [('Edit mixer', 'layout strips pages bars buttons meters customize')],
   ),
   (SettingsSection.mixer, [('Stored LAN settings', 'network ip address')]),
   (
@@ -111,7 +117,12 @@ Map<String, String> _mixerRows(SettingsStore store) {
 }
 
 /// Settings with every word of [query] in them. Names come before other words.
-List<_Found> _findSettings(String query, SettingsStore store, bool desktop) {
+List<_Found> _findSettings(
+  String query,
+  SettingsStore store,
+  bool desktop,
+  List<SettingsLink> links,
+) {
   final words = query.toLowerCase().split(' ').where((w) => w.isNotEmpty);
   if (words.isEmpty) return const [];
   const onDesktop = {'Close to tray', 'Start at sign-in in the tray'};
@@ -136,9 +147,16 @@ List<_Found> _findSettings(String query, SettingsStore store, bool desktop) {
   final files = store.mixes.unavailableReason == null;
   final layout = store.layouts.unavailable == null;
   final all = <_Found>[
+    for (final link in links)
+      (
+        section: SettingsSection.about,
+        row: link.label,
+        words: '${link.words} ${link.place ?? ''}',
+        link: link,
+      ),
     for (final (section, rows) in _settingsRows) ...[
       if (!rows.any((row) => row.$1 == section.label))
-        (section: section, row: section.label, words: ''),
+        (section: section, row: section.label, words: '', link: null),
       for (final (row, words) in rows)
         if ((desktop || !onDesktop.contains(row)) &&
             (files || !withFiles.contains(row)) &&
@@ -149,13 +167,13 @@ List<_Found> _findSettings(String query, SettingsStore store, bool desktop) {
             (row != 'Earlier layouts' || store.layouts.backups.isNotEmpty) &&
             (row != 'Stored LAN settings' || store.storedLan.lanOffered) &&
             (row != 'Exclusive solo' || store.exclusiveSoloScope != null))
-          (section: section, row: row, words: words),
+          (section: section, row: row, words: words, link: null),
       // What this mixer itself can set.
       if (section == SettingsSection.mixer && store.mixerConnected) ...[
         for (final MapEntry(key: row, value: words) in _mixerRows(
           store,
         ).entries)
-          (section: section, row: row, words: words),
+          (section: section, row: row, words: words, link: null),
       ],
     ],
   ];
@@ -166,9 +184,11 @@ List<_Found> _findSettings(String query, SettingsStore store, bool desktop) {
     for (final found in all)
       if (!named(found) &&
           words.every(
-            (word) => '${found.row} ${found.words} ${found.section.label}'
-                .toLowerCase()
-                .contains(word),
+            (word) =>
+                '${found.row} ${found.words} '
+                        '${found.link == null ? found.section.label : ''}'
+                    .toLowerCase()
+                    .contains(word),
           ))
         found,
   ];
@@ -220,9 +240,11 @@ class _SettingsResults extends StatelessWidget {
           children: [
             for (final entry in found)
               _SectionRow(
-                icon: entry.section.icon,
+                icon: entry.link?.icon ?? entry.section.icon,
                 label: entry.row,
-                detail: entry.row == entry.section.label
+                detail: entry.link != null
+                    ? entry.link!.place
+                    : entry.row == entry.section.label
                     ? null
                     : entry.section.label,
                 chevron: true,

@@ -9,7 +9,9 @@ Open Settings with the gear button in the top bar, or **Tools**, then **Settings
 
 ![Settings, Connections section](/screenshots/ipad-2026-11-07/settings-framed.png)
 
-## Connections
+**Connections**, **Edit mixer**, **MIDI** and **Diagnostics** open from here too.
+
+## Startup & saved mixers
 
 - **Find mixers automatically:** scan for mixers when the Connections screen opens.
 - **Reconnect to the last mixer:** reconnect at launch.
@@ -17,16 +19,16 @@ Open Settings with the gear button in the top bar, or **Tools**, then **Settings
 
 **Saved mixers** lists the mixers on this device. Tap the forget button on one to remove it.
 
-## Mixer layout
+## Layouts
 
-Everything about how the mixer screen is arranged. The keys under it save and bring back whole layouts.
+The layouts are in **Mixes & backups**. The keys there save and bring back whole layouts.
 
 - **Setups:** keep several layouts by name, for example one per person or venue.
 - **Save to a file**, **Share** and **Open a file:** take a layout to another device.
 - **Starting layouts:** begin again from a ready-made layout.
 - **Go back to previous layout** and **Earlier layouts:** undo a change you do not like.
 
-To change the layout itself, see [Edit layout](/docs/mixing#edit-layout).
+To change the layout itself, see [Edit mixer](/docs/mixing#edit-mixer).
 
 ## Mixer setup
 

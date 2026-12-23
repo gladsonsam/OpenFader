@@ -125,11 +125,15 @@ class ConsoleSectionGrid extends StatelessWidget {
 
   /// Of each row.
   final double height;
+
+  /// The last row shares the whole width when it has fewer cells.
+  final bool fill;
   final List<Widget> children;
   const ConsoleSectionGrid({
     super.key,
     required this.columns,
     required this.height,
+    this.fill = false,
     required this.children,
   });
 
@@ -151,7 +155,11 @@ class ConsoleSectionGrid extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (var i = row; i < row + across; i++)
+                for (
+                  var i = row;
+                  i < row + across && (!fill || i < children.length);
+                  i++
+                )
                   Expanded(
                     child: i < children.length
                         ? DecoratedBox(
@@ -162,7 +170,8 @@ class ConsoleSectionGrid extends StatelessWidget {
                                 left: i > row ? line : BorderSide.none,
                                 // Closes the last row against empty places.
                                 right:
-                                    i == children.length - 1 &&
+                                    !fill &&
+                                        i == children.length - 1 &&
                                         i < row + across - 1
                                     ? line
                                     : BorderSide.none,

@@ -1207,6 +1207,7 @@ class _MixerPageState extends State<MixerPage> {
                         pieces: pieces,
                         unavailable: _bar.unavailable,
                         absent: _bar.absent,
+                        onNames: () => _bar.onNavigate(MixerDestination.names),
                         toolbar: widget.sideToolbar,
                         toolbarWidth: barWidth,
                         toolbarLeft: layout.railLeft,
@@ -1340,6 +1341,8 @@ class _MixerPageState extends State<MixerPage> {
                             pieces: pieces,
                             unavailable: _bar.unavailable,
                             absent: _bar.absent,
+                            onNames: () =>
+                                _bar.onNavigate(MixerDestination.names),
                             overlay: true,
                             height: bodyHeight * LayoutPanelMetrics.coverage,
                           ),

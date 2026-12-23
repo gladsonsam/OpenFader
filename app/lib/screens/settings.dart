@@ -49,8 +49,8 @@ part 'settings/colors.dart';
 part 'settings/about.dart';
 
 enum SettingsSection {
-  connections('Connections', Icons.wifi),
-  layout('Mixer layout', Icons.view_column_outlined),
+  connections('Startup & saved mixers', Icons.history),
+  layout('Edit mixer', Icons.dashboard_customize_outlined),
   mixer('Mixer setup', Icons.tune),
   mixes('Mixes & backups', Icons.library_music_outlined),
   access('Access limits', Icons.lock_outline),
@@ -62,6 +62,32 @@ enum SettingsSection {
   final String label;
   final IconData icon;
 }
+
+/// A page or an action elsewhere in the app that Settings leads to.
+class SettingsLink {
+  final String label;
+  final IconData icon;
+
+  /// Other names that search knows it by.
+  final String words;
+
+  /// Where it is in the app, under its name in the results.
+  final String? place;
+
+  /// Among the sections: before them, after them, or only for search.
+  final SettingsLinkPlace row;
+  final VoidCallback onOpen;
+  const SettingsLink(
+    this.label,
+    this.icon, {
+    this.words = '',
+    this.place,
+    this.row = SettingsLinkPlace.search,
+    required this.onOpen,
+  });
+}
+
+enum SettingsLinkPlace { first, last, search }
 
 typedef _SettingsConfirm = Future<void> Function({
   required String title,
@@ -125,6 +151,12 @@ class U4SettingsPage extends StatefulWidget {
 
   /// Opens Edit on the mixer. Null while no mixer is open.
   final VoidCallback? onEditLayout;
+
+  /// Pages and actions of the app that are not in Settings itself.
+  final List<SettingsLink> links;
+
+  /// What went wrong with the server this app belongs to.
+  final String serverError;
   final VoidCallback onHome;
 
   const U4SettingsPage({
@@ -136,6 +168,8 @@ class U4SettingsPage extends StatefulWidget {
     required this.onClose,
     required this.onOpenMixer,
     this.onEditLayout,
+    this.links = const [],
+    this.serverError = '',
     required this.onHome,
     this.embedded = false,
     this.displayOnly = false,
@@ -190,12 +224,41 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       _query.text,
       widget.store,
       widget.desktop != null,
+      widget.links,
     ))
-      if (_offered(found.section)) found,
+      if (found.link != null || _offered(found.section)) found,
   ];
+
+  /// The sections, with the links of their kind before and after them.
+  List<Widget> _rows({required bool wide}) {
+    List<Widget> links(SettingsLinkPlace place) => [
+      for (final link in widget.links)
+        if (link.row == place)
+          _SectionRow(
+            icon: link.icon,
+            label: link.label,
+            chevron: true,
+            onTap: link.onOpen,
+          ),
+    ];
+    return [
+      ...links(SettingsLinkPlace.first),
+      for (final section in _sections(wide: wide))
+        _SectionRow(
+          icon: section.icon,
+          label: section.label,
+          selected: wide && section == _sel,
+          // Leaves Settings, or opens a page over this one.
+          chevron: !wide || section == SettingsSection.layout,
+          onTap: () => _select(section),
+        ),
+      ...links(SettingsLinkPlace.last),
+    ];
+  }
 
   void _openFound(_Found found) {
     _query.clear();
+    if (found.link case final link?) return link.onOpen();
     _target.value = found.row;
     _select(found.section);
     // A row that is not there now must not light up on a later visit.
@@ -480,14 +543,13 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _topbar(title: 'Settings', showBack: false),
+        ConsoleFeedback(message: widget.serverError),
         Expanded(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _Sidebar(
-                sections: _sections(wide: true),
-                active: _sel,
-                onSelect: _select,
+                rows: _rows(wide: true),
                 onHome: widget.onHome,
                 search: _search,
                 results: _results,
@@ -506,6 +568,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _topbar(title: 'Settings', showBack: true),
+        ConsoleFeedback(message: widget.serverError),
         Padding(
           padding: const EdgeInsets.all(AppDesign.spaceMd),
           child: _search,
@@ -534,15 +597,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                         const SizedBox(height: AppDesign.spaceXl),
                       ],
                       ConsoleSections(
-                        children: [
-                          for (final s in _sections(wide: false))
-                            _SectionRow(
-                              icon: s.icon,
-                              label: s.label,
-                              chevron: true,
-                              onTap: () => _select(s),
-                            ),
-                        ],
+                        children: _rows(wide: false),
                       ),
                       if (widget.desktop != null) ...[
                         const SizedBox(height: AppDesign.spaceMd),

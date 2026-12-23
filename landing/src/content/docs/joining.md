@@ -9,7 +9,7 @@ A computer running OpenFader can let other devices control its mixer. They join 
 
 ## Add a device
 
-1. On the computer, open **Tools**, then **Connections**, and tap **Add a device**.
+1. On the computer, open **Settings**, then **Connections**, and tap **Add a device**.
 2. Choose how the device joins: **App** if it has OpenFader, or **Browser** if it does not.
 3. If you see **Allow other devices** or **Start web access**, tap it.
 4. Choose what the device can do:

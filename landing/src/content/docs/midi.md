@@ -10,7 +10,7 @@ Connect a MIDI control surface to move levels, mute, solo, select channels and p
 ## Set it up
 
 1. Connect the MIDI device.
-2. Tap **Tools**, then **MIDI**.
+2. Tap **Settings**, then **MIDI**.
 3. Choose the device next to **Input**. If it is not in the list, tap the refresh button.
 4. If the device has lights or motor faders, choose it next to **Lights** too.
 5. For motor faders, turn on **Motor faders**.

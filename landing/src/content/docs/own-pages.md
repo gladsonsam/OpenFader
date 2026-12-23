@@ -9,7 +9,7 @@ A page of your own holds only what you need. Put strips, faders, meters, EQ grap
 
 ## Build a page
 
-1. Tap the page button in the top bar, or **Tools**, then **Pages**.
+1. Tap the page button in the top bar, or **Tools**, **Edit mixer**, then **Pages**.
 2. Tap **New page**.
 3. Tap a channel to add it, or drag it to its place. Tap it again to take it off.
 4. Tap **Done** to keep the page. **Cancel** leaves everything as it was.
@@ -22,7 +22,7 @@ The controls on the page do nothing while you edit, so you cannot change the mix
 
 ### Change a piece
 
-To change a page later, tap **Tools**, then **Edit layout**, or hold an empty place on the mixer. Hold a meter, an EQ graph or the name of a fader or group to start editing at that piece.
+To change a page later, tap **Tools**, then **Edit mixer**, or hold an empty place on the mixer. Hold a meter, an EQ graph or the name of a fader or group to start editing at that piece.
 
 - **Move it:** drag it. With a finger, hold it for a moment first. A swipe sideways goes to the next screen.
 - **Resize it:** tap it, then drag one of the two round handles.
@@ -41,7 +41,7 @@ In **Pages** you can rename the open page, give it a color, hide it, copy it or 
 
 A page belongs to the mixer you built it on. To use it on others, tap **More**, then **Show on every mixer**. A change you make on another mixer stays with that mixer, and **Pages** then shows **Differs per mixer**. Tap it and pick a mixer to use its version here again.
 
-To open a page, tap the page button in the top bar, or use **Tools**, then **Pages**.
+To open a page, tap the page button in the top bar.
 
 ## Group faders
 
@@ -51,7 +51,7 @@ A group fader moves several channels together and keeps the balance between them
 2. Tap the channels that belong together.
 3. Tap **Add group**.
 
-You can also start on the mixer: tap **Tools**, then **Several channels**, tap the channels, then **Groups** and **Group fader**. The page has to be one you built yourself.
+You can also start on the mixer: tap a channel name, then **Several channels**, tap the channels, then **Groups** and **Group fader**. The page has to be one you built yourself.
 
 In the layout editor, tap the group to change its **Channels** or its **Name**. When it is tall enough, it also has a **Mute** key for all its channels.
 

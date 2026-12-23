@@ -5,8 +5,9 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'custom_buttons.dart';
 import 'strip_layout.dart';
 
-/// Keys for the toolbar and the sidebar. All but [tools] are also in Tools, so
-/// one that is in neither place is not lost.
+/// Keys for the toolbar and the sidebar. What they open is also in Tools, in
+/// Settings or on the page it is for, so one that is in neither bar is not
+/// lost.
 enum BarItem {
   solo('Clear solos', 'Solo off'),
   effects('Effects'),
@@ -23,7 +24,7 @@ enum BarItem {
   channels('Several channels', 'Several'),
   setups('Setups'),
   connections('Connections', 'Connect'),
-  layout('Edit layout', 'Layout');
+  layout('Edit mixer', 'Edit');
 
   final String label;
   final String? _short;
@@ -38,7 +39,7 @@ enum BarItem {
         ?values.where((v) => v.name == name).firstOrNull,
   ];
 
-  /// The first [room] of [items]. The rest is in Tools, which always stays.
+  /// The first [room] of [items]. Tools always stays.
   static List<BarItem> fit(List<BarItem> items, int room) {
     if (items.length <= room) return items;
     final first = items.take(room).toList();
@@ -120,7 +121,7 @@ class SurfaceLayout {
   static const defaultSidebar = [BarItem.solo];
 
   /// What the toolbar holds. Without a sidebar it takes those keys as well,
-  /// once they were placed by hand. Until then it has Tools, with all of them.
+  /// once they were placed by hand. Until then it has Tools.
   List<BarItem> bar({required bool rail}) => rail
       ? toolbar
       : barsChosen

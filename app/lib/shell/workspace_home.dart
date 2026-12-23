@@ -1,162 +1,64 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
-import '../mixer/controller.dart';
-import '../ui/console.dart';
 import '../mixer/surface_layout.dart' show BarItem;
+import '../ui/console.dart';
 
-/// Workspace tools have a stable home instead of competing with mixer controls.
+/// The places to go to during a show. They fill the page, so that none of
+/// them is hard to hit. All the rest is in Settings or in the page it is for.
 class WorkspaceHome extends StatelessWidget {
-  final VoidCallback onMixer;
+  static const _places = [
+    BarItem.effects,
+    BarItem.scenes,
+    BarItem.meters,
+    BarItem.routing,
+    BarItem.recorder,
+    BarItem.monitor,
+    BarItem.layout,
+    BarItem.settings,
+  ];
 
-  /// Null when the mixer has no controls of its own to browse.
-  final VoidCallback? onConsoleControls;
-  final ValueChanged<BuildContext> onPages;
-  final VoidCallback? onSnapshotSteps;
-
-  /// Null on a device that cannot use a control surface.
-  final VoidCallback? onMidi;
-
-  /// What the mixer has. A tile stays while the mixer is away.
-  final bool snapshotSteps, consoleControls, setups;
-
-  /// Keys without a tile, for what the mixer does not have.
+  /// What the mixer or this device does not have. A tile stays while the mixer
+  /// is only away.
   final Set<BarItem> absent;
 
   /// The tile of a key that can also be in the toolbar or the sidebar.
   final Widget Function(BarItem item) item;
-  final VoidCallback? onQuit;
-  final VoidCallback? onLeaveServer;
-  final String leaveServerLabel;
-  final String serverError;
-  final VoidCallback? onReloadServer;
-  final ValueChanged<MixerDestination> onNavigate;
-  final ValueChanged<BuildContext> onLayout;
-  const WorkspaceHome(
-      {super.key,
-      required this.onMixer,
-      this.onConsoleControls,
-      required this.onPages,
-      this.onSnapshotSteps,
-      this.onMidi,
-      this.snapshotSteps = false,
-      this.consoleControls = false,
-      this.setups = false,
-      this.absent = const {},
-      required this.item,
-      this.onQuit,
-      this.onLeaveServer,
-      this.leaveServerLabel = 'Disconnect server',
-      this.serverError = '',
-      this.onReloadServer,
-      required this.onNavigate,
-      required this.onLayout});
+  const WorkspaceHome({super.key, this.absent = const {}, required this.item});
 
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    ConsoleTile tile(String title, IconData icon, VoidCallback? onTap) =>
-        ConsoleTile(
-            label: title,
-            icon: Icon(icon),
-            onTap: onTap,
-            reason: onTap == null ? 'Not possible now.' : null);
-    return SingleChildScrollView(
-        padding: const EdgeInsets.all(AppDesign.spaceMd),
-        child: Center(
-            child: ConstrainedBox(
-                constraints:
-                    const BoxConstraints(maxWidth: 1100),
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      LayoutBuilder(
-                        builder: (context, box) => ConsoleSections(children: [
-                          ConsoleSectionGrid(
-                          columns: ConsoleSectionGrid.columnsFor(
-                              box.maxWidth, ConsoleTile.widest),
-                          height: ConsoleTile.heightOf(context),
-                          children: [
-                            tile('Mixer', Icons.tune, onMixer),
-                            for (final key in const [
-                              BarItem.effects,
-                              BarItem.settings,
-                              BarItem.meters,
-                              BarItem.monitor,
-                              BarItem.scenes,
-                            ])
-                              if (!absent.contains(key)) item(key),
-                            if (snapshotSteps)
-                              tile('Snapshot steps',
-                                  Icons.view_carousel_outlined,
-                                  onSnapshotSteps),
-                            for (final key in const [
-                              BarItem.routing,
-                              BarItem.recorder,
-                              BarItem.talkback,
-                              BarItem.mixTools,
-                              BarItem.names,
-                              BarItem.channels,
-                            ])
-                              if (!absent.contains(key)) item(key),
-                            Builder(
-                                builder: (anchor) => tile(
-                                    'Pages',
-                                    Icons.layers_outlined,
-                                    () => onPages(anchor))),
-                            Builder(
-                                builder: (anchor) => tile(
-                                    'Banks & groups',
-                                    Icons.view_column_outlined,
-                                    () => onLayout(anchor))),
-                            if (consoleControls)
-                              tile('Console controls',
-                                  Icons.account_tree_outlined,
-                                  onConsoleControls),
-                            for (final key in const [
-                              BarItem.layout,
-                              BarItem.solo,
-                              BarItem.connections,
-                            ])
-                              if (!absent.contains(key)) item(key),
-                            if (setups) item(BarItem.setups),
-                            if (onMidi != null)
-                              tile('MIDI', Icons.piano_outlined, onMidi),
-                          ]),
-                        ])),
-                      const SizedBox(height: AppDesign.spaceLg),
-                      ConsoleFeedback(message: serverError),
-                      if (onReloadServer != null)
-                        Align(alignment: Alignment.centerLeft,
-                          child: ConsoleButton(label: 'Server sign in',
-                            variant: ConsoleButtonVariant.quiet,
-                            onPressed: serverError.isEmpty ? null : onReloadServer)),
-                      // Begins and ends where the text of a panel does.
-                      Padding(
-                        padding: EdgeInsets.symmetric(
-                            horizontal: AppDesign.spaceMd -
-                                ConsoleButtonSize.compact.horizontalPadding),
-                        child: Row(children: [
-                        Expanded(
-                            child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: ConsoleButton(
-                                    label: 'Diagnostics',
-                                    variant: ConsoleButtonVariant.quiet,
-                                    accent: palette.mutedText,
-                                    onPressed: () =>
-                                        onNavigate(MixerDestination.debug)))),
-                        if (onLeaveServer != null)
-                          ConsoleButton(
-                              label: leaveServerLabel,
-                              variant: ConsoleButtonVariant.quiet,
-                              onPressed: onLeaveServer),
-                        if (onQuit != null)
-                          ConsoleButton(
-                              label: 'Quit OpenFader',
-                              variant: ConsoleButtonVariant.quiet,
-                              onPressed: onQuit),
-                      ])),
-                    ]))),
-      );
+    final places = [
+      for (final place in _places)
+        if (!absent.contains(place)) place,
+    ];
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Two beside each other on an upright screen, else two rows.
+        final columns = box.maxHeight > box.maxWidth
+            ? 2
+            : math.max(2, (places.length / 2).ceil());
+        final rows = (places.length / columns).ceil();
+        return SingleChildScrollView(
+          primary: false,
+          padding: const EdgeInsets.all(AppDesign.spaceMd),
+          child: ConsoleSections(
+            children: [
+              ConsoleSectionGrid(
+                columns: columns,
+                height: math.max(
+                  ConsoleTile.leastHeight(context),
+                  ((box.maxHeight - 2 * AppDesign.spaceMd) / rows)
+                      .floorToDouble(),
+                ),
+                fill: true,
+                children: [for (final place in places) item(place)],
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 }

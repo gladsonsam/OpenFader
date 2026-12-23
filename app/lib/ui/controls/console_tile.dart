@@ -1,13 +1,17 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
-import '../../palette.dart';
 import '../text/console_text.dart';
 
-/// A place to go as a picture with its name below. Tiles are the cells of a
-/// [ConsoleSectionGrid] with rows of [heightOf].
+/// A place to go as a picture with its name below, in the middle of whatever
+/// room it is given. Tiles are the cells of a [ConsoleSectionGrid] with rows
+/// of at least [leastHeight].
 class ConsoleTile extends StatelessWidget {
   final String label;
+
+  /// Scaled to the tile.
   final Widget icon;
   final VoidCallback? onTap;
 
@@ -21,17 +25,16 @@ class ConsoleTile extends StatelessWidget {
     this.reason,
   });
 
-  /// Three stand beside each other on the narrowest phone.
-  static const widest = AppDesign.touchTarget * 3;
+  static double _nameHeight(BuildContext context) =>
+      MediaQuery.textScalerOf(context).scale(AppDesign.sectionTitle) *
+      AppDesign.textHeight;
 
-  /// Room for the picture and two lines of the name.
-  static double heightOf(BuildContext context) =>
-      AppDesign.touchTarget +
-      MediaQuery.textScalerOf(context).scale(AppDesign.caption) * 4;
+  /// Room for the smallest picture and one line of the name.
+  static double leastHeight(BuildContext context) =>
+      AppDesign.space2xl + AppDesign.spaceSm * 3 + _nameHeight(context);
 
   @override
   Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
     final off = onTap == null || reason != null;
     return Semantics(
       button: true,
@@ -46,32 +49,36 @@ class ConsoleTile extends StatelessWidget {
             opacity: off ? .4 : 1,
             child: Padding(
               padding: const EdgeInsets.all(AppDesign.spaceSm),
-              child: Column(
-                children: [
-                  SizedBox(
-                    height: AppDesign.spaceXl * 1.5,
-                    child: Center(
-                      child: IconTheme.merge(
-                        data: IconThemeData(
-                          size: AppDesign.spaceXl,
-                          color: p.text,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final room =
+                      box.maxHeight - AppDesign.spaceSm - _nameHeight(context);
+                  return Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox.square(
+                        dimension: math
+                            .min(room * .5, box.maxWidth * .25)
+                            .clamp(
+                              math.min(AppDesign.space2xl, math.max(room, 0)),
+                              AppDesign.touchTarget * 1.5,
+                            )
+                            .toDouble(),
+                        child: FittedBox(child: icon),
+                      ),
+                      const SizedBox(height: AppDesign.spaceSm),
+                      Flexible(
+                        child: ConsoleText(
+                          label,
+                          role: ConsoleTextRole.sectionTitle,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                        child: icon,
                       ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Center(
-                      child: ConsoleText(
-                        label,
-                        role: ConsoleTextRole.smallLabel,
-                        textAlign: TextAlign.center,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                ],
+                    ],
+                  );
+                },
               ),
             ),
           ),

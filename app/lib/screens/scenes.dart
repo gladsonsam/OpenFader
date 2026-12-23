@@ -15,8 +15,14 @@ class U4ScenesPage extends StatefulWidget {
   final ScenesStore store;
   final VoidCallback? onOpenSceneFile;
 
+  /// Runs before a snapshot step, which can change what is under a finger.
+  final VoidCallback onSteps;
+
   const U4ScenesPage(
-      {super.key, required this.store, this.onOpenSceneFile});
+      {super.key,
+      required this.store,
+      required this.onSteps,
+      this.onOpenSceneFile});
 
   @override
   State<U4ScenesPage> createState() => _U4ScenesPageState();
@@ -460,8 +466,22 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     final store = widget.store;
     final status = store.status;
     final description = store.libraryDescription;
+    final steps = snapshotStepShortcut(context, store, widget.onSteps);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       NativeLibrarySection(store: store),
+      if (steps != null) ...[
+        const SizedBox(height: AppDesign.spaceSm),
+        ConsoleSections(children: [
+          ConsoleKey(
+              label: 'Snapshot steps',
+              icon: Icons.view_carousel_outlined,
+              section: true,
+              width: double.infinity,
+              // Keeps the name at the left.
+              trailing: const ConsoleEndIcon(Icons.chevron_right),
+              onPressed: steps),
+        ]),
+      ],
       if (store.nativeSnapshots.supported) ...[
         const SizedBox(height: AppDesign.spaceSm),
         _NativeSnapshotsSection(view: store.nativeSnapshots),

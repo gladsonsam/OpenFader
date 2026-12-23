@@ -103,7 +103,7 @@ Tap **Work offline** at the bottom of the Connections screen. You get a simulate
 
 Nothing you change there reaches a real mixer.
 
-To connect to a real mixer afterwards, tap **Tools**, then **Connections**.
+To connect to a real mixer afterwards, tap **Settings**, then **Connections**.
 
 ## If it cannot find your mixer
 

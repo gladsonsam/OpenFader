@@ -78,6 +78,7 @@ Future<void> showChannelNameEditor(
     bool icons = false,
     bool colors = false,
     VoidCallback? onOpen,
+    VoidCallback? onChoose,
     MuteLock? muteLock}) {
   final processing = store is ChannelClipboardStore
       ? (store as ChannelClipboardStore).captureChannelProcessingTarget(target)
@@ -103,7 +104,7 @@ Future<void> showChannelNameEditor(
     (_) => _NameEditor(
         store: store, target: target, presets: presets, processing: processing, icons: icons,
         colors: colors,
-        onOpen: onOpen, muteLock: muteLock),
+        onOpen: onOpen, onChoose: onChoose, muteLock: muteLock),
     anchorBounds: anchorBounds,
   );
 }
@@ -131,6 +132,9 @@ class _NameEditor extends StatefulWidget {
 
   /// Opens the EQ and dynamics of this channel, where they are not shown yet.
   final VoidCallback? onOpen;
+
+  /// Starts to choose several channels with this one.
+  final VoidCallback? onChoose;
   final ChannelNameTarget target;
   final List<ProcessorPresetTarget> presets;
   final ChannelProcessingTarget? processing;
@@ -138,6 +142,7 @@ class _NameEditor extends StatefulWidget {
   const _NameEditor({
     required this.store,
     this.onOpen,
+    this.onChoose,
     this.muteLock,
     required this.icons,
     required this.colors,
@@ -819,6 +824,11 @@ class _NameEditorState extends State<_NameEditor> {
             lock.locked() ? Icons.lock : Icons.lock_open,
             () => _run(lock.toggle),
             navigates: false),
+      if (widget.onChoose case final choose?)
+        _option('Several channels', Icons.checklist, () {
+          Navigator.pop(context);
+          choose();
+        }, navigates: false),
       if (_moreRows().isNotEmpty)
         _option('More', Icons.more_horiz, () => _go(_ChannelPage.more)),
       ]),

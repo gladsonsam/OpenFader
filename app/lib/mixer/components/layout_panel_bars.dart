@@ -481,11 +481,11 @@ class _SurfacePictureState extends State<_SurfacePicture> {
   }
 }
 
-/// Where a key can be. What is in neither bar is still in Tools.
+/// Where a key can be.
 enum _BarZone {
   toolbar('Toolbar'),
   sidebar('Sidebar'),
-  tools('Only in Tools');
+  tools('Not on a bar');
 
   final String label;
   const _BarZone(this.label);
@@ -493,7 +493,7 @@ enum _BarZone {
 
 typedef _BarPlace = ({_BarZone zone, int index});
 
-/// The keys of the toolbar, the sidebar and Tools, to drag from one to the
+/// The keys of the toolbar, the sidebar and neither, to drag from one to the
 /// other. A tap offers the same places.
 class _BarZones extends StatefulWidget {
   final MixerController controller;
@@ -611,7 +611,7 @@ class _BarZonesState extends State<_BarZones> {
     for (final MapEntry(:key, :value) in tops.entries) {
       if (middle.dy >= value) zone = key;
     }
-    // The order in Tools is fixed, and Tools itself has to be in a bar.
+    // The order of the rest is fixed, and Tools has to be in a bar.
     if (zone == _BarZone.tools) {
       if (item != BarItem.tools) return (zone: zone, index: 0);
       zone = tops.keys.elementAt(tops.length - 2);
@@ -726,7 +726,7 @@ class _BarZonesState extends State<_BarZones> {
           final at = held ? _at : _place(_placeOf(item));
           final note =
               zones[_BarZone.toolbar]!.contains(item) && !shown.contains(item)
-              ? 'No room here, so it is in Tools'
+              ? 'No room for it on this screen'
               : null;
           final reason = widget.unavailable[item];
           final tile = Builder(

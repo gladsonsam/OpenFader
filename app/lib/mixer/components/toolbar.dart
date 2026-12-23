@@ -31,8 +31,7 @@ class MixerToolbar extends StatelessWidget {
   /// Stacked for the sidebar in place of a bar over the strips.
   final bool side;
 
-  /// What stands under it in the sidebar and has to stay in sight. The keys
-  /// without a place are in Tools.
+  /// What stands under it in the sidebar and has to stay in sight.
   final double below;
   const MixerToolbar({
     super.key,
@@ -53,6 +52,8 @@ class MixerToolbar extends StatelessWidget {
 
   Widget _key(BarItem item) => BarKey(
     item,
+    // A talkback that is held goes on when a key comes beside it.
+    key: ValueKey(item),
     controller: controller,
     actions: actions,
     badge: compact || side,
@@ -67,6 +68,16 @@ class MixerToolbar extends StatelessWidget {
       BarMetrics.room(size, below: below),
     );
   }
+
+  /// While a channel is soloed there is always a key to clear it.
+  bool _soloShows(BuildContext context) =>
+      controller.hasSolo &&
+      !actions.absent.contains(BarItem.solo) &&
+      !BarMetrics.keys(
+        controller.surface,
+        actions,
+        MediaQuery.sizeOf(context),
+      ).contains(BarItem.solo);
 
   /// Without the sidebar the bar shows the open page and opens the others.
   static bool _paged(BuildContext context) =>
@@ -108,7 +119,7 @@ class MixerToolbar extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppDesign.spaceSm,
                 ),
-                child: Stack(
+                child: _besideSolo(context, Stack(
                   fit: StackFit.expand,
                   children: [
                     if (readoutContent case final content?)
@@ -139,7 +150,7 @@ class MixerToolbar extends StatelessWidget {
                     if (pendingAction case final action?)
                       Align(alignment: Alignment.centerRight, child: action),
                   ],
-                ),
+                )),
               ),
             ],
           ),
@@ -147,6 +158,17 @@ class MixerToolbar extends StatelessWidget {
       ),
     );
   }
+
+  /// The key stands in the readout, so that nothing below it moves.
+  Widget _besideSolo(BuildContext context, Widget readout) =>
+      !_soloShows(context)
+      ? readout
+      : Row(
+          children: [
+            Expanded(child: readout),
+            _key(BarItem.solo),
+          ],
+        );
 
   bool get _silent =>
       controller.connected && controller.store.engine.mixerSilent;
@@ -428,7 +450,11 @@ class MixerToolbar extends StatelessWidget {
             Align(alignment: Alignment.centerRight, child: action),
         ],
       ),
-      actions: [for (final item in _items(context)) _key(item)],
+      actions: [
+        // First, so that the others stay where they are.
+        if (_soloShows(context)) _key(BarItem.solo),
+        for (final item in _items(context)) _key(item),
+      ],
     );
   }
 }

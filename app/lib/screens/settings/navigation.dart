@@ -1,19 +1,15 @@
 part of '../settings.dart';
 
 class _Sidebar extends StatelessWidget {
-  final List<SettingsSection> sections;
-  final SettingsSection active;
-  final ValueChanged<SettingsSection> onSelect;
+  final List<Widget> rows;
   final Widget search;
 
-  /// In place of the sections while searching.
+  /// In place of the rows while searching.
   final Widget? results;
   final VoidCallback onHome;
   final Future<void> Function()? onQuit;
   const _Sidebar({
-    required this.sections,
-    required this.active,
-    required this.onSelect,
+    required this.rows,
     required this.onHome,
     required this.search,
     this.results,
@@ -50,17 +46,7 @@ class _Sidebar extends StatelessWidget {
                         search,
                         const SizedBox(height: AppDesign.spaceMd),
                       ],
-                      ConsoleSections(
-                        children: [
-                          for (final s in sections)
-                            _SectionRow(
-                              icon: s.icon,
-                              label: s.label,
-                              selected: s == active,
-                              onTap: () => onSelect(s),
-                            ),
-                        ],
-                      ),
+                      ConsoleSections(children: rows),
                     ],
                   ),
                 ),
