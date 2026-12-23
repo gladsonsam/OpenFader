@@ -20,107 +20,110 @@ class _ChannelsTab extends StatelessWidget {
       (missing[controller.missingReason(key)] ??= []).add(key);
     }
     const least = AppDesign.touchTarget + AppDesign.spaceLg;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final kind in StripKind.values)
-          if ([
-                for (final channel in options)
-                  if (controller.stripKind(channel) == kind) channel,
-              ]
-              case final channels when channels.isNotEmpty) ...[
-            _Heading(
-              kind.label,
-              actions: [
-                for (final (label, on) in const [
-                  ('All', true),
-                  ('None', false),
-                ])
-                  ConsoleButton(
-                    label: label,
-                    size: ConsoleButtonSize.compact,
-                    variant: ConsoleButtonVariant.quiet,
-                    onPressed:
-                        channels.every(
-                          (channel) => shown.contains(channel.key) == on,
-                        )
-                        ? null
-                        : () => edit.showChannels([
-                            for (final channel in channels) channel.key,
-                          ], on),
-                  ),
-              ],
-            ),
-            _Tiles(
-              least: least,
-              children: [
-                for (final channel in channels)
-                  Builder(
-                    builder: (context) => Listener(
-                      onPointerDown: (event) => gestures.press(
-                        context,
-                        event,
-                        (at) => onCarry(channel, at),
-                        axis: event.kind == PointerDeviceKind.mouse
-                            ? null
-                            : Axis.horizontal,
-                        patient: true,
-                      ),
-                      child: _ChannelTile(
-                        channel,
-                        on: shown.contains(channel.key),
-                        onTap: () => edit.showChannel(
-                          channel.key,
-                          !shown.contains(channel.key),
+    return _Groups([
+      for (final kind in StripKind.values)
+        if ([
+              for (final channel in options)
+                if (controller.stripKind(channel) == kind) channel,
+            ]
+            case final channels when channels.isNotEmpty)
+          _Group(
+            kind.label,
+            actions: [
+              for (final (label, on) in const [('All', true), ('None', false)])
+                ConsoleButton(
+                  label: label,
+                  size: ConsoleButtonSize.compact,
+                  variant: ConsoleButtonVariant.quiet,
+                  onPressed:
+                      channels.every(
+                        (channel) => shown.contains(channel.key) == on,
+                      )
+                      ? null
+                      : () => edit.showChannels([
+                          for (final channel in channels) channel.key,
+                        ], on),
+                ),
+            ],
+            children: [
+              _Tiles(
+                least: least,
+                children: [
+                  for (final channel in channels)
+                    Builder(
+                      builder: (context) => Listener(
+                        onPointerDown: (event) => gestures.press(
+                          context,
+                          event,
+                          (at) => onCarry(channel, at),
+                          axis: event.kind == PointerDeviceKind.mouse
+                              ? null
+                              : Axis.horizontal,
+                          patient: true,
+                        ),
+                        child: _ChannelTile(
+                          channel,
+                          on: shown.contains(channel.key),
+                          onTap: () => edit.showChannel(
+                            channel.key,
+                            !shown.contains(channel.key),
+                          ),
                         ),
                       ),
                     ),
+                ],
+              ),
+            ],
+          ),
+      _Group(
+        'Between strips',
+        children: [
+          _Tiles(
+            least: least,
+            children: [
+              Builder(
+                builder: (context) => Listener(
+                  onPointerDown: (event) => gestures.press(
+                    context,
+                    event,
+                    (at) => onCarry(edit.newSpace, at),
+                    axis: event.kind == PointerDeviceKind.mouse
+                        ? null
+                        : Axis.horizontal,
+                    patient: true,
+                  ),
+                  child: _ChannelTile(
+                    edit.newSpace,
+                    label: 'Add a space',
+                    onTap: () => edit.addSpace(const []),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+      // On the page, but not on screen now. A tap takes it off the page.
+      for (final MapEntry(key: reason, value: keys) in missing.entries)
+        _Group(
+          reason,
+          children: [
+            _Tiles(
+              least: least,
+              children: [
+                for (final key in keys)
+                  _Tile(
+                    label:
+                        'Remove ${controller.musicianStripName(key)}. $reason',
+                    height: _tallTile,
+                    caption: controller.musicianStripName(key),
+                    onTap: () => edit.showChannel(key, false),
+                    child: const Icon(Icons.link_off, size: AppDesign.iconSize),
                   ),
               ],
             ),
           ],
-        const _Heading('Between strips'),
-        _Tiles(
-          least: least,
-          children: [
-            Builder(
-              builder: (context) => Listener(
-                onPointerDown: (event) => gestures.press(
-                  context,
-                  event,
-                  (at) => onCarry(edit.newSpace, at),
-                  axis: event.kind == PointerDeviceKind.mouse
-                      ? null
-                      : Axis.horizontal,
-                  patient: true,
-                ),
-                child: _ChannelTile(
-                  edit.newSpace,
-                  label: 'Add a space',
-                  onTap: () => edit.addSpace(const []),
-                ),
-              ),
-            ),
-          ],
         ),
-        // On the page, but not on screen now. A tap takes it off the page.
-        for (final MapEntry(key: reason, value: keys) in missing.entries) ...[
-          _Heading(reason),
-          _Tiles(
-            least: least,
-            children: [
-              for (final key in keys)
-                _Tile(
-                  label: 'Remove ${controller.musicianStripName(key)}. $reason',
-                  height: _tallTile,
-                  caption: controller.musicianStripName(key),
-                  onTap: () => edit.showChannel(key, false),
-                  child: const Icon(Icons.link_off, size: AppDesign.iconSize),
-                ),
-            ],
-          ),
-        ],
-      ],
-    );
+    ]);
   }
 }

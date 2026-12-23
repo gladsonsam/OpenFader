@@ -154,15 +154,13 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
     );
     final open = edit.tab != null;
     // Opens the panel where it was.
-    final layout = ConsoleKey(
+    final layout = _OpenKey(
       label: 'Layout',
       semanticLabel: open ? 'Close the layout panel' : 'Open the layout panel',
       icon: open && !widget.side
           ? Icons.expand_more
           : Icons.dashboard_customize_outlined,
-      toggle: true,
-      on: open,
-      expand: true,
+      open: open,
       onPressed: () => edit.open(open ? null : edit.lastTab),
     );
     // The next tap says what a button does.
@@ -233,13 +231,10 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
                   else
                     for (final tab in EditTab.values)
                       Expanded(
-                        child: ConsoleKey(
+                        child: _OpenKey(
                           label: _tabLabel(tab, widget.controller),
                           icon: _tabIcon(tab, widget.controller),
-                          toggle: true,
-                          on: tab == edit.tab,
-                          tone: ConsoleKeyTone.accent,
-                          expand: true,
+                          open: tab == edit.tab,
                           onPressed: () =>
                               edit.open(tab == edit.tab ? null : tab),
                         ),
@@ -318,10 +313,10 @@ class LayoutPanel extends StatelessWidget {
         key: PageStorageKey(('layout-panel', tab)),
         primary: false,
         padding: EdgeInsets.fromLTRB(
-          AppDesign.spaceMd,
-          // Nothing is above it beside the edit bar.
-          toolbar == null ? AppDesign.spaceXs : AppDesign.spaceMd,
-          AppDesign.spaceMd,
+          AppDesign.spaceSm,
+          // The tabs over it have a gap of their own.
+          overlay ? AppDesign.spaceXs : AppDesign.spaceSm,
+          AppDesign.spaceSm,
           AppDesign.spaceLg,
         ),
         child: switch (tab) {
@@ -355,13 +350,10 @@ class LayoutPanel extends StatelessWidget {
                   spacing: AppDesign.spaceXs,
                   children: [
                     for (final option in EditTab.values)
-                      ConsoleKey(
+                      _OpenKey(
                         label: _tabLabel(option, controller),
                         icon: _tabIcon(option, controller),
-                        toggle: true,
-                        on: option == tab,
-                        expand: true,
-                        horizontalPadding: AppDesign.spaceXs,
+                        open: option == tab,
                         onPressed: () => edit.open(option),
                       ),
                   ],
@@ -407,7 +399,65 @@ class LayoutPanel extends StatelessWidget {
   }
 }
 
-/// A picture to tap. The accent marks the one choice of a group that is
+/// Opens a part of the panel. The open one has an outline, as nothing is
+/// switched on by it.
+class _OpenKey extends StatelessWidget {
+  final String label;
+  final String? semanticLabel;
+  final IconData icon;
+  final bool open;
+  final VoidCallback onPressed;
+  const _OpenKey({
+    required this.label,
+    this.semanticLabel,
+    required this.icon,
+    required this.open,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return MergeSemantics(
+      child: Semantics(
+        selected: open,
+        child: Stack(
+          children: [
+            ConsoleKey(
+              label: label,
+              semanticLabel: semanticLabel,
+              icon: icon,
+              foreground: open ? p.text : p.mutedText,
+              expand: true,
+              horizontalPadding: AppDesign.spaceXs,
+              onPressed: onPressed,
+            ),
+            if (open)
+              Positioned.fill(
+                // Of the painted key, which is lower than its touch target.
+                top: (AppDesign.touchTarget - AppDesign.keyRegularHeight) / 2,
+                bottom:
+                    (AppDesign.touchTarget - AppDesign.keyRegularHeight) / 2,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: AppDesign.actionCorners,
+                      border: Border.all(
+                        color: p.selectedLine,
+                        width: p.selectedWidth,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A picture to tap. An outline marks the one choice of a group that is
 /// [selected]. A part that can be [on] or off is plain while on; off, it is
 /// dimmed and struck through. [label] is spoken, and shown on hold.
 class _Tile extends StatelessWidget {
@@ -453,11 +503,7 @@ class _Tile extends StatelessWidget {
     final name = [label, ?note, ?reason].join('. ');
     final off = on == false;
     final faded = !enabled || off || dim;
-    final color = selected
-        ? p.accent
-        : faded && p.isLight
-        ? p.disabledText
-        : p.text;
+    final color = faded && p.isLight ? p.disabledText : p.text;
     return Semantics(
       button: true,
       excludeSemantics: true,
@@ -470,7 +516,7 @@ class _Tile extends StatelessWidget {
         message: name,
         child: Material(
           color: selected
-              ? p.processingSelected
+              ? p.keyFill
               : flat || off || !enabled
               ? Colors.transparent
               : p.keyFill,
@@ -480,7 +526,7 @@ class _Tile extends StatelessWidget {
               : RoundedRectangleBorder(
                   borderRadius: AppDesign.actionCorners,
                   side: BorderSide(
-                    color: selected ? p.accent : p.keyBorder,
+                    color: selected ? p.selectedLine : p.keyBorder,
                     width: selected ? p.selectedWidth : 1,
                   ),
                 ),
@@ -799,6 +845,67 @@ class _ChannelTile extends StatelessWidget {
   );
 }
 
+/// Parts of the panel under each other.
+class _Groups extends StatelessWidget {
+  final List<Widget> children;
+  const _Groups(this.children);
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: AppDesign.spaceMd,
+    children: children,
+  );
+}
+
+/// The surface of what belongs together.
+class _GroupSurface extends StatelessWidget {
+  final Widget? child;
+  const _GroupSurface({this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    // Not clipped, as a tile is carried out of it.
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.well,
+        borderRadius: ConsoleSections.corners,
+        border: Border.all(color: p.panelLine),
+      ),
+      child: child,
+    );
+  }
+}
+
+/// What belongs together, on a surface of its own under its name.
+class _Group extends StatelessWidget {
+  final String label;
+  final List<Widget> actions;
+  final List<Widget> children;
+  const _Group(this.label, {this.actions = const [], required this.children});
+
+  static const inset = AppDesign.spaceSm;
+
+  @override
+  Widget build(BuildContext context) => _GroupSurface(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(inset, 0, inset, inset),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Heading(label, actions: actions),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: _tileGap,
+            children: children,
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 /// A name for what follows, with actions on it at the end.
 class _Heading extends StatelessWidget {
   final String label;
@@ -825,30 +932,9 @@ class _Heading extends StatelessWidget {
   );
 }
 
-/// Buttons that belong together, joined in one frame.
-class _Bar extends StatelessWidget {
-  final List<Widget> children;
-  const _Bar({required this.children});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: p.keyFill,
-        borderRadius: AppDesign.actionCorners,
-        border: Border.all(color: p.keyBorder),
-      ),
-      child: Row(children: children),
-    );
-  }
-}
-
 Widget _action(String label, IconData icon, VoidCallback? onTap) =>
     ConsoleIconButton(
       label: label,
       onPressed: onTap,
       child: Icon(icon, size: AppDesign.iconSize),
     );
-
-const _gap = SizedBox(height: AppDesign.spaceMd);

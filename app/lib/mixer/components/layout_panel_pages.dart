@@ -10,6 +10,8 @@ class _PagesTab extends StatelessWidget {
 
   LayoutEdit get edit => controller.edit;
 
+  static const _keyHeight = AppDesign.controlHeight + AppDesign.spaceSm;
+
   Future<void> _add(BuildContext anchor) async {
     final action = await showAnchoredMenu<VoidCallback>(anchor, [
       if (edit.canBuild)
@@ -230,133 +232,145 @@ class _PagesTab extends StatelessWidget {
     final page = controller.activeLayer;
     final palette = ConsolePalette.of(context);
     final pages = {for (final entry in controller.pages) entry.key: entry.page};
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: AppDesign.spaceXs),
-        // The open page and what can be done with it.
-        _Bar(
-          children: [
-            Expanded(
-              child: Semantics(
-                button: true,
-                excludeSemantics: true,
-                label: 'Rename ${page.name}',
-                onTap: () => _rename(context),
-                child: Tooltip(
-                  message: 'Rename page',
-                  child: InkWell(
-                    onTap: () => _rename(context),
-                    borderRadius: AppDesign.actionCorners,
-                    child: Container(
-                      height: AppDesign.touchTarget,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppDesign.spaceMd,
-                      ),
-                      child: Row(
-                        spacing: AppDesign.spaceSm,
-                        children: [
-                          Flexible(
-                            child: ConsoleText(
-                              page.name,
-                              weight: FontWeight.w600,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          Icon(
-                            Icons.edit_outlined,
-                            size: AppDesign.removeIconSize,
-                            color: palette.mutedText,
-                          ),
-                        ],
-                      ),
-                    ),
+    return _Groups([
+      // The open page and what can be done with it.
+      _Group(
+        'Open page',
+        children: [
+          Semantics(
+            button: true,
+            excludeSemantics: true,
+            label: 'Rename ${page.name}',
+            onTap: () => _rename(context),
+            child: Tooltip(
+              message: 'Rename page',
+              child: ConsoleKey(
+                label: page.name,
+                height: AppDesign.touchTarget,
+                width: double.infinity,
+                trailing: Icon(
+                  Icons.edit_outlined,
+                  size: AppDesign.removeIconSize,
+                  color: palette.mutedText,
+                ),
+                onPressed: () => _rename(context),
+              ),
+            ),
+          ),
+          _Tiles(
+            least: AppDesign.touchTarget + AppDesign.spaceLg,
+            children: [
+              Builder(
+                builder: (anchor) => _Tile(
+                  label: 'Page color',
+                  caption: 'Color',
+                  height: _keyHeight,
+                  onTap: () => _color(anchor),
+                  child: Icon(
+                    page.color == null ? Icons.palette_outlined : Icons.palette,
+                    size: AppDesign.iconSize,
+                    color: switch (mixerPageColor(palette, page)) {
+                      final color? => palette.readable(color),
+                      null => null,
+                    },
                   ),
                 ),
               ),
-            ),
-            Builder(
-              builder: (anchor) => ConsoleIconButton(
-                label: 'Page color',
-                onPressed: () => _color(anchor),
+              _Tile(
+                label: page.hidden ? 'Show page' : 'Hide page',
+                caption: page.hidden ? 'Show' : 'Hide',
+                reason: edit.canHidePage ? null : 'One page has to stay',
+                height: _keyHeight,
+                onTap: edit.canHidePage
+                    ? () => edit.hidePage(!page.hidden)
+                    : null,
                 child: Icon(
-                  page.color == null ? Icons.palette_outlined : Icons.palette,
+                  page.hidden
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
                   size: AppDesign.iconSize,
-                  color: switch (mixerPageColor(palette, page)) {
-                    final color? => palette.readable(color),
-                    null => null,
-                  },
+                ),
+              ),
+              Builder(
+                builder: (anchor) => _Tile(
+                  label: 'More for this page',
+                  caption: 'More',
+                  height: _keyHeight,
+                  onTap: () => _more(anchor, context),
+                  child: const Icon(Icons.more_horiz, size: AppDesign.iconSize),
+                ),
+              ),
+              // Last, as a page that came with the app does not have it.
+              if (!page.builtIn)
+                _Tile(
+                  label: 'Delete page',
+                  caption: 'Delete',
+                  height: _keyHeight,
+                  onTap: edit.deletePage,
+                  child: const Icon(
+                    Icons.delete_outline,
+                    size: AppDesign.iconSize,
+                  ),
+                ),
+            ],
+          ),
+          if (edit.otherArrangements.isNotEmpty) _OtherMixers(controller),
+        ],
+      ),
+      _Group(
+        'Pages',
+        children: [
+          _SortTiles(
+            gestures: gestures,
+            least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
+            height: AppDesign.touchTarget * 2,
+            keys: pages.keys.toList(),
+            place: edit.placePage,
+            tile: (key) => MetaData(
+              metaData: PageDrop(key),
+              behavior: HitTestBehavior.opaque,
+              child: ValueListenableBuilder(
+                valueListenable: gestures.page,
+                builder: (context, over, tile) => DecoratedBox(
+                  position: DecorationPosition.foreground,
+                  decoration: BoxDecoration(
+                    borderRadius: AppDesign.actionCorners,
+                    border: over == key
+                        ? Border.all(color: palette.accent, width: 3)
+                        : null,
+                  ),
+                  child: tile,
+                ),
+                child: _PageTile(
+                  controller,
+                  pages[key]!,
+                  selected: key == controller.selectionKey,
+                  onTap: () => controller.openPage(key),
                 ),
               ),
             ),
-            _action(
-              page.hidden
-                  ? 'Show page'
-                  : edit.canHidePage
-                  ? 'Hide page'
-                  : 'Hide page. One page has to stay',
-              page.hidden
-                  ? Icons.visibility_off_outlined
-                  : Icons.visibility_outlined,
-              edit.canHidePage ? () => edit.hidePage(!page.hidden) : null,
-            ),
-            if (!page.builtIn)
-              _action('Delete page', Icons.delete_outline, edit.deletePage),
-            Builder(
-              builder: (anchor) => _action(
-                'More',
-                Icons.more_horiz,
-                () => _more(anchor, context),
-              ),
-            ),
-          ],
-        ),
-        _OtherMixers(controller),
-        _gap,
-        _SortTiles(
-          gestures: gestures,
-          least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
-          height: AppDesign.touchTarget * 2,
-          keys: pages.keys.toList(),
-          place: edit.placePage,
-          tile: (key) => MetaData(
-            metaData: PageDrop(key),
-            behavior: HitTestBehavior.opaque,
-            child: ValueListenableBuilder(
-              valueListenable: gestures.page,
-              builder: (context, over, tile) => DecoratedBox(
-                position: DecorationPosition.foreground,
-                decoration: BoxDecoration(
-                  borderRadius: AppDesign.actionCorners,
-                  border: over == key
-                      ? Border.all(color: palette.accent, width: 3)
-                      : null,
-                ),
-                child: tile,
-              ),
-              child: _PageTile(
-                controller,
-                pages[key]!,
-                selected: key == controller.selectionKey,
-                onTap: () => controller.openPage(key),
+            last: Builder(
+              builder: (anchor) => _Tile(
+                label: 'New page',
+                caption: 'New page',
+                height: AppDesign.touchTarget * 2,
+                onTap: () => _add(anchor),
+                child: const Icon(Icons.add, size: AppDesign.space2xl),
               ),
             ),
           ),
-          last: Builder(
-            builder: (anchor) => _Tile(
-              label: 'New page',
-              caption: 'New page',
-              height: AppDesign.touchTarget * 2,
-              onTap: () => _add(anchor),
-              child: const Icon(Icons.add, size: AppDesign.space2xl),
-            ),
+        ],
+      ),
+      ConsoleSections(
+        children: [
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: _Group.inset),
+            child: _Heading('Channels and groups'),
           ),
-        ),
-        _gap,
-        ConsoleSections(children: _others(context)),
-      ],
-    );
+          ..._others(context),
+        ],
+      ),
+    ]);
   }
 }
 
@@ -370,16 +384,13 @@ class _OtherMixers extends StatelessWidget {
   Widget build(BuildContext context) =>
       controller.edit.otherArrangements.isEmpty
       ? const SizedBox.shrink()
-      : Padding(
-          padding: const EdgeInsets.only(top: AppDesign.spaceXs),
-          child: Builder(
-            builder: (anchor) => ConsoleButton(
-              label: 'Differs per mixer',
-              icon: Icons.call_split,
-              trailing: const ConsoleEndIcon(Icons.arrow_drop_down),
-              size: ConsoleButtonSize.regular,
-              onPressed: () => _choose(anchor),
-            ),
+      : Builder(
+          builder: (anchor) => ConsoleButton(
+            label: 'Differs per mixer',
+            icon: Icons.call_split,
+            trailing: const ConsoleEndIcon(Icons.arrow_drop_down),
+            size: ConsoleButtonSize.regular,
+            onPressed: () => _choose(anchor),
           ),
         );
 
