@@ -919,7 +919,8 @@ class _ScenePositionPicker extends StatefulWidget {
 }
 
 class _ScenePositionPickerState extends State<_ScenePositionPicker> {
-  static const _height = 48.0;
+  double get _height => math.max(
+      AppDesign.controlHeight, ConsoleSectionRow.heightOf(context));
   ScrollController? _scroll;
 
   @override
@@ -955,7 +956,8 @@ class _ScenePositionPickerState extends State<_ScenePositionPicker> {
                           style: TextStyle(
                               color: current ? palette.accent : palette.text)))),
                   if (current)
-                    Icon(Icons.check, size: 18, color: palette.accent),
+                    Icon(Icons.check,
+                        size: AppDesign.iconSize, color: palette.accent),
                 ]))));
   }
 
@@ -963,7 +965,7 @@ class _ScenePositionPickerState extends State<_ScenePositionPicker> {
   Widget build(BuildContext context) {
     final count = widget.order.length;
     return ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 7 * _height),
+        constraints: BoxConstraints(maxHeight: 7 * _height),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Padding(
               padding: AppDesign.panelPadding,
