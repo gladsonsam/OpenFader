@@ -9,12 +9,7 @@ abstract interface class _AppStorePollContract {
 }
 
 mixin _AppStorePoll on _AppStoreContext {
-  /// Engine wall-clock (ms) of the last poll batch carrying any engine
-  /// frames (control or meters). Meters stream at ~20 Hz on a live link,
-  /// so staleness here is a reliable dead-link signal for resume verdicts.
   int? _hostSession;
-  double _lastTrafficMs = 0;
-  double get lastTrafficMs => _lastTrafficMs;
 
   // ------------------------------------------------------------------
   // Single shared 80 ms ticker target (driven ONLY by the AppShell loop).
@@ -263,7 +258,6 @@ mixin _AppStorePoll on _AppStoreContext {
       dirty = true;
     }
     var controlsTouched = false, allTouched = false, channelRead = false;
-    if (frames.isNotEmpty) _lastTrafficMs = _nowMs();
     for (final f in frames) {
       try {
         if (f is BinaryFrame) {
@@ -573,7 +567,6 @@ mixin _AppStorePoll on _AppStoreContext {
   void applyBinaryFrame(Uint8List bytes, {bool synchronize = true}) {
     final f = parseBinary(bytes);
     if (f == null) return;
-    _lastTrafficMs = _nowMs();
     engine.applyBinary(f);
     // Meter/GR/tap frames do not change topology or derived control lists.
     // During a drain, publish only the final batch snapshot so every frame

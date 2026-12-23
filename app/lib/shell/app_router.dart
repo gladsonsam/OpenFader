@@ -1141,7 +1141,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppLifecycleState.resumed || AppLifecycleState.inactive => false,
       _ => true,
     };
-    _rest(_away);
+    _restWhenAway();
     if (state == AppLifecycleState.paused) {
       unawaited(_saveView());
     }
@@ -1172,21 +1172,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     MeterTuning.holdClips = prefs.holdClips;
   }
 
-  /// The app is in the background of a phone or its screen is off.
+  /// The app is in the background of a phone or browser, or the screen is off.
   bool _resting = false;
 
   /// Nobody sees the meters then, so none are sent and the loop only keeps up
   /// with the mixer. Pages are right when they show again, without a reload.
   /// A window on a computer goes on: its controllers and recorder need it. So
-  /// does a recorder that is open or in use.
-  void _rest(bool resting) {
-    if (_resting == resting ||
-        resting && (_recorderUsed || _midiUsed) ||
-        widget.desktop != null ||
-        defaultTargetPlatform != TargetPlatform.android &&
-            defaultTargetPlatform != TargetPlatform.iOS) {
-      return;
-    }
+  /// does a recorder in use, and it rests as soon as that ends.
+  void _restWhenAway() {
+    final resting =
+        _away &&
+        !_recorderUsed &&
+        !_midiUsed &&
+        widget.desktop == null &&
+        (kIsWeb ||
+            defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    if (_resting == resting) return;
     _resting = resting;
     unawaited(_tellQuiet());
     if (_shellLoop?.isActive != true) return;
@@ -1194,8 +1196,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (!resting) unawaited(_tick());
   }
 
+  /// The recorder of a host does not need this device.
   bool get _recorderUsed =>
-      !_showStart && _tab == AppTab.recorder ||
+      widget.api is! RemoteHost &&
       const {'recording', 'playing'}.contains(_recorder.state['transport']);
 
   /// A control surface goes on moving the mixer.
@@ -1203,8 +1206,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   bool _toldQuiet = false;
 
+  /// The connection to the host that was told. A new one starts with meters.
+  int? _quietSession;
+
   /// The loop asks again when it could not be sent.
   Future<void> _tellQuiet() async {
+    if (widget.api case final SessionEngineApi api
+        when api.polledSession != _quietSession) {
+      _quietSession = api.polledSession;
+      _toldQuiet = false;
+    }
     final quiet = _resting;
     if (_toldQuiet == quiet) return;
     _toldQuiet = quiet;
@@ -1238,6 +1249,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Future<void> _tick() async {
     if (_desktopQuitting) return;
     try {
+      _restWhenAway();
       unawaited(_tellQuiet());
       await widget.store.pollMeters();
       _settings.pollTalkback();
