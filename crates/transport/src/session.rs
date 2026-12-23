@@ -47,6 +47,10 @@ const QUERY_WINDOW_NEAR: usize = 16;
 /// The round trip in microseconds from which on the whole window is open.
 const QUERY_WINDOW_FAR: u64 = 80_000;
 
+/// Nothing confirms a keepalive, and changes made on the mixer are missed
+/// without it. So it is sent more than once when the mixer is heard again.
+const KEEPALIVE_AGAIN: [Duration; 2] = [Duration::from_millis(100), Duration::from_millis(400)];
+
 struct ReadRetry {
     enabled: AtomicBool,
     window: tokio::sync::Semaphore,
@@ -450,8 +454,8 @@ impl OscSession {
                     };
                     let received = std::time::Instant::now();
                     let at = (received - started).as_micros() as u64;
-                    retry.heard.store(at, Ordering::Relaxed);
-                    if silence.heard() {
+                    let first = retry.heard.swap(at.max(1), Ordering::Relaxed) == 0;
+                    if silence.heard() || first {
                         back.notify_one();
                     }
                     for msg in osc::flatten(packet) {
@@ -544,12 +548,17 @@ impl OscSession {
                 let mut ticker = keepalive_ticker(cfg.interval);
                 loop {
                     // A mixer that restarted has forgotten this client and
-                    // reports no changes until it hears from it again.
-                    tokio::select! {
-                        _ = ticker.tick() => {}
-                        () = back.notified() => {}
-                    }
+                    // reports no changes until it hears from it again. A new
+                    // session may have asked while the network was still away.
+                    let again: &[Duration] = tokio::select! {
+                        _ = ticker.tick() => &[],
+                        () = back.notified() => &KEEPALIVE_AGAIN,
+                    };
                     let _ = socket.send(&bytes).await;
+                    for wait in again {
+                        tokio::time::sleep(*wait).await;
+                        let _ = socket.send(&bytes).await;
+                    }
                 }
             })
         });
