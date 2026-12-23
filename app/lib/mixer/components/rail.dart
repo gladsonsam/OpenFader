@@ -252,13 +252,11 @@ class _MixerRailState extends State<MixerRail> {
           List<Widget> outputGroups() => [
                 for (final (index, kind) in kinds.indexed) ...[
                   if (index > 0) heading(kind.label),
+                  // Half a column has no room for a name beside the mark.
                   grid([
                     for (final o in outputs)
                       if (o.kind == kind) outputKey(o),
-                  ], _columns([
-                    for (final o in outputs)
-                      if (o.kind == kind) o.remembered ?? o.name,
-                  ])),
+                  ], 1),
                 ],
               ];
 
