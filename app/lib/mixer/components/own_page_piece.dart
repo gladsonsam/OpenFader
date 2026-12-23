@@ -238,7 +238,6 @@ class _PieceName extends StatelessWidget {
         fontSize: height < AppDesign.touchTarget
             ? AppDesign.body
             : AppDesign.controlLabel,
-        allowNameWrap: height >= AppDesign.touchTarget,
         compact: box.maxWidth < AppDesign.touchTarget * 3,
         readOnly: onOpen == null,
         onSelect: () => controller.select(channel),

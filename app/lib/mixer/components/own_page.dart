@@ -360,7 +360,7 @@ class OwnPageState extends State<OwnPage> {
             HoldToEdit(
               controller: controller,
               onEdit: () => edit.begin(EditTab.channels),
-              child: const SizedBox.expand(),
+              child: ColoredBox(color: p.background),
             ),
           for (final (index, tile) in pieces)
             if (editing || controller.hasPiece(tile) && _hasButton(tile))
