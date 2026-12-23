@@ -489,15 +489,23 @@ class _JoinHostPageState extends State<JoinHostPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ConsoleKey(
-                section: true,
-                label: all ? 'None' : 'All',
-                onPressed: () => change({
-                  if (!all)
-                    for (final t in sources) t.key,
-                }),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppDesign.spaceSm,
+                  AppDesign.spaceSm,
+                  AppDesign.spaceSm,
+                  0,
+                ),
+                child: ConsoleKey(
+                  width: double.infinity,
+                  height: ConsoleSectionRow.heightOf(context),
+                  label: all ? 'None' : 'All',
+                  onPressed: () => change({
+                    if (!all)
+                      for (final t in sources) t.key,
+                  }),
+                ),
               ),
-              const ConsoleSectionLine(),
               ConsoleChoiceGrid<String>(
                 options: [
                   for (final source in sources)

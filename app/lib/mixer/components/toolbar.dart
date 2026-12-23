@@ -132,15 +132,15 @@ class MixerToolbar extends StatelessWidget {
           // The keys while channels are chosen need two rows here.
           if (controller.choice.active && _items(context).length < 2)
             pair(const _NoKey(), const _NoKey()),
-          // The open page and the value in use, in one panel.
+          // The open page opens the others, the value in use can be typed.
+          if (page != null) ConsoleSections(children: [still(page)]),
           ConsoleSections(
             children: [
-              if (page != null) still(page),
               Container(
                 // As tall with one page as with many, so that the keys of an
                 // edit fit over it and nothing below has two places.
                 height: page == null
-                    ? AppDesign.touchTarget * 2 + 1
+                    ? AppDesign.touchTarget * 2 + AppDesign.spaceXs
                     : AppDesign.touchTarget,
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppDesign.spaceSm,

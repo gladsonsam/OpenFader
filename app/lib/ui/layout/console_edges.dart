@@ -29,6 +29,26 @@ class ConsoleSectionTitle extends StatelessWidget {
   );
 }
 
+/// The name over the keys of a popover, in line with their left edge.
+class ConsolePopoverTitle extends StatelessWidget {
+  final String text;
+  const ConsolePopoverTitle(this.text, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    header: true,
+    child: Padding(
+      padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
+      child: ConsoleText(
+        text,
+        role: ConsoleTextRole.smallLabel,
+        tone: ConsoleTextTone.muted,
+        weight: FontWeight.w600,
+      ),
+    ),
+  );
+}
+
 /// The icon at the right end of a row. Leaves out the empty part of its box,
 /// so arrows, signs, switches and values all stop at the same line.
 class ConsoleEndIcon extends StatelessWidget {

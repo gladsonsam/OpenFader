@@ -140,7 +140,8 @@ class _MidiSheetState extends State<_MidiSheet> {
         else if (address != null)
           midiAddressLabel(address),
       ].join(', '),
-      section: true,
+      width: double.infinity,
+      height: ConsoleSectionRow.heightOf(context),
       // Lit while it waits. One that has a control says which below its name.
       on: learning,
       onColor: learning ? p.meterAmber : null,
@@ -172,16 +173,11 @@ class _MidiSheetState extends State<_MidiSheet> {
     );
   }
 
-  Widget _grid(List<(MidiTarget, String)> targets) => ConsoleSections(
-    children: [
-      LayoutBuilder(
-        builder: (context, box) => ConsoleSectionGrid(
-          columns: (box.maxWidth ~/ (AppDesign.touchTarget * 2)).clamp(1, 8),
-          height: ConsoleSectionRow.heightOf(context),
-          children: [for (final (target, name) in targets) _key(target, name)],
-        ),
-      ),
-    ],
+  Widget _grid(List<(MidiTarget, String)> targets) => LayoutBuilder(
+    builder: (context, box) => ConsoleKeyGrid(
+      columns: (box.maxWidth ~/ (AppDesign.touchTarget * 2)).clamp(1, 8),
+      children: [for (final (target, name) in targets) _key(target, name)],
+    ),
   );
 
   Widget _port(

@@ -304,14 +304,14 @@ class _CopyState extends State<_CopyDialog> {
                 Flexible(
                   child: ConsoleMoreBelow(
                     child: SingleChildScrollView(
-                      child: ConsoleSectionGrid(
+                      padding: AppDesign.panelPadding,
+                      child: ConsoleKeyGrid(
                         columns: 2,
-                        height: AppDesign.readoutHeight,
                         children: [
                           for (final key in menu.destinations)
                             ConsoleKey(
                               label: menu.title(menu.mixes[key]!),
-                              section: true,
+                              width: double.infinity,
                               height: AppDesign.readoutHeight,
                               onPressed: () => _read(key),
                               glyph: Text(
@@ -343,7 +343,8 @@ class _CopyState extends State<_CopyDialog> {
                   ),
                 ),
                 if (saved == null || busy || changes > 0)
-                  ConsoleKey(
+                  Padding(padding: AppDesign.panelPadding, child: ConsoleButton(
+                    variant: ConsoleButtonVariant.primary,
                     label: stopping
                         ? 'Stopping…'
                         : busy
@@ -361,10 +362,8 @@ class _CopyState extends State<_CopyDialog> {
                         : saved == null
                         ? 'Copy $count'
                         : 'Apply $count',
-                    section: true,
-                    height: AppDesign.controlHeight,
                     onPressed: busy || changes == 0 ? null : _apply,
-                  ),
+                  )),
               ],
             ],
           ),

@@ -715,9 +715,11 @@ class _NameEditorState extends State<_NameEditor> {
           data: const IconThemeData(size: AppDesign.iconSize), child: mark));
 
   Widget _option(String label, IconData icon, VoidCallback? action,
-      {String? reason, Widget? leading, bool navigates = true}) {
+      {String? reason, Widget? leading, bool navigates = true,
+      bool section = true}) {
     return ConsoleKey(
-        section: true,
+        section: section,
+        height: section ? null : AppDesign.controlHeight,
         width: double.infinity,
         label: label,
         unavailableReason: reason,
@@ -1264,19 +1266,20 @@ class _NameEditorState extends State<_NameEditor> {
     final error = _presetStore.presetTargetError(target);
     final pasteError = error ?? _presetStore.processorPasteError(target);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      ConsoleSections(children: [
-      _option('Save current', Icons.add, () => _editPresetName(),
-          reason: error),
-      _option('Copy processor', Icons.copy_outlined, _copyProcessor,
-          reason: error, navigates: false),
+      ConsoleKeyGrid(columns: 2, children: [
+      _option('Save', Icons.add, () => _editPresetName(),
+          reason: error, navigates: false, section: false),
       if (error == null)
         _option('Reload', Icons.refresh, () => _run(_reloadLibrary),
-            navigates: false),
+            navigates: false, section: false),
+      _option('Copy', Icons.copy_outlined, _copyProcessor,
+          reason: error, navigates: false, section: false),
       if (_presetStore.inputProcessorCopied(target))
-        _option('Paste processor', Icons.content_paste, _reviewProcessor,
-            reason: pasteError),
+        _option('Paste', Icons.content_paste, _reviewProcessor,
+            reason: pasteError, navigates: false, section: false),
       ]),
       const SizedBox(height: AppDesign.spaceMd),
+      if (_library.isNotEmpty) const ConsolePopoverTitle('Saved'),
       if (_library.isNotEmpty)
         ConsoleSections(children: [
           for (final preset in _library)
@@ -1292,14 +1295,18 @@ class _NameEditorState extends State<_NameEditor> {
     ]);
   }
 
-  Widget _presetPage(String? error) => ConsoleSections(children: [
+  Widget _presetPage(String? error) =>
+      Column(spacing: AppDesign.spaceSm, children: [
         _option('Recall', Icons.settings_backup_restore,
             () => _reviewProcessor(_preset!),
-            reason: error),
-        _option('Rename', Icons.edit_outlined,
-            () => _editPresetName(preset: _preset),
-            reason: error),
-        _option('Delete', Icons.delete_outline, _deletePreset, reason: error),
+            reason: error, section: false),
+        ConsoleKeyGrid(columns: 2, children: [
+          _option('Rename', Icons.edit_outlined,
+              () => _editPresetName(preset: _preset),
+              reason: error, navigates: false, section: false),
+          _option('Delete', Icons.delete_outline, _deletePreset,
+              reason: error, navigates: false, section: false),
+        ]),
       ]);
 
   Widget _body() => switch (_page) {
