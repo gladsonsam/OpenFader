@@ -32,7 +32,8 @@ const RETRY_LIMIT: Duration = Duration::from_millis(3000);
 const RETRY_RECENT: Duration = Duration::from_millis(1000);
 const RETRY_FIRST: Duration = Duration::from_millis(250);
 const RETRY_MIN: Duration = Duration::from_millis(40);
-const RETRY_MAX: Duration = Duration::from_millis(500);
+/// Above the round trip of a slow network, or every read there would repeat.
+const RETRY_MAX: Duration = Duration::from_millis(800);
 /// Repeats slow down to this pace, unless the round trip is longer.
 const RETRY_SLOWEST: Duration = Duration::from_millis(200);
 /// Time for a second reply to land before the address is read again.
@@ -910,6 +911,8 @@ impl OscSession {
         let since = (sent - self.started).as_micros() as u64;
         let mut interval = self.retry.interval();
         let mut repeated = false;
+        // A late reply to an earlier repeat would look like a very short trip.
+        let unclear = self.retry.maybe_late(addr);
         loop {
             let heard = self.retry.heard.load(Ordering::Relaxed);
             let limit = if heard > since {
@@ -921,7 +924,7 @@ impl OscSession {
             };
             let left = limit.checked_sub(sent.elapsed()).filter(|d| !d.is_zero())?;
             if let Ok(reply) = tokio::time::timeout(interval.min(left), &mut rx).await {
-                self.retry.observe(sent.elapsed(), repeated);
+                self.retry.observe(sent.elapsed(), repeated || unclear);
                 if repeated {
                     let due = std::time::Instant::now() + RETRY_DRAIN.max(self.retry.interval());
                     let mut draining = self.retry.draining.lock().unwrap();
