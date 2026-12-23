@@ -19,6 +19,9 @@ const ROUNDED: f32 = 0.01;
 const LOOKS: usize = 4;
 const LOOK_AGAIN: Duration = Duration::from_millis(150);
 
+/// A strip with the level and mute it has to have. None is not looked at.
+pub(in crate::engine) type Wanted = (u16, Option<f32>, Option<bool>);
+
 /// The strips a recall leaves alone, and the scope that holds the others.
 #[derive(Default)]
 pub(in crate::engine) struct Protected {
@@ -216,7 +219,7 @@ impl Engine {
     pub(in crate::engine) async fn missed_levels(
         &self,
         driver: &str,
-        wanted: &[(u16, f32, bool)],
+        wanted: &[Wanted],
     ) -> (Vec<u16>, bool) {
         let drv = self.drv(driver);
         let drv = drv.as_ref();
@@ -229,8 +232,20 @@ impl Engine {
             if look > 0 {
                 tokio::time::sleep(LOOK_AGAIN).await;
             }
-            let reads = left.iter().map(|&(strip, _, _)| async move {
-                futures::try_join!(drv.get_fader(StripId(strip)), drv.get_mute(StripId(strip)))
+            let reads = left.iter().map(|&(strip, fader, mute)| async move {
+                let level = async {
+                    match fader {
+                        Some(_) => drv.get_fader(StripId(strip)).await.map(Some),
+                        None => Ok(None),
+                    }
+                };
+                let muted = async {
+                    match mute {
+                        Some(_) => drv.get_mute(StripId(strip)).await.map(Some),
+                        None => Ok(None),
+                    }
+                };
+                futures::try_join!(level, muted)
             });
             let reads = futures::future::join_all(reads).await;
             silent = reads
@@ -242,7 +257,12 @@ impl Engine {
                 .into_iter()
                 .zip(reads)
                 .filter(|((_, fader, muted), read)| match read {
-                    Ok(now) => (now.0 - fader).abs() > ROUNDED || now.1 != *muted,
+                    Ok((level, mute)) => {
+                        fader
+                            .zip(*level)
+                            .is_some_and(|(a, b)| (a - b).abs() > ROUNDED)
+                            || mute != muted
+                    }
                     Err(error) => is_timeout_error(error),
                 })
                 .map(|(row, _)| row)
