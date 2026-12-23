@@ -10,7 +10,7 @@ enum RecorderTakeAction { open, importTake, export, linkSnapshot, recover }
 
 typedef RecorderTakeChoice = ({RecorderTakeAction action, String? id});
 
-/// Why an action is unavailable, or null while it can run.
+/// Why an action has to wait, or null while it can run.
 class RecorderTakeReasons {
   const RecorderTakeReasons({
     this.open,
@@ -23,7 +23,7 @@ class RecorderTakeReasons {
 }
 
 /// Saved takes in a modal. Rows come from the host, so the list reflects what
-/// is on the recorder computer; capabilities that need it say why they are off.
+/// is on the recorder computer. What only that computer can do is left out here.
 Future<RecorderTakeChoice?> showRecorderTakes(
   BuildContext context, {
   required RecorderStore store,
@@ -32,6 +32,9 @@ Future<RecorderTakeChoice?> showRecorderTakes(
   required String Function(Map<String, dynamic>) dateOf,
   required String Function(Map<String, dynamic>) durationOf,
   required RecorderTakeReasons reasons,
+  required bool transfers,
+  required bool snapshots,
+  required bool recovers,
 }) => showConsoleDialog<RecorderTakeChoice>(
   context,
   builder: (_) => _RecorderTakes(
@@ -41,6 +44,9 @@ Future<RecorderTakeChoice?> showRecorderTakes(
     dateOf: dateOf,
     durationOf: durationOf,
     reasons: reasons,
+    transfers: transfers,
+    snapshots: snapshots,
+    recovers: recovers,
   ),
 );
 
@@ -52,11 +58,17 @@ class _RecorderTakes extends StatefulWidget {
     required this.dateOf,
     required this.durationOf,
     required this.reasons,
+    required this.transfers,
+    required this.snapshots,
+    required this.recovers,
   });
   final RecorderStore store;
   final String? currentId;
   final String Function(Map<String, dynamic>) nameOf, dateOf, durationOf;
   final RecorderTakeReasons reasons;
+
+  /// Whether audio files, mixer snapshots and recovery exist on this device.
+  final bool transfers, snapshots, recovers;
 
   @override
   State<_RecorderTakes> createState() => _RecorderTakesState();
@@ -98,15 +110,16 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                 tone: ConsoleTextTone.warning,
               ),
             ),
-          ConsoleKey(
-            label: 'Import take',
-            icon: Icons.file_upload_outlined,
-            section: true,
-            onPressed: reasons.importTake == null
-                ? () => _pop(RecorderTakeAction.importTake)
-                : null,
-            unavailableReason: reasons.importTake,
-          ),
+          if (widget.transfers)
+            ConsoleKey(
+              label: 'Import take',
+              icon: Icons.file_upload_outlined,
+              section: true,
+              onPressed: reasons.importTake == null
+                  ? () => _pop(RecorderTakeAction.importTake)
+                  : null,
+              unavailableReason: reasons.importTake,
+            ),
           Flexible(
             child: takes.isEmpty
                 ? Padding(
@@ -161,6 +174,8 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                                     : null,
                                 unavailableReason: reasons.open,
                               )
+                            : !widget.recovers
+                            ? null
                             : ConsoleKey(
                                 label: 'Recover',
                                 semanticLabel: 'Recover $name',
@@ -176,35 +191,37 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                     },
                   ),
           ),
-          if (selected != null)
+          if (selected != null && (widget.snapshots || widget.transfers))
             ConsoleSectionRow(
               children: [
-                Expanded(
-                  child: ConsoleKey(
-                    label: 'Link snapshot',
-                    section: true,
-                    onPressed: reasons.linkSnapshot == null
-                        ? () => _pop(
-                            RecorderTakeAction.linkSnapshot,
-                            selected['id'] as String,
-                          )
-                        : null,
-                    unavailableReason: reasons.linkSnapshot,
+                if (widget.snapshots)
+                  Expanded(
+                    child: ConsoleKey(
+                      label: 'Link snapshot',
+                      section: true,
+                      onPressed: reasons.linkSnapshot == null
+                          ? () => _pop(
+                              RecorderTakeAction.linkSnapshot,
+                              selected['id'] as String,
+                            )
+                          : null,
+                      unavailableReason: reasons.linkSnapshot,
+                    ),
                   ),
-                ),
-                Expanded(
-                  child: ConsoleKey(
-                    label: 'Export',
-                    section: true,
-                    onPressed: reasons.export == null
-                        ? () => _pop(
-                            RecorderTakeAction.export,
-                            selected['id'] as String,
-                          )
-                        : null,
-                    unavailableReason: reasons.export,
+                if (widget.transfers)
+                  Expanded(
+                    child: ConsoleKey(
+                      label: 'Export',
+                      section: true,
+                      onPressed: reasons.export == null
+                          ? () => _pop(
+                              RecorderTakeAction.export,
+                              selected['id'] as String,
+                            )
+                          : null,
+                      unavailableReason: reasons.export,
+                    ),
                   ),
-                ),
               ],
             ),
         ],
@@ -227,7 +244,7 @@ class _TakeRow extends StatelessWidget {
   final bool current;
   final String name, detail, duration;
   final VoidCallback? onSelect;
-  final Widget action;
+  final Widget? action;
 
   static double heightOf(BuildContext context) =>
       ConsoleSectionRow.twoLinesOf(context);
@@ -268,7 +285,7 @@ class _TakeRow extends StatelessWidget {
                 ),
               ),
             ),
-            action,
+            ?action,
           ],
         ),
       ),

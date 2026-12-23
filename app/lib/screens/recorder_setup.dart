@@ -282,14 +282,14 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
     } else if (s['device_restore_reason'] != null) {
       message = '${s['device_restore_reason']}';
     } else if (transport == 'recording') {
-      icon = Icons.lock_outline;
-      message = 'Recording. Setup is locked';
+      icon = Icons.fiber_manual_record;
+      message = 'Recording. Stop to change setup';
     } else if (transport != 'stopped') {
-      icon = Icons.lock_outline;
-      message = 'Playback active. Setup is locked';
+      icon = Icons.play_arrow;
+      message = 'Playing. Stop to change setup';
     } else if (mode != 'live') {
-      icon = Icons.lock_outline;
-      message = 'Soundcheck active. Return to live to change setup';
+      icon = Icons.tune;
+      message = 'Soundcheck. Return to live to change setup';
     } else if (inputs <= 0) {
       icon = Icons.usb_off;
       message = 'This interface has no inputs';
