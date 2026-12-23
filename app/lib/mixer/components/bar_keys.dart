@@ -95,13 +95,14 @@ abstract final class BarMetrics {
   }
 
   /// How many keys the toolbar has room for beside a readable readout.
-  static int room(Size size) {
+  static int room(Size size, {double below = 0}) {
     if (AppDesign.landscapePhone(size)) {
       final rows =
-          (size.height / (AppDesign.touchTarget + AppDesign.spaceXs)).floor() -
-          _rowsOnSide;
+          ((size.height - below) / (AppDesign.touchTarget + AppDesign.spaceXs))
+              .floor() -
+          (below == 0 ? _rowsOnSide : _rowsOnSide - 1);
       // Two in a row, and the first place goes to the way back.
-      return (rows * 2 - 1).clamp(3, BarItem.values.length);
+      return (rows * 2 - 1).clamp(below == 0 ? 3 : 1, BarItem.values.length);
     }
     final compact = size.width < AppDesign.compactToolbarBreakpoint;
     final gap = compact ? AppDesign.spaceXs : AppDesign.spaceSm;

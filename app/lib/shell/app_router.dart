@@ -2136,7 +2136,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (!_sideToolbar || _tab == AppTab.mixer && !_needsMixer(_tab)) {
       return page;
     }
-    final outputs =
+    final menu =
         _tab == AppTab.channel &&
         !_needsMixer(_tab) &&
         widget.store.outputProcessingTarget == null;
@@ -2145,7 +2145,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         listenable: _mixer,
         builder: (context, _) {
           final left = _mixer.surface.railLeft;
-          final toolbar = _workspaceToolbar(side: true);
           final side = SizedBox(
             width: MixerGeometry.mixerRailWidth(box.maxWidth),
             child: Material(
@@ -2153,14 +2152,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               child: SafeArea(
                 left: false,
                 right: false,
-                child: outputs
-                    ? MixerRail(
-                        controller: _mixer,
-                        actions: _barActions(context),
-                        toolbar: toolbar,
-                        left: left,
-                      )
-                    : Align(alignment: Alignment.topCenter, child: toolbar),
+                child: Column(
+                  children: [
+                    _workspaceToolbar(
+                      side: true,
+                      below: menu
+                          ? ChannelTabMenu.heightOf(context, widget.store) +
+                                MediaQuery.sizeOf(context).height -
+                                box.maxHeight +
+                                MediaQuery.paddingOf(context).bottom +
+                                AppDesign.spaceSm
+                          : 0,
+                    ),
+                    if (menu)
+                      ChannelTabMenu(store: widget.store, focus: _channelFocus),
+                  ],
+                ),
               ),
             ),
           );
@@ -2184,14 +2191,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes);
 
   /// A recall in progress takes the place of the toolbar, with its Stop.
-  Widget _workspaceToolbar({bool side = false}) => Stack(
+  Widget _workspaceToolbar({bool side = false, double below = 0}) => Stack(
     children: [
-      _toolbarKeys(side: side),
+      _toolbarKeys(side: side, below: below),
       Positioned.fill(child: _recallBar()),
     ],
   );
 
-  Widget _toolbarKeys({required bool side}) => ListenableBuilder(
+  Widget _toolbarKeys({required bool side, required double below}) => ListenableBuilder(
     listenable: Listenable.merge([
       _mixer,
       _fx,
@@ -2252,6 +2259,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return MixerToolbar(
         controller: _mixer,
         side: side,
+        below: below,
         pendingAction: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

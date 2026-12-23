@@ -29,9 +29,14 @@ class MixerToolbar extends StatelessWidget {
 
   /// Stacked for the sidebar in place of a bar over the strips.
   final bool side;
+
+  /// What stands under it in the sidebar and has to stay in sight. The keys
+  /// without a place are in Tools.
+  final double below;
   const MixerToolbar({
     super.key,
     this.side = false,
+    this.below = 0,
     required this.controller,
     required this.actions,
     this.onHome,
@@ -58,7 +63,7 @@ class MixerToolbar extends StatelessWidget {
       actions.shown(
         controller.surface.bar(rail: BarMetrics.hasSidebar(size)),
       ),
-      BarMetrics.room(size),
+      BarMetrics.room(size, below: below),
     );
   }
 
