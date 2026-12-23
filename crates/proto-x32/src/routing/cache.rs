@@ -11,8 +11,7 @@ use crate::{
 use openfader_core::routing::RouteState;
 
 fn revision_of(src: i32, tap: i32, invert: i32) -> u64 {
-    // Content signature only. Public revisions are monotonic counters below,
-    // so an observed A -> B -> A transition cannot resurrect a stale guard.
+    // Content signature only. Public revisions are monotonic counters below.
     let mut hash = 0xcbf29ce484222325u64;
     for word in [src as u64, tap as u64, invert as u64] {
         for byte in word.to_le_bytes() {
@@ -124,8 +123,7 @@ pub(super) fn remember_output_controls(
             // bitwise-identical observation keeps the revision.
             Some(previous)
                 if previous.value.to_bits() == value.to_bits()
-                    && previous.generation == generation
-                    && !previous.seen.is_doubted() =>
+                    && previous.generation == generation =>
             {
                 previous.revision
             }
@@ -223,9 +221,9 @@ pub(super) fn remember_route(
     let key = (generation, id.to_string());
     let signature = revision_of(src, tap, invert);
     let revision = match cache.get(&key) {
-        Some(previous) if previous.signature == signature && !previous.seen.is_doubted() => {
-            previous.state.revision
-        }
+        // The same route read again leaves the revision, even if the mixer had
+        // reported something in between. A write reads the mixer anyway.
+        Some(previous) if previous.signature == signature => previous.state.revision,
         _ => next_counter(&NEXT_ROUTE_REVISION)?,
     };
     let state = RouteState {
@@ -247,24 +245,15 @@ pub(super) fn remember_route(
     Ok(state)
 }
 
-/// Returns a hit only for a fresh independently-verified state on the live
-/// session. Writes go by this one.
-pub(crate) fn cached_route_state(session_ptr: Option<u64>, id: &str) -> anyhow::Result<RouteState> {
-    fresh_route(session_ptr, id, |hit| hit.state.clone())
-}
-
 /// Sync cache read for the engine `output_route` contract. A state that is
 /// being read again still counts, because a write checks it on the mixer.
 pub(super) fn shown_route_state(session_ptr: Option<u64>, id: &str) -> anyhow::Result<RouteState> {
     route_hit(session_ptr, id, Observed::shown, |hit| hit.state.clone())
 }
 
-fn fresh_route<T>(
-    session_ptr: Option<u64>,
-    id: &str,
-    read: impl FnOnce(&CachedRoute) -> T,
-) -> anyhow::Result<T> {
-    route_hit(session_ptr, id, Observed::proven, read)
+/// The numbers behind `shown_route_state`. A write compares them with the mixer.
+pub(super) fn shown_route_raws(session_ptr: Option<u64>, id: &str) -> anyhow::Result<(i32, i32, i32)> {
+    route_hit(session_ptr, id, Observed::shown, |hit| (hit.src, hit.tap, hit.invert))
 }
 
 fn route_hit<T>(
@@ -293,7 +282,7 @@ pub(crate) fn cached_route_raws(
     session_ptr: Option<u64>,
     id: &str,
 ) -> anyhow::Result<(i32, i32, i32)> {
-    fresh_route(session_ptr, id, |hit| (hit.src, hit.tap, hit.invert))
+    route_hit(session_ptr, id, Observed::proven, |hit| (hit.src, hit.tap, hit.invert))
 }
 
 /// The console changed a route. It is read again rather than taken from the
@@ -331,8 +320,7 @@ pub(crate) fn note_route_push(
             continue;
         }
         if let Ok(RouteAddr::OutputPatch { .. }) = route_addr(&id) {
-            // Duplicate observations preserve the verified revision. A real
-            // A→B→A transition still invalidates because B casts doubt on it.
+            // The mixer repeats what was read back already. That is no change.
             if let (Ok((src, tap, invert)), Ok(value)) = (
                 cached_route_raws(Some(generation), &id),
                 crate::mapping::strict_int(msg),

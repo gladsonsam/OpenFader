@@ -55,7 +55,15 @@ fn next_revision() -> anyhow::Result<u64> {
     }
 }
 
-fn remember_solo(index: u8, generation: u64, value: bool) -> anyhow::Result<u64> {
+/// Reading the same value again changes nothing for a client, so the revision
+/// stays, even if the mixer had reported something in between. A write that was
+/// `confirmed` always counts as a change.
+fn remember_solo(
+    index: u8,
+    generation: u64,
+    value: bool,
+    confirmed: bool,
+) -> anyhow::Result<u64> {
     let mut cache = SOLO_CACHE
         .lock()
         .map_err(|_| anyhow::anyhow!("x32: solo cache unavailable"))?;
@@ -66,7 +74,7 @@ fn remember_solo(index: u8, generation: u64, value: bool) -> anyhow::Result<u64>
     }
     let key = (generation, index);
     let revision = match cache.get(&key) {
-        Some(prev) if prev.value == value && !prev.seen.is_doubted() => prev.revision,
+        Some(prev) if prev.value == value && !confirmed => prev.revision,
         _ => next_revision()?,
     };
     cache.insert(
@@ -335,7 +343,7 @@ async fn refresh_solo_on(
         invalidate_one(generation, index);
         anyhow::anyhow!("x32: {e}")
     })?;
-    crate::routing::with_proof(proof, || remember_solo(index, generation, value))?;
+    crate::routing::with_proof(proof, || remember_solo(index, generation, value, false))?;
     Ok(())
 }
 
@@ -553,6 +561,12 @@ impl X32Driver {
             "x32: solo outside 0/1 domain"
         );
         let index = solo_index_for_target(target)?;
+        let session = self.session()?;
+        let generation = crate::routing::generation_for_session(&session)?;
+        if !solo_proven(generation, index) {
+            // The switch is being read again. Read it now rather than refuse.
+            let _ = refresh_solo_on(&session, generation, index).await;
+        }
         let before = self
             .solo_control_rows()
             .into_iter()
@@ -570,15 +584,9 @@ impl X32Driver {
             "x32: solo changed; reopen the control"
         );
         ensure!(check(), "x32: solo engine session or policy changed");
-        let session = self.session()?;
-        let generation = crate::routing::generation_for_session(&session)?;
         ensure!(
             before.generation == Some(generation),
             "x32: solo session changed"
-        );
-        ensure!(
-            solo_proven(generation, index),
-            "x32: solo changed; reopen the control"
         );
         let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
@@ -597,15 +605,15 @@ impl X32Driver {
             f32::from(live) == expected,
             "x32: solo changed; reopen the control"
         );
-        // Snapshot must still match after the live re-read (peer edit
-        // between the two checks fails closed).
+        remember_solo(index, generation, live, false)?;
+        // The row must still be the one the caller saw.
         let current_rows = self.solo_control_rows();
         let current = current_rows
             .iter()
             .find(|row| row.target == target && row.id == "solo")
             .ok_or_else(|| anyhow::anyhow!("x32: solo changed; reopen the control"))?;
         ensure!(
-            snapshot.contains(current) && solo_proven(generation, index),
+            snapshot.contains(current),
             "x32: solo changed; reopen the control"
         );
         // From here on the row no longer proves anything, so no reader takes
@@ -628,7 +636,7 @@ impl X32Driver {
             f32::from(actual) == value,
             "x32: solo readback did not match the requested write"
         );
-        let _ = remember_solo(index, generation, actual);
+        let _ = remember_solo(index, generation, actual, true);
         let rows = self.solo_control_rows();
         let receipt = rows
             .into_iter()
