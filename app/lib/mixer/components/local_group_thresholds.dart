@@ -1,11 +1,5 @@
 part of 'local_group.dart';
 
-String _thresholdLabel(String? why) => switch (why) {
-  null => 'Thresholds',
-  'Thresholds unavailable' => why,
-  _ => 'Thresholds · $why',
-};
-
 class _GroupThresholds extends StatefulWidget {
   final LocalGroupStore store;
   final LocalGroupMenu menu;
@@ -119,30 +113,27 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
     widget.back();
   }
 
-  Widget _selector() {
+  /// The processor, where the group has more than one.
+  Widget? _selector() {
     final fields = options?.fields;
-    final enabled = live && !busy && !finished && !dragging && fields != null;
-    return Builder(
-      builder: (anchor) => ConsoleButton(
-        label: kind == DynKind.comp ? 'Comp' : kind?.thresholdLabel ?? 'Processor',
-        icon: Icons.expand_more,
-        size: ConsoleButtonSize.compact,
-        onPressed: !enabled
-            ? null
-            : () async {
-                final selected = await showAnchoredMenu<DynKind>(anchor, [
-                  for (final option in [DynKind.comp, DynKind.gate])
-                    if (fields.containsKey(option))
-                      PopupMenuItem(
-                        value: option,
-                        child: Text(option.thresholdLabel),
-                      ),
-                ]);
-                if (mounted && selected != null && selected != kind && fields.containsKey(selected)) {
-                  _read(selected);
-                }
-              },
-      ),
+    if (fields == null || fields.length < 2) return null;
+    final enabled = live && !busy && !finished && !dragging;
+    return ConsoleSections(
+      children: [
+        Padding(
+          padding: AppDesign.panelPadding,
+          child: ConsoleChoicesRow<DynKind>(
+            label: 'Processor',
+            options: [
+              for (final option in [DynKind.comp, DynKind.gate])
+                if (fields.containsKey(option))
+                  (option, option == DynKind.comp ? 'Comp' : 'Gate'),
+            ],
+            selected: kind,
+            onSelected: enabled ? (selected) => _read(selected) : null,
+          ),
+        ),
+      ],
     );
   }
 
@@ -162,9 +153,10 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
     final enabled = change != 0 && !dragging && store.current(shown);
     Widget nudge(int by) {
       final to = position + by;
-      return ConsoleIconKey(
-        label: by > 0 ? 'Raise one step' : 'Lower one step',
-        icon: by > 0 ? Icons.add : Icons.remove,
+      return ConsoleKey(
+        expand: true,
+        label: by > 0 ? 'Raise' : 'Lower',
+        semanticLabel: by > 0 ? 'Raise one step' : 'Lower one step',
         onPressed: dragging || to < 0 || to >= steps.length
             ? null
             : () {
@@ -173,36 +165,55 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
       );
     }
 
-    return ConsoleSectionColumn(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
       children: [
-        ConsoleSectionRow(
-          children: [
-            nudge(-1),
-            Expanded(
-              child: Semantics(
-                label: 'Threshold change',
-                child: Slider(
-                  key: ObjectKey(shown),
-                  max: (steps.length - 1).toDouble(),
-                  value: position.toDouble(),
-                  label: _change(change),
-                  semanticFormatterCallback: (v) => _change(values[v.round()]),
-                  activeColor: colors.accent,
-                  inactiveColor: colors.control,
-                  onChangeStart: (_) => adjust(touching: true),
-                  onChanged: (v) => adjust(to: v.round()),
-                  onChangeEnd: (_) => adjust(touching: false),
+        if (values.length > 1)
+          ConsoleSections(
+            children: [
+              Padding(
+                padding: AppDesign.panelPadding,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: AppDesign.spaceSm,
+                  children: [
+                    ConsoleSlider(
+                      key: ObjectKey(shown),
+                      headed: true,
+                      label: 'Change',
+                      semanticLabel: 'Threshold change',
+                      text: _change(change),
+                      format: (v) => _change(values[v.round()]),
+                      value: position.toDouble(),
+                      min: 0,
+                      max: (values.length - 1).toDouble(),
+                      increment: 1 / (values.length - 1),
+                      fillFromStart: true,
+                      resetValue: values.indexOf(0).toDouble(),
+                      onChanged: (v) => adjust(touching: true, to: v.round()),
+                      onChangeEnd: (_) => adjust(touching: false),
+                    ),
+                    Row(
+                      spacing: AppDesign.spaceSm,
+                      children: [
+                        Expanded(child: nudge(-1)),
+                        Expanded(child: nudge(1)),
+                      ],
+                    ),
+                  ],
                 ),
               ),
-            ),
-            nudge(1),
-          ],
-        ),
+            ],
+          ),
         ConsoleKey(
           key: ValueKey((shown, change)),
-          label: change == 0 ? 'Adjust threshold' : 'Apply ${_change(change)}',
-          section: true,
-          height: AppDesign.controlHeight,
+          label: change == 0 ? 'No change' : 'Apply ${_change(change)}',
+          expand: true,
+          on: enabled,
+          tone: ConsoleKeyTone.accent,
           onPressed: enabled ? () => _apply(shown, change) : null,
         ),
       ],
@@ -355,8 +366,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
       return ConsoleKey(
         label: stopping ? 'Stopping' : 'Stop',
         icon: Icons.stop,
-        section: true,
-        height: AppDesign.controlHeight,
+        expand: true,
         foreground: colors.readable(colors.mute),
         onPressed: stopping ? null : _back,
       );
@@ -364,8 +374,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
     if (finished || !live) {
       return ConsoleKey(
         label: 'Done',
-        section: true,
-        height: AppDesign.controlHeight,
+        expand: true,
         onPressed: _back,
       );
     }
@@ -373,8 +382,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
       return ConsoleKey(
         label: 'Read again',
         icon: Icons.refresh,
-        section: true,
-        height: AppDesign.controlHeight,
+        expand: true,
         onPressed: _read,
       );
     }
@@ -400,31 +408,24 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
       onPopInvokedWithResult: (popped, _) {
         if (!popped) _back();
       },
-      child: ConsoleSections(
+      child: ConsoleToolPanelBody(
+        title: 'Thresholds',
+        busy: busy,
+        leading: ConsoleIconButton(
+          label: 'Back to groups',
+          onPressed: writing ? null : _back,
+          child: const Icon(Icons.arrow_back),
+        ),
+        end: const SizedBox.shrink(),
+        endAir: 0,
         children: [
-          ConsolePanelTitle(
-            'Thresholds',
-            busy: busy,
-            leading: ConsoleIconButton(
-              label: 'Back to groups',
-              onPressed: writing ? null : _back,
-              child: const Icon(Icons.arrow_back),
-            ),
-            end: _selector(),
-            endAir: 0,
-          ),
-          Expanded(
-            child: ConsoleMoreBelow(
-              child: ListView.separated(
-                padding: EdgeInsets.zero,
-                itemCount: widget.inputs.length,
-                separatorBuilder: (_, _) => const ConsoleSectionLine(),
-                itemBuilder: (context, i) => _member(i, colors),
-              ),
-            ),
+          ?_selector(),
+          _GroupList(
+            count: widget.inputs.length,
+            row: (context, i) => _member(i, colors),
           ),
           if (status != null)
-            ConsolePanelNote(
+            _GroupNote(
               status,
               tone: live && result?.outcome == ProcessorGroupOutcome.verified
                   ? ConsoleTextTone.accent

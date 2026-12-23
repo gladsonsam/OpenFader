@@ -228,6 +228,7 @@ class _TapDialogState extends State<_TapDialog> {
             ConsoleKey(
               expand: true,
               label: item.needsMute ? 'Mute & apply $count' : 'Apply $count',
+              on: true,
               tone: ConsoleKeyTone.accent,
               onPressed: applying ? null : () => _apply(item),
             ),

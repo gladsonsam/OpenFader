@@ -251,16 +251,18 @@ class ConsolePanelFrame extends StatelessWidget {
   /// Kept while the content changes. Less where the screen is lower, down to
   /// where it scrolls. Null for as high as the content.
   final double? height;
+
+  /// Below this the panel scrolls. For one with more than a list and a key.
+  final double leastHeight;
   final Widget child;
   const ConsolePanelFrame({
     super.key,
     required this.title,
     this.maxWidth = AppDesign.dialogMaxWidth,
     this.height,
+    this.leastHeight = AppDesign.touchTarget * 6,
     required this.child,
   });
-
-  static const _least = AppDesign.touchTarget * 6;
 
   @override
   Widget build(BuildContext context) => Dialog(
@@ -279,7 +281,7 @@ class ConsolePanelFrame extends StatelessWidget {
           builder: (context, bounds) => SingleChildScrollView(
             child: SizedBox(
               height: bounds.maxHeight
-                  .clamp(_least, math.max(_least, height))
+                  .clamp(leastHeight, math.max(leastHeight, height))
                   .toDouble(),
               child: child,
             ),

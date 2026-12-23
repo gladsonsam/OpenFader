@@ -54,42 +54,56 @@ class _GroupLevelsState extends State<_GroupLevels> {
         : selected == null
         ? 'Move inputs'
         : 'Move inputs ${_amount(selected)}';
-    return ConsoleSectionColumn(
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
       children: [
         if (capture.moves.isNotEmpty)
-          ConsoleSectionRow(
+          ConsoleSections(
             children: [
-              if (capture.canMute)
-                ConsoleIconKey(
-                  label: 'Preview input mute on all mixes',
-                  icon: Icons.volume_off_outlined,
-                  on: mute,
-                  tone: ConsoleKeyTone.mute,
-                  onPressed: dragging
-                      ? null
-                      : () => setState(() {
-                          mute = !mute;
-                          choice = null;
-                        }),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceMd,
+                  vertical: AppDesign.spaceXs,
                 ),
-              Expanded(
-                child: Semantics(
-                  label: 'Preview input levels and post-fader sends',
-                  child: Slider(
-                    value: position.toDouble(),
-                    max: capture.moves.length.toDouble(),
-                    divisions: capture.moves.length,
-                    label: _amount(selected),
-                    semanticFormatterCallback: (v) => _amount(_choice(v.round())),
-                    activeColor: mute ? colors.mutedText : colors.accent,
-                    inactiveColor: colors.control,
-                    onChangeStart: (_) => setState(() => dragging = true),
-                    onChanged: (v) => setState(() {
-                      mute = false;
-                      choice = _choice(v.round());
-                    }),
-                    onChangeEnd: (_) => setState(() => dragging = false),
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ConsoleSlider(
+                      headed: true,
+                      label: 'Level',
+                      semanticLabel:
+                          'Preview input levels and post-fader sends',
+                      text: _amount(selected),
+                      format: (v) => _amount(_choice(v.round())),
+                      value: position.toDouble(),
+                      min: 0,
+                      max: capture.moves.length.toDouble(),
+                      increment: 1 / capture.moves.length,
+                      fillFromStart: true,
+                      resetValue: zero.toDouble(),
+                      onChanged: (v) => setState(() {
+                        dragging = true;
+                        mute = false;
+                        choice = _choice(v.round());
+                      }),
+                      onChangeEnd: (_) => setState(() => dragging = false),
+                    ),
+                    if (capture.canMute)
+                      ConsoleSwitchRow(
+                        label: 'Mute in all mixes',
+                        semanticLabel: 'Preview input mute on all mixes',
+                        value: mute,
+                        onChanged: dragging
+                            ? null
+                            : (on) => setState(() {
+                                mute = on;
+                                choice = null;
+                              }),
+                      ),
+                  ],
                 ),
               ),
             ],
@@ -97,8 +111,9 @@ class _GroupLevelsState extends State<_GroupLevels> {
         ConsoleKey(
           key: ValueKey((capture, mute, selected)),
           label: label,
-          section: true,
-          height: AppDesign.controlHeight,
+          expand: true,
+          on: enabled && !mute,
+          tone: ConsoleKeyTone.accent,
           foreground: enabled && mute ? colors.readable(colors.mute) : null,
           onPressed: !enabled
               ? null
@@ -250,42 +265,31 @@ class _GroupLevelsState extends State<_GroupLevels> {
   @override
   Widget build(BuildContext context) {
     final colors = ConsolePalette.of(context), receipt = widget.receipt;
-    return ConsoleSectionColumn(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
       children: [
-        Expanded(
-          child: ConsoleMoreBelow(
-            child: ListView.separated(
-              padding: EdgeInsets.zero,
-              itemCount: capture.members.length,
-              separatorBuilder: (_, _) => const ConsoleSectionLine(),
-              itemBuilder: (_, index) => _member(index, colors),
-            ),
-          ),
+        _GroupList(
+          count: capture.members.length,
+          row: (_, index) => _member(index, colors),
         ),
         if (!widget.busy)
           if (receipt == null)
             _adjust(colors)
           else
-            ConsoleSectionRow(
-              height: AppDesign.controlHeight,
+            ConsoleKeys(
               children: [
-                Expanded(
-                  child: ConsoleKey(
-                    label: 'Restore',
-                    icon: Icons.undo,
-                    section: true,
-                    height: AppDesign.controlHeight,
-                    onPressed: () => widget.finish(true),
-                  ),
+                ConsoleKey(
+                  expand: true,
+                  label: 'Restore',
+                  icon: Icons.undo,
+                  onPressed: () => widget.finish(true),
                 ),
-                Expanded(
-                  child: ConsoleKey(
-                    label: 'Keep',
-                    icon: Icons.check,
-                    section: true,
-                    height: AppDesign.controlHeight,
-                    onPressed: () => widget.finish(false),
-                  ),
+                ConsoleKey(
+                  expand: true,
+                  label: 'Keep',
+                  icon: Icons.check,
+                  onPressed: () => widget.finish(false),
                 ),
               ],
             ),

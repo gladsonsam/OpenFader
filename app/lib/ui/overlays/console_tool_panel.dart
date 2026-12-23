@@ -24,6 +24,9 @@ class ConsoleToolPanel extends StatelessWidget {
 
   /// Kept while the content changes. Null for as high as the content.
   final double? height;
+
+  /// Below this the panel scrolls.
+  final double leastHeight;
   final List<Widget> children;
 
   /// What can be done now, equally wide.
@@ -38,6 +41,7 @@ class ConsoleToolPanel extends StatelessWidget {
     this.busy = false,
     this.maxWidth = AppDesign.dialogMaxWidth,
     this.height,
+    this.leastHeight = AppDesign.touchTarget * 6,
     this.children = const [],
     this.keys = const [],
   });
@@ -47,6 +51,7 @@ class ConsoleToolPanel extends StatelessWidget {
     title: title,
     maxWidth: maxWidth,
     height: height,
+    leastHeight: leastHeight,
     child: ConsoleToolPanelBody(
       title: title,
       header: header,

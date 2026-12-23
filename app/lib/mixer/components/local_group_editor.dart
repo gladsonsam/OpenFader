@@ -135,40 +135,33 @@ class _LocalEditorState extends State<_LocalEditor> {
             : null);
     return PopScope(
       canPop: !saving,
-      child: ConsoleSections(
+      child: ConsoleToolPanelBody(
+        title:
+            '${widget.target == null ? 'New group' : 'Edit group'} · '
+            '${chosen.length} / ${menu.maxMembers}',
+        busy: saving,
+        end: ConsoleIconButton(
+          label: 'Cancel',
+          onPressed: saving ? null : widget.cancel,
+          child: const Icon(Icons.close),
+        ),
+        keys: _keys(colors, selectedKeys, reason),
         children: [
-          ConsolePanelTitle(
-            widget.target == null ? 'New group' : 'Edit group',
-            busy: saving,
-            actions: [
-              ConsoleText(
-                '${chosen.length} / ${menu.maxMembers}',
-                role: ConsoleTextRole.smallLabel,
-                tone: chosen.length < 2 ? ConsoleTextTone.muted : ConsoleTextTone.accent,
+          ConsoleSections(
+            children: [
+              ConsoleFieldRow(
+                label: 'Name',
+                hint: 'Group name',
+                controller: name,
+                enabled: !saving,
+                maxLength: 48,
+                onChanged: (_) => setState(() => notice = null),
               ),
             ],
-            end: ConsoleIconButton(
-              label: 'Cancel',
-              onPressed: saving ? null : widget.cancel,
-              child: const Icon(Icons.close),
-            ),
           ),
-          ConsoleFieldRow(
-            label: 'Name',
-            hint: 'Group name',
-            controller: name,
-            enabled: !saving,
-            maxLength: 48,
-            onChanged: (_) => setState(() => notice = null),
-          ),
-          Expanded(
-            child: ConsoleMoreBelow(
-              child: ListView.separated(
-                padding: EdgeInsets.zero,
-                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                itemCount: keys.length,
-                separatorBuilder: (_, _) => const ConsoleSectionLine(),
-                itemBuilder: (context, index) {
+          _GroupList(
+            count: keys.length,
+            row: (context, index) {
                   final key = keys[index], unit = menu.unit(key);
                   final selected = unit.any(chosen.contains), allowed = _available(key);
                   final stale = changed.contains(key);
@@ -206,63 +199,59 @@ class _LocalEditorState extends State<_LocalEditor> {
                         ),
                     ],
                   );
-                },
-              ),
-            ),
+            },
           ),
-          if (warning != null) ConsolePanelNote(warning, tone: ConsoleTextTone.warning),
-          ConsoleSectionRow(
-            height: AppDesign.controlHeight,
-            children: [
-              if (widget.target != null)
-                Expanded(
-                  child: ConsoleKey(
-                    label: 'Delete',
-                    section: true,
-                    height: AppDesign.controlHeight,
-                    foreground: colors.readable(colors.mute),
-                    onPressed: saving ? null : () => _save(remove: true),
-                  ),
-                ),
-              // Always there, so the keys keep their places.
-              Expanded(
-                child: ConsoleKey(
-                  label: 'Thresholds',
-                  section: true,
-                  height: AppDesign.controlHeight,
-                  onPressed: !saving && chosen.length >= 2 && changed.isEmpty && reason == null
-                      ? () => widget.thresholds(selectedKeys)
-                      : null,
-                  unavailableReason: saving
-                      ? null
-                      : chosen.length < 2
-                      ? 'Choose at least two inputs'
-                      : changed.isNotEmpty
-                      ? 'Clear the changed inputs first'
-                      : reason,
-                ),
-              ),
-              Expanded(
-                child: ConsoleKey(
-                  label: 'Save',
-                  section: true,
-                  height: AppDesign.controlHeight,
-                  onPressed: valid && !saving ? _save : null,
-                  unavailableReason: saving
-                      ? null
-                      : name.text.trim().isEmpty
-                      ? 'Name the group first'
-                      : chosen.length < 2
-                      ? 'Choose at least two inputs'
-                      : changed.isNotEmpty
-                      ? 'Clear the changed inputs first'
-                      : 'A chosen input is not available',
-                ),
-              ),
-            ],
-          ),
+          if (warning != null) _GroupNote(warning),
         ],
       ),
     );
   }
+
+  List<Widget> _keys(
+    ConsolePalette colors,
+    List<String> selected,
+    String? reason,
+  ) => [
+    if (widget.target != null)
+      ConsoleKey(
+        expand: true,
+        label: 'Delete',
+        foreground: colors.readable(colors.mute),
+        onPressed: saving ? null : () => _save(remove: true),
+      ),
+    // Otherwise always there, so the keys keep their places.
+    if (reason != ProcessorGroupStore.none)
+      ConsoleKey(
+        expand: true,
+        label: 'Thresholds',
+        horizontalPadding: AppDesign.spaceXs,
+        onPressed:
+            !saving && chosen.length >= 2 && changed.isEmpty && reason == null
+            ? () => widget.thresholds(selected)
+            : null,
+        unavailableReason: saving
+            ? null
+            : chosen.length < 2
+            ? 'Choose at least two inputs'
+            : changed.isNotEmpty
+            ? 'Clear the changed inputs first'
+            : reason,
+      ),
+    ConsoleKey(
+      expand: true,
+      label: 'Save',
+      on: true,
+      tone: ConsoleKeyTone.accent,
+      onPressed: valid && !saving ? _save : null,
+      unavailableReason: saving
+          ? null
+          : name.text.trim().isEmpty
+          ? 'Name the group first'
+          : chosen.length < 2
+          ? 'Choose at least two inputs'
+          : changed.isNotEmpty
+          ? 'Clear the changed inputs first'
+          : 'A chosen input is not available',
+    ),
+  ];
 }

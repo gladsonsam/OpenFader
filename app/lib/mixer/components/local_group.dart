@@ -11,7 +11,43 @@ part 'local_group_editor.dart';
 part 'local_group_levels.dart';
 part 'local_group_thresholds.dart';
 
-enum _GroupAction { edit, create, thresholds }
+/// The surface that takes the rest of the height of the panel.
+class _GroupList extends StatelessWidget {
+  final int count;
+  final IndexedWidgetBuilder row;
+  const _GroupList({required this.count, required this.row});
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+    child: ConsoleSections(
+      children: [
+        Expanded(
+          child: ConsoleMoreBelow(
+            surface: ConsolePalette.of(context).well,
+            child: ListView.separated(
+              padding: EdgeInsets.zero,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              itemCount: count,
+              separatorBuilder: (_, _) => const ConsoleSectionLine(),
+              itemBuilder: row,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// One short text on a surface of its own.
+class _GroupNote extends StatelessWidget {
+  final String text;
+  final ConsoleTextTone tone;
+  const _GroupNote(this.text, {this.tone = ConsoleTextTone.warning});
+
+  @override
+  Widget build(BuildContext context) =>
+      ConsoleSections(children: [ConsolePanelNote(text, tone: tone)]);
+}
 
 Future<void> showLocalGroups(BuildContext context, LocalGroupStore store, LocalGroupMenu menu) async {
   if (!store.localGroupsCurrent(menu)) return;
@@ -213,103 +249,74 @@ class _InputGroupsState extends State<_InputGroups> {
     store.stopLocalGroup(menu);
   }
 
-  Widget _header(ConsolePalette colors, bool live) {
-    final canEdit = live && !busy && receipt == null && active != null;
-    final label = active?.name ?? 'Groups';
-    return ConsolePanelTitle(
-      label,
-      busy: busy,
-      actions: [
-        if (canEdit)
-          Builder(
-            builder: (anchor) => ConsoleIconButton(
-              label: 'Group actions',
-              onPressed: () async {
-                final target = active!;
-                final reason = menu.compatible(target)
-                    ? store.processorGroups.unavailable(menu, target.strips)
-                    : 'Links changed';
-                final action = await showAnchoredMenu<_GroupAction>(anchor, [
-                  PopupMenuItem(
-                    value: _GroupAction.thresholds,
-                    enabled: reason == null,
-                    child: Text(_thresholdLabel(reason)),
-                  ),
-                  const PopupMenuItem(value: _GroupAction.edit, child: Text('Edit group')),
-                  const PopupMenuItem(value: _GroupAction.create, child: Text('New group')),
-                ]);
-                if (!mounted || action == null || !identical(active, target)) return;
-                if (action == _GroupAction.thresholds) {
-                  _thresholds(target.strips);
-                } else {
-                  _edit(action == _GroupAction.create ? null : target);
-                }
-              },
-              child: const Icon(Icons.more_horiz),
-            ),
-          ),
-      ],
-      // It stays in its place while it cannot be used.
-      end: ConsoleIconButton(
-        label: 'Close',
-        onPressed: !writing && !keeping && (receipt == null || !live)
-            ? () => Navigator.pop(context)
-            : null,
-        child: const Icon(Icons.close),
-      ),
-      child: Row(
-        spacing: AppDesign.spaceSm,
-        children: [
-          Icon(
-            receipt == null ? Icons.groups_outlined : Icons.check_circle_outline,
-            size: AppDesign.iconSize,
-            color: colors.accent,
-            semanticLabel: receipt == null ? 'Groups' : 'Verified',
-          ),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  menu.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: mixerType(context, 11, color: colors.mutedText),
+  Future<void> _choose(BuildContext anchor, MonitorGroup now) async {
+    final id = await showAnchoredMenu<String>(anchor, [
+      for (final item in groups)
+        CheckedPopupMenuItem(
+          value: item.id,
+          checked: item.id == now.id,
+          child: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+    ]);
+    if (!mounted || id == null || !identical(active, now) || id == now.id) {
+      return;
+    }
+    final next = groups.where((g) => g.id == id).firstOrNull;
+    if (next != null) await _read(next);
+  }
+
+  /// The open group, and what can be done with it as a whole.
+  Widget _head(MonitorGroup target, bool live) {
+    final canEdit = live && !busy && receipt == null;
+    final thresholds =
+        menu.compatible(target) &&
+        store.processorGroups.unavailable(menu, target.strips) == null;
+    return ConsoleSections(
+      children: [
+        Padding(
+          padding: AppDesign.panelPadding,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceSm,
+            children: [
+              Builder(
+                builder: (anchor) => ConsoleChoiceRow(
+                  label: 'Group',
+                  value: target.name,
+                  onTap: canEdit ? () => _choose(anchor, target) : null,
                 ),
-                if (groups.length > 1 && canEdit)
-                  DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      isDense: true,
-                      isExpanded: true,
-                      value: active?.id,
-                      style: mixerType(context, 16, weight: FontWeight.w600),
-                      items: [
-                        for (final item in groups)
-                          DropdownMenuItem(
-                            value: item.id,
-                            child: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          ),
-                      ],
-                      onChanged: (id) {
-                        if (id != null && active?.id != id) {
-                          _read(groups.firstWhere((g) => g.id == id));
-                        }
-                      },
-                    ),
-                  )
-                else
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: mixerType(context, 16, weight: FontWeight.w600),
+              ),
+              ConsoleKeys(
+                leastWidth: AppDesign.touchTarget * 2,
+                children: [
+                  ConsoleKey(
+                    expand: true,
+                    label: 'Edit',
+                    semanticLabel: 'Edit group',
+                    onPressed: canEdit ? () => _edit(target) : null,
                   ),
-              ],
-            ),
+                  ConsoleKey(
+                    expand: true,
+                    label: 'New',
+                    semanticLabel: 'New group',
+                    onPressed: canEdit ? () => _edit(null) : null,
+                  ),
+                  if (thresholds)
+                    ConsoleKey(
+                      expand: true,
+                      label: 'Thresholds',
+                      horizontalPadding: AppDesign.spaceXs,
+                      onPressed: canEdit
+                          ? () => _thresholds(target.strips)
+                          : null,
+                    ),
+                ],
+              ),
+            ],
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -324,10 +331,10 @@ class _InputGroupsState extends State<_InputGroups> {
       final rows = selected?.strips.length ?? 0;
       final linksChanged = selected != null && !menu.compatible(selected);
       final height = thresholdKeys != null
-          ? (214 + thresholdKeys!.length * 52).clamp(310, 530).toDouble()
+          ? (370 + thresholdKeys!.length * 52).clamp(460, 640).toDouble()
           : editor
-          ? 470.0
-          : (216 + rows * 49).clamp(294, 548).toDouble();
+          ? 520.0
+          : (390 + rows * 49).clamp(460, 640).toDouble();
       return PopScope(
         canPop: !writing && !keeping && (verified == null || !live),
         onPopInvokedWithResult: (popped, _) {
@@ -337,6 +344,7 @@ class _InputGroupsState extends State<_InputGroups> {
           title: 'Groups',
           maxWidth: 412,
           height: height,
+          leastHeight: AppDesign.touchTarget * (thresholdKeys == null && editor ? 7 : 11),
           child: _pages(editor && live
                     ? _LocalEditor(
                         key: ValueKey(draft?.id),
@@ -359,9 +367,35 @@ class _InputGroupsState extends State<_InputGroups> {
                           _load(id);
                         },
                       )
-                    : ConsoleSections(
+                    : ConsoleToolPanelBody(
+                        title: 'Groups · ${menu.title}',
+                        busy: busy,
+                        // It stays in its place while it cannot be used.
+                        end: ConsoleIconButton(
+                          label: 'Close',
+                          onPressed: !writing && !keeping && (verified == null || !live)
+                              ? () => Navigator.pop(context)
+                              : null,
+                          child: const Icon(Icons.close),
+                        ),
+                        keys: [
+                          if (writing)
+                            ConsoleKey(
+                              expand: true,
+                              label: stopping ? 'Stopping' : 'Stop',
+                              icon: Icons.stop,
+                              foreground: colors.readable(colors.mute),
+                              onPressed: stopping ? null : _stop,
+                            )
+                          else if (live && !busy && selected != null && fresh == null && verified == null)
+                            ConsoleKey(
+                              expand: true,
+                              label: linksChanged ? 'Edit group' : 'Read again',
+                              onPressed: linksChanged ? () => _edit(selected) : () => _read(selected),
+                            ),
+                        ],
                         children: [
-                          _header(colors, live),
+                          if (selected != null) _head(selected, live),
                           if (live && (verified != null || fresh != null))
                             Expanded(
                               child: _GroupLevels(
@@ -374,45 +408,21 @@ class _InputGroupsState extends State<_InputGroups> {
                               ),
                             )
                           else if (live && selected != null)
-                            Expanded(
-                              child: ConsoleMoreBelow(
-                                child: ListView.separated(
-                                  padding: EdgeInsets.zero,
-                                  itemCount: selected.strips.length,
-                                  separatorBuilder: (_, _) => const ConsoleSectionLine(),
-                                  itemBuilder: (_, index) => Padding(
-                                    padding: AppDesign.panelPadding,
-                                    child: ConsoleText(
-                                      menu.label(selected.strips[index]),
-                                      tone: ConsoleTextTone.muted,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
+                            _GroupList(
+                              count: selected.strips.length,
+                              row: (_, index) => Padding(
+                                padding: AppDesign.panelPadding,
+                                child: ConsoleText(
+                                  menu.label(selected.strips[index]),
+                                  tone: ConsoleTextTone.muted,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
                             )
                           else
                             const Expanded(child: SizedBox.expand()),
-                          if (warning != null)
-                            ConsolePanelNote(warning, tone: ConsoleTextTone.warning),
-                          if (writing)
-                            ConsoleKey(
-                              label: stopping ? 'Stopping' : 'Stop',
-                              icon: Icons.stop,
-                              section: true,
-                              height: AppDesign.controlHeight,
-                              foreground: colors.readable(colors.mute),
-                              onPressed: stopping ? null : _stop,
-                            )
-                          else if (live && !busy && selected != null && fresh == null && verified == null)
-                            ConsoleKey(
-                              label: linksChanged ? 'Edit group' : 'Read again',
-                              icon: linksChanged ? Icons.edit_outlined : Icons.refresh,
-                              section: true,
-                              height: AppDesign.controlHeight,
-                              onPressed: linksChanged ? () => _edit(selected) : () => _read(selected),
-                            ),
+                          if (warning != null) _GroupNote(warning),
                         ],
                       )),
         ),

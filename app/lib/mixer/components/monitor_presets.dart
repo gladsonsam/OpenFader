@@ -241,6 +241,7 @@ class _PresetsState extends State<_Presets> {
                 ConsoleKey(
                   expand: true,
                   label: 'Save mix',
+                  on: true,
                   tone: ConsoleKeyTone.accent,
                   onPressed: enabled ? () => _name() : null,
                 ),
