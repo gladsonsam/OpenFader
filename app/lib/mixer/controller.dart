@@ -1278,6 +1278,10 @@ class MixerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Opens a page, by its key, in a window of its own. Null where the app has
+  /// only one.
+  ValueChanged<String>? onOpenWindow;
+
   /// Told of every channel that is selected here.
   void Function(String key)? onSelected;
 

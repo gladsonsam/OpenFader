@@ -15,12 +15,14 @@ import 'boot/host_transport.dart';
 import 'core/join_link.dart';
 import 'core/timings.dart';
 import 'desktop/desktop_integration.dart';
+import 'desktop/page_windows.dart';
 import 'settings/prefs.dart';
 import 'settings/recents.dart';
 import 'shell/app_router.dart';
 import 'shell/connection_store.dart';
 import 'shell/last_view.dart';
 import 'shell/last_view_screen.dart';
+import 'shell/page_window_shell.dart';
 import 'theme.dart';
 import 'ui/console.dart';
 
@@ -28,6 +30,11 @@ Future<void> main(List<String> arguments) async {
   Timings.mark('main');
   WidgetsFlutterBinding.ensureInitialized();
   Timings.watchFrames();
+  if (PageWindowLink.asked(arguments)) {
+    final link = await PageWindowLink.join(arguments);
+    await _readSettings();
+    return runApp(OpenfaderApp(home: PageWindowGate(link: link)));
+  }
   if (!kIsWeb) {
     WidgetsBinding.instance.addObserver(_joinLinks);
     _joinLinks.take(
@@ -97,12 +104,16 @@ class OpenfaderApp extends StatelessWidget {
 
   /// Of the code that opened this page in a browser.
   final String? joinSecret;
+
+  /// In place of the whole app, in a window for one page.
+  final Widget? home;
   const OpenfaderApp({
     super.key,
     this.desktop,
     this.boot,
     this.lastView,
     this.joinSecret,
+    this.home,
   });
 
   @override
@@ -172,12 +183,14 @@ class OpenfaderApp extends StatelessWidget {
               ),
             ),
           ),
-          home: kIsWeb
-              ? BrowserConnectionGate(
-                  joinSecret: joinSecret,
-                  connected: (host) => BootGate(api: host),
-                )
-              : BootGate(desktop: desktop, boot: boot, lastView: lastView),
+          home:
+              home ??
+              (kIsWeb
+                  ? BrowserConnectionGate(
+                      joinSecret: joinSecret,
+                      connected: (host) => BootGate(api: host),
+                    )
+                  : BootGate(desktop: desktop, boot: boot, lastView: lastView)),
         );
       },
     );

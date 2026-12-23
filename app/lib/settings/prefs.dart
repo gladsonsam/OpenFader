@@ -54,10 +54,31 @@ class PrefsService extends ChangeNotifier {
     instance.notifyListeners();
   }
 
+  /// Another window of the app changed [keys]. The store has them already.
+  void changedOutside(Iterable<String> keys) {
+    final prefs = _prefs;
+    if (prefs == null || keys.isEmpty) return;
+    final changed = keys.toSet();
+    if (changed.contains(_accessKey) || changed.contains(_accessLimitsKey)) {
+      _accessPolicy = null;
+      _accessRevision++;
+    }
+    if (changed.contains(ChannelIconRepository.storageKey)) {
+      final icons = ChannelIconRepository(prefs);
+      unawaited(icons.initialize().then((_) {
+        channelIcons = icons;
+        notifyListeners();
+      }));
+    }
+    if (changed.contains(_keepAwakeKey)) _applyWakeLock();
+    notifyListeners();
+  }
+
   /// Whether this version is the first one here. An update asks nothing new.
   static const _newKey = 'openfader.newInstall';
 
   static const _accessKey = 'openfader.accessPolicy.v2';
+  static const _accessLimitsKey = 'openfader.accessLimits.v1';
   AccessPolicy? _accessPolicy;
   bool _accessSaving = false;
   int _accessRevision = 0;
@@ -67,7 +88,7 @@ class PrefsService extends ChangeNotifier {
   /// Read a committed snapshot, never SharedPreferences' optimistic cache.
   AccessPolicy get accessPolicy => _accessPolicy ??= AccessPolicy.decode(
         _prefs?.getString(_accessKey),
-        _prefs?.getString('openfader.accessLimits.v1'),
+        _prefs?.getString(_accessLimitsKey),
       );
   Set<String> get blockedAccess => accessPolicy.blocked;
 
@@ -228,7 +249,8 @@ class PrefsService extends ChangeNotifier {
 
   String get interfaceSize =>
       _prefs?.getString('openfader.interfaceSize') ?? 'comfortable';
-  bool get keepAwake => _prefs?.getBool('openfader.keepAwake') ?? true;
+  static const _keepAwakeKey = 'openfader.keepAwake';
+  bool get keepAwake => _prefs?.getBool(_keepAwakeKey) ?? true;
   double get textScale => switch (interfaceSize) {
         'compact' => 0.9,
         'large' => 1.12,
@@ -795,7 +817,7 @@ class PrefsService extends ChangeNotifier {
 
   Future<void> setInterfaceSize(String v) => _set('openfader.interfaceSize', v);
   Future<void> setKeepAwake(bool v) async {
-    await _set('openfader.keepAwake', v);
+    await _set(_keepAwakeKey, v);
     _applyWakeLock();
   }
 
@@ -847,7 +869,7 @@ class PrefsService extends ChangeNotifier {
       'openfader.accent',
       'openfader.highContrast',
       'openfader.interfaceSize',
-      'openfader.keepAwake',
+      _keepAwakeKey,
       'openfader.meterRate',
       'openfader.peakHold',
       'openfader.spectrumPeakHold',
@@ -937,7 +959,7 @@ class PrefsService extends ChangeNotifier {
           (k) =>
               k.startsWith('openfader.') &&
               k != _accessKey &&
-              k != 'openfader.accessLimits.v1',
+              k != _accessLimitsKey,
         )) {
       await _remove(p, key);
     }

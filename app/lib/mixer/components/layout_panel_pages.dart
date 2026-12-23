@@ -465,6 +465,49 @@ class _PageTile extends StatelessWidget {
   }
 }
 
+/// A page tile with a key in its corner that opens the page in a window.
+class _WindowCorner extends StatelessWidget {
+  final String page;
+  final VoidCallback? onOpen;
+  final Widget child;
+  const _WindowCorner(this.page, {required this.onOpen, required this.child});
+
+  @override
+  Widget build(BuildContext context) => onOpen == null
+      ? child
+      : Stack(
+          fit: StackFit.passthrough,
+          children: [
+            child,
+            Positioned(
+              top: 0,
+              right: 0,
+              child: ConsoleIconButton(
+                label: 'Open $page in a window',
+                onPressed: onOpen,
+                child: DecoratedBox(
+                  // Readable over the picture of the page.
+                  decoration: ShapeDecoration(
+                    color: ConsolePalette.of(context).chip,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: AppDesign.actionCorners,
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppDesign.spaceXs),
+                    child: Icon(
+                      Icons.open_in_new,
+                      size: AppDesign.controlLabel,
+                      color: ConsolePalette.of(context).text,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+}
+
 /// Opens another page. True when one was chosen.
 Future<bool> showMixerPages(
   BuildContext anchor,
@@ -481,14 +524,24 @@ Future<bool> showMixerPages(
             least: AppDesign.touchTarget * 2,
             children: [
               for (final (:key, :page) in controller.shownPages)
-                _PageTile(
-                  controller,
-                  page,
-                  selected: key == controller.selectionKey,
-                  onTap: () {
-                    controller.openPage(key);
-                    Navigator.pop(popup, true);
+                _WindowCorner(
+                  page.name,
+                  onOpen: switch (controller.onOpenWindow) {
+                    null => null,
+                    final open => () {
+                      open(key);
+                      Navigator.pop(popup, false);
+                    },
                   },
+                  child: _PageTile(
+                    controller,
+                    page,
+                    selected: key == controller.selectionKey,
+                    onTap: () {
+                      controller.openPage(key);
+                      Navigator.pop(popup, true);
+                    },
+                  ),
                 ),
             ],
           ),

@@ -192,9 +192,19 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
     await host.quitHost();
   }
 
+  /// Set in a window that belongs to another one, which starts the host.
+  static bool joinOnly = false;
+
   static Future<DesktopHost> start() async {
     var host = await _discover();
     if (host != null) return host;
+    if (joinOnly) {
+      // The page asks again as long as it is open.
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      host = await _discover();
+      if (host != null) return host;
+      throw StateError('The main window has not started the mixer engine yet.');
+    }
     final executable =
         Platform.environment['OPENFADER_SERVE_PATH'] ??
         (Platform.isMacOS || Platform.isLinux

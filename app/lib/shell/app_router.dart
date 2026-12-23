@@ -15,6 +15,7 @@ import '../boot/browser_session.dart';
 import '../boot/desktop_host.dart';
 import '../boot/remote_host.dart';
 import '../desktop/desktop_integration.dart';
+import '../desktop/page_windows.dart';
 import '../ui/console.dart';
 
 import 'dart:async';
@@ -224,6 +225,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final ShellConsoleControlsStore _consoleControls;
   late final ShellRecorderStore _recorder;
   ShellJoinHostStore? _joinHost;
+
+  /// The windows that show one page each, next to this one.
+  PageWindows? _pageWindows;
   bool _desktopQuitting = false;
 
   /// The mixer from memory, while the real one is not there.
@@ -337,6 +341,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           unawaited(runButtonAction(context, _mixer, action));
         }
       };
+    if (host is DesktopHost && PageWindows.supported) {
+      _pageWindows = PageWindows(onAsked: _showAsked);
+      _mixer.onOpenWindow = _openPageWindow;
+    }
     _sharedSelection = SharedSelection(
       widget.store,
       _mixer,
@@ -476,6 +484,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _desktopQuitting = true;
         _shellLoop?.cancel();
         _resumeVerdict?.cancel();
+        _pageWindows?.closeAll();
         if (!await _recorder.quitHost()) {
           throw StateError(
             _recorder.error ?? 'The recorder host could not confirm shutdown.',
@@ -1091,6 +1100,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _recorder.dispose();
     openedJoinLink.removeListener(_takeJoinLink);
     _joinHost?.dispose();
+    _pageWindows?.dispose();
     super.dispose();
   }
 
@@ -2015,6 +2025,48 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         MixerDestination.settings => AppTab.settings,
         MixerDestination.debug => AppTab.debug,
       });
+
+  Future<void> _openPageWindow(String page) async {
+    try {
+      await _pageWindows?.open(page, _mixer.mixerScope);
+    } catch (error) {
+      debugPrint('Could not open a page window: $error');
+      if (!mounted) return;
+      showConsoleFeedback(
+        context,
+        'The window could not be opened.',
+        problem: true,
+      );
+    }
+  }
+
+  /// A page window has the mixer only. The rest of the app opens here.
+  void _showAsked(PageWindowAsk ask) {
+    if (!mounted || _desktopQuitting) return;
+    unawaited(widget.desktop?.show());
+    final place = AppTab.values
+        .where((tab) => tab.name == ask.place)
+        .firstOrNull;
+    // A menu or a question that is open here is answered first.
+    if (place == null || ModalRoute.of(context)?.isCurrent == false) return;
+    if (place == AppTab.channel) {
+      final store = widget.store;
+      final strip = store.engine.strips
+          .where((strip) => strip.key == ask.strip)
+          .firstOrNull;
+      if (strip == null && ask.output == null) return;
+      if (strip != null) {
+        _mixer.goTo(strip.ch);
+        store.openChannel(strip.ch);
+      }
+      if (ask.output case final output?) store.openOutputProcessing(output);
+      final tab = ChannelTab.values
+          .where((tab) => tab.name == ask.tab)
+          .firstOrNull;
+      if (tab != null) store.setTab(tab);
+    }
+    _go(place);
+  }
 
   VoidCallback? get _openSceneFile => widget.api is LocalSceneFileEngine
       ? () => unawaited(openSceneFileEditor(context, widget.store))
