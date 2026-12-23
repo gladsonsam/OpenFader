@@ -687,6 +687,13 @@ class MixerController extends ChangeNotifier {
     }).toList();
   }
 
+  /// Whether a channel of the own mix has a pan. All strips then keep its row.
+  bool get personalPan => personalChannels.any(
+    (ch) =>
+        ch.channel != null &&
+        store.controlReadyNote(ch.channel!).value & 4 != 0,
+  );
+
   List<MixerChannel> get personalChannels {
     final visible = _monitorSources;
     final key =
