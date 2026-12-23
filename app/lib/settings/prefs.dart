@@ -15,6 +15,7 @@ import '../core/audio_spectrum_peaks.dart';
 import '../core/talkback_gesture.dart';
 import '../core/monitor_group.dart';
 import '../core/name_action.dart';
+import '../core/support_folder.dart';
 import '../mixer/layout_file.dart';
 import '../palette.dart';
 import '../mixer/layout_setups.dart';
@@ -36,6 +37,8 @@ class PrefsService extends ChangeNotifier {
 
   static Future<void> ensureInitialized() => _initializing ??= _initialize();
   static Future<void> _initialize() async {
+    // Looked up beside the settings. Whoever needs it reports a failure.
+    supportFolder().ignore();
     try {
       final prefs = instance._prefs = await SharedPreferences.getInstance();
       if (!prefs.containsKey(_newKey)) {
