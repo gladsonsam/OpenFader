@@ -194,7 +194,6 @@ impl Engine {
             self.shown.write().unwrap().remove(id);
         }
         self.revoke_signals(id);
-        self.retire_native_requests(id);
         self.fx_preset_stops.revoke(id);
         self.processor_groups.revoke(id);
         self.local_groups.revoke(id);

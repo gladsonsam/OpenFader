@@ -177,15 +177,17 @@ Use `--request-id ID` (1–80 bytes) for a recoverable automation request. Repea
 the same ID with exactly the same action/arguments returns its original or
 pending outcome; conflicting arguments reject. After uncertainty, inspect state
 and retrieve that ID, rather than creating a new ID to repeat the action. The
-host retains up to 4096 request records within a 512 MiB serialized cache budget,
-without eviction, until it exits; it
-rejects new IDs when full. Replay protection does not survive host restart.
+host keeps an answer for 10 minutes. With more than 16,384 answers or 128 MiB the
+oldest go earlier. After that it still knows the last 262,144 IDs: repeating one
+reports `uncertain` and does nothing again. Only requests that run at the same
+time are limited, to 256. Replay protection does not survive host restart.
+An optional `made_ms` says when a key was pressed, on the clock that the state
+route returns as `clock_ms`. A request older than 2 seconds is not started.
 MCP tools accept an optional `request_id` for the same purpose.
 Inline, file, stdin and MCP JSON are bounded at 160 MiB to accommodate the
 engine's existing native archive transfers, including JSON byte arrays. Provider
 file-size limits still apply. Use files rather than command-line arguments for
-large inputs. A full result cache reports uncertainty instead of claiming a
-replayable success without retaining the result.
+large inputs.
 
 The authenticated local routes are `GET /api/automation/v1/state` and
 `POST /api/automation/v1/command` with

@@ -1,5 +1,5 @@
 //! Shared typed operations for the command line and MCP.
-use crate::host::{Failure, Host, Result};
+use crate::host::{Failure, Host, Press, Result};
 use serde_json::{json, Value};
 
 /// Recorder actor commands exposed by the GUI and recorder service. Arguments
@@ -23,6 +23,7 @@ pub const RECORDER_ACTIONS: &[&str] = &[
     "pause",
     "seek",
     "set_loop",
+    "set_track_mix",
     "rebind_recovery",
     "return_live",
     "enter_soundcheck",
@@ -101,6 +102,10 @@ pub fn tools() -> Vec<Tool> {
         tool("recorder_stop", "Stop the host recorder transport and finalize capture when recording.", json!({}), vec![], false),
         tool("recorder_start", "Start recording with an explicitly supplied take ID on the selected host audio interface.", json!({"take_id":{"type":"string","minLength":1},"name":{"type":"string","minLength":1}}), vec!["take_id"], false),
     ]
+}
+/// Whether a tool only looks.
+pub fn reads(name: &str) -> bool {
+    tools().iter().any(|tool| tool.name == name && tool.read)
 }
 pub fn validate(name: &str, args: &Value) -> Result<()> {
     let t = tools()
@@ -209,7 +214,13 @@ pub fn validate(name: &str, args: &Value) -> Result<()> {
     }
     Ok(())
 }
-pub async fn execute(host: &Host, name: &str, args: Value, id: &str) -> Result<Value> {
+pub async fn execute(
+    host: &Host,
+    name: &str,
+    args: Value,
+    press: impl Into<Press<'_>>,
+) -> Result<Value> {
+    let id = press.into();
     validate(name, &args)?;
     match name {
         "status" | "list" => {
