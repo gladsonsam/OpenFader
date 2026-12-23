@@ -58,7 +58,8 @@ use super::engine::{
 /// Combined library file name under the engine data dir.
 pub const LIBRARY_FILE_NAME: &str = "scenes.json";
 /// Current combined document version.
-pub const LIBRARY_VERSION: u64 = 11;
+pub const LIBRARY_VERSION: u64 = 12;
+const LIBRARY_VERSION_V11: u64 = 11;
 const LIBRARY_VERSION_V10: u64 = 10;
 const LIBRARY_VERSION_V9: u64 = 9;
 const LIBRARY_VERSION_V8: u64 = 8;
@@ -436,6 +437,8 @@ struct ShowDoc {
     name: String,
     #[serde(default)]
     scenes: Vec<NamedSceneDoc>,
+    #[serde(default)]
+    protected: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -538,7 +541,7 @@ fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, StoredS
         {
             return Err(format!("scenes[{i}]: FX insert requires library version 3"));
         }
-        if version < LIBRARY_VERSION && has("native_processors") {
+        if version < LIBRARY_VERSION_V11 && has("native_processors") {
             return Err(format!(
                 "scenes[{i}]: native processors require library version 11"
             ));
@@ -845,6 +848,11 @@ fn parse_shows(named: &[Value], version: u64) -> Result<Vec<Show>, String> {
         if !seen_shows.insert(name.clone()) {
             return Err(format!("shows[{i}]: duplicate show name {name:?}"));
         }
+        if version < LIBRARY_VERSION && doc.protected.is_some() {
+            return Err(format!("shows[{i}]: protected requires version 12"));
+        }
+        let protected = doc.protected.unwrap_or_default();
+        check_protected(&protected, &format!("shows[{i}].protected"))?;
         if doc.scenes.len() > MAX_SCENES_PER_SHOW {
             return Err(format!(
                 "shows[{i}]: too many scenes ({} > {MAX_SCENES_PER_SHOW})",
@@ -926,7 +934,11 @@ fn parse_shows(named: &[Value], version: u64) -> Result<Vec<Show>, String> {
                 .into(),
             );
         }
-        out.push(Show { name, scenes });
+        out.push(Show {
+            name,
+            scenes,
+            protected,
+        });
     }
     Ok(out)
 }
@@ -962,6 +974,23 @@ fn check_key(key: Option<&str>, what: &str) -> Result<(), String> {
                 "{what} too long ({} > {MAX_PARAM_ID_LEN})",
                 k.len()
             ));
+        }
+    }
+    Ok(())
+}
+
+fn check_protected(keys: &[String], what: &str) -> Result<(), String> {
+    if keys.len() > MAX_STRIPS_PER_SCENE {
+        return Err(format!(
+            "{what}: too many strips ({} > {MAX_STRIPS_PER_SCENE})",
+            keys.len()
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for key in keys {
+        check_key(Some(key), what)?;
+        if !seen.insert(key) {
+            return Err(format!("{what}: duplicate strip {key:?}"));
         }
     }
     Ok(())
@@ -1306,6 +1335,7 @@ pub fn validate_candidate(
         if show.scenes.len() > MAX_SCENES_PER_SHOW {
             return Err(format!("show {:?}: too many scenes", show.name));
         }
+        check_protected(&show.protected, &format!("show {:?} protected", show.name))?;
         let mut seen_scenes = std::collections::HashSet::new();
         for scene in &show.scenes {
             let cname = check_name(&scene.name, "scene name")?;
@@ -1390,7 +1420,7 @@ pub(crate) fn param_value_json(pv: &ParamValue) -> Value {
     }
 }
 
-/// Render v10 for full named snapshots, v9 for link settings, v8 for output EQ, v7 for RTA settings, v6 for monitor settings, v5 for output taps, v4 for automix, v3 for FX insert or mute-group state, otherwise retain v2.
+/// Render v12 for protected strips, v11 for native processors, v10 for full named snapshots, v9 for link settings, v8 for output EQ, v7 for RTA settings, v6 for monitor settings, v5 for output taps, v4 for automix, v3 for FX insert or mute-group state, otherwise retain v2.
 /// Numbered slots and parameter keys are sorted for stable bytes.
 pub fn build_library_doc(numbered: &HashMap<u16, StoredScene>, shows: &[Show]) -> Value {
     let mut slots: Vec<&StoredScene> = numbered.values().collect();
@@ -1401,8 +1431,10 @@ pub fn build_library_doc(numbered: &HashMap<u16, StoredScene>, shows: &[Show]) -
                 .iter()
                 .any(|s| s.full().is_some_and(|f| f.native_processors.is_some()))
         });
-    let version = if has_native {
+    let version = if shows.iter().any(|show| !show.protected.is_empty()) {
         LIBRARY_VERSION
+    } else if has_native {
+        LIBRARY_VERSION_V11
     } else if shows
         .iter()
         .any(|show| show.scenes.iter().any(|s| s.full().is_some()))
@@ -1434,7 +1466,7 @@ pub fn build_library_doc(numbered: &HashMap<u16, StoredScene>, shows: &[Show]) -
 }
 
 fn render_show(show: &Show) -> Value {
-    serde_json::json!({
+    let mut doc = serde_json::json!({
         "name": show.name,
         "scenes": show.scenes.iter().map(|scene| {
             if let Some(full) = scene.full() {
@@ -1453,7 +1485,11 @@ fn render_show(show: &Show) -> Value {
             }).collect::<Vec<_>>(),
             "notes": scene.notes,
         }) }).collect::<Vec<_>>(),
-    })
+    });
+    if !show.protected.is_empty() {
+        doc["protected"] = serde_json::json!(show.protected);
+    }
+    doc
 }
 
 /// Add what `document` holds. Nothing is replaced: a show whose name is taken
@@ -1505,10 +1541,13 @@ pub(crate) fn merge_library_doc(
     let scenes = |show: &Show| render_show(show)["scenes"].take();
     for mut show in new_shows {
         let same = scenes(&show);
-        if shows
-            .iter()
-            .any(|own| own.name.starts_with(&show.name) && scenes(own) == same)
+        if let Some(own) = shows
+            .iter_mut()
+            .find(|own| own.name.starts_with(&show.name) && scenes(own) == same)
         {
+            if own.protected.is_empty() {
+                own.protected = show.protected;
+            }
             continue;
         }
         if shows.len() >= MAX_SHOWS {

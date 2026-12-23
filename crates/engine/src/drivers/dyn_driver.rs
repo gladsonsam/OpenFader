@@ -423,6 +423,11 @@ pub trait DynDriver: Send + Sync {
     ) -> Option<bool> {
         None
     }
+    /// Settings of a strip that belong to the input it plays, so that every
+    /// strip on that input shares them.
+    fn input_params(&self) -> &'static [&'static str] {
+        &["gain", "phantom"]
+    }
     fn param_dependents(&self, _param: &str) -> &'static [&'static str] {
         &[]
     }

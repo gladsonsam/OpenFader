@@ -91,6 +91,7 @@ fn examples() -> Vec<(String, Value)> {
                             },
                         ],
                     }],
+                    protected: Vec::new(),
                 }],
             },
         ),

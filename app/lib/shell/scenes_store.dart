@@ -255,20 +255,26 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
         };
         final skipped = result.skipped.isEmpty
             ? ''
-            : ' · Not on this mixer: ${result.skipped.join(', ')}';
+            : ' · Left out: ${result.skipped.join(', ')}';
         final kept = switch (result.kept) {
           0 => '',
           1 => ' · 1 level kept as moved',
           final n => ' · $n levels kept as moved',
         };
+        final missed = result.unchecked
+            ? ' · Levels could not be checked'
+            : result.missed.isEmpty
+            ? ''
+            : ' · Not at the saved level: ${_names(result.missed)}';
         _finish(switch (result.status) {
           LocalRecallStatus.success =>
-            '$target · Recall sent$kept$locks$skipped',
+            '$target · Recall sent$missed$kept$locks$skipped',
           LocalRecallStatus.refused => 'Not recalled · ${result.message}',
           LocalRecallStatus.partial => 'Partial recall · Check levels and routing.',
           LocalRecallStatus.unconfirmed => 'Recall unconfirmed · Check the mixer.',
         }, warning: result.status != LocalRecallStatus.success ||
-            result.overrides > 0 || result.skipped.isNotEmpty);
+            result.overrides > 0 || result.skipped.isNotEmpty ||
+            result.missed.isNotEmpty || result.unchecked);
         if (result.status == LocalRecallStatus.success) {
           if (show != null) {
             _reachedOn = (driver: engine.driver, address: engine.linkIp);
@@ -287,6 +293,78 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
       }
     }
     return 'The recall is not complete';
+  }
+
+  /// The first few of these strips by name.
+  String _names(List<int> strips) {
+    const most = 4;
+    final names = [
+      for (final strip in engine.strips)
+        if (strips.contains(strip.ch)) app.stripTitle(strip),
+    ];
+    return names.length <= most
+        ? names.join(', ')
+        : '${names.take(most).join(', ')} and ${names.length - most} more';
+  }
+
+  List<ProtectedStrip> _strips(Set<String> chosen) {
+    final done = <int>{};
+    final rows = <ProtectedStrip>[];
+    for (final strip in engine.strips) {
+      if (!engine.hasConnector(strip.ch) || !done.add(strip.ch)) continue;
+      final pair = engine.params[strip.ch]?['link'] == true
+          ? engine.stereoPairs.where((p) => p.contains(strip.ch)).firstOrNull
+          : null;
+      // The two of a linked pair cannot be kept apart.
+      final unit = [
+        strip,
+        if (pair != null)
+          for (final other in engine.strips)
+            if (pair.contains(other.ch) && done.add(other.ch)) other,
+      ];
+      rows.add((
+        keys: [for (final member in unit) member.key],
+        label: unit.map(app.stripTitle).join(' + '),
+        chosen: unit.any((member) => chosen.contains(member.key)),
+      ));
+    }
+    return rows;
+  }
+
+  @override
+  List<ProtectedStrip> get protectable =>
+      engine.localLibrary?.protect == true && engine.connected
+          ? _strips(engine.protectedStrips[show] ?? const {})
+          : const [];
+
+  @override
+  int protectedIn(String show) {
+    final keys = engine.protectedStrips[show];
+    if (keys == null || keys.isEmpty) return 0;
+    final chosen = {
+      for (final strip in engine.strips)
+        if (keys.contains(strip.key) && engine.hasConnector(strip.ch)) strip.ch,
+    };
+    // A linked pair counts once.
+    final pairs = engine.stereoPairs.where((pair) =>
+        pair.every(chosen.contains) && engine.params[pair.first]?['link'] == true);
+    return chosen.length - pairs.length;
+  }
+
+  @override
+  void protect(Set<String> keys, Object captured) {
+    final selected = show;
+    if (selected == null || !validateActionContext(captured)) return;
+    final here = {for (final strip in engine.strips) strip.key};
+    unawaited(_mutate(
+        LocalLibraryAction.protect(selected, [
+          for (final strip in engine.strips)
+            if (keys.contains(strip.key)) strip.key,
+          // Those of another mixer stay in the show.
+          for (final key in engine.protectedStrips[selected] ?? const <String>{})
+            if (!here.contains(key)) key,
+        ]),
+        'Saving…'));
   }
 
   @override
@@ -515,6 +593,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
       String name,
       String asked,
       Future<String?> Function() recall, {
+      String? show,
       String? label,
     }) {
       final captured = actionContext;
@@ -529,7 +608,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
         result: () => recalled ?? Future.value('Mixer or scene changed'),
         review: (
           title: recallTitle(asked),
-          detail: recallNote,
+          detail: recallNote(show),
           action: recallLabel,
           confirm: () {
             if (validateActionContext(captured)) recalled = recall();
@@ -544,7 +623,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
         ? ButtonTarget(ButtonKind.sceneStep, key, label,
             label: label, place: end, reason: '$end of ${open ?? 'the show'}')
         : target(ButtonKind.sceneStep, key, name, sceneTarget(name, open),
-            () => _recallFrom(open, name), label: label);
+            () => _recallFrom(open, name), show: open, label: label);
 
     return [
       if (showScenes.isNotEmpty) ...[
@@ -567,6 +646,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
             name,
             sceneTarget(name, show),
             () => _recallFrom(show, name),
+            show: show,
           ),
     ];
   }

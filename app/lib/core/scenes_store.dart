@@ -16,6 +16,9 @@ class SceneEntryVm {
   });
 }
 
+/// A channel or mix that a show can leave as it is. A linked pair is one.
+typedef ProtectedStrip = ({List<String> keys, String label, bool chosen});
+
 typedef LocalRecallNotice = ({String text, bool pending, bool warning});
 
 /// Asked before every full recall, wherever it is started.
@@ -38,12 +41,17 @@ const recallFades = [
 ];
 
 extension RecallNote on ScenesStore {
-  /// What a full recall can do, for the question before it.
-  String get recallNote {
+  /// What a full recall can do, for the question before it. [show] is null for
+  /// a snapshot, which changes everything.
+  String recallNote([String? show]) {
     final ms = fadeMs;
-    return ms == null || ms <= usualFade
-        ? recallDetail
-        : '$recallDetail Levels move in ${ms ~/ 1000} s.';
+    final kept = show == null ? 0 : protectedIn(show);
+    return [
+      recallDetail,
+      if (kept == 1) '1 protected strip stays as it is.',
+      if (kept > 1) '$kept protected strips stay as they are.',
+      if (ms != null && ms > usualFade) 'Levels move in ${ms ~/ 1000} s.',
+    ].join(' ');
   }
 }
 
@@ -100,6 +108,14 @@ abstract class ScenesStore extends ChangeNotifier
   /// How long the levels take, in ms. Null where that cannot be chosen.
   int? get fadeMs => null;
   void setFade(int ms) {}
+
+  /// What the open show can leave as it is on a recall. Empty where that
+  /// cannot be chosen.
+  List<ProtectedStrip> get protectable => const [];
+
+  /// How many of them [show] leaves as they are on this mixer.
+  int protectedIn(String show) => 0;
+  void protect(Set<String> keys, Object captured) {}
 
   LocalRecallNotice? get recallNotice => null;
   void dismissRecallNotice() {}

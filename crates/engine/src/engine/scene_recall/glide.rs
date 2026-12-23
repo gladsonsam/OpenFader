@@ -213,6 +213,15 @@ impl Glide {
             .count() as u16
     }
 
+    /// Levels that arrived without a hand on them.
+    pub(in crate::engine) fn arrived(&self, strip: u16) -> bool {
+        self.rows.contains_key(&strip)
+            && !self
+                .rows
+                .values()
+                .any(|row| row.taken() && row.members.contains(&strip))
+    }
+
     fn moving(&self) -> Vec<&Row> {
         self.rows
             .values()

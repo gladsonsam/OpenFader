@@ -764,6 +764,7 @@ class EngineState {
     resetLocalLibraryStatus();
     scenes = [];
     shows = {};
+    protectedStrips = {};
     devices = [];
     deviceOperationComplete = null;
   }
@@ -1109,6 +1110,9 @@ class EngineState {
 
   List<SceneEntry> scenes = [];
   Map<String, List<String>> shows = {};
+
+  /// Keys of the strips that a recall leaves as they are, by show.
+  Map<String, Set<String>> protectedStrips = {};
   NativeSnapshotsVm? _nativeSnapshots;
   NativeSnapshotsVm? _nativeSnapshotsCaps;
 
@@ -2225,6 +2229,11 @@ class EngineState {
                   if (scene is Map && scene['name'] is String)
                     scene['name'] as String,
               ],
+        };
+        protectedStrips = {
+          for (final show in e['shows'] as List? ?? const [])
+            if (show case {'name': final String name, 'protected': final List keys})
+              name: keys.whereType<String>().toSet(),
         };
         return true;
       case 'native_snapshots':
