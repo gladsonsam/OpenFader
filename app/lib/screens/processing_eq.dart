@@ -986,6 +986,7 @@ class _EqTabState extends State<_EqTab> {
                           store.cmdParam('hpf_slope', value)),
             if (store.paramApplies('provider:hcf_on')) ...[
               _InputPreampControl(
+                  headed: false,
                   store: store,
                   leaf: 'provider:hcf_freq',
                   label: 'High cut',
@@ -1023,6 +1024,7 @@ class _EqTabState extends State<_EqTab> {
               ])
                 if (store.paramMetadata(control.$1)?['hidden'] != true)
                   _InputPreampControl(
+                          headed: false,
                           store: store,
                           leaf: control.$1,
                           label: control.$2,

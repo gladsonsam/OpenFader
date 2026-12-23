@@ -23,9 +23,10 @@ A page only appears if your mixer has that processing for this kind of channel. 
 
 ![The Input page](/screenshots/ipad-2026-11-07/channel-input-framed.png)
 
-- **Gain** sets the preamp gain.
-- **Trim** adjusts the level after the preamp. The **Ø** button next to it flips polarity.
-- **48V** turns phantom power on or off. The app always asks you to confirm first. If the mixer says phantom is not available for this input, the page says **48V unavailable for this source**.
+- **Gain** sets the preamp gain. The bar under it is the level of the input.
+- **Trim** adjusts the level after the preamp. **Ø** flips polarity.
+- **48V** turns phantom power on or off. The app always asks you to confirm first. It is not there for an input without it.
+- **Keep level** changes the gain and moves the faders and sends the other way, so the mix stays as loud as it was. It asks you to check first.
 - **Delay** and **Insert** appear when your mixer has them.
 
 **Source** shows which input feeds the channel. Tap it to choose another one where the mixer allows it, or use [Routing](/docs/routing).

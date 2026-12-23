@@ -505,8 +505,7 @@ class _AutomixWeight extends StatelessWidget {
     return ConsoleSlider(
           key: ValueKey(captured),
           label: 'Weight',
-          compact: true,
-          inline: true,
+          headed: true,
           value: shown(live),
           min: low,
           max: high,

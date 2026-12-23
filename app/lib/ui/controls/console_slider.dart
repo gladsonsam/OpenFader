@@ -1,9 +1,14 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import 'console_drag_area.dart';
 import 'value_entry.dart';
 
+import '../../core/channel_views.dart' show ParameterStep;
 import '../../core/control_reset.dart';
+import '../../core/parameter_marks.dart';
 import '../../design.dart';
 import '../text/console_shrink.dart';
 import '../../palette.dart';
@@ -25,6 +30,20 @@ class ConsoleSlider extends StatefulWidget {
 
   /// Called once when a drag, reset or step finishes.
   final ValueChanged<double>? onChangeEnd;
+
+  /// The name at the left and the value at the right of one line, over a track
+  /// as wide as the control.
+  final bool headed;
+
+  /// Numbers under the track.
+  final ParameterStep? scale;
+
+  /// The level this control sets, in dB full scale, along the track. NaN is
+  /// not known.
+  final ValueListenable<double>? level;
+
+  /// Reads the value under the finger before it is sent.
+  final String Function(double value)? format;
   const ConsoleSlider({
     super.key,
     required this.label,
@@ -46,6 +65,10 @@ class ConsoleSlider extends StatefulWidget {
     this.compact = false,
     this.solidFill = false,
     this.fillFromStart = false,
+    this.headed = false,
+    this.scale,
+    this.level,
+    this.format,
     this.color,
   });
   @override
@@ -208,17 +231,21 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
     ));
     final palette = ConsolePalette.of(context);
     final name = text(widget.label, palette.mutedText);
+    final shown = switch ((_drag, widget.format)) {
+      (final drag?, final format?) => format(drag),
+      _ => widget.text,
+    };
     final value = !widget.showValue
         ? null
         : text(
-            widget.text,
+            shown,
             widget.enabled ? palette.text : palette.mutedText,
             FontWeight.w600,
           );
     Widget entry(Widget child) => Semantics(
       button: type != null,
       enabled: widget.enabled,
-      label: '${widget.label}, ${widget.text}',
+      label: '${widget.label}, $shown',
       hint: type == null ? null : 'Activate to type a value',
       excludeSemantics: true,
       child: InkWell(
@@ -234,6 +261,54 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
         ),
       ),
     );
+    if (widget.headed) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: entry(
+                  Row(
+                    spacing: AppDesign.spaceSm,
+                    children: [
+                      Expanded(child: name),
+                      ?value,
+                    ],
+                  ),
+                ),
+              ),
+              ?trailing,
+            ],
+          ),
+          track,
+          if (widget.level case final level?)
+            ExcludeSemantics(
+              child: CustomPaint(
+                size: const Size(double.infinity, AppDesign.spaceMd),
+                painter: _LevelPainter(palette, level),
+              ),
+            ),
+          if (widget.scale case final scale?)
+            ExcludeSemantics(
+              child: CustomPaint(
+                size: Size(
+                  double.infinity,
+                  MediaQuery.textScalerOf(context).scale(AppDesign.microText) *
+                          AppDesign.textHeight +
+                      AppDesign.spaceXs,
+                ),
+                painter: _ScalePainter(
+                  palette,
+                  scale,
+                  MediaQuery.textScalerOf(context),
+                ),
+              ),
+            ),
+        ],
+      );
+    }
     final heading = entry(
       Column(
         mainAxisSize: MainAxisSize.min,
@@ -278,6 +353,89 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
     );
   }
 }
+
+/// The level under the track, over the same width.
+class _LevelPainter extends CustomPainter {
+  static const _floor = -60.0;
+  static const _steps = [(-12.0, 0), (-6.0, 1), (0.0, 2)];
+  final ConsolePalette palette;
+  final ValueListenable<double> level;
+  _LevelPainter(this.palette, this.level) : super(repaint: level);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const height = AppDesign.spaceXs;
+    final bar = Rect.fromLTWH(
+      _inset,
+      (size.height - height) / 2,
+      size.width - 2 * _inset,
+      height,
+    );
+    canvas.clipRRect(
+      RRect.fromRectAndRadius(bar, const Radius.circular(height / 2)),
+    );
+    canvas.drawRect(bar, Paint()..color = palette.groove(palette.panel));
+    final now = level.value;
+    if (!now.isFinite) return;
+    final colors = [palette.meterGreen, palette.meterAmber, palette.meterRed];
+    var from = _floor;
+    double x(double db) => bar.left + bar.width * (1 - db / _floor);
+    for (final (to, color) in _steps) {
+      if (now <= from) break;
+      canvas.drawRect(
+        Rect.fromLTRB(x(from), bar.top, x(now < to ? now : to), bar.bottom),
+        Paint()..color = colors[color],
+      );
+      from = to;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LevelPainter old) =>
+      old.palette != palette || old.level != level;
+}
+
+class _ScalePainter extends CustomPainter {
+  final ConsolePalette palette;
+  final ParameterStep scale;
+  final TextScaler scaler;
+  const _ScalePainter(this.palette, this.scale, this.scaler);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final travel = size.width - 2 * _inset;
+    if (travel <= 0) return;
+    // Room for a sign, two digits and some air.
+    final spacing = scaler.scale(AppDesign.microText) * 2.5;
+    for (final (at, label) in parameterMarks(scale, travel, spacing)) {
+      final text = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: AppDesign.type(AppDesign.microText, color: palette.mutedText),
+        ),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      )..layout();
+      final left = _inset + travel * at - text.width / 2;
+      text.paint(
+        canvas,
+        Offset(
+          left.clamp(0, math.max(0, size.width - text.width)).toDouble(),
+          size.height - text.height,
+        ),
+      );
+      text.dispose();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ScalePainter old) =>
+      old.palette != palette || old.scale != scale || old.scaler != scaler;
+}
+
+/// From the end of a track to the middle of its cap there.
+const _inset = 12.0;
 
 class _ConsoleSliderPainter extends CustomPainter {
   final ConsolePalette palette;

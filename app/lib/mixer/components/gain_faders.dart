@@ -1,11 +1,10 @@
-import 'dart:math' as math;
-
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/channel_views.dart'
     show ParameterStep, ParameterStepValues, parameterStep;
 import '../../core/gain_fader.dart';
+import '../../core/parameter_marks.dart';
 import '../../ui/console.dart';
 import '../controller.dart';
 import '../design.dart';
@@ -17,53 +16,14 @@ Future<void> showGainFaders(
   MixerController controller,
 ) async => controller.startGain();
 
-/// The scale of a gain, with zero and both limits on it. Positions follow the
-/// steps of the input, even where the first of them is a fraction.
+/// The scale of a gain beside its fader.
 class GainMarks extends FaderMarks {
   final ParameterStep step;
   const GainMarks(this.step);
 
-  static String number(ParameterStep step, double db) {
-    final text = db
-        .abs()
-        .toStringAsFixed(step.decimals)
-        .replaceFirst(RegExp(r'\.0+$'), '');
-    return db > 0
-        ? '+$text'
-        : db < 0
-        ? '−$text'
-        : text;
-  }
-
   @override
-  Iterable<(double, String)> at(double travel, double spacing) sync* {
-    final span = step.max - step.min;
-    final gap = spacing * span / travel;
-    // Twice the least distance, so that the numbers stay calm.
-    final minimum = math.max(step.size, gap * 2);
-    final base = math
-        .pow(10, (math.log(minimum) / math.ln10).floor())
-        .toDouble();
-    final interval =
-        const [
-          1,
-          2,
-          5,
-          10,
-        ].firstWhere((unit) => unit * base >= minimum, orElse: () => 10) *
-        base;
-    (double, String) mark(double db) =>
-        ((db - step.min) / span, number(step, db));
-    yield mark(step.min);
-    var last = step.min;
-    for (var i = (step.min / interval).ceil(); i * interval < step.max; i++) {
-      final db = step.snap(i * interval);
-      if (db - last < gap || step.max - db < gap) continue;
-      last = db;
-      yield mark(db);
-    }
-    yield mark(step.max);
-  }
+  Iterable<(double, String)> at(double travel, double spacing) =>
+      parameterMarks(step, travel, spacing);
 
   @override
   bool operator ==(Object other) => other is GainMarks && other.step == step;
@@ -255,7 +215,7 @@ class _GainFaderCellState extends State<GainFaderCell> {
       final next = step.snap(db + (up ? step.size : -step.size));
       return (next - db).abs() < step.size / 2
           ? null
-          : '${GainMarks.number(step, next)} dB';
+          : '${parameterMark(step, next)} dB';
     }
 
     final phantom =

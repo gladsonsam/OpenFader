@@ -633,7 +633,6 @@ class _InputTab extends StatelessWidget {
       ],
     );
 
-    const preampKeyWidth = AppDesign.touchTarget * 1.25;
     Widget phantomKey(BuildContext context) => Tooltip(
         message:
             phantomReason ??
@@ -644,7 +643,7 @@ class _InputTab extends StatelessWidget {
                 : '48V off'),
         child: ConsoleKey(
           label: '48V',
-          width: preampKeyWidth,
+          expand: true,
           horizontalPadding: AppDesign.spaceXs,
           toggle: phantom == true,
           on: phantom == true,
@@ -667,7 +666,7 @@ class _InputTab extends StatelessWidget {
         message: pre.invert ? 'Polarity inverted' : 'Polarity normal',
         child: ConsoleKey(
           label: 'Ø',
-          width: preampKeyWidth,
+          expand: true,
           horizontalPadding: AppDesign.spaceXs,
           toggle: true,
           on: pre.invert,
@@ -686,7 +685,12 @@ class _InputTab extends StatelessWidget {
     );
     final compensate = compensation == null || compensationField == null
         ? null
-        : ConsoleIconButton(label: 'Gain compensation', onPressed: () {
+        : ConsoleKey(
+            label: 'Keep level',
+            semanticLabel: 'Gain compensation',
+            expand: true,
+            horizontalPadding: AppDesign.spaceXs,
+            onPressed: () {
               if (input !=
                       (
                         store.connectionEpoch,
@@ -697,7 +701,15 @@ class _InputTab extends StatelessWidget {
                 return;
               }
               _reviewGain(context, compensation, store.displayName);
-            }, child: const Icon(Icons.balance_outlined, size: AppDesign.iconSize));
+            },
+          );
+
+    // Equal keys in one row, whatever this input has.
+    final preampKeys = <Widget>[
+      if (store.paramApplies('polarity')) polarityKey,
+      if (hasPhantom) phantomKey(context),
+      ?compensate,
+    ];
 
     final preampControls = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -722,49 +734,28 @@ class _InputTab extends StatelessWidget {
               leaf: 'gain',
               label: gainLabel,
               onFocus: onFocus,
-              trailing: compensationField == 'gain' ? compensate : null,
+              level: store.levelDb,
             ),
         ],
-        if (store.paramApplies('trim')) ...[
-          LayoutBuilder(
-            builder: (context, box) {
-              final phantom = hasPhantom
-                  ? phantomKey(context)
-                  : null;
-              final keys = Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: AppDesign.spaceSm,
-                children: [
-                  if (compensationField == 'trim') ?compensate,
-                  polarityKey,
-                  ?phantom,
-                ],
-              );
-              // Beside the keys a narrow card has no room for the name.
-              final narrow = box.maxWidth < AppDesign.touchTarget * 5;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: AppDesign.spaceSm,
-                children: [
-                  _InputPreampControl(
-                    store: store,
-                    leaf: 'trim',
-                    label:
-                        trimLabel is String &&
-                            trimLabel.isNotEmpty &&
-                            trimLabel != 'trim'
-                        ? trimLabel
-                        : 'Trim',
-                    onFocus: onFocus,
-                    trailing: narrow ? null : keys,
-                  ),
-                  if (narrow)
-                    Align(alignment: Alignment.centerRight, child: keys),
-                ],
-              );
-            },
+        if (store.paramApplies('trim'))
+          _InputPreampControl(
+            store: store,
+            leaf: 'trim',
+            label:
+                trimLabel is String &&
+                    trimLabel.isNotEmpty &&
+                    trimLabel != 'trim'
+                ? trimLabel
+                : 'Trim',
+            onFocus: onFocus,
+            // Without a gain the level is that of the trim.
+            level: hasGain ? null : store.levelDb,
           ),
-        ],
+        if (preampKeys.isNotEmpty)
+          Row(
+            spacing: AppDesign.spaceSm,
+            children: [for (final key in preampKeys) Expanded(child: key)],
+          ),
         if (store.paramApplies('provider:input_balance')) ...[
           _InputPreampControl(
             store: store,
@@ -782,17 +773,6 @@ class _InputTab extends StatelessWidget {
             onFocus: onFocus,
           ),
         ],
-        // Without a trim row the keys share a row of their own.
-        if (!store.paramApplies('trim') &&
-            (store.paramApplies('polarity') || hasPhantom))
-          Wrap(
-            spacing: AppDesign.spaceSm,
-            runSpacing: AppDesign.spaceSm,
-            children: [
-              if (store.paramApplies('polarity')) polarityKey,
-              if (hasPhantom) phantomKey(context),
-            ],
-          ),
         if (reading && hasGain)
           const ConsoleText(
             'Reading the preamp',
@@ -806,15 +786,13 @@ class _InputTab extends StatelessWidget {
 
     final signalPathControls = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceSm,
       children: [
-        if (store.hasDelay) ...[
-          _InputDelayControl(store: store, onFocus: onFocus),
-          if (hasInsert) const SizedBox(height: 12),
-        ],
+        if (store.hasDelay) _InputDelayControl(store: store, onFocus: onFocus),
         // Native delay leaves without a structured unit codec (X32
         // `delay/time` 0.3..500 ms, protocol reference v4.09-02): generic direct
         // control where the provider range proves valid, never a codec.
-        if (!store.hasDelay && store.paramApplies('delay_ms')) ...[
+        if (!store.hasDelay && store.paramApplies('delay_ms'))
           _InputPreampControl(
             store: store,
             leaf: 'delay_ms',
@@ -822,8 +800,6 @@ class _InputTab extends StatelessWidget {
             onFocus: onFocus,
             trailing: _delayOnButton(store),
           ),
-          const SizedBox(height: 12),
-        ],
         if (store.inputInserts.isNotEmpty)
           _InsertRow(
             key: ValueKey((
@@ -834,12 +810,8 @@ class _InputTab extends StatelessWidget {
             store: store,
           ),
         // Provider-labelled simple insert controls supplement the richer surface.
-        if (store.inputInserts.isEmpty && store.paramApplies('insert_on')) ...[
+        if (store.inputInserts.isEmpty && store.paramApplies('insert_on'))
           onOffRow('insert_on', twoInserts ? 'Pre insert' : 'Insert'),
-          if (store.paramApplies('insert_sel') ||
-              store.paramApplies('provider:insert_position'))
-            const SizedBox(height: 8),
-        ],
         if (store.inputInserts.isEmpty)
           for (final (leaf, label) in [
             ('insert_sel', twoInserts ? 'Pre insert effect' : 'Insert source'),
@@ -849,12 +821,9 @@ class _InputTab extends StatelessWidget {
             ('provider:post_insert_sel', 'Post insert effect'),
           ])
             if (leaf == 'provider:post_insert_on') ...[
-              if (twoInserts) ...[
-                onOffRow(leaf, label),
-                const SizedBox(height: 8),
-              ],
+              if (twoInserts) onOffRow(leaf, label),
             ] else if (store.paramApplies(leaf) &&
-                parameterChoices(store.paramMetadata(leaf)).isNotEmpty) ...[
+                parameterChoices(store.paramMetadata(leaf)).isNotEmpty)
               _ParameterChoices(
                 store: store,
                 leaf: leaf,
@@ -862,8 +831,6 @@ class _InputTab extends StatelessWidget {
                 fallback: '–',
                 onChanged: (value) => store.cmdParam(leaf, value),
               ),
-              const SizedBox(height: 8),
-            ],
       ],
     );
 
@@ -1221,11 +1188,9 @@ class _InputDelayControl extends StatelessWidget {
       children: [
         ConsoleSlider(
           label: 'Delay',
-          compact: true,
-          inline: true,
+          headed: true,
           fillFromStart: true,
           solidFill: true,
-          color: ConsolePalette.of(context).success,
           value: snapshot?.value ?? 0,
           min: snapshot?.min ?? 0,
           max: snapshot?.max ?? 1,
@@ -1269,6 +1234,12 @@ class _InputPreampControl extends StatelessWidget {
   final String leaf, label, section;
   final ValueChanged<ChannelFocus> onFocus;
   final Widget? trailing;
+
+  /// One of the rows of the Input page, over its full width with a scale.
+  final bool headed;
+
+  /// The level it sets.
+  final ValueListenable<double>? level;
   const _InputPreampControl({
     required this.store,
     required this.leaf,
@@ -1276,6 +1247,8 @@ class _InputPreampControl extends StatelessWidget {
     required this.onFocus,
     this.section = 'Input',
     this.trailing,
+    this.headed = true,
+    this.level,
   });
 
   @override
@@ -1352,7 +1325,11 @@ class _InputPreampControl extends StatelessWidget {
       label: label,
       compact: true,
       inline: true,
-      color: leaf == 'gain' ? palette.mute : palette.success,
+      headed: headed,
+      scale: headed ? increment : null,
+      level: level,
+      format: (v) => readout(increment?.snap(v) ?? v),
+      color: headed ? null : palette.success,
       fillFromStart: true,
       solidFill: true,
       value: value != null && value.isFinite ? value : range?.min ?? 0,
