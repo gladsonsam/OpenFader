@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Effects read at the same time, by drivers that read one as a whole.
+const FX_SLOTS_AT_ONCE: usize = 2;
+
 impl Engine {
     // ================= R2: FX =================
 
@@ -98,6 +101,9 @@ impl Engine {
         if self.active_drv().fx_flavor() == FxFlavor::Numbered {
             let generation = self.connection_gen.load(Ordering::Acquire);
             let drv = self.active_drv();
+            if drv.reads_fx_together() {
+                return self.refresh_fx_together(drv.as_ref(), generation).await;
+            }
             for slot in 1..=drv.fx_slot_count() as u8 {
                 if self.connection_gen.load(Ordering::Acquire) != generation {
                     return;
@@ -176,6 +182,75 @@ impl Engine {
         if generation == self.connection_gen.load(Ordering::Acquire) && started >= sync.epoch {
             *self.fx_cache.write().unwrap() = rows;
         }
+    }
+
+    /// First the types of the whole rack, then the values of each effect. The
+    /// FX poll reads what gets lost.
+    async fn refresh_fx_together(&self, drv: &dyn DynDriver, generation: u64) {
+        use futures::StreamExt;
+        if self.writes_in_flight.load(Ordering::Relaxed) != 0 {
+            self.fx_refill_requested.store(true, Ordering::Release);
+            return;
+        }
+        let slots = 1..=drv.fx_slot_count() as u8;
+        let started = Instant::now();
+        let mut types = Vec::new();
+        for slot in slots.clone() {
+            types.push(drv.fx_type_index(slot));
+        }
+        let types = futures::future::join_all(types).await;
+        if self.connection_gen.load(Ordering::Acquire) != generation {
+            return;
+        }
+        let known: Vec<(u8, u8)> = slots
+            .zip(types)
+            .filter_map(|(slot, effect)| Some((slot, effect?)))
+            .collect();
+        let shown = known
+            .iter()
+            .map(|(slot, effect)| (*slot, "_fx_type".to_string(), f32::from(*effect)))
+            .collect();
+        self.apply_fx_received(shown, started);
+        let mut reads = Vec::new();
+        for (slot, effect) in known {
+            reads.push(self.read_fx_together(drv, generation, slot, effect));
+        }
+        futures::stream::iter(reads)
+            .buffer_unordered(FX_SLOTS_AT_ONCE)
+            .collect::<Vec<()>>()
+            .await;
+    }
+
+    async fn read_fx_together(&self, drv: &dyn DynDriver, generation: u64, slot: u8, effect: u8) {
+        // Whether the slot still holds this effect, and all of its values.
+        let row = || {
+            let cache = self.fx_cache.read().unwrap();
+            let row = cache.iter().find(|r| r.slot == slot)?;
+            (drv.fx_type_index_for_slot(slot, &row.fx_type) == Some(effect)).then(|| {
+                let count = drv.fx_type_param_count_for_slot(slot, effect).unwrap_or(0);
+                (1..=count).all(|n| row.params.contains_key(&format!("par{n:02}")))
+            })
+        };
+        if self.connection_gen.load(Ordering::Acquire) != generation || row() != Some(false) {
+            return;
+        }
+        // A write goes first. The rest of the rack follows it.
+        if self.writes_in_flight.load(Ordering::Relaxed) != 0 {
+            self.fx_refill_requested.store(true, Ordering::Release);
+            return;
+        }
+        let started = Instant::now();
+        let Ok(values) = drv.read_fx_slot(slot, effect).await else {
+            return;
+        };
+        if self.connection_gen.load(Ordering::Acquire) != generation || row().is_none() {
+            return;
+        }
+        let values = values
+            .into_iter()
+            .map(|(index, value)| (slot, format!("_fx_par{:02}", index + 1), value))
+            .collect();
+        self.apply_fx_received(values, started);
     }
 
     /// Connect-time FX seed: in-memory Design rows, honest placeholders

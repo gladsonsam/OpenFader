@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// The type or a value of an effect, sent as part of the whole rack.
+fn is_fx_id(param: &str) -> bool {
+    param == "_fx_type" || param.starts_with("_fx_par")
+}
+
 impl Engine {
     /// Retire all shared observations after an unscoped native control write.
     /// The provider may have changed any strip or FX model; no cached value
@@ -118,6 +123,9 @@ impl Engine {
         query_started: Option<Instant>,
     ) {
         self.apply_received_inner(ch, param, pv, received, query_started, &mut |ch, param| {
+            if is_fx_id(param) {
+                return self.broadcast(self.fx_message_cached());
+            }
             // Desk-evidenced by construction (poll read or desk push
             // `apply_received` is never called with a write fallback): every
             // emitted key is explicitly marked `verified` (see `authority`).
@@ -142,6 +150,7 @@ impl Engine {
     ) {
         let generation = self.connection_gen.load(Ordering::Acquire);
         let mut changed = BTreeMap::<u16, HashSet<String>>::new();
+        let mut fx_changed = false;
         for update in updates {
             if self.active_driver() != driver || self.reads_suspended.load(Ordering::Acquire) {
                 continue;
@@ -156,12 +165,39 @@ impl Engine {
                 update.received_at,
                 None,
                 &mut |strip, param| {
-                    changed.entry(strip).or_default().insert(param.to_string());
+                    if is_fx_id(param) {
+                        fx_changed = true;
+                    } else {
+                        changed.entry(strip).or_default().insert(param.to_string());
+                    }
                 },
             );
         }
+        if fx_changed {
+            self.broadcast(self.fx_message_cached());
+        }
         if !changed.is_empty() {
             self.publish_params(generation, &changed);
+        }
+    }
+
+    /// Apply effect values `(slot, id, value)` that were read at the same time,
+    /// and show them in one message.
+    pub(super) fn apply_fx_received(&self, values: Vec<(u8, String, f32)>, started: Instant) {
+        let received = Instant::now();
+        let mut changed = false;
+        for (slot, id, value) in values {
+            self.apply_received_inner(
+                slot.into(),
+                &id,
+                &ParamValue::Float(value),
+                received,
+                Some(started),
+                &mut |_, _| changed = true,
+            );
+        }
+        if changed {
+            self.broadcast(self.fx_message_cached());
         }
     }
 
@@ -292,7 +328,7 @@ impl Engine {
         let revision = sync.revision;
         sync.received.insert(key, (received, revision));
         // Internal provider IDs bridge already-existing typed library events.
-        if param == "_fx_type" || param.starts_with("_fx_par") {
+        if is_fx_id(param) {
             let ParamValue::Float(value) = pv else {
                 return;
             };
@@ -333,7 +369,7 @@ impl Engine {
             };
             drop(cache);
             if changed && !self.active_drv().guarded_fx_parameters() {
-                self.broadcast(self.fx_message_cached());
+                publish(ch, param);
             }
             return;
         }

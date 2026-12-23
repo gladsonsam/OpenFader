@@ -175,7 +175,7 @@ impl Engine {
                 self.hydrating
                     .compare_exchange(generation, 0, Ordering::AcqRel, Ordering::Acquire);
         }
-        tokio::join!(self.fill_rest(generation), self.load_later(generation));
+        self.fill_rest(generation).await;
     }
 
     /// What follows the values of the strips.
@@ -194,16 +194,19 @@ impl Engine {
         // the initial fill already streamed bus/subgroup/main master levels.
         self.refresh_fx_cache().await;
         self.broadcast(self.fx_message().await);
-        self.broadcast(self.routing_message().await);
-        let sampled = Instant::now();
-        let masters = self.masters_snapshot().await;
-        if self.connection_gen.load(Ordering::Acquire) != generation {
-            return;
-        }
-        let sync = self.sync_state.lock().unwrap();
-        for frame in masters {
-            self.broadcast_reconciled(frame, &sync, sampled);
-        }
+        let masters = async {
+            self.broadcast(self.routing_message().await);
+            let sampled = Instant::now();
+            let masters = self.masters_snapshot().await;
+            if self.connection_gen.load(Ordering::Acquire) != generation {
+                return;
+            }
+            let sync = self.sync_state.lock().unwrap();
+            for frame in masters {
+                self.broadcast_reconciled(frame, &sync, sampled);
+            }
+        };
+        tokio::join!(masters, self.load_later(generation));
     }
 
     /// Read what the load left out, now that the mixer is ready. The poller

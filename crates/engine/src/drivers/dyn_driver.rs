@@ -1351,6 +1351,15 @@ pub trait DynDriver: Send + Sync {
         let _ = effect;
         self.get_fx_param(slot, param).await
     }
+    /// Whether [`read_fx_slot`](Self::read_fx_slot) works.
+    fn reads_fx_together(&self) -> bool {
+        false
+    }
+    /// All values of this effect as `(index, value)`. One whose reply got lost
+    /// is left out. An error when the slot holds another effect.
+    async fn read_fx_slot(&self, _slot: u8, _effect: u8) -> anyhow::Result<Vec<(u8, f32)>> {
+        anyhow::bail!("{}: effects are read value by value", self.name())
+    }
     /// FX rack flavor behind the `FxSetType`/`FxParam`/recall write paths.
     fn fx_flavor(&self) -> FxFlavor {
         FxFlavor::None
