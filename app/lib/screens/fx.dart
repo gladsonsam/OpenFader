@@ -1537,7 +1537,7 @@ class _FxPick extends StatelessWidget {
               child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
           ),
-          const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
+          const ConsoleSelectArrow(),
         ],
       ),
     ),

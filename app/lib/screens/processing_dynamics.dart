@@ -598,12 +598,7 @@ class _ChoiceKey extends StatelessWidget {
             label: label,
             semanticLabel: '$label, $shown',
             unavailableReason: '$label is not available now',
-            glyph: Row(mainAxisSize: MainAxisSize.min, children: [
-              Flexible(
-                  child:
-                      ConsoleShrink(child: Text(shown, maxLines: 1, overflow: TextOverflow.ellipsis))),
-              const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
-            ]),
+            glyph: ConsoleSelectFace(shown),
             onPressed: !enabled
                 ? null
                 : () async {

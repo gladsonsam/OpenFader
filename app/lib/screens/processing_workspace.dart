@@ -113,13 +113,8 @@ class _ValueKey extends StatelessWidget {
       expand: true,
       label: value,
       semanticLabel: '$label, $value',
-      horizontalPadding: AppDesign.spaceSm,
-      glyph: Row(mainAxisSize: MainAxisSize.min, children: [
-        Flexible(
-            child: ConsoleShrink(child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis))),
-        if (linked) const _LinkedEditIcon(),
-        const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
-      ]),
+      glyph: ConsoleSelectFace(value,
+          mark: linked ? const _LinkedEditIcon() : null),
       onPressed: onTap);
 }
 

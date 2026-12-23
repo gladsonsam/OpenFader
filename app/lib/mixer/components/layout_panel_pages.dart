@@ -441,7 +441,7 @@ class _OtherMixers extends StatelessWidget {
           builder: (anchor) => ConsoleButton(
             label: 'Differs per mixer',
             icon: Icons.call_split,
-            trailing: const ConsoleEndIcon(Icons.arrow_drop_down),
+            trailing: const ConsoleSelectArrow(),
             size: ConsoleButtonSize.regular,
             onPressed: () => _choose(anchor),
           ),

@@ -281,7 +281,15 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
 
   /// Opens the next and previous snapshot, where the mixer has them.
   final VoidCallback? steps;
-  const NativeLibrarySection({super.key, required this.store, this.steps});
+
+  /// Keeps the place of [steps] while they cannot be used for a moment.
+  final bool showSteps;
+  const NativeLibrarySection({
+    super.key,
+    required this.store,
+    this.steps,
+    this.showSteps = false,
+  });
 
   Future<void> _confirm(
     BuildContext context,
@@ -724,6 +732,30 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
         : _summary(view);
     return ConsoleGroup(
       title: view?.label ?? 'Mixer snapshots',
+      // Beside the name, so that nothing under it moves when the list has been
+      // read and these are known.
+      end: SizedBox(
+        height: AppDesign.touchTarget,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (view != null || issue)
+              ConsoleIconButton(
+                label: 'Snapshot details',
+                onPressed: busy ? null : () => _details(context),
+                child: const Icon(Icons.info_outline),
+              ),
+            if (view != null && _actions(context, view).isNotEmpty)
+              Builder(
+                builder: (anchor) => ConsoleIconButton(
+                  label: 'Snapshot actions',
+                  onPressed: busy ? null : () => _more(anchor, view),
+                  child: const Icon(Icons.more_horiz),
+                ),
+              ),
+          ],
+        ),
+      ),
       children: [
         ConsoleBusyBar(busy: busy),
         ConsoleNavigationTile(
@@ -750,30 +782,15 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
               expand: true,
               onPressed: busy ? store.cancelNativeAction : () => _load(context),
             ),
-            if (view != null || issue)
-              ConsoleKey(
-                label: 'Details',
-                semanticLabel: 'Snapshot details',
-                icon: Icons.info_outline,
-                expand: true,
-                onPressed: () => _details(context),
-              ),
-            if (view != null && _actions(context, view).isNotEmpty)
-              Builder(
-                builder: (anchor) => ConsoleKey(
-                  label: 'More',
-                  semanticLabel: 'Snapshot actions',
-                  icon: Icons.more_horiz,
-                  expand: true,
-                  onPressed: busy ? null : () => _more(anchor, view),
-                ),
-              ),
-            if (steps case final steps?)
+            if (steps != null || showSteps)
               ConsoleKey(
                 label: 'Snapshot steps',
                 icon: Icons.view_carousel_outlined,
                 expand: true,
-                onPressed: steps,
+                onPressed: busy ? null : steps,
+                unavailableReason: busy
+                    ? 'Wait until this is done'
+                    : 'The mixer is not connected',
               ),
           ],
         ),

@@ -290,8 +290,10 @@ class _InputTab extends StatelessWidget {
                         const SizedBox(width: AppDesign.spaceSm),
                       ],
                       Expanded(
-                        child:
-                            ConsoleSelect<
+                        // The reason comes on a tap, so that nothing under it moves.
+                        child: ConsoleReasonTap(
+                            reason: patch.unavailableReason,
+                            child: ConsoleSelect<
                               (ChannelInputSourceVm, ChannelInputSourceChoice)?
                             >(
                               expand: true,
@@ -324,15 +326,10 @@ class _InputTab extends StatelessWidget {
                                       }
                                     }
                                   : null,
-                            ),
+                            )),
                       ),
                     ],
                   ),
-                  if (patch.unavailableReason != null)
-                    ConsoleText(
-                      patch.unavailableReason!,
-                      role: ConsoleTextRole.body,
-                    ),
                   const SizedBox(height: AppDesign.spaceSm),
                 ],
                 if (!valid)

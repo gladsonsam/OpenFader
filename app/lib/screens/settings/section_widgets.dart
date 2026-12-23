@@ -193,8 +193,12 @@ class _ActionRow extends StatelessWidget {
   final bool danger;
   final IconData icon;
   final FutureOr<void> Function() onTap;
+
+  /// Why it cannot be used now. The key stays, dimmed, and tells it on a tap.
+  final String? unavailableReason;
   const _ActionRow({
     required this.label,
+    this.unavailableReason,
     this.desc,
     this.danger = false,
     this.icon = Icons.chevron_right,
@@ -204,14 +208,25 @@ class _ActionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
+    final reason = unavailableReason;
     return _Findable(
       label: label,
-      child: _KeyBody(
-        label: label,
-        desc: desc,
-        foreground: danger ? p.readable(p.mute) : null,
-        end: _EndIcon(icon),
-        onTap: () => _runSettingsAction(context, onTap),
+      child: ConsoleReasonTap(
+        reason: reason,
+        child: _KeyBody(
+          label: label,
+          desc: desc,
+          foreground: reason != null
+              ? p.mutedText
+              : danger
+              ? p.readable(p.mute)
+              : null,
+          end: _EndIcon(icon),
+          hint: reason,
+          onTap: reason != null
+              ? null
+              : () => _runSettingsAction(context, onTap),
+        ),
       ),
     );
   }
@@ -228,7 +243,11 @@ class _KeyBody extends StatelessWidget {
   /// Empty space [end] has at its own right end.
   final double endAir;
   final VoidCallback? onTap;
+
+  /// Read out with the name, where it cannot be used.
+  final String? hint;
   const _KeyBody({
+    this.hint,
     required this.label,
     this.desc,
     this.foreground,
@@ -243,6 +262,8 @@ class _KeyBody extends StatelessWidget {
     final p = ConsolePalette.of(context);
     return Semantics(
       button: true,
+      enabled: onTap != null,
+      hint: hint,
       selected: selected,
       child: Material(
         color: p.keyFill,

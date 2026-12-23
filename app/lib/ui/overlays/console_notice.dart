@@ -87,16 +87,53 @@ class ConsoleNotice {
       );
 }
 
+/// Something that lies in the place of the notices for as long as it lasts,
+/// such as the progress of a recall with its Stop. Each [ConsoleNoticeSlot]
+/// under it shows it.
+class ConsoleBarCover extends InheritedWidget {
+  final Widget cover;
+  const ConsoleBarCover({super.key, required this.cover, required super.child});
+
+  /// [child] with the cover over it.
+  static Widget over(
+    BuildContext context,
+    Widget child, {
+    BorderRadius corners = BorderRadius.zero,
+  }) {
+    final cover = context
+        .dependOnInheritedWidgetOfExactType<ConsoleBarCover>()
+        ?.cover;
+    return cover == null
+        ? child
+        : Stack(
+            fit: StackFit.passthrough,
+            children: [
+              child,
+              Positioned.fill(
+                child: ClipRRect(borderRadius: corners, child: cover),
+              ),
+            ],
+          );
+  }
+
+  @override
+  bool updateShouldNotify(ConsoleBarCover old) => old.cover != cover;
+}
+
 /// Marks the place where notices appear: over a toolbar, so they move nothing
 /// and never cover a fader. The last one shown wins.
 class ConsoleNoticeSlot extends StatefulWidget {
   final Widget child;
+
+  /// False where a smaller part of it shows a [ConsoleBarCover].
+  final bool covers;
 
   /// Of the notice, where the place has round corners.
   final BorderRadius corners;
   const ConsoleNoticeSlot({
     super.key,
     this.corners = BorderRadius.zero,
+    this.covers = true,
     required this.child,
   });
 
@@ -155,7 +192,9 @@ class _ConsoleNoticeSlotState extends State<ConsoleNoticeSlot> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) => widget.covers
+      ? ConsoleBarCover.over(context, widget.child, corners: widget.corners)
+      : widget.child;
 }
 
 final _shown = Expando<VoidCallback>();
