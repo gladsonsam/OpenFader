@@ -939,7 +939,7 @@ pub const EFFECTS: &[FxEffectDef] = &[
     },
     FxEffectDef {
         code: "AMBI",
-        full: "Ambiance",
+        full: "Ambience",
         params: EffectParams::Table(AMBI),
     },
     FxEffectDef {
@@ -969,7 +969,7 @@ pub const EFFECTS: &[FxEffectDef] = &[
     },
     FxEffectDef {
         code: "VRM",
-        full: "Vintage room",
+        full: "Vintage Room",
         params: EffectParams::Table(VRM),
     },
     FxEffectDef {
