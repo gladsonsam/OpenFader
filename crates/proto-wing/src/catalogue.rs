@@ -184,7 +184,7 @@ pub(crate) const RANGES: &[(&str, f32, f32)] = &[
     ("comp_key_src", 0., sidechain::MAX_SOURCE),
     ("gate_filter_type", 0., 4.),
     ("comp_filter_type", 0., 4.),
-    ("color", 1.0, 12.0),
+    ("color", 1.0, 18.0),
     ("hpf_freq", 20.0, 2000.0),
     ("hpf_slope", 0., 3.),
     ("gain", -3., 45.5),

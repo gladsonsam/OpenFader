@@ -26,7 +26,7 @@ pub const MUTE: &str = "wing:source_mute";
 fn label(param: &str) -> Option<(&'static str, WireKind)> {
     Some(match param {
         NAME => ("name", WireKind::Text(16)),
-        COLOR => ("col", WireKind::Int(1, 18)),
+        COLOR => ("col", WireKind::Color),
         MUTE => ("mute", WireKind::Bool),
         _ => return None,
     })

@@ -47,7 +47,6 @@ pub struct WingDriver {
     generation: AtomicU64,
     native_revision: AtomicU64,
     show_library: Mutex<show_library::State>,
-    color_domains: Mutex<std::collections::HashMap<String, (i32, i32)>>,
     lifecycle: tokio::sync::Mutex<()>,
     shared_reads: shared_reads::SharedReads,
     changes: changes::Changes,
@@ -71,7 +70,6 @@ impl WingDriver {
             generation: AtomicU64::new(0),
             native_revision: AtomicU64::new(0),
             show_library: Mutex::new(show_library::State::default()),
-            color_domains: Mutex::new(std::collections::HashMap::new()),
             lifecycle: tokio::sync::Mutex::new(()),
             shared_reads: Default::default(),
             changes: Default::default(),
@@ -87,12 +85,10 @@ impl WingDriver {
         link.as_ref()
             .is_some_and(|link| catalogue::has_legacy_dynamics_selectors(&link.info.firmware))
     }
-    /// Advance the native barrier under the cache lock and drop cached proof.
+    /// What was proven about the mixer before this no longer holds.
     pub(crate) fn invalidate_native(&self) {
-        let mut cache = self.color_domains.lock().unwrap();
         self.native_revision
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        cache.clear();
     }
     pub fn param_scopes() -> Vec<(&'static str, &'static [openfader_core::StripKind])> {
         presentation::scopes()

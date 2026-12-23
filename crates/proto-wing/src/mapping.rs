@@ -60,6 +60,7 @@ pub const TOPOLOGY: &[StripFamily] = &[
     },
 ];
 pub const STRIPS: usize = 92;
+const COLORS: [i32; 2] = [12, 18];
 pub const OUTPUTS: &[StripKind] = &[StripKind::Bus, StripKind::Main, StripKind::Mtx];
 
 pub fn root(strip: StripId) -> anyhow::Result<(String, StripKind)> {
@@ -93,6 +94,8 @@ pub enum WireKind {
     Float(f32, f32),
     Bool,
     Int(i32, i32),
+    /// Firmware 3.0 has 12 colors and 3.1 has 18.
+    Color,
     Text(usize),
     Enum(&'static [&'static str]),
     /// Read only: 0 while this model is loaded, 2 with the combined one, 1 with
@@ -111,6 +114,21 @@ pub struct Mapping {
 }
 impl Mapping {
     pub fn decode(&self, msg: &OscMessage) -> anyhow::Result<ParamValue> {
+        if matches!(self.kind, WireKind::Color) {
+            // The position in a reply tells which of the two scales it is.
+            return COLORS
+                .iter()
+                .find_map(|&last| {
+                    let scale = Self {
+                        kind: WireKind::Int(1, last),
+                        ..self.clone()
+                    };
+                    scale.decode(msg).ok()
+                })
+                .ok_or_else(|| {
+                    anyhow::anyhow!("WING: invalid color at {}: {:?}", self.path, msg.args)
+                });
+        }
         // WING single-tag events use one arg; queries use sff/sfi. Reject
         // malformed tuples rather than silently interpreting normalized data.
         let arg = match msg.args.as_slice() {
@@ -208,6 +226,11 @@ impl Mapping {
     }
     pub fn encode(&self, value: ParamValue) -> anyhow::Result<OscType> {
         Ok(match (&self.kind, value) {
+            (WireKind::Color, ParamValue::Float(v))
+                if v.fract() == 0.0 && (1.0..=COLORS[1] as f32).contains(&v) =>
+            {
+                OscType::Int(v as i32)
+            }
             (WireKind::Choices(choices), ParamValue::Float(v)) => OscType::String(
                 choices
                     .iter()
@@ -271,7 +294,7 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
             "name".into(),
             WireKind::Text(if kind == StripKind::Dca { 8 } else { 16 }),
         ),
-        "color" => ("col".into(), WireKind::Int(1, 12)),
+        "color" => ("col".into(), WireKind::Color),
         "solo" => ("$solo".into(), WireKind::Bool),
         "pan" if dsp => ("pan".into(), WireKind::Float(-100., 100.)),
         "trim" if dsp => ("in/set/trim".into(), WireKind::Float(-18., 18.)),

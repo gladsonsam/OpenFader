@@ -54,53 +54,9 @@ impl WingDriver {
     }
     pub(crate) async fn read(&self, m: &Mapping) -> anyhow::Result<ParamValue> {
         let session = self.session()?;
-        let generation = self.generation.load(std::sync::atomic::Ordering::Acquire);
-        let native_revision = self
-            .native_revision
-            .load(std::sync::atomic::Ordering::Acquire);
         let msg = self.shared_reads.read(&session, &m.path).await?;
         self.ensure_current(&session)?;
-        let value = if m.path.ends_with("/col")
-            && matches!(m.kind, crate::mapping::WireKind::Int(..))
-        {
-            let cached = self.color_domains.lock().unwrap().get(&m.path).copied();
-            let (min, max) = match cached {
-                Some(domain) => domain,
-                None => {
-                    let def = self.parameter_definition(&m.path).await?;
-                    let crate::native::Kind::Integer { min, max } = def.kind else {
-                        anyhow::bail!("WING: color definition is not integer");
-                    };
-                    self.ensure_current(&session)?;
-                    let mut domains = self.color_domains.lock().unwrap();
-                    ensure!(
-                        self.generation.load(std::sync::atomic::Ordering::Acquire) == generation
-                            && self
-                                .native_revision
-                                .load(std::sync::atomic::Ordering::Acquire)
-                                == native_revision,
-                        "WING: session or native state changed during color definition read"
-                    );
-                    domains.insert(m.path.clone(), (min, max));
-                    (min, max)
-                }
-            };
-            let value = Mapping {
-                path: m.path.clone(),
-                kind: crate::mapping::WireKind::Int(min, max),
-                model: None,
-            }
-            .decode(&msg)?;
-            if let ParamValue::Float(v) = value {
-                ensure!(
-                    (1.0..=12.0).contains(&v),
-                    "WING: color {v} is outside the curated palette; use native console controls"
-                );
-            }
-            value
-        } else {
-            m.decode(&msg)?
-        };
+        let value = m.decode(&msg)?;
         *self.last_control.lock().unwrap() = Some(Instant::now());
         Ok(value)
     }
@@ -144,7 +100,6 @@ impl WingDriver {
     fn drop_link(&self) {
         self.generation
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        self.color_domains.lock().unwrap().clear();
         self.link.write().unwrap().take();
         *self.last_control.lock().unwrap() = None;
     }
