@@ -195,7 +195,6 @@ class _NameEditorState extends State<_NameEditor> {
   }
 
   int _pageVersion = 0;
-  bool _backward = false;
   String? _assignmentPendingId, _assignmentErrorId, _assignmentFailure;
   bool _pending = false, _clipboardActive = false;
   bool _colorSent = false, _statusError = false;
@@ -232,7 +231,7 @@ class _NameEditorState extends State<_NameEditor> {
     FocusScope.of(context).unfocus();
     setState(() {
       _status = null;
-      _transition(backward: false);
+      _pageVersion++;
       _history.add(page);
     });
   }
@@ -254,13 +253,8 @@ class _NameEditorState extends State<_NameEditor> {
     });
   }
 
-  void _transition({required bool backward}) {
-    _backward = backward;
-    _pageVersion++;
-  }
-
   void _popPage() {
-    _transition(backward: true);
+    _pageVersion++;
     _history.removeLast();
   }
 
@@ -1118,7 +1112,7 @@ class _NameEditorState extends State<_NameEditor> {
                           child: AnimatedContainer(
                               duration: MediaQuery.disableAnimationsOf(context)
                                   ? Duration.zero
-                                  : const Duration(milliseconds: 120),
+                                  : ConsoleMotion.press,
                               curve: Curves.easeOutCubic,
                               decoration: BoxDecoration(
                                   color: selected
@@ -1432,10 +1426,6 @@ class _NameEditorState extends State<_NameEditor> {
       builder: (context, _) {
         final p = ConsolePalette.of(context);
         final pageKey = ValueKey(_pageVersion);
-        final direction = _backward ? -1.0 : 1.0;
-        final duration = MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 180);
         final overview = _page == _ChannelPage.overview;
         final rows = _rows;
         final height = widget.icons || widget.colors
@@ -1519,37 +1509,7 @@ class _NameEditorState extends State<_NameEditor> {
                           Flexible(
                               fit: height == null ? FlexFit.loose : FlexFit.tight,
                               child: ClipRect(
-                                  child: AnimatedSwitcher(
-                            duration: duration,
-                            reverseDuration: duration,
-                            switchInCurve: Curves.easeOutCubic,
-                            switchOutCurve: Curves.easeInCubic,
-                            layoutBuilder: (current, previous) => Stack(
-                                fit: height == null
-                                    ? StackFit.loose
-                                    : StackFit.expand,
-                                children: [
-                                  ...previous,
-                                  ?current
-                                ]),
-                            transitionBuilder: (child, animation) {
-                              final incoming = child.key == pageKey;
-                              final offset = Offset(
-                                  (incoming ? direction : -direction) * .08, 0);
-                              return IgnorePointer(
-                                  ignoring: !incoming,
-                                  child: ExcludeSemantics(
-                                      excluding: !incoming,
-                                      child: FadeTransition(
-                                          opacity: animation,
-                                          child: SlideTransition(
-                                              position: Tween<Offset>(
-                                                      begin: offset,
-                                                      end: Offset.zero)
-                                                  .animate(animation),
-                                              child: child))));
-                            },
-                            child: _ChannelPageContents(
+                                  child: _ChannelPageContents(
                                 key: pageKey,
                                 scrollKey: _allIcons ? null : _iconSearch.text,
                                 body: _body(),
@@ -1568,14 +1528,12 @@ class _NameEditorState extends State<_NameEditor> {
                                 statusError: _statusError && !_pending,
                                 onCancel: _clipboardActive && _pending
                                     ? _clipboardStore.cancelChannelProcessing
-                                    : null),
-                          ))),
+                                    : null))),
                         ]))));
       });
 }
 
-/// Each transitioning page keeps its own scroll position/controller until its
-/// outgoing animation finishes. No controller is attached to two viewports.
+/// Each page has a scroll position of its own.
 class _ChannelPageContents extends StatefulWidget {
   final Widget body;
   final String? scrollKey;

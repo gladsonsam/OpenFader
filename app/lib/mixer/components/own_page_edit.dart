@@ -252,7 +252,7 @@ extension OwnPageEdit on OwnPageState {
             if (to < 0 || to > layout.screens - _shown + 1) return;
             hapticTick();
             _goTo(to);
-            await Future<void>.delayed(ConsoleMotion.slide);
+            await WidgetsBinding.instance.endOfFrame;
             if (mounted && gestures.dragging) then();
           });
   }

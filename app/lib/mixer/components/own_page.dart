@@ -188,14 +188,7 @@ class OwnPageState extends State<OwnPage> {
     if (position == null) return;
     final to = (screen * _screenWidth).clamp(0.0, position.maxScrollExtent);
     if ((to - position.pixels).abs() < 1) return;
-    if (MediaQuery.disableAnimationsOf(context)) return position.jumpTo(to);
-    unawaited(
-      position.animateTo(
-        to,
-        duration: ConsoleMotion.slide,
-        curve: Curves.easeOutCubic,
-      ),
-    );
+    position.jumpTo(to);
   }
 
   /// Brings [screen] into view after the next layout, if it is not.
@@ -248,12 +241,14 @@ class OwnPageState extends State<OwnPage> {
           group: tile.control == PieceKind.group ? tile : null,
         ),
     ];
-    controller.store.showStrips({
-      for (final tile in layout.tiles)
-        if (tile.screen >= first && tile.screen < first + _shown)
-          for (final key in [?tile.strip, ...tile.members])
-            ?controller.pieceStrip(key)?.channel,
-    }.toList());
+    controller.store.showStrips(
+      {
+        for (final tile in layout.tiles)
+          if (tile.screen >= first && tile.screen < first + _shown)
+            for (final key in [?tile.strip, ...tile.members])
+              ?controller.pieceStrip(key)?.channel,
+      }.toList(),
+    );
   }
 
   /// Tools stay with a piece that is in sight.
@@ -523,9 +518,7 @@ class OwnPageState extends State<OwnPage> {
     final piece = switch (tile.control) {
       // Only to look at. On the others a hand rests, so they are held by the
       // name, and buttons can act while they are held.
-      PieceKind.meter ||
-      PieceKind.meters ||
-      PieceKind.eq => HoldToEdit(
+      PieceKind.meter || PieceKind.meters || PieceKind.eq => HoldToEdit(
         controller: controller,
         onEdit: () => edit.beginAtPiece(tile),
         child: view,
@@ -582,10 +575,9 @@ class _PageNames extends ConsoleSharedFit {
     return _size = [
       AppDesign.controlLabel,
       for (final MapEntry(key: name, value: room) in rooms.entries)
-        ConsoleSharedFit(
-          {name},
-          leastSize: leastSize,
-        ).size(context, full, room),
+        ConsoleSharedFit({
+          name,
+        }, leastSize: leastSize).size(context, full, room),
     ].reduce(math.min);
   }
 }
