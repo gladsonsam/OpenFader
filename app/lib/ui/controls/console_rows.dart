@@ -106,7 +106,6 @@ class ConsoleChoicesRow<T> extends StatelessWidget {
   final String label;
   final List<(T, String)> options;
   final T? selected;
-  final Color? onColor;
 
   /// Told on a tap while nothing can be chosen.
   final String? unavailableReason;
@@ -120,7 +119,6 @@ class ConsoleChoicesRow<T> extends StatelessWidget {
     required this.options,
     required this.selected,
     required this.onSelected,
-    this.onColor,
     this.unavailableReason,
     this.semanticLabel,
   });
@@ -136,11 +134,10 @@ class ConsoleChoicesRow<T> extends StatelessWidget {
             expand: true,
             toggle: true,
             on: value == selected,
-            onColor: onColor,
+            outlined: true,
             label: name,
             semanticLabel: '${semanticLabel ?? label}, $name',
             unavailableReason: unavailableReason,
-            tone: ConsoleKeyTone.accent,
             horizontalPadding: AppDesign.spaceXs,
             onPressed: switch (onSelected) {
               final change? => () {
