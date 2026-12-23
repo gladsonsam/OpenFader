@@ -256,16 +256,16 @@ impl WingDriver {
         };
         Ok(s.clone())
     }
-    async fn defs_for(
-        &self,
-        session: &Arc<OscSession>,
+    /// The settings of this model among the live definitions, if they are the
+    /// registered ones.
+    fn known_defs(
+        defs: Vec<Definition>,
         base: &str,
         version: u32,
         family: &str,
         d: Domain,
         model: &str,
     ) -> anyhow::Result<Vec<Definition>> {
-        let defs = self.native_defs(session, base).await?;
         let variants = rosters(version, family, d, model)?;
         let mut actual_names = BTreeSet::new();
         for def in &defs {
@@ -370,10 +370,11 @@ impl WingDriver {
         let (generation, native_revision, version) = stamp;
         let (fam, id) = family(key)?;
         let base = format!("{}/{}", root(id)?.0, domain_name(d));
-        let model = self.model_on(session, &base).await?;
-        let defs = self
-            .defs_for(session, &base, version, fam, d, &model)
-            .await?;
+        let (model, defs) = futures::try_join!(
+            self.model_on(session, &base),
+            self.native_defs(session, &base)
+        )?;
+        let defs = Self::known_defs(defs, &base, version, fam, d, &model)?;
         let mut leaves = Vec::new();
         ensure!(check(), "scene session or access changed");
         let names = defs
@@ -386,14 +387,16 @@ impl WingDriver {
             let value = typed(def, value_of(def, msg)?)?;
             leaves.push(Leaf { id, value });
         }
+        let (model_after, defs_after) = futures::try_join!(
+            self.model_on(session, &base),
+            self.native_defs(session, &base)
+        )?;
         ensure!(
-            self.model_on(session, &base).await? == model,
+            model_after == model,
             "processor model changed during capture"
         );
         ensure!(
-            self.defs_for(session, &base, version, fam, d, &model)
-                .await?
-                == defs,
+            Self::known_defs(defs_after, &base, version, fam, d, &model)? == defs,
             "processor definitions changed during capture"
         );
         ensure!(
@@ -428,7 +431,7 @@ impl WingDriver {
             reads.push(self.read_block(session, stamp, key, *d, check));
         }
         futures::stream::iter(reads)
-            .buffered(self.blocks_at_once())
+            .buffered(self.read_window())
             .try_collect()
             .await
     }
@@ -516,7 +519,7 @@ impl WingDriver {
             blocks.push(self.preflight_block(&session, generation, snapshot.version, b, check));
         }
         futures::stream::iter(blocks)
-            .buffer_unordered(self.blocks_at_once())
+            .buffer_unordered(self.read_window())
             .try_collect()
             .await
     }
@@ -531,10 +534,12 @@ impl WingDriver {
         ensure!(check(), "scene session or access changed");
         let (fam, id) = family(&b.strip_key)?;
         let base = format!("{}/{}", root(id)?.0, domain_name(b.domain));
-        let model = self.model_on(session, &base).await?;
+        let (model, defs) = futures::try_join!(
+            self.model_on(session, &base),
+            self.native_defs(session, &base)
+        )?;
         // Selector DD proves the target model is offered, even when its
         // model-specific definitions are not exposed until after selection.
-        let defs = self.native_defs(session, &base).await?;
         let sel = native::child(&defs, "mdl").context("processor selector unavailable")?;
         ensure!(
             !sel.read_only
@@ -542,9 +547,7 @@ impl WingDriver {
             "WING processor model unavailable"
         );
         if model == b.model {
-            let defs = self
-                .defs_for(session, &base, version, fam, b.domain, &model)
-                .await?;
+            let defs = Self::known_defs(defs, &base, version, fam, b.domain, &model)?;
             for leaf in &b.leaves {
                 let def = native::child(&defs, &leaf.id).context("missing live processor leaf")?;
                 encode(def, &scalar(&leaf.value))?;
@@ -560,16 +563,20 @@ impl WingDriver {
         );
         Ok(())
     }
+    /// The caller ran [`Self::preflight_processors`] for this snapshot.
     pub(crate) async fn recall_processors(
         &self,
         snapshot: &Snapshot,
         check: Check<'_>,
     ) -> anyhow::Result<()> {
-        self.preflight_processors(snapshot, check).await?;
+        self.check_schema(snapshot)?;
         let session = self.session()?;
         let generation = self.generation.load(Ordering::Acquire);
         let _guard = self.writes.write().await;
         let attempted = AtomicBool::new(false);
+        // Reads share the window of the session. Writes have none, so only
+        // some processors send theirs at the same time.
+        let writers = tokio::sync::Semaphore::new(self.blocks_at_once());
         let mut blocks = Vec::new();
         for b in &snapshot.blocks {
             blocks.push(self.recall_block(
@@ -578,11 +585,11 @@ impl WingDriver {
                 snapshot.version,
                 b,
                 check,
-                &attempted,
+                (&attempted, &writers),
             ));
         }
         let result: anyhow::Result<()> = futures::stream::iter(blocks)
-            .buffer_unordered(self.blocks_at_once())
+            .buffer_unordered(self.read_window())
             .try_collect()
             .await;
         let attempted = attempted.into_inner();
@@ -607,7 +614,7 @@ impl WingDriver {
         version: u32,
         b: &Block,
         check: Check<'_>,
-        attempted: &AtomicBool,
+        (attempted, writers): (&AtomicBool, &tokio::sync::Semaphore),
     ) -> anyhow::Result<()> {
         let ready = || {
             ensure!(
@@ -625,7 +632,18 @@ impl WingDriver {
         let (fam, id) = family(&b.strip_key)?;
         let base = format!("{}/{}", root(id)?.0, domain_name(b.domain));
         let mut round = 0;
-        while self.model_on(session, &base).await? != b.model {
+        let mut turn = None;
+        let (mut model, defs) = futures::try_join!(
+            self.model_on(session, &base),
+            self.native_defs(session, &base)
+        )?;
+        let mut live = Some(defs);
+        while model != b.model {
+            // Another model brings other settings.
+            live = None;
+            if turn.is_none() {
+                turn = Some(writers.acquire().await?);
+            }
             ensure!(round < ROUNDS, "processor model readback mismatch");
             round += 1;
             ready()?;
@@ -636,10 +654,13 @@ impl WingDriver {
                     vec![OscType::String(b.model.clone())],
                 )
                 .await?;
+            model = self.model_on(session, &base).await?;
         }
-        let defs = self
-            .defs_for(session, &base, version, fam, b.domain, &b.model)
-            .await?;
+        let defs = match live {
+            Some(defs) => defs,
+            None => self.native_defs(session, &base).await?,
+        };
+        let defs = Self::known_defs(defs, &base, version, fam, b.domain, &b.model)?;
         // Validate every leaf against the selected model's live DD before
         // sending any of this block's parameter writes.
         let mut open = Vec::new();
@@ -647,7 +668,7 @@ impl WingDriver {
             let def = native::child(&defs, &leaf.id).context("missing live processor leaf")?;
             let wanted = scalar(&leaf.value);
             let arg = encode(def, &wanted)?;
-            open.push((format!("{base}/{}", def.address_name()?), def, arg, wanted));
+            open.push((format!("{base}/{}", def.address_name()?), def, arg, wanted, None));
         }
         for round in 0..=ROUNDS {
             let paths: Vec<_> = open.iter().map(|(path, ..)| path.as_str()).collect();
@@ -657,18 +678,28 @@ impl WingDriver {
                 "processor model changed"
             );
             let mut wrong = Vec::new();
-            for (leaf, (_, msg)) in open.into_iter().zip(&replies) {
-                let (_, def, _, wanted) = &leaf;
-                if !readback_agrees(def, wanted, &value_of(def, msg)?)?.0 {
-                    wrong.push(leaf);
+            for (mut leaf, (_, msg)) in open.into_iter().zip(&replies) {
+                let (_, def, _, wanted, before) = &mut leaf;
+                let now = value_of(def, msg)?;
+                // A write that got lost leaves the value from before it. Any
+                // other value is what somebody set since, and it stays.
+                if readback_agrees(def, wanted, &now)?.0
+                    || before.as_ref().is_some_and(|before| *before != now)
+                {
+                    continue;
                 }
+                *before = Some(now);
+                wrong.push(leaf);
             }
             open = wrong;
             let Some((path, ..)) = open.first() else {
                 break;
             };
             ensure!(round < ROUNDS, "WING processor readback mismatch at {path}");
-            for (path, _, arg, _) in &open {
+            if turn.is_none() {
+                turn = Some(writers.acquire().await?);
+            }
+            for (path, _, arg, ..) in &open {
                 ready()?;
                 writing();
                 session.send(path, vec![arg.clone()]).await?;

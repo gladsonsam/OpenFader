@@ -214,7 +214,8 @@ impl WingDriver {
             }
         }
         let session = self.session()?;
-        let _guard = self.writes.write().await;
+        // Several slots are recalled at the same time.
+        let _guard = self.writes.read().await;
         let mut open = Vec::new();
         for &(param, value) in values {
             let def = row
@@ -227,7 +228,7 @@ impl WingDriver {
                 addr: path.clone(),
                 args: vec![arg.clone()],
             })?;
-            open.push((path, def, arg, wanted));
+            open.push((path, def, arg, wanted, None));
         }
         for round in 0..=ROUNDS {
             let paths: Vec<_> = open.iter().map(|(path, ..)| path.as_str()).collect();
@@ -238,10 +239,16 @@ impl WingDriver {
             );
             self.ensure_current(&session)?;
             let mut wrong = Vec::new();
-            for (leaf, (_, reply)) in open.into_iter().zip(&replies) {
-                if (leaf.1.decode(reply)? - leaf.3).abs() > 0.002 {
-                    wrong.push(leaf);
+            for (mut leaf, (_, reply)) in open.into_iter().zip(&replies) {
+                let (_, def, _, wanted, before) = &mut leaf;
+                let now = def.decode(reply)?;
+                // A write that got lost leaves the value from before it. Any
+                // other value is what somebody set since, and it stays.
+                if (now - *wanted).abs() <= 0.002 || before.is_some_and(|before| before != now) {
+                    continue;
                 }
+                *before = Some(now);
+                wrong.push(leaf);
             }
             open = wrong;
             let Some((_, def, ..)) = open.first() else {
@@ -253,7 +260,7 @@ impl WingDriver {
                 def.label,
                 open.len()
             );
-            for (path, _, arg, _) in &open {
+            for (path, _, arg, ..) in &open {
                 session.send(path, vec![arg.clone()]).await?;
             }
         }

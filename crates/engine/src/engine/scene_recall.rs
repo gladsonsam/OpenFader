@@ -1062,7 +1062,10 @@ impl Engine {
                 "Snapshot recall incomplete: 1 setting(s) failed: {key} {field}: {error}; mixer may be partly changed"
             )
         };
-        let settled = if attempt.repeatable {
+        let settled = async {
+            if !attempt.repeatable {
+                return Ok(Default::default());
+            }
             let covered = |strip: u16, id: &str| {
                 native_processors.as_ref().is_some_and(|snapshot| {
                     openfader_core::strip_key_for_index(&topo, usize::from(strip))
@@ -1070,15 +1073,16 @@ impl Engine {
                 })
             };
             self.scene_params_in_place(drv.as_ref(), &strips, scope, &covered, &check)
-                .await?
-        } else {
-            Default::default()
+                .await
         };
         // Somebody may have changed a processor since the recall set it.
-        let live_processors = match native_processors.is_some() && !drv.reports_changes() {
-            true => drv.capture_native_processors(&|| check().is_ok()).await?,
-            false => None,
+        let live_processors = async {
+            match native_processors.is_some() && !drv.reports_changes() {
+                true => drv.capture_native_processors(&|| check().is_ok()).await,
+                false => Ok(None),
+            }
         };
+        let (settled, live_processors) = futures::try_join!(settled, live_processors)?;
         // Remaining params in safe order (names ride along unless the
         // scope excludes them). Strips do not depend on each other, but the
         // two of a stereo pair stay in order.
