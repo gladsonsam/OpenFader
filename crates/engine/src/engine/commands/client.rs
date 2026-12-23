@@ -110,6 +110,9 @@ impl Engine {
                 }))
             }
             Cmd::ReadFirst { mut fields } => {
+                if self.reads_behind(writer) {
+                    return Ok(None);
+                }
                 fields.truncate(16);
                 *self.read_first.write().unwrap() = fields;
                 Ok(None)
@@ -164,12 +167,17 @@ impl Engine {
                 if valid.is_empty() {
                     anyhow::bail!("focus channel(s) out of range 0..{nch}");
                 }
-                if let Some(slot) = fx {
+                let behind = self.reads_behind(writer);
+                if let Some(slot) = fx.filter(|_| !behind) {
                     self.open_fx.store(slot, Ordering::Release);
                 }
                 // An effect opened. The channel behind it is the same, so its
                 // settings are not read again.
-                if fx.is_none() || self.visible.read().unwrap().first() != valid.first() {
+                if behind {
+                    if fx.is_none() {
+                        self.focus_behind(writer, &valid);
+                    }
+                } else if fx.is_none() || self.visible.read().unwrap().first() != valid.first() {
                     self.request_focus(writer, &valid);
                 }
                 if ignored.is_empty() {
