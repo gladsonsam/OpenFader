@@ -322,6 +322,7 @@ pub(crate) fn capabilities_without_legacy_dynamics_selectors() -> &'static [&'st
             .iter()
             .copied()
             .filter(|id| !matches!(*id, "gate_mode" | "comp_mode"))
+            .chain([crate::mapping::GATE_LOADED, crate::mapping::COMP_LOADED])
             .collect()
     })
 }

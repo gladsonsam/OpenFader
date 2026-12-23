@@ -95,6 +95,8 @@ pub enum WireKind {
     Int(i32, i32),
     Text(usize),
     Enum(&'static [&'static str]),
+    /// Read only: 0 while this model is loaded, 1 with any other.
+    Model(&'static str),
     Ratio,
     Choices(&'static [(&'static str, f32)]),
     Fixed(f32),
@@ -183,6 +185,9 @@ impl Mapping {
             (WireKind::Ratio, OscType::Float(v)) if RATIOS.contains(v) => ParamValue::Float(*v),
             (WireKind::Fader, OscType::Float(v)) => ParamValue::Float(fader_unit(*v)?),
             (WireKind::Text(_), OscType::String(v)) => ParamValue::Text(v.clone()),
+            (WireKind::Model(name), OscType::String(v)) => {
+                ParamValue::Float(if v == name { 0. } else { 1. })
+            }
             (WireKind::Enum(choices), OscType::String(v)) => ParamValue::Float(
                 choices
                     .iter()
@@ -279,6 +284,8 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
         "hpf_freq" if kind == StripKind::In => ("flt/lcf".into(), WireKind::Float(20., 2000.)),
         "gate_mode" if kind == StripKind::In => ("gate/mdl".into(), WireKind::Enum(GATE_MODELS)),
         "comp_mode" if comp => ("dyn/mdl".into(), WireKind::Enum(COMP_MODELS)),
+        GATE_LOADED if kind == StripKind::In => ("gate/mdl".into(), WireKind::Model("GATE")),
+        COMP_LOADED if comp => ("dyn/mdl".into(), WireKind::Model("COMP")),
         "eq_mode" if dsp => ("eq/mdl".into(), WireKind::Enum(EQ_MODELS)),
         "eq_on" if dsp => ("eq/on".into(), WireKind::Bool),
         "gate_on" if kind == StripKind::In => ("gate/on".into(), WireKind::Bool),
@@ -411,6 +418,11 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
         model,
     })
 }
+
+/// Whether the standard gate or compressor is loaded. Later firmware has no
+/// selector table, and only the standard models have these controls.
+pub const GATE_LOADED: &str = "wing:gate_model";
+pub const COMP_LOADED: &str = "wing:comp_model";
 
 pub const GATE_MODELS: &[&str] = &[
     "GATE", "DUCK", "E88", "9000G", "D241", "DS902", "WAVE", "DEQ", "WARM", "76LA", "LA", "RIDE",
