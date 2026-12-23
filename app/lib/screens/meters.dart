@@ -487,12 +487,12 @@ class _LadderGroup extends StatelessWidget {
         final open? => Semantics(
           button: true,
           onTap: open,
-          child: GestureDetector(
+          child: ConsoleFocus(onTap: open, child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             excludeFromSemantics: true,
             onTap: open,
             child: MouseRegion(cursor: SystemMouseCursors.click, child: child),
-          ),
+          ),),
         ),
         null => child,
       };

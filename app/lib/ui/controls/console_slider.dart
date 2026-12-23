@@ -1,9 +1,11 @@
 import 'dart:math' as math;
 
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import 'console_drag_area.dart';
+import 'console_focus.dart';
 import 'console_value_bar.dart';
 import 'value_entry.dart';
 
@@ -197,17 +199,30 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
       _commit(moved(v, by));
     }
 
+    final type = usable && widget.onFocus != null
+        ? ValueEntry.of(context)
+        : null;
+    void enter() {
+      _focusControl();
+      type?.call();
+    }
+
+    String spoken(double value) =>
+        widget.format?.call(value) ?? value.toStringAsFixed(2);
     Widget draggable(double travel, Widget child) => Semantics(
       slider: true,
       enabled: usable,
       label: widget.semanticLabel ?? widget.label,
       value: widget.text,
       hint: usable && reset != null ? 'Double-tap to reset to $reset' : null,
-      increasedValue: usable ? moved(v, widget.increment).toStringAsFixed(2) : null,
-      decreasedValue: usable ? moved(v, -widget.increment).toStringAsFixed(2) : null,
+      increasedValue: usable ? spoken(moved(v, widget.increment)) : null,
+      decreasedValue: usable ? spoken(moved(v, -widget.increment)) : null,
+      customSemanticsActions: type == null
+          ? null
+          : {const CustomSemanticsAction(label: 'Type a value'): enter},
       onIncrease: usable ? () => nudge(widget.increment) : null,
       onDecrease: usable ? () => nudge(-widget.increment) : null,
-      child: GestureDetector(
+      child: ConsoleFocus(onTap: type == null ? null : enter, onStep: usable ? (up) => nudge(up ? widget.increment : -widget.increment) : null, child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: usable ? _focusControl : null,
         onDoubleTap: usable && reset != null
@@ -237,7 +252,7 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
           onCancel: usable ? _cancelDrag : null,
           child: Opacity(opacity: lit ? 1 : .45, child: child),
         ),
-      ),
+      ),),
     );
     final track = widget.headed
         ? const SizedBox.shrink()
@@ -257,9 +272,6 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
               ),
             ),
           );
-    final type = usable && widget.onFocus != null
-        ? ValueEntry.of(context)
-        : null;
     Widget text(
       String text,
       Color color, [
@@ -283,19 +295,13 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
             lit ? palette.text : palette.mutedText,
             FontWeight.w600,
           );
-    Widget entry(Widget child) => Semantics(
-      button: type != null,
-      enabled: usable,
-      label: '${widget.semanticLabel ?? widget.label}, $shown',
-      hint: type == null ? null : 'Activate to type a value',
-      excludeSemantics: true,
+    // The track tells the name and the value, and types one on Enter.
+    Widget entry(Widget child) => ExcludeSemantics(
       child: InkWell(
+        canRequestFocus: false,
         onTap: !usable
             ? null
-            : () {
-                _focusControl();
-                type?.call();
-              },
+            : enter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
           child: child,
@@ -350,7 +356,7 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
           height: height,
           child: draggable(
             travel,
-            Stack(
+            ExcludeSemantics(child: Stack(
               fit: StackFit.expand,
               children: [
                 if (single)
@@ -392,7 +398,7 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
                     child: entry(const SizedBox.expand()),
                   ),
               ],
-            ),
+            )),
           ),
         );
       }

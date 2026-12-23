@@ -37,6 +37,7 @@ Commands:
   scene list                     refresh scene catalogue
   scene recall N [FADE_MS]        recall numbered scene
   scene recall SHOW NAME [FADE_MS] recall named scene in a show
+  scene stop                     stop a recall started by a command or key
   scene save N NAME              save numbered scene
   scene save SHOW NAME           save named scene in a show
   mute TARGET on|off             explicit mute; use discovered stable keys
@@ -206,6 +207,7 @@ fn parse(words: &[String]) -> Result<(String, Value)> {
             "scene_recall",
             json!({"show":show,"name":name,"fade_ms":integer(fade)?}),
         ),
+        ["scene", "stop"] => ("scene_recall_stop", json!({})),
         ["scene", "save", first, name] => {
             if let Ok(n) = first.parse::<u64>() {
                 ("scene_save", json!({"n":n,"name":name}))

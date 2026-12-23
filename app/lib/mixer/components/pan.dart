@@ -1,3 +1,4 @@
+import '../../ui/controls/console_focus.dart';
 import '../../design.dart';
 import '../../palette.dart';
 import '../../ui/controls/console_drag_area.dart';
@@ -147,10 +148,11 @@ class _MixerPanState extends State<MixerPan> {
       onDecrease: widget.onChanged == null
           ? null
           : () => widget.onChanged!(_nudge(-1)),
-      child: Tooltip(
+      child: ConsoleFocus(onStep: widget.onChanged == null ? null : (up) => widget.onChanged!(_nudge(up ? 1 : -1)), child: Tooltip(
         message: widget.onChanged == null
             ? 'Pan unavailable'
             : '${panText(widget.value)}, double-tap to centre',
+        excludeFromSemantics: true,
         triggerMode: TooltipTriggerMode.manual,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -194,7 +196,7 @@ class _MixerPanState extends State<MixerPan> {
             ),
           ),
         ),
-      ),
+      ),),
     ),
   );
 

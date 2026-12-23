@@ -22,6 +22,7 @@ import '../ui/console.dart';
 import 'dart:async';
 import 'dart:ui' show ViewFocusEvent, ViewFocusState;
 
+import 'package:flutter/services.dart' show KeyDownEvent, KeyEvent, LogicalKeyboardKey;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
@@ -382,6 +383,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
     _settings.layouts = ShellLayoutFileStore(_mixer);
     widget.store.fingersDown = () => _pointers.any;
+    FocusManager.instance.addLateKeyEventHandler(_escape);
     _undoKeys = UndoKeys(
       widget.store,
       allowed: () =>
@@ -1342,6 +1344,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _recorder.removeListener(_updateDesktopStatus);
     WidgetsBinding.instance.removeObserver(this);
     widget.store.fingersDown = null;
+    FocusManager.instance.removeLateKeyEventHandler(_escape);
     _undoKeys.dispose();
     _pointers.dispose();
     WifiNet.unwatch(_checkConnection);
@@ -2020,6 +2023,32 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     } else {
       unawaited(AppWindow.toBackground());
     }
+  }
+
+  /// Escape on a page does what the back key does, but never leaves the mixer.
+  /// Dialogs, menus and text fields have used it before this.
+  KeyEventResult _escape(KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.escape ||
+        ConsoleFocus.isUsed(event) ||
+        ConsoleFocus.typing ||
+        !mounted ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return KeyEventResult.ignored;
+    }
+    final here = _tab == AppTab.settings
+        ? true
+        : _showStart || _personalMix.active
+        ? false
+        : _choosingRole ||
+              _tab != AppTab.mixer ||
+              _mixer.edit.active ||
+              _mixer.choice.active ||
+              _mixer.spill != null ||
+              _mixer.gainOnFaders;
+    if (!here) return KeyEventResult.ignored;
+    unawaited(Navigator.of(context).maybePop());
+    return KeyEventResult.handled;
   }
 
   @override

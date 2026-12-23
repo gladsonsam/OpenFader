@@ -280,6 +280,7 @@ class LayoutGestures with WidgetsBindingObserver {
 
   bool _key(KeyEvent event) {
     if (event.logicalKey != LogicalKeyboardKey.escape) return false;
+    ConsoleFocus.use(event);
     if (event is KeyDownEvent) putBack();
     return true;
   }

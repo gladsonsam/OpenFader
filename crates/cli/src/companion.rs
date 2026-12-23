@@ -15,15 +15,15 @@ use std::{
 use tokio::io::BufReader;
 use tokio_tungstenite::tungstenite::Message;
 
-/// A press that had to wait here longer than this is not sent any more.
-const SEND_WITHIN: Duration = Duration::from_secs(2);
-/// More presses than wait here in that time.
+/// More presses than the host can be busy with.
 const WAITING: usize = 256;
 
-/// Whether the host does these one after another. They are sent in the order
-/// of the presses. A recording must stop while something else still runs.
+/// Whether the host has to know which of these was pressed first. It decides
+/// what waits for what. Stopping never waits.
 fn in_order(operation: &str) -> bool {
-    !operation.starts_with("record") && !operations::reads(operation)
+    !operation.starts_with("record")
+        && operation != "scene_recall_stop"
+        && !operations::reads(operation)
 }
 
 fn now_ms() -> u64 {
@@ -153,8 +153,8 @@ pub async fn run(path: &Path, timeout: Duration) -> Result<()> {
         >,
     > = None;
     let mut pending = tokio::task::JoinSet::new();
-    // Ends when the press before the next one is done.
-    let mut before: Option<tokio::sync::oneshot::Receiver<()>> = None;
+    // The last press that the host puts in order.
+    let mut before: Option<String> = None;
     // Polls run beside the loop so a slow reply holds up neither actions nor levels.
     let mut refresh =
         tokio::task::JoinSet::<(Arc<Host>, Result<Value>, Instant, Result<Value>)>::new();
@@ -173,18 +173,12 @@ pub async fn run(path: &Path, timeout: Duration) -> Result<()> {
                         let operation = operation.to_owned();
                         let tx = tx.clone();
                         let made_ms = request["made_ms"].as_u64();
-                        let received = Instant::now();
-                        let (done, next) = tokio::sync::oneshot::channel::<()>();
-                        let turn = if in_order(&operation) { before.replace(next) } else { None };
+                        if pending.is_empty() { before = None; }
+                        let after = if in_order(&operation) { before.replace(id.clone()) } else { None };
+                        let after = after.filter(|after| *after != id);
                         pending.spawn(async move {
-                            // Dropped with this task, also when it fails.
-                            let _done = done;
-                            if let Some(turn) = turn { let _ = turn.await; }
-                            let result = if received.elapsed() > SEND_WITHIN {
-                                Err(Failure::unavailable("The host was busy for too long; action was not sent."))
-                            } else {
-                                operations::execute(&current,&operation,args,Press { id: &id, made_ms }).await
-                            };
+                            let press = Press { id: &id, made_ms, after: after.as_deref() };
+                            let result = operations::execute(&current,&operation,args,press).await;
                             let _ = tx.send(response(&json!(id),current.instance(),result)).await;
                         });
                     }
@@ -237,7 +231,7 @@ pub async fn run(path: &Path, timeout: Duration) -> Result<()> {
                         Ok(current) => match current.socket().await {
                             Ok(mut session) => {
                                 if session.send(Message::Text(json!({"cmd":"hello","binary_meters":false}).to_string().into())).await.is_ok() {
-                                    socket = Some(session); host = Some(Arc::new(current));
+                                    socket = Some(session); host = Some(Arc::new(current)); before = None;
                                     levels = Levels::default(); refresh = tokio::task::JoinSet::new();
                                 }
                             }

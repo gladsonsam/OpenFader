@@ -177,7 +177,7 @@ export default class OpenFader extends InstanceBase {
         this.pending.delete(message.request_id)
         this.setVariableValues({last_result:'uncertain',last_error:`No receipt for ${message.request_id}`})
         reject(new Error(`Outcome uncertain for ${message.request_id}; action will not be retried`))
-      },65000)
+      },65000 + (args.fade_ms ?? 0))
       this.pending.set(message.request_id,{resolve,reject,timer})
       this.child.stdin.write(JSON.stringify(message) + '\n')
     })
@@ -193,7 +193,8 @@ export default class OpenFader extends InstanceBase {
     const group = number('group','One-based group',1,1)
     const actions = {
       snapshot: this.action('Recall native snapshot',[number('slot','Native slot ID',1,0,4294967295)], (o,at) => this.send('snapshot_recall',{slot:o.slot},at)),
-      scene: this.action('Recall local scene',[text('show','Show'),text('name','Scene')],(o,at) => this.send('scene_recall',{show:o.show,name:o.name},at)),
+      scene: this.action('Recall local scene',[text('show','Show'),text('name','Scene'),number('fade','Fade time in seconds',0,0,60)],(o,at) => this.send('scene_recall',{show:o.show,name:o.name,fade_ms:Math.round((Number(o.fade) || 0) * 1000)},at)),
+      scene_stop: this.action('Stop scene recall',[],(_,at) => this.send('scene_recall_stop',{},at)),
       mute: this.action('Set strip mute',[target,muted],(o,at) => this.send('mute',o,at)),
       mute_toggle: this.action('Toggle observed strip mute',[target],(o,at) => {
         if (!this.state?.mixer_connected || typeof this.state.strips?.[o.target]?.muted !== 'boolean') throw new Error('Strip state unavailable')

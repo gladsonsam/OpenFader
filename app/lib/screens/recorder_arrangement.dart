@@ -1750,60 +1750,63 @@ class _LaneHeader extends StatelessWidget {
       ].join(', '),
       excludeSemantics: true,
       onTap: select,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      child: ConsoleFocus(
         onTap: select,
-        child: Container(
-          height: height,
-          decoration: BoxDecoration(
-            color: selected ? p.selected : p.arrangementLane,
-            border: Border(top: BorderSide(color: p.line)),
-          ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: _stripe,
-                child: ColoredBox(color: color),
-              ),
-              // The number starts where the text of the rows below starts.
-              const SizedBox(width: AppDesign.spaceMd - _stripe),
-              if (_ownName case final name?) ...[
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: select,
+          child: Container(
+            height: height,
+            decoration: BoxDecoration(
+              color: selected ? p.selected : p.arrangementLane,
+              border: Border(top: BorderSide(color: p.line)),
+            ),
+            child: Row(
+              children: [
                 SizedBox(
-                  width: AppDesign.spaceXl - AppDesign.spaceXs,
-                  child: ConsoleText(
-                    '${index + 1}',
-                    role: ConsoleTextRole.minor,
-                    tone: ConsoleTextTone.subtle,
+                  width: _stripe,
+                  child: ColoredBox(color: color),
+                ),
+                // The number starts where the text of the rows below starts.
+                const SizedBox(width: AppDesign.spaceMd - _stripe),
+                if (_ownName case final name?) ...[
+                  SizedBox(
+                    width: AppDesign.spaceXl - AppDesign.spaceXs,
+                    child: ConsoleText(
+                      '${index + 1}',
+                      role: ConsoleTextRole.minor,
+                      tone: ConsoleTextTone.subtle,
+                    ),
                   ),
-                ),
-                Expanded(
-                  child: ConsoleText(
-                    name,
-                    role: ConsoleTextRole.body,
-                    tone: tone,
-                    weight: FontWeight.w600,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  Expanded(
+                    child: ConsoleText(
+                      name,
+                      role: ConsoleTextRole.body,
+                      tone: tone,
+                      weight: FontWeight.w600,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
-              ] else
-                Expanded(
-                  child: ConsoleText(
-                    '${index + 1}',
-                    role: ConsoleTextRole.body,
-                    tone: tone,
-                    weight: FontWeight.w600,
-                    maxLines: 1,
+                ] else
+                  Expanded(
+                    child: ConsoleText(
+                      '${index + 1}',
+                      role: ConsoleTextRole.body,
+                      tone: tone,
+                      weight: FontWeight.w600,
+                      maxLines: 1,
+                    ),
                   ),
-                ),
-              if (onMute != null)
-                const SizedBox(
-                  width: AppDesign.touchTarget * 2 + AppDesign.spaceXs,
-                ),
-              if (onMute == null && muted) state('M', p.readable(p.mute)),
-              if (onSolo == null && solo) state('S', p.soloMark),
-              const SizedBox(width: AppDesign.spaceXs),
-            ],
+                if (onMute != null)
+                  const SizedBox(
+                    width: AppDesign.touchTarget * 2 + AppDesign.spaceXs,
+                  ),
+                if (onMute == null && muted) state('M', p.readable(p.mute)),
+                if (onSolo == null && solo) state('S', p.soloMark),
+                const SizedBox(width: AppDesign.spaceXs),
+              ],
+            ),
           ),
         ),
       ),

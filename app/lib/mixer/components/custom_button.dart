@@ -873,7 +873,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
       label: spoken,
       onTap: _run,
       excludeSemantics: true,
-      child: RawGestureDetector(
+      child: ConsoleFocus(onPress: _press, onRelease: _release, child: RawGestureDetector(
         behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
         gestures: {
@@ -890,8 +890,8 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
                   ..onLongPressCancel = _release,
               ),
         },
-        child: IgnorePointer(child: key),
-      ),
+        child: ExcludeFocus(child: IgnorePointer(child: key)),
+      ),),
     );
 
   static const _holdDelay = Duration(milliseconds: 80);
@@ -1588,11 +1588,11 @@ class StripPointOverlay extends StatelessWidget {
           onTap: onTap,
           child: MouseRegion(
             cursor: SystemMouseCursors.click,
-            child: GestureDetector(
+            child: ConsoleFocus(onTap: onTap, child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: onTap,
               child: child ?? const SizedBox.expand(),
-            ),
+            ),),
           ),
         );
     DecoratedBox frame({Widget? child, bool chosen = false}) => DecoratedBox(

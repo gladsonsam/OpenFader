@@ -519,7 +519,7 @@ class _MixerStripState extends State<MixerStrip> {
             StripElement.processing,
             IgnorePointer(
               ignoring: personal,
-              child: ExcludeSemantics(
+              child: ExcludeFocus(excluding: personal, child: ExcludeSemantics(
                 excluding: personal,
                 child: MixerProcessingCell(
                   channel: ch,
@@ -530,7 +530,7 @@ class _MixerStripState extends State<MixerStrip> {
                   roomy: roomy,
                   onOpen: _openProcessing,
                 ),
-              ),
+              )),
             ),
           ),
         ),

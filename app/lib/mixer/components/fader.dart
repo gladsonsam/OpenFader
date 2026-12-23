@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
@@ -421,7 +422,7 @@ class _MixerFaderState extends State<MixerFader> {
       // Keep both step targets off the cap, including in a short tile.
       final stackSteps = math.max(above, below) >= AppDesign.touchTarget * 2;
       final splitSteps = math.min(above, below) >= AppDesign.touchTarget;
-      final track = Semantics(
+      final track = ConsoleFocus(axis: Axis.vertical, onTap: level.isFinite && native == null ? widget.onSelect : null, onStep: !level.isFinite ? null : (up) { if (adjacent(up) == null) return; if (HardwareKeyboard.instance.isShiftPressed && fineEnabled && native == null) { _nudge(up); } else { adjust(up); } }, child: Semantics(
         label: widget.shared
             ? '${ch.name}, linked level ${ch.number}'
             : '${ch.name} ${widget.noun}',
@@ -564,6 +565,7 @@ class _MixerFaderState extends State<MixerFader> {
                             : !canUnity
                             ? '$label, unity reset requires an unmuted level within 12 dB of 0'
                             : '$label, double-tap for unity',
+                        excludeFromSemantics: true,
                         triggerMode: TooltipTriggerMode.manual,
                         child: RawGestureDetector(
                           gestures: {
@@ -684,7 +686,7 @@ class _MixerFaderState extends State<MixerFader> {
             ),
           ),
         ),
-      );
+      ),);
       if (native == null) return track;
       return TapRegion(
         enabled: _steps,
@@ -744,7 +746,7 @@ class MixerFaderCell extends StatelessWidget {
           children: [
             ExcludeSemantics(
               excluding: !enabled,
-              child: IgnorePointer(
+              child: ExcludeFocus(excluding: !enabled, child: IgnorePointer(
                 ignoring: !enabled,
                 child: Opacity(
                   opacity: enabled
@@ -823,7 +825,7 @@ class MixerFaderCell extends StatelessWidget {
                     ),
                   ),
                 ),
-              ),
+              )),
             ),
             if (!enabled)
               GestureDetector(
