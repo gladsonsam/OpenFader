@@ -2422,8 +2422,30 @@ impl Event {
     }
 }
 
-/// One engine-to-mailbox frame: the typed [`Event`] plus its wire JSON
-/// serialized exactly once at broadcast time.
+/// The wire JSON of an event, made when somebody first reads it and then
+/// shared. Most meter frames leave as binary and never need the text.
+#[derive(Debug, Clone)]
+pub struct WireJson {
+    event: std::sync::Arc<Event>,
+    text: std::sync::Arc<std::sync::OnceLock<String>>,
+}
+
+impl std::ops::Deref for WireJson {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.text.get_or_init(|| self.event.to_json())
+    }
+}
+
+impl std::fmt::Display for WireJson {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self)
+    }
+}
+
+/// One engine-to-mailbox frame: the typed [`Event`] plus its wire JSON,
+/// serialized at most once.
 ///
 /// `broadcast` builds one `SharedEvent` per event and hands an `Arc` clone
 /// to every client's mailbox, so N clients share one `serde_json` run and
@@ -2440,17 +2462,20 @@ pub struct SharedEvent {
     /// The typed event (shared: cloning this is one `Arc` bump, never a
     /// deep clone of the level/bin/holdings vectors).
     pub event: std::sync::Arc<Event>,
-    /// `event.to_json()` computed once in [`SharedEvent::new`].
-    pub json: std::sync::Arc<str>,
+    /// `event.to_json()`, computed once for every client that reads it.
+    pub json: WireJson,
 }
 
 impl SharedEvent {
-    /// Wrap `event`, serializing its wire JSON once.
+    /// Wrap `event` for every client.
     pub fn new(event: Event) -> Self {
-        let json: std::sync::Arc<str> = event.to_json().into();
+        let event = std::sync::Arc::new(event);
         Self {
-            event: std::sync::Arc::new(event),
-            json,
+            json: WireJson {
+                event: std::sync::Arc::clone(&event),
+                text: Default::default(),
+            },
+            event,
         }
     }
 
