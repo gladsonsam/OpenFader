@@ -222,6 +222,11 @@ impl XAirDriver {
     }
 
     pub(super) fn geq_controls(&self) -> Vec<DestinationControl> {
+        self.geq_rows(None)
+    }
+
+    /// The rows of one output, or of all.
+    fn geq_rows(&self, only: Option<&str>) -> Vec<DestinationControl> {
         let generation = self.connection_generation.load(Ordering::Acquire);
         if !self.connected.load(Ordering::Acquire) || !self.known_model() {
             return Vec::new();
@@ -233,7 +238,6 @@ impl XAirDriver {
         let mut controls = Vec::new();
         for out in Output::all() {
             let target = out.key();
-            let label = out.label();
             let scope = self.geq_scope(out);
             let previous = cache.blocks.entry(out).or_default().scope;
             if previous.map(|(s, _)| s) != scope {
@@ -241,6 +245,10 @@ impl XAirDriver {
                 let serial = cache.serial;
                 cache.blocks.get_mut(&out).unwrap().scope = scope.map(|s| (s, serial));
             }
+            if only.is_some_and(|only| only != target) {
+                continue;
+            }
+            let label = out.label();
             let members = scope
                 .map(|s| s.members().map(Output::key).collect::<Vec<_>>())
                 .unwrap_or_else(|| vec![target.clone()]);
@@ -326,10 +334,7 @@ impl XAirDriver {
     }
 
     fn geq_block(&self, target: &str) -> Vec<DestinationControl> {
-        self.geq_controls()
-            .into_iter()
-            .filter(|c| c.target == target)
-            .collect()
+        self.geq_rows(Some(target))
     }
 
     pub(super) async fn read_output_geq_snapshot(
