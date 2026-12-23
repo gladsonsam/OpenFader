@@ -69,19 +69,21 @@ class _U4DebugPageState extends State<U4DebugPage> {
               padding: const EdgeInsets.all(AppDesign.spaceMd),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: AppDesign.spaceMd,
                 children: [
-                  if (store.canCheckMixer) ...[
+                  if (store.canCheckMixer)
                     DebugMixerCheck(
                       check: store.mixerCheck,
                       onStart: () => store.checkMixer(true),
                       onStop: () => store.checkMixer(false),
                       onSave: store.saveMixerCheck,
                     ),
-                    const SizedBox(height: AppDesign.spaceMd),
-                  ],
-                  ConsoleSections(
+                  ConsoleGroup(
+                    title: 'Ask again',
                     children: [
-                      ConsoleSectionRow(
+                      ConsoleKeys(
+                        leastWidth: AppDesign.touchTarget * 2,
+                        most: 5,
                         children: [
                           _Probe(label: 'Hello', onTap: store.sendHello),
                           _Probe(label: 'Stats', onTap: store.sendStats),
@@ -92,8 +94,9 @@ class _U4DebugPageState extends State<U4DebugPage> {
                       ),
                     ],
                   ),
-                  ConsoleSectionTitle('Meters, tick ${store.tick}'),
-                  ConsoleSections(
+                  ConsoleGroup(
+                    title: 'Meters',
+                    note: 'Tick ${store.tick}',
                     children: [
                       CustomPaint(
                         size: const Size(double.infinity, 64),
@@ -106,28 +109,18 @@ class _U4DebugPageState extends State<U4DebugPage> {
                     snapshot: store.diagnostics,
                     onPage: store.requestDiagnostics,
                   ),
-                  for (final s in store.sections) ...[
-                    ConsoleSectionTitle(s.title),
-                    ConsoleSections(
+                  for (final s in store.sections)
+                    ConsoleGroup(
+                      title: s.title,
                       children: [
-                        Padding(
-                          padding: AppDesign.panelPadding,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              for (final l in s.lines)
-                                Text(l,
-                                    style: AppDesign.text(
-                                        family: 'monospace',
-                                        size: AppDesign.minorText,
-                                        height: 1.45,
-                                        color: palette.text)),
-                            ],
-                          ),
-                        ),
+                        Text(s.lines.join('\n'),
+                            style: AppDesign.text(
+                                family: 'monospace',
+                                size: AppDesign.minorText,
+                                height: 1.45,
+                                color: palette.text)),
                       ],
                     ),
-                  ],
                 ],
               ),
             );
@@ -145,13 +138,11 @@ class _Probe extends StatelessWidget {
   const _Probe({required this.label, required this.onTap});
 
   @override
-  Widget build(BuildContext context) => Expanded(
-    child: ConsoleKey(
-      label: label,
-      section: true,
-      horizontalPadding: AppDesign.spaceXs,
-      onPressed: onTap,
-    ),
+  Widget build(BuildContext context) => ConsoleKey(
+    label: label,
+    expand: true,
+    horizontalPadding: AppDesign.spaceXs,
+    onPressed: onTap,
   );
 }
 
