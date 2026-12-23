@@ -49,6 +49,8 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         openfader_transport::session::dial_addr_with_port(ip, openfader_proto_x32::addrs::PORT)
     }
 
+    fn param_numeric_default(&self, param: &str) -> Option<f32> { (param == "automix_weight").then_some(0.) }
+
     // ---- Polling and readback proof ----
     fn param_readback_equivalent(&self, param: &str, read: &ParamValue, written: &ParamValue) -> Option<bool> {
         openfader_proto_x32::send_level_agrees(param, read, written)

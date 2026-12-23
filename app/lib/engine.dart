@@ -1019,7 +1019,7 @@ class EngineState {
   /// The mixer has controls of its own to browse.
   bool consoleControls = false;
 
-  /// What a page for monitor, talkback and oscillator shows.
+  /// What a page for monitor, talkback, oscillator and player shows.
   MonitorPageCaps monitorPage = MonitorPageCaps.none;
   Set<int>? dynamicsMeterChannels;
   Map<int, Map<String, double>> dynamicsMeters = {};

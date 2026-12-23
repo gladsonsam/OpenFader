@@ -217,6 +217,10 @@ impl MixerDriver for WingDriver {
             allow_edge_whitespace: true,
         })
     }
+    fn param_numeric_display(&self, param: &str) -> Option<(f32, f32, &'static str)> {
+        let (min, max) = crate::inserts::WEIGHT_DB;
+        (param == crate::inserts::WEIGHT).then_some((min, max, "dB"))
+    }
     fn meter_taps(&self) -> &'static [&'static str] {
         &["in", "post", "gr_gate", "gr_comp"]
     }

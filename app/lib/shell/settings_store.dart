@@ -199,7 +199,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
 
   Iterable<DestinationControlVm> get _setupRows =>
       (engine.destinationControls.where((row) =>
-          // Monitor, talkback and oscillator have a page.
+          // Monitor, talkback, oscillator and player have a page.
           row.surface == 'global' && !engine.monitorPage.holds(row) ||
           row.surface == 'automix_settings' ||
           row.surface == 'bus_link_state' ||

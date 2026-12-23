@@ -37,6 +37,7 @@ pub mod soundcheck;
 pub mod source;
 mod told;
 pub(crate) use catalogue::capabilities;
+pub use inserts::WEIGHT_STEP as AUTOMIX_WEIGHT_STEP;
 pub use processors::validate_complete_native_processor_snapshot;
 pub use routing::{side_names, ROUTING_GROUPS};
 pub use shared::monitor_page;

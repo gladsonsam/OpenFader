@@ -613,13 +613,11 @@ impl Engine {
         let active = self.active_driver();
         let topology = self.driver_topology(&active);
         let page = self.drv(&active).monitor_page();
-        let parts = page
-            .monitor
-            .into_iter()
-            .chain(page.talkback)
-            .chain(page.oscillator);
         let mut hidden = Hidden {
-            page: parts.map(|part| (part.target, part.surface)).collect(),
+            page: page
+                .parts()
+                .map(|part| (part.target, part.surface))
+                .collect(),
             stamp: STAMP.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
             ..Hidden::default()
         };

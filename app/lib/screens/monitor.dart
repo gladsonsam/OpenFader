@@ -1,4 +1,4 @@
-// Monitor, talkback and oscillator, as far as the mixer has them.
+// Monitor, talkback, oscillator and USB player, as far as the mixer has them.
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -15,6 +15,7 @@ abstract interface class MonitorStore implements Listenable {
   List<MonitorPart> get monitor;
   List<MonitorPart> get talkback;
   List<MonitorPart> get oscillator;
+  List<MonitorPart> get player;
 
   /// What was asked for, until the mixer reports it. Null when not read yet.
   double? value(DestinationControlVm control);
@@ -83,6 +84,10 @@ class _MonitorPageState extends State<MonitorPage> {
         [
           for (final part in store.oscillator)
             _Part(store: store, part: part, title: part.name, oscillator: true),
+        ],
+        [
+          for (final part in store.player)
+            _Part(store: store, part: part, title: part.name),
         ],
       ].where((group) => group.isNotEmpty).toList();
       if (groups.isEmpty) {
@@ -196,6 +201,9 @@ class _Part extends StatelessWidget {
         if (control != power && control.isOffOn && !control.readOnly) control,
     ];
     final level = rest.where((control) => control.id == 'level').firstOrNull;
+    final transport = rest
+        .where((control) => control.id == 'transport')
+        .firstOrNull;
     return ConsoleGroup(
       title: title,
       note: oscillator && part?.enable == null
@@ -214,9 +222,11 @@ class _Part extends StatelessWidget {
         if (part != null && talk != null) _talk(context, part, talk),
         if (mode) _mode(),
         if (level != null) _setting(context, level),
+        if (transport != null) _transport(context, transport),
         if (switches.isNotEmpty) _keys(context, switches),
         for (final control in rest)
           if (control != level &&
+              control != transport &&
               control != power &&
               !switches.contains(control))
             _setting(context, control),
@@ -300,6 +310,31 @@ class _Part extends StatelessWidget {
       onPressed: _usable(control)
           ? () => _set(context, control, on ? 0 : 1)
           : null,
+    );
+  }
+
+  /// What a player can do, with what it does now lit.
+  Widget _transport(BuildContext context, DestinationControlVm control) {
+    final now = store.value(control);
+    return ConsoleKeys(
+      fill: true,
+      leastWidth: AppDesign.touchTarget * 2,
+      children: [
+        for (final choice in control.choices)
+          ConsoleKey(
+            expand: true,
+            toggle: true,
+            horizontalPadding: AppDesign.spaceXs,
+            label: choice.label,
+            semanticLabel: '$title, ${choice.label}',
+            tone: ConsoleKeyTone.accent,
+            on: choice.value == now,
+            unavailableReason: _reason(control),
+            onPressed: _usable(control)
+                ? () => _set(context, control, choice.value)
+                : null,
+          ),
+      ],
     );
   }
 
