@@ -306,6 +306,7 @@ impl WingDriver {
             // earlier in-flight definition reads cannot restore old proof.
             self.invalidate_native();
             session.send(&req.path, vec![arg]).await?;
+            self.shared_reads.forget_recent();
             let after = self
                 .observed_control(&session, generation, &req.path, def)
                 .await?;

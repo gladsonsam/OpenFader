@@ -9,10 +9,17 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex, Weak,
     },
+    time::{Duration, Instant},
 };
 
+/// How long the moves of a gesture go by one reading. The mixer does not report
+/// changes by itself, so this is short, and each move reads again.
+const RECENT: Duration = Duration::from_millis(300);
+
+#[derive(Clone)]
 struct Reply {
     session: Weak<OscSession>,
+    received: Instant,
     /// When this read left, on the clock below.
     sent: u64,
     message: OscMessage,
@@ -25,6 +32,10 @@ pub(crate) struct SharedReads {
     /// Edits share among themselves. A read of the load may hold its slot
     /// while it waits for a place, and an edit must not wait for that.
     edits: Mutex<Slots>,
+    /// The last reply to an edit, by address.
+    recent: Mutex<HashMap<String, Reply>>,
+    /// Replies to reads that left before this count no more.
+    since: AtomicU64,
 }
 
 type Slots = HashMap<String, Arc<tokio::sync::Mutex<Option<Reply>>>>;
@@ -62,12 +73,35 @@ impl SharedReads {
         }
         let sent = self.clock.fetch_add(1, Ordering::AcqRel);
         let message = query(session, path).await?;
-        *last = Some(Reply {
+        let reply = Reply {
             session: Arc::downgrade(session),
+            received: Instant::now(),
             sent,
             message: message.clone(),
-        });
+        };
+        if openfader_transport::edit::made().is_some() {
+            let mut recent = self.recent.lock().unwrap();
+            recent.retain(|_, reply| reply.received.elapsed() <= RECENT);
+            recent.insert(path.to_string(), reply.clone());
+        }
+        *last = Some(reply);
         Ok(message)
+    }
+
+    /// What an earlier move of the same gesture read, if that was just now.
+    pub(crate) fn recent(&self, session: &Arc<OscSession>, path: &str) -> Option<OscMessage> {
+        let recent = self.recent.lock().unwrap();
+        let reply = recent.get(path)?;
+        let counts = reply.sent >= self.since.load(Ordering::Acquire)
+            && reply.received.elapsed() <= RECENT
+            && reply.session.ptr_eq(&Arc::downgrade(session));
+        counts.then(|| reply.message.clone())
+    }
+
+    /// Call after a write that may have changed what others depend on.
+    pub(crate) fn forget_recent(&self) {
+        let now = self.clock.fetch_add(1, Ordering::AcqRel);
+        self.since.store(now, Ordering::Release);
     }
 }
 

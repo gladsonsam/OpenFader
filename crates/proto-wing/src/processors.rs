@@ -654,6 +654,7 @@ impl WingDriver {
                     vec![OscType::String(b.model.clone())],
                 )
                 .await?;
+            self.shared_reads.forget_recent();
             model = self.model_on(session, &base).await?;
         }
         let defs = match live {
