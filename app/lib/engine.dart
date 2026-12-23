@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'core/client_policy.dart';
 import 'core/master_updates.dart';
+import 'core/mixer_check.dart';
 import 'core/provider_diagnostics.dart';
 
 import 'core/output_meters.dart';
@@ -1017,6 +1018,7 @@ class EngineState {
   /// request_id; unrelated or old operations cannot complete their spinner.
   Map<String, dynamic>? deviceOperationComplete;
   ProviderDiagnostics? providerDiagnostics;
+  MixerCheck? mixerCheck;
   final Map<String, Map<String, dynamic>> consoleControlNodes = {};
   final Map<String, Map<String, dynamic>> consoleControlResults = {};
 
@@ -1098,6 +1100,7 @@ class EngineState {
     _nativeSnapshots = null;
     _nativeSnapshotsCaps = null;
     providerDiagnostics = null;
+    mixerCheck = null;
     consoleControlNodes.clear();
     consoleControlResults.clear();
     knownValues.clear();
@@ -1478,6 +1481,11 @@ class EngineState {
         final diagnostics = ProviderDiagnostics.fromFrame(e);
         if (diagnostics == null) return false;
         providerDiagnostics = diagnostics;
+        return true;
+      case 'mixer_check':
+        final check = MixerCheck.fromFrame(e);
+        if (check == null) return false;
+        mixerCheck = check;
         return true;
       case 'device_operation_complete':
         deviceOperationComplete = Map<String, dynamic>.unmodifiable(e);

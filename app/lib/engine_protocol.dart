@@ -115,6 +115,8 @@ class Cmds {
   static String stats() => '{"cmd":"stats"}';
   static String diagnostics([int offset = 0]) =>
       jsonEncode({'cmd': 'diagnostics', 'offset': offset});
+  static String mixerCheck({required bool run}) =>
+      jsonEncode({'cmd': 'mixer_check', 'run': run});
   static String hello([bool binaryMeters = true, bool? taps]) => jsonEncode({
     'cmd': 'hello',
     'binary_meters': binaryMeters,
