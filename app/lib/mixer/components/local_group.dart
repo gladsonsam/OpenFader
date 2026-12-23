@@ -397,22 +397,22 @@ class _InputGroupsState extends State<_InputGroups> {
                           if (warning != null)
                             ConsolePanelNote(warning, tone: ConsoleTextTone.warning),
                           if (writing)
-                            ConsoleKey(
+                            ConsolePanelKeys(children: [ConsoleKey(
                               label: stopping ? 'Stopping' : 'Stop',
                               icon: Icons.stop,
-                              section: true,
+                              expand: true,
                               height: AppDesign.controlHeight,
                               foreground: colors.readable(colors.mute),
                               onPressed: stopping ? null : _stop,
-                            )
+                            )])
                           else if (live && !busy && selected != null && fresh == null && verified == null)
-                            ConsoleKey(
+                            ConsolePanelKeys(children: [ConsoleKey(
                               label: linksChanged ? 'Edit group' : 'Read again',
                               icon: linksChanged ? Icons.edit_outlined : Icons.refresh,
-                              section: true,
+                              expand: true,
                               height: AppDesign.controlHeight,
                               onPressed: linksChanged ? () => _edit(selected) : () => _read(selected),
-                            ),
+                            )]),
                         ],
                       )),
         ),

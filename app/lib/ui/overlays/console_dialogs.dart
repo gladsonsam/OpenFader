@@ -216,6 +216,22 @@ class ConsolePanelNote extends StatelessWidget {
   );
 }
 
+/// The keys at the bottom of a panel, each with a body of its own. They fill
+/// the width they are given.
+class ConsolePanelKeys extends StatelessWidget {
+  final List<Widget> children;
+  const ConsolePanelKeys({super.key, required this.children});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(AppDesign.spaceSm),
+    child: Row(
+      spacing: AppDesign.spaceSm,
+      children: [for (final child in children) Expanded(child: child)],
+    ),
+  );
+}
+
 /// A dialog that is one flat panel, for lists: the title with a key to close
 /// it, then [sections] from edge to edge. A list among them is [Flexible].
 class ConsolePanelDialog extends StatelessWidget {

@@ -391,26 +391,22 @@ class _GroupsState extends State<_Groups> {
         ),
       ),
       ?_note,
-      ConsoleSectionRow(
-        height: AppDesign.controlHeight,
+      ConsolePanelKeys(
         children: [
           if (editing != null)
-            Expanded(
-              child: ConsoleKey(
+            ConsoleKey(
                 label: deleting ? 'Keep' : 'Delete',
-                section: true,
+                expand: true,
                 height: AppDesign.controlHeight,
                 foreground: deleting ? null : colors.readable(colors.mute),
                 onPressed: enabled
                     ? () => setState(() => deleting = !deleting)
                     : null,
               ),
-            ),
-          Expanded(
-            child: deleting
+          deleting
                 ? ConsoleKey(
                     label: 'Delete group',
-                    section: true,
+                    expand: true,
                     height: AppDesign.controlHeight,
                     foreground: colors.readable(colors.mute),
                     onPressed: enabled ? () => _save(remove: true) : null,
@@ -434,7 +430,7 @@ class _GroupsState extends State<_Groups> {
                         label: selected.isEmpty
                             ? 'Save'
                             : 'Save · ${menu.levelKeys(selected).length}',
-                        section: true,
+                        expand: true,
                         height: AppDesign.controlHeight,
                         onPressed: enabled && reason == null
                             ? () => _save()
@@ -443,7 +439,6 @@ class _GroupsState extends State<_Groups> {
                       );
                     },
                   ),
-          ),
         ],
       ),
     ];
@@ -522,15 +517,15 @@ class _GroupsState extends State<_Groups> {
         ),
       ],
       ?_note,
-      ConsoleKey(
+      ConsolePanelKeys(children: [ConsoleKey(
         label: 'Spill',
         icon: Icons.groups_outlined,
-        section: true,
+        expand: true,
         height: AppDesign.controlHeight,
         onPressed: enabled && fresh != null
             ? () => Navigator.pop(context, target)
             : null,
-      ),
+      )]),
     ];
   }
 
