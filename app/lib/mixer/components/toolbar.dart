@@ -130,6 +130,8 @@ class MixerToolbar extends StatelessWidget {
             for (final item in _items(context)) still(_key(item)),
           ]))
             pair(keys.first, keys.length > 1 ? keys.last : const _NoKey()),
+          if (status == null && controller.prepared)
+            const PreparedShowMark(wide: true),
           // The keys while channels are chosen need two rows here.
           if (controller.choice.active && _items(context).length < 2)
             pair(const _NoKey(), const _NoKey()),
@@ -413,7 +415,7 @@ class MixerToolbar extends StatelessWidget {
                           )),
                         ),
                       ),
-                      if (!compact && !controller.demo)
+                      if (!compact && !controller.noMixer)
                         Expanded(
                           child: Align(
                             alignment: Alignment.centerRight,
@@ -483,7 +485,7 @@ class MixerToolbar extends StatelessWidget {
                               )
                             : !compact &&
                                   controller.connected &&
-                                  !controller.demo
+                                  !controller.noMixer
                             ? Semantics(
                                 button: true,
                                 label:
@@ -524,6 +526,7 @@ class MixerToolbar extends StatelessWidget {
           _paged(context) &&
           _page() != null,
       endKey: leave,
+      mark: controller.prepared ? PreparedShowMark(compact: compact) : null,
       readout: Stack(
         fit: StackFit.expand,
         children: [
@@ -879,8 +882,12 @@ class MixerBarFrame extends StatelessWidget {
     required this.actions,
     this.startsWithKey = false,
     this.endKey,
+    this.mark,
   });
   final bool compact;
+
+  /// What the whole page is about, beside the readout and never over it.
+  final Widget? mark;
 
   /// The readout begins with a key, which has its own space around the icon.
   final bool startsWithKey;
@@ -923,7 +930,9 @@ class MixerBarFrame extends StatelessWidget {
               child: Container(
                 padding: EdgeInsets.only(
                   left: startsWithKey ? 0 : AppDesign.spaceMd,
-                  right: endKey == null ? AppDesign.spaceMd : 0,
+                  right: endKey == null && mark == null
+                      ? AppDesign.spaceMd
+                      : 0,
                 ),
                 height: AppDesign.touchTarget,
                 decoration: BoxDecoration(
@@ -931,13 +940,14 @@ class MixerBarFrame extends StatelessWidget {
                   borderRadius: AppDesign.radius,
                   border: Border.all(color: palette.line),
                 ),
-                child: endKey == null
+                child: endKey == null && mark == null
                     ? readout
                     : Row(
                         children: [
                           Expanded(child: readout),
+                          ?mark,
                           // The frame takes a line of the height.
-                          FittedBox(child: endKey),
+                          if (endKey case final key?) FittedBox(child: key),
                         ],
                       ),
               ),
@@ -949,6 +959,57 @@ class MixerBarFrame extends StatelessWidget {
             for (final action in actions) ...[gap, action],
           ],
         ),
+    );
+  }
+}
+
+/// In the place of the mixer name while a show is prepared: what is changed
+/// here reaches no mixer.
+class PreparedShowMark extends StatelessWidget {
+  final bool compact;
+
+  /// A row of its own in the sidebar.
+  final bool wide;
+  const PreparedShowMark({super.key, this.compact = false, this.wide = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    return Semantics(
+      container: true,
+      label: 'Prepared show, no mixer connected',
+      excludeSemantics: true,
+      child: Tooltip(
+        message: 'Changes stay in this show until you put it on a mixer',
+        child: Container(
+          width: compact ? AppDesign.touchTarget + AppDesign.spaceLg : null,
+          margin: wide
+              ? null
+              : const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppDesign.spaceXs,
+            vertical: AppDesign.spaceXs / 2,
+          ),
+          decoration: BoxDecoration(
+            color: palette.accentFill,
+            borderRadius: AppDesign.radius,
+          ),
+          // Two short lines on a phone, where the readout needs the width.
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              compact ? 'Prepared\nshow' : 'Prepared show',
+              textAlign: TextAlign.center,
+              style: mixerType(
+                context,
+                AppDesign.caption,
+                color: palette.onAccent,
+                weight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

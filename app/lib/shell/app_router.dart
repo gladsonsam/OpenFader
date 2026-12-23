@@ -1739,7 +1739,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ? null
           : here is RemoteHost
           ? here.endpoint.host
-          : _conn.isConnected && !_mixer.demo
+          : _conn.isConnected && !_mixer.noMixer
           ? _mixer.connectionDisplayName
           : null,
       name: switch (PrefsService.instance.joinName) {
@@ -2653,7 +2653,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           data: data,
           stacked: side,
           compact: compact || side,
-          connectionName: _mixer.demo ? '' : _mixer.connectionDisplayName,
+          connectionName: _mixer.noMixer ? '' : _mixer.connectionDisplayName,
           onConnection: () => _go(AppTab.connect),
         );
         }
@@ -2676,7 +2676,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           onAllNames: _absentKeys().contains(BarItem.names)
               ? null
               : () => _go(AppTab.names),
-          trailing: _mixer.demo
+          trailing: _mixer.noMixer
               ? null
               : ConsoleButton(
                   label: _mixer.connectionDisplayName,
@@ -3120,7 +3120,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             : () => _go(AppTab.fx),
         onSettings: () => _go(AppTab.settings),
         onTools: () => _go(AppTab.home),
-        mixerName: _mixer.demo ? '' : _mixer.connectionDisplayName,
+        mixerName: _mixer.noMixer ? '' : _mixer.connectionDisplayName,
       ),
       AppTab.meters => U4MetersPage(
         store: store,

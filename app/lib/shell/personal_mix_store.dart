@@ -24,6 +24,9 @@ class ShellPersonalMixStore implements PersonalMixStore {
   String get id => _choice?.id ?? '';
 
   @override
+  bool get prepared => _app.engine.prepared;
+
+  @override
   List<MonitorChoice> get choices {
     final list = <MonitorChoice>[];
     final seen = <String>{};
