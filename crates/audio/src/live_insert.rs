@@ -42,6 +42,10 @@ const CHUNK: usize = 256;
 const LARGEST: usize = 8192;
 /// Late blocks in a row until a chain is given up.
 const MOST_MISSES: u32 = 8;
+/// A chain that is late again and again without that is given up too. A late
+/// block costs `LATE`, a good one pays back 1: more than every ninth is too much.
+const LATE: u32 = 8;
+const MOST_LATE: u32 = 32 * LATE;
 /// A louder sample is a fault of the plugin, +24 dBFS.
 const LOUDEST: f32 = 15.848_932;
 const LOWEST_DB: f64 = -60.0;
@@ -276,6 +280,7 @@ struct Chain {
     good: bool,
     primed: bool,
     misses: u32,
+    late: u32,
     /// Frames it was waited for before it was of use.
     waited: usize,
     dead: bool,
@@ -304,6 +309,7 @@ impl Chain {
             good: false,
             primed: false,
             misses: 0,
+            late: 0,
             waited: 0,
             dead: false,
         }
@@ -387,11 +393,13 @@ impl Chain {
         if self.good {
             self.primed = true;
             self.misses = 0;
+            self.late = self.late.saturating_sub(1);
             self.waited = self.waited.saturating_sub(frames);
         } else if self.primed {
             missed = true;
             self.misses += 1;
-            self.dead = self.misses >= MOST_MISSES;
+            self.late += LATE;
+            self.dead = self.misses >= MOST_MISSES || self.late >= MOST_LATE;
         } else {
             self.waited += frames;
             self.dead = self.waited > 2 * rate + self.latency;

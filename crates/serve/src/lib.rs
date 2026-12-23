@@ -896,7 +896,11 @@ async fn recorder_request(
     let take = command["args"]["take_id"].as_str().map(str::to_owned);
     let plugins = app.plugins.as_ref().zip(take);
     let plugins = plugins.filter(|_| request["op"] == "command");
-    let deletes = command["action"] == "delete_take";
+    let action = command["action"].as_str().unwrap_or_default().to_owned();
+    // Only the native format has more than the sound.
+    let transfer = command["args"]["transfer_name"].as_str();
+    let transfer = transfer.filter(|_| command["args"]["format"] == "native");
+    let transfer = transfer.map(str::to_owned);
     if let (Some((plugins, take)), Some("enter_soundcheck" | "enter_manual_soundcheck")) =
         (&plugins, command["action"].as_str())
     {
@@ -929,8 +933,20 @@ async fn recorder_request(
         });
     }
     if value["ok"] == true {
-        if let Some((plugins, take)) = plugins.filter(|_| deletes) {
-            plugins.forget_take(&take).await;
+        if let Some((plugins, take)) = plugins {
+            let failed = match (transfer.as_deref(), &*action) {
+                (_, "delete_take") => {
+                    plugins.forget_take(&take).await;
+                    None
+                }
+                (Some(name), "export_take") => plugins.export_take(&take, name).await,
+                (Some(name), "import_take") => plugins.import_take(&take, name).await,
+                _ => None,
+            };
+            if let Some(error) = failed {
+                value["ok"] = serde_json::json!(false);
+                value["error"] = serde_json::json!(error);
+            }
         }
         if let Some(automation) = &app.automation {
             if is_stop {

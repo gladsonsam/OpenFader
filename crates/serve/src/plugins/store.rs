@@ -144,15 +144,19 @@ impl Store {
             fs::create_dir_all(folder.join(part))
                 .map_err(|e| format!("The folder for plugins could not be made: {e}"))?;
         }
-        let store = Self {
-            root: root.to_owned(),
-            folder,
-            next_incoming: 0,
-            fresh: HashSet::new(),
-        };
+        let store = Self::at(root);
         store.remove_links();
         store.remove_unused();
         Ok(store)
+    }
+
+    fn at(root: &Path) -> Self {
+        Self {
+            root: root.to_owned(),
+            folder: root.join("plugins"),
+            next_incoming: 0,
+            fresh: HashSet::new(),
+        }
     }
 
     // Racks
@@ -351,6 +355,102 @@ impl Store {
     pub fn remove_links(&self) {
         let _ = fs::remove_file(self.folder.join("links.json"));
     }
+}
+
+/// Put the plugins of a take and their settings into its exported folder.
+/// Not for the service thread, and only after everything was saved.
+pub fn pack(root: &Path, take: &str, transfer: &str) -> Result<(), String> {
+    let store = Store::at(root);
+    let failed = |e: io::Error| format!("The take was exported without its plugins: {e}");
+    if !valid_take(take) || !valid_take(transfer) {
+        return Err(failed(io::ErrorKind::InvalidInput.into()));
+    }
+    let bytes = read(&store.rack_file(&Scope::Take(take.into())), LARGEST_RACK);
+    let Some(bytes) = bytes.map_err(failed)? else {
+        return Ok(());
+    };
+    let file = rack_of(&bytes).ok_or_else(|| failed(io::ErrorKind::InvalidData.into()))?;
+    if file.chains.is_empty() {
+        return Ok(());
+    }
+    let folder = root.join("transfers").join(transfer).join("plugins");
+    let packed = || -> io::Result<()> {
+        fs::create_dir(&folder)?;
+        fs::create_dir(folder.join("state"))?;
+        for sha in states(&file) {
+            let copied = fs::copy(
+                store.folder.join("state").join(sha),
+                folder.join("state").join(sha),
+            );
+            match copied {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        write(&folder.join("rack.json"), &file, true)
+    };
+    packed().map_err(failed)
+}
+
+/// Take in what [`pack`] put into the folder an imported take came from. The
+/// plugins themselves may not be on this computer; their settings are kept.
+pub fn unpack(root: &Path, take: &str, transfer: &str) -> Result<(), String> {
+    let store = Store::at(root);
+    let failed = |e: io::Error| format!("The take was imported without its plugins: {e}");
+    if !valid_take(take) || !valid_take(transfer) {
+        return Err(failed(io::ErrorKind::InvalidInput.into()));
+    }
+    let folder = root.join("transfers").join(transfer).join("plugins");
+    if fs::symlink_metadata(&folder).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+        return Ok(());
+    }
+    let scope = Scope::Take(take.into());
+    let unpacked = || -> io::Result<()> {
+        let (from, to) = (folder.join("state"), store.folder.join("state"));
+        for path in [&folder, &folder.join("rack.json"), &from] {
+            openfader_audio::transfer::reject_link(path)?;
+        }
+        let bytes = read(&folder.join("rack.json"), LARGEST_RACK)?.unwrap_or_default();
+        let file = rack_of(&bytes).ok_or(io::ErrorKind::InvalidData)?;
+        let named: Vec<String> = states(&file).map(str::to_owned).collect();
+        let rack = Rack::from_file(file).ok_or(io::ErrorKind::InvalidData)?;
+        if fs::symlink_metadata(store.rack_file(&scope)).is_ok() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        fs::create_dir_all(&to)?;
+        fs::create_dir_all(store.folder.join("racks"))?;
+        for sha in named {
+            let old = from.join(&sha);
+            let size = match fs::symlink_metadata(&old) {
+                // It was not there at the export either.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                meta => meta?.len(),
+            };
+            if size > LARGEST_STATE {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            openfader_audio::transfer::reject_link(&old)?;
+            let new = to.join(format!("{INCOMING}{sha}"));
+            fs::copy(&old, &new)?;
+            let taken = take_in(&new).map_err(io::Error::other)?;
+            if taken.sha.as_ref() != Some(&sha) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+        }
+        store.write_rack(&scope, &rack)
+    };
+    unpacked().map_err(failed)
+}
+
+fn rack_of(bytes: &[u8]) -> Option<RackFile> {
+    let file: RackFile = serde_json::from_slice(bytes).ok()?;
+    let mut slots = file.chains.iter().flat_map(|chain| &chain.slots);
+    (file.version == VERSION && slots.all(valid_slot)).then_some(file)
+}
+
+fn states(file: &RackFile) -> impl Iterator<Item = &str> {
+    let slots = file.chains.iter().flat_map(|chain| &chain.slots);
+    slots.filter_map(|slot| slot.state.as_deref())
 }
 
 /// A state the plugin host has written.

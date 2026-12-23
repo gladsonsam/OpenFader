@@ -46,6 +46,8 @@ const TICK: Duration = Duration::from_millis(50);
 /// Settings are saved when nothing was moved for the first time, and while
 /// something is moved all the time after the second.
 const SAVE_AFTER: (Duration, Duration) = (Duration::from_secs(3), Duration::from_secs(20));
+/// For plugins that are missing, such as on a disk that is not there yet.
+const LOOK_AGAIN: Duration = Duration::from_secs(2);
 const WRITE_AFTER: Duration = Duration::from_millis(300);
 const WRITE_AGAIN: Duration = Duration::from_secs(5);
 /// The audio side needs this long at most to let go of a chain.
@@ -86,6 +88,7 @@ enum Msg {
 pub(crate) struct Plugins(Arc<Handle>);
 
 struct Handle {
+    root: PathBuf,
     tx: mpsc::Sender<Msg>,
     shown: Shown,
 }
@@ -101,6 +104,7 @@ impl Plugins {
         let (tx, inbox) = mpsc::channel();
         let shown: Shown = Arc::new(Mutex::new(Arc::new(nothing("Plugins are starting."))));
         let handle = Handle {
+            root: root.clone(),
             tx: tx.clone(),
             shown: shown.clone(),
         };
@@ -161,6 +165,39 @@ impl Plugins {
     pub(crate) async fn forget_take(&self, take: &str) {
         let msg = |answer| Msg::Forget(take.to_owned(), answer);
         self.ask(Duration::from_secs(2), msg).await;
+    }
+
+    /// The plugins of a take go into its exported folder, with the settings
+    /// they have now. `Some` is what went wrong.
+    pub(crate) async fn export_take(&self, take: &str, transfer: &str) -> Option<String> {
+        let msg = |answer| Msg::Command(json!({ "action": "save" }), answer);
+        let saved = self.ask(ANSWER_LIMIT, msg).await.unwrap_or_default();
+        if saved["ok"] != true && saved["state"]["available"] == true {
+            let error = saved["error"].as_str().unwrap_or(NO_ANSWER);
+            return Some(format!(
+                "The take was exported without its plugins: {error}"
+            ));
+        }
+        self.files(store::pack, take, transfer).await
+    }
+
+    /// And back, into the rack of the imported take.
+    pub(crate) async fn import_take(&self, take: &str, transfer: &str) -> Option<String> {
+        self.files(store::unpack, take, transfer).await
+    }
+
+    async fn files(
+        &self,
+        work: fn(&Path, &str, &str) -> Result<(), String>,
+        take: &str,
+        transfer: &str,
+    ) -> Option<String> {
+        let (root, take, transfer) = (self.0.root.clone(), take.to_owned(), transfer.to_owned());
+        let done = tokio::task::spawn_blocking(move || work(&root, &take, &transfer)).await;
+        match done {
+            Ok(result) => result.err(),
+            Err(e) => Some(format!("The plugins of this take were not copied: {e}")),
+        }
     }
 
     /// Save everything and end the processes.
@@ -481,6 +518,11 @@ struct Service {
     leaving: Vec<Leaving>,
     slots: HashMap<String, Known>,
     missing: HashSet<String>,
+    /// When the files of the missing ones were last looked for, the period in
+    /// which a scan was started for them, and files that came back since.
+    looked: Instant,
+    scanned_for: Option<u64>,
+    tried: HashSet<String>,
     /// Settings that are on their way, of any scope.
     saves: usize,
 
@@ -533,6 +575,9 @@ impl Service {
             leaving: Vec::new(),
             slots: HashMap::new(),
             missing: HashSet::new(),
+            looked: Instant::now(),
+            scanned_for: None,
+            tried: HashSet::new(),
             saves: 0,
             linked: Vec::new(),
             links_scope: Scope::Live,
@@ -660,6 +705,11 @@ impl Service {
             }
         }
 
+        if !self.missing.is_empty() && now - self.looked > LOOK_AGAIN {
+            self.looked = now;
+            self.look_for_missing();
+        }
+
         let due = |known: &Known| {
             known.changed.is_some_and(|(first, last)| {
                 now - last > SAVE_AFTER.0 || now - first > SAVE_AFTER.1
@@ -774,6 +824,19 @@ impl Service {
             "scope" => return self.change_scope(command, saved),
             "scan" => {
                 self.start_scan(command["again"] == true);
+                return Ok(json!({}));
+            }
+            "save" => {
+                if !saved {
+                    let saving = self.flush(None, true);
+                    if !saving.is_empty() {
+                        return Err(Stop::Save(saving));
+                    }
+                }
+                self.write_racks();
+                if self.unsaved() || self.slots.values().any(Known::unsaved) {
+                    return Err("The settings of a plugin could not be saved.".into());
+                }
                 return Ok(json!({}));
             }
             "catalog" => {
@@ -1365,6 +1428,26 @@ impl Service {
         Some(found.plugin.path.clone()).filter(there)
     }
 
+    fn look_for_missing(&mut self) {
+        let slots = self.rack.chains.iter().flat_map(|chain| &chain.slots);
+        let missing = slots.filter(|slot| self.missing.contains(&slot.id));
+        let missing: Vec<PluginRef> = missing.map(|slot| slot.plugin.clone()).collect();
+        if missing.iter().any(|plugin| self.locate(plugin).is_some()) {
+            self.sync();
+            return;
+        }
+        for plugin in missing {
+            if !Path::new(&plugin.path).exists() {
+                self.tried.remove(&plugin.path);
+            } else if !self.scan.running
+                && !self.cache.files.contains_key(&plugin.path)
+                && self.tried.insert(plugin.path)
+            {
+                self.start_scan(false);
+            }
+        }
+    }
+
     // Processes
 
     /// Bring the processes in line with the rack.
@@ -1393,6 +1476,11 @@ impl Service {
             }
         }
         self.missing = missing;
+        // Installed since the last scan, or a rack from another computer.
+        if !self.missing.is_empty() && self.scanned_for != Some(self.period) && !self.scan.running {
+            self.scanned_for = Some(self.period);
+            self.start_scan(false);
+        }
         let mut places = self
             .rack
             .chains

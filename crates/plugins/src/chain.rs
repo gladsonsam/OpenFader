@@ -259,6 +259,9 @@ impl Unit {
     /// Without a limiter or a cut the sound could be far louder. Only a bypass
     /// by hand gives the untouched signal.
     fn stand_in(&mut self, frames: usize) {
+        if self.fault.is_some() && self.wet == 0.0 {
+            self.level.recover(frames);
+        }
         let failed = (self.fault.is_some() || self.detaching) && !self.bypass;
         let target = if failed { self.level.gain() } else { 1.0 };
         if self.wet == 1.0 {
