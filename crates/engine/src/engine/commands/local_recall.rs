@@ -4,7 +4,19 @@
 use super::*;
 use crate::protocol::{LayerScene, LocalRecallCommand, LocalRecallStatus};
 use anyhow::{anyhow, ensure, Context, Result};
-use scene_recall::{RecallProgress, Recalled, SceneRecallAccess};
+use scene_recall::{Glide, RecallProgress, Recalled, SceneRecallAccess};
+
+/// The end of a recall whose levels are still on their way.
+struct Glided {
+    engine: Arc<Engine>,
+    glide: Arc<Glide>,
+    req: LocalRecallCommand,
+    writer: String,
+    policy_revision: u64,
+    fade_ms: u64,
+    revision: u64,
+    done: Recalled,
+}
 
 impl Engine {
     /// The caller retains lib_lock through publication of the current slot.
@@ -160,13 +172,96 @@ impl Engine {
         self.repair_dirty.store(true, Ordering::Release);
     }
 
+    fn recall_result(
+        req: LocalRecallCommand,
+        revision: u64,
+        result: (LocalRecallStatus, Recalled, Option<String>),
+        kept: Option<u16>,
+    ) -> Event {
+        let (status, done, message) = result;
+        Event::LocalLibraryRecallResult {
+            request_id: req.request_id,
+            driver: req.driver,
+            epoch: req.epoch,
+            scene: req.scene,
+            revision,
+            status,
+            overrode_locks: done.locks,
+            skipped: done.skipped,
+            kept_levels: kept,
+            message,
+        }
+    }
+
+    /// Follow the levels of a recall to their places and report the result.
+    /// Nothing waits for this: it holds no lock and is not a command.
+    async fn follow_glide(job: Glided) {
+        let Glided {
+            engine,
+            glide,
+            req,
+            writer,
+            policy_revision,
+            fade_ms,
+            revision,
+            done,
+        } = job;
+        let access = SceneRecallAccess {
+            writer: &writer,
+            policy_revision,
+            generation: req.epoch,
+            driver: req.driver.clone(),
+        };
+        let check = || {
+            ensure!(!glide.replaced(), "Another recall started");
+            engine.check_scene_recall(&access)?;
+            ensure!(
+                engine.native_access(&writer, &req.driver, req.epoch, &req.request_id, false),
+                "Recall stopped"
+            );
+            Ok::<_, anyhow::Error>(())
+        };
+        let result = engine.run_glide(&glide, fade_ms, &req.driver, &check).await;
+        {
+            let mut running = engine.glide.lock().unwrap();
+            if running.as_ref().is_some_and(|now| Arc::ptr_eq(now, &glide)) {
+                *running = None;
+            }
+        }
+        let kept = Some(glide.kept()).filter(|kept| *kept > 0);
+        let (status, message) = match result {
+            Ok(()) => {
+                engine.publish_glide(&glide, &writer).await;
+                engine.touch_holder_locks(&writer);
+                (LocalRecallStatus::Success, None)
+            }
+            Err(error) => {
+                if !glide.replaced() && req.epoch == engine.connection_gen.load(Ordering::Acquire) {
+                    if req.scene.number.is_some() {
+                        *engine.scenes_current.write().unwrap() = None;
+                        engine.broadcast(engine.scenes_message());
+                    }
+                    engine.repair_interrupted_fade(&req, &glide.strips(), &mut Vec::new());
+                }
+                (LocalRecallStatus::Partial, Some(error.to_string()))
+            }
+        };
+        let done = match status {
+            LocalRecallStatus::Success => done,
+            _ => Recalled::default(),
+        };
+        let event = Self::recall_result(req, revision, (status, done, message), kept);
+        engine.unicast(&writer, event);
+    }
+
+    /// `None` when the levels are still on their way. The result follows.
     pub(super) async fn apply_local_recall(
         &self,
         req: LocalRecallCommand,
         writer: &str,
         policy_revision: u64,
         out: &mut Vec<Event>,
-    ) -> Event {
+    ) -> Option<Event> {
         let access = SceneRecallAccess {
             writer,
             policy_revision,
@@ -179,6 +274,7 @@ impl Engine {
             dispatch: AtomicBool::new(false),
         };
         let mut revision = self.lib_revision.load(Ordering::Acquire);
+        let mut glide = None;
         let result: Result<Recalled> = async {
             self.policy_of(writer).allow_recall()?;
             let fade_ms = req.fade_ms.unwrap_or(DEFAULT_FADE_MS);
@@ -243,12 +339,37 @@ impl Engine {
                     }
                 }
             }
-            let locks = applied?;
+            let mut done = applied?;
             self.touch_holder_locks(writer);
-            Ok(locks)
+            let glides = std::mem::take(&mut done.glides);
+            if !glides.is_empty() {
+                // Known before the lanes open for the next command.
+                let started = Glide::new(glides);
+                *self.glide.lock().unwrap() = Some(started.clone());
+                glide = Some(started);
+            }
+            Ok(done)
         }
         .await;
-        let (status, done, message) = match result {
+        let result = match (result, glide) {
+            (Ok(done), Some(glide)) => {
+                let engine = self.me.get().and_then(Weak::upgrade)?;
+                let writer = writer.to_owned();
+                tokio::spawn(Self::follow_glide(Glided {
+                    engine,
+                    glide,
+                    fade_ms: req.fade_ms.unwrap_or(DEFAULT_FADE_MS),
+                    req,
+                    writer,
+                    policy_revision,
+                    revision,
+                    done,
+                }));
+                return None;
+            }
+            (result, _) => result,
+        };
+        let result = match result {
             Ok(done) => (LocalRecallStatus::Success, done, None),
             Err(error) => {
                 let status = if progress.dispatch.load(Ordering::Acquire) {
@@ -259,16 +380,6 @@ impl Engine {
                 (status, Recalled::default(), Some(error.to_string()))
             }
         };
-        Event::LocalLibraryRecallResult {
-            request_id: req.request_id,
-            driver: req.driver,
-            epoch: req.epoch,
-            scene: req.scene,
-            revision,
-            status,
-            overrode_locks: done.locks,
-            skipped: done.skipped,
-            message,
-        }
+        Some(Self::recall_result(req, revision, result, None))
     }
 }

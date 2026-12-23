@@ -2025,6 +2025,9 @@ pub enum Event {
         /// Saved settings this mixer has no hardware for.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         skipped: Vec<String>,
+        /// Levels that somebody moved on their way. They stay there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept_levels: Option<u16>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },

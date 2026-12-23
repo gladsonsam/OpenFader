@@ -340,6 +340,7 @@ impl Engine {
         }) {
             return;
         }
+        self.note_level_report(ch, param, pv, query_started);
         let mut master = None;
         if let Some(masters) = &mut sync.master_recovery {
             match masters.observe(ch, param, pv, received, query_started) {

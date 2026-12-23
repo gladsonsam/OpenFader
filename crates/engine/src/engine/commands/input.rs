@@ -287,6 +287,10 @@ impl Engine {
             }
         }
         let from = self.offline_from(StripId(ch), field).await;
+        if field == "fader" {
+            self.take_levels(&members).await;
+            self.take_levels(&[StripId(ch)]).await;
+        }
         let stable_handled = if relationship.is_some() {
             self.dispatch_output_master(
                 target.as_deref().expect("relationship target"),
@@ -430,6 +434,7 @@ impl Engine {
                     None
                 };
                 check_grant()?;
+                self.take_master(0, "_main_fader").await;
                 self.drv_set_main(value).await?;
                 if let Some(from) = from {
                     self.offline_note(u16::MAX, "main_fader", from, json!(value))
@@ -863,6 +868,10 @@ impl Engine {
                 );
                 let mut gain_receipt = None;
                 let from = self.offline_from(StripId(ch), &field).await;
+                if field == "fader" {
+                    self.take_levels(&source_members).await;
+                    self.take_levels(&[StripId(ch)]).await;
+                }
                 if expected.is_some() || send || stable_send || is_guarded_strip {
                     let empty = BTreeMap::new();
                     let expected = expected.as_ref().unwrap_or(&empty);

@@ -17,6 +17,8 @@ pub(super) struct Attempt<'a> {
     pub(super) released: AtomicBool,
     /// The driver confirms links and lost writes for this recall.
     pub(super) repeatable: bool,
+    /// Leave the levels to a fade that follows this recall.
+    pub(super) glide: bool,
 }
 
 struct Level {
@@ -48,11 +50,20 @@ impl Engine {
             Ok::<_, anyhow::Error>(())
         };
         check()?;
+        self.end_glide().await;
+        let drv = self.drv(&access.driver);
+        // A long fade needs somebody to follow it, and a mixer that tells when
+        // a hand takes a fader.
+        let glide = fade_ms > DEFAULT_FADE_MS && progress.is_some() && drv.follows_hands();
+        let fade_ms = match progress {
+            Some(_) => fade_ms.min(DEFAULT_FADE_MS),
+            None => fade_ms,
+        };
         let mut state = Attempt {
             progress,
+            glide,
             ..Default::default()
         };
-        let drv = self.drv(&access.driver);
         let Some(links) = patiently(&check, || drv.scene_link_state()).await? else {
             return Box::pin(self.recall_pass(scene, fade_ms, scope, access, out, &state)).await;
         };

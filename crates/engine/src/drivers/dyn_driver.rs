@@ -1780,6 +1780,11 @@ pub trait DynDriver: Send + Sync {
     fn fades_scene_levels(&self) -> bool {
         false
     }
+    /// A recall can take longer than usual, because a fader that somebody moves
+    /// meanwhile can be told from a step of the fade.
+    fn follows_hands(&self) -> bool {
+        self.fades_scene_levels() && self.reports_changes()
+    }
     /// Read every saved setting before the recall and write only those that
     /// differ. For a driver that confirms each write with a read of its own.
     fn scene_reads_first(&self) -> bool {

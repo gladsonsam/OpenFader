@@ -1065,6 +1065,7 @@ impl Engine {
                 {
                     return Ok(Some(error));
                 }
+                self.take_master(bus.into(), "_bus_fader").await;
                 if !self
                     .dispatch_output_master(
                         &target,
@@ -1185,6 +1186,7 @@ impl Engine {
                 let (driver_id, epoch, relationship) =
                     self.admit_master_relationship(&target, &output_relationship)?;
                 let muted = self.active_drv().get_subgroup_mute(group).await.ok();
+                self.take_master(group.into(), "_subgroup_fader").await;
                 if !self
                     .dispatch_output_master(
                         &target,
