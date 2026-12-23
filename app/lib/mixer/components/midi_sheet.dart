@@ -225,7 +225,7 @@ class _MidiSheetState extends State<_MidiSheet> {
     end: end,
   );
 
-  /// Always as high, so nothing below it moves.
+  /// What the next tap or move does. Always as high, so nothing below it moves.
   Widget _status() {
     final learning = midi.learning;
     return SizedBox(
@@ -233,19 +233,16 @@ class _MidiSheetState extends State<_MidiSheet> {
       child: Row(
         spacing: AppDesign.spaceSm,
         children: [
-          // In line with the names in the panels.
-          const SizedBox(width: AppDesign.spaceXs),
           Expanded(
             child: ConsoleText(
               learning != null
                   ? learning.part == MidiPart.level
                         ? 'Move a fader or knob'
                         : 'Press a key'
-                  : midi.problem ??
-                        (midi.status == MidiStatus.off
-                            ? 'Choose a control surface'
-                            : 'Tap what to control'),
-              tone: learning != null || midi.problem != null
+                  : midi.status == MidiStatus.off
+                  ? 'MIDI is off'
+                  : 'Tap what to control',
+              tone: learning != null
                   ? ConsoleTextTone.warning
                   : ConsoleTextTone.muted,
               maxLines: 2,
@@ -347,6 +344,13 @@ class _MidiSheetState extends State<_MidiSheet> {
                       ),
                     ),
                   ),
+                  if (midi.problem case final problem?)
+                    ConsoleText(
+                      problem,
+                      tone: ConsoleTextTone.warning,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   if (input != null)
                     _port(
                       'Lights',
@@ -381,9 +385,9 @@ class _MidiSheetState extends State<_MidiSheet> {
                         ),
                     ],
                   ),
+                  if (input != null) _status(),
                 ],
               ),
-              _status(),
               if (_tab == _Tab.buttons)
                 ..._buttons()
               else ...[
