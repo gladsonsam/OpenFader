@@ -146,14 +146,22 @@ abstract final class AppDesign {
   static const compactSelectMaxWidth = 174.0;
   static const feedbackDuration = Duration(milliseconds: 40);
 
-  /// The usual text of the app: our font on a 1.15 line.
+  /// Puts the capitals of our font in the middle of their line, so a label
+  /// stands level with the icon beside it.
+  static const lineHeight = 1.05;
+
+  /// For text that runs over more lines.
+  static const textHeight = 1.15;
+
+  /// The usual text of the app: our font on one line.
   static TextStyle type(
     double size, {
     Color? color,
     FontWeight weight = FontWeight.w400,
+    double height = lineHeight,
   }) => text(
     family: font,
-    height: 1.15,
+    height: height,
     size: size,
     color: color,
     weight: weight,

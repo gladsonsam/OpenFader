@@ -96,7 +96,12 @@ class ConsoleText extends StatelessWidget {
   Widget build(BuildContext context) {
     final line = Text(
       text,
-      style: consoleTextStyle(context, role, tone: tone, weight: weight),
+      style: consoleTextStyle(
+        context,
+        role,
+        tone: tone,
+        weight: weight,
+      ).copyWith(height: maxLines == 1 ? null : AppDesign.textHeight),
       maxLines: maxLines,
       overflow: overflow,
       textAlign: textAlign,

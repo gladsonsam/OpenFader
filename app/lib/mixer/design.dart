@@ -136,7 +136,12 @@ void mixerText(
   final p = TextPainter(
     text: TextSpan(
       text: text,
-      style: AppDesign.type(size, color: color, weight: weight),
+      style: AppDesign.type(
+        size,
+        color: color,
+        weight: weight,
+        height: AppDesign.textHeight,
+      ),
     ),
     textDirection: TextDirection.ltr,
     textAlign: TextAlign.left,
