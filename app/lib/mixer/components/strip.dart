@@ -236,7 +236,7 @@ class _MixerStripState extends State<MixerStrip> {
           element == StripElement.solo;
       double gapBefore(int index) {
         if (hasPaintInset(visible[index])) return 0;
-        if (index == 0) return AppDesign.spaceSm;
+        if (index == 0) return AppDesign.spaceXs;
         return hasPaintInset(visible[index - 1]) ? 0 : gap;
       }
 
@@ -359,9 +359,7 @@ class _MixerStripState extends State<MixerStrip> {
       }
       final toggleHeight = roomy
           ? AppDesign.actionLargeHeight
-          : shortSurface
-          ? AppDesign.actionDenseHeight
-          : AppDesign.actionCompactHeight;
+          : AppDesign.touchTarget - AppDesign.spaceSm;
       final panIndex = visible.indexOf(StripElement.pan);
       final meterLane = previews.contains(StripPreview.comp)
           ? ChannelTab.comp
