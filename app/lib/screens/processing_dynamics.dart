@@ -127,7 +127,6 @@ class _DynTab extends StatelessWidget {
           fallback: isStepControl
               ? _dynLiveText(store, kind, k.prop)
               : controlText(k),
-          compact: compact,
           enabled: !isStepControl || d.ranges[k.prop] != null,
           onOpened: isStepControl ? () => focus(k) : null,
           onChanged: (v) => apply(k, v));
@@ -400,7 +399,6 @@ class _AdvancedDynamics extends StatelessWidget {
             leaf: leaf,
             label: label,
             fallback: '-',
-            compact: compact,
             onChanged: (value) => store.cmdParam(leaf, value)));
       } else {
         unavailable(leaf, label);
@@ -425,8 +423,9 @@ class _AdvancedDynamics extends StatelessWidget {
           key: ValueKey(current),
           child: Row(children: [
             Expanded(
-                child: Text(label,
-                    style: consoleTextStyle(context, ConsoleTextRole.body))),
+                child: ConsoleText(label,
+                    role: ConsoleTextRole.body,
+                    tone: ConsoleTextTone.muted)),
             if (paired) const _LinkedEditIcon(),
             _PowerKey(
                 label: paired ? '$label, linked pair' : label,
@@ -622,7 +621,7 @@ class _ChoiceKey extends StatelessWidget {
 class _ParameterChoices extends StatelessWidget {
   final ChannelStore store;
   final String leaf, label, fallback;
-  final bool compact, valueOnly;
+  final bool valueOnly;
   final bool enabled;
   final VoidCallback? onOpened;
   final ValueChanged<double> onChanged;
@@ -631,7 +630,6 @@ class _ParameterChoices extends StatelessWidget {
       required this.leaf,
       required this.label,
       required this.fallback,
-      required this.compact,
       this.valueOnly = false,
       this.enabled = true,
       this.onOpened,
@@ -723,32 +721,17 @@ class _ParameterChoices extends StatelessWidget {
                     ),
                   ),
                 )
-              : Container(
-                  constraints: BoxConstraints(minHeight: !compact ? 64 : 44),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                      color: palette.processingPanel, borderRadius: AppDesign.radius),
-                  child: Row(children: [
-                    Expanded(
-                        child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                          Text(label,
-                              style: AppDesign.type(compact ? 12 : 14,
-                                  color: palette.mutedText)),
-                          Text(_choiceText(store, leaf, fallback),
-                              style: AppDesign.type(compact ? 15 : 18,
-                                  color: palette.text)),
-                        ])),
-                    if (edit?.paired == true) const _LinkedEditIcon(),
-                    Icon(Icons.arrow_drop_down, color: palette.mutedText),
-                  ])),
+              // Painted only: the menu around it takes the tap.
+              : IgnorePointer(
+                  child: _ValueKey(
+                      label: label,
+                      value: _choiceText(store, leaf, fallback),
+                      linked: edit?.paired == true,
+                      onTap: enabled ? () {} : null)),
         ));
     // Expose the menu action and its current choice as one focusable control.
     // The visible caption and the long-press hint must not read twice.
-    return Tooltip(
+    final control = Tooltip(
         message: label,
         excludeFromSemantics: true,
         child: MergeSemantics(
@@ -758,6 +741,7 @@ class _ParameterChoices extends StatelessWidget {
                 button: true,
                 enabled: enabled,
                 child: button)));
+    return valueOnly ? control : _ValueRow(label: label, child: control);
   }
 }
 

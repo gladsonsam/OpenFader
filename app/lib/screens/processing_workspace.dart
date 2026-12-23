@@ -67,6 +67,56 @@ class _ProcessingButton extends StatelessWidget {
   }
 }
 
+/// A name and its control on one line, in the columns of the sliders.
+class _ValueRow extends StatelessWidget {
+  final String label;
+  final Widget child;
+  const _ValueRow({required this.label, required this.child});
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        SizedBox(
+            width: AppDesign.inlineLabelWidth,
+            child: ExcludeSemantics(
+                child: ConsoleText(label,
+                    role: ConsoleTextRole.body,
+                    tone: ConsoleTextTone.muted,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis))),
+        const SizedBox(width: AppDesign.spaceSm),
+        Expanded(child: child),
+      ]);
+}
+
+/// The value of a choice. A tap opens the others.
+class _ValueKey extends StatelessWidget {
+  final String label, value;
+  final bool linked;
+  final String? unavailableReason;
+  final VoidCallback? onTap;
+  const _ValueKey(
+      {required this.label,
+      required this.value,
+      required this.onTap,
+      this.linked = false,
+      this.unavailableReason});
+
+  @override
+  Widget build(BuildContext context) => ConsoleKey(
+      expand: true,
+      label: value,
+      semanticLabel: '$label, $value',
+      unavailableReason: unavailableReason,
+      horizontalPadding: AppDesign.spaceSm,
+      glyph: Row(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(
+            child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis)),
+        if (linked) const _LinkedEditIcon(),
+        const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
+      ]),
+      onPressed: onTap);
+}
+
 // Focus-aware sliders hand typed entry to the page's topbar.
 
 /// EQ, Gate and Compressor share this frame, so switching between them moves

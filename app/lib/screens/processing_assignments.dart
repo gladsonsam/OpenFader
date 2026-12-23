@@ -630,7 +630,6 @@ class _ProcessingSendState extends State<_ProcessingSend> {
               leaf: tapField,
               label: '${send.destName} position',
               fallback: send.tap == null ? '…' : 'Unavailable',
-              compact: true,
               valueOnly: true,
               onOpened: () => _tapAtOpen = tapContext(),
               onChanged: (value) {
