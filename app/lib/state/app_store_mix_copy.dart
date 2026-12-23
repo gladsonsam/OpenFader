@@ -111,9 +111,28 @@ mixin _AppStoreMixCopy on _AppStoreContext {
         return const [];
       }
       if (control.value == 1) return control.members;
-      if (control.value != 0) return const [];
+      return control.value == 0 ? [key] : const [];
     }
-    return [key];
+    // Other mixers have a link of their own for each pair of buses.
+    final ch = engine.strips.where((s) => s.key == key).firstOrNull?.ch;
+    final pair = engine.stereoPairs.where((p) => p.contains(ch)).firstOrNull;
+    if (pair == null ||
+        !engine.supportedParams.contains('link') ||
+        !_stripParamApplies(pair.first, 'link')) {
+      return [key];
+    }
+    if (pair.any((member) => ps.isPending(_maps, member, 'link'))) {
+      return const [];
+    }
+    return switch (settingOf(pair.first, 'link')) {
+      true => [
+        for (final member in pair)
+          for (final strip in engine.strips)
+            if (strip.ch == member) strip.key,
+      ],
+      false => [key],
+      _ => const [],
+    };
   }
 
   String _mixLabel(String key) {

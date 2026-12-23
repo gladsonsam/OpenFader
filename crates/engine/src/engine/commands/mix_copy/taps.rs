@@ -63,16 +63,15 @@ fn verify(selection: &Selection, caps: &Capabilities, plan: &Plan) -> Result<usi
     ensure!(
         dest.key == selection.destination
             && dest.members.contains(&dest.key)
-            && dest.muted.is_some()
+            && dest.muted.is_none() == caps.live
             && plan.tap == selection.tap
             && plan.rows.len() == selection.strips.len(),
         "Tap destination changed"
     );
-    let mut fields = HashSet::new();
     for key in &dest.members {
+        destination(caps, key, plan.tap)?;
         ensure!(
-            !selection.strips.contains(key)
-                && fields.insert(&destination(caps, key, plan.tap)?.field),
+            !selection.strips.contains(key),
             "Overlapping tap participants"
         );
     }
@@ -106,7 +105,7 @@ fn verify(selection: &Selection, caps: &Capabilities, plan: &Plan) -> Result<usi
     }
     let changes = plan.writes().count();
     ensure!(
-        changes == 0 || dest.muted == Some(true) || caps.destination_mute,
+        changes == 0 || caps.live || dest.muted == Some(true) || caps.destination_mute,
         "Mute the destination first"
     );
     Ok(changes)
@@ -117,6 +116,7 @@ impl Engine {
         &self,
         writer: &str,
         selection: &Selection,
+        caps: &Capabilities,
         plan: Option<&Plan>,
         locks: &ReviewedLocks,
     ) -> Result<()> {
@@ -132,6 +132,11 @@ impl Engine {
             locks.check(self, writer, strip, key)?;
             Ok(strip)
         };
+        // Mixes that share the tap change with it.
+        let mix = destination(caps, &selection.destination, selection.tap)?;
+        for key in &mix.also {
+            admit(key)?;
+        }
         if let Some(plan) = plan {
             let will_mute = plan.destination.muted == Some(false) && plan.writes().next().is_some();
             for key in &plan.destination.members {
@@ -167,20 +172,24 @@ impl Engine {
         let dropped = self.param_dropped.read().unwrap();
         let mut fields = Vec::new();
         for key in &plan.destination.members {
-            let field = &destination(caps, key, plan.tap)?.field;
+            let entry = destination(caps, key, plan.tap)?;
+            let field = &entry.field;
             let Some(("send", slot, "tap")) = openfader_core::access::send_field(field) else {
                 anyhow::bail!("Invalid tap field");
             };
             ensure!(
                 provider.capabilities().contains(&field.as_str())
-                    && provider
-                        .send_destination(slot)
-                        .is_some_and(|target| target.key == *key)
+                    && provider.send_destination(slot).is_some_and(|target| {
+                        target.key == *key || entry.also.contains(&target.key)
+                    })
                     && !dropped.contains(&(driver.to_owned(), field.clone()))
                     && self.registry(driver).find(field).is_some(),
                 "Tap field unavailable"
             );
-            fields.push(field);
+            // The sides of a stereo mix can share one field.
+            if !fields.contains(&field) {
+                fields.push(field);
+            }
         }
         let lead = fields.first().ok_or_else(|| anyhow!("Missing tap field"))?;
         let mut observations = HashMap::new();
@@ -262,7 +271,7 @@ impl Engine {
         };
         let access = |plan: Option<&Plan>| -> Result<()> {
             session()?;
-            self.tap_access(writer, &selection, plan, &locks)?;
+            self.tap_access(writer, &selection, &caps, plan, &locks)?;
             ensure!(
                 self.client_policy_revision(writer) == Some(revision),
                 "Tap access changed"
@@ -328,7 +337,7 @@ impl Engine {
                 current_fields()?;
                 let mute = req.mute_destination.unwrap_or(false);
                 ensure!(
-                    changes > 0 && plan.destination.muted == Some(!mute),
+                    changes > 0 && ready_to_change(caps.live, plan.destination.muted, mute),
                     "Review the destination mute first"
                 );
                 ensure!(
@@ -361,9 +370,12 @@ impl Engine {
                 let evidence = (|| -> Result<()> {
                     access(Some(plan))?;
                     current_fields()?;
-                    pending
-                        .expected
-                        .validate(progress, started, outcome.is_ok(), mute)?;
+                    pending.expected.validate(
+                        progress,
+                        started,
+                        outcome.is_ok(),
+                        (!caps.live).then_some(mute),
+                    )?;
                     self.publish_batch(&plan.destination.members, progress)
                 })();
                 if evidence.is_err() {

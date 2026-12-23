@@ -110,6 +110,10 @@ Pick a bus and the faders turn into sends to that bus, so you can mix someone's 
 
 **Mix tools**, under the list of mixes, has actions for the open mix, such as **Copy mix**, **Presets** and **Groups**. Which ones you get depends on the mixer.
 
+- **Pre/post** sets all sends of the mix at once. It reads **Mixed** when they differ.
+
+It asks before it changes anything. **Undo** takes it back in one step.
+
 Musicians can control their own mix from a phone. See [Joining with a code](/docs/joining).
 
 Picking a subgroup does not turn the faders into sends.

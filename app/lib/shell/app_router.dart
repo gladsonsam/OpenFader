@@ -3239,7 +3239,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           SettingsLink(
             BarItem.mixTools.label,
             Icons.handyman_outlined,
-            words: 'copy mix presets groups tap points draft gain',
+            words: 'copy mix presets groups pre post tap points draft gain',
             place: AppTab.mixer.label,
             onOpen: () => _onMixer(
               (context) => unawaited(showMixTools(context, _mixer)),

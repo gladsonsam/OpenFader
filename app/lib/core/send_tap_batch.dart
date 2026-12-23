@@ -33,6 +33,12 @@ class SendTapMenu {
   final Map<String, String> fields;
   final Map<int, String> choices;
   final List<SendTapInput> inputs;
+
+  /// The mix stays open while its sends change.
+  final bool live;
+
+  /// Names of other mixes that always change with this one.
+  final List<String> also;
   const SendTapMenu({
     required this.owner,
     required this.destination,
@@ -42,7 +48,15 @@ class SendTapMenu {
     required this.fields,
     required this.choices,
     required this.inputs,
+    this.live = false,
+    this.also = const [],
   });
+
+  /// Where the mix is taken from now.
+  String get present {
+    final names = {for (final input in inputs) input.current};
+    return names.length == 1 ? names.first : 'Mixed';
+  }
 
   Iterable<SendTapInput> get editable => inputs.where((input) => choices.containsKey(input.tap));
 
@@ -51,6 +65,8 @@ class SendTapMenu {
   bool sameLayout(SendTapMenu next) =>
       owner == next.owner &&
       destination == next.destination &&
+      live == next.live &&
+      listEquals(also, next.also) &&
       listEquals(outputs, next.outputs) &&
       listEquals(strips, next.strips) &&
       mapEquals(fields, next.fields) &&
@@ -63,7 +79,9 @@ class SendTapReview {
   final SendTapMenu menu;
   final List<SendTapInput> inputs;
   final int tap;
-  final bool muted;
+
+  /// Null for a mix that stays open.
+  final bool? muted;
   final Map<String, String> blocked;
   final Future<void> expired;
   const SendTapReview._(this.menu, this.inputs, this.tap, this.muted, this.blocked, this.expired);
@@ -72,7 +90,7 @@ class SendTapReview {
   bool changesInput(SendTapInput input) =>
       !blocked.containsKey(input.members.first) && input.tap != tap;
   int get changes => inputs.where(changesInput).length;
-  bool get needsMute => changes > 0 && !muted;
+  bool get needsMute => changes > 0 && muted == false;
 
   factory SendTapReview.parse(
     SendTapMenu menu,
@@ -94,7 +112,7 @@ class SendTapReview {
         target['key'] != menu.destination ||
         target['members'] is! List ||
         !listEquals<Object?>(target['members'] as List, menu.outputs) ||
-        target['muted'] is! bool ||
+        (menu.live ? target['muted'] != null : target['muted'] is! bool) ||
         target['stereo'] is! bool ||
         rows is! List ||
         result['changes'] is! int) {
@@ -133,7 +151,7 @@ class SendTapReview {
       menu,
       List.unmodifiable(inputs),
       tap,
-      target['muted'] as bool,
+      target['muted'] as bool?,
       Map.unmodifiable(blocked),
       expired,
     );
@@ -171,7 +189,7 @@ class SendTapReview {
         progress['confirmed'] != changes ||
         !progress.containsKey('pending') ||
         progress['pending'] != null ||
-        progress['destination_muted'] != true ||
+        progress['destination_muted'] != (menu.live ? null : true) ||
         progress['mute_attempted'] != needsMute) {
       return false;
     }

@@ -40,7 +40,7 @@ class _TapDialogState extends State<_TapDialog> {
   Set<String> get all => {for (final input in menu.editable) input.members.first};
   late final selected = {...all};
   SendTapReview? review;
-  static const _changedMix = SendTapException('Mix changed. Reopen tap points.');
+  static const _changedMix = SendTapException('Mix changed. Open it again.');
   SendTapException? warning;
   int? lastTap;
   bool reading = false, applying = false, stopping = false, done = false;
@@ -214,7 +214,7 @@ class _TapDialogState extends State<_TapDialog> {
             Builder(
               builder: (anchor) => ConsoleKey(
                 expand: true,
-                label: 'Set tap point',
+                label: 'Set pre/post',
                 trailing: const ConsoleSelectArrow(),
                 unavailableReason: selected.isEmpty
                     ? 'Choose inputs first'
@@ -238,7 +238,11 @@ class _TapDialogState extends State<_TapDialog> {
             ConsoleSections(
               children: [
                 ConsolePanelNote(
-                  done ? '$changes updated · Mix muted' : warning!.message,
+                  !done
+                      ? warning!.message
+                      : menu.live
+                      ? '$changes updated'
+                      : '$changes updated · Mix muted',
                   icon: done
                       ? Icons.check_circle_outline
                       : Icons.warning_amber_rounded,
@@ -250,6 +254,7 @@ class _TapDialogState extends State<_TapDialog> {
             Flexible(
               child: ConsoleSections(
                 children: [
+                  if (item == null) ConsolePanelNote('Now ${menu.present}'),
                   if (item == null)
                     ConsoleCheckRow(
                       label: 'Select all',
@@ -323,10 +328,20 @@ class _TapDialogState extends State<_TapDialog> {
                   ConsolePanelNote(
                     changes == 0
                         ? 'No changes'
+                        : menu.live
+                        ? [
+                            'The mix stays open, so it can get louder.',
+                            if (menu.also.isNotEmpty)
+                              'Also changes ${menu.also.join(', ')}.',
+                          ].join(' ')
                         : item.needsMute
                         ? 'The mix is muted first and stays muted'
                         : 'The mix stays muted',
-                    icon: changes == 0 ? null : Icons.volume_off_outlined,
+                    icon: changes == 0
+                        ? null
+                        : menu.live
+                        ? Icons.volume_up_outlined
+                        : Icons.volume_off_outlined,
                     tone: changes == 0
                         ? ConsoleTextTone.muted
                         : ConsoleTextTone.warning,

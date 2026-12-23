@@ -159,7 +159,7 @@ Future<void> _showMixTools(
                   : null
         ),
         if (_offers(controller, 'send_taps') && store.sendsOnFaders) (
-          'Tap points',
+          'Pre/post',
           Icons.call_split,
           taps != null &&
                   taps.editable.isNotEmpty &&

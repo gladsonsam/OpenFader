@@ -43,6 +43,24 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
     return result;
   }
 
+  // The setting itself is the review here, because the mixer tells nothing
+  // else about it. The engine reads all of it again before a change.
+  SendTapInput? _liveTapInput(String lead, String field) {
+    final ch = engine.strips.where((s) => s.key == lead).singleOrNull?.ch;
+    if (ch == null) return null;
+    final members = _inputScope(ch, field)?.members;
+    final value = settingOf(ch, field);
+    if (members == null ||
+        members.firstOrNull != ch ||
+        value is! num ||
+        members.any(
+          (m) => settingOf(m, field) != value || ps.isPending(_maps, m, field),
+        )) {
+      return null;
+    }
+    return _tapLine(ch, field, members, value, value);
+  }
+
   // Reuse the single-send guard, including the stored level and inactive
   // assignment. The tap field and all coupled legs must agree with the desk.
   SendTapInput? _tapInput(String lead, Map<String, String> fields) {
@@ -60,18 +78,25 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
     }
     final snapshot = _sendSnapshot(scope);
     final value = _maps.confirmed[strip.ch]?[field];
-    if (snapshot == null || value is! num || !value.isFinite || value != value.toInt()) {
-      return null;
-    }
+    if (snapshot == null || value is! num) return null;
+    return _tapLine(strip.ch, field, scope.members, value, (
+      scope.generation,
+      scope.revision,
+      snapshot,
+    ));
+  }
+
+  SendTapInput? _tapLine(int lead, String field, List<int> channels, num value, Object proof) {
+    if (!value.isFinite || value != value.toInt()) return null;
     final current = parameterChoices(
       parameterPresentation(
         engine.parameterMetadata[field],
-        (leaf) => _sendParamValue(strip.ch, leaf),
+        (leaf) => _sendParamValue(lead, leaf),
       ),
     ).where((o) => o.value == value).singleOrNull?.label;
     if (current == null || current.trim().isEmpty) return null;
     final members = <String>[], names = <String>{};
-    for (final ch in scope.members) {
+    for (final ch in channels) {
       final source = engine.strips.where((s) => s.ch == ch).singleOrNull;
       if (source == null ||
           !_mixMemberAvailable(source.key) ||
@@ -91,7 +116,7 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
       label: [numbers, ...names].join('  '),
       tap: value.toInt(),
       current: current,
-      proof: (scope.generation, scope.revision, snapshot),
+      proof: proof,
     );
   }
 
@@ -112,8 +137,7 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
     final outputs = _mixMembers(scope.source);
     if (outputs.isEmpty ||
         !outputs.contains(scope.source) ||
-        outputs.toSet().length != outputs.length ||
-        _tapMute(outputs) == null) {
+        outputs.toSet().length != outputs.length) {
       return null;
     }
     if (refreshing == null) {
@@ -128,8 +152,11 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
         refreshing != null && !sendTapsCurrent(refreshing) ||
         result['status'] != 'available' ||
         caps is! Map ||
-        caps['destination_mute'] != true ||
         caps['destinations'] is! List) {
+      return null;
+    }
+    final live = caps['live'] == true;
+    if (!live && (caps['destination_mute'] != true || _tapMute(outputs) == null)) {
       return null;
     }
     final keys = caps['strips'];
@@ -141,6 +168,7 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
       return null;
     }
     final fields = <String, String>{};
+    final also = <String>{};
     Map<int, String>? choices;
     for (final output in outputs) {
       final route = _routes[output];
@@ -152,9 +180,8 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
       if (route == null ||
           route.target != output ||
           field is! String ||
-          field != 'send${route.slot}_tap' ||
           !engine.supportedParams.contains(field) ||
-          fields.containsValue(field) ||
+          !live && (field != 'send${route.slot}_tap' || fields.containsValue(field)) ||
           options is! List ||
           options.isEmpty) {
         return null;
@@ -178,10 +205,14 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
       if (choices != null && !mapEquals(table, choices)) return null;
       choices = table;
       fields[output] = field;
+      if (descriptor?['also'] case final List others) {
+        also.addAll(others.whereType<String>().where((k) => !outputs.contains(k)));
+      }
     }
     final inputs = [
       for (final key in keys.cast<String>())
-        if (_tapInput(key, fields) case final input?)
+        if ((live ? _liveTapInput(key, fields.values.first) : _tapInput(key, fields))
+            case final input?)
           if (input.members.every(keys.contains)) input,
     ];
     final seen = <String>{};
@@ -199,6 +230,8 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
       fields: Map.unmodifiable(fields),
       choices: Map.unmodifiable(choices),
       inputs: List.unmodifiable(inputs),
+      live: live,
+      also: List.unmodifiable(also.map(_mixLabel)),
     );
     if (refreshing != null && !refreshing.sameLayout(next)) return null;
     return _tapMenu = next;
@@ -210,12 +243,15 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
       menu.owner == _tapOwner &&
       _mixRoute?.target == menu.destination &&
       listEquals(menu.outputs, _mixMembers(menu.destination)) &&
-      _tapMute(menu.outputs) != null;
+      (menu.live || _tapMute(menu.outputs) != null);
 
   bool _inputsCurrent(SendTapMenu menu, List<SendTapInput> inputs, {SendTapReview? applied}) {
     if (!sendTapsCurrent(menu)) return false;
     for (final input in inputs) {
-      final current = _tapInput(input.members.first, menu.fields);
+      final lead = input.members.first;
+      final current = menu.live
+          ? _liveTapInput(lead, menu.fields.values.first)
+          : _tapInput(lead, menu.fields);
       if (current == null ||
           !listEquals(current.members, input.members) ||
           (applied == null
@@ -253,9 +289,7 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
       if (result['message'] == 'Mute the destination first') {
         throw const SendTapException('Mute the mix first.');
       }
-      if (SendTapReview.refusedBeforeWrite(result)) {
-        throw const SendTapException.reread('Review changed.');
-      }
+      if (SendTapReview.refusedBeforeWrite(result)) throw _refusedTaps(menu, result);
       throw const SendTapException('Review unavailable. Check links and access.');
     }
     if (!_inputsCurrent(menu, inputs)) {
@@ -263,7 +297,7 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
     }
     final expired = Completer<void>();
     final review = SendTapReview.parse(menu, inputs, tap, result, expired.future);
-    if (review.muted != _tapMute(menu.outputs)) {
+    if (!menu.live && review.muted != _tapMute(menu.outputs)) {
       throw const SendTapException.reread('Destination mute changed.');
     }
     if (review.changes > 0) {
@@ -280,7 +314,14 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
   }
 
   bool _canApplyTaps(SendTapReview review) =>
-      _inputsCurrent(review.menu, review.inputs) && review.muted == _tapMute(review.menu.outputs);
+      _inputsCurrent(review.menu, review.inputs) &&
+      (review.menu.live || review.muted == _tapMute(review.menu.outputs));
+
+  /// Nothing was sent. Without a mute the reason of the engine says it all.
+  SendTapException _refusedTaps(SendTapMenu menu, Map result) {
+    final reason = menu.live ? result['message'] : null;
+    return SendTapException.reread(reason is String ? reason : 'Review changed.');
+  }
 
   @override
   Future<void> applySendTaps(SendTapReview review) async {
@@ -303,14 +344,23 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
       token: permit,
       applying: review,
     );
-    if (SendTapReview.refusedBeforeWrite(result)) {
-      throw const SendTapException.reread('Review changed.');
-    }
+    if (SendTapReview.refusedBeforeWrite(result)) throw _refusedTaps(review.menu, result);
     if (result['status'] != 'verified' ||
         !review.verified(result['progress']) ||
         !_inputsCurrent(review.menu, review.inputs, applied: review)) {
-      throw const SendTapException('Unconfirmed · Check mute and tap points.');
+      throw SendTapException(
+        review.menu.live ? 'Unconfirmed · Check the sends.' : 'Unconfirmed · Check mute and sends.',
+      );
     }
+    _noteUndoSends('pre/post of ${review.menu.title}', [
+      for (final input in review.inputs.where(review.changesInput))
+        (
+          key: input.members.first,
+          field: review.menu.fields.values.first,
+          before: input.tap,
+          after: review.tap,
+        ),
+    ]);
   }
 
   Future<Map<String, dynamic>> _requestTaps(

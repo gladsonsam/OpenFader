@@ -131,15 +131,27 @@ fn verify_plan(selection: &Selection, caps: &Capabilities, plan: &Plan) -> anyho
         "Mix membership changed"
     );
     anyhow::ensure!(
-        dest.muted.is_none() == matches!(selection.source, Source::Capture),
+        dest.muted.is_none() == (caps.live || matches!(selection.source, Source::Capture)),
         "Unexpected destination mute state"
     );
+    let live_source = matches!(selection.source, Source::Live(_));
+    let parts = caps
+        .parts_of(&dest.members[0])
+        .ok_or_else(|| anyhow::anyhow!("Unknown sends of this mix"))?;
+    // A copy cannot change what these sends do not have, or what they share
+    // with a mix that takes no part.
+    let tap_free = live_source
+        && parts.tap.is_some()
+        && parts.tap_with.iter().all(|key| dest.members.contains(key));
+    let on_free = live_source && parts.on.is_some();
     let mut changes = 0;
     for (key, row) in selection.strips.iter().zip(&plan.rows) {
         let after = &row.after;
         anyhow::ensure!(
             key == &row.key
-                && after.tap == row.before.tap
+                && (after.tap_value == row.before.tap_value) == (after.tap == row.before.tap)
+                && (after.tap == row.before.tap || tap_free && after.tap.is_some())
+                && (after.on == row.before.on || on_free && after.on.is_some())
                 && after.subgroup == row.before.subgroup
                 && after
                     .level_db
@@ -166,6 +178,10 @@ fn verify_plan(selection: &Selection, caps: &Capabilities, plan: &Plan) -> anyho
                                     && peer.level_members == row.level_members
                                     && peer.before.level_db == row.before.level_db
                                     && peer.before.normalized == row.before.normalized
+                                    && peer.before.on == row.before.on
+                                    && peer.before.tap_value == row.before.tap_value
+                                    && peer.after.on == after.on
+                                    && peer.after.tap_value == after.tap_value
                                     && peer.after.level_db == after.level_db
                                     && peer.after.normalized == after.normalized
                             })
@@ -176,10 +192,20 @@ fn verify_plan(selection: &Selection, caps: &Capabilities, plan: &Plan) -> anyho
         changes += row.writes();
     }
     anyhow::ensure!(
-        changes == 0 || dest.muted == Some(true) || caps.destination_mute,
+        changes == 0 || caps.live || dest.muted == Some(true) || caps.destination_mute,
         "Mute the destination first"
     );
     Ok(changes)
+}
+
+/// Whether the review said what happens to the destination: a mix that stays
+/// open is never muted, and any other is muted first or was already.
+fn ready_to_change(live: bool, muted: Option<bool>, mute: bool) -> bool {
+    if live {
+        muted.is_none() && !mute
+    } else {
+        muted == Some(!mute)
+    }
 }
 
 /// A copy may close an open destination only for a writer who could do so.
@@ -259,7 +285,14 @@ impl Engine {
                 }
             }
             for row in &plan.rows {
-                member(&row.key)?;
+                let strip = member(&row.key)?;
+                if row.changes() > 0 {
+                    policy.allow_source(strip, || topology.clone())?;
+                }
+                // Where a send is taken from is a setting of the channel.
+                if row.changed("tap") {
+                    policy.allow_direct_edit(strip, || topology.clone())?;
+                }
             }
         } else {
             if let Some(key) = selection.source.live_key() {
@@ -331,7 +364,7 @@ impl Engine {
                     let check = || access(None);
                     let plan = driver.mix_copy_preview(&selection, &check).await?;
                     let changes = verify_plan(&selection, &caps, &plan)?;
-                    let expected = self.mix_expected(&req.driver, &plan, caps.off_db)?;
+                    let expected = self.mix_expected(&req.driver, &plan, &caps)?;
                     access(Some(&plan))?;
                     anyhow::ensure!(driver.mix_copy_capabilities().as_ref() == Some(&caps),
                         "Monitor layout changed while reading");
@@ -365,13 +398,13 @@ impl Engine {
                     let changes = verify_plan(&selection, &caps, plan)?;
                     let current_fields = || -> anyhow::Result<()> {
                         anyhow::ensure!(driver.mix_copy_capabilities().as_ref() == Some(&caps)
-                            && pending.expected == self.mix_expected(&req.driver, plan, caps.off_db)?,
+                            && pending.expected == self.mix_expected(&req.driver, plan, &caps)?,
                             "Mix fields changed. Review again.");
                         Ok(())
                     };
                     current_fields()?;
                     let mute_destination = req.mute_destination.unwrap_or(false);
-                    anyhow::ensure!(changes > 0 && plan.destination.muted == Some(!mute_destination),
+                    anyhow::ensure!(changes > 0 && ready_to_change(caps.live, plan.destination.muted, mute_destination),
                         "Review the destination mute before copying");
                     anyhow::ensure!(self.reserve_native_request(writer, req.epoch, &req.request_id),
                         "Duplicate mix copy request or session changed");
@@ -396,7 +429,7 @@ impl Engine {
                     let evidence = (|| -> anyhow::Result<()> {
                         access(Some(plan))?;
                         current_fields()?;
-                        pending.expected.validate(&progress, started, outcome.is_ok(), mute_destination)?;
+                        pending.expected.validate(&progress, started, outcome.is_ok(), (!caps.live).then_some(mute_destination))?;
                         self.publish_batch(&plan.destination.members, &progress)
                     })();
                     if evidence.is_err() {

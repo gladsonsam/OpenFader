@@ -124,21 +124,28 @@ impl<'a> MonitorDispatch<'a> {
         authorize()?;
         progress.attempted += 1;
         progress.pending = Some((key.to_owned(), param));
+        // The number of the tap counts from 0 and is exact as a float.
+        let tap = (leaf == "tap").then_some(wire as i32);
+        let arg = tap.map_or(OscType::Float(wire), OscType::Int);
         self.session
-            .send_checked(&address, vec![OscType::Float(wire)], &authorize)
+            .send_checked(&address, vec![arg], &authorize)
             .await?;
-        let affected = if leaf == "level" && !self.inputs.is_empty() {
+        let affected = if leaf != "pan" && !self.inputs.is_empty() {
             self.inputs.as_slice()
         } else {
             std::slice::from_ref(&strip)
         };
         for input in affected {
             for (index, member) in self.destination.members.iter().enumerate() {
-                if leaf == "level" || index == 0 {
+                if leaf != "pan" || index == 0 {
                     let field = format!("send{}_{leaf}", bus_slot(member)?);
                     let echo = sync_decode::address(input.0, &field)
                         .ok_or_else(|| anyhow::anyhow!("Missing send readback"))?;
-                    watch.echoes.insert(echo, wire);
+                    if let Some(tap) = tap {
+                        watch.expected_ints.insert(echo, tap);
+                    } else {
+                        watch.echoes.insert(echo, wire);
+                    }
                 }
             }
         }

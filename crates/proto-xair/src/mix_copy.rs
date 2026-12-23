@@ -20,7 +20,7 @@ use dispatch::MonitorDispatch;
 use openfader_core::{
     mix_copy::{
         Capabilities, Check, Contribution, CopyProgress, Endpoint, Plan, Progress, Readback, Row,
-        Selection,
+        Selection, SendParts,
     },
     monitor_group::Member,
     strip_index_for_key, strip_key_for_index, StripKind,
@@ -76,6 +76,8 @@ fn reconcile_levels(rows: &mut [Row], enabled: bool) -> anyhow::Result<()> {
         } else if a.source.normalized != b.source.normalized
             || a.before.normalized != b.before.normalized
             || a.after.normalized != b.after.normalized
+            || a.before.tap_value != b.before.tap_value
+            || a.after.tap_value != b.after.tap_value
         {
             "Linked input levels differ"
         } else {
@@ -101,6 +103,10 @@ impl XAirDriver {
             off_db: mix::wire_to_send_db(0.0).ok()?,
             destination_mute: true,
             preset_layout: Some(presets::LAYOUT),
+            // A send is only closed by its level here, so the destination
+            // has to be muted for the time of a copy.
+            live: false,
+            parts: vec![],
             pan_range: Some([mix::PAN_MIN, mix::PAN_MAX]),
         };
         for family in XAIR_TOPOLOGY {
@@ -109,6 +115,15 @@ impl XAirDriver {
                 match family.kind {
                     StripKind::Main => caps.sources.push(key),
                     StripKind::Bus => {
+                        let slot = bus_slot(&key).ok()?;
+                        caps.parts.push(SendParts {
+                            key: key.clone(),
+                            level: format!("send{slot}_level"),
+                            on: None,
+                            pan: (slot % 2 == 1).then(|| format!("send{slot}_pan")),
+                            tap: Some(format!("send{slot}_tap")),
+                            tap_with: vec![],
+                        });
                         caps.sources.push(key.clone());
                         caps.destinations.push(key);
                     }
@@ -247,6 +262,8 @@ impl XAirDriver {
                     normalized: level,
                     pan: Some(mix::wire_to_pan(pan)?),
                     tap: None,
+                    tap_value: None,
+                    on: None,
                     subgroup: None,
                 },
                 assigned,
@@ -501,13 +518,16 @@ impl XAirDriver {
                 })
                 .collect::<anyhow::Result<Vec<_>>>()?;
             let dispatch = dispatch.with_inputs(&row.level_members)?;
-            // Pan both inputs before raising their shared level. When
-            // attenuating, lower the shared level before either pan.
+            // Tap and pan both inputs before raising their shared level. When
+            // attenuating, lower the shared level first.
             let mut edits = Vec::new();
             let level_changed = row.before.level_db != row.after.level_db;
             let raising = row.after.normalized > row.before.normalized;
             if level_changed && !raising {
                 edits.push((0, "level"));
+            }
+            if row.changed("tap") {
+                edits.push((0, "tap"));
             }
             for (index, input) in group.iter().enumerate() {
                 if input.before.pan != input.after.pan {
@@ -551,6 +571,9 @@ impl XAirDriver {
                 );
                 let wire = if leaf == "level" {
                     row.after.normalized
+                } else if leaf == "tap" {
+                    let tap = row.after.tap_value;
+                    f32::from(tap.ok_or_else(|| anyhow::anyhow!("Missing tap"))?)
                 } else {
                     let pan = row
                         .after
@@ -574,6 +597,11 @@ impl XAirDriver {
                     for input in &mut group {
                         input.before.level_db = input.after.level_db;
                         input.before.normalized = input.after.normalized;
+                    }
+                } else if leaf == "tap" {
+                    for input in &mut group {
+                        input.before.tap = input.after.tap.clone();
+                        input.before.tap_value = input.after.tap_value;
                     }
                 } else {
                     group[index].before.pan = group[index].after.pan;
@@ -609,13 +637,13 @@ impl XAirDriver {
                             key: input.key.clone(),
                             field: format!("send{}_{leaf}", bus_slot(member)?),
                             started,
-                            value: if leaf == "level" {
-                                mix::wire_to_send_db(input.before.normalized)?
-                            } else {
-                                input
+                            value: match leaf {
+                                "level" => mix::wire_to_send_db(input.before.normalized)?,
+                                "tap" => wire,
+                                _ => input
                                     .before
                                     .pan
-                                    .ok_or_else(|| anyhow::anyhow!("Pan readback missing"))?
+                                    .ok_or_else(|| anyhow::anyhow!("Pan readback missing"))?,
                             },
                         });
                     }
@@ -633,6 +661,8 @@ impl XAirDriver {
                 row.before.level_db = row.after.level_db;
             }
             row.before.pan = row.after.pan;
+            row.before.tap = row.after.tap.clone();
+            row.before.tap_value = row.after.tap_value;
         }
         anyhow::ensure!(
             self.copy_capture(&session, selection, generation, check)

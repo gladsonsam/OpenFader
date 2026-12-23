@@ -19,7 +19,7 @@ impl Expected {
     fn new(
         plan: &Plan,
         off_db: f32,
-        field: impl Fn(&str, &str) -> anyhow::Result<&'static str>,
+        field: impl Fn(&str, &str) -> anyhow::Result<String>,
     ) -> anyhow::Result<Self> {
         let members = &plan.destination.members;
         let leader = members
@@ -38,11 +38,27 @@ impl Expected {
             Ok(())
         };
         for row in &plan.rows {
-            if row.before.level_db != row.after.level_db {
-                let value = row.after.level_db.unwrap_or(off_db);
-                let write = (row.level_scope()[0].clone(), field(leader, "level")?.into());
+            for leaf in ["level", "on", "tap"] {
+                if !row.changed(leaf) {
+                    continue;
+                }
+                let value = match leaf {
+                    "level" => Some(row.after.level_db.unwrap_or(off_db)),
+                    "on" => row.after.on.map(|on| f32::from(u8::from(on))),
+                    _ => row.after.tap_value.map(f32::from),
+                };
+                let value = value.ok_or_else(|| anyhow::anyhow!("Missing mix {leaf}"))?;
+                let write = (row.level_scope()[0].clone(), field(leader, leaf)?);
+                // The sides of a stereo mix can share one field.
+                let mut ids: Vec<String> = Vec::new();
                 for member in members {
-                    expect(&row.key, field(member, "level")?, write.clone(), value)?;
+                    let id = field(member, leaf)?;
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+                for id in &ids {
+                    expect(&row.key, id, write.clone(), value)?;
                 }
             }
             if row.before.pan != row.after.pan {
@@ -51,7 +67,7 @@ impl Expected {
                     .pan
                     .ok_or_else(|| anyhow::anyhow!("Missing mix pan"))?;
                 let id = field(leader, "pan")?;
-                expect(&row.key, id, (row.key.clone(), id.into()), pan)?;
+                expect(&row.key, &id, (row.key.clone(), id.clone()), pan)?;
             }
         }
         Ok(Self { observations })
@@ -97,14 +113,24 @@ impl Expected {
         Ok(Self { observations })
     }
 
+    /// `mute` is `None` for a destination that stays open.
     pub(super) fn validate(
         &self,
         progress: &CopyProgress,
         started: Instant,
         complete: bool,
-        mute: bool,
+        mute: Option<bool>,
     ) -> anyhow::Result<()> {
         self.validate_sends(&progress.sends, started, complete)?;
+        let Some(mute) = mute else {
+            anyhow::ensure!(
+                !progress.mute_attempted
+                    && progress.destination_muted.is_none()
+                    && progress.mute_observed.is_none(),
+                "Unexpected change of the destination mute"
+            );
+            return Ok(());
+        };
         let sends = &progress.sends;
         let interval = started..=Instant::now();
         anyhow::ensure!(
@@ -170,7 +196,7 @@ impl Engine {
         let dropped = self.param_dropped.read().unwrap();
         let mut fields = HashMap::new();
         for &id in provider.capabilities() {
-            let Some(("send", slot, leaf @ ("level" | "pan"))) = send_field(id) else {
+            let Some(("send", slot, leaf @ "level")) = send_field(id) else {
                 continue;
             };
             let Some(target) = provider.send_destination(slot) else {
@@ -234,13 +260,20 @@ impl Engine {
         &self,
         driver: &str,
         plan: &Plan,
-        off_db: f32,
+        caps: &Capabilities,
     ) -> anyhow::Result<Expected> {
-        let fields = self.mix_fields(driver, &plan.destination.members)?;
-        Expected::new(plan, off_db, |key, leaf| {
-            fields
-                .get(&(key.to_string(), leaf))
-                .copied()
+        let provider = self.drv(driver);
+        let dropped = self.param_dropped.read().unwrap();
+        let registry = self.registry(driver);
+        Expected::new(plan, caps.off_db, |key, leaf| {
+            let field = caps.parts_of(key).and_then(|parts| parts.field(leaf));
+            let field = field.filter(|id| {
+                provider.capabilities().contains(id)
+                    && registry.find(id).is_some()
+                    && !dropped.contains(&(driver.to_owned(), (*id).to_owned()))
+            });
+            field
+                .map(str::to_owned)
                 .ok_or_else(|| anyhow::anyhow!("Missing mix {leaf} on {key}"))
         })
     }
@@ -271,10 +304,14 @@ impl Engine {
             }
         }
         for read in &sends.readbacks {
+            let value = match send_field(&read.field) {
+                Some((_, _, "on")) => ParamValue::Bool(read.value != 0.),
+                _ => ParamValue::Float(read.value),
+            };
             values.push((
                 self.resolve_strip(0, Some(&read.key))?,
                 read.field.as_str(),
-                ParamValue::Float(read.value),
+                value,
                 read.started,
             ));
         }
@@ -285,6 +322,14 @@ impl Engine {
         }
         // An intervening desk event may agree. A different value, missing
         // evidence or an epoch change must also veto the direct result.
+        let driver = self.active_drv();
+        let agrees = |id: &str, now: &Value, value: &ParamValue| {
+            let same = now == &param_value_json(value);
+            same || now.as_f64().is_some_and(|now| {
+                let now = ParamValue::Float(now as f32);
+                driver.param_readback_equivalent(id, &now, value) == Some(true)
+            })
+        };
         let sync = self.sync_state.lock().unwrap();
         let cache = self.param_cache.read().unwrap();
         anyhow::ensure!(
@@ -294,7 +339,10 @@ impl Engine {
                         .received
                         .get(&(*ch, (*id).to_owned()))
                         .is_some_and(|(time, _)| time >= started)
-                    && cache.get(ch).and_then(|row| row.get(*id)) == Some(&param_value_json(value))
+                    && cache
+                        .get(ch)
+                        .and_then(|row| row.get(*id))
+                        .is_some_and(|now| agrees(id, now, value))
             }),
             "Mix changed during verification"
         );
