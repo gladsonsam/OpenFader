@@ -10,6 +10,7 @@ import '../boot/host_transport.dart';
 import '../core/app_window.dart';
 import '../core/client_policy.dart';
 import '../core/held_pointers.dart';
+import '../core/wifi_net.dart';
 import '../core/join_link.dart';
 import '../boot/browser_session.dart';
 import '../boot/desktop_host.dart';
@@ -335,6 +336,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _recorder.addListener(_updateDesktopStatus);
     _updateDesktopStatus();
     WidgetsBinding.instance.addObserver(this);
+    WifiNet.watch(_checkConnection);
     _tab = widget.initialTab;
     _showStart =
         widget.api is! RemoteHost &&
@@ -1303,6 +1305,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _recorder.removeListener(_updateDesktopStatus);
     WidgetsBinding.instance.removeObserver(this);
     _pointers.dispose();
+    WifiNet.unwatch(_checkConnection);
     widget.store.removeListener(_watchColdReconnect);
     _shellLoop?.cancel();
     PrefsService.instance.removeListener(_onPrefs);
