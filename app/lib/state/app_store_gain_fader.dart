@@ -57,7 +57,10 @@ mixin _AppStoreGainFaders
   bool get gainFadersOffered =>
       !engine.capsReady ||
       mixerProviderPolicy(engine.driver).preampStateLeaf != null &&
-          engine.strips.any((s) => _stripParamApplies(s.ch, 'gain'));
+          engine.strips.any((s) =>
+              _stripParamApplies(s.ch, 'gain') &&
+              accessTargetAllowed(s.key) &&
+              _accessParamAllowed(s.ch, 'gain'));
 
   @override
   bool get gainFadersAvailable {

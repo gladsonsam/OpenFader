@@ -73,13 +73,17 @@ class _MixerRailState extends State<MixerRail> {
             child: LayoutBuilder(builder: (context, box) {
           final layout = controller.surface;
           final sidebar = widget.actions.shown(layout.sidebar);
-          final groups = layout.groups ? controller.muteGroupCount : 0;
-          final pages = controller.shownPages;
+          final groupKeys =
+              layout.groups ? controller.openMuteGroups : const <int>[];
+          final groups = groupKeys.length;
+          // One without a channel for the open mix leaves its place empty, so
+          // nothing moves when a mix is chosen.
+          final pages = controller.openPages;
           final selection = controller.selectionKey;
           // Short labels (A, B, 1, 2) pair up; real page names
           // keep a full-width row so they stay readable.
           final groupCols = _columns(
-              [for (var g = 0; g < groups; g++) controller.muteGroupLabel(g)]);
+              [for (final g in groupKeys) controller.muteGroupLabel(g)]);
           final pageCols = _columns([for (final l in pages) l.page.name]);
           final groupRows = (groups + groupCols - 1) ~/ groupCols;
           final pageRows = (pages.length + pageCols - 1) ~/ pageCols;
@@ -278,7 +282,7 @@ class _MixerRailState extends State<MixerRail> {
                 for (final section in layout.sections)
                   if (section == RailSection.groups && groups > 0) ...[
                     heading('Mute'),
-                    panel([for (var g = 0; g < groups; g++) muteKey(g)],
+                    panel([for (final g in groupKeys) muteKey(g)],
                         groupCols),
                   ] else if (section == RailSection.outputs) ...[
                     heading('Outputs'),
@@ -299,7 +303,7 @@ class _MixerRailState extends State<MixerRail> {
                   if (groups > 0) ...[
                   heading('Mute'),
                   panel([
-                    for (var g = 0; g < shownGroups; g++) muteKey(g),
+                    for (final g in groupKeys.take(shownGroups)) muteKey(g),
                     if (moreGroups)
                       Builder(
                           builder: (anchor) => key('More',
@@ -313,7 +317,9 @@ class _MixerRailState extends State<MixerRail> {
                 if (pages.isNotEmpty) heading('Pages'),
                 if (pages.isNotEmpty) panel([
                   for (var i = 0; i < shownPages; i++)
-                    HoldToEdit(controller: controller,
+                    if (!controller.hasContentNow(pages[i].key, pages[i].page))
+                      ColoredBox(color: palette.sectionKey)
+                    else HoldToEdit(controller: controller,
                         onEdit: () => controller.edit.beginAtPage(pages[i].key),
                         child: _marked(context, pages[i].page,
                             on: pages[i].key == selection,
@@ -327,7 +333,11 @@ class _MixerRailState extends State<MixerRail> {
                         onColor: mixerPageColor(
                             ConsolePalette.of(context), pages[i].page),
                         semanticLabel: 'Page ${pages[i].page.name}'))),
-                  if (morePages)
+                  if (morePages &&
+                      !pages.skip(shownPages).any((page) =>
+                          controller.hasContentNow(page.key, page.page)))
+                    ColoredBox(color: palette.sectionKey)
+                  else if (morePages)
                     Builder(
                         builder: (anchor) {
                           // The open page keeps its name in sight.
@@ -419,6 +429,7 @@ class _MixerRailState extends State<MixerRail> {
                   padding: const EdgeInsets.all(AppDesign.spaceXs),
                   children: [
                     for (final placed in buttons)
+                      if (!isButtonGone(controller, placed.button))
                       CustomButtonKey(
                           controller: controller, button: placed.button),
                   ])),

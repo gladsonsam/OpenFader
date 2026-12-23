@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../core/channel_name.dart' show ChannelNameTarget;
 import '../../core/mix_copy.dart';
 import '../../core/local_group.dart' show LocalGroupMenu;
 import '../../core/monitor_group.dart';
@@ -49,7 +50,7 @@ Future<void> showMixerLayout(BuildContext context, MixerController controller,
         height: 48,
         value: () => showMixerBuses(context, controller),
         child: const Text('Master bus')),
-    if (controller.muteGroupCount > 0)
+    if (controller.openMuteGroups.isNotEmpty)
       PopupMenuItem(
           height: 48,
           value: () => showMixerMuteGroups(context, controller),
@@ -73,7 +74,7 @@ bool hasMixTools(MixerController controller) {
 }
 
 /// What can be done with the mix on the faders. A tool that is not for this
-/// mix is dimmed, and one this mixer does not have is left out.
+/// mix or this mixer is left out.
 Future<void> showMixTools(
     BuildContext context, MixerController controller) async {
   final store = controller.store;
@@ -87,6 +88,15 @@ Future<void> showMixTools(
   if (store.masterProcessingTarget == 'main') {
     unawaited(store.inspectMixDraft());
   }
+  // Most mixers answer at once. The tools then open in their places.
+  await Future.any<void>([
+    Future.wait<void>([
+      for (final menu in <Future<Object?>>[copyMenu, groupMenu, tapMenu])
+        menu.then<void>((_) {}, onError: (_) {}),
+    ]),
+    Future<void>.delayed(const Duration(milliseconds: 300)),
+  ]);
+  if (!context.mounted || store.connectionEpoch != epoch) return;
 
   List<(String, IconData, Future<void> Function()?)> tools(
           MixCopyMenu? copy, Object? groups, SendTapMenu? taps) =>
@@ -125,14 +135,15 @@ Future<void> showMixTools(
                   ? () => showMonitorGroups(context, controller, groups)
                   : null
         ),
-        if (engine.offers('send_taps')) (
+        if (engine.offers('send_taps') && store.sendsOnFaders) (
           'Tap points',
           Icons.call_split,
           taps != null && store.sendTapsCurrent(taps)
               ? () => showSendTaps(context, store, taps)
               : null
         ),
-        if (engine.offers('mix_draft')) (
+        if (engine.offers('mix_draft') &&
+            store.masterProcessingTarget == 'main') (
           'Mix draft',
           Icons.edit_note_outlined,
           store.masterProcessingTarget == 'main' &&
@@ -145,14 +156,48 @@ Future<void> showMixTools(
                 }
               : null
         ),
-        if (store.gainFadersOffered) (
+        if (store.gainFadersAvailable) (
           'Gain',
           Icons.mic_none,
-          store.gainFadersAvailable
-              ? () => showGainFaders(context, controller)
-              : null
+          () => showGainFaders(context, controller)
         ),
       ];
+
+  Widget panelOf(BuildContext panel, AsyncSnapshot<MixCopyMenu?> copy,
+      AsyncSnapshot<Object?> groups, AsyncSnapshot<SendTapMenu?> taps) {
+    // One that is still being read shows dimmed until it is known.
+    final reading = store.connectionEpoch == epoch &&
+        [copy, groups, taps]
+            .any((menu) => menu.connectionState != ConnectionState.done);
+    final shown = [
+      if (store.connectionEpoch == epoch)
+        for (final tool in tools(copy.data, groups.data, taps.data))
+          if (tool.$3 != null || reading) tool,
+    ];
+    return SingleChildScrollView(
+        child: ConsoleSectionColumn(children: [
+      Padding(
+          padding: AppDesign.panelPadding,
+          child: ConsoleText(controller.master.name,
+              role: ConsoleTextRole.sectionTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis)),
+      if (shown.isEmpty) const ConsolePanelNote('No tools for this mix'),
+      for (final (label, icon, action) in shown)
+        ConsoleKey(
+            label: label,
+            icon: icon,
+            section: true,
+            height: AppDesign.controlHeight,
+            width: double.infinity,
+            // Keeps the names at the left.
+            trailing: const SizedBox.shrink(),
+            unavailableReason: 'Reading the mix',
+            onPressed: action == null
+                ? null
+                : () => Navigator.pop(panel, action)),
+    ]));
+  }
 
   final open = await showAnchoredPopover<Future<void> Function()>(
       context,
@@ -164,31 +209,8 @@ Future<void> showMixTools(
                   future: groupMenu,
                   builder: (_, groups) => FutureBuilder<SendTapMenu?>(
                       future: tapMenu,
-                      builder: (_, taps) => SingleChildScrollView(
-                              child: ConsoleSectionColumn(children: [
-                            Padding(
-                                padding: AppDesign.panelPadding,
-                                child: ConsoleText(controller.master.name,
-                                    role: ConsoleTextRole.sectionTitle,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis)),
-                            for (final (label, icon, action)
-                                in store.connectionEpoch == epoch
-                                    ? tools(copy.data, groups.data, taps.data)
-                                    : tools(null, null, null))
-                              ConsoleKey(
-                                  label: label,
-                                  icon: icon,
-                                  section: true,
-                                  height: AppDesign.controlHeight,
-                                  width: double.infinity,
-                                  // Keeps the names at the left.
-                                  trailing: const SizedBox.shrink(),
-                                  unavailableReason: 'Not for this mix',
-                                  onPressed: action == null
-                                      ? null
-                                      : () => Navigator.pop(panel, action)),
-                          ])))))),
+                      builder: (_, taps) =>
+                          panelOf(panel, copy, groups, taps))))),
       width: 222);
   if (open != null && context.mounted && store.connectionEpoch == epoch) {
     await open();
@@ -228,7 +250,8 @@ Future<void> showMixerBuses(
             return ConsoleButton(
                 key: const ValueKey('gain-faders'),
                 padding: ConsoleButtonPadding.tight,
-                leading: Icon(Icons.mic_none, size: 18, color: palette.phantom),
+                leading: Icon(Icons.mic_none,
+                    size: AppDesign.removeIconSize, color: palette.phantom),
                 label: 'Gain',
                 onPressed: () {
                   tool = () => showGainFaders(context, controller);
@@ -251,14 +274,27 @@ Future<void> showMixerBuses(
                   selected: row.active,
                   alignment: MainAxisAlignment.start,
                   padding: ConsoleButtonPadding.tight,
-                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                    if (row.insert)
-                      Icon(Icons.swap_horiz, color: palette.amber, size: 17,
-                          semanticLabel: 'Insert'),
-                    if (row.muted)
-                      Icon(Icons.volume_off_outlined, color: palette.readable(palette.mute), size: 17),
-                    if (row.active) Icon(Icons.check, size: 18, color: color),
-                  ]),
+                  trailing: !row.insert && !row.muted && !row.active
+                      ? null
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: AppDesign.spaceXs,
+                          children: [
+                              if (row.insert)
+                                Icon(Icons.swap_horiz,
+                                    color: palette.amber,
+                                    size: AppDesign.removeIconSize,
+                                    semanticLabel: 'Insert'),
+                              if (row.muted)
+                                Icon(Icons.volume_off_outlined,
+                                    color: palette.readable(palette.mute),
+                                    size: AppDesign.removeIconSize,
+                                    semanticLabel: 'Muted'),
+                              if (row.active)
+                                Icon(Icons.check,
+                                    size: AppDesign.removeIconSize,
+                                    color: color),
+                            ]),
                   onPressed: () => Navigator.pop(panel, row.id)));
           if (!row.active || !hasMixTools(controller)) return button;
           // As tall as the other mixes.
@@ -297,25 +333,21 @@ class MixerMixPicker extends StatelessWidget {
   final MixerController controller;
   const MixerMixPicker({super.key, required this.controller});
 
+  /// Whether there is another mix, or its gains, to go to.
+  static bool canPick(MixerController controller) =>
+      controller.store.busRows.length > 1 ||
+      controller.store.gainFadersAvailable;
+
   @override
   Widget build(BuildContext context) {
-    final canPick = controller.store.busRows.length > 1 ||
-        controller.store.gainFadersAvailable;
     final active = controller.store.sendsOnFaders;
-    final action = canPick ? () => showMixerBuses(context, controller) : null;
-    final reason = canPick
-        ? null
-        : controller.store.engine.clientPolicy != null
-        ? 'Other mixes are not open to you'
-        : 'No other mixes on this mixer';
+    void action() => showMixerBuses(context, controller);
     return Semantics(
         button: true,
         excludeSemantics: true,
-        enabled: canPick,
         label: '${active ? 'Sends' : 'Mix'}, ${controller.store.masterName}',
-        hint: reason,
         onTap: action,
-        child: ConsoleReasonTap(reason: reason, child: LayoutBuilder(builder: (context, box) {
+        child: LayoutBuilder(builder: (context, box) {
           final style = AppDesign.type(ConsoleButtonSize.compact.fontSize,
               weight: FontWeight.w600);
           final room = box.maxWidth - 2 * AppDesign.spaceSm;
@@ -345,11 +377,11 @@ class MixerMixPicker extends StatelessWidget {
               selected: active,
               padding: ConsoleButtonPadding.tight,
               // The word says more than the arrow where only one of them fits.
-              trailing: canPick && fits(word, arrow + AppDesign.spaceSm)
+              trailing: fits(word, arrow + AppDesign.spaceSm)
                   ? const Icon(Icons.expand_more, size: arrow)
                   : null,
               onPressed: action);
-        })));
+        }));
   }
 }
 
@@ -436,7 +468,7 @@ Future<void> showMixerMuteGroups(
                 (box.maxWidth - AppDesign.spaceSm * (columns - 1)) / columns;
             return ConsoleActionGroup(
               children: [
-                for (var g = 0; g < controller.muteGroupCount; g++)
+                for (final g in controller.openMuteGroups)
                   SizedBox(
                     width: keyWidth,
                     child: _sheetGroup(context, controller, g),
@@ -506,17 +538,18 @@ class _GroupMembershipState extends State<_GroupMembership> {
                     width: 380,
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
                       if (id == null)
-                        Text(!store.engine.capsReady || targets.isEmpty
-                            ? 'Loading group memberships…'
-                            : 'No group assignments are advertised for these strips.')
+                        ConsoleText(!store.engine.capsReady || targets.isEmpty
+                            ? 'Reading the groups'
+                            : 'No groups to assign here')
                       else ...[
-                        DropdownButton<String>(
+                        ConsoleSelect<String>(
+                            label: 'Group',
+                            expand: true,
+                            maxWidth: double.infinity,
                             value: id,
-                            isExpanded: true,
-                            items: [
+                            options: [
                               for (final entry in choices.entries)
-                                DropdownMenuItem(
-                                    value: entry.key, child: Text(entry.value))
+                                (entry.key, entry.value)
                             ],
                             onChanged: pending
                                 ? null
@@ -524,61 +557,20 @@ class _GroupMembershipState extends State<_GroupMembership> {
                                       selected = value;
                                       status = null;
                                     })),
+                        const SizedBox(height: AppDesign.spaceSm),
                         Flexible(
                             child: SingleChildScrollView(
                                 child: Column(children: [
                           for (final (name, target) in targets)
                             if (store
-                                    .assignmentsForChannel(target,
-                                        includeUnknown: true)
-                                    .any((c) => c.id == id) ||
-                                id.startsWith('mute_group:'))
-                              Builder(builder: (context) {
-                                final current =
-                                    store.assignmentForChannel(target, id);
-                                final error =
-                                    store.assignmentEditError(target, id);
-                                if (current == null) {
-                                  return ListTile(
-                                    title:
-                                        Text(name.isEmpty ? target.key : name),
-                                    subtitle: Text(
-                                        '${target.key}\nMembership unavailable or still loading.'),
-                                    trailing: const Text('Unavailable'),
-                                  );
-                                }
-                                final label = name.isEmpty ? target.key : name;
-                                return ConsolePreferenceRow(
-                                    label: label,
-                                    description: error == null
-                                        ? target.key
-                                        : '${target.key}\n$error',
-                                    trailing: ConsoleToggle(
-                                    label: label,
-                                    value: current == true,
-                                    onChanged: pending || error != null
-                                        ? null
-                                        : (value) async {
-                                            setState(() {
-                                              pending = true;
-                                              status = null;
-                                            });
-                                            final result =
-                                                await store.assignChannel(
-                                                    target, id, value,
-                                                    expected: current);
-                                            if (!mounted) return;
-                                            setState(() {
-                                              pending = false;
-                                              status = result.error ??
-                                                  'Assignment state observed.';
-                                            });
-                                          }));
-                              }),
+                                .assignmentsForChannel(target,
+                                    includeUnknown: true)
+                                .any((c) => c.id == id))
+                              _member(store, name, target, id),
                         ]))),
                       ],
-                      if (pending || status != null)
-                        Text(pending ? 'Sending assignment…' : status!),
+                      if (status case final status?)
+                        ConsoleText(status, tone: ConsoleTextTone.warning),
                     ])),
                 actions: [
                   ConsoleButton(
@@ -589,5 +581,45 @@ class _GroupMembershipState extends State<_GroupMembership> {
                 ],
               ));
         });
+  }
+
+  Widget _member(
+      MixerStore store, String name, ChannelNameTarget target, String id) {
+    final p = ConsolePalette.of(context);
+    final label = name.isEmpty ? target.key : name;
+    final current = store.assignmentForChannel(target, id);
+    final fixed = !pending && store.assignmentEditError(target, id) != null;
+    return ConsolePreferenceRow(
+        label: label,
+        // Dimmed until the mixer has told whether it is in the group.
+        foreground: current == null ? p.mutedText : null,
+        trailing: SizedBox(
+            height: AppDesign.touchTarget,
+            child: current == null || fixed
+                ? current == true
+                    ? Icon(Icons.check,
+                        size: AppDesign.iconSize,
+                        color: p.accent,
+                        semanticLabel: 'In this group')
+                    : null
+                : ConsoleToggle(
+                    label: label,
+                    value: current,
+                    onChanged: pending
+                        ? null
+                        : (value) async {
+                            setState(() {
+                              pending = true;
+                              status = null;
+                            });
+                            final result = await store.assignChannel(
+                                target, id, value,
+                                expected: current);
+                            if (!mounted) return;
+                            setState(() {
+                              pending = false;
+                              status = result.error;
+                            });
+                          })));
   }
 }
