@@ -20,13 +20,22 @@ import 'meter.dart';
 /// A direct-send tile uses the provider's physical travel. Its adjustments
 /// are exact adjacent settings, distinct from pointer drag updates.
 typedef NativeFaderTrack = ({
-  FaderLaw law,
+  /// Null for a track with [FaderMarks] of its own.
+  FaderLaw? law,
   String value,
   String? higher,
   String? lower,
   ValueChanged<bool> adjust,
   String Function(double) describe,
 });
+
+/// The scale of a track that is not a level. Equal scales compare equal.
+abstract class FaderMarks {
+  const FaderMarks();
+
+  /// Places from 0 to 1 with their numbers, at least [spacing] apart.
+  Iterable<(double, String)> at(double travel, double spacing);
+}
 
 /// Each cap owns its first pointer until release, independently of other caps.
 /// Global pointer displacement keeps travel stable while the cap itself moves.
@@ -53,6 +62,14 @@ class MixerFader extends StatefulWidget {
   final void Function(int pointer, bool held)? onHeldChanged;
   final NativeFaderTrack? nativeTrack;
   final FineFaderMove? Function(double initial)? beginFine;
+
+  /// What the track sets, as it is spoken.
+  final String noun;
+  final FaderMarks? marks;
+
+  /// A thin line along the track below the cap, for a track that does not set
+  /// the level.
+  final Color? line;
   const MixerFader({
     super.key,
     required this.channel,
@@ -72,6 +89,9 @@ class MixerFader extends StatefulWidget {
     required this.onUnity,
     this.nativeTrack,
     this.beginFine,
+    this.noun = 'level',
+    this.marks,
+    this.line,
   });
   @override
   State<MixerFader> createState() => _MixerFaderState();
@@ -385,7 +405,7 @@ class _MixerFaderState extends State<MixerFader> {
       final track = Semantics(
         label: widget.shared
             ? '${ch.name}, linked level ${ch.number}'
-            : '${ch.name} level',
+            : '${ch.name} ${widget.noun}',
         value: label,
         hint: native != null
             ? 'Tap for single steps'
@@ -426,10 +446,26 @@ class _MixerFaderState extends State<MixerFader> {
                         geometry,
                         widget.showScale,
                         native?.law,
+                        widget.marks,
                       ),
                     ),
                   ),
                 ),
+                if (widget.line case final line? when level.isFinite)
+                  Positioned(
+                    left: geometry.x - AppDesign.spaceXs / 4,
+                    top: geometry.top,
+                    width: AppDesign.spaceXs / 2,
+                    height: geometry.travel,
+                    child: IgnorePointer(
+                      child: CustomPaint(
+                        painter: _TrackLinePainter(
+                          line,
+                          _held ? _drag : AlwaysStoppedAnimation(position),
+                        ),
+                      ),
+                    ),
+                  ),
                 Positioned(
                   left: geometry.meterLeft,
                   top: geometry.top - MixerMeter.scaleInset,
@@ -919,7 +955,14 @@ class _ScalePainter extends CustomPainter {
   final _FaderGeometry g;
   final bool showScale;
   final FaderLaw? native;
-  const _ScalePainter(this.palette, this.g, this.showScale, this.native);
+  final FaderMarks? marks;
+  const _ScalePainter(
+    this.palette,
+    this.g,
+    this.showScale,
+    this.native,
+    this.marks,
+  );
   double _position(double db) {
     final law = native;
     if (law == null) return MixerFaderScale.positionForDb(db);
@@ -942,6 +985,22 @@ class _ScalePainter extends CustomPainter {
     );
     if (!showScale) return;
     const fontSize = AppDesign.minorText;
+    if (marks case final marks?) {
+      for (final (at, label) in marks.at(
+        g.travel,
+        fontSize + AppDesign.spaceMd,
+      )) {
+        mixerText(
+          c,
+          label,
+          Offset(g.scaleX, g.top + (1 - at) * g.travel - fontSize * .575),
+          fontSize,
+          color: palette.scaleTick,
+          weight: palette.weight(FontWeight.w400),
+        );
+      }
+      return;
+    }
     final unity = g.top + (1 - _position(0)) * g.travel;
     final floor = g.top + g.travel;
     var lastY = double.negativeInfinity;
@@ -1007,7 +1066,24 @@ class _ScalePainter extends CustomPainter {
       old.g.compact != g.compact ||
       old.g.largeTargets != g.largeTargets ||
       old.showScale != showScale ||
-      old.native != native;
+      old.native != native ||
+      old.marks != marks;
+}
+
+class _TrackLinePainter extends CustomPainter {
+  final Color color;
+  final ValueListenable<double> position;
+  _TrackLinePainter(this.color, this.position) : super(repaint: position);
+
+  @override
+  void paint(Canvas c, Size s) => c.drawRect(
+    Rect.fromLTRB(0, (1 - position.value) * s.height, s.width, s.height),
+    Paint()..color = color,
+  );
+
+  @override
+  bool shouldRepaint(_TrackLinePainter old) =>
+      old.color != color || old.position != position;
 }
 
 class MixerCapPainter extends CustomPainter {
@@ -1015,14 +1091,7 @@ class MixerCapPainter extends CustomPainter {
 
   /// Master cap: pale neutral body with dark grip and line.
   final bool pale;
-
-  /// Input gain cap, distinct from a level fader.
-  final bool gain;
-  const MixerCapPainter({
-    required this.palette,
-    this.pale = false,
-    this.gain = false,
-  });
+  const MixerCapPainter({required this.palette, this.pale = false});
   @override
   void paint(Canvas c, Size s) {
     final corner = math.min(AppDesign.actionRadius, s.width * .18);
@@ -1041,17 +1110,9 @@ class MixerCapPainter extends CustomPainter {
     mixerBox(
       c,
       Offset.zero & s,
-      gain
-          ? palette.mute
-          : pale
-          ? palette.keyPale
-          : palette.cap,
+      pale ? palette.keyPale : palette.cap,
       radius: corner,
-      border: gain
-          ? palette.phantom
-          : pale
-          ? palette.keyPaleEdge
-          : palette.capBorder,
+      border: pale ? palette.keyPaleEdge : palette.capBorder,
     );
     // Ribbed grips: repeating dark slits across the top and bottom zones.
     // All insets are proportional so the small phone cap keeps the same
@@ -1080,16 +1141,12 @@ class MixerCapPainter extends CustomPainter {
     mixerBox(
       c,
       Rect.fromLTWH(ix, s.height / 2 - lineH / 2, s.width - 2 * ix, lineH),
-      gain
-          ? palette.knob
-          : pale
-          ? palette.onKeyPale
-          : palette.faderAccent,
+      pale ? palette.onKeyPale : palette.faderAccent,
       radius: 3,
     );
   }
 
   @override
   bool shouldRepaint(MixerCapPainter old) =>
-      old.palette != palette || old.pale != pale || old.gain != gain;
+      old.palette != palette || old.pale != pale;
 }

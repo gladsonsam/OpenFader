@@ -365,12 +365,17 @@ class MixerMixPicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final active = controller.store.sendsOnFaders;
-    void action() => showMixerBuses(context, controller);
+    final gain = controller.gainOnFaders;
+    final active = gain || controller.store.sendsOnFaders;
+    // With the gains on the faders this is the way back to the levels.
+    void action() =>
+        gain ? controller.endGain() : showMixerBuses(context, controller);
     return Semantics(
         button: true,
         excludeSemantics: true,
-        label: '${active ? 'Sends' : 'Mix'}, ${controller.store.masterName}',
+        label: gain
+            ? 'Gain on the faders, back to the levels'
+            : '${active ? 'Sends' : 'Mix'}, ${controller.store.masterName}',
         onTap: action,
         child: LayoutBuilder(builder: (context, box) {
           final style = AppDesign.type(ConsoleButtonSize.compact.fontSize,
@@ -379,7 +384,11 @@ class MixerMixPicker extends StatelessWidget {
           bool fits(String word, [double beside = 0]) =>
               consoleTextFits(context, word, style, room - beside);
           const arrow = 18.0;
-          final word = active && fits('Sends') ? 'Sends' : 'Mix';
+          final word = gain
+              ? 'Gain'
+              : active && fits('Sends')
+              ? 'Sends'
+              : 'Mix';
           if (PanelSection.of(context)) {
             final p = ConsolePalette.of(context);
             final ink = active ? p.onAccent : p.mutedText;
@@ -393,7 +402,7 @@ class MixerMixPicker extends StatelessWidget {
                 textStyle: style,
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   Text(word),
-                  if (fits(word, arrow))
+                  if (!gain && fits(word, arrow))
                     Icon(Icons.expand_more, size: arrow, color: ink),
                 ]));
           }
@@ -402,7 +411,7 @@ class MixerMixPicker extends StatelessWidget {
               selected: active,
               padding: ConsoleButtonPadding.tight,
               // The word says more than the arrow where only one of them fits.
-              trailing: fits(word, arrow + AppDesign.spaceSm)
+              trailing: !gain && fits(word, arrow + AppDesign.spaceSm)
                   ? const Icon(Icons.expand_more, size: arrow)
                   : null,
               onPressed: action);

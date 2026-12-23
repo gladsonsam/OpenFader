@@ -1069,7 +1069,13 @@ class _SelectedLevelState extends State<_SelectedLevel> {
         return _value(context, '-', enabled: false);
       }
       final gain = (ch.params['gain'] as num?)?.toDouble() ?? 0;
-      return _value(context, '${gain.toStringAsFixed(1)} dB');
+      return ValueListenableBuilder(
+        valueListenable: controller.gainInHand,
+        builder: (context, held, _) => _value(
+          context,
+          held?.key == ch.key ? held!.text : '${gain.toStringAsFixed(1)} dB',
+        ),
+      );
     }
     if (ch.master && control == MixerReadoutControl.volume) {
       return ValueListenableBuilder<int>(
@@ -1209,9 +1215,12 @@ class _SelectedLevelState extends State<_SelectedLevel> {
       // Always two lines, so the name keeps its place when another control is
       // in use.
       final over = [
+        // First, so that a long page name does not cut it off.
+        if (controller.gainOnFaders) 'Gain',
         ?widget.page,
-        if (widget.page == null || control != MixerReadoutControl.volume)
-          _controlLabel(control),
+        if (control != MixerReadoutControl.gain || !controller.gainOnFaders)
+          if (widget.page == null || control != MixerReadoutControl.volume)
+            _controlLabel(control),
       ].join(' · ');
       return Row(
         children: [

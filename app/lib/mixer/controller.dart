@@ -208,7 +208,7 @@ class MixerController extends ChangeNotifier {
 
   /// Readout focus is independent of strip selection. Focus changes rebuild
   /// only the toolbar; control writes retain their existing store behavior.
-  final readoutFocus = ValueNotifier<MixerReadoutFocus>(_noFocus);
+  late final readoutFocus = _ReadoutFocus(this);
 
   MixerChannel? get readoutChannel {
     final key = readoutFocus.value.key;
@@ -359,6 +359,58 @@ class MixerController extends ChangeNotifier {
     readoutFocus.value = keys.contains(previous.focus.key)
         ? previous.focus
         : (key: null, control: MixerReadoutControl.volume);
+  }
+
+  bool _gainOnFaders = false;
+  String _gainMix = '';
+
+  /// The gain under a finger, before the mixer is told.
+  final gainInHand = ValueNotifier<({String key, String text})?>(null);
+
+  /// Whether the faders of the strips set the input gains.
+  bool get gainOnFaders => _gainOnFaders;
+
+  /// Brings the mixer on screen, where another page can be open.
+  VoidCallback? onShowMixer;
+
+  void startGain() {
+    if (_disposed ||
+        _gainOnFaders ||
+        edit.active ||
+        !store.gainFadersAvailable) {
+      return;
+    }
+    _gainOnFaders = true;
+    _gainMix = store.mixerFaderDestination;
+    store.setGainFadersActive(true);
+    readoutFocus.value = readoutFocus.value;
+    onShowMixer?.call();
+    notifyListeners();
+  }
+
+  void endGain() {
+    if (!_gainOnFaders) return;
+    _gainOnFaders = false;
+    gainInHand.value = null;
+    store.setGainFadersActive(false);
+    final focus = readoutFocus.value;
+    if (focus.control == MixerReadoutControl.gain) {
+      readoutFocus.value = (
+        key: focus.key,
+        control: MixerReadoutControl.volume,
+      );
+    }
+    notifyListeners();
+  }
+
+  /// Another mix or connection puts its levels on the faders.
+  void _checkGain() {
+    if (_gainOnFaders &&
+        (!connected ||
+            !store.gainFadersOffered ||
+            _gainMix != store.mixerFaderDestination)) {
+      endGain();
+    }
   }
 
   void endSpill() {
@@ -1262,6 +1314,7 @@ class MixerController extends ChangeNotifier {
       _spillSeconds.clear();
     }
     _checkSpill();
+    _checkGain();
     edit._checkMixer();
     choice._checkMixer();
     if (_driver != store.engine.driver) {
@@ -1883,15 +1936,6 @@ class MixerController extends ChangeNotifier {
     store.setPan(ch.channel!, value);
   }
 
-  List<MixerChannel> get gainStrips => [
-    for (final strip in store.engine.strips)
-      if (store.accessTargetAllowed(strip.key) &&
-          store.engine.hasConnector(strip.ch) &&
-          store.gainFaderApplies(strip.ch) &&
-          !store.controlLocked(strip.ch, 'gain'))
-        _channel(strip),
-  ];
-
   List<double>? gainRangeOf(MixerChannel ch) {
     final index = ch.channel;
     if (ch.master ||
@@ -2126,8 +2170,28 @@ class MixerController extends ChangeNotifier {
     choice.dispose();
     store.removeListener(_changed);
     PrefsService.instance.removeListener(_layersChanged);
+    if (_gainOnFaders) store.setGainFadersActive(false);
+    gainInHand.dispose();
     readoutFocus.dispose();
     faderTouchActive.dispose();
     super.dispose();
+  }
+}
+
+/// What the readout shows. With the gains on the faders, the control of a
+/// strip is its gain.
+class _ReadoutFocus extends ValueNotifier<MixerReadoutFocus> {
+  final MixerController _mixer;
+  _ReadoutFocus(this._mixer) : super(MixerController._noFocus);
+
+  @override
+  set value(MixerReadoutFocus next) {
+    final key = next.key ?? _mixer._selectedKey;
+    super.value =
+        _mixer.gainOnFaders &&
+            key != 'master' &&
+            next.control == MixerReadoutControl.volume
+        ? (key: next.key, control: MixerReadoutControl.gain)
+        : next;
   }
 }

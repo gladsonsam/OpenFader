@@ -116,6 +116,7 @@ class LayoutEdit {
     if (_active || _mixer._disposed) return;
     _atPiece = null;
     _mixer.endSpill();
+    _mixer.endGain();
     _mixer.choice.stop();
     _mixer.midi.release();
     final prefs = PrefsService.instance;

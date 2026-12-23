@@ -713,6 +713,8 @@ class _MixerPageState extends State<MixerPage> {
         return KeyEventResult.handled;
       }
     }
+    // The arrows set levels, which are not on the faders now.
+    if (level && controller.gainOnFaders) return KeyEventResult.handled;
     if (level) {
       // A held arrow must not follow solo or cross a change of mix.
       final scope = controller.faderScope(ch);
@@ -1022,6 +1024,7 @@ class _MixerPageState extends State<MixerPage> {
                       key: ValueKey(ch.key),
                       channel: ch,
                       controller: controller,
+                      gain: !widget.personalMix && controller.gainOnFaders,
                       edit: !editing || plain
                           ? null
                           : StripEdit(
@@ -1102,10 +1105,15 @@ class _MixerPageState extends State<MixerPage> {
                             }
                           : null,
                       onOpenAt: !widget.personalMix && ch.master
-                          ? (anchor) => showMixerBuses(anchor, controller)
+                          ? (anchor) => controller.gainOnFaders
+                                ? controller.endGain()
+                                : showMixerBuses(anchor, controller)
                           : null,
                       onOpen: () {
                         if (widget.personalMix) return;
+                        if (ch.master && controller.gainOnFaders) {
+                          return controller.endGain();
+                        }
                         controller.select(ch);
                         if (ch.master) {
                           showMixerBuses(context, controller);

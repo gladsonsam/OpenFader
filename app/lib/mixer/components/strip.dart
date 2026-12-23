@@ -17,6 +17,7 @@ import '../strip_layout.dart';
 import 'banks.dart';
 import 'custom_button.dart';
 import 'fader.dart';
+import 'gain_faders.dart';
 import 'hold_to_edit.dart';
 import 'layout_gestures.dart';
 import 'nameplate.dart';
@@ -113,6 +114,9 @@ class MixerStrip extends StatefulWidget {
   /// Beside the page of its channel, where Solo keeps a row of its own.
   final bool alone;
 
+  /// The fader sets the input gain. The rest of the strip stays as it is.
+  final bool gain;
+
   /// Set during an edit. The strip then takes no input.
   final StripEdit? edit;
 
@@ -124,6 +128,7 @@ class MixerStrip extends StatefulWidget {
     this.compact = false,
     this.personalMixValid,
     this.alone = false,
+    this.gain = false,
     this.edit,
     required this.onOpen,
     this.onOpenProcessing,
@@ -871,7 +876,23 @@ class _MixerStripState extends State<MixerStrip> {
         StripElement.fader: place(
           StripElement.fader,
           live: true,
-          MixerFaderCell(
+          widget.gain && !isMaster
+              // Without a gain the well stays empty in its place.
+              ? !GainFaderCell.applies(controller, ch)
+                    ? const SizedBox.expand()
+                    : GainFaderCell(
+                        key: ValueKey((ch.key, controller.stripLayer)),
+                        channel: ch,
+                        controller: controller,
+                        compact: compact,
+                        showMeter: layout.showMeter,
+                        showScale: layout.showScale,
+                        markPhantom:
+                            !visible.contains(StripElement.processing) ||
+                            !previews.contains(StripPreview.gain) ||
+                            !layout.showPhantom,
+                      )
+              : MixerFaderCell(
             personalMixValid: widget.personalMixValid,
             channel: ch,
             controller: controller,

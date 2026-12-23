@@ -345,6 +345,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       widget.store,
       buttonTargets: ShellButtonTargets(_fx, _scenes),
     );
+    _mixer.onShowMixer = () {
+      if (mounted && _tab != AppTab.mixer) _go(AppTab.mixer);
+    };
     _mixer.midi
       ..actionState = ((action) => buttonActionOn(_mixer, action))
       ..onAction = (action) {
@@ -1916,6 +1919,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _mixer.choice.stop();
     } else if (_mixer.spill != null) {
       _mixer.endSpill();
+    } else if (_mixer.gainOnFaders) {
+      _mixer.endGain();
     } else {
       unawaited(AppWindow.toBackground());
     }
