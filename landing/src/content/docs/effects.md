@@ -39,5 +39,5 @@ Send channels to an effect using the sends on each channel's [Input page](/docs/
 ## Good to know
 
 - A card that shows **Unavailable** is still waiting for the settings of that slot.
-- An access limit on **FX globals** blocks changes here. See [Settings](/docs/settings#access-limits).
+- An access limit on **Effects** blocks changes here. See [Settings](/docs/settings#access-limits).
 - Saved scenes do not capture every effects setting. See [Scenes](/docs/scenes).

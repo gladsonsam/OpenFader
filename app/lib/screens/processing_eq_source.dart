@@ -182,7 +182,7 @@ class _RtaBadge extends StatelessWidget {
               ? 'Solo'
               : pinned
               ? 'Pinned'
-              : 'RTA'} $display',
+              : 'Analyzer'} $display',
       child: DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: AppDesign.radius,

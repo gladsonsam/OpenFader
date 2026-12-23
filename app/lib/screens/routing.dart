@@ -303,7 +303,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
               ConsoleKey(
                 toggle: true,
                 on: target.key == store.target,
-                tone: ConsoleKeyTone.accent,
+                outlined: true,
                 label: target.label,
                 semanticLabel: 'Patch ${target.label}',
                 onPressed: () => _selectTarget(target.key),

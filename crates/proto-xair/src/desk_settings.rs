@@ -69,11 +69,11 @@ pub(super) static RTA: SettingsSpec = SettingsSpec {
     steps: |i| (i == 1).then(decay_choices),
     unit: "",
     capture_key: |spec, i| spec.addrs[i],
-    noun: "RTA",
+    noun: "Analyzer",
     target: "rta",
-    target_label: "RTA",
+    target_label: "Analyzer",
     surface: "output_rta",
-    description: "Changes the shared mixer RTA settings.",
+    description: "Changes the shared analyzer of the mixer.",
     capture_poll: Duration::from_millis(2),
 };
 

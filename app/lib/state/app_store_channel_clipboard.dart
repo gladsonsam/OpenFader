@@ -212,7 +212,7 @@ extension _ChannelClipboard on _AppStorePresets {
     if (values.length != fields.length ||
         fields.any((f) => !values.containsKey(f))) {
       throw StateError(
-        'The clipboard must contain the entire advertised channel DSP block.',
+        'The clipboard must hold all settings of a channel.',
       );
     }
     for (final entry in values.entries) {
@@ -249,7 +249,7 @@ extension _ChannelClipboard on _AppStorePresets {
       final copy = clipboard ?? preset!.materialize(snapshot);
       if (preset != null) _validateChannelProcessingValues(target, copy.values);
       if (copy.nativeDomain != jsonEncode(snapshot['domain'])) {
-        throw StateError('Source and destination native DSP domains differ.');
+        throw StateError('The two channels have different settings.');
       }
       final stale = _channelProcessingReady(target);
       if (stale != null) throw StateError(stale);
@@ -354,7 +354,7 @@ extension _ChannelClipboard on _AppStorePresets {
           copy.driver != engine.driver ||
           copy.family != target.blocks.first.family ||
           copy.domain != _channelProcessingDomain(target)) {
-        throw StateError('Channel DSP domains changed. Copy again.');
+        throw StateError('The settings of the channel changed. Copy again.');
       }
       _validateChannelProcessingValues(target, copy.values);
       recall = _beginChannelProcessing(target);

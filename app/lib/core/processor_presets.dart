@@ -27,10 +27,10 @@ enum ProcessorPresetKind {
         ProcessorPresetKind.eq => 'EQ',
         ProcessorPresetKind.gate => 'Gate',
         ProcessorPresetKind.compressor => 'Compressor',
-        ProcessorPresetKind.outputPeq => 'Output PEQ / filters',
-        ProcessorPresetKind.outputGeq => 'Output GEQ',
+        ProcessorPresetKind.outputPeq => 'Output EQ and filters',
+        ProcessorPresetKind.outputGeq => 'Output graphic EQ',
         ProcessorPresetKind.outputCompressor => 'Output compressor',
-        ProcessorPresetKind.outputDelay => 'Output alignment delay',
+        ProcessorPresetKind.outputDelay => 'Output delay',
       };
 
   /// Stable wire name, used in stored JSON.

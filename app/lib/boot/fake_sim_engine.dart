@@ -32,7 +32,7 @@ class FakeSimEngine implements EngineApi {
     'Low cut',
     'Low shelf',
     'Bell',
-    'VEQ',
+    'Vintage bell',
     'High shelf',
     'High cut',
   ];

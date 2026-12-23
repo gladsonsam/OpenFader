@@ -30,7 +30,7 @@ const FILTERS: &[ParamChoice] = &choices([
     "Low cut",
     "Low shelf",
     "Bell",
-    "VEQ",
+    "Vintage bell",
     "High shelf",
     "High cut",
 ]);

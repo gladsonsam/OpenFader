@@ -1457,7 +1457,7 @@ impl Engine {
                 ("detector", f32::from(saved.detector)),
                 ("decay", saved.decay),
             ];
-            recall_output_settings(drv.as_ref(), "rta", "RTA", &wanted, &check, &|block| {
+            recall_output_settings(drv.as_ref(), "rta", "Analyzer", &wanted, &check, &|block| {
                 validate_rta_recall(saved, block).map(drop)
             })
             .await?;

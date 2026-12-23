@@ -611,7 +611,7 @@ mixin _AppStoreMeters on _AppStoreContext {
   bool _expireSpectrumRequest(double now) {
     if (_spectrumRequest == null || now < _spectrumDeadline) return false;
     _spectrumRequest = null;
-    _spectrumNotice = 'RTA unconfirmed';
+    _spectrumNotice = 'Analyzer unconfirmed';
     return true;
   }
 

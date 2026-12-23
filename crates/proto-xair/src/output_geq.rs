@@ -296,7 +296,7 @@ impl XAirDriver {
                     switch: None,
                     gesture: None,
                     choices: if index == 0 {
-                        ["PEQ", "GEQ", "TEQ"]
+                        ["Parametric", "Graphic", "Graphic (TruEQ)"]
                             .into_iter()
                             .enumerate()
                             .map(|(i, label)| DestinationChoice {

@@ -63,7 +63,7 @@ impl FxSlot {
                     (
                         0.0,
                         if id == "send_source" {
-                            "Post Fader"
+                            "Post fader"
                         } else {
                             "Off"
                         },
@@ -71,7 +71,7 @@ impl FxSlot {
                     (
                         1.0,
                         if id == "send_source" {
-                            "Pre Fader"
+                            "Pre fader"
                         } else {
                             "On"
                         },

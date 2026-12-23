@@ -495,7 +495,7 @@ impl XAirDriver {
         );
         ensure!(
             leaf != "grpon" || baseline["tap"] == ParamValue::Float(mix::TAP_MAX as f32),
-            "Choose Sub Group before assigning"
+            "Choose Subgroup before assigning"
         );
         let authorize = |members: &[StripId]| {
             current()?;

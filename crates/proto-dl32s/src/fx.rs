@@ -169,7 +169,7 @@ impl FxState {
                 matches!(spec.id, "mute" | "send_mute").then_some(DestinationSwitch::Mute);
             if spec.is_binary() {
                 let (off, on) = match spec.id {
-                    "send_source" => ("Post Fader", "Pre Fader"),
+                    "send_source" => ("Post fader", "Pre fader"),
                     "mute" => ("Unmuted", "Muted"),
                     _ => ("Off", "On"),
                 };
