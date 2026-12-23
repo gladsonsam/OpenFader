@@ -1791,7 +1791,8 @@ mixin _AppStoreStrips on _AppStoreContext {
       model: engine.model,
       name: engine.consoleName,
       address: engine.linkIp,
-      offline: mixerProviderPolicy(engine.driver).offlineValues,
+      offline:
+          engine.prepared || mixerProviderPolicy(engine.driver).offlineValues,
     );
     prefs.keepLastMixerScope(_scope);
     return _scope;
@@ -1802,6 +1803,7 @@ mixin _AppStoreStrips on _AppStoreContext {
       PrefsService.instance.loaded &&
       engine.model.isNotEmpty &&
       (engine.linkIp.isNotEmpty ||
+          engine.prepared ||
           mixerProviderPolicy(engine.driver).offlineValues);
 
   Object? _scopeIdentity;

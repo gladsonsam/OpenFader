@@ -343,8 +343,20 @@ class Cmds {
   static String fxOn(int slot, bool on) =>
       '{"cmd":"fx_on","slot":$slot,"on":$on}';
 
-  static String offline(String model) =>
-      '{"cmd":"offline","model":${_q(model)}}';
+  /// Opens a model without a mixer. [fresh] forgets what was prepared so far.
+  static String offline(String driver, String model, {bool fresh = false}) =>
+      jsonEncode({
+        'cmd': 'offline',
+        'driver': driver,
+        'model': model,
+        if (fresh) 'fresh': true,
+      });
+  static String prepare(String requestId, Map<String, dynamic> action) =>
+      jsonEncode({
+        'cmd': 'prepare',
+        'request_id': requestId,
+        'action': action,
+      });
 
   static String busFader(
     int bus,

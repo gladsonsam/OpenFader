@@ -84,6 +84,7 @@ import '../screens/routing.dart';
 import '../screens/recorder.dart';
 import 'recorder_store.dart';
 import '../screens/scenes.dart';
+import '../widgets/prepared_show.dart';
 import '../widgets/scene_file_editor.dart';
 import '../screens/settings.dart';
 
@@ -608,7 +609,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         }
       });
     }
-    if (!engine.connected || engine.driver == 'sim' || engine.linkIp.isEmpty) {
+    if (!engine.connected || engine.noMixer || engine.linkIp.isEmpty) {
       return;
     }
     // The row of the mixer shows the progress until its page is complete.
@@ -635,17 +636,39 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// empty one is seen.
   final _offlineWait = Stopwatch();
 
+  /// The model that was asked for with [_prepareShow].
+  ({String driver, String model})? _offlineShow;
+
   void _openOffline() {
     if (!_offlineWait.isRunning) return;
     final engine = widget.store.engine;
+    final show = _offlineShow;
     final ready =
         _conn.isOffline &&
+        engine.prepared == (show != null) &&
+        (show == null ||
+            engine.driver == show.driver && engine.model == show.model) &&
         engine.capsReady &&
         engine.strips.isNotEmpty &&
         widget.store.mixerIdentified;
-    if (!ready && _offlineWait.elapsed < const Duration(seconds: 2)) return;
+    final limit = Duration(seconds: show == null ? 2 : 10);
+    if (!ready && _offlineWait.elapsed < limit) return;
     _offlineWait.stop();
+    // The page of another mixer is not the one that was asked for.
+    if (!ready && show != null) return;
     if (_showStart && !_conn.probing) _enterMixer();
+  }
+
+  Future<void> _prepareShow(BuildContext anchor) async {
+    final picked = await choosePreparedShow(anchor, widget.store);
+    if (picked == null || !mounted || !_showStart || _conn.probing) return;
+    final (:show, :fresh) = picked;
+    if (show.open && _conn.showOpen && !fresh) return _enterMixer();
+    _offlineShow = (driver: show.driver, model: show.model);
+    _conn.openShow(show.driver, show.model, fresh: fresh);
+    _offlineWait
+      ..reset()
+      ..start();
   }
 
   void _enterMixer() {
@@ -829,7 +852,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ? _coldReconnectAddr == null
           : _personalMix.rightsUnknown
           ? false
-          : engine.driver == 'sim' ||
+          : engine.noMixer ||
                 const {'offline', 'disconnected'}.contains(engine.linkState);
       if (live || left || _conn.viewUnavailable || view.contradicts(engine)) {
         _dropView();
@@ -2059,8 +2082,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           onSettings: () => _openSettings(null),
           onHelp: () => _openSettings(SettingsSection.about),
           onOpenSceneFile: _openSceneFile,
+          onPrepare: widget.api is LocalSceneFileEngine
+              ? (anchor) => unawaited(_prepareShow(anchor))
+              : null,
           onEnterMixer: _enterMixer,
           onWorkOffline: () {
+            _offlineShow = null;
             _conn.connectSim();
             if (const bool.fromEnvironment('OPENFADER_MARKETING_FIXTURE')) {
               unawaited(stageMarketingFixture(store));
@@ -2395,7 +2422,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return (!engine.connected ||
             _conn.waitingForView ||
             tab == AppTab.mixer && _viewWaits) &&
-        engine.driver != 'sim' &&
+        !engine.noMixer &&
         engine.linkState != 'offline' &&
         const {
           AppTab.mixer,
@@ -2992,6 +3019,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         store: _scenes,
         onSteps: _mixer.midi.release,
         onOpenSceneFile: _openSceneFile,
+        onPreparedShows: store.canPrepareMixer
+            ? () => unawaited(showPreparedTransfer(context, store))
+            : null,
       ),
       AppTab.fx => U4FxPage(
         store: _fx,

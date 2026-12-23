@@ -20,6 +20,9 @@ class U4ScenesPage extends StatefulWidget {
   final ScenesStore store;
   final VoidCallback? onOpenSceneFile;
 
+  /// Null where the mixer takes no show that was made without it.
+  final VoidCallback? onPreparedShows;
+
   /// Runs before a snapshot step, which can change what is under a finger.
   final VoidCallback onSteps;
 
@@ -27,7 +30,8 @@ class U4ScenesPage extends StatefulWidget {
       {super.key,
       required this.store,
       required this.onSteps,
-      this.onOpenSceneFile});
+      this.onOpenSceneFile,
+      this.onPreparedShows});
 
   @override
   State<U4ScenesPage> createState() => _U4ScenesPageState();
@@ -406,7 +410,9 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
             _step('Next', Icons.skip_next, 'End of show', store.nextScene),
           ]),
         ..._fade,
-        if (store.showLibraryActions || widget.onOpenSceneFile != null)
+        if (store.showLibraryActions ||
+            widget.onOpenSceneFile != null ||
+            widget.onPreparedShows != null)
           ConsoleKeys(fill: true, children: [
             if (store.showLibraryActions)
               ConsoleKey(
@@ -423,6 +429,13 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                   expand: true,
                   unavailableReason: store.heldReason,
                   onPressed: store.busy ? null : widget.onOpenSceneFile),
+            if (widget.onPreparedShows != null)
+              ConsoleKey(
+                  label: 'Prepared shows',
+                  icon: Icons.edit_calendar_outlined,
+                  expand: true,
+                  unavailableReason: store.heldReason,
+                  onPressed: store.busy ? null : widget.onPreparedShows),
           ]),
       ]),
     );

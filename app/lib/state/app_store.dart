@@ -17,6 +17,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/plain_error.dart';
+import '../core/prepared_show.dart';
 import '../core/access_limits.dart';
 import '../core/mix_draft.dart';
 import '../core/mix_copy.dart';
@@ -91,6 +92,7 @@ part 'app_store_library.dart';
 part 'app_store_mixer_name.dart';
 part 'app_store_native_library.dart';
 part 'app_store_scene_file.dart';
+part 'app_store_prepared.dart';
 part 'app_store_lan.dart';
 part 'app_store_setup_action.dart';
 part 'app_store_appearance.dart';
@@ -166,6 +168,7 @@ abstract class _AppStoreContext extends ChangeNotifier
         _AppStoreMixerNameContract,
         _AppStoreNativeLibraryContract,
         _AppStoreSceneFileContract,
+        _AppStorePreparedContract,
         _AppStoreLanContract,
         _AppStoreSetupActionContract,
         _AppStoreAppearanceContract,
@@ -229,6 +232,7 @@ class AppStore extends _AppStoreContext
         _AppStoreMixerName,
         _AppStoreNativeLibrary,
         _AppStoreSceneFiles,
+        _AppStorePrepared,
         _AppStoreLan,
         _AppStoreSetupAction,
         _AppStoreAppearance,
@@ -385,6 +389,7 @@ class AppStore extends _AppStoreContext
     _interruptMonitorGroup();
     _interruptSendTaps();
     _closeSceneFiles();
+    _closePrepared();
     closeStoredLan();
     closeSetup();
     closeMixerName();

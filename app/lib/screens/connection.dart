@@ -354,6 +354,9 @@ abstract class ConnectionStore extends ChangeNotifier {
   String get sub;
   bool get isConnected;
   bool get isOffline;
+
+  /// A model is open to make a show for it, without a mixer.
+  bool get showOpen;
   bool get scanning;
   String get lastScan;
   String? get scanError;

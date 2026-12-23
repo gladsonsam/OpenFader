@@ -166,7 +166,7 @@ class LastViewRecorder {
   String? _capture() {
     final engine = app.engine;
     final link = _frames['link'], caps = _frames['caps'];
-    if (link == null || caps == null || engine.driver == 'sim' ||
+    if (link == null || caps == null || engine.noMixer ||
         engine.linkIp.isEmpty || engine.params.isEmpty ||
         joined && (engine.clientPolicy?.waiting == true ||
             _frames['client_policy']?['id'] != engine.clientId)) {
@@ -342,7 +342,7 @@ class LastView {
   /// answers, the engine describes its offline mixer.
   bool contradicts(EngineState engine) =>
       engine.connected &&
-      engine.driver != 'sim' &&
+      !engine.noMixer &&
       (engine.driver != _driver ||
           engine.capsReady && _layout(engine.topology) != _layoutKey ||
           engine.model.isNotEmpty &&

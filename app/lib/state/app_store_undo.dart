@@ -75,6 +75,10 @@ mixin _AppStoreUndo on _AppStoreContext {
     'local_library_recall' ||
     'offline_push' => true,
     'layer_action' => command['scene'] != null,
+    'prepare' => switch (command['action']) {
+      {'op': 'put' || 'undo'} => true,
+      _ => false,
+    },
     'native_library' => switch (command['action']) {
       {'op': 'recall'} => true,
       _ => false,

@@ -795,6 +795,12 @@ class EngineState {
   }
 
   String driver = 'sim';
+
+  /// A model of [driver] is open to make a show for it, without a mixer.
+  bool prepared = false;
+
+  /// Nothing that is changed goes to a mixer.
+  bool get noMixer => driver == 'sim' || prepared;
   List<Strip> _strips = [];
 
   /// Without those the host does not show to this device.
@@ -2369,9 +2375,10 @@ class EngineState {
           // is lost, before an optional reconnect establishes its new epoch.
           session++;
         }
-        final before = (linkIp, linkState, linkName, mixerSilent);
+        final before = (linkIp, linkState, linkName, mixerSilent, prepared);
         linkIp = e['ip'] as String? ?? '';
         linkState = (e['state'] as String?) ?? linkState;
+        prepared = e['offline'] == true;
         mixerSilent = linkState == 'connected' && e['silent'] == true;
         if (linkState != 'connected') {
           _dropKept();
@@ -2381,7 +2388,8 @@ class EngineState {
         }
         linkName = (e['name'] as String?) ?? linkName;
         // The engine repeats this with a fresh round trip every two seconds.
-        return before != (linkIp, linkState, linkName, mixerSilent);
+        return before !=
+            (linkIp, linkState, linkName, mixerSilent, prepared);
       case 'strip_selected':
         final key = e['key'];
         if (key is! String) return false;

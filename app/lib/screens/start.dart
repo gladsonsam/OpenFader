@@ -31,6 +31,9 @@ class ConnectionsStartScreen extends StatefulWidget {
   /// Work offline chosen: the owner connects the demo desk, then enters.
   final VoidCallback onWorkOffline;
   final VoidCallback? onOpenSceneFile;
+
+  /// Make a show for a mixer that is not here. Gets the key that asks.
+  final ValueChanged<BuildContext>? onPrepare;
   final MixDraftStore? drafts;
   final ValueChanged<String>? onConnectServer;
   final ValueChanged<String>? onOpenBrowser;
@@ -48,6 +51,7 @@ class ConnectionsStartScreen extends StatefulWidget {
     required this.onWorkOffline,
     this.onAddDevice,
     this.onOpenSceneFile,
+    this.onPrepare,
     this.drafts,
     this.onConnectServer,
     this.onOpenBrowser,
@@ -439,11 +443,13 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                   ),
                 ),
                 _WithoutMixer(
-                  offline: _store.isOffline && !busy,
-                  onOffline: _store.isOffline && !busy
+                  offline: _store.isOffline && !_store.showOpen && !busy,
+                  onOffline: _store.isOffline && !_store.showOpen && !busy
                       ? widget.onEnterMixer
                       : widget.onWorkOffline,
                   onOpenFile: widget.onOpenSceneFile,
+                  onPrepare: busy ? null : widget.onPrepare,
+                  prepares: widget.onPrepare != null,
                   drafts: widget.drafts,
                 ),
                 if (widget.onAddDevice case final add?)
@@ -776,11 +782,17 @@ class _WithoutMixer extends StatelessWidget {
   final bool offline;
   final VoidCallback onOffline;
   final VoidCallback? onOpenFile;
+  final ValueChanged<BuildContext>? onPrepare;
+
+  /// Shows can be made here, also while [onPrepare] waits.
+  final bool prepares;
   final MixDraftStore? drafts;
   const _WithoutMixer({
     required this.offline,
     required this.onOffline,
     required this.onOpenFile,
+    required this.onPrepare,
+    required this.prepares,
     required this.drafts,
   });
 
@@ -816,6 +828,20 @@ class _WithoutMixer extends StatelessWidget {
             horizontalPadding: AppDesign.spaceSm,
             onPressed: onOffline,
           ),
+          if (prepares)
+            Builder(
+              builder: (anchor) => ConsoleKey(
+                label: 'Prepare a show',
+                icon: Icons.edit_calendar_outlined,
+                expand: true,
+                horizontalPadding: AppDesign.spaceSm,
+                unavailableReason: 'Connecting…',
+                onPressed: switch (onPrepare) {
+                  final prepare? => () => prepare(anchor),
+                  null => null,
+                },
+              ),
+            ),
           if (onOpenFile case final open?)
             ConsoleKey(
               label: 'Open file',
