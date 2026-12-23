@@ -25,7 +25,24 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     if (mounted) setState(() => _feedback = message);
   }
 
-  static const double _labelWidth = 168, _cell = 56, _row = 56;
+  // The least sizes of the matrix. Text that is larger makes them larger, and
+  // columns that leave room share it.
+  static const double _leastLabel = 168, _leastCell = 56, _mostCell = 96;
+  double _labelWidth = _leastLabel, _cell = _leastCell;
+  double _row = _leastCell, _header = 64;
+
+  void _measure(BuildContext context, double width, int columns) {
+    final text = MediaQuery.textScalerOf(context);
+    _labelWidth = max(_leastLabel, text.scale(_leastLabel));
+    // A name with its source, and three lines of a source.
+    _row = max(_leastCell, text.scale(AppDesign.touchTarget));
+    _header = max(64, text.scale(AppDesign.touchTarget) + AppDesign.spaceMd);
+    final least = max(_leastCell, text.scale(_leastCell));
+    _cell = ((width - _labelWidth) / columns)
+        .clamp(least, max(least, _mostCell))
+        .toDouble();
+  }
+
   final _matrixKey = GlobalKey();
   late final _matrixScroll = ScrollController()..addListener(_moveColumns);
   final _matrixRows = ScrollController();
@@ -789,6 +806,12 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                 listenable: store,
                 builder: (context, _) {
                   final p = ConsolePalette.of(context);
+                  // Two lines between the insets.
+                  final tileHeight = max<double>(
+                    72,
+                    MediaQuery.textScalerOf(context).scale(AppDesign.space2xl) +
+                        AppDesign.spaceXl,
+                  );
                   final tiles = store.allSrcTiles;
                   final valid =
                       store.target == target &&
@@ -804,7 +827,8 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                     final point = box.globalToLocal(global);
                     final col = (point.dx / (box.size.width / 4)).floor();
                     // From the place, as only the tiles in view are built.
-                    final row = ((point.dy + scroll.offset) / 72).floor();
+                    final row = ((point.dy + scroll.offset) / tileHeight)
+                        .floor();
                     final i = row * 4 + col;
                     update(
                       () => preview =
@@ -839,6 +863,8 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                 children: [
                                   Text(
                                     strip.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: Theme.of(context)
                                         .textTheme
                                         .titleLarge,
@@ -945,9 +971,9 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                             controller: scroll,
                             padding: EdgeInsets.zero,
                             gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
+                                SliverGridDelegateWithFixedCrossAxisCount(
                                   crossAxisCount: 4,
-                                  mainAxisExtent: 72,
+                                  mainAxisExtent: tileHeight,
                                 ),
                             itemCount: tiles.length,
                             itemBuilder: (context, index) {
@@ -968,11 +994,14 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                             color: p.accent,
                                             width: 2,
                                           )
+                                        : tile.current
+                                        ? BorderSide(
+                                            color: p.selectedLine,
+                                            width: p.selectedWidth,
+                                          )
                                         : BorderSide(color: p.keyBorder),
                                   ),
-                                  color: tile.current
-                                      ? p.accentFill
-                                      : active
+                                  color: tile.current || active
                                       ? p.selected
                                       : p.keyFill,
                                   child: InkWell(
@@ -987,39 +1016,36 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                       button: true,
                                       enabled: valid && !tile.current,
                                       selected: tile.current,
-                                      child: Center(
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            if (tile.current)
-                                              Padding(
-                                                padding:
-                                                    const EdgeInsets.only(
-                                                      right: 4,
-                                                    ),
-                                                child: Icon(
-                                                  Icons.check,
-                                                  size: 16,
-                                                  color: p.onAccent,
-                                                ),
-                                              ),
-                                            Flexible(
-                                              child: Text(
-                                                tile.label,
-                                                textAlign: TextAlign.center,
-                                                maxLines: 2,
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          Padding(
+                                            padding: const EdgeInsets.all(
+                                              AppDesign.spaceSm,
+                                            ),
+                                            child: Center(
+                                              child: ConsoleFitText(
+                                                [tile.label],
+                                                wrap: true,
                                                 style: AppDesign.text(
-                                                  size:
-                                                      AppDesign.smallLabel,
+                                                  size: AppDesign.smallLabel,
                                                   weight: FontWeight.w600,
-                                                  color: tile.current
-                                                      ? p.onAccent
-                                                      : p.text,
+                                                  color: p.text,
                                                 ),
                                               ),
                                             ),
-                                          ],
-                                        ),
+                                          ),
+                                          if (tile.current)
+                                            Positioned(
+                                              top: AppDesign.spaceXs,
+                                              right: AppDesign.spaceXs,
+                                              child: Icon(
+                                                Icons.check,
+                                                size: AppDesign.spaceMd,
+                                                color: p.selectedLine,
+                                              ),
+                                            ),
+                                        ],
                                       ),
                                     ),
                                   ),
@@ -1080,10 +1106,9 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                   listenable: store,
                   builder: (context, _) {
                     if (!store.routingSupported) {
-                      return const Center(
-                        child: Text(
-                          'Routing controls are unavailable for this driver.',
-                        ),
+                      return const ConsoleStatus(
+                        label: 'No routing for this mixer',
+                        icon: Icons.cable_outlined,
                       );
                     }
                     if (store.unavailableReason case final reason?) {
@@ -1133,27 +1158,30 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                 framed: false,
               )
             : LayoutBuilder(
-                builder: (context, box) => Scrollbar(
-                  controller: _matrixScroll,
-                  child: SingleChildScrollView(
+                builder: (context, box) {
+                  _measure(context, box.maxWidth, sources.length);
+                  return Scrollbar(
                     controller: _matrixScroll,
-                    scrollDirection: Axis.horizontal,
-                    child: SizedBox(
-                      width: _labelWidth + sources.length * _cell,
-                      child: ValueListenableBuilder(
-                        valueListenable: _columnsMoved,
-                        builder: (context, _, _) => _matrixWindow(
-                          p,
-                          strips,
-                          sources,
-                          box.maxWidth,
-                          preview ? activeStrip : null,
-                          preview ? activeSource : null,
+                    child: SingleChildScrollView(
+                      controller: _matrixScroll,
+                      scrollDirection: Axis.horizontal,
+                      child: SizedBox(
+                        width: _labelWidth + sources.length * _cell,
+                        child: ValueListenableBuilder(
+                          valueListenable: _columnsMoved,
+                          builder: (context, _, _) => _matrixWindow(
+                            p,
+                            strips,
+                            sources,
+                            box.maxWidth,
+                            preview ? activeStrip : null,
+                            preview ? activeSource : null,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
       ),
     );
@@ -1179,13 +1207,13 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
         _matrixRow(
           _gridCell(
             p,
-            const SizedBox(
+            SizedBox(
               width: _labelWidth,
-              height: 64,
-              child: Padding(
-                padding: AppDesign.panelPadding,
+              height: _header,
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
                 child: Align(
-                  alignment: Alignment.bottomLeft,
+                  alignment: Alignment.centerLeft,
                   child: ConsoleText(
                     'Destination',
                     role: ConsoleTextRole.caption,
@@ -1203,7 +1231,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                   p,
                   Container(
                     width: _cell,
-                    height: 64,
+                    height: _header,
                     alignment: Alignment.center,
                     padding: const EdgeInsets.all(AppDesign.spaceXs),
                     color: _sameSource(activeSource, source)
@@ -1401,18 +1429,22 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                             mainAxisAlignment: MainAxisAlignment.center,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              ConsoleText(
-                                strip.name,
-                                role: ConsoleTextRole.controlLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                              ConsoleShrink(
+                                child: ConsoleText(
+                                  strip.name,
+                                  role: ConsoleTextRole.controlLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                              ConsoleText(
-                                strip.sourceDetail,
-                                role: ConsoleTextRole.caption,
-                                tone: ConsoleTextTone.muted,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                              ConsoleShrink(
+                                child: ConsoleText(
+                                  strip.sourceDetail,
+                                  role: ConsoleTextRole.caption,
+                                  tone: ConsoleTextTone.muted,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                             ],
                           ),
@@ -1589,22 +1621,26 @@ class _RouteRow extends StatelessWidget {
                   ),
                 ),
                 Expanded(
-                  child: ConsoleText(
-                    strip.name,
-                    role: ConsoleTextRole.controlLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: ConsoleShrink(
+                    child: ConsoleText(
+                      strip.name,
+                      role: ConsoleTextRole.controlLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
                 const SizedBox(width: AppDesign.spaceSm),
                 Expanded(
-                  child: ConsoleText(
-                    strip.sourceDetail,
-                    role: ConsoleTextRole.controlLabel,
-                    tone: ConsoleTextTone.muted,
-                    textAlign: TextAlign.end,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: ConsoleShrink(
+                    child: ConsoleText(
+                      strip.sourceDetail,
+                      role: ConsoleTextRole.controlLabel,
+                      tone: ConsoleTextTone.muted,
+                      textAlign: TextAlign.end,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
                 const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
