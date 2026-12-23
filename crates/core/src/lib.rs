@@ -59,6 +59,7 @@ pub mod native_library;
 pub mod native_processor;
 pub mod presets;
 pub mod rta;
+pub mod seen;
 pub mod show;
 pub mod snapshot_history;
 pub mod sync;
