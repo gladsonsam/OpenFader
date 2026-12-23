@@ -160,6 +160,7 @@ impl WingDriver {
         let facts = models::facts(&model)
             .with_context(|| openfader_core::unsupported_model("WING", &model))?;
         // A refused mixer must not end the session that is in use.
+        self.stop_rta().await;
         self.stop_signals().await;
         self.drop_link();
         let fields: Vec<_> = raw.split(',').collect();
@@ -221,6 +222,7 @@ impl WingDriver {
             let desk = crate::shared::SharedDesk::new(session.clone(), self.shared_defs.clone());
             tokio::spawn(self.shared.clone().follow(desk, generation))
         });
+        self.start_rta(session.clone(), peer, generation);
         *self.link.write().unwrap() = Some(Link {
             session,
             info,
@@ -258,6 +260,7 @@ impl WingDriver {
     }
     pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
+        self.stop_rta().await;
         self.stop_signals().await;
         self.drop_link();
         Ok(())

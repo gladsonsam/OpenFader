@@ -308,6 +308,17 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     }
 
     // ---- Meters and spectrum ----
+    async fn select_spectrum(
+        &self,
+        owner: &str,
+        strip: Option<StripId>,
+        action: openfader_core::rta::SpectrumAction,
+        authorize: openfader_core::rta::SpectrumAuthorization,
+    ) -> anyhow::Result<Option<openfader_core::rta::SpectrumSelection>> {
+        Self::select_spectrum(self, owner, strip, action, authorize).await
+    }
+    /// The search for feedback has not been tried on this analyzer.
+    fn feedback_spectrum_eligible(&self, _frame: &openfader_core::AudioSpectrum) -> bool { false }
     fn poll_taps(&self) -> Option<Vec<TapLevels>> {
         self.meter_sample().map(|s| {
             let strips = s.levels.into_iter().enumerate();
