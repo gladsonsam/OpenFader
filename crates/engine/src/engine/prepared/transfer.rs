@@ -13,7 +13,11 @@ use scene_recall::{RecallProgress, SceneRecallAccess};
 use std::collections::BTreeSet;
 
 const CHANGED: &str = "The mixer changed since the comparison. Compare again";
+const GONE: &str = "This can no longer be undone";
 const BUSY: &str = "The mixer is busy with another change. Try again in a moment";
+
+/// How often it is told how far a send is.
+const TELL: Duration = Duration::from_millis(150);
 
 /// One setting of one strip of the connected mixer.
 pub(super) type Place = (u16, &'static str);
@@ -88,6 +92,7 @@ pub(in crate::engine) struct Undo {
     id: u64,
     epoch: u64,
     driver: String,
+    model: String,
     rows: Vec<Row>,
     effects: Vec<EffectRow>,
 }
@@ -228,6 +233,11 @@ fn needs_of(drv: &dyn DynDriver, rows: &[Row]) -> Vec<Vec<usize>> {
 
 /// The values that turn a whole effect on and off, by its type.
 type Switches = HashMap<String, Vec<String>>;
+
+fn switches_of(drv: &dyn DynDriver) -> Switches {
+    let caps = drv.fx_type_caps().into_iter();
+    caps.map(|caps| (caps.id, caps.switches)).collect()
+}
 
 /// Whether an effect is heard, by the switches it has of its own.
 fn heard(effect: &OfflineEffect, switches: &Switches) -> bool {
@@ -421,7 +431,7 @@ impl Engine {
         let (driver, drv) = self.mixer_for_show(epoch)?;
         let (model, plan) = drv
             .offline_model(model)
-            .ok_or_else(|| anyhow::anyhow!("This show is for another mixer"))?;
+            .ok_or_else(|| anyhow::anyhow!("This prepared show is for another mixer"))?;
         let from = plan.topology();
         let work = self.prepared_work(&driver, &model.id, &from);
         let desk = OfflineDesk::new(model.clone(), plan, OfflineWork::default()).await?;
@@ -616,8 +626,7 @@ impl Engine {
             row.given.retain(|(id, _)| !places.contains(&(strip, *id)));
         }
 
-        let caps = drv.fx_type_caps().into_iter();
-        let switches: Switches = caps.map(|caps| (caps.id, caps.switches)).collect();
+        let switches = switches_of(drv.as_ref());
         let mut effects = Vec::new();
         let mut slots: HashSet<u8> = work.edited.effects.keys().copied().collect();
         if whole {
@@ -684,47 +693,18 @@ impl Engine {
         ensure!(self.has_client(ask.writer), "The mixer client left");
         let kept = self.kept_strips(&driver, epoch, protected).await?;
 
-        let label = |slot: u8, id: &str| {
-            desk.effect_named(slot, id)
-                .map_or(id, |caps| caps.label.as_str())
-                .to_string()
-        };
         let shown_rows: Vec<_> = rows
             .iter()
             .map(|row| {
-                json!({
-                    "id": row.id, "part": row.part, "ch": row.strip(), "key": row.key,
-                    "with": row.with, "param": row.param, "into": row.into,
-                    "needs": row.needs, "from": param_value_json(&row.legs[0].from),
-                    "to": param_value_json(&row.legs[0].to),
-                    "reaches": kept_by(&kept, |held| held.reached_by(drv.as_ref(), row, &to)),
-                })
+                let reaches = kept_by(&kept, |held| held.reached_by(drv.as_ref(), row, &to));
+                row.shown(&reaches)
             })
             .collect();
         let shown_effects: Vec<_> = effects
             .iter()
             .map(|row| {
-                let changed = row
-                    .to
-                    .params
-                    .iter()
-                    .filter(|(id, value)| {
-                        row.from.fx_type != row.to.fx_type
-                            || row
-                                .from
-                                .params
-                                .get(*id)
-                                .is_none_or(|now| !same_position(*now, **value))
-                    })
-                    .count();
-                let on = heard(&row.to, &switches);
-                let switched = on != heard(&row.from, &switches);
-                json!({
-                    "slot": row.slot, "from": label(row.slot, &row.from.fx_type),
-                    "to": label(row.slot, &row.to.fx_type), "values": changed,
-                    "on": switched.then_some(on), "strips": row.strips,
-                    "reaches": kept_by(&kept, |held| held.heard_through(row, &to)),
-                })
+                let reaches = kept_by(&kept, |held| held.heard_through(row, &to));
+                row.shown(&desk, &switches, &reaches)
             })
             .collect();
         let lacks: BTreeMap<_, Vec<_>> = lacks
@@ -1034,6 +1014,7 @@ impl Engine {
             id: review,
             epoch,
             driver: driver.clone(),
+            model: reviewed.model.clone(),
             rows: sent
                 .map(|row| row.turned(board.done.get(&row.id)))
                 .collect(),
@@ -1048,6 +1029,30 @@ impl Engine {
         Ok(result)
     }
 
+    /// What the last send replaced, as somebody would see it come back.
+    pub(super) async fn undoable(&self, epoch: u64) -> anyhow::Result<Value> {
+        let (driver, drv) = self.mixer_for_show(epoch)?;
+        let undo = self.prepared.undo.lock().unwrap().clone();
+        let undo = undo
+            .filter(|held| held.epoch == epoch && held.driver == driver)
+            .ok_or_else(|| anyhow::anyhow!(GONE))?;
+        let (model, plan) = drv
+            .offline_model(&undo.model)
+            .ok_or_else(|| anyhow::anyhow!(GONE))?;
+        let label = model.label.clone();
+        let desk = OfflineDesk::new(model, plan, OfflineWork::default()).await?;
+        let switches = switches_of(drv.as_ref());
+        let rows: Vec<_> = undo.rows.iter().map(|row| row.shown(&[])).collect();
+        let effects = undo.effects.iter();
+        let effects: Vec<_> = effects
+            .map(|row| row.shown(&desk, &switches, &[]))
+            .collect();
+        Ok(json!({
+            "ok": true, "review": undo.id, "driver": driver, "model": undo.model, "label": label,
+            "rows": rows, "effects": effects, "lacks": {}, "names": {}, "same": 0,
+        }))
+    }
+
     pub(super) async fn undo_prepared(
         &self,
         ask: &Ask<'_>,
@@ -1060,7 +1065,7 @@ impl Engine {
         let undo = self.prepared.undo.lock().unwrap().clone();
         let undo = undo
             .filter(|held| held.id == review && held.epoch == epoch && held.driver == driver)
-            .ok_or_else(|| anyhow::anyhow!("This can no longer be undone"))?;
+            .ok_or_else(|| anyhow::anyhow!(GONE))?;
         let work = (&undo.rows[..], &undo.effects[..]);
         let (mut result, board) = self
             .send_reviewed(ask, epoch, &driver, work, Board::default(), out)
@@ -1076,6 +1081,7 @@ impl Engine {
             id: undo.id,
             epoch,
             driver: driver.clone(),
+            model: undo.model.clone(),
             rows: rows.cloned().collect(),
             effects: effects.cloned().collect(),
         };
@@ -1177,13 +1183,37 @@ impl Engine {
         };
         let run = Run::new(self, &access, &progress, board);
         let steps = super::send::steps_of(drv.as_ref(), rows);
-        self.send_rows(&run, rows, &steps, |step| step <= Step::Settings)
-            .await;
-        if let Some(desk) = &desk {
-            self.send_effects(&run, desk, effects, out).await;
+        let work = async {
+            self.send_rows(&run, rows, &steps, |step| step <= Step::Settings)
+                .await;
+            if let Some(desk) = &desk {
+                self.send_effects(&run, desk, effects, out).await;
+            }
+            self.send_rows(&run, rows, &steps, |step| step > Step::Settings)
+                .await;
+        };
+        let total = rows.len() + effects.len();
+        let tell = async {
+            let mut told = None;
+            loop {
+                let done = run.board.lock().unwrap().touched(rows, effects);
+                if told.replace(done) != Some(done) {
+                    let request_id = ask.request_id.to_string();
+                    let event = Event::PrepareProgress {
+                        request_id,
+                        done,
+                        total,
+                    };
+                    self.unicast(ask.writer, event);
+                }
+                tokio::time::sleep(TELL).await;
+            }
+        };
+        tokio::select! {
+            biased;
+            () = work => {}
+            () = tell => {}
         }
-        self.send_rows(&run, rows, &steps, |step| step > Step::Settings)
-            .await;
 
         let stopped = run.check(self).err().map(|error| why(&error));
         if progress.dispatch.load(Ordering::Acquire) {
@@ -1209,6 +1239,7 @@ impl Engine {
                     "reason": reason(left, board.sent.contains(&row.id)),
                     "because": because.map(|row| json!({"key": row.key, "param": row.param})),
                     "sent": board.sent.contains(&row.id),
+                    "untried": left.is_none() && !board.sent.contains(&row.id),
                 })
             })
             .chain(
@@ -1218,12 +1249,16 @@ impl Engine {
                     .map(|row| {
                         let sent = board.effects_sent.contains(&row.slot);
                         let left = board.effects_left.get(&row.slot);
-                        json!({"slot": row.slot, "reason": reason(left, sent), "sent": sent})
+                        json!({
+                            "slot": row.slot, "reason": reason(left, sent), "sent": sent,
+                            "untried": left.is_none() && !sent,
+                        })
                     }),
             )
             .collect();
         let result = json!({
-            "ok": true, "arrived": board.done.len() + board.effects_done.len(),
+            "ok": true, "total": total,
+            "arrived": board.done.len() + board.effects_done.len(),
             "missing": missing, "overrode_locks": board.locks,
             "message": stopped.filter(|_| unsettled),
         });
@@ -1302,6 +1337,16 @@ impl Row {
         self.legs.iter().map(|leg| (leg.strip, self.param))
     }
 
+    /// For the app. `reaches` names the protected strips it changes.
+    fn shown(&self, reaches: &[&str]) -> Value {
+        json!({
+            "id": self.id, "part": self.part, "ch": self.strip(), "key": self.key,
+            "with": self.with, "param": self.param, "into": self.into,
+            "needs": self.needs, "from": param_value_json(&self.legs[0].from),
+            "to": param_value_json(&self.legs[0].to), "reaches": reaches,
+        })
+    }
+
     /// The way back. `held` is what the mixer made of the values.
     fn turned(&self, held: Option<&Vec<ParamValue>>) -> Self {
         let legs = self.legs.iter().enumerate();
@@ -1331,6 +1376,27 @@ impl Undo {
 }
 
 impl EffectRow {
+    /// For the app, with the names of its effects.
+    fn shown(&self, desk: &OfflineDesk, switches: &Switches, reaches: &[&str]) -> Value {
+        let label = |id: &str| {
+            desk.effect_named(self.slot, id)
+                .map_or(id, |caps| caps.label.as_str())
+                .to_string()
+        };
+        let another = self.from.fx_type != self.to.fx_type;
+        let changed = self.to.params.iter().filter(|(id, value)| {
+            let now = self.from.params.get(*id);
+            another || now.is_none_or(|now| !same_position(*now, **value))
+        });
+        let on = heard(&self.to, switches);
+        let switched = on != heard(&self.from, switches);
+        json!({
+            "slot": self.slot, "from": label(&self.from.fx_type),
+            "to": label(&self.to.fx_type), "values": changed.count(),
+            "on": switched.then_some(on), "strips": self.strips, "reaches": reaches,
+        })
+    }
+
     fn turned(&self, held: Option<&OfflineEffect>) -> Self {
         Self {
             from: held.unwrap_or(&self.to).clone(),

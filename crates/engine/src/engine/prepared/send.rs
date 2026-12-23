@@ -82,6 +82,15 @@ impl Board {
         self.done.contains_key(&row.id) || self.left.contains_key(&row.id)
     }
 
+    /// How much of a send is behind it.
+    pub(super) fn touched(&self, rows: &[Row], effects: &[EffectRow]) -> usize {
+        let rows = rows
+            .iter()
+            .filter(|row| self.settled(row) || self.sent.contains(&row.id));
+        let effects = effects.iter().filter(|row| self.effect_settled(row.slot));
+        rows.count() + effects.count()
+    }
+
     pub(super) fn effect_settled(&self, slot: u8) -> bool {
         self.effects_done.contains_key(&slot) || self.effects_left.contains_key(&slot)
     }

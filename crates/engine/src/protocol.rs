@@ -301,6 +301,8 @@ pub enum PrepareAction {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         protected: Vec<String>,
     },
+    /// Show what `undo` would bring back, as rows of a comparison.
+    Undoable { epoch: u64 },
     /// Bring back what was on the mixer before.
     Undo { epoch: u64, review: u64 },
 }
@@ -780,7 +782,8 @@ pub enum Cmd {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         fresh: bool,
     },
-    /// Shows prepared without a connection. Answered by `prepare_result`.
+    /// Shows prepared without a connection. Answered by `prepare_result`, with
+    /// `prepare_progress` before it while something is sent.
     Prepare {
         request_id: String,
         action: PrepareAction,
@@ -2345,6 +2348,12 @@ pub enum Event {
         request_id: String,
         result: Value,
     },
+    /// How far a prepared show is, only for the client that sends it.
+    PrepareProgress {
+        request_id: String,
+        done: usize,
+        total: usize,
+    },
     ProcessorGroupResult {
         request_id: String,
         driver: String,
@@ -2566,6 +2575,7 @@ impl Event {
             Event::LanResult { .. } => "lan_result",
             Event::SceneFileResult { .. } => "scene_file_result",
             Event::PrepareResult { .. } => "prepare_result",
+            Event::PrepareProgress { .. } => "prepare_progress",
             Event::ProcessorGroupResult { .. } => "processor_group_result",
             Event::LocalGroupResult { .. } => "local_group_result",
             Event::MixDraftResult { .. } => "mix_draft_result",

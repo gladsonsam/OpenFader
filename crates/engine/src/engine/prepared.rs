@@ -190,7 +190,7 @@ impl Engine {
                         self.unicast(
                             &client,
                             Event::Error {
-                                message: format!("The show was not saved: {error}"),
+                                message: format!("The prepared show was not saved: {error}"),
                                 locked_by: None,
                                 ch: None,
                             },
@@ -348,7 +348,7 @@ impl Engine {
                     anyhow::ensure!(
                         !open
                             .is_some_and(|desk| desk.name() == driver && desk.model.id == model.id),
-                        "Close this show first"
+                        "Close this prepared show first"
                     );
                     self.forget_work(&driver, &model.id)?;
                     Ok(self.prepared_models())
@@ -376,6 +376,7 @@ impl Engine {
                     self.put_prepared(&ask, epoch, review, (&rows, &effects), &protected, out)
                         .await
                 }
+                PrepareAction::Undoable { epoch } => self.undoable(epoch).await,
                 PrepareAction::Undo { epoch, review } => {
                     self.undo_prepared(&ask, epoch, review, out).await
                 }

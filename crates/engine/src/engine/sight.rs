@@ -158,6 +158,7 @@ impl Hidden {
             | Event::LanResult { .. }
             | Event::SceneFileResult { .. }
             | Event::PrepareResult { .. }
+            | Event::PrepareProgress { .. }
             | Event::MixDraftResult { .. }
             | Event::GainCompensationResult { .. }
             | Event::InputLinkResult { .. }
