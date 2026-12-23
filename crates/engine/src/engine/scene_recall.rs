@@ -2,6 +2,7 @@
 
 use super::*;
 mod glide;
+mod hands;
 mod inserts;
 mod mute_groups;
 mod output_taps;
@@ -11,6 +12,7 @@ mod retry;
 mod settings;
 mod surface;
 pub(super) use glide::Glide;
+use hands::Levels;
 use mute_groups::{selected_mute_members, validate_mute_group_snapshot};
 use output_taps::validate_scene_output_taps;
 use presses::Muted;
@@ -548,6 +550,9 @@ impl Engine {
         check()?;
         let drv = self.drv(&driver);
         let topo = self.driver_topology(&driver);
+        self.recall_presses()
+            .levels
+            .follow(drv.follows_hands() && !surface::checks_strips(drv.as_ref()));
         let kept = match protected.any() {
             true => Some(
                 self.without_protected_routes(scene, protected, drv.as_ref(), &topo)
@@ -1061,6 +1066,7 @@ impl Engine {
                 .await
                 .map_err(surface::incomplete)?;
             fade.after_levels().await.map_err(surface::incomplete)?;
+            fade.leave_to_hands().await.map_err(surface::incomplete)?;
         } else if fade.recall_mutes {
             for (_, r) in strips.iter().filter(|(s, _)| s.mute) {
                 check()?;
@@ -1080,7 +1086,7 @@ impl Engine {
         let mut release_echoes = Vec::new();
         for (s, r) in &strips {
             let key = openfader_core::strip_key_for_index(&topo, *r as usize);
-            let want_fader = want_fader && !fade.glides.contains_key(r);
+            let want_fader = want_fader && !fade.glides.contains_key(r) && !fade.by_hand(*r);
             // Somebody muted this one, or its open is not confirmed. Clients
             // keep what they show.
             let want_mute =
@@ -1631,16 +1637,17 @@ impl Engine {
         }
         if scope.is_none_or(|sc| sc.allows_global("main")) {
             let glides = topo.iter().any(|family| {
+                let first = family.first as u16;
                 family.kind == openfader_core::StripKind::Main
-                    && fade.glides.contains_key(&(family.first as u16))
+                    && (fade.glides.contains_key(&first) || fade.by_hand(first))
             });
             if let Some(m) = scene.main_fader.filter(|_| !glides) {
                 check()?;
-                drv.set_main_fader(m).await?;
-                if let Some(fam) = topo
+                let main = topo
                     .iter()
-                    .find(|f| f.kind == openfader_core::StripKind::Main)
-                {
+                    .find(|f| f.kind == openfader_core::StripKind::Main);
+                fade.set_main(main.map(|fam| fam.first as u16), m).await?;
+                if let Some(fam) = main.filter(|fam| !fade.by_hand(fam.first as u16)) {
                     check()?;
                     if !drv.reports_changes() {
                         fade.confirm_sent(&[(fam.first as u16, Some(m), None)])
@@ -1916,6 +1923,24 @@ struct ScopedSceneFade<'a> {
     presses: Arc<Presses>,
 }
 impl ScopedSceneFade<'_> {
+    /// Whether somebody moved this fader, and the recall leaves it there.
+    fn by_hand(&self, strip: u16) -> bool {
+        self.positions.is_empty() && self.presses.levels.taken(strip)
+    }
+
+    async fn set_main(&self, strip: Option<u16>, level: f32) -> anyhow::Result<()> {
+        let mut turn = None;
+        if let Some(strip) = strip.filter(|_| self.positions.is_empty()) {
+            turn = self.presses.levels.turn(strip, level).await;
+            if turn.is_none() {
+                return Ok(());
+            }
+        }
+        let written = self.driver.set_main_fader(level).await;
+        drop(turn);
+        written
+    }
+
     async fn read_before(
         &self,
         strips: &[(&StoredStrip, u16)],
@@ -1936,11 +1961,25 @@ impl ScopedSceneFade<'_> {
     async fn write(&self, strip: StripId, field: &str, value: ParamValue) -> anyhow::Result<()> {
         (self.check)()?;
         let position = self.positions.get(&strip.0);
+        let level = match value {
+            ParamValue::Float(level) if self.positions.is_empty() => Some(level),
+            _ => None,
+        };
+        let turn = match level {
+            Some(level) => self.presses.levels.turn(strip.0, level).await,
+            None => None,
+        };
+        if level.is_some() && turn.is_none() {
+            // Somebody has this fader.
+            return Ok(());
+        }
+        let taken = || level.is_some() && self.presses.levels.taken(strip.0);
         if position.is_some() || self.checked_buses.contains(&strip.0) {
-            return self
+            let written = self
                 .driver
                 .set_param_guarded_checked(strip, field, value, &BTreeMap::new(), &|members| {
                     (self.check)()?;
+                    anyhow::ensure!(!taken(), "Fader taken");
                     if let Some(row) = position {
                         row.check(self.driver.as_ref(), strip, field, members)?;
                         // A later failure can prevent final reconciliation.
@@ -1957,6 +1996,7 @@ impl ScopedSceneFade<'_> {
                     Ok(())
                 })
                 .await;
+            return if taken() { Ok(()) } else { written };
         }
         match value {
             ParamValue::Float(value) => self.driver.set_fader(strip, value).await,

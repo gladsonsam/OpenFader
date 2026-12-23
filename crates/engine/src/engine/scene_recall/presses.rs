@@ -57,6 +57,11 @@ impl State {
             || matches!(which, Muted::Strip(strip) if self.left.contains(&strip) || self.holds(strip))
     }
 
+    /// The report of a copy can be handled after the copying ends.
+    fn copies(&self, strip: u16, received: Instant) -> bool {
+        self.copying.contains(&strip) && self.copied.is_none_or(|end| received <= end)
+    }
+
     fn by_hand(&self, which: Muted) -> bool {
         self.hands.contains(&which) || self.reported.contains(&which)
     }
@@ -79,6 +84,8 @@ pub(in crate::engine) struct Presses {
     /// Held while an open is on its way to the mixer.
     opening: Mutex<()>,
     hurry: Notify,
+    /// Faders that somebody moves.
+    pub(super) levels: Levels,
 }
 
 /// An open may leave as long as this is held.
@@ -168,9 +175,7 @@ impl Presses {
     fn reported(&self, which: Muted, muted: bool, was_open: bool, received: Instant) {
         let mut state = self.state.lock().unwrap();
         if let Muted::Strip(strip) = which {
-            // The report of a copy can be handled after its end.
-            let copying = state.copied.is_none_or(|end| received <= end);
-            if copying && state.copying.contains(&strip) {
+            if state.copies(strip, received) {
                 return;
             }
             let known = state.open.contains(&strip) || state.reached.contains(&strip);
@@ -218,6 +223,11 @@ impl Presses {
             state.reported.remove(&Muted::Strip(strip));
             state.copying.insert(strip);
         }
+    }
+
+    /// Whether what the mixer reports of this strip can come from a new link.
+    pub(super) fn copying(&self, strip: u16, received: Instant) -> bool {
+        self.state.lock().unwrap().copies(strip, received)
     }
 
     pub(super) fn copied(&self) {
@@ -570,7 +580,7 @@ impl Engine {
             .clone()
     }
 
-    fn pressed_during_recall(&self) -> Option<Arc<Presses>> {
+    pub(super) fn pressed_during_recall(&self) -> Option<Arc<Presses>> {
         self.presses.lock().unwrap().clone()
     }
 

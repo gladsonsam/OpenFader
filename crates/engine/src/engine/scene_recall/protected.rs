@@ -265,6 +265,7 @@ impl Engine {
                         // Who muted it during the recall wanted that.
                         let theirs = *mute == Some(true) && presses.by_hand(*strip);
                         fader
+                            .filter(|_| !presses.levels.taken(*strip))
                             .zip(*level)
                             .is_some_and(|(a, b)| (a - b).abs() > ROUNDED)
                             || (mute != muted && !theirs)

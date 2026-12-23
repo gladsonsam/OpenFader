@@ -144,12 +144,7 @@ impl ScopedSceneFade<'_> {
         scope: Option<&RecallScope>,
         topo: &[openfader_core::StripFamily],
     ) -> Result<()> {
-        if !(want_fader || want_mute)
-            || !self.driver.is_hardware()
-            || !self.driver.guarded_link_writes()
-            || self.driver.linked_control("fader").is_none()
-            || self.driver.linked_control("mute").is_none()
-        {
+        if !(want_fader || want_mute) || !checks_strips(self.driver.as_ref()) {
             return Ok(());
         }
         ensure!(
@@ -531,6 +526,9 @@ impl ScopedSceneFade<'_> {
             for (&(strip, level, muted), now) in sent.iter().zip(levels) {
                 let before = self.before.get(&strip);
                 let level = level.filter(|level| {
+                    if self.presses.levels.taken(strip) {
+                        return false;
+                    }
                     let start = before.map_or(now.0, |b| b.0);
                     let way = start.min(*level)..=start.max(*level);
                     let near = if round == 5 { ROUNDED } else { SAME };
@@ -595,6 +593,14 @@ impl ScopedSceneFade<'_> {
         }
         Ok(())
     }
+}
+
+/// Whether each strip of this mixer is checked and closed before the recall.
+pub(super) fn checks_strips(driver: &dyn DynDriver) -> bool {
+    driver.is_hardware()
+        && driver.guarded_link_writes()
+        && driver.linked_control("fader").is_some()
+        && driver.linked_control("mute").is_some()
 }
 
 pub(super) fn incomplete(error: anyhow::Error) -> anyhow::Error {

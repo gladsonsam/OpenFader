@@ -390,9 +390,7 @@ impl Engine {
             let glides = std::mem::take(&mut done.glides);
             if !glides.is_empty() {
                 // Known before the lanes open for the next command.
-                let started = Glide::new(glides);
-                *self.glide.lock().unwrap() = Some(started.clone());
-                glide = Some(started);
+                glide = Some(self.begin_glide(glides));
             }
             Ok(done)
         }
