@@ -184,9 +184,11 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
       return ConsoleNoticeSlot(
         child: Container(
           color: palette.panel,
-          padding: const EdgeInsets.all(AppDesign.spaceXs),
+          // Three rows of keys fill the height of the toolbar below.
+          padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: AppDesign.spaceXs,
             children: pointing
