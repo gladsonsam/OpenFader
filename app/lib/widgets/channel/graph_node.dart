@@ -5,17 +5,23 @@ import '../../palette.dart';
 
 /// Interaction state of a draggable graph node.
 /// rest: base radius; focused: selected or last touched, accent focus ring;
-/// held: being dragged, enlarged by [AppDesign.graphNodeHeldScale].
+/// held: being dragged, see [paintGraphNodeGuides].
 enum GraphNodeState { rest, focused, held }
 
 double graphNodeBaseRadius({bool compact = false}) => compact
     ? AppDesign.graphNodeRadiusCompact
     : AppDesign.graphNodeRadius;
 
-/// Painted radius of a node body for [state].
-double graphNodeRadiusFor(GraphNodeState state, {bool compact = false}) =>
-    graphNodeBaseRadius(compact: compact) *
-    (state == GraphNodeState.held ? AppDesign.graphNodeHeldScale : 1);
+/// Two lines through the value of a held node to the edges of [plot]. A finger
+/// covers the node, the lines still show where it is.
+void paintGraphNodeGuides(Canvas canvas, Offset at, Rect plot, Color color) {
+  final line = Paint()
+    ..color = color.withValues(alpha: .7)
+    ..strokeWidth = 1;
+  canvas
+    ..drawLine(Offset(at.dx, plot.top), Offset(at.dx, plot.bottom), line)
+    ..drawLine(Offset(plot.left, at.dy), Offset(plot.right, at.dy), line);
+}
 
 /// Shared draggable graph node used by every graph.
 void paintGraphNode(
@@ -28,7 +34,7 @@ void paintGraphNode(
   bool compact = false,
   bool dimmed = false,
 }) {
-  final radius = graphNodeRadiusFor(state, compact: compact);
+  final radius = graphNodeBaseRadius(compact: compact);
   final active = state != GraphNodeState.rest;
   if (active) {
     canvas.drawCircle(
@@ -53,10 +59,7 @@ void paintGraphNode(
       text: TextSpan(
           text: label,
           style: AppDesign.type(
-              AppDesign.graphNodeLabel *
-                  (state == GraphNodeState.held
-                      ? AppDesign.graphNodeHeldScale
-                      : 1),
+              AppDesign.graphNodeLabel,
               color: palette.text,
               weight: FontWeight.w500)),
       textDirection: TextDirection.ltr)
