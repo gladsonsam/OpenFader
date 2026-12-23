@@ -752,6 +752,9 @@ class _EqTabState extends State<_EqTab> {
     final target =
         (store.connectionEpoch, store.controlAccessEpoch, store.stripKey);
     final bypass = _knownBypass(target, store.linkedEditContext('eq_on'));
+    // The analyzer moves many times a second. The curve moves with the EQ.
+    final response = eqResponseDb(eq);
+    final hpfGrid = ParameterGrid.fromMetadata(store.paramMetadata('hpf_freq'));
     return ListenableBuilder(
                           listenable: Listenable.merge([
                             store.spectrum,
@@ -791,12 +794,11 @@ class _EqTabState extends State<_EqTab> {
                                   ? null
                                   : store.feedbackEq,
                               hpfContext: hpf,
-                              hpfGrid: ParameterGrid.fromMetadata(
-                                  store.paramMetadata('hpf_freq')),
+                              hpfGrid: hpfGrid,
                               height: 180,
                               framed: false,
                               eq: eq,
-                              responseDb: eqResponseDb(eq),
+                              responseDb: response,
                               rtaBins: bins,
                               audioSpectrum: frame,
                               spectrograph: _view == _RtaView.spectrograph
