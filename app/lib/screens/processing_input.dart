@@ -1243,7 +1243,12 @@ class _InputPreampControl extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: store.valueChangesOf(leaf),
+    builder: (context, _) => _control(context),
+  );
+
+  Widget _control(BuildContext context) {
     final palette = ConsolePalette.of(context);
     // The cap stays where it was left until the mixer answers.
     final sent = store.sentParam(leaf);
