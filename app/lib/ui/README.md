@@ -27,6 +27,11 @@ acyclic and avoid accidentally coupling primitives to the whole library.
   slots, `leading`/`trailing` widgets (glyph, drop-down arrow), `alignment`,
   `subtitle` (muted second line), `foreground` (on-colour when filled) and
   `accent` (also the text colour of `quiet`). Icon-only: `ConsoleIconButton`.
+- One thing on a page: `ConsoleGroup` (a surface with its name, `end` for a
+  switch, `children` below). Stack groups with `AppDesign.spaceMd` between
+  them. Inside: `ConsoleSlider(headed: true)` for a value, `ConsoleChoiceRow`,
+  `ConsoleChoicesRow` (two or three side by side), `ConsoleSwitchRow`,
+  `ConsoleReadoutRow`, and `ConsoleKeys` for named actions.
 - Rubber-key tabs (selected key is on): `ConsoleTabStrip<T>`.
 - Dialogs: `showConsoleConfirmation` (yes/no), `showConsoleChoice` (2-3
   outcomes, Cancel returns null), `showConsoleTextInput` / `showConsoleNameDialog`
