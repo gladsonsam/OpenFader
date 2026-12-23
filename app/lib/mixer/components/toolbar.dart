@@ -68,9 +68,9 @@ class MixerToolbar extends StatelessWidget {
     final palette = ConsolePalette.of(context);
     Widget pair(Widget a, Widget b) =>
         Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [a, b]);
-    Widget box(Widget child) => Container(
+    Widget box(Widget child, {double inset = AppDesign.spaceSm}) => Container(
       height: AppDesign.touchTarget,
-      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
+      padding: EdgeInsets.symmetric(horizontal: inset),
       decoration: BoxDecoration(
         color: palette.panel,
         borderRadius: AppDesign.radius,
@@ -93,7 +93,7 @@ class MixerToolbar extends StatelessWidget {
           // The keys while channels are chosen need two rows here.
           if (controller.choice.active && _items(context).length < 2)
             pair(const _NoKey(), const _NoKey()),
-          if (_page(named: true) case final page?) box(page),
+          if (_page(named: true) case final page?) box(page, inset: 0),
           box(
             Stack(
               fit: StackFit.expand,
@@ -123,7 +123,11 @@ class MixerToolbar extends StatelessWidget {
 
   /// Nothing where there is no other page to open.
   Widget? _page({bool named = false}) => switch (controller.spill) {
-    final spill? => _SpillButton(controller, spill, icon: !named),
+    final spill? => _SpillButton(
+      controller,
+      spill,
+      style: named ? _PageKeyStyle.tile : _PageKeyStyle.icon,
+    ),
     null when controller.shownPages.length > 1 => _PageButton(
       controller,
       named: named,
@@ -502,9 +506,12 @@ class _SpillButton extends StatelessWidget {
   final MixerController controller;
   final MonitorSpill spill;
 
-  /// Only the way back. The readout beside it names the group.
-  final bool icon;
-  const _SpillButton(this.controller, this.spill, {this.icon = false});
+  final _PageKeyStyle style;
+  const _SpillButton(
+    this.controller,
+    this.spill, {
+    this.style = _PageKeyStyle.row,
+  });
 
   @override
   Widget build(BuildContext context) => Material(
@@ -521,28 +528,63 @@ class _SpillButton extends StatelessWidget {
         onLongPress: () => showMonitorGroups(context, controller, spill.menu),
         child: SizedBox(
           height: AppDesign.touchTarget,
-          child: icon
-              ? const Icon(Icons.close, size: AppDesign.iconSize)
-              : Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppDesign.spaceXs,
+          child: switch (style) {
+            _PageKeyStyle.icon => const Icon(
+              Icons.close,
+              size: AppDesign.iconSize,
+            ),
+            _PageKeyStyle.tile => _PageTileFace(
+              const Icon(Icons.close, size: AppDesign.removeIconSize),
+              spill.group.name,
+            ),
+            _PageKeyStyle.row => Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesign.spaceXs,
+              ),
+              child: Row(
+                spacing: AppDesign.spaceXs,
+                children: [
+                  Expanded(
+                    child: ConsoleFitText(
+                      [spill.group.name],
+                      textAlign: TextAlign.start,
+                      style: _pageStyle(context),
+                    ),
                   ),
-                  child: Row(
-                    spacing: AppDesign.spaceXs,
-                    children: [
-                      Expanded(
-                        child: ConsoleFitText(
-                          [spill.group.name],
-                          textAlign: TextAlign.start,
-                          style: _pageStyle(context),
-                        ),
-                      ),
-                      const Icon(Icons.close, size: AppDesign.removeIconSize),
-                    ],
-                  ),
-                ),
+                  const Icon(Icons.close, size: AppDesign.removeIconSize),
+                ],
+              ),
+            ),
+          },
         ),
       ),
+    ),
+  );
+}
+
+enum _PageKeyStyle {
+  /// Only the icon. The readout beside it has the name.
+  icon,
+
+  /// The icon over the name, which has the whole width of the sidebar.
+  tile,
+  row,
+}
+
+class _PageTileFace extends StatelessWidget {
+  final Widget icon;
+  final String name;
+  const _PageTileFace(this.icon, this.name);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
+    child: Column(
+      children: [
+        Expanded(child: Center(child: icon)),
+        ConsoleFitText([name], style: _pageStyle(context)),
+        const SizedBox(height: AppDesign.spaceXs),
+      ],
     ),
   );
 }
@@ -1182,7 +1224,7 @@ class _PageButton extends StatelessWidget {
     void open() => showMixerPages(context, controller);
     final icon = Icon(
       full ? Icons.layers_outlined : Icons.layers,
-      size: AppDesign.iconSize,
+      size: named ? AppDesign.removeIconSize : AppDesign.iconSize,
       color: full ? p.mutedText : mixerPageColor(p, page) ?? p.accent,
     );
     return Semantics(
@@ -1198,21 +1240,7 @@ class _PageButton extends StatelessWidget {
           onEdit: () => controller.edit.beginAtPage(controller.selectionKey),
           child: SizedBox(
             height: AppDesign.touchTarget,
-            child: !named
-                ? Center(child: icon)
-                : Row(
-                    spacing: AppDesign.spaceXs,
-                    children: [
-                      icon,
-                      Expanded(
-                        child: ConsoleFitText(
-                          [page.name],
-                          textAlign: TextAlign.start,
-                          style: _pageStyle(context),
-                        ),
-                      ),
-                    ],
-                  ),
+            child: named ? _PageTileFace(icon, page.name) : Center(child: icon),
           ),
         ),
       ),
