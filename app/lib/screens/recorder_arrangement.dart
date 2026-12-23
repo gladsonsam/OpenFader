@@ -794,6 +794,13 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
         // A phone on its side has room for one line.
         final short =
             arrangementConstraints.maxHeight < AppDesign.touchTarget * 4;
+        final overviewHeight = ConsoleDensity.of(context).largeTargets
+            ? 72.0
+            : 64.0;
+        // Three tracks in view come before the overview of the whole take.
+        final overview =
+            arrangementConstraints.maxHeight >=
+            rulerHeight + overviewHeight + AppDesign.touchTarget * 3;
         return ColoredBox(
           color: p.panel,
           child: Column(
@@ -1274,10 +1281,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                     },
                   ),
                 ),
-              // The tracks need the room more. The zoom keys stay.
-              if (laneCount > 0 && !short)
+              // The zoom keys stay without it.
+              if (laneCount > 0 && overview)
                 SizedBox(
-                  height: ConsoleDensity.of(context).largeTargets ? 72 : 64,
+                  height: overviewHeight,
                   child: LayoutBuilder(
                     builder: (context, box) {
                       final view = math.max(1.0, box.maxWidth - labelWidth);

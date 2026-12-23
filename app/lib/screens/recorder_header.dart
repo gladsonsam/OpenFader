@@ -32,13 +32,13 @@ class RecorderClockWell extends StatelessWidget {
   final bool hero, danger, dim;
   final String? semanticLabel;
 
-  /// Painted height for the current density.
-  static bool _short(BuildContext context) =>
+  static bool shortWindow(BuildContext context) =>
       MediaQuery.sizeOf(context).height < _shortWindowHeight;
 
+  /// Painted height for the current density.
   static double heightOf(BuildContext context, bool hero) => !hero
       ? ConsoleKeySize.regular.height
-      : _short(context)
+      : shortWindow(context)
       ? _clockHeroHeightShort
       : ConsoleDensity.of(context).largeTargets
       ? _clockHeroHeight
@@ -69,7 +69,7 @@ class RecorderClockWell extends StatelessWidget {
               family: _condensed,
               size: !hero
                   ? _clockSlimSize
-                  : _short(context)
+                  : shortWindow(context)
                   ? _clockHeroSizeShort
                   : _clockHeroSize,
               weight: FontWeight.w600,
@@ -335,7 +335,11 @@ class RecorderInterface extends StatelessWidget {
     this.onDevice,
     this.monitor,
     this.onMonitor,
+    this.oneLine = false,
   });
+
+  /// Under the name, where a phone usually keeps room for two.
+  final bool oneLine;
 
   /// Null while none is chosen.
   final String? device;
@@ -413,7 +417,7 @@ class RecorderInterface extends StatelessWidget {
                   child: Stack(
                     children: [
                       // Keeps the height of the surface, whatever it says.
-                      if (narrow)
+                      if (narrow && !oneLine)
                         const ExcludeSemantics(
                           child: ConsoleText(
                             '\n',
@@ -424,7 +428,7 @@ class RecorderInterface extends StatelessWidget {
                         text,
                         role: ConsoleTextRole.caption,
                         tone: ConsoleTextTone.muted,
-                        maxLines: narrow ? 2 : 1,
+                        maxLines: narrow && !oneLine ? 2 : 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ],

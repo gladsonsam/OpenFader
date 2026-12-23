@@ -2131,6 +2131,10 @@ class _RecorderPageState extends State<RecorderPage> {
       final wordless =
           size.width < AppDesign.phoneBreakpoint && consoleLargeText(context);
       final tight = size.width < AppDesign.phoneBreakpoint && !low;
+      // A small phone with large text. Lines give way there, so that a few
+      // tracks stay in view.
+      final cramped =
+          tight && wordless && RecorderClockWell.shortWindow(context);
       final deviceFormat = device == null
           ? null
           : [
@@ -2168,6 +2172,9 @@ class _RecorderPageState extends State<RecorderPage> {
                 (low || device != null || s['device_restore_reason'] != null)
           ? recordReason
           : null;
+      final audioNote = cramped && dropouts > 0
+          ? ['Dropouts $dropouts', ?note].join('. ')
+          : note;
 
       final soundcheckKey = RecorderKey(
         label: low
@@ -2306,9 +2313,21 @@ class _RecorderPageState extends State<RecorderPage> {
               spacing: AppDesign.spaceMd,
               children: [
                 Expanded(
-                  child: RecorderTitle(title: recordTitle, detail: format),
+                  child: RecorderTitle(
+                    title: recordTitle,
+                    detail: cramped && remaining != null
+                        ? '$remaining left, $format'
+                        : format,
+                  ),
                 ),
-                if (remaining != null)
+                if (cramped)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: AppDesign.touchTarget * 3,
+                    ),
+                    child: clock,
+                  )
+                else if (remaining != null)
                   Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.end,
@@ -2370,7 +2389,7 @@ class _RecorderPageState extends State<RecorderPage> {
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       spacing: AppDesign.spaceSm,
-                      children: [title, clock, record],
+                      children: [title, if (!cramped) clock, record],
                     )
                   : Row(
                       spacing: AppDesign.spaceMd,
@@ -2439,6 +2458,7 @@ class _RecorderPageState extends State<RecorderPage> {
         final title = RecorderTitle(
           title: take != null ? _takeName(take) : 'No take open',
           detail: switch (_takeDate(take?['id'])) {
+            _ when cramped => null,
             '' => null,
             final date => date,
           },
@@ -2489,7 +2509,9 @@ class _RecorderPageState extends State<RecorderPage> {
               Expanded(
                 child: RecorderTitle(
                   title: 'Soundcheck',
-                  detail: recovery
+                  detail: cramped && !recovery
+                      ? null
+                      : recovery
                       ? 'Routing needs recovery'
                       : soundcheck
                       ? 'The mixer hears the take'
@@ -2525,7 +2547,7 @@ class _RecorderPageState extends State<RecorderPage> {
 
       final tracks = ConsoleSections(
         children: [
-          if (!low)
+          if (!low && !cramped)
             Padding(
               padding: AppDesign.panelPadding,
               child: ConsoleGroupTitle(
@@ -2583,7 +2605,8 @@ class _RecorderPageState extends State<RecorderPage> {
           device: device == null ? null : '${device['name']}',
           format: deviceFormat,
           onDevice: openDevice,
-          note: note,
+          note: audioNote,
+          oneLine: cramped && playbackView,
           monitor: monitorState == null
               ? null
               : RecorderMonitorSummary.fromState(store.state),
