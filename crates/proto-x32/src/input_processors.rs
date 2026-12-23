@@ -139,7 +139,6 @@ impl X32Driver {
         strip: StripId,
         processor: &str,
     ) -> anyhow::Result<Value> {
-        let console_revision = self.console_epoch.load(Ordering::Acquire);
         let ids = fields(strip, processor)?;
         let link = if crate::stereo_link::STEREO_PAIRS
             .iter()
@@ -190,10 +189,6 @@ impl X32Driver {
                 );
             }
         }
-        ensure!(
-            self.console_epoch.load(Ordering::Acquire) == console_revision,
-            "Console controls changed during processor capture"
-        );
         let links = link
             .map(|(mapping, revision)| {
                 vec![json!({"value":false,"revision":revision,"native":mapping.path})]
@@ -205,7 +200,7 @@ impl X32Driver {
             "unlinked"
         };
         Ok(
-            json!({"provider":"x32","generation":generation,"console_revision":console_revision,"ch":strip.0,"processor":processor,"domain":domain(&ids),"rows":rows,"links":links,"link_mode":link_mode}),
+            json!({"provider":"x32","generation":generation,"ch":strip.0,"processor":processor,"domain":domain(&ids),"rows":rows,"links":links,"link_mode":link_mode}),
         )
     }
 
@@ -272,8 +267,7 @@ impl X32Driver {
         check().map_err(|e| anyhow::anyhow!("{e}; result uncertain"))?;
         ensure!(
             before["links"] == after["links"]
-                && before["domain"] == after["domain"]
-                && before["console_revision"] == after["console_revision"],
+                && before["domain"] == after["domain"],
             "Input link or domain changed; result uncertain"
         );
         let before_rows = before["rows"]

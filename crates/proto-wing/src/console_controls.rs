@@ -171,7 +171,8 @@ impl WingDriver {
         );
         c.value = Some(value.clone());
         c.model = model.clone().map(Value::String);
-        c.revision = json!({"generation":generation,"native_revision":revision,"path":path,"definition":format!("{def:?}"),"value":value,"model":model,"route_context":context,"action_context":action_context});
+        // A change of another setting leaves this one as it was seen.
+        c.revision = json!({"generation":generation,"path":path,"definition":format!("{def:?}"),"value":value,"model":model,"route_context":context,"action_context":action_context});
         Ok(c)
     }
     pub async fn browse_node(&self, path: &str) -> anyhow::Result<ConsoleControlNode> {

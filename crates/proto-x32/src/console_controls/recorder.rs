@@ -112,11 +112,9 @@ pub(super) async fn transport(
     };
     let session = driver.session()?;
     let generation = driver.route_generation_for(&session)?;
-    let epoch = driver.console_epoch.load(Ordering::Acquire);
     let revision = &request.revision;
     if revision.get("id").and_then(|v| v.as_str()) != Some("card.live_transport")
         || revision.get("session").and_then(|v| v.as_u64()) != Some(generation)
-        || revision.get("browser").and_then(|v| v.as_u64()) != Some(epoch)
         || revision.get("model").and_then(|v| v.as_i64()) != Some(10)
     {
         return Ok(receipt(
@@ -134,6 +132,7 @@ pub(super) async fn transport(
         .and_then(|v| v.as_i64())
         .and_then(|v| i32::try_from(v).ok());
     let _lane = driver.writes.write().await;
+    let epoch = driver.console_epoch.load(Ordering::Acquire);
     driver.ensure_current(&session)?;
     if !check() {
         return Ok(receipt(
@@ -163,7 +162,6 @@ pub(super) async fn transport(
         || !allowed
         || expected_state != Some(state)
         || expected_sessions != sessions
-        || driver.console_epoch.load(Ordering::Acquire) != epoch
     {
         return Ok(receipt(
             Status::Rejected,

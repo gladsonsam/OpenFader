@@ -85,9 +85,6 @@ impl X32Driver {
         };
         let session = self.session()?;
         let generation = self.route_generation_for(&session)?;
-        let browser_epoch = self
-            .console_epoch
-            .load(std::sync::atomic::Ordering::Acquire);
         let eq_path = if matches!(row.kind, specs::ConsoleControlKind::IQEq(_)) {
             let lower = row.path;
             let upper = row.path.replace("/iQeqset", "/IQeqset");
@@ -154,7 +151,6 @@ impl X32Driver {
             }
         };
         if request.revision.get("session").and_then(|v| v.as_u64()) != Some(generation)
-            || request.revision.get("browser").and_then(|v| v.as_u64()) != Some(browser_epoch)
             || request.revision.get("id").and_then(|v| v.as_str()) != Some(row.id)
         {
             return Ok(receipt(
@@ -167,7 +163,12 @@ impl X32Driver {
         if let Some(path) = &eq_path {
             m.path.clone_from(path);
         }
+        // Another setting may have changed since the page was read. What counts is
+        // that this one still has the value the caller saw.
         let _guard = self.writes.write().await;
+        let browser_epoch = self
+            .console_epoch
+            .load(std::sync::atomic::Ordering::Acquire);
         self.ensure_current(&session)?;
         if !check() {
             return Ok(receipt(
@@ -282,17 +283,6 @@ impl X32Driver {
                     Some("Console control authority expired before write".into()),
                 ));
             }
-        }
-        if self
-            .console_epoch
-            .load(std::sync::atomic::Ordering::Acquire)
-            != browser_epoch
-        {
-            return Ok(receipt(
-                Status::Rejected,
-                None,
-                Some("Console controls changed; refresh before editing".into()),
-            ));
         }
         // Console writes share `writes`, so this checked increment has one writer.
         let next_epoch = browser_epoch

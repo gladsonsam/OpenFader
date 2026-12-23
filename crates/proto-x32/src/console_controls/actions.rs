@@ -76,11 +76,9 @@ pub(super) async fn broadcast(
     }
     let session = driver.session()?;
     let generation = driver.route_generation_for(&session)?;
-    let epoch = driver.console_epoch.load(Ordering::Acquire);
     let revision = &request.revision;
     if revision.get("id").and_then(|v| v.as_str()) != Some("dp48.broadcast")
         || revision.get("session").and_then(|v| v.as_u64()) != Some(generation)
-        || revision.get("browser").and_then(|v| v.as_u64()) != Some(epoch)
     {
         return Ok(receipt(
             Status::Rejected,
@@ -103,6 +101,7 @@ pub(super) async fn broadcast(
         }
     };
     let _lane = driver.writes.write().await;
+    let epoch = driver.console_epoch.load(Ordering::Acquire);
     driver.ensure_current(&session)?;
     if !check() {
         return Ok(receipt(
@@ -122,7 +121,7 @@ pub(super) async fn broadcast(
         }
     };
     driver.ensure_current(&session)?;
-    if !check() || observed != expected || driver.console_epoch.load(Ordering::Acquire) != epoch {
+    if !check() || observed != expected {
         return Ok(receipt(
             Status::Rejected,
             None,
