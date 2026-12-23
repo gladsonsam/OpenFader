@@ -723,10 +723,7 @@ class _NameEditorState extends State<_NameEditor> {
     final tooLong = limit != null && bytes > limit;
     final nameUnavailable = _pending ? null : _nameUnavailable;
     final colorChoices = widget.store.colorsForChannel(target);
-    final colorError = widget.store.colorEditError(target) ??
-        (colorChoices.isEmpty
-            ? 'This channel has no advertised color choices.'
-            : null);
+    final colorError = widget.store.colorEditError(target);
     final iconError = widget.store.iconEditError(target);
     final artwork = widget.store.resolveChannelIcon(target);
     final color = colorChoices
@@ -779,12 +776,13 @@ class _NameEditorState extends State<_NameEditor> {
             if (_canRename) _rename();
           }),
       const SizedBox(height: AppDesign.spaceMd),
-      _option(_colorSent ? 'Color, sent' : 'Color', Icons.palette_outlined,
-          () => _appearance(false),
-          reason: colorError,
-          leading: color == null || color.rgb == null && !color.inverted
-              ? null
-              : ChannelColorChip(color)),
+      if (colorChoices.isNotEmpty)
+        _option(_colorSent ? 'Color, sent' : 'Color', Icons.palette_outlined,
+            () => _appearance(false),
+            reason: colorError,
+            leading: color == null || color.rgb == null && !color.inverted
+                ? null
+                : ChannelColorChip(color)),
       _option('Icon', Icons.image_outlined, () => _appearance(true),
           reason: iconError,
           leading: artwork.selection.kind == ChannelIconKind.none
@@ -1172,10 +1170,11 @@ class _NameEditorState extends State<_NameEditor> {
             () => _sendIcon(selection),
             reason: widget.store.nativeIconEditError(target, selection),
             navigates: false),
-      _option(label, Icons.link, () => _link(linked != true),
-          reason: linkError,
-          leading: Icon(linked == true ? Icons.link : Icons.link_off,
-              size: AppDesign.iconSize)),
+      if (partner != null || linkError == null)
+        _option(label, Icons.link, () => _link(linked != true),
+            reason: linkError,
+            leading: Icon(linked == true ? Icons.link : Icons.link_off,
+                size: AppDesign.iconSize)),
       if (processing != null) ...[
         const SizedBox(height: AppDesign.spaceSm),
         Row(children: [

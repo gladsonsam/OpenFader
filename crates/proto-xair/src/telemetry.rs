@@ -183,7 +183,9 @@ impl XAirDriver {
         let generation = self.connection_generation.clone();
         let connection = generation.load(std::sync::atomic::Ordering::Acquire);
         drop(guard);
-        let xremote = osc::query_message(addrs::XREMOTE)?;
+        let xremote = (!session.reads_only())
+            .then(|| osc::query_message(addrs::XREMOTE))
+            .transpose()?;
         let sub_levels = osc::encode_message(
             addrs::METER_REQUEST,
             vec![OscType::String(addrs::METER_SUBSCRIBE.to_string())],
@@ -401,7 +403,6 @@ impl XAirDriver {
                 }
                 renewed = std::time::Instant::now();
                 for bytes in [
-                    &xremote,
                     &sub_levels,
                     &sub_dyn,
                     &sub_dca,
@@ -411,6 +412,7 @@ impl XAirDriver {
                 ]
                 .into_iter()
                 .chain(sub_fx.iter())
+                .chain(xremote.iter())
                 {
                     if let Err(error) = sock.send(bytes).await {
                         openfader_core::diagnostic!("xair: subscription renewal failed: {error}");
@@ -527,7 +529,9 @@ impl XAirDriver {
         *self.meter_latest.lock().unwrap() = None;
         *self.dyn_cache.lock().await = None;
         *self.automix_gain_cache.lock().await = None;
-        session.send(addrs::XREMOTE, Vec::new()).await?;
+        if !session.reads_only() {
+            session.send(addrs::XREMOTE, Vec::new()).await?;
+        }
         self.subscribe_meters_once().await?;
         super::fx_insert::invalidate(&self.fx_insert, generation);
         self.return_reviews.lock().unwrap().invalidate(generation);

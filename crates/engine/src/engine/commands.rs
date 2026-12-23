@@ -22,6 +22,8 @@ mod local_recall;
 mod local_group;
 pub(crate) use local_group::LocalGroups;
 mod mix_draft;
+mod mixer_check;
+pub(crate) use mixer_check::RunningCheck;
 pub(crate) use mix_draft::MixDrafts;
 mod gain_compensation;
 pub(crate) use gain_compensation::GainReviews;
@@ -244,6 +246,7 @@ impl Engine {
         cmd: Cmd,
     ) -> Pin<Box<dyn Future<Output = (Applied, Vec<Event>)> + Send + 'a>> {
         Box::pin(async move {
+            let _at_work = self.live_edits.at_work();
             let started = Instant::now();
             let generation = self.connection_gen.load(Ordering::Acquire);
             let mut out = Vec::new();
@@ -360,6 +363,7 @@ impl Engine {
                 | Cmd::RefreshDevices { .. }
                 | Cmd::MixDraft(_)
                 | Cmd::Diagnostics { .. }
+                | Cmd::MixerCheck { .. }
                 | Cmd::ConsoleControls { .. }
                 | Cmd::SceneFile { .. }
         ))
@@ -444,6 +448,7 @@ impl Engine {
                     data,
                 }))
             }
+            Cmd::MixerCheck { run } => Ok(self.apply_mixer_check(run, writer)),
             cmd @ Cmd::MixerName { .. } => Ok(Some(self.apply_mixer_name(cmd, writer, out).await)),
             cmd @ (Cmd::LanRead { .. } | Cmd::LanWrite { .. }) => {
                 Ok(Some(self.apply_lan(cmd, writer).await))

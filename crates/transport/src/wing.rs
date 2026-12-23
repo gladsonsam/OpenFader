@@ -1,5 +1,6 @@
 //! WING native metering transport (Remote Protocols 3.0.5-1, pp. 82–87).
 //! OSC is used for control; the native TCP connection owns only channel 3.
+use crate::read_only::Guard;
 use crate::session::keepalive_ticker;
 use std::{
     net::SocketAddr,
@@ -7,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::AsyncReadExt,
     net::{TcpStream, UdpSocket},
     sync::broadcast,
     task::{JoinHandle, JoinSet},
@@ -70,6 +71,29 @@ pub fn meter_request(port: u16, report: u32, specs: &[WingMeterSpec]) -> anyhow:
     payload.push(0xde);
     Ok(native_meter_frame(&payload))
 }
+/// True only for a frame that [`meter_request`] can make.
+pub(crate) fn is_meter_request(frame: &[u8]) -> bool {
+    let Some(rest) = frame.strip_prefix(&[0xdf, 0xd3]) else {
+        return false;
+    };
+    let mut payload = Vec::with_capacity(rest.len());
+    let mut bytes = rest.iter();
+    while let Some(&byte) = bytes.next() {
+        // Anything else after this mark selects another channel.
+        if byte == 0xdf && bytes.next() != Some(&0xde) {
+            return false;
+        }
+        payload.push(byte);
+    }
+    let [0xd3, _, _, 0xd4, _, _, _, _, 0xdc, specs @ .., 0xde] = payload.as_slice() else {
+        return false;
+    };
+    let asks = |spec: &[u8]| match *spec {
+        [token, index] => WingMeterSpec { token, index }.words().is_some() && index < 128,
+        _ => false,
+    };
+    !specs.is_empty() && specs.chunks(2).all(asks)
+}
 pub fn decode_meters(data: &[u8], report: u32, specs: &[WingMeterSpec]) -> Option<Vec<WingLevel>> {
     if data.get(..4)? != report.to_be_bytes() {
         return None;
@@ -105,7 +129,12 @@ pub struct WingMeterSession {
     task: JoinHandle<()>,
 }
 impl WingMeterSession {
-    pub async fn connect(peer: SocketAddr, specs: Vec<WingMeterSpec>) -> anyhow::Result<Self> {
+    /// `guard` is that of the session beside this connection.
+    pub async fn connect(
+        peer: SocketAddr,
+        specs: Vec<WingMeterSpec>,
+        guard: Guard,
+    ) -> anyhow::Result<Self> {
         let bind = if peer.is_ipv4() {
             "0.0.0.0:0"
         } else {
@@ -138,7 +167,8 @@ impl WingMeterSession {
             let mut tcp =
                 tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(peer)).await??;
             tcp.set_nodelay(true)?;
-            tokio::time::timeout(Duration::from_secs(1), tcp.write_all(&request)).await??;
+            let asked = guard.ask_for_meters(&mut tcp, &request);
+            tokio::time::timeout(Duration::from_secs(1), asked).await??;
             connections.push((tcp, request));
         }
         let latest = Arc::new(Mutex::new(None));
@@ -150,13 +180,15 @@ impl WingMeterSession {
             // worker, and loss of any one connection invalidates the aggregate.
             let mut workers = JoinSet::new();
             for (mut tcp, request) in connections {
+                let guard = guard.clone();
                 workers.spawn(async move {
                     let mut tick = keepalive_ticker(Duration::from_secs(2));
                     let mut control = [0u8; 1024];
                     loop {
                         tokio::select! {
                             _ = tick.tick() => {
-                                if !matches!(tokio::time::timeout(Duration::from_secs(1), tcp.write_all(&request)).await, Ok(Ok(()))) { break; }
+                                let asked = guard.ask_for_meters(&mut tcp, &request);
+                                if !matches!(tokio::time::timeout(Duration::from_secs(1), asked).await, Ok(Ok(()))) { break; }
                             }
                             result = tcp.read(&mut control) => {
                                 if !matches!(result, Ok(n) if n > 0) { break; }
@@ -334,7 +366,8 @@ mod tests {
             }
             let _ = done.send(());
         });
-        let session = WingMeterSession::connect(peer, SPECS.to_vec())
+        let guard = Guard::new(crate::read_only::Access::Full);
+        let session = WingMeterSession::connect(peer, SPECS.to_vec(), guard)
             .await
             .unwrap();
         let mut rx = session.subscribe();

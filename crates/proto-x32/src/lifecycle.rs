@@ -3,7 +3,11 @@
 use crate::{addrs, inbound, mapping::Mapping, models, X32Driver, QUERY_TIMEOUT};
 use anyhow::{ensure, Context};
 use openfader_core::{MixerInfo, ParamUpdate, ParamValue, StripId};
-use openfader_transport::{osc, KeepaliveConfig, OscSession};
+use openfader_transport::{
+    osc,
+    read_only::{Access, Traffic},
+    KeepaliveConfig, OscSession,
+};
 use rosc::OscType;
 use std::{
     sync::Arc,
@@ -88,14 +92,27 @@ impl X32Driver {
         Ok(())
     }
 
+    /// Connect over a session that refuses everything but reads.
+    pub async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<Traffic>> {
+        self.connect_session(addr, Access::ReadOnly).await
+    }
+
     /// Connect with provider-owned identity validation: `/info` must
     /// report an X32/M32 model before any X32 map is applied. An X-Air
     /// desk (same `/info` shape, different port/model) is refused here
     /// rather than mis-driven.
-    pub(crate) async fn connect_session(&self, addr: &str) -> anyhow::Result<()> {
+    pub(crate) async fn connect_session(
+        &self,
+        addr: &str,
+        access: Access,
+    ) -> anyhow::Result<Arc<Traffic>> {
         let _guard = self.lifecycle.lock().await;
         let peer = openfader_transport::session::resolve_peer(addr, addrs::PORT)?;
-        let session = Arc::new(OscSession::connect(peer, Some(KeepaliveConfig::xremote())).await?);
+        // A mixer reports its changes to a few clients only, so a check takes
+        // none of their places.
+        let changes = (access == Access::Full).then(KeepaliveConfig::xremote);
+        let session = Arc::new(OscSession::connect_as(peer, changes, access).await?);
+        let traffic = session.traffic();
         session.retry_reads();
         // Meter blobs need raw forwarding to the ordered receive plane
         // (the transport level hub cannot carry the X32 BE/LE blob form;
@@ -275,7 +292,7 @@ impl X32Driver {
         // session. Meter streams are NOT renewed by /xremote (nor by
         // /renew, a desk-side no-op): telemetry re-sends its documented
         // /meters subscribes on demand from subscribe_meters/refresh.
-        Ok(())
+        Ok(traffic)
     }
 
     pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {

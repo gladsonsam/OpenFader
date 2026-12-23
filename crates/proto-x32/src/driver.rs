@@ -365,7 +365,9 @@ impl MixerDriver for X32Driver {
         Some(self.meter_timestamps())
     }
     async fn connect(&self, addr: &str) -> anyhow::Result<()> {
-        self.connect_session(addr).await
+        self.connect_session(addr, openfader_transport::read_only::Access::Full)
+            .await
+            .map(drop)
     }
     async fn disconnect(&self) -> anyhow::Result<()> {
         self.disconnect_session().await

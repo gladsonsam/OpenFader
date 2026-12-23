@@ -1667,6 +1667,14 @@ pub(crate) fn generation_for_session(
     Ok(generation)
 }
 
+/// Whether the session with this generation still exists.
+pub(crate) fn is_live(generation: u64) -> bool {
+    ROUTE_SESSIONS.lock().is_ok_and(|sessions| {
+        let session = sessions.get(&generation);
+        session.is_some_and(|session| session.strong_count() != 0)
+    })
+}
+
 /// Full triple read on a pinned session (no driver borrow, so worker
 /// tasks need no `&self`). One [`Arc`] serves every leaf, so no reconnect
 /// can mix sessions inside one triple. Fresh readback only; failures are

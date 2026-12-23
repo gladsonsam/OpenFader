@@ -1,5 +1,10 @@
 // Shell adapter: debug responsibility. The shell owns polling.
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
+
 import '../engine.dart';
+import '../core/mixer_check.dart';
 import '../core/provider_diagnostics.dart';
 import '../screens/debug.dart';
 import 'store_adapter.dart';
@@ -20,6 +25,32 @@ class ShellDebugStore extends ShellStoreAdapter implements DebugStore {
 
   @override
   void requestDiagnostics(int offset) => send(Cmds.diagnostics(offset));
+
+  @override
+  bool get canCheckMixer => engine.functions?.contains('mixer_check') ?? false;
+
+  @override
+  MixerCheck? get mixerCheck => engine.mixerCheck;
+
+  @override
+  void checkMixer(bool run) {
+    if (run) engine.mixerCheck = MixerCheck.starting;
+    send(Cmds.mixerCheck(run: run));
+    notifyListeners();
+  }
+
+  @override
+  Future<bool> saveMixerCheck() async {
+    final report = engine.mixerCheck?.report;
+    if (report == null) return false;
+    final path = await FilePicker.saveFile(
+      dialogTitle: 'Save result',
+      fileName: 'OpenFader mixer check.txt',
+      mimeType: 'text/plain',
+      bytes: utf8.encode(report),
+    );
+    return path != null;
+  }
 
   @override
   List<DebugSection> get sections => [

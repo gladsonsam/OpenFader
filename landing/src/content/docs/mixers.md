@@ -14,13 +14,27 @@ description: Which mixers work and what each one supports.
 | Behringer WING | Testing needed. Built from Behringer's protocol document, not yet tried on a real desk. |
 | Mackie DL16S, DL32R | Not supported. The app refuses to connect. |
 
-If you try OpenFader with a mixer marked "testing needed", try it with [Work offline](/docs/getting-started#try-it-without-a-mixer) first, then on the real desk before a service or show, not during one. Reports from real desks help: use **Report a bug** in [Settings](/docs/settings#about--support).
+If you try OpenFader with a mixer marked "testing needed", try it with [Work offline](/docs/getting-started#try-it-without-a-mixer) first, then on the real desk before a service or show, not during one. Reports from real desks help.
+
+## Check your mixer
+
+OpenFader can compare your mixer with what it expects. The check only reads. It changes nothing on the mixer.
+
+1. Connect to the mixer.
+2. Open **Tools**, then **Diagnostics**.
+3. Press **Check** next to **Check this mixer**. It can take up to five minutes, and it waits while somebody moves a control.
+4. Press **Save result** and look at the file.
+5. Use **Report a bug** in [Settings](/docs/settings#about--support) and attach the file.
+
+The file holds the model, the firmware version and the settings that did not match. It holds no channel or scene names, no network addresses and no serial numbers. OpenFader never sends it anywhere.
+
+The check is available for X Air, X32 / M32 and WING.
 
 ## What works on every supported mixer
 
 Faders, mute, solo, pan, meters, channel names, gain, gate, compressor, EQ and sends. Each mixer uses its own fader scale, so the dB values in OpenFader match the desk.
 
-Controls the mixer does not have are hidden or greyed out, with the reason shown. OpenFader never shows a control it cannot actually send to the mixer.
+Controls the mixer does not have are hidden. A control that cannot be used right now is greyed out, with the reason shown. OpenFader never shows a control it cannot actually send to the mixer.
 
 ## What differs
 
