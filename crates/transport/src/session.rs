@@ -539,6 +539,7 @@ struct PendingQuery {
 }
 
 type UpdateObserver = Box<dyn Fn(&OscMessage) + Send + Sync>;
+type WriteObserver = Box<dyn Fn(&str) + Send + Sync>;
 type MeterDecoder = fn(&OscMessage) -> Option<MeterFrame>;
 
 /// Socket-ordered notifications and the replies selected by a driver.
@@ -573,6 +574,7 @@ pub struct OscSession {
     /// without polling. Bounded (256); slow readers lag, never block.
     update_tx: broadcast::Sender<OscMessage>,
     update_observer: Arc<std::sync::OnceLock<UpdateObserver>>,
+    write_observer: std::sync::OnceLock<WriteObserver>,
     updates_with_replies: Arc<std::sync::OnceLock<UpdateSubscription>>,
     received_tx: broadcast::Sender<(std::time::Instant, OscMessage)>,
     latest_meter: Arc<std::sync::Mutex<Option<(std::time::Instant, MeterFrame)>>>,
@@ -788,6 +790,7 @@ impl OscSession {
             meter_tx,
             update_tx,
             update_observer,
+            write_observer: std::sync::OnceLock::new(),
             updates_with_replies,
             received_tx,
             latest_meter,
@@ -916,6 +919,7 @@ impl OscSession {
         let bytes = osc::encode_message(addr, args.clone())?;
         if !reads {
             crate::edit::admit_write(&self.silence)?;
+            self.observe_write(addr);
         }
         self.log_write(addr, &args);
         self.socket.send(&bytes).await?;
@@ -959,6 +963,9 @@ impl OscSession {
             }
             match self.socket.try_send(&bytes) {
                 Ok(_) => {
+                    if !reads {
+                        self.observe_write(addr);
+                    }
                     self.log_write(addr, &args);
                     return Ok(());
                 }
@@ -1317,6 +1324,24 @@ impl OscSession {
         self.update_observer
             .set(Box::new(observe))
             .map_err(|_| anyhow::anyhow!("update observer already configured"))
+    }
+
+    /// Learn the address of everything this session changes with `send` and
+    /// `send_checked`, as the mixer does not report that back. Keep it as short
+    /// as an update observer.
+    pub fn set_write_observer(
+        &self,
+        observe: impl Fn(&str) + Send + Sync + 'static,
+    ) -> anyhow::Result<()> {
+        self.write_observer
+            .set(Box::new(observe))
+            .map_err(|_| anyhow::anyhow!("write observer already configured"))
+    }
+
+    fn observe_write(&self, addr: &str) {
+        if let Some(observe) = self.write_observer.get() {
+            observe(addr);
+        }
     }
 
     /// Desk-originated message receiver (fed by the recv loop): every

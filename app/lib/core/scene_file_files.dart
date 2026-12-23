@@ -95,17 +95,12 @@ class SceneFileSource {
     final title = captured ? base : '$base copy';
     String copyName(int i) => '$title${i == 1 ? '' : ' $i'}$extension';
     if (usesShareSheet) {
-      final result = await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile.fromData(bytes, mimeType: 'application/octet-stream')],
-          fileNameOverrides: [copyName(1)],
-          sharePositionOrigin: anchor,
-        ),
+      final shared = await shareFiles(
+        [XFile.fromData(bytes, mimeType: 'application/octet-stream')],
+        names: [copyName(1)],
+        anchor: anchor,
       );
-      if (result.status == ShareResultStatus.dismissed) return null;
-      if (result.status != ShareResultStatus.success) {
-        throw const SceneFileException('Sharing was not confirmed.');
-      }
+      if (!shared) return null;
       // The share sheet may rename the copy at the destination.
       return 'Copy shared';
     }

@@ -303,10 +303,12 @@ impl X32Driver {
         links.answer(at, &msg)
     }
 
-    /// Links may change now without a report that arrives in time.
+    /// Links and preamp routes may change now without a report that arrives in
+    /// time.
     pub(crate) fn unsettle_links(&self) {
         if let Some(link) = self.link.read().unwrap().as_ref() {
             link.pair_links.unsettle();
+            link.headamps.unsettle();
         }
     }
 

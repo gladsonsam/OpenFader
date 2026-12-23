@@ -5,12 +5,10 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show PlatformDispatcher, Rect;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../core/file_dialog.dart';
 import 'beside.dart';
@@ -145,7 +143,12 @@ class LocalMixStore extends ChangeNotifier {
       n++;
       target = File('${dir.path}/$name $n.json');
     }
-    await target.writeAsString(jsonEncode(stamped));
+    try {
+      await target.writeAsString(jsonEncode(stamped));
+    } catch (_) {
+      if (await target.exists()) await target.delete();
+      rethrow;
+    }
     await refresh();
     return null;
   }
@@ -164,34 +167,14 @@ class LocalMixStore extends ChangeNotifier {
   /// it. Throws [MixExportCancelled] when the person closed that.
   static Future<void> exportFile(
       String title, String name, Uint8List bytes) async {
-    if (Platform.isAndroid || Platform.isIOS) {
-      final file = File('${Directory.systemTemp.path}/$name');
-      await file.writeAsBytes(bytes);
-      return shareFile(file, name);
-    }
-    final path = await saveDialog(() => FilePicker.saveFile(
-        dialogTitle: title,
-        fileName: name,
-        mimeType: 'application/json',
-        bytes: bytes));
-    if (path == null) throw MixExportCancelled();
-  }
-
-  static Future<void> shareFile(File file, String subject) async {
-    // iPad requires a nonempty popover anchor in the presenting window.
-    final view = PlatformDispatcher.instance.views.first;
-    final size = view.physicalSize / view.devicePixelRatio;
-    final result = await SharePlus.instance.share(ShareParams(
-        files: [XFile(file.path)],
-        subject: subject,
-        sharePositionOrigin:
-            Rect.fromLTWH(size.width / 2, size.height / 2, 1, 1)));
-    if (result.status == ShareResultStatus.dismissed) {
-      throw MixExportCancelled();
-    }
-    if (result.status != ShareResultStatus.success) {
-      throw StateError('The platform could not confirm the export.');
-    }
+    final done = Platform.isAndroid || Platform.isIOS
+        ? await shareBytes(bytes, name: name, subject: name)
+        : await saveFileAs(
+            title: title,
+            name: name,
+            mimeType: 'application/json',
+            bytes: bytes);
+    if (!done) throw MixExportCancelled();
   }
 
   Future<void> deleteMix(LocalMix mix) async {

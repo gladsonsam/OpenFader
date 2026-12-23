@@ -9,6 +9,7 @@ mod driver;
 mod effect_inserts;
 pub mod fx;
 pub mod groups;
+mod headamp_table;
 mod inbound;
 mod input_processors;
 mod lifecycle;

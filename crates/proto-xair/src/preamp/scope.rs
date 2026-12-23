@@ -482,8 +482,9 @@ impl XAirDriver {
         })
     }
 
-    /// Only display reads may reuse a recent sweep. The write path always
-    /// checks uncached membership before dispatch and again after the write.
+    /// Only display reads and the first look of a gain edit may reuse a recent
+    /// sweep. The write path always checks uncached membership before dispatch
+    /// and again after the write.
     pub(super) async fn display_preamp_scope(
         &self,
         strip: StripId,
@@ -529,6 +530,20 @@ impl XAirDriver {
         anyhow::ensure!(scope.source == *source, "xair: input changed while reading");
         *cache = Some((Instant::now(), bank));
         Ok(scope)
+    }
+
+    /// What the moves of a gain control start from. The sweep that the last one
+    /// ended with serves the next. Nothing is sent before a new sweep has shown
+    /// the same.
+    pub(super) async fn recent_preamp_scope(&self, strip: StripId) -> Option<Scope> {
+        openfader_transport::edit::made()?;
+        if self.live_session().await.ok()?.logging_writes() {
+            return None;
+        }
+        let cache = self.preamp_scope.sample.lock().await;
+        let (at, bank) = cache.as_ref()?;
+        let scope = bank.scope(strip).ok()?;
+        (at.elapsed() < Duration::from_secs(1) && scope.current(self)).then_some(scope)
     }
 
     pub(super) async fn fresh_preamp_scope(&self, strip: StripId) -> anyhow::Result<Scope> {

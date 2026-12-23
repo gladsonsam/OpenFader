@@ -23,6 +23,7 @@ pub(crate) struct Link {
     pub(crate) info: MixerInfo,
     pub(crate) facts: &'static models::ModelFacts,
     pub(crate) pair_links: Arc<crate::stereo_link::ReportedLinks>,
+    pub(crate) headamps: Arc<crate::headamp_table::HeadampTable>,
     pub(crate) updates: tokio::task::JoinHandle<()>,
     /// These renew and receive the meters.
     pub(crate) meter_tasks: Vec<tokio::task::JoinHandle<()>>,
@@ -152,6 +153,11 @@ impl X32Driver {
         let (link_renew_tx, link_renew_rx) = tokio::sync::mpsc::unbounded_channel();
         let pair_links = Arc::new(crate::stereo_link::ReportedLinks::new(link_renew_tx));
         let reported_links = pair_links.clone();
+        let (headamp_renew_tx, headamp_renew_rx) = tokio::sync::mpsc::unbounded_channel();
+        let headamps = Arc::new(crate::headamp_table::HeadampTable::new(headamp_renew_tx));
+        let reported_headamps = headamps.clone();
+        let written_headamps = headamps.clone();
+        session.set_write_observer(move |addr| written_headamps.wrote(addr))?;
         // Routes and solos are read by tasks of their own, which end with the
         // link. The task below only tells them what changed.
         let route_generation = self.route_generation_for(&session)?;
@@ -188,6 +194,7 @@ impl X32Driver {
                         }
                         Err(broadcast::error::RecvError::Lagged(_)) => {
                             reported_links.clear();
+                            reported_headamps.unsettle();
                             reported_fx.clear();
                             read_all_again();
                             continue;
@@ -197,6 +204,7 @@ impl X32Driver {
                     value = source_updates.recv() => match value {
                         Ok(msg) => (Instant::now(), msg, true),
                         Err(broadcast::error::RecvError::Lagged(_)) => {
+                            reported_headamps.unsettle();
                             let _ = tx.send(ParamUpdate {
                                 received_at: Instant::now(),
                                 strip: StripId(u16::MAX),
@@ -210,6 +218,7 @@ impl X32Driver {
                     },
                 };
                 if unsolicited {
+                    reported_headamps.reported(&msg);
                     // The console loaded a scene, snippet or cue.
                     if msg.addr.starts_with("/-show/") || msg.addr.starts_with("/-action/") {
                         reported_links.unsettle();
@@ -274,6 +283,11 @@ impl X32Driver {
                 pair_links.clone(),
                 link_renew_rx,
             )),
+            tokio::spawn(crate::headamp_table::renew_indexes(
+                session.clone(),
+                headamps.clone(),
+                headamp_renew_rx,
+            )),
             tokio::spawn(crate::routing::route_maintenance_task(
                 session.clone(),
                 route_generation,
@@ -307,6 +321,7 @@ impl X32Driver {
             info,
             facts,
             pair_links: pair_links.clone(),
+            headamps,
             updates,
             route_refresh: route_dirty_tx,
             solo_refresh: solo_dirty_tx,

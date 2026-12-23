@@ -344,6 +344,13 @@ impl XAirDriver {
         session.send(&address, args).await
     }
 
+    /// The same for a move of the gain, as far as the last one told.
+    pub(super) async fn recent_gain_members(&self, strip: StripId) -> Option<Vec<StripId>> {
+        let scope = self.recent_preamp_scope(strip).await?;
+        Some(scope.members)
+    }
+
+    /// Every strip that the preamp of this one reaches.
     pub(super) async fn preamp_control_members(
         &self,
         strip: StripId,
@@ -559,7 +566,16 @@ impl XAirDriver {
         check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
         publish_gain: bool,
     ) -> anyhow::Result<Option<(Instant, ParamValue)>> {
-        let scope = self.fresh_preamp_scope(strip).await?;
+        // A gain that was reviewed only goes out if the sweep below agrees.
+        let recent = if param == "gain" && expected.contains_key("xair:preamp_state") {
+            self.recent_preamp_scope(strip).await
+        } else {
+            None
+        };
+        let scope = match recent {
+            Some(scope) => scope,
+            None => self.fresh_preamp_scope(strip).await?,
+        };
         let target = scope.source.preamp(self.model_facts())?;
         let authorize = || {
             anyhow::ensure!(
