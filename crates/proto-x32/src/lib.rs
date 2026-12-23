@@ -12,7 +12,7 @@ pub mod console_controls;
 mod discovery;
 mod driver;
 pub mod fx;
-mod groups;
+pub mod groups;
 mod inbound;
 mod input_processors;
 mod lifecycle;
@@ -80,6 +80,13 @@ impl X32Driver {
     pub fn model_facts(&self) -> &'static models::ModelFacts {
         let link = self.link.read().unwrap();
         link.as_ref().map_or(models::offline(), |link| link.facts)
+    }
+
+    /// Whether the connected firmware has group assignments on every strip.
+    pub fn has_output_groups(&self) -> bool {
+        let link = self.link.read().unwrap();
+        link.as_ref()
+            .is_none_or(|link| models::has_output_groups(&link.info.firmware))
     }
 
     pub fn param_scopes() -> Vec<(&'static str, &'static [openfader_core::StripKind])> {

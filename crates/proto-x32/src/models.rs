@@ -79,6 +79,20 @@ pub(crate) fn offline() -> &'static ModelFacts {
     &X32
 }
 
+/// First firmware with DCA and mute group assignments on the matrix and main
+/// strips, on every model. Older firmware never answers those addresses.
+const OUTPUT_GROUPS_SINCE: (u16, u16) = (4, 6);
+
+/// Whether this firmware assigns matrix and main strips to groups. A version
+/// that cannot be read counts as one without them.
+pub fn has_output_groups(firmware: &str) -> bool {
+    let mut parts = firmware.trim().split(['.', '-']).map(|part| part.parse::<u16>().ok());
+    match (parts.next().flatten(), parts.next().flatten()) {
+        (Some(major), Some(minor)) => (major, minor) >= OUTPUT_GROUPS_SINCE,
+        _ => false,
+    }
+}
+
 /// Name shown for a discovered or connected console.
 pub fn display_name(model: &str) -> String {
     match facts(model) {

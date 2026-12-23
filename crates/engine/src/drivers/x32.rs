@@ -64,7 +64,8 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         )
     }
     fn param_applicable_strips(&self, param: &str) -> Option<Vec<u16>> {
-        if !(param.starts_with("eq") || param.starts_with("hpf_") || param.starts_with("gate_") || param.starts_with("comp_")) {
+        let grouped = openfader_proto_x32::groups::is_group_param(param) && !self.has_output_groups();
+        if !(grouped || param.starts_with("eq") || param.starts_with("hpf_") || param.starts_with("gate_") || param.starts_with("comp_")) {
             return None;
         }
         Some((0..MixerDriver::strip_count(self)).filter_map(|index| {
