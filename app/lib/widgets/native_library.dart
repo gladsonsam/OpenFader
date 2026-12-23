@@ -174,19 +174,23 @@ mixin _SlotActions {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (slot['write_warning'] case final String warning)
-                      Text(warning,
-                          style: TextStyle(
-                              color: ConsolePalette.of(context).amber)),
-                    Text('${draft.where((item) => item == '+').length}/${fields.length} enabled'
-                        ' · ${readOnly ? 'Read only' : 'Future recalls'}'),
-                    for (final group in fields
-                        .map((field) => field['group'] as String)
-                        .toSet())
-                      _scopeGroup(
-                          group,
-                          fields.where((f) => f['group'] == group).toList(),
-                          draft,
-                          readOnly ? null : setState),
+                      ConsoleText(warning, tone: ConsoleTextTone.warning),
+                    ConsoleText(
+                        '${draft.where((item) => item == '+').length}/${fields.length} enabled'
+                        ' · ${readOnly ? 'Read only' : 'Future recalls'}',
+                        tone: ConsoleTextTone.muted),
+                    const SizedBox(height: AppDesign.spaceSm),
+                    ConsoleSections(children: [
+                      for (final group in fields
+                          .map((field) => field['group'] as String)
+                          .toSet())
+                        _scopeGroup(
+                            context,
+                            group,
+                            fields.where((f) => f['group'] == group).toList(),
+                            draft,
+                            readOnly ? null : setState),
+                    ]),
                   ],
                 ),
               ),
@@ -194,7 +198,7 @@ mixin _SlotActions {
             actions: [
               ConsoleButton(label: readOnly ? 'Done' : 'Cancel', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: () => Navigator.pop(context)),
               if (!readOnly)
-                ConsoleButton(label: 'Save scope', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: draft.join() == slot['scope']
+                ConsoleButton(label: 'Save scope', variant: ConsoleButtonVariant.primary, size: ConsoleButtonSize.regular, onPressed: draft.join() == slot['scope']
                       ? null : () => Navigator.pop(context, draft.join())),
             ],
             scrollable: false,
@@ -209,43 +213,56 @@ mixin _SlotActions {
         scope: result, captured: captured);
   }
 
-  Widget _scopeGroup(String group, List<Map<String, dynamic>> fields,
+  Widget _scopeGroup(BuildContext context, String group, List<Map<String, dynamic>> fields,
       List<String> draft, StateSetter? change) {
     bool active(Map<String, dynamic> f) => draft[f['index'] as int] == '+';
     final count = fields.where(active).length;
     final all = count == fields.length;
-    return ExpansionTile(
-        key: ValueKey(group),
-        tilePadding: EdgeInsets.zero,
-        leading: change == null ? null : Checkbox(
-            semanticLabel: all ? 'Clear $group' : 'Select $group',
-            tristate: true,
-            value: count == 0 ? false : all ? true : null,
-            onChanged: (_) => change(() {
-              for (final field in fields) {
-                draft[field['index'] as int] = all ? '-' : '+';
-              }
-            })),
-        title: Text(group),
-        subtitle: Text('$count/${fields.length}'),
-        children: [
-          for (final field in fields)
-            if (change == null)
-              ListTile(
-                  dense: true,
-                  title: Text(field['label'] as String),
-                  trailing: Icon(active(field) ? Icons.check : Icons.remove,
-                      semanticLabel: active(field) ? 'Included' : 'Excluded'))
-            else
-              CheckboxListTile(
-                  dense: true,
-                  minTileHeight: AppDesign.touchTarget,
-                  contentPadding: const EdgeInsets.only(left: 12),
-                  title: Text(field['label'] as String),
-                  value: active(field),
-                  onChanged: (value) => change(() =>
-                      draft[field['index'] as int] = value == true ? '+' : '-')),
-        ]);
+    // The box and the name stand over those of the rows below.
+    return ListTileTheme.merge(
+        horizontalTitleGap: change == null ? null : 0,
+        minLeadingWidth: 0,
+        child: ExpansionTile(
+            key: ValueKey(group),
+            shape: const Border(),
+            collapsedShape: const Border(),
+            minTileHeight: ConsoleSectionRow.twoLinesOf(context),
+            tilePadding: EdgeInsets.only(
+                left: change == null ? AppDesign.spaceMd : 0,
+                right: AppDesign.spaceMd),
+            leading: change == null ? null : SizedBox(
+                width: AppDesign.touchTarget,
+                child: Checkbox(
+                    semanticLabel: all ? 'Clear $group' : 'Select $group',
+                    tristate: true,
+                    value: count == 0 ? false : all ? true : null,
+                    onChanged: (_) => change(() {
+                      for (final field in fields) {
+                        draft[field['index'] as int] = all ? '-' : '+';
+                      }
+                    }))),
+            title: ConsoleText(group,
+                role: ConsoleTextRole.controlLabel,
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: ConsoleText('$count/${fields.length}',
+                role: ConsoleTextRole.caption, tone: ConsoleTextTone.muted),
+            children: [
+              for (final field in fields) ...[
+                const ConsoleSectionLine(),
+                ConsoleCheckRow(
+                    label: field['label'] as String,
+                    checked: active(field),
+                    icon: change != null ? null
+                        : active(field) ? Icons.check : Icons.remove,
+                    semanticLabel: change != null ? null
+                        : '${field['label']}, '
+                            '${active(field) ? 'included' : 'excluded'}',
+                    onTap: change == null ? null : () => change(() {
+                      final index = field['index'] as int;
+                      draft[index] = draft[index] == '+' ? '-' : '+';
+                    })),
+              ],
+            ]));
   }
 
   Future<_SlotReceipt?> _editSlot(BuildContext context, NativeLibraryVm view,
@@ -1109,9 +1126,10 @@ class _SlotBrowserState extends State<_SlotBrowser> {
       key: ValueKey(range),
       shape: const Border(),
       collapsedShape: const Border(),
-      tilePadding: const EdgeInsets.only(right: 8),
-      childrenPadding: const EdgeInsets.only(bottom: 10, right: 8),
-      minTileHeight: 48,
+      tilePadding: const EdgeInsets.only(right: AppDesign.spaceSm),
+      childrenPadding: const EdgeInsets.only(
+          bottom: AppDesign.spaceSm, right: AppDesign.spaceSm),
+      minTileHeight: ConsoleSectionRow.heightOf(context),
       title: Text('Unnamed · $range',
           style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: palette.mutedText)),
       children: [
@@ -1189,7 +1207,7 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                   SizedBox(height: 2, child: _busy
                       ? const LinearProgressIndicator(minHeight: 2) : null),
                   if (rows.isEmpty)
-                    Padding(padding: const EdgeInsets.all(16),
+                    Padding(padding: const EdgeInsets.all(AppDesign.spaceLg),
                         child: Text(_query.isNotEmpty ? 'No matches'
                             : view.complete ? 'No snapshots' : 'No slots reported')),
                   Flexible(
@@ -1220,11 +1238,13 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                                     : acts ? () => _choose(anchor, row)
                                     : preview ? () => widget.preview(row) : null,
                                 child: SizedBox(
-                                    height: 48,
+                                    height: ConsoleSectionRow.heightOf(context),
                                     child: Row(children: [
                                       SizedBox(
-                                          width: 42,
+                                          width: MediaQuery.textScalerOf(context)
+                                              .scale(AppDesign.touchTarget),
                                           child: Text('$number'.padLeft(2, '0'),
+                                              maxLines: 1,
                                               style: TextStyle(color: palette.mutedText))),
                                       Expanded(child: ConsoleShrink(child: Text(title, maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
@@ -1383,28 +1403,16 @@ class _DescriptorBanks extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
     final ready = enabled && view.connected && view.complete;
-    TextStyle head = AppDesign.text(
-      color: palette.text,
-      weight: FontWeight.w700,
+    Widget btn(String label, VoidCallback? onPressed) => ConsoleKey(
+      label: label,
+      expand: true,
+      horizontalPadding: AppDesign.spaceSm,
+      onPressed: onPressed,
+      unavailableReason: !enabled
+          ? 'Wait until this is done'
+          : 'Refresh the list first',
     );
-    TextStyle sub = AppDesign.text(color: palette.mutedText, size: AppDesign.caption);
-    Widget bankTitle(String t, String? extra) => Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: Text(extra == null ? t : '$t, $extra', style: head),
-    );
-    Widget bankRow(String label, List<Widget> buttons) => Padding(
-      padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-      child: ConsoleActionGroup(
-        children: [
-          Text(label, style: TextStyle(color: palette.text)),
-          ...buttons,
-        ],
-      ),
-    );
-    ConsoleButton btn(String label, VoidCallback? onPressed) =>
-        ConsoleButton(label: label, onPressed: onPressed);
     VoidCallback? guard(VoidCallback fn) => ready ? fn : null;
 
     String rowLabel(NativeBankDescriptor bank, Map<String, dynamic> row) {
@@ -1416,7 +1424,7 @@ class _DescriptorBanks extends StatelessWidget {
       return '$prefix${row['slot']}, $name';
     }
 
-    List<Widget> rowButtons(
+    List<({String label, VoidCallback run})> rowActions(
       NativeBankDescriptor bank,
       Map<String, dynamic> row,
     ) {
@@ -1426,18 +1434,19 @@ class _DescriptorBanks extends StatelessWidget {
       String fill(String? template, String fallback) => template == null
           ? fallback
           : _fill(template, slot: id, name: name, bank: bank.bank);
-      Widget confirmed(String label, NativeBankAction action) => btn(
-        label,
-        guard(
-          () => onConfirm(
-            {
-              'op': action.op,
-              if (bank.bank != null) 'bank': bank.bank,
-              key: id,
-            },
-            fill(action.confirmTitle, '$label?'),
-            fill(action.confirmMessage, 'Apply this change on the mixer?'),
-          ),
+      ({String label, VoidCallback run}) confirmed(
+        String label,
+        NativeBankAction action,
+      ) => (
+        label: label,
+        run: () => onConfirm(
+          {
+            'op': action.op,
+            if (bank.bank != null) 'bank': bank.bank,
+            key: id,
+          },
+          fill(action.confirmTitle, '$label?'),
+          fill(action.confirmMessage, 'Apply this change on the mixer?'),
         ),
       );
       final recall = bank.recall;
@@ -1447,7 +1456,7 @@ class _DescriptorBanks extends StatelessWidget {
         if (writable && recall != null && view.supports(recall.op))
           confirmed('Recall', recall),
         if (writable && rename != null && view.supports(rename.op))
-          btn('Rename', guard(() => _rename(context, bank, rename, row))),
+          (label: 'Rename', run: () => _rename(context, bank, rename, row)),
         if (writable && delete != null && view.supports(delete.op))
           confirmed('Delete', delete),
       ];
@@ -1456,51 +1465,69 @@ class _DescriptorBanks extends StatelessWidget {
     final archive = view.archive;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
       children: [
-        if (view.banksNote != null) Text(view.banksNote!, style: sub),
-        for (final bank in view.banks) ...[
-          bankTitle(bank.title, '${bank.rows.length}'),
-          if (writable &&
-              ((bank.save != null && view.supports(bank.save!.op)) ||
-                  (bank.add != null && view.supports(bank.add!.op))))
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceSm),
-              child: ConsoleActionGroup(
-                children: [
-                  if (bank.save != null && view.supports(bank.save!.op))
-                    btn('Save', guard(() => _save(context, bank, bank.save!))),
-                  if (bank.add != null && view.supports(bank.add!.op))
-                    btn(
-                      'Add',
-                      guard(() async {
-                        final add = bank.add!;
-                        final input = await onSlotName(
-                          add.promptTitle ?? 'Add ${bank.title}',
-                          bank.slotMin,
-                          bank.slotMax,
-                        );
-                        if (input == null || !context.mounted) return;
-                        await onAction({
-                          'op': add.op,
-                          if (bank.bank != null) 'bank': bank.bank,
-                          add.numberArg ?? 'number': input['slot'],
-                          'name': input['name'],
-                        });
-                      }),
-                    ),
-                ],
-              ),
-            ),
-          for (final row in bank.rows) ...[
-            if (rowButtons(bank, row).isEmpty)
-              Text(rowLabel(bank, row), style: sub)
-            else
-              bankRow(rowLabel(bank, row), rowButtons(bank, row)),
-          ],
-        ],
+        if (view.banksNote case final note?)
+          ConsoleText(
+            note,
+            role: ConsoleTextRole.caption,
+            tone: ConsoleTextTone.muted,
+          ),
+        for (final bank in view.banks)
+          ConsoleGroup(
+            title: bank.title,
+            note: switch (bank.rows.length) {
+              0 => 'Empty',
+              1 => '1 entry',
+              final count => '$count entries',
+            },
+            children: [
+              if (writable &&
+                  ((bank.save != null && view.supports(bank.save!.op)) ||
+                      (bank.add != null && view.supports(bank.add!.op))))
+                ConsoleKeys(
+                  fill: true,
+                  children: [
+                    if (bank.save != null && view.supports(bank.save!.op))
+                      btn('Save', guard(() => _save(context, bank, bank.save!))),
+                    if (bank.add != null && view.supports(bank.add!.op))
+                      btn(
+                        'Add',
+                        guard(() async {
+                          final add = bank.add!;
+                          final input = await onSlotName(
+                            add.promptTitle ?? 'Add ${bank.title}',
+                            bank.slotMin,
+                            bank.slotMax,
+                          );
+                          if (input == null || !context.mounted) return;
+                          await onAction({
+                            'op': add.op,
+                            if (bank.bank != null) 'bank': bank.bank,
+                            add.numberArg ?? 'number': input['slot'],
+                            'name': input['name'],
+                          });
+                        }),
+                      ),
+                  ],
+                ),
+              if (bank.rows.isNotEmpty)
+                ConsoleSectionColumn(
+                  children: [
+                    for (final row in bank.rows)
+                      _BankRow(
+                        label: rowLabel(bank, row),
+                        actions: rowActions(bank, row),
+                        enabled: ready,
+                      ),
+                  ],
+                ),
+            ],
+          ),
         if (writable &&
             view.copyForms.any((form) => view.supports(form.op)))
-          ConsoleActionGroup(
+          ConsoleKeys(
+            fill: true,
             children: [
               for (final form in view.copyForms)
                 if (view.supports(form.op))
@@ -1514,11 +1541,14 @@ class _DescriptorBanks extends StatelessWidget {
                   ),
             ],
           ),
-        if (archive != null) ...[
-          bankTitle('Files', null),
-          ConsoleActionGroup(
-            spacing: 8,
+        if (archive != null)
+          ConsoleGroup(
+            title: 'Files',
+            note: 'These are OpenFader files, not mixer USB files.',
             children: [
+              ConsoleKeys(
+                fill: true,
+                children: [
               for (final kind in archive.kinds)
                 if (kind.slotMin != null && kind.slotMax != null)
                   btn(
@@ -1568,14 +1598,69 @@ class _DescriptorBanks extends StatelessWidget {
                     );
                   }),
                 ),
+                ],
+              ),
             ],
           ),
-          Text(
-            'These are OpenFader files, not mixer USB files.',
-            style: sub,
-          ),
-        ],
       ],
+    );
+  }
+}
+
+/// One entry of a bank. A tap offers what can be done with it.
+class _BankRow extends StatelessWidget {
+  final String label;
+  final List<({String label, VoidCallback run})> actions;
+  final bool enabled;
+  const _BankRow({
+    required this.label,
+    required this.actions,
+    required this.enabled,
+  });
+
+  Future<void> _choose(BuildContext anchor) async {
+    final index = await showAnchoredMenu<int>(anchor, [
+      for (final (index, action) in actions.indexed)
+        PopupMenuItem(value: index, child: Text(action.label)),
+    ]);
+    if (index != null && anchor.mounted) actions[index].run();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final acts = actions.isNotEmpty;
+    return Semantics(
+      button: acts,
+      enabled: acts ? enabled : null,
+      child: InkWell(
+        onTap: acts && enabled ? () => _choose(context) : null,
+        child: SizedBox(
+          height: ConsoleSectionRow.heightOf(context),
+          child: Row(
+            spacing: AppDesign.spaceSm,
+            children: [
+              Expanded(
+                child: ConsoleShrink(
+                  child: ConsoleText(
+                    label,
+                    role: ConsoleTextRole.controlLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              if (acts)
+                Icon(
+                  Icons.more_horiz,
+                  semanticLabel: 'Actions',
+                  color: enabled ? p.mutedText : p.disabledText,
+                  size: AppDesign.iconSize,
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
