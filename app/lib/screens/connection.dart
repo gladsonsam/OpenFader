@@ -230,20 +230,24 @@ class MixerRow extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ConsoleText(
-                    name,
-                    role: ConsoleTextRole.controlLabel,
-                    weight: FontWeight.w600,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (detail.isNotEmpty)
-                    ConsoleText(
-                      detail,
-                      role: ConsoleTextRole.caption,
-                      tone: ConsoleTextTone.muted,
+                  ConsoleShrink(
+                    child: ConsoleText(
+                      name,
+                      role: ConsoleTextRole.controlLabel,
+                      weight: FontWeight.w600,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (detail.isNotEmpty)
+                    ConsoleShrink(
+                      child: ConsoleText(
+                        detail,
+                        role: ConsoleTextRole.caption,
+                        tone: ConsoleTextTone.muted,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                 ],
               ),
@@ -732,7 +736,8 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
-              width: AppDesign.touchTarget * 2 - AppDesign.spaceMd,
+              width: MediaQuery.textScalerOf(context)
+                  .scale(AppDesign.touchTarget * 2 - AppDesign.spaceMd),
               child: ConsoleText(name, tone: ConsoleTextTone.muted),
             ),
             Expanded(child: ConsoleText(value.isEmpty ? '-' : value)),
