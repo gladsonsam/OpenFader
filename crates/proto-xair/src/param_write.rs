@@ -649,6 +649,8 @@ impl XAirDriver {
                 // desk has no per-group leaf). Out-of-range groups and
                 // upper bits never reach the desk (see `groups`).
                 let group = dca_assign(p)?;
+                // Two quick changes must not both start from the old mask.
+                let _group = self.mute_group_write.lock().await;
                 let guard = self.session().await?;
                 let session = guard.as_ref().unwrap();
                 let reply = session.query(&groups::grp_dca(&root)).await?;
