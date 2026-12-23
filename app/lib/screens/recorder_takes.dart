@@ -127,7 +127,7 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                     child: Center(
                       heightFactor: 1,
                       child: ConsoleText(
-                        'No saved takes on the recorder computer.',
+                        noRecorderTakes,
                         tone: ConsoleTextTone.muted,
                       ),
                     ),
