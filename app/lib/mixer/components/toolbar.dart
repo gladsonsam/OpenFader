@@ -65,19 +65,8 @@ class MixerToolbar extends StatelessWidget {
       MediaQuery.sizeOf(context).width < AppDesign.mixerRailBreakpoint;
 
   Widget _side(BuildContext context) {
-    final palette = ConsolePalette.of(context);
     Widget pair(Widget a, Widget b) =>
         Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [a, b]);
-    Widget box(Widget child, {double inset = AppDesign.spaceSm}) => Container(
-      height: AppDesign.touchTarget,
-      padding: EdgeInsets.symmetric(horizontal: inset),
-      decoration: BoxDecoration(
-        color: palette.panel,
-        borderRadius: AppDesign.radius,
-        border: Border.all(color: palette.line),
-      ),
-      child: child,
-    );
     return Padding(
       padding: const EdgeInsets.all(AppDesign.spaceXs),
       child: Column(
@@ -93,25 +82,35 @@ class MixerToolbar extends StatelessWidget {
           // The keys while channels are chosen need two rows here.
           if (controller.choice.active && _items(context).length < 2)
             pair(const _NoKey(), const _NoKey()),
-          if (_page(named: true) case final page?) box(page, inset: 0),
-          box(
-            Stack(
-              fit: StackFit.expand,
-              children: [
-                ValueListenableBuilder<MixerReadoutFocus>(
-                  valueListenable: controller.readoutFocus,
-                  builder: (context, focus, _) => _level(context, focus),
+          // The open page and the value in use, in one panel.
+          ConsoleSections(
+            children: [
+              if (_page(named: true) case final page?)
+                SizedBox(height: AppDesign.touchTarget, child: page),
+              Container(
+                height: AppDesign.touchTarget,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceSm,
                 ),
-                if (_silent)
-                  MixerSilentLane(
-                    wide: true,
-                    compact: true,
-                    onTap: () => onNavigate(MixerDestination.connect),
-                  ),
-                if (pendingAction case final action?)
-                  Align(alignment: Alignment.centerRight, child: action),
-              ],
-            ),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ValueListenableBuilder<MixerReadoutFocus>(
+                      valueListenable: controller.readoutFocus,
+                      builder: (context, focus, _) => _level(context, focus),
+                    ),
+                    if (_silent)
+                      MixerSilentLane(
+                        wide: true,
+                        compact: true,
+                        onTap: () => onNavigate(MixerDestination.connect),
+                      ),
+                    if (pendingAction case final action?)
+                      Align(alignment: Alignment.centerRight, child: action),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),
