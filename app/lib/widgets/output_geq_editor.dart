@@ -324,11 +324,7 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
               label: _stopping ? 'Stopping…' : 'Stop after current write',
             )
           else
-            ConsoleButton(
-              size: ConsoleButtonSize.regular,
-              onPressed: () => Navigator.pop(context),
-              label: _finished ? 'Close' : 'Cancel',
-            ),
+            consoleDialogCancel(context, label: _finished ? 'Close' : 'Cancel'),
           ConsoleButton(
             variant: ConsoleButtonVariant.primary,
             size: ConsoleButtonSize.regular,

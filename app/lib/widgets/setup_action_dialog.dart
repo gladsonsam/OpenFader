@@ -183,13 +183,12 @@ class _SetupActionDialogState extends State<_SetupActionDialog> {
             ),
           ),
           actions: [
-            ConsoleButton(
+            consoleDialogCancel(
+              context,
               label: review == null && _message != null && !editing
                   ? 'Close'
                   : 'Cancel',
-              variant: ConsoleButtonVariant.quiet,
-              size: ConsoleButtonSize.regular,
-              onPressed: _applying ? null : () => Navigator.pop(context),
+              enabled: !_applying,
             ),
             if (review == null && _message == null && !_applying ||
                 editing ||

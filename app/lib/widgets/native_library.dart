@@ -141,13 +141,12 @@ mixin _SlotActions {
                         errorText: error),
                     onChanged: (value) => setState(() => draft = value)),
               ]),
-            actions: [
-                ConsoleButton(label: 'Cancel', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: () => Navigator.pop(dialog)),
-                ConsoleButton(
-                    label: confirm,
-                    variant: optional ? ConsoleButtonVariant.destructive : ConsoleButtonVariant.primary,
-                    onPressed: valid ? () => Navigator.pop(dialog, draft) : null),
-              ],
+            actions: consoleDialogActions(
+              dialog,
+              confirmLabel: confirm,
+              danger: optional,
+              onConfirm: valid ? () => Navigator.pop(dialog, draft) : null,
+            ),
           );
         }));
   }
@@ -196,7 +195,7 @@ mixin _SlotActions {
               ),
             ),
             actions: [
-              ConsoleButton(label: readOnly ? 'Done' : 'Cancel', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: () => Navigator.pop(context)),
+              consoleDialogCancel(context, label: readOnly ? 'Done' : 'Cancel'),
               if (!readOnly)
                 ConsoleButton(label: 'Save scope', variant: ConsoleButtonVariant.primary, size: ConsoleButtonSize.regular, onPressed: draft.join() == slot['scope']
                       ? null : () => Navigator.pop(context, draft.join())),

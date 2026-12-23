@@ -304,25 +304,16 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     child: Wrap(
       alignment: WrapAlignment.end,
       spacing: AppDesign.spaceMd,
-      children: [
-        ConsoleButton(
-          variant: ConsoleButtonVariant.quiet,
-          size: ConsoleButtonSize.regular,
-          onPressed: () => Navigator.pop(sheetContext),
-          label: 'Cancel',
-        ),
-        ConsoleButton(
-          variant: ConsoleButtonVariant.primary,
-          size: ConsoleButtonSize.regular,
-          onPressed: valid
-              ? () {
-                  apply();
-                  Navigator.pop(sheetContext);
-                }
-              : null,
-          label: 'Apply',
-        ),
-      ],
+      children: consoleDialogActions(
+        sheetContext,
+        confirmLabel: 'Apply',
+        onConfirm: valid
+            ? () {
+                apply();
+                Navigator.pop(sheetContext);
+              }
+            : null,
+      ),
     ),
   );
 

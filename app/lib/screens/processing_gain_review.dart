@@ -193,10 +193,9 @@ class _GainDialogState extends State<_GainDialog> {
                   : null,
             )
           else
-            ConsoleButton(
+            consoleDialogCancel(
+              context,
               label: loading || preview != null ? 'Cancel' : 'Done',
-              size: ConsoleButtonSize.regular,
-              onPressed: () => Navigator.pop(context),
             ),
           if (view != null &&
               (phase == GainPhase.stale || phase == GainPhase.refused))

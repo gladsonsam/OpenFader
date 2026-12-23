@@ -152,22 +152,13 @@ class _InputTab extends StatelessWidget {
               role: ConsoleTextRole.controlLabel,
               tone: ConsoleTextTone.muted,
             ),
-            actions: [
-              ConsoleButton(
-                variant: ConsoleButtonVariant.quiet,
-                size: ConsoleButtonSize.regular,
-                onPressed: () => Navigator.pop(dialogContext, false),
-                label: 'Cancel',
-              ),
-              ConsoleButton(
-                variant: ConsoleButtonVariant.primary,
-                size: ConsoleButtonSize.regular,
-                onPressed: targetCurrent()
-                    ? () => Navigator.pop(dialogContext, true)
-                    : null,
-                label: current ? 'Turn off' : 'Turn on',
-              ),
-            ],
+            actions: consoleDialogActions(
+              dialogContext,
+              confirmLabel: current ? 'Turn off' : 'Turn on',
+              onConfirm: targetCurrent()
+                  ? () => Navigator.pop(dialogContext, true)
+                  : null,
+            ),
           );
         },
       ),
@@ -218,22 +209,13 @@ class _InputTab extends StatelessWidget {
                     ),
                 ],
               ),
-              actions: [
-                ConsoleButton(
-                  variant: ConsoleButtonVariant.quiet,
-                  size: ConsoleButtonSize.regular,
-                  onPressed: () => Navigator.pop(dialogContext),
-                  label: 'Cancel',
-                ),
-                ConsoleButton(
-                  variant: ConsoleButtonVariant.primary,
-                  size: ConsoleButtonSize.regular,
-                  onPressed: current() && selected != snapshot.mode
-                      ? () => Navigator.pop(dialogContext, selected)
-                      : null,
-                  label: 'Apply',
-                ),
-              ],
+              actions: consoleDialogActions(
+                dialogContext,
+                confirmLabel: 'Apply',
+                onConfirm: current() && selected != snapshot.mode
+                    ? () => Navigator.pop(dialogContext, selected)
+                    : null,
+              ),
             );
           },
         ),

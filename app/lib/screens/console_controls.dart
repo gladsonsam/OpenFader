@@ -135,17 +135,11 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                   ),
               ],
             ),
-            actions: [
-              ConsoleButton(
-                label: 'Cancel',
-                onPressed: () => Navigator.pop(context),
-              ),
-              ConsoleButton(
-                label: 'Apply',
-                variant: ConsoleButtonVariant.primary,
-                onPressed: () => Navigator.pop(context, draft),
-              ),
-            ],
+            actions: consoleDialogActions(
+              context,
+              confirmLabel: 'Apply',
+              onConfirm: () => Navigator.pop(context, draft),
+            ),
           ),
         ),
       );

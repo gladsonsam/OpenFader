@@ -175,17 +175,19 @@ class _MixerNameDialogState extends State<_MixerNameDialog> {
                   ),
           ),
           actions: [
-            ConsoleButton(label: current || conflict ? 'Cancel' : 'Close', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: _writing ? null : () => Navigator.pop(context)),
+            consoleDialogCancel(context, label: current || conflict ? 'Cancel' : 'Close', enabled: !_writing),
             if (conflict)
               ConsoleButton(
                 label: 'Refresh',
                 variant: ConsoleButtonVariant.primary,
+                size: ConsoleButtonSize.regular,
                 onPressed: () => _read(target),
               ),
             if (current)
               ConsoleButton(
                 label: 'Rename',
                 variant: ConsoleButtonVariant.primary,
+                size: ConsoleButtonSize.regular,
                 onPressed: changed && error == null
                     ? () => _rename(target)
                     : null,

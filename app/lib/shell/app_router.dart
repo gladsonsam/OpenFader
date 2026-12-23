@@ -1609,20 +1609,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             content: SelectableText(
               'The computer at ${server.endpoint.host} has a different TLS identity. Check that it is the right one before continuing.\n\nPrevious: ${server.previousFingerprint}\n\nCurrent: ${server.fingerprint}',
             ),
-            actions: [
-              ConsoleButton(
-                label: 'Cancel',
-                variant: ConsoleButtonVariant.quiet,
-                size: ConsoleButtonSize.regular,
-                onPressed: () => Navigator.pop(context, false),
-              ),
-              ConsoleButton(
-                label: 'Trust this computer',
-                variant: ConsoleButtonVariant.destructive,
-                size: ConsoleButtonSize.regular,
-                onPressed: () => Navigator.pop(context, true),
-              ),
-            ],
+            actions: consoleDialogActions(
+              context,
+              confirmLabel: 'Trust this computer',
+              danger: true,
+              onConfirm: () => Navigator.pop(context, true),
+            ),
           ),
         );
         if (left()) return;
@@ -2195,22 +2187,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     ),
                   ],
                 ),
-                actions: [
-                  ConsoleButton(
-                    label: 'Cancel',
-                    variant: ConsoleButtonVariant.quiet,
-                    size: ConsoleButtonSize.regular,
-                    onPressed: pending
-                        ? null
-                        : () => Navigator.pop(dialogContext),
-                  ),
-                  ConsoleButton(
-                    label: pending ? 'Connecting…' : 'Connect',
-                    variant: ConsoleButtonVariant.primary,
-                    size: ConsoleButtonSize.regular,
-                    onPressed: pending ? null : connect,
-                  ),
-                ],
+                actions: consoleDialogActions(
+                  dialogContext,
+                  canCancel: !pending,
+                  confirmLabel: pending ? 'Connecting…' : 'Connect',
+                  onConfirm: pending ? null : connect,
+                ),
               ),
             );
           },
