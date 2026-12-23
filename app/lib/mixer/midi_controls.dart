@@ -153,6 +153,10 @@ class _MidiHand {
   /// It moves the level. Until it was where the level is, it does not.
   bool holds = false;
   final idle = Stopwatch();
+
+  /// Where its motor was sent, and since when.
+  double? sent;
+  final travel = Stopwatch();
 }
 
 enum MidiStatus { off, searching, on }
@@ -331,9 +335,12 @@ class MidiControls extends ChangeNotifier {
     _input = input;
     _on = input != null;
     // Most devices have an output with the same name for their lights.
-    _output = input?.id == null
-        ? null
-        : _outputs.where((port) => port.name == input!.name).firstOrNull;
+    final same = _outputs.where(
+      (port) => input?.id != null && port.name == input!.name,
+    );
+    _output =
+        same.where((port) => port.id == input!.id).firstOrNull ??
+        same.firstOrNull;
     _reopen();
   }
 
@@ -500,23 +507,51 @@ class MidiControls extends ChangeNotifier {
     return members == null ? null : _mixer.groupFaderOf(members);
   }
 
+  bool get _offline =>
+      mixerProviderPolicy(_mixer.store.engine.driver).offlineValues;
+
+  /// The faders and mutes of this connection were read. Before that they are
+  /// empty or those of the last one, so nothing is sent to the surface and
+  /// nothing on it can find its level.
+  bool get _levelsRead =>
+      _offline || _mixer.store.engine.loadProgress?.levelsReady == true;
+
+  /// This one was read too, as a reply can be missing.
+  bool _isRead(MixerChannel strip, String field) {
+    final store = _mixer.store, channel = strip.channel;
+    if (_offline) return true;
+    if (strip.master || channel == null) return store.masterControlKnown(field);
+    return field == 'fader'
+        ? store.mixerFaderKnown(channel)
+        : store.engine.valueKnown(channel, field);
+  }
+
+  /// Null when there is none, or when it is not read yet. The ID is another
+  /// one after the mixer was connected again, so a control has to find the
+  /// level again before it moves it.
   _MidiLevel? _levelOf(MidiTarget target) {
+    if (!_levelsRead) return null;
+    final session = _mixer.store.connectionEpoch;
     if (_groupOf(target) case final group?) {
       return !group.canMove
           ? null
           : (
-              id: group.key,
+              id: (session, group.key),
               name: 'Group',
               now: MixerFaderScale.fromEngine(group.level.value),
             );
     }
     final strip = _stripOf(target);
-    if (strip == null || _mixer.faderScope(strip) == null) return null;
+    if (strip == null ||
+        _mixer.faderScope(strip) == null ||
+        !_isRead(strip, 'fader')) {
+      return null;
+    }
     final level = _mixer.faderNoteOf(strip.channel, strip.master).value;
     return !level.isFinite
         ? null
         : (
-            id: (strip.key, _mixer.store.mixerFaderDestination),
+            id: (session, strip.key, _mixer.store.mixerFaderDestination),
             name: strip.name,
             now: MixerFaderScale.fromEngine(level),
           );
@@ -537,31 +572,55 @@ class MidiControls extends ChangeNotifier {
   static const _near = .03;
   static const _settled = Duration(seconds: 1);
 
-  void _move(MidiAddress address, MidiTarget target, double value) {
+  /// How long a motor can take. What the surface sends meanwhile is its own
+  /// movement and not a finger.
+  static const _travels = Duration(milliseconds: 400);
+
+  /// Moves a level to the last of [values], the places a control was at since
+  /// the last time. This is the only way from a control to a level. It writes
+  /// nothing until the control was at the level or passed it, and that starts
+  /// again with every device, connection, page and mix.
+  void _move(MidiAddress address, MidiTarget target, List<double> values) {
     final level = _levelOf(target);
-    if (level == null) return;
+    if (level == null) {
+      _sent.remove(address);
+      return;
+    }
     final hand = _hands[address] ??= _MidiHand();
     if (hand.level != level.id) {
       hand
         ..level = level.id
         ..holds = false;
     }
-    final before = hand.at;
+    final value = values.last;
+    if (hand.sent case final sent?) {
+      final travels = hand.travel.elapsed < _travels;
+      if (travels || values.every((value) => value == sent)) {
+        hand.at = value;
+        return;
+      }
+      hand.sent = null;
+    }
+    _sent.remove(address);
     // Moved by someone else since.
     if (hand.holds &&
         hand.idle.elapsed > _settled &&
-        before != null &&
-        (before - level.now).abs() > _near) {
+        hand.at != null &&
+        (hand.at! - level.now).abs() > _near) {
       hand.holds = false;
     }
-    hand
-      ..at = value
-      ..idle.reset()
-      ..idle.start();
-    hand.holds =
-        hand.holds ||
-        (value - level.now).abs() <= _near ||
-        before != null && (before - level.now) * (value - level.now) < 0;
+    for (final value in values) {
+      final before = hand.at;
+      hand
+        ..holds =
+            hand.holds ||
+            (value - level.now).abs() <= _near ||
+            before != null && (before - level.now) * (value - level.now) < 0
+        ..at = value;
+    }
+    hand.idle
+      ..reset()
+      ..start();
     if (!hand.holds) {
       _pickup = (name: level.name, up: value < level.now);
       _pickupShown
@@ -622,8 +681,7 @@ class MidiControls extends ChangeNotifier {
   }
 
   void _receive(List<Object?> events) {
-    // Only the last place of a fader counts, but every press does.
-    final moves = <MidiAddress, double>{};
+    final moves = <MidiAddress, List<double>>{};
     for (final event in events) {
       final read = _read(event);
       if (read == null) continue;
@@ -634,20 +692,25 @@ class MidiControls extends ChangeNotifier {
       }
       final target = _targets[address];
       if (target == null) continue;
+      if (target.part == MidiPart.level) {
+        (moves[address] ??= []).add(value);
+        continue;
+      }
       // The device can have changed its light by itself.
       _sent.remove(address);
-      if (target.part == MidiPart.level) {
-        moves[address] = value;
-      } else if (value < .5) {
+      if (value < .5) {
         _down.remove(address);
       } else if (_down.add(address) && _live) {
         _press(target);
       }
     }
     if (_live) {
-      for (final MapEntry(key: address, :value) in moves.entries) {
-        _move(address, _targets[address]!, value);
+      for (final MapEntry(key: address, value: values) in moves.entries) {
+        _move(address, _targets[address]!, values);
       }
+    } else {
+      // A motor goes back to its level later.
+      moves.keys.forEach(_sent.remove);
     }
     if (moves.isEmpty) {
       for (final group in _movedGroups) {
@@ -682,12 +745,35 @@ class MidiControls extends ChangeNotifier {
     };
   }
 
-  /// What has to change on the device.
+  /// Whether there is something here whose level or light is not known. That
+  /// is left as it is on the device. Only an empty place goes dark.
+  bool _unknown(MidiTarget target) {
+    if (target.part == MidiPart.action) return false;
+    if (_groupOf(target) case final group?) {
+      return group.waiting ||
+          target.part == MidiPart.level &&
+              group.channels.isNotEmpty &&
+              !group.canMove;
+    }
+    final strip = _stripOf(target);
+    return strip != null &&
+        switch (target.part) {
+          MidiPart.level => _levelOf(target) == null,
+          MidiPart.mute => !_isRead(strip, 'mute'),
+          _ => false,
+        };
+  }
+
+  /// What has to change on the device. Lights and motor faders get nothing
+  /// until the levels of the mixer are read, also after it was connected again.
   List<List<int>> _feedback() {
-    if (_output == null || _learning != null || !_live) return const [];
+    if (_output == null || _learning != null || !_live || !_levelsRead) {
+      return const [];
+    }
     final messages = <List<int>>[];
     for (final MapEntry(key: address, value: target) in _targets.entries) {
       if (messages.length >= _mostSent) break;
+      if (_unknown(target)) continue;
       final channel = address.channel - 1;
       final int value;
       if (target.part == MidiPart.level) {
@@ -700,13 +786,20 @@ class MidiControls extends ChangeNotifier {
         }
         final level = _levelOf(target);
         final now = level?.now ?? 0.0;
-        value = (now * (address.kind == MidiKind.bend ? 16383 : 127)).round();
+        final steps = address.kind == MidiKind.bend ? 16383 : 127;
+        value = (now * steps).round();
         if (_sent[address] == value) continue;
         if (_motor && level != null) {
-          (_hands[address] ??= _MidiHand())
+          // It is at the level now, but only as far as is known. A finger
+          // still has to move it from there.
+          final moved = _hands[address] ??= _MidiHand();
+          moved
             ..level = level.id
-            ..at = now
-            ..holds = true;
+            ..at = value / steps
+            ..sent = value / steps
+            ..holds = false
+            ..travel.reset()
+            ..travel.start();
         }
       } else {
         value = _lit(target) ? 127 : 0;

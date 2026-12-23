@@ -37,12 +37,22 @@ mod backend {
         MidiOutput::new(OUT).map_err(|_| anyhow!("MIDI output unavailable"))
     }
 
+    /// Linux puts the ID behind the name. It is another one when the device was
+    /// plugged in again, and the name is what finds it then.
+    fn name<T: MidiIO>(io: &T, port: &T::Port, id: &str) -> Option<String> {
+        let name = io.port_name(port).ok()?;
+        Some(match name.strip_suffix(id) {
+            Some(rest) if rest.ends_with(' ') => rest.trim_end().to_string(),
+            _ => name,
+        })
+    }
+
     fn list<T: MidiIO>(io: &T, id: fn(&T::Port) -> String) -> Vec<Port> {
         io.ports()
             .into_iter()
             .filter_map(|p| {
-                let name = io.port_name(&p).ok()?;
                 let id = id(&p);
+                let name = name(io, &p, &id)?;
                 (!name.is_empty() && !id.is_empty() && id != "0")
                     .then_some(Port::Existing { id, name })
             })
@@ -68,7 +78,7 @@ mod backend {
             && !id.is_empty()
             && id != "0"
             && !name.is_empty()
-            && io.port_name(&port).ok().as_ref() == Some(name))
+            && self::name(io, &port, id).as_ref() == Some(name))
         .then_some(port)
     }
 
