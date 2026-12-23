@@ -8,6 +8,7 @@ abstract interface class _AppStoreMetersContract {
   ValueNotifier<AudioSpectrumFrame?> get _audioSpectrum;
   void _clearAudioSpectrumPeaks();
   void _syncMeters(double nowMs);
+  void _emptyMeters();
   void _syncSpectrum();
   void _syncSelectedChannelMeters();
   ValueNotifier<double> get _masterMeter;
@@ -139,6 +140,19 @@ mixin _AppStoreMeters on _AppStoreContext {
     }
     _syncSelectedChannelMeters();
     _syncSpectrum();
+  }
+
+  /// Empty tracks, without a level, a peak or the sign for no measurement.
+  @override
+  void _emptyMeters() {
+    engine.dropMeterSamples();
+    _syncMeters(_nowMs());
+    for (final level in [..._meters, _masterMeter, ..._busMeters.values]) {
+      level.value = 0;
+    }
+    for (final tap in _taps.values) {
+      tap.db.value = double.negativeInfinity;
+    }
   }
 
   @override

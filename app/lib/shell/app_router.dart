@@ -89,6 +89,7 @@ import '../widgets/scene_file_editor.dart';
 import '../screens/settings.dart';
 
 import 'connection_store.dart';
+import 'held_page.dart';
 import 'last_view.dart';
 import 'last_view_screen.dart';
 import '../mixer/components/bar_status.dart';
@@ -186,6 +187,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   // Soft-close resume: host stashed while backgrounded, verdict after return.
   final _pointers = HeldPointers();
+  final _hold = PageHold();
   late final UndoKeys _undoKeys;
 
   /// The app is not on the screen.
@@ -383,6 +385,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
     _settings.layouts = ShellLayoutFileStore(_mixer);
     widget.store.fingersDown = () => _pointers.any;
+    widget.store.beforeLoss = _holdPage;
     FocusManager.instance.addLateKeyEventHandler(_escape);
     _undoKeys = UndoKeys(
       widget.store,
@@ -793,6 +796,65 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
+  /// The connection is lost. The open page stays as it is until the mixer has
+  /// been read again, and what a finger holds on it is let go.
+  Future<void> _holdPage() async {
+    final open =
+        !_showStart &&
+        !_personalMix.active &&
+        !_choosingRole &&
+        _mixerPages.contains(_tab) &&
+        !_needsMixer(_tab);
+    await _hold.take(open ? _tab : null, widget.store.engine);
+    if (!mounted || !_personalMix.active && !_mixerPages.contains(_tab)) {
+      return;
+    }
+    // Its faders are gone by then, so nothing is sent.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _pointers.release());
+  }
+
+  void _followHeld() {
+    final engine = widget.store.engine;
+    if (_hold.follow(
+          engine,
+          live: (page) => !_needsMixer(page as AppTab),
+          gone:
+              _showStart ||
+              _personalMix.active ||
+              engine.driver == 'sim' ||
+              engine.linkState == 'offline' ||
+              engine.connected && _conn.viewUnavailable,
+          changed: () {
+            if (mounted) setState(() {});
+          },
+        ) &&
+        mounted) {
+      setState(() {});
+    }
+  }
+
+  /// In the bar over a page that stays while the mixer is away. A page with
+  /// nothing to show says it itself.
+  Widget? _linkLost() {
+    final engine = widget.store.engine;
+    if (_tab == AppTab.connect ||
+        engine.driver == 'sim' ||
+        engine.linkState == 'offline') {
+      return null;
+    }
+    final waiting = _needsMixer(_tab);
+    if (waiting ? !_hold.has(context, _tab) : engine.connected) return null;
+    final stopped = !engine.connected && !_conn.recovering && !_conn.probing;
+    // Nothing was connected yet.
+    if (stopped && !waiting && engine.linkState.isEmpty) return null;
+    return LinkLostBar(
+      stopped: stopped,
+      // The host connects the mixer for a joined device.
+      onReconnect: widget.api is RemoteHost ? null : _retryView,
+      onConnections: () => _go(AppTab.connect),
+    );
+  }
+
   /// Keep the view of a mixer that was read, show it when the connection is
   /// lost, and drop it when another mixer answers.
   void _followView() {
@@ -857,7 +919,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   /// The strips whose previews are in sight on the mixer page.
   Iterable<int> get _inSight {
-    if (_lastView case final view?) return view.store.stripsOnScreen;
+    if (_lastView?.store.stripsOnScreen case final seen?
+        when seen.isNotEmpty) {
+      return seen;
+    }
     final window = WidgetsBinding.instance.platformDispatcher.views.first;
     final width = window.physicalSize.width / window.devicePixelRatio;
     return widget.store.engine.strips
@@ -1307,6 +1372,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         unawaited(_mixer.midi.tick());
       }
       _conn.tickRecovery();
+      _followHeld();
       _openOffline();
       _keepPace();
       if (_personalMix.look() && mounted) setState(() {});
@@ -1344,6 +1410,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _recorder.removeListener(_updateDesktopStatus);
     WidgetsBinding.instance.removeObserver(this);
     widget.store.fingersDown = null;
+    widget.store.beforeLoss = null;
+    _hold.dispose();
     FocusManager.instance.removeLateKeyEventHandler(_escape);
     _undoKeys.dispose();
     _pointers.dispose();
@@ -2114,7 +2182,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         listenable: _conn,
         builder: (context, _) {
           if (_lastView case final view?
-              when _tab == AppTab.mixer && _needsMixer(_tab)) {
+              when _tab == AppTab.mixer &&
+                  _needsMixer(_tab) &&
+                  !_hold.has(context, _tab)) {
             return _lastViewScreen(view);
           }
           // Choose a role once per opening, not on every return from a
@@ -2423,19 +2493,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     return (!engine.connected ||
             _conn.waitingForView ||
+            (tab != AppTab.mixer || _lastView == null) &&
+                _hold.waits(engine, tab) ||
             tab == AppTab.mixer && _viewWaits) &&
         engine.driver != 'sim' &&
         engine.linkState != 'offline' &&
-        const {
-          AppTab.mixer,
-          AppTab.channel,
-          AppTab.fx,
-          AppTab.meters,
-          AppTab.monitor,
-          AppTab.routing,
-          AppTab.names,
-        }.contains(tab);
+        _mixerPages.contains(tab);
   }
+
+  static const _mixerPages = {
+    AppTab.mixer,
+    AppTab.channel,
+    AppTab.fx,
+    AppTab.meters,
+    AppTab.monitor,
+    AppTab.routing,
+    AppTab.names,
+  };
 
   /// A phone on its side has the toolbar beside the page, at the same place on
   /// each. The recorder has keys of its own.
@@ -2457,6 +2531,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         listenable: _mixer,
         builder: (context, _) {
           final left = _mixer.surface.railLeft;
+          final held = _needsMixer(_tab) ? _hold.menuOf(context, _tab) : null;
           final side = SizedBox(
             width: MixerGeometry.mixerRailWidth(box.maxWidth),
             child: Material(
@@ -2468,8 +2543,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   children: [
                     _workspaceToolbar(
                       side: true,
-                      below: menu
-                          ? ChannelTabMenu.heightOf(context, widget.store) +
+                      below: menu || held != null
+                          ? (held?.size.height ??
+                                    ChannelTabMenu.heightOf(
+                                      context,
+                                      widget.store,
+                                    )) +
                                 MediaQuery.sizeOf(context).height -
                                 box.maxHeight +
                                 MediaQuery.paddingOf(context).bottom +
@@ -2477,7 +2556,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           : 0,
                     ),
                     if (menu)
-                      ChannelTabMenu(store: widget.store, focus: _channelFocus),
+                      _hold.menu(
+                        ChannelTabMenu(
+                          store: widget.store,
+                          focus: _channelFocus,
+                        ),
+                      )
+                    else if (held != null)
+                      SizedBox.fromSize(
+                        size: held.size,
+                        child: HeldPicture(held),
+                      ),
                   ],
                 ),
               ),
@@ -2502,10 +2591,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget _recallBar() =>
       SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes);
 
-  /// A recall in progress lies over the readout, with its Stop.
+  /// A recall in progress lies over the readout, with its Stop. So does what
+  /// is done about a lost connection.
   Widget _workspaceToolbar({bool side = false, double below = 0}) =>
       ConsoleBarCover(
-        cover: _recallBar(),
+        cover: _linkLost() ?? _recallBar(),
         child: _toolbarKeys(side: side, below: below),
       );
 
@@ -2895,7 +2985,18 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   );
 
   Widget _pageFor(AppTab t, AppStore store) =>
-      KeyedSubtree(key: ValueKey(t), child: _pageContent(t, store));
+      _hold.over(
+        context,
+        t,
+        name: t.label,
+        waiting: _needsMixer(t),
+        // The mixer has its toolbar in the picture, where the live one is now.
+        alignment: _sideToolbar && _mixer.surface.railLeft
+            ? Alignment.topRight
+            : Alignment.topLeft,
+        child: () =>
+            KeyedSubtree(key: ValueKey(t), child: _pageContent(t, store)),
+      );
 
   /// Whether the mixer had them when it was last here, so no row moves while
   /// it is away.
