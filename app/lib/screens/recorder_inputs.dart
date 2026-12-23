@@ -621,9 +621,7 @@ class _InputGridState extends State<_InputGrid> {
     return SizedBox(
       width: _tileWidth,
       height: _tileHeight,
-      child: ClipRRect(
-        borderRadius: AppDesign.actionCorners,
-        child: Opacity(
+      child: Opacity(
           opacity: matches ? 1 : _dimmedOpacity,
           child: Semantics(
             container: true,
@@ -656,7 +654,6 @@ class _InputGridState extends State<_InputGrid> {
             ),
           ),
         ),
-      ),
     );
   }
 }
@@ -691,7 +688,10 @@ class _InputTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     return Container(
-      color: p.keyFill,
+      decoration: BoxDecoration(
+        color: p.keyFill,
+        borderRadius: AppDesign.actionCorners,
+      ),
       foregroundDecoration: BoxDecoration(
         borderRadius: AppDesign.actionCorners,
         border: Border.all(
@@ -756,18 +756,15 @@ class _InputTile extends StatelessWidget {
             right: 0,
             bottom: 0,
             height: AppDesign.valueBarHeight,
-            child: ColoredBox(
-              color: p.groove(p.arrangementGrid),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: ListenableBuilder(
-                  listenable: store.live,
-                  builder: (context, bar) => FractionallySizedBox(
-                    widthFactor: _level,
-                    heightFactor: 1,
-                    child: bar,
+            child: RepaintBoundary(
+              child: ListenableBuilder(
+                listenable: store.live,
+                builder: (context, _) => CustomPaint(
+                  painter: _TileLevelPainter(
+                    level: _level,
+                    groove: p.groove(p.arrangementGrid),
+                    color: p.meter,
                   ),
-                  child: ColoredBox(color: p.meter),
                 ),
               ),
             ),
@@ -776,6 +773,39 @@ class _InputTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The level along the bottom of a tile, in the shape of its corners.
+class _TileLevelPainter extends CustomPainter {
+  const _TileLevelPainter({
+    required this.level,
+    required this.groove,
+    required this.color,
+  });
+  final double level;
+  final Color groove, color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // The tile reaches further up than this strip shows.
+    final tile = AppDesign.actionCorners.toRRect(
+      Rect.fromLTRB(0, -AppDesign.touchTarget, size.width, size.height),
+    );
+    canvas
+      ..save()
+      ..clipRect(Offset.zero & size)
+      ..drawRRect(tile, Paint()..color = groove);
+    if (level > 0) {
+      canvas
+        ..clipRect(Rect.fromLTWH(0, 0, size.width * level, size.height))
+        ..drawRRect(tile, Paint()..color = color);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _TileLevelPainter old) =>
+      old.level != level || old.groove != groove || old.color != color;
 }
 
 /// Anchored editor for one input: track name, mixer name, monitor, gain, pan.

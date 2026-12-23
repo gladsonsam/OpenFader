@@ -197,6 +197,7 @@ class RecorderSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ConsoleSections(
+    clip: false,
     children: [Padding(padding: AppDesign.panelPadding, child: child)],
   );
 }
@@ -276,16 +277,24 @@ class _MonitorBar extends StatelessWidget {
           tone: ConsoleTextTone.muted,
         ),
         const SizedBox(width: AppDesign.spaceXs),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(2),
+        RepaintBoundary(
           child: Container(
             width: 64,
             height: 6,
-            color: p.groove(p.panel),
+            decoration: BoxDecoration(
+              color: p.groove(p.panel),
+              borderRadius: BorderRadius.circular(2),
+            ),
             alignment: Alignment.centerLeft,
             child: FractionallySizedBox(
               widthFactor: fraction,
-              child: ColoredBox(color: color),
+              heightFactor: 1,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
             ),
           ),
         ),
