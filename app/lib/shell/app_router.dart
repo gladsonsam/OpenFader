@@ -724,6 +724,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _startMixing(StartLayout start) {
     _rememberRole('front');
+    _mixer.focusSelected();
     final run = _conn.connectionRun;
     setState(() => _frontOfHouseRun = run);
     // Layouts belong to a mixer, so wait until it has said which one it is.
@@ -1549,6 +1550,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       onSkip: () {
                         // Coming back after a restart must not ask again.
                         _rememberRole('front');
+                        _mixer.focusSelected();
                         setState(() => _frontOfHouseRun = _conn.connectionRun);
                       },
                       onMonitor: (choice) {
