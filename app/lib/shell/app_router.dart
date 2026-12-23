@@ -612,6 +612,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// asks for the role.
   int? _leftRun;
 
+  /// Runs from Work offline until its mixer is there, so that nothing of an
+  /// empty one is seen.
+  final _offlineWait = Stopwatch();
+
+  void _openOffline() {
+    if (!_offlineWait.isRunning) return;
+    final engine = widget.store.engine;
+    final ready =
+        _conn.isOffline &&
+        engine.capsReady &&
+        engine.strips.isNotEmpty &&
+        widget.store.mixerIdentified;
+    if (!ready && _offlineWait.elapsed < const Duration(seconds: 2)) return;
+    _offlineWait.stop();
+    if (_showStart && !_conn.probing) _enterMixer();
+  }
+
   void _enterMixer() {
     setState(() {
       _showStart = false;
@@ -1269,6 +1286,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         unawaited(_mixer.midi.tick());
       }
       _conn.tickRecovery();
+      _openOffline();
       _keepPace();
       if (_personalMix.look() && mounted) setState(() {});
       final waiting = _personalMix.waiting;
@@ -2026,7 +2044,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             if (const bool.fromEnvironment('OPENFADER_MARKETING_FIXTURE')) {
               unawaited(stageMarketingFixture(store));
             }
-            setState(() => _showStart = false);
+            _offlineWait
+              ..reset()
+              ..start();
           },
         ),
       );

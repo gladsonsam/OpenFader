@@ -100,7 +100,7 @@ class MixerEntry extends StatelessWidget {
       if (freshLayout)
         ConsoleNavigationTile(
           label: 'Monitors',
-          detail: 'Levels and mixes first',
+          detail: 'Mix what the band hears',
           leading: symbol(Icons.speaker, palette.amber),
           outlined: true,
           onTap: onMonitors,
@@ -108,10 +108,10 @@ class MixerEntry extends StatelessWidget {
       if (!store.none)
         Builder(
           builder: (anchor) => Semantics(
-            hint: reason ?? 'Choose your monitor mix',
+            hint: reason ?? 'Change only your own mix',
             child: ConsoleNavigationTile(
               label: 'Musician',
-              detail: reason ?? 'Choose your monitor mix',
+              detail: reason ?? 'Change only your own mix',
               leading: symbol(
                 Icons.headphones,
                 reason == null ? palette.bus : palette.mutedText,

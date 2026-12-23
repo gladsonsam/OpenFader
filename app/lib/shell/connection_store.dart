@@ -361,6 +361,15 @@ class ShellConnectionStore extends ShellStoreAdapter
   @override
   String get progressHint => _progressHint;
 
+  @override
+  String get progressStep => !probing
+      ? ''
+      : switch (engine.loadProgress?.stage) {
+          null || '' || 'finding' => 'Looking for the mixer',
+          'opening' => 'Opening the connection',
+          _ => 'Reading the mixer',
+        };
+
   /// Runs on the shell's loop, so waiting needs no timer of its own.
   void _watchProgress() {
     final at = engine.loadProgress;
@@ -373,7 +382,9 @@ class ShellConnectionStore extends ShellStoreAdapter
     }
     final seen = (at?.stage ?? '', at?.done ?? 0);
     if (seen != _stepSeen) {
+      final next = seen.$1 != _stepSeen?.$1;
       _stepSeen = seen;
+      if (next) notifyListeners();
       _stepWait
         ..reset()
         ..start();
@@ -556,7 +567,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   String? get scanError {
-    if (_operationError != null) return _operationError;
+    if (_operationError case final error?) return _withNextStep(plainError(error));
     if (engine.serverDiscoveryError?.isNotEmpty == true) {
       return engine.serverDiscoveryError;
     }
@@ -665,6 +676,9 @@ class ShellConnectionStore extends ShellStoreAdapter
   };
 
   @override
+  bool get searchRefused => _scanAccess == ScanAccess.denied;
+
+  @override
   Future<void> openDiscoverySettings() async {
     if (_returningFromSettings || discoveryPermissionHint == null) return;
     _returningFromSettings = true;
@@ -763,7 +777,7 @@ class ShellConnectionStore extends ShellStoreAdapter
         _deviceRequest = null;
         _scanAccess = result;
         if (result == ScanAccess.unavailable) {
-          _operationError = 'Could not check discovery access. Try again.';
+          _operationError = 'The search did not start. Try again.';
         }
         notifyListeners();
         return;
@@ -772,7 +786,7 @@ class ShellConnectionStore extends ShellStoreAdapter
       if (!prepared && !isDisposed && _deviceRequest == request) {
         _scanning = false;
         _deviceRequest = null;
-        _operationError = 'Could not prepare local network discovery. Check Wi-Fi and try again.';
+        _operationError = 'The search did not start. Turn on Wi-Fi and try again.';
         notifyListeners();
         return;
       }
@@ -792,7 +806,7 @@ class ShellConnectionStore extends ShellStoreAdapter
         if (_scanning && _deviceRequest == request) {
           _scanning = false;
           _deviceRequest = null;
-          _operationError = 'The mixer check did not complete. Try again.';
+          _operationError = 'The search took too long. Try again.';
           WifiNet.scanStop();
           notifyListeners();
         }
@@ -871,14 +885,14 @@ class ShellConnectionStore extends ShellStoreAdapter
           addr = target;
         } catch (_) {
           _operationError =
-              'This name was not found on the network. Check it, or use the IP address of the mixer.';
+              'This name was not found on the network. Check it, or use the address in numbers, such as 192.168.1.20.';
           return;
         }
       }
       if (cancelled()) return;
       if (!await WifiNet.prepareConnection(addr)) {
         _operationError =
-            'This device could not reach the mixer network. Check Wi-Fi or VPN.';
+            'This device could not reach the mixer. Turn on Wi-Fi and join the network of the mixer.';
         return;
       }
       if (cancelled()) return;
@@ -1058,14 +1072,35 @@ class ShellConnectionStore extends ShellStoreAdapter
   @override
   String? get connectError => probing ? null : _connectError;
 
-  String _connectFailure() {
-    return _operationError ?? _plainFailure;
-  }
+  String _connectFailure() => switch (_operationError) {
+    final error? => _withNextStep(plainError(error)),
+    null => _plainFailure,
+  };
 
-  String get _plainFailure => plainError(
-    app.visibleError,
-    fallback: 'The mixer refused the connection.',
+  String get _plainFailure => _withNextStep(
+    plainError(
+      app.visibleError,
+      // A mixer has places for a few apps, and does not say that it is full.
+      fallback:
+          'The connection did not work. Close other apps that control the '
+          'mixer, then try again.',
+    ),
   );
+
+  /// What to do about a failure that only says what it is.
+  static String _withNextStep(String failure) => switch (failure) {
+    'This device is not on a network.' ||
+    'The connection was lost.' ||
+    'There was no answer in time.' =>
+      '$failure Turn on Wi-Fi and join the network of the mixer.',
+    'Nothing answered at that address.' =>
+      '$failure Check the address, and that the mixer is on.',
+    'That address was not found on this network.' =>
+      '$failure Check it, and the Wi-Fi.',
+    'This device did not allow it.' =>
+      '$failure Allow OpenFader to use the network in the device settings.',
+    _ => failure,
+  };
 
   @override
   void dismissConnectError() {
