@@ -258,6 +258,9 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
       isLight ? text : const Color(0x00000000);
   Color get menu => isLight ? panel : selected;
 
+  /// A message for a moment, which may lie among panels.
+  Color get notice => isLight ? chip : panel;
+
   /// What is off is dimmed on black only; on grey it could not be read.
   double dimmed(double dark) => isLight ? 1 : dark;
 

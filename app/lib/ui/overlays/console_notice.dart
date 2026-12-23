@@ -262,7 +262,7 @@ class _NoticeView extends StatelessWidget {
       child: Icon(Icons.close, size: AppDesign.iconSize, color: ink),
     );
     return Material(
-      color: notice.problem ? p.errorContainer : p.panel,
+      color: notice.problem ? p.errorContainer : p.notice,
       shape: Border(bottom: BorderSide(color: p.line)),
       child: LayoutBuilder(
         builder: (context, box) => box.maxWidth < AppDesign.touchTarget * 6
