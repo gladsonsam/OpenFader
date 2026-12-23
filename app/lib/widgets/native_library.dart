@@ -278,7 +278,10 @@ mixin _SlotActions {
 class NativeLibrarySection extends StatelessWidget with _SlotActions {
   @override
   final ScenesStore store;
-  const NativeLibrarySection({super.key, required this.store});
+
+  /// Opens the next and previous snapshot, where the mixer has them.
+  final VoidCallback? steps;
+  const NativeLibrarySection({super.key, required this.store, this.steps});
 
   Future<void> _confirm(
     BuildContext context,
@@ -706,8 +709,11 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
     return view.capacity == 1 ? '1 slot' : '${view.capacity} slots';
   }
 
-  Widget _header(BuildContext context, NativeLibraryVm? view) {
-    final palette = ConsolePalette.of(context);
+  @override
+  Widget build(BuildContext context) => InlineFeedbackScope(builder: _build);
+
+  Widget _build(BuildContext context) {
+    final view = store.nativeLibrary;
     final busy = store.nativeBusy;
     final hasSlots = view?.displaySlots.isNotEmpty == true;
     final hasBanks = view?.banks.isNotEmpty == true;
@@ -716,81 +722,65 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
     final summary = issue
         ? store.nativeNotice ?? 'Check details'
         : _summary(view);
-    return Row(children: [
-      Expanded(
-          child: Semantics(
-            button: true,
-            enabled: !busy,
-            child: InkWell(
-              onTap: busy ? null : () => hasBanks
-                  ? _openBanks(context)
-                  : hasSlots
-                  ? _browse(context, view!)
-                  : _load(context, browse: true),
-              child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 48),
-                  child: Row(children: [
-                    const SizedBox(width: AppDesign.spaceMd),
-                    Icon(Icons.storage_rounded,
-                        color: issue ? palette.amber : palette.accent,
-                        size: AppDesign.iconSize),
-                    const SizedBox(width: AppDesign.spaceMd),
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                          ConsoleShrink(child: Text(view?.label ?? 'Mixer snapshots',
-                              maxLines: 1, overflow: TextOverflow.ellipsis,
-                              style: AppDesign.text(color: palette.text,
-                                  weight: FontWeight.w600))),
-                          if (summary != null)
-                            ConsoleShrink(child: Text(summary, maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: consoleTextStyle(
-                                        context, ConsoleTextRole.caption)
-                                    .copyWith(
-                                        color: issue ? palette.amber : palette.mutedText))),
-                        ])),
-                    if (hasSlots || hasBanks)
-                      Icon(Icons.chevron_right,
-                          color: palette.mutedText, size: AppDesign.iconSize),
-                  ]))))),
-      if (view != null || issue)
-        ConsoleIconButton(label: 'Snapshot details', onPressed: () => _details(context), child: Icon(issue ? Icons.warning_amber_rounded : Icons.info_outline,
-                size: AppDesign.iconSize, color: issue ? palette.amber : palette.mutedText)),
-      if (view != null && _actions(context, view).isNotEmpty)
-        Builder(
-          builder: (anchor) => ConsoleIconButton(
-            label: 'Snapshot actions',
-            onPressed: busy ? null : () => _more(anchor, view),
-            child: const Icon(Icons.more_horiz, size: AppDesign.iconSize),
-          ),
-        ),
-      ConsoleIconButton(label: busy ? 'Cancel waiting' : 'Refresh snapshots', onPressed: busy ? store.cancelNativeAction : () => _load(context), child: Icon(busy ? Icons.close : Icons.refresh, size: AppDesign.iconSize)),
-    ]);
-  }
-
-  @override
-  Widget build(BuildContext context) => InlineFeedbackScope(builder: _build);
-
-  Widget _build(BuildContext context) {
-    final view = store.nativeLibrary;
-    return ConsoleSections(
+    return ConsoleGroup(
+      title: view?.label ?? 'Mixer snapshots',
       children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        ConsoleBusyBar(busy: busy),
+        ConsoleNavigationTile(
+          label: summary ?? 'Show snapshots',
+          leading: issue
+              ? Icon(Icons.warning_amber_rounded,
+                  color: ConsolePalette.of(context).amber)
+              : null,
+          onTap: busy
+              ? null
+              : () => hasBanks
+                    ? _openBanks(context)
+                    : hasSlots
+                    ? _browse(context, view!)
+                    : _load(context, browse: true),
+        ),
+        ConsoleKeys(
           children: [
-            _header(context, view),
-            ConsoleBusyBar(busy: store.nativeBusy),
+            ConsoleKey(
+              label: busy ? 'Cancel' : 'Refresh',
+              semanticLabel: busy ? 'Cancel waiting' : 'Refresh snapshots',
+              icon: busy ? Icons.close : Icons.refresh,
+              expand: true,
+              onPressed: busy ? store.cancelNativeAction : () => _load(context),
+            ),
+            if (view != null || issue)
+              ConsoleKey(
+                label: 'Details',
+                semanticLabel: 'Snapshot details',
+                icon: Icons.info_outline,
+                expand: true,
+                onPressed: () => _details(context),
+              ),
+            if (view != null && _actions(context, view).isNotEmpty)
+              Builder(
+                builder: (anchor) => ConsoleKey(
+                  label: 'More',
+                  semanticLabel: 'Snapshot actions',
+                  icon: Icons.more_horiz,
+                  expand: true,
+                  onPressed: busy ? null : () => _more(anchor, view),
+                ),
+              ),
+            if (steps case final steps?)
+              ConsoleKey(
+                label: 'Snapshot steps',
+                icon: Icons.view_carousel_outlined,
+                expand: true,
+                onPressed: steps,
+              ),
           ],
         ),
       ],
     );
   }
 
-  /// What this mixer offers beside its list. The card keeps its height, so
-  /// the shows under it stay in place when the mixer answers.
+  /// What this mixer offers beside its list.
   List<({String label, VoidCallback? run})> _actions(
     BuildContext context,
     NativeLibraryVm view,

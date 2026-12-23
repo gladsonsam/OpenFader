@@ -283,17 +283,29 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                 ])))));
   }
 
-  /// Something of the library itself, at the end of its first row.
-  static Widget _headerKey(String label, IconData icon, VoidCallback? run) =>
-      SizedBox(
-          width: AppDesign.touchTarget,
-          child: ConsoleIconButton(
-              label: label,
-              onPressed: run,
-              child: Icon(icon, size: AppDesign.iconSize)));
+  /// The name of the library, what is chosen in it and what it offers.
+  Widget _head(String title,
+      {required bool named, List<Widget> children = const []}) {
+    final note = widget.store.libraryDescription;
+    return Padding(
+      padding: AppDesign.panelPadding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: AppDesign.spaceSm,
+        children: [
+          if (named)
+            ConsoleGroupTitle(title, note: note)
+          else if (note != null)
+            ConsoleText(note,
+                role: ConsoleTextRole.smallLabel,
+                tone: ConsoleTextTone.muted),
+          ...children,
+        ],
+      ),
+    );
+  }
 
-  Widget _shows(BuildContext context, {Widget? tabs}) {
-    final compact = tabs != null;
+  Widget _shows(BuildContext context, {bool named = true}) {
     final store = widget.store;
     final shows = store.shows;
     final choose = store.canBrowseShows && (_ready || shows.length > 1);
@@ -301,56 +313,43 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     final ordered = store.showOrderSupported;
     final captured = store.actionContext;
     return _list(
-      tabs: tabs,
       id: ('shows', store.show),
       count: scenes.length,
       item: (index) => _row(context, scenes[index], captured,
           position: ordered ? index + 1 : null),
-      header: ConsoleSectionRow(children: [
-        Expanded(
-            child: Row(children: [
-          const SizedBox(width: AppDesign.spaceMd),
-          if (!compact) ...[
-            const _SectionTitle('Shows'),
-            const SizedBox(width: AppDesign.spaceMd),
-          ],
-          Expanded(
-            child: shows.isEmpty
-                ? const ConsoleText('No shows', tone: ConsoleTextTone.muted)
-                : Builder(
-                    builder: (anchor) => Semantics(
-                      button: choose,
-                      enabled: choose,
-                      label: 'Show',
-                      child: InkWell(
-                        onTap: choose ? () => _chooseShow(anchor) : null,
-                        child: SizedBox(
-                            height: ConsoleSectionRow.heightOf(context),
-                            child: Row(children: [
-                              Flexible(
-                                  child: ConsoleShrink(child: Text(store.show ?? 'Choose show',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: AppDesign.text(
-                                          color: ConsolePalette.of(context).text,
-                                          weight: FontWeight.w600)))),
-                              if (choose)
-                                const Icon(Icons.arrow_drop_down,
-                                    size: AppDesign.iconSize),
-                            ])))))),
-        ])),
-        if (widget.onOpenSceneFile != null)
-          _headerKey('Open scene or preset', Icons.folder_open_outlined,
-              store.busy ? null : widget.onOpenSceneFile),
-        if (store.showLibraryActions)
-          _headerKey(store.show == null ? 'New show' : 'Capture scene',
-              Icons.add, _ready ? () => _capture() : null),
+      header: _head('Shows', named: named, children: [
+        if (shows.isEmpty)
+          const ConsoleText('No shows', tone: ConsoleTextTone.muted)
+        else
+          Builder(
+              builder: (anchor) => ConsoleNavigationTile(
+                  label: store.show ?? 'Choose show',
+                  showChevron: false,
+                  trailing: choose
+                      ? const ConsoleEndIcon(Icons.arrow_drop_down)
+                      : null,
+                  onTap: choose ? () => _chooseShow(anchor) : null)),
+        if (store.showLibraryActions || widget.onOpenSceneFile != null)
+          ConsoleKeys(children: [
+            if (store.showLibraryActions)
+              ConsoleKey(
+                  label: store.show == null ? 'New show' : 'Capture scene',
+                  icon: Icons.add,
+                  expand: true,
+                  onPressed: _ready ? () => _capture() : null),
+            if (widget.onOpenSceneFile != null)
+              ConsoleKey(
+                  label: 'Open file',
+                  semanticLabel: 'Open scene or preset',
+                  icon: Icons.folder_open_outlined,
+                  expand: true,
+                  onPressed: store.busy ? null : widget.onOpenSceneFile),
+          ]),
       ]),
     );
   }
 
-  Widget _snapshots(BuildContext context, {Widget? tabs}) {
-    final compact = tabs != null;
+  Widget _snapshots(BuildContext context, {bool named = true}) {
     final store = widget.store;
     final entries = store.entries;
     final captured = store.actionContext;
@@ -360,57 +359,27 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     }
 
     return _list(
-      tabs: tabs,
       id: 'snapshots',
       count: entries.length,
       item: (index) =>
           _row(context, entries[index].name, captured, entry: entries[index]),
-      header: ConsoleSectionRow(children: [
-        if (compact && store.showLibraryActions)
-          Expanded(
-              child: ConsoleKey(
-                  section: true,
-                  onPressed: _ready ? save : null,
-                  icon: Icons.add,
-                  label: 'Save snapshot'))
-        else
-          Expanded(
-              child: Padding(
-                  padding: const EdgeInsets.only(left: AppDesign.spaceMd),
-                  child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: !compact
-                          ? const _SectionTitle('Local snapshots')
-                          : ConsoleText(
-                              entries.isEmpty
-                                  ? 'No local snapshots'
-                                  : entries.length == 1
-                                      ? '1 snapshot'
-                                      : '${entries.length} snapshots',
-                              tone: ConsoleTextTone.muted)))),
-        if (store.showLibraryActions && entries.isNotEmpty)
-          Builder(
-              builder: (anchor) => _headerKey('Manage snapshots', Icons.more_horiz, !_ready
-                      ? null
-                      : () async {
-                          final captured = store.actionContext;
-                          final clear = await showAnchoredMenu<bool>(anchor, [
-                            PopupMenuItem(
-                                value: true,
-                                child: Text('Delete all',
-                                    style: TextStyle(
-                                        color:
-                                            ConsolePalette.of(anchor).readable(ConsolePalette.of(anchor).mute)))),
-                          ]);
-                          if (mounted &&
-                              clear == true &&
-                              identical(store, widget.store) &&
-                              store.validateActionContext(captured)) {
-                            await _clear();
-                          }
-                        })),
-        if (store.showLibraryActions && !compact)
-          _headerKey('Save snapshot', Icons.add, _ready ? save : null),
+      header: _head('Local snapshots', named: named, children: [
+        if (entries.isEmpty)
+          const ConsoleText('No snapshots', tone: ConsoleTextTone.muted),
+        if (store.showLibraryActions)
+          ConsoleKeys(children: [
+            ConsoleKey(
+                label: 'Save snapshot',
+                icon: Icons.add,
+                expand: true,
+                onPressed: _ready ? save : null),
+            if (entries.isNotEmpty)
+              ConsoleKey(
+                  label: 'Delete all',
+                  icon: Icons.delete_outline,
+                  expand: true,
+                  onPressed: _ready ? _clear : null),
+          ]),
       ]),
     );
   }
@@ -418,7 +387,6 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
   // Capture the library revision alongside the list. A delayed builder
   // must never pair an old item with a newer recall authorization.
   Widget _list({
-    required Widget? tabs,
     required Object id,
     required Widget header,
     required int count,
@@ -426,7 +394,6 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
   }) => Align(
       alignment: Alignment.topCenter,
       child: ConsoleSections(children: [
-        ?tabs,
         // As tall as its rows, up to the height of the page.
         Flexible(
             child: ListView.separated(
@@ -453,54 +420,41 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         }
         final snapshots = _localTab ??
             (widget.store.shows.isEmpty && widget.store.entries.isNotEmpty);
-        final tabs = ConsoleTabStrip<bool>(
-            tabs: const [(false, 'Shows'), (true, 'Local snapshots')],
-            selected: snapshots,
-            onSelected: (local) => setState(() => _localTab = local));
-        return snapshots
-            ? _snapshots(context, tabs: tabs)
-            : _shows(context, tabs: tabs);
+        Widget choice(String name, int count, bool local) => Expanded(
+            child: _LibraryChoice(
+                name: name,
+                count: count,
+                selected: local == snapshots,
+                onTap: () => setState(() => _localTab = local)));
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(spacing: AppDesign.spaceMd, children: [
+            choice('Shows', widget.store.shows.length, false),
+            choice('Local snapshots', widget.store.entries.length, true),
+          ]),
+          const SizedBox(height: AppDesign.spaceMd),
+          Expanded(
+              child: snapshots
+                  ? _snapshots(context, named: false)
+                  : _shows(context, named: false)),
+        ]);
       });
 
   Widget _mixer(BuildContext context) {
     final store = widget.store;
-    final status = store.status;
-    final description = store.libraryDescription;
-    final steps = snapshotStepShortcut(context, store, widget.onSteps);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      NativeLibrarySection(store: store),
-      if (steps != null) ...[
-        const SizedBox(height: AppDesign.spaceSm),
-        ConsoleSections(children: [
-          ConsoleKey(
-              label: 'Snapshot steps',
-              icon: Icons.view_carousel_outlined,
-              section: true,
-              width: double.infinity,
-              // Keeps the name at the left.
-              trailing: const ConsoleEndIcon(Icons.chevron_right),
-              onPressed: steps),
-        ]),
+    final passive = store.nativeSnapshots;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
+      children: [
+        NativeLibrarySection(
+            store: store,
+            steps: snapshotStepShortcut(context, store, widget.onSteps)),
+        if (passive.supported &&
+            (passive.error != null ||
+                passive.status == NativeSnapshotsStatus.ready))
+          _NativeSnapshotsSection(view: passive),
       ],
-      if (store.nativeSnapshots.supported) ...[
-        const SizedBox(height: AppDesign.spaceSm),
-        _NativeSnapshotsSection(view: store.nativeSnapshots),
-      ],
-      const SizedBox(height: AppDesign.spaceXs),
-      ConsoleBusyBar(
-          busy: store.busy &&
-              !store.nativeBusy &&
-              store.recallNotice?.pending != true),
-      const SizedBox(height: AppDesign.spaceXs),
-      // The outcome comes first, then what the library can do.
-      Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-          child: ConsoleStatusLine(
-              (store.busy ? null : status?.replaceAll('\n', ' ')) ?? description,
-              tone: store.busy || status == null
-                  ? ConsoleTextTone.muted
-                  : ConsoleTextTone.normal)),
-    ]);
+    );
   }
 
   @override
@@ -510,7 +464,12 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
       body: SafeArea(
           child: ListenableBuilder(
               listenable: widget.store,
-              builder: (context, _) => Center(
+              builder: (context, _) {
+                final store = widget.store;
+                final status = store.busy
+                    ? null
+                    : store.status?.replaceAll('\n', ' ');
+                return Center(
                   child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 1080),
                       child: Padding(
@@ -529,11 +488,70 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                           child: SingleChildScrollView(
                                               primary: false,
                                               child: _mixer(context)))),
-                                  if (box.maxHeight >= 150)
-                                    const SizedBox(height: AppDesign.spaceMd),
+                                  SizedBox(
+                                      height: AppDesign.spaceMd,
+                                      child: Center(
+                                          child: ConsoleBusyBar(
+                                              busy: store.busy &&
+                                                  !store.nativeBusy &&
+                                                  store.recallNotice?.pending !=
+                                                      true))),
                                   Expanded(child: _libraries(context)),
+                                  // Below the lists, so nothing above moves
+                                  // when an outcome comes in.
+                                  if (status != null && status.isNotEmpty) ...[
+                                    const SizedBox(height: AppDesign.spaceMd),
+                                    ConsoleSections(children: [
+                                      ConsoleStatusLine(status,
+                                          tone: ConsoleTextTone.normal,
+                                          padding: AppDesign.panelPadding),
+                                    ]),
+                                  ],
                                 ]);
-                          })))))));
+                          }))));
+              })));
+}
+
+/// One of the two libraries, where the page has room for one at a time.
+class _LibraryChoice extends StatelessWidget {
+  final String name;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+  const _LibraryChoice({
+    required this.name,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+      button: true,
+      selected: selected,
+      label: '$name, $count',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: ConsoleSections(selected: selected, children: [
+        InkWell(
+            onTap: onTap,
+            child: Padding(
+                padding: AppDesign.panelPadding,
+                child: Row(spacing: AppDesign.spaceSm, children: [
+                  Expanded(
+                      child: ConsoleShrink(child: ConsoleText(name,
+                          role: ConsoleTextRole.controlLabel,
+                          weight: FontWeight.w600,
+                          tone: selected
+                              ? ConsoleTextTone.normal
+                              : ConsoleTextTone.muted,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis))),
+                  ConsoleText('$count',
+                      role: ConsoleTextRole.controlLabel,
+                      tone: ConsoleTextTone.muted),
+                ]))),
+      ]));
 }
 
 /// Full recall can outlive its page. The shell keeps Stop and any uncertain
@@ -712,7 +730,10 @@ class _NativeSnapshotsSection extends StatelessWidget {
             style: AppDesign.text(
                 size: AppDesign.caption, color: palette.mutedText)));
     return ConsoleSections(children: [
-      if (view.error ?? message case final text?) line(text),
+      Padding(
+          padding: AppDesign.panelPadding,
+          child: ConsoleGroupTitle('Reported slots',
+              note: view.error ?? message)),
       if (ready) ...[
         if (view.slots.isEmpty) line('No slot names reported yet.'),
         if (current != null && !view.slots.any((slot) => slot.slot == current))
@@ -743,19 +764,5 @@ class _NativeSnapshotsSection extends StatelessWidget {
               ])),
       ],
     ]);
-  }
-}
-
-class _SectionTitle extends StatelessWidget {
-  final String text;
-  const _SectionTitle(this.text);
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(text,
-        style: AppDesign.text(
-            size: AppDesign.caption,
-            weight: FontWeight.w700,
-            color: ConsolePalette.of(context).textSecondary));
   }
 }
