@@ -401,113 +401,136 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                 : store.isConnected
                 ? ('Disconnect', store.disconnect)
                 : ('Work offline', store.connectSim);
+            final mixers = [
+              ConsoleSections(
+                children: [
+                  MixerListTitle(
+                    title: 'Mixers',
+                    status:
+                        found.isEmpty &&
+                            !store.scanning &&
+                            store.lastScan != 'never'
+                        ? 'None found'
+                        : '',
+                    searching: store.scanning,
+                    onSearch: store.scan,
+                  ),
+                  MixerRow(
+                    name: store.title,
+                    detail: store.sub,
+                    current: store.isConnected,
+                    reachable: store.isConnected && !store.isOffline,
+                    action: action,
+                    onAction: onAction,
+                  ),
+                  for (final device in found) _deviceRow(device),
+                ],
+              ),
+              DiscoveryPermissionAction(store: store),
+              ConsoleFeedback(message: store.scanError, problem: true),
+            ];
+            final manual = [
+              ConsoleSections(
+                children: [
+                  MixerTypeRow(
+                    value: _mixerType,
+                    onChanged: store.probing
+                        ? null
+                        : (type) => setState(() => _mixerType = type),
+                  ),
+                  ConsoleFieldRow(
+                    label: 'Address',
+                    hint: '192.168.1.120',
+                    controller: _ipCtl,
+                    keyboardType: TextInputType.url,
+                    onSubmitted: probe,
+                    end: ConsoleKey(
+                      label: 'Connect',
+                      section: true,
+                      width: AppDesign.inlineLabelWidth,
+                      onPressed: store.probing
+                          ? null
+                          : () => probe(_ipCtl.text),
+                      unavailableReason: 'Connecting…',
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppDesign.spaceMd),
+              ConsoleSections(
+                children: [
+                  if (widget.onAddDevice case final add?)
+                    ConsoleKey(
+                      label: 'Add a device',
+                      icon: Icons.qr_code_2,
+                      section: true,
+                      width: double.infinity,
+                      trailing: const ConsoleEndIcon(Icons.chevron_right),
+                      onPressed: add,
+                    ),
+                  ConsoleKey(
+                    label: 'Technical details',
+                    semanticLabel: _details
+                        ? 'Hide technical details'
+                        : 'Show technical details',
+                    icon: Icons.info_outline,
+                    section: true,
+                    width: double.infinity,
+                    trailing: ConsoleEndIcon(
+                      _details ? Icons.expand_less : Icons.expand_more,
+                    ),
+                    onPressed: () => setState(() => _details = !_details),
+                  ),
+                  if (_details) ...[
+                    _facts(store),
+                    ConsoleSectionRow(
+                      children: [
+                        Expanded(
+                          child: ConsoleKey(
+                            label: 'Refresh',
+                            section: true,
+                            onPressed: store.requestInfo,
+                          ),
+                        ),
+                        if (widget.onOpenDebug case final open?)
+                          Expanded(
+                            child: ConsoleKey(
+                              label: 'Open log',
+                              section: true,
+                              onPressed: open,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ];
+            // A phone on its side has them beside each other.
+            if (AppDesign.landscapePhone(MediaQuery.sizeOf(context))) {
+              Widget column(List<Widget> children) => Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: children,
+                ),
+              );
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(AppDesign.spaceMd),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: AppDesign.spaceMd,
+                  children: [column(mixers), column(manual)],
+                ),
+              );
+            }
             return SingleChildScrollView(
               padding: const EdgeInsets.all(AppDesign.spaceMd),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ConsoleSections(
-                    children: [
-                      MixerListTitle(
-                        title: 'Mixers',
-                        status:
-                            found.isEmpty &&
-                                !store.scanning &&
-                                store.lastScan != 'never'
-                            ? 'None found'
-                            : '',
-                        searching: store.scanning,
-                        onSearch: store.scan,
-                      ),
-                      MixerRow(
-                        name: store.title,
-                        detail: store.sub,
-                        current: store.isConnected,
-                        reachable: store.isConnected && !store.isOffline,
-                        action: action,
-                        onAction: onAction,
-                      ),
-                      for (final device in found) _deviceRow(device),
-                    ],
-                  ),
-                  DiscoveryPermissionAction(store: store),
-                  ConsoleFeedback(message: store.scanError, problem: true),
+                  ...mixers,
                   const ConsoleSectionTitle('Connect manually'),
-                  ConsoleSections(
-                    children: [
-                      MixerTypeRow(
-                        value: _mixerType,
-                        onChanged: store.probing
-                            ? null
-                            : (type) => setState(() => _mixerType = type),
-                      ),
-                      ConsoleFieldRow(
-                        label: 'Address',
-                        hint: '192.168.1.120',
-                        controller: _ipCtl,
-                        keyboardType: TextInputType.url,
-                        onSubmitted: probe,
-                        end: ConsoleKey(
-                          label: 'Connect',
-                          section: true,
-                          width: AppDesign.inlineLabelWidth,
-                          onPressed: store.probing
-                              ? null
-                              : () => probe(_ipCtl.text),
-                          unavailableReason: 'Connecting…',
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: AppDesign.spaceMd),
-                  ConsoleSections(
-                    children: [
-                      if (widget.onAddDevice case final add?)
-                        ConsoleKey(
-                          label: 'Add a device',
-                          icon: Icons.qr_code_2,
-                          section: true,
-                          width: double.infinity,
-                          trailing: const ConsoleEndIcon(Icons.chevron_right),
-                          onPressed: add,
-                        ),
-                      ConsoleKey(
-                        label: 'Technical details',
-                        semanticLabel: _details
-                            ? 'Hide technical details'
-                            : 'Show technical details',
-                        icon: Icons.info_outline,
-                        section: true,
-                        width: double.infinity,
-                        trailing: ConsoleEndIcon(
-                          _details ? Icons.expand_less : Icons.expand_more,
-                        ),
-                        onPressed: () => setState(() => _details = !_details),
-                      ),
-                      if (_details) ...[
-                        _facts(store),
-                        ConsoleSectionRow(
-                          children: [
-                            Expanded(
-                              child: ConsoleKey(
-                                label: 'Refresh',
-                                section: true,
-                                onPressed: store.requestInfo,
-                              ),
-                            ),
-                            if (widget.onOpenDebug case final open?)
-                              Expanded(
-                                child: ConsoleKey(
-                                  label: 'Open log',
-                                  section: true,
-                                  onPressed: open,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
+                  ...manual,
                 ],
               ),
             );

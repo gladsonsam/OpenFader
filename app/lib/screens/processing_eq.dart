@@ -481,6 +481,110 @@ class _EqTabState extends State<_EqTab> {
 
   static const _shapesPerRow = 3;
 
+  /// The shape of a band as one key that opens the others.
+  Widget _shapeKey(EqBandVm band, Color color) {
+    final value = band.typeControlValue ?? band.type;
+    final leaf = 'eq${band.band}_type';
+    final store = widget.store;
+    Object token() => (store.stripKey, store.connectionEpoch,
+        store.controlAccessEpoch, leaf, store.paramNum(leaf),
+        store.linkedEditContext(leaf));
+    final captured = token();
+    final shown =
+        band.typeChoices.where((choice) => choice.value == value).firstOrNull;
+    Widget face(ParameterChoice choice) {
+      final glyph = eqGlyphFor(choice.label,
+          first: band.band == _eq.bands.first.band,
+          last: band.band == _eq.bands.last.band);
+      return Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: AppDesign.spaceSm,
+          children: [
+            if (glyph != null) EqShapeGlyph(glyph),
+            Flexible(
+                child: Text(choice.label,
+                    maxLines: 1, overflow: TextOverflow.ellipsis)),
+          ]);
+    }
+
+    return Builder(
+        builder: (anchor) => ConsoleKey(
+            section: true,
+            label: 'Shape',
+            semanticLabel: 'Band ${band.band} shape, ${shown?.label ?? '–'}',
+            unavailableReason: 'Shape is read only on this mixer',
+            glyph: Row(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(child: shown == null ? const Text('–') : face(shown)),
+              const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
+            ]),
+            onPressed: value == null || !store.supports(leaf)
+                ? null
+                : () async {
+                    final picked = await showAnchoredMenu<double>(anchor, [
+                      for (final choice in band.typeChoices)
+                        PopupMenuItem(
+                            value: choice.value.toDouble(),
+                            child: IconTheme.merge(
+                                data: IconThemeData(
+                                    color: choice.value == value
+                                        ? color
+                                        : null),
+                                child: face(choice))),
+                    ]);
+                    if (picked != null &&
+                        mounted &&
+                        captured == token() &&
+                        store.supports(leaf)) {
+                      store.setEqBandType(band.band, picked.toInt());
+                    }
+                  }));
+  }
+
+  /// What a phone on its side has under the graph: one row for the bands and
+  /// one for the values of the open band.
+  List<Widget> _sidewaysRows(EqBandVm? band, bool hasHpf) {
+    final eq = _eq;
+    if (eq.selectedBand == 0 && hasHpf) {
+      return [_selector(eq, hasHpf), ..._hpfSections(alone: true)];
+    }
+    if (band == null) return [_selector(eq, hasHpf)];
+    final color = ConsolePalette.of(context).bandColor(band.band);
+    return [
+      _selector(eq, hasHpf),
+      ConsoleSectionRow(height: _EqValueTile.heightOf(context), children: [
+        for (final tile in _tiles(band, color)) Expanded(child: tile),
+      ]),
+    ];
+  }
+
+  List<Widget> _sidewaysKeys(EqBandVm? band, bool hasHpf) {
+    if (band == null || _eq.selectedBand == 0 && hasHpf) return const [];
+    final color = ConsolePalette.of(context).bandColor(band.band);
+    final leaf = 'eq${band.band}_on';
+    return [
+      if (widget.store.paramBool(leaf) != null && widget.store.supports(leaf))
+        ConsoleKey(
+            section: true,
+            label: 'Band ${band.band}',
+            toggle: true,
+            on: band.on,
+            onColor: color,
+            onPressed: () => widget.store.setEqBandOn(band.band, !band.on)),
+      if (band.typeChoices.isNotEmpty) _shapeKey(band, color),
+    ];
+  }
+
+  List<Widget> _tiles(EqBandVm band, Color color) => [
+        for (final (range, leaf, tile) in [
+          (band.fRange, 'f', _freqTile),
+          (band.gRange, 'g', _gainTile),
+          (band.qRange, 'q', _qTile),
+        ])
+          if (range != null ||
+              widget.store.paramApplies('eq${band.band}_$leaf'))
+            tile(band, color),
+      ];
+
   // --- panels --------------------------------------------------------------
 
   /// Full-width band-colour header; the surface supplies "Band" context.
@@ -544,14 +648,7 @@ class _EqTabState extends State<_EqTab> {
         ..._shapeKeys(band, color)
       else if (!alone && _shapeRows > 0)
         _noShapes(_shapeRows),
-      for (final (range, leaf, tile) in [
-        (band.fRange, 'f', _freqTile),
-        (band.gRange, 'g', _gainTile),
-        (band.qRange, 'q', _qTile),
-      ])
-        if (range != null ||
-            widget.store.paramApplies('eq${band.band}_$leaf'))
-          tile(band, color),
+      ..._tiles(band, color),
     ];
   }
 
@@ -909,6 +1006,27 @@ class _EqTabState extends State<_EqTab> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: AppDesign.spaceSm,
             children: filters));
+    if (AppDesign.landscapePhone(MediaQuery.sizeOf(context))) {
+      return _ProcessorFrame(
+          store: store,
+          power: _power(store),
+          presets: ProcessorPresetKind.eq,
+          end: ListenableBuilder(
+              listenable:
+                  Listenable.merge([store.spectrum, store.audioSpectrum]),
+              builder: (context, _) => _analyzerMenu(context)),
+          note: eq.responseNote,
+          dimmed: !eq.on,
+          graph: _plot(store, eq),
+          keys: _sidewaysKeys(selected, hasHpf),
+          rows: ConsoleSectionRow.heightOf(context) +
+              _EqValueTile.heightOf(context) +
+              2,
+          sections: _sidewaysRows(selected, hasHpf),
+          below: filters.isEmpty
+              ? null
+              : ConsoleSections(children: [filterSection]));
+    }
     return LayoutBuilder(builder: (context, bounds) {
       final panels = eq.bands.length + (hasHpf ? 1 : 0);
       final gaps = AppDesign.spaceSm * (panels - 1);

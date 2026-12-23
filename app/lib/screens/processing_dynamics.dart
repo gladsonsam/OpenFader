@@ -14,8 +14,9 @@ class _DynTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final d = kind == DynKind.gate ? store.gate : store.comp;
-    final compact =
-        MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
+    final size = MediaQuery.sizeOf(context);
+    final sideways = AppDesign.landscapePhone(size);
+    final compact = sideways || size.width < AppDesign.phoneBreakpoint;
     final title = kind == DynKind.gate ? 'Gate' : 'Compressor';
     final listen = store.keyListenFor(store.stripKey, gate: kind == DynKind.gate);
     final presetKind = kind == DynKind.gate
@@ -280,6 +281,7 @@ class _DynTab extends StatelessWidget {
               : KeyListenButton(store: store, control: listen),
           note: store.dynamicsMetersUnavailableReason,
           dimmed: !d.on,
+          beside: true,
           graph: plot,
           sections: [
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -298,7 +300,7 @@ class _DynTab extends StatelessWidget {
                         .clamp(1, math.min(
                                 3, controlKnobs.length + (kneeChoices ? 1 : 0)));
                     final width = (grid.maxWidth - gap * (columns - 1)) / columns;
-                    return Wrap(spacing: gap, runSpacing: AppDesign.spaceXs, children: [
+                    return Wrap(spacing: gap, runSpacing: sideways ? 0 : AppDesign.spaceXs, children: [
                       for (final knob in controlKnobs)
                         SizedBox(
                             width: width,

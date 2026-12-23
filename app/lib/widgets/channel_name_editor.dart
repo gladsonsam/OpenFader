@@ -696,22 +696,20 @@ class _NameEditorState extends State<_NameEditor> {
 
   Widget _option(String label, IconData icon, VoidCallback? action,
       {String? reason, Widget? leading, bool navigates = true}) {
-    return Padding(
-        padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-        child: Row(children: [
+    return ConsoleKey(
+        section: true,
+        width: double.infinity,
+        label: label,
+        unavailableReason: reason,
+        onPressed: _pending || reason != null ? null : action,
+        glyph: Row(spacing: AppDesign.spaceMd, children: [
+          SizedBox(
+              width: AppDesign.space2xl,
+              child: Center(child: leading ?? Icon(icon))),
           Expanded(
-              child: ConsoleNavigationTile(
-                  label: label,
-                  leading: leading ?? Icon(icon),
-                  showChevron: reason == null && navigates,
-                  onTap: _pending || reason != null ? null : action)),
-          if (reason != null) ...[
-            const SizedBox(width: AppDesign.spaceSm),
-            ConsoleIconButton(
-                label: 'Why is $label unavailable?',
-                onPressed: _pending ? null : () => _info(label, reason),
-                child: const Icon(Icons.info_outline)),
-          ],
+              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+          if (reason == null && navigates)
+            const ConsoleEndIcon(Icons.chevron_right),
         ]));
   }
 
@@ -731,51 +729,67 @@ class _NameEditorState extends State<_NameEditor> {
         .firstOrNull;
     final assignments = widget.store.assignmentsForChannel(target);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (_followed) ...[
-        Row(children: [
-          const Expanded(child: ConsoleText('Follow source name')),
-          const SizedBox(width: AppDesign.spaceSm),
-          ConsoleToggle(
+      ConsoleSections(children: [
+      if (_followed)
+        ConsolePreferenceRow(
+            label: 'Follow source name',
+            trailing: ConsoleToggle(
               label: 'Follow source name',
               value: widget.store.followsSourceName(target) == true,
               onChanged: _pending || !widget.store.canFollowSourceName(target)
                   ? null
-                  : (on) => widget.store.followSourceName(target, on)),
-        ]),
-        const SizedBox(height: AppDesign.spaceSm),
-      ],
-      TextField(
-          controller: _text,
-          autocorrect: false,
-          enableSuggestions: false,
-          enabled: !_pending && nameUnavailable == null,
-          style: AppDesign.type(AppDesign.sectionTitle, color: p.text),
-          decoration: InputDecoration(
-              labelText: 'Channel name',
-              helperText: ' ',
-              errorText: _nameError ?? nameUnavailable,
-              suffixText: limit == null ? null : '$bytes/$limit B',
-              suffixStyle: AppDesign.type(AppDesign.smallLabel,
-                  color: tooLong ? p.readable(p.mute) : p.mutedText),
-              errorMaxLines: 4,
-              suffixIcon: widget.store.nameCanBeEmpty(target)
-                  ? ConsoleIconButton(
-                      label: 'Use default name',
-                      onPressed: _pending ||
-                              nameUnavailable != null ||
-                              _text.text.isEmpty
-                          ? null
-                          : () {
-                              _text.clear();
-                              _nameChanged();
-                            },
-                      child: const Icon(Icons.restart_alt))
-                  : null),
-          onChanged: (_) => _nameChanged(),
-          onSubmitted: (_) {
-            if (_canRename) _rename();
-          }),
-      const SizedBox(height: AppDesign.spaceMd),
+                  : (on) => widget.store.followSourceName(target, on))),
+      ConsoleSectionRow(children: [
+        Expanded(
+            child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+                child: Row(spacing: AppDesign.spaceSm, children: [
+                  Expanded(
+                      child: Semantics(
+                          label: 'Channel name',
+                          child: TextField(
+                              controller: _text,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              enabled: !_pending && nameUnavailable == null,
+                              style: AppDesign.type(AppDesign.controlLabel,
+                                  color: p.text, weight: FontWeight.w600),
+                              decoration: const InputDecoration(
+                                  hintText: 'Channel name',
+                                  isDense: true,
+                                  filled: false,
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  focusedBorder: InputBorder.none,
+                                  disabledBorder: InputBorder.none),
+                              onChanged: (_) => _nameChanged(),
+                              onSubmitted: (_) {
+                                if (_canRename) _rename();
+                              }))),
+                  if (limit != null)
+                    Text('$bytes/$limit B',
+                        style: AppDesign.type(AppDesign.smallLabel,
+                            color: tooLong ? p.readable(p.mute) : p.mutedText)),
+                ]))),
+        if (widget.store.nameCanBeEmpty(target))
+          ConsoleIconKey(
+              label: 'Use default name',
+              icon: Icons.restart_alt,
+              onPressed: _pending ||
+                      nameUnavailable != null ||
+                      _text.text.isEmpty
+                  ? null
+                  : () {
+                      _text.clear();
+                      _nameChanged();
+                    }),
+        ConsoleIconKey(
+            label: 'Rename channel',
+            icon: Icons.check,
+            foreground: _canRename ? p.accent : null,
+            onPressed: _canRename ? _rename : null),
+      ]),
       if (colorChoices.isNotEmpty)
         _option(_colorSent ? 'Color, sent' : 'Color', Icons.palette_outlined,
             () => _appearance(false),
@@ -798,6 +812,12 @@ class _NameEditorState extends State<_NameEditor> {
             () => _run(lock.toggle),
             navigates: false),
       _option('More', Icons.more_horiz, () => _go(_ChannelPage.more)),
+      ]),
+      // Below the rows, so that none of them moves.
+      if (_nameError ?? nameUnavailable case final error?)
+        Padding(
+            padding: AppDesign.panelPadding,
+            child: ConsoleText(error, tone: ConsoleTextTone.warning)),
     ]);
   }
 
@@ -1161,7 +1181,7 @@ class _NameEditorState extends State<_NameEditor> {
     final linkError = widget.store.linkEditError(target);
     final processing = widget.processing;
     final selection = _iconSelection;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return ConsoleSections(children: [
       if (widget.presets.isNotEmpty)
         _option('Presets', Icons.library_music_outlined,
             () => _go(_ChannelPage.presets)),
@@ -1176,17 +1196,17 @@ class _NameEditorState extends State<_NameEditor> {
             leading: Icon(linked == true ? Icons.link : Icons.link_off,
                 size: AppDesign.iconSize)),
       if (processing != null) ...[
-        const SizedBox(height: AppDesign.spaceSm),
-        Row(children: [
-          const Expanded(child: Text('Processing clipboard')),
-          ConsoleIconButton(
+        ConsoleSectionRow(children: [
+          Expanded(
+              child: _option(
+                  'Copy processing', Icons.copy_outlined, _copyProcessing,
+                  reason: _clipboardStore.channelProcessingError(processing),
+                  navigates: false)),
+          ConsoleIconKey(
               label: 'About processing clipboard',
-              onPressed: _pending ? null : _clipboardInfo,
-              child: const Icon(Icons.info_outline)),
+              icon: Icons.info_outline,
+              onPressed: _pending ? null : _clipboardInfo),
         ]),
-        _option('Copy processing', Icons.copy_outlined, _copyProcessing,
-            reason: _clipboardStore.channelProcessingError(processing),
-            navigates: false),
         _option('Paste processing', Icons.content_paste, _pasteProcessing,
             reason: _clipboardStore.channelProcessingError(processing,
                 paste: true)),
@@ -1199,29 +1219,34 @@ class _NameEditorState extends State<_NameEditor> {
     final error = _presetStore.presetTargetError(target);
     final pasteError = error ?? _presetStore.processorPasteError(target);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      ConsoleSections(children: [
       _option('Save current', Icons.add, () => _editPresetName(),
           reason: error),
       _option('Copy processor', Icons.copy_outlined, _copyProcessor,
           reason: error, navigates: false),
       _option('Paste processor', Icons.content_paste, _reviewProcessor,
           reason: pasteError),
-      if (_libraryLoaded && _library.isEmpty)
+      if (error == null)
+        _option('Reload', Icons.refresh, () => _run(_reloadLibrary),
+            navigates: false),
+      ]),
+      const SizedBox(height: AppDesign.spaceMd),
+      if (_library.isNotEmpty)
+        ConsoleSections(children: [
+          for (final preset in _library)
+            _option(preset.name, Icons.tune, () {
+              _preset = preset;
+              _go(_ChannelPage.preset);
+            }),
+        ])
+      else if (_libraryLoaded)
         const Padding(
             padding: AppDesign.panelPadding,
             child: Text('No user presets saved.')),
-      for (final preset in _library)
-        _option(preset.name, Icons.tune, () {
-          _preset = preset;
-          _go(_ChannelPage.preset);
-        }),
-      if (error == null)
-        ConsoleButton(
-            label: 'Reload',
-            onPressed: _pending ? null : () => _run(_reloadLibrary)),
     ]);
   }
 
-  Widget _presetPage(String? error) => Column(children: [
+  Widget _presetPage(String? error) => ConsoleSections(children: [
         _option('Recall', Icons.settings_backup_restore,
             () => _reviewProcessor(_preset!),
             reason: error),
@@ -1237,7 +1262,7 @@ class _NameEditorState extends State<_NameEditor> {
         _ChannelPage.icon => _iconPage(),
         _ChannelPage.assign => _assignPage(),
         _ChannelPage.more => _morePage(),
-        _ChannelPage.presets => Column(children: [
+        _ChannelPage.presets => ConsoleSections(children: [
             if (widget.store case final ChannelPresetStore library)
               if (widget.processing case final processing?)
                 _option('Channel presets', Icons.bookmarks_outlined,
@@ -1340,12 +1365,6 @@ class _NameEditorState extends State<_NameEditor> {
 
   Widget? _footer() {
     switch (_page) {
-      case _ChannelPage.overview:
-        return ConsoleButton(
-            label: 'Rename channel',
-            variant: ConsoleButtonVariant.primary,
-            size: ConsoleButtonSize.regular,
-            onPressed: _canRename ? _rename : null);
       case _ChannelPage.color:
         if (widget.colors) return null;
         final current = widget.store.colorForChannel(widget.target);
