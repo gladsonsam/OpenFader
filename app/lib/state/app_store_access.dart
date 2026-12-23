@@ -833,6 +833,22 @@ mixin _AppStoreAccess on _AppStoreContext {
     };
   }
 
+  /// Whether only one side of a stereo mix is this device's own: [target], or
+  /// any of its mixes.
+  bool halfMix([String? target]) {
+    final own = engine.clientPolicy?.ownMixes ?? const <int>{};
+    if (own.isEmpty) return false;
+    final sides = {
+      for (final strip in engine.strips)
+        if (own.contains(strip.ch)) strip.key,
+    };
+    return sides.any(
+      (key) =>
+          (target == null || _targetKey(key) == _targetKey(target)) &&
+          !sides.containsAll(mixMembers(key)),
+    );
+  }
+
   /// Whether each mix that is this device's own can be opened by now.
   bool get ownMixesRead {
     final own = engine.clientPolicy?.ownMixes ?? const <int>{};
