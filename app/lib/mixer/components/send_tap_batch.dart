@@ -215,7 +215,7 @@ class _TapDialogState extends State<_TapDialog> {
               builder: (anchor) => ConsoleKey(
                 expand: true,
                 label: 'Set tap point',
-                trailing: const Icon(Icons.expand_more),
+                trailing: const ConsoleSelectArrow(),
                 unavailableReason: selected.isEmpty
                     ? 'Choose inputs first'
                     : null,

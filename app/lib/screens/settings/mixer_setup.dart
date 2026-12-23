@@ -215,7 +215,7 @@ class _MixerSetupDetail extends StatelessWidget {
       builder: (anchor) => ConsoleKey(
         label: value,
         semanticLabel: '$title, $label, $value',
-        trailing: menu ? const Icon(Icons.expand_more) : null,
+        trailing: menu ? const ConsoleSelectArrow() : null,
         unavailableReason: store.setup.setupUnavailable ?? 'Not ready yet.',
         onPressed: !enabled
             ? null

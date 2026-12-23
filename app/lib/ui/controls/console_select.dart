@@ -3,9 +3,53 @@ import 'package:material_ui/material_ui.dart';
 import '../../design.dart';
 import '../text/console_shrink.dart';
 import '../../palette.dart';
+import '../layout/console_edges.dart';
 import '../layout/console_sections.dart';
 import '../text/console_text.dart';
 import 'console_key.dart';
+
+/// The arrow of everything that opens a list of choices, in the ink of the key
+/// it stands in.
+class ConsoleSelectArrow extends StatelessWidget {
+  final Color? color;
+  const ConsoleSelectArrow({super.key, this.color});
+
+  @override
+  Widget build(BuildContext context) =>
+      ConsoleEndIcon(Icons.arrow_drop_down, color: color);
+}
+
+/// The face of a key that opens choices: the one in use at the left and the
+/// arrow at the right end. Goes in [ConsoleKey.glyph] of a key as wide as its
+/// place.
+class ConsoleSelectFace extends StatelessWidget {
+  final String text;
+
+  /// Before the text, such as a small picture of the choice.
+  final Widget? leading;
+
+  /// Before the arrow.
+  final Widget? mark;
+  const ConsoleSelectFace(this.text, {super.key, this.leading, this.mark});
+
+  @override
+  Widget build(BuildContext context) => Row(
+    spacing: AppDesign.spaceSm,
+    children: [
+      ?leading,
+      Expanded(
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: ConsoleShrink(
+            child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        ),
+      ),
+      ?mark,
+      const ConsoleSelectArrow(),
+    ],
+  );
+}
 
 class ConsoleSelect<T> extends StatelessWidget {
   final String label;
@@ -83,12 +127,13 @@ class ConsoleSelect<T> extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppDesign.type(AppDesign.controlLabel,
-                        color: section && onChanged == null
+                        weight: section ? FontWeight.w400 : FontWeight.w600,
+                        color: onChanged == null
                             ? palette.disabledText
                             : palette.text)))),
-            const SizedBox(width: AppDesign.spaceMd),
-            Icon(Icons.expand_more,
-                size: AppDesign.sectionTitle, color: palette.mutedText),
+            const SizedBox(width: AppDesign.spaceSm),
+            ConsoleSelectArrow(
+                color: onChanged == null ? palette.disabledText : palette.text),
           ]),
         )),
       ),
