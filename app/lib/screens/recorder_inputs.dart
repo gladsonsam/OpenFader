@@ -798,25 +798,21 @@ class _InputTile extends StatelessWidget {
                       ),
                   ],
                 ),
-                ConsoleShrink(
-                  child: ConsoleText(
-                    name,
-                    role: ConsoleTextRole.smallLabel,
+                ConsoleText(
+                  name,
+                  role: ConsoleTextRole.smallLabel,
+                  weight: FontWeight.w600,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (source != null)
+                  ConsoleText(
+                    source!,
+                    role: ConsoleTextRole.minor,
+                    tone: ConsoleTextTone.subtle,
                     weight: FontWeight.w600,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                if (source != null)
-                  ConsoleShrink(
-                    child: ConsoleText(
-                      source!,
-                      role: ConsoleTextRole.minor,
-                      tone: ConsoleTextTone.subtle,
-                      weight: FontWeight.w600,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
                   ),
               ],
             ),

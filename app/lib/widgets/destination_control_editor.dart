@@ -97,11 +97,7 @@ class _DestinationControlEditorState extends State<DestinationControlEditor> {
       }
 
       final select = current && !_sending ? choose : null;
-      final cancel = ConsoleButton(
-        label: 'Cancel',
-        size: ConsoleButtonSize.regular,
-        onPressed: _sending ? null : () => Navigator.pop(context),
-      );
+      final cancel = consoleDialogCancel(context, enabled: !_sending);
       return PopScope(
         canPop: !_sending,
         child: ConsoleDialog(

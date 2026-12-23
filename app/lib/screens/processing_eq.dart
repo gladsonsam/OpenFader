@@ -1138,20 +1138,12 @@ class _RtaSettings extends StatelessWidget {
                                   onChanged: (next) =>
                                       setState(() => value = next),
                                 ),
-                                actions: [
-                                  ConsoleButton(
-                                      variant: ConsoleButtonVariant.quiet,
-                                      size: ConsoleButtonSize.regular,
-                                      onPressed: () =>
-                                          Navigator.pop(dialogContext),
-                                      label: 'Cancel'),
-                                  ConsoleButton(
-                                      variant: ConsoleButtonVariant.primary,
-                                      size: ConsoleButtonSize.regular,
-                                      onPressed: () =>
-                                          Navigator.pop(dialogContext, value),
-                                      label: 'Apply'),
-                                ],
+                                actions: consoleDialogActions(
+                                  dialogContext,
+                                  confirmLabel: 'Apply',
+                                  onConfirm: () =>
+                                      Navigator.pop(dialogContext, value),
+                                ),
                               )),
                     );
                     if (selected != null &&

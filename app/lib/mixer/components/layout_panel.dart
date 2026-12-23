@@ -503,6 +503,31 @@ class LayoutPanel extends StatelessWidget {
   }
 }
 
+/// Marks the open one of some keys, in the [Stack] of its key.
+class _KeyOutline extends StatelessWidget {
+  const _KeyOutline();
+
+  /// Of the painted key, which is lower than its touch target.
+  static const _air = (AppDesign.touchTarget - AppDesign.keyRegularHeight) / 2;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return Positioned.fill(
+      top: _air,
+      bottom: _air,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: AppDesign.actionCorners,
+            border: Border.all(color: p.selectedLine, width: p.selectedWidth),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Opens a part of the panel. The open one has an outline, as nothing is
 /// switched on by it.
 class _OpenKey extends StatelessWidget {
@@ -534,23 +559,7 @@ class _OpenKey extends StatelessWidget {
               onPressed: onPressed,
             ),
             if (open)
-              Positioned.fill(
-                // Of the painted key, which is lower than its touch target.
-                top: (AppDesign.touchTarget - AppDesign.keyRegularHeight) / 2,
-                bottom:
-                    (AppDesign.touchTarget - AppDesign.keyRegularHeight) / 2,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: AppDesign.actionCorners,
-                      border: Border.all(
-                        color: p.selectedLine,
-                        width: p.selectedWidth,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              const _KeyOutline(),
           ],
         ),
       ),

@@ -168,7 +168,7 @@ class _DynTab extends StatelessWidget {
 
     Widget controlNow(_KnobDef k) {
       if (awaiting(k.prop)) {
-        return _InputReadout(
+        return ConsoleReadoutRow(
             label: k.label,
             value: store.localAccessMessage('${kind.name}_${k.prop}') ??
                 '–');
@@ -317,12 +317,8 @@ class _DynTab extends StatelessWidget {
                                 child: control(knob))),
                       if (kneeChoices)
                         SizedBox(width: width, child: Row(children: [
-                  const SizedBox(
-                    width: AppDesign.inlineLabelWidth,
-                    child: ConsoleText('Knee',
-                        role: ConsoleTextRole.body,
-                        tone: ConsoleTextTone.muted),
-                  ),
+                  const ConsoleRowName('Knee',
+                      width: AppDesign.inlineLabelWidth),
                   const SizedBox(width: AppDesign.spaceSm),
                   Expanded(
                     child: ListenableBuilder(
@@ -400,7 +396,7 @@ class _AdvancedDynamics extends StatelessWidget {
       final metadata = store.paramMetadata(leaf);
       if (store.paramApplies(leaf) && metadata?['hidden'] != true &&
           _requiresLinkedEdit(metadata)) {
-        controls.add(_InputReadout(
+        controls.add(ConsoleReadoutRow(
             label: label, value: store.localAccessMessage(leaf) ?? '–'));
       }
     }

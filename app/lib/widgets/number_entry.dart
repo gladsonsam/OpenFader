@@ -130,20 +130,11 @@ class _NumberEntryState extends State<_NumberEntry> {
           ),
         ),
       ),
-      actions: [
-        ConsoleButton(
-          label: 'Cancel',
-          variant: ConsoleButtonVariant.quiet,
-          size: ConsoleButtonSize.regular,
-          onPressed: () => Navigator.pop(context),
-        ),
-        ConsoleButton(
-          label: 'Set',
-          variant: ConsoleButtonVariant.primary,
-          size: ConsoleButtonSize.regular,
-          onPressed: _submit,
-        ),
-      ],
+      actions: consoleDialogActions(
+        context,
+        confirmLabel: 'Set',
+        onConfirm: _submit,
+      ),
     );
   }
 }

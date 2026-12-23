@@ -230,24 +230,20 @@ class MixerRow extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  ConsoleShrink(
-                    child: ConsoleText(
-                      name,
-                      role: ConsoleTextRole.controlLabel,
-                      weight: FontWeight.w600,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                  ConsoleText(
+                    name,
+                    role: ConsoleTextRole.controlLabel,
+                    weight: FontWeight.w600,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                   if (detail.isNotEmpty)
-                    ConsoleShrink(
-                      child: ConsoleText(
-                        detail,
-                        role: ConsoleTextRole.caption,
-                        tone: ConsoleTextTone.muted,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                    ConsoleText(
+                      detail,
+                      role: ConsoleTextRole.caption,
+                      tone: ConsoleTextTone.muted,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                 ],
               ),

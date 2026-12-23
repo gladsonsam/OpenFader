@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/control_reset.dart';
 import '../ui/console.dart';
 import 'recorder.dart';
+import 'recorder_header.dart';
 
 /// Whether the recorder host can play its inputs at all. A host that does not
 /// say so gives its reason in the Monitor tab.
@@ -624,25 +625,11 @@ class _PeakMeter extends StatelessWidget {
           ),
         ),
         Expanded(
-          child: RepaintBoundary(
-            child: Container(
-              height: 10,
-              decoration: BoxDecoration(
-                color: p.groove(p.chip),
-                borderRadius: BorderRadius.circular(2),
-              ),
-              alignment: Alignment.centerLeft,
-              child: FractionallySizedBox(
-                widthFactor: fraction.clamp(0.0, 1.0).toDouble(),
-                heightFactor: 1,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: color,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-            ),
+          child: RecorderLevelBar(
+            height: 10,
+            on: p.chip,
+            fraction: fraction,
+            color: color,
           ),
         ),
         SizedBox(

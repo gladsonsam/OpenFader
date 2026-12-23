@@ -304,25 +304,16 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     child: Wrap(
       alignment: WrapAlignment.end,
       spacing: AppDesign.spaceMd,
-      children: [
-        ConsoleButton(
-          variant: ConsoleButtonVariant.quiet,
-          size: ConsoleButtonSize.regular,
-          onPressed: () => Navigator.pop(sheetContext),
-          label: 'Cancel',
-        ),
-        ConsoleButton(
-          variant: ConsoleButtonVariant.primary,
-          size: ConsoleButtonSize.regular,
-          onPressed: valid
-              ? () {
-                  apply();
-                  Navigator.pop(sheetContext);
-                }
-              : null,
-          label: 'Apply',
-        ),
-      ],
+      children: consoleDialogActions(
+        sheetContext,
+        confirmLabel: 'Apply',
+        onConfirm: valid
+            ? () {
+                apply();
+                Navigator.pop(sheetContext);
+              }
+            : null,
+      ),
     ),
   );
 
@@ -1575,23 +1566,19 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                             mainAxisAlignment: MainAxisAlignment.center,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              ConsoleShrink(
-                                child: ConsoleText(
-                                  strip.name,
-                                  role: ConsoleTextRole.controlLabel,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
+                              ConsoleText(
+                                strip.name,
+                                role: ConsoleTextRole.controlLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
                               if (_showsSource)
-                                ConsoleShrink(
-                                  child: ConsoleText(
-                                    strip.sourceDetail,
-                                    role: ConsoleTextRole.caption,
-                                    tone: ConsoleTextTone.muted,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
+                                ConsoleText(
+                                  strip.sourceDetail,
+                                  role: ConsoleTextRole.caption,
+                                  tone: ConsoleTextTone.muted,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                             ],
                           ),
@@ -1772,26 +1759,22 @@ class _RouteRow extends StatelessWidget {
                   ),
                 ),
                 Expanded(
-                  child: ConsoleShrink(
-                    child: ConsoleText(
-                      strip.name,
-                      role: ConsoleTextRole.controlLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                  child: ConsoleText(
+                    strip.name,
+                    role: ConsoleTextRole.controlLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 const SizedBox(width: AppDesign.spaceSm),
                 Expanded(
-                  child: ConsoleShrink(
-                    child: ConsoleText(
-                      strip.sourceDetail,
-                      role: ConsoleTextRole.controlLabel,
-                      tone: ConsoleTextTone.muted,
-                      textAlign: TextAlign.end,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                  child: ConsoleText(
+                    strip.sourceDetail,
+                    role: ConsoleTextRole.controlLabel,
+                    tone: ConsoleTextTone.muted,
+                    textAlign: TextAlign.end,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
                 const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),

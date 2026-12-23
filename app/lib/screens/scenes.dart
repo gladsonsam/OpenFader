@@ -735,14 +735,14 @@ class _LibraryChoice extends StatelessWidget {
                 padding: AppDesign.panelPadding,
                 child: Row(spacing: AppDesign.spaceSm, children: [
                   Expanded(
-                      child: ConsoleShrink(child: ConsoleText(name,
+                      child: ConsoleText(name,
                           role: ConsoleTextRole.controlLabel,
                           weight: FontWeight.w600,
                           tone: selected
                               ? ConsoleTextTone.normal
                               : ConsoleTextTone.muted,
                           maxLines: 1,
-                          overflow: TextOverflow.ellipsis))),
+                          overflow: TextOverflow.ellipsis)),
                   ConsoleText('$count',
                       role: ConsoleTextRole.controlLabel,
                       tone: ConsoleTextTone.muted),

@@ -569,13 +569,14 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                     alignment: Alignment.centerRight,
                     child: Wrap(
                       alignment: WrapAlignment.end,
+                      spacing: AppDesign.spaceSm,
                       children: [
                         if (running)
-                          ConsoleButton(label: 'Stop', variant: ConsoleButtonVariant.primary, onPressed: handle?.cancelActions, leading: const Icon(Icons.stop, size: AppDesign.iconSize))
+                          ConsoleButton(label: 'Stop', variant: ConsoleButtonVariant.primary, size: ConsoleButtonSize.regular, onPressed: handle?.cancelActions, leading: const Icon(Icons.stop, size: AppDesign.iconSize))
                         else
-                          ConsoleButton(label: ready || shown.stage == LayerStage.checking ? 'Cancel' : 'Done', variant: ConsoleButtonVariant.quiet, onPressed: _close),
+                          ConsoleButton(label: ready || shown.stage == LayerStage.checking ? 'Cancel' : 'Done', size: ConsoleButtonSize.regular, onPressed: _close),
                         if (choosing)
-                          ConsoleButton(label: 'Review', variant: ConsoleButtonVariant.primary, onPressed: selectedCount == 0
+                          ConsoleButton(label: 'Review', variant: ConsoleButtonVariant.primary, size: ConsoleButtonSize.regular, onPressed: selectedCount == 0
                                 ? null
                                 : () {
                                     if (field != chosenField ||
@@ -594,7 +595,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                                   ? 'Verify'
                                   : widget.scene == null
                                   ? 'Run'
-                                  : 'Recall $label', variant: ConsoleButtonVariant.primary, onPressed: () => handle?.runActions(shown)),
+                                  : 'Recall $label', variant: ConsoleButtonVariant.primary, size: ConsoleButtonSize.regular, onPressed: () => handle?.runActions(shown)),
                       ],
                     ),
                   ),

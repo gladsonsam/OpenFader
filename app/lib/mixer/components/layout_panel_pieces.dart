@@ -117,39 +117,45 @@ class _PiecesTabState extends State<_PiecesTab> {
             ),
           ],
         ),
-      for (final group in StripKind.values)
-        if ([
-              for (final channel in options)
-                if (controller.stripKind(channel) == group) channel,
-            ]
-            case final channels when channels.isNotEmpty)
-          _Group(
-            group.label,
-            children: [
-              _Tiles(
-                least: _least,
-                children: [
-                  for (final channel in channels)
-                    _source(_new(kind, strip: channel.key), (add) {
-                      final there = here[channel.key];
-                      return _ChannelTile(
-                        channel,
-                        label:
-                            '${there == null ? 'Add' : 'Remove'} '
-                            '${channel.name} ${kind.label.toLowerCase()}',
-                        icon: there == null ? null : Icons.check,
-                        selected: there != null,
-                        onTap: there == null
-                            ? add
-                            : () => edit.putPiece(there, null),
-                      );
-                    }),
-                ],
-              ),
-            ],
-          ),
+      ..._byKind(
+        options,
+        (channel) => _source(_new(kind, strip: channel.key), (add) {
+          final there = here[channel.key];
+          return _ChannelTile(
+            channel,
+            label:
+                '${there == null ? 'Add' : 'Remove'} '
+                '${channel.name} ${kind.label.toLowerCase()}',
+            icon: there == null ? null : Icons.check,
+            selected: there != null,
+            onTap: there == null ? add : () => edit.putPiece(there, null),
+          );
+        }),
+      ),
     ]);
   }
+
+  /// The tiles of [channels], those of each kind under its name.
+  Iterable<Widget> _byKind(
+    List<MixerChannel> channels,
+    Widget Function(MixerChannel channel) tile,
+  ) => [
+    for (final kind in StripKind.values)
+      if ([
+            for (final channel in channels)
+              if (controller.stripKind(channel) == kind) channel,
+          ]
+          case final own when own.isNotEmpty)
+        _Group(
+          kind.label,
+          children: [
+            _Tiles(
+              least: _least,
+              children: [for (final channel in own) tile(channel)],
+            ),
+          ],
+        ),
+  ];
 
   /// Tap the channels, then put their fader on the page.
   Widget _group() {
@@ -188,33 +194,19 @@ class _PiecesTabState extends State<_PiecesTab> {
             ),
         ],
       ),
-      for (final group in StripKind.values)
-        if ([
-              for (final channel in channels)
-                if (controller.stripKind(channel) == group) channel,
-            ]
-            case final channels when channels.isNotEmpty)
-          _Group(
-            group.label,
-            children: [
-              _Tiles(
-                least: _least,
-                children: [
-                  for (final channel in channels)
-                    _ChannelTile(
-                      channel,
-                      selected: members.contains(channel.key),
-                      onTap: () => setState(() {
-                        if (!_members.remove(channel.key) &&
-                            members.length < PageLayout.maxActions) {
-                          _members.add(channel.key);
-                        }
-                      }),
-                    ),
-                ],
-              ),
-            ],
-          ),
+      ..._byKind(
+        channels,
+        (channel) => _ChannelTile(
+          channel,
+          selected: members.contains(channel.key),
+          onTap: () => setState(() {
+            if (!_members.remove(channel.key) &&
+                members.length < PageLayout.maxActions) {
+              _members.add(channel.key);
+            }
+          }),
+        ),
+      ),
     ]);
   }
 

@@ -102,23 +102,19 @@ class RecorderTitle extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      ConsoleShrink(
-        child: ConsoleText(
-          title,
-          role: ConsoleTextRole.sectionTitle,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+      ConsoleText(
+        title,
+        role: ConsoleTextRole.sectionTitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
       ),
       if (detail != null)
-        ConsoleShrink(
-          child: ConsoleText(
-            detail!,
-            role: ConsoleTextRole.caption,
-            tone: ConsoleTextTone.muted,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+        ConsoleText(
+          detail!,
+          role: ConsoleTextRole.caption,
+          tone: ConsoleTextTone.muted,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
     ],
   );
@@ -273,6 +269,43 @@ class RecorderMonitorSummary {
   final String? error;
 }
 
+/// How far a level is, as a bar in a groove. As wide as its place.
+class RecorderLevelBar extends StatelessWidget {
+  const RecorderLevelBar({
+    super.key,
+    required this.height,
+    required this.on,
+    required this.fraction,
+    required this.color,
+  });
+  final double height, fraction;
+
+  /// The colour of the surface that the groove is in.
+  final Color on;
+  final Color color;
+
+  static const _corners = BorderRadius.all(Radius.circular(2));
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: Container(
+      height: height,
+      decoration: BoxDecoration(
+        color: ConsolePalette.of(context).groove(on),
+        borderRadius: _corners,
+      ),
+      alignment: Alignment.centerLeft,
+      child: FractionallySizedBox(
+        widthFactor: fraction,
+        heightFactor: 1,
+        child: DecoratedBox(
+          decoration: BoxDecoration(color: color, borderRadius: _corners),
+        ),
+      ),
+    ),
+  );
+}
+
 /// One horizontal level bar on the dBFS law used by the level tiles.
 class _MonitorBar extends StatelessWidget {
   const _MonitorBar({required this.label, required this.peak});
@@ -298,25 +331,13 @@ class _MonitorBar extends StatelessWidget {
           tone: ConsoleTextTone.muted,
         ),
         const SizedBox(width: AppDesign.spaceXs),
-        RepaintBoundary(
-          child: Container(
-            width: 64,
+        SizedBox(
+          width: 64,
+          child: RecorderLevelBar(
             height: 6,
-            decoration: BoxDecoration(
-              color: p.groove(p.panel),
-              borderRadius: BorderRadius.circular(2),
-            ),
-            alignment: Alignment.centerLeft,
-            child: FractionallySizedBox(
-              widthFactor: fraction,
-              heightFactor: 1,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
+            on: p.panel,
+            fraction: fraction,
+            color: color,
           ),
         ),
       ],

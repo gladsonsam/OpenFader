@@ -113,24 +113,15 @@ class _AccessPasscodeDialogState extends State<_AccessPasscodeDialog> {
           ],
         ),
       ),
-      actions: [
-        ConsoleButton(
-          label: 'Cancel',
-          variant: ConsoleButtonVariant.quiet,
-          size: ConsoleButtonSize.regular,
-          onPressed: () => Navigator.pop(context),
-        ),
-        ConsoleButton(
-          label: title,
-          variant: ConsoleButtonVariant.primary,
-          size: ConsoleButtonSize.regular,
-          onPressed: () => Navigator.pop(context, (
-            current: current.text,
-            next: next.text,
-            confirmation: confirmation.text
-          )),
-        ),
-      ],
+      actions: consoleDialogActions(
+        context,
+        confirmLabel: title,
+        onConfirm: () => Navigator.pop(context, (
+          current: current.text,
+          next: next.text,
+          confirmation: confirmation.text
+        )),
+      ),
     );
   }
 }

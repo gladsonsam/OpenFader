@@ -152,22 +152,13 @@ class _InputTab extends StatelessWidget {
               role: ConsoleTextRole.controlLabel,
               tone: ConsoleTextTone.muted,
             ),
-            actions: [
-              ConsoleButton(
-                variant: ConsoleButtonVariant.quiet,
-                size: ConsoleButtonSize.regular,
-                onPressed: () => Navigator.pop(dialogContext, false),
-                label: 'Cancel',
-              ),
-              ConsoleButton(
-                variant: ConsoleButtonVariant.primary,
-                size: ConsoleButtonSize.regular,
-                onPressed: targetCurrent()
-                    ? () => Navigator.pop(dialogContext, true)
-                    : null,
-                label: current ? 'Turn off' : 'Turn on',
-              ),
-            ],
+            actions: consoleDialogActions(
+              dialogContext,
+              confirmLabel: current ? 'Turn off' : 'Turn on',
+              onConfirm: targetCurrent()
+                  ? () => Navigator.pop(dialogContext, true)
+                  : null,
+            ),
           );
         },
       ),
@@ -218,22 +209,13 @@ class _InputTab extends StatelessWidget {
                     ),
                 ],
               ),
-              actions: [
-                ConsoleButton(
-                  variant: ConsoleButtonVariant.quiet,
-                  size: ConsoleButtonSize.regular,
-                  onPressed: () => Navigator.pop(dialogContext),
-                  label: 'Cancel',
-                ),
-                ConsoleButton(
-                  variant: ConsoleButtonVariant.primary,
-                  size: ConsoleButtonSize.regular,
-                  onPressed: current() && selected != snapshot.mode
-                      ? () => Navigator.pop(dialogContext, selected)
-                      : null,
-                  label: 'Apply',
-                ),
-              ],
+              actions: consoleDialogActions(
+                dialogContext,
+                confirmLabel: 'Apply',
+                onConfirm: current() && selected != snapshot.mode
+                    ? () => Navigator.pop(dialogContext, selected)
+                    : null,
+              ),
             );
           },
         ),
@@ -455,15 +437,13 @@ class _InputTab extends StatelessWidget {
         store.dcaCount > 0 ||
         store.muteGroupCount > 0;
 
-    Widget onOffRow(String leaf, String label) {
-      final on = store.paramBool(leaf) == true;
-      return _InputToggleRow(
-        label: label,
-        active: on,
-        enabled: store.supports(leaf),
-        onTap: () => store.cmdParam(leaf, store.paramBool(leaf) != true),
-      );
-    }
+    Widget onOffRow(String leaf, String label) => ConsoleSwitchRow(
+      label: label,
+      value: store.paramBool(leaf) == true,
+      onChanged: store.supports(leaf)
+          ? (_) => store.cmdParam(leaf, store.paramBool(leaf) != true)
+          : null,
+    );
 
     // A name where there is nothing to choose, as high as the key.
     Widget sourceAssignments() => store.inputSourcePatches.isEmpty
@@ -551,7 +531,7 @@ class _InputTab extends StatelessWidget {
               ),
             )
           else
-            _InputReadout(
+            ConsoleReadoutRow(
               label: 'Mode',
               value: _choiceText(store, 'provider:input_mode', '–'),
             ),
@@ -595,12 +575,13 @@ class _InputTab extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppDesign.spaceSm),
-          _InputToggleRow(
+          ConsoleSwitchRow(
             label: 'Mute',
             semanticLabel: 'Source mute',
-            active: socket.muted == true,
-            enabled: socket.editable && socket.muted != null,
-            onTap: () => store.setSourceMuted(socket, socket.muted != true),
+            value: socket.muted == true,
+            onChanged: socket.editable && socket.muted != null
+                ? (_) => store.setSourceMuted(socket, socket.muted != true)
+                : null,
           ),
         ],
         if (store.paramApplies('provider:source_link')) ...[
@@ -1058,79 +1039,6 @@ class _InputSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       ConsoleGroup(title: title, end: end, children: [child]);
-}
-
-class _InputReadout extends StatelessWidget {
-  final String label, value;
-  const _InputReadout({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
-      child: Row(
-        spacing: AppDesign.spaceSm,
-        children: [
-          SizedBox(
-            width: AppDesign.inlineLabelWidth,
-            child: ConsoleText(
-              label,
-              role: ConsoleTextRole.body,
-              tone: ConsoleTextTone.muted,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          Expanded(
-            child: ConsoleText(
-              value,
-              role: ConsoleTextRole.controlLabel,
-              textAlign: TextAlign.end,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _InputToggleRow extends StatelessWidget {
-  final String label;
-  final String? semanticLabel;
-  final bool active, enabled;
-  final VoidCallback onTap;
-  const _InputToggleRow({
-    required this.label,
-    this.semanticLabel,
-    required this.active,
-    required this.enabled,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) => Row(
-    spacing: AppDesign.spaceSm,
-    children: [
-      Expanded(
-        child: ExcludeSemantics(
-          child: ConsoleText(
-            label,
-            role: ConsoleTextRole.body,
-            tone: ConsoleTextTone.muted,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ),
-      ConsoleSwitch(
-        label: semanticLabel ?? label,
-        value: active,
-        onChanged: enabled ? (_) => onTap() : null,
-      ),
-    ],
-  );
 }
 
 class _InputDelayControl extends StatelessWidget {

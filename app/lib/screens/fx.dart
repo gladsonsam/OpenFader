@@ -1603,14 +1603,12 @@ class _FxPick extends StatelessWidget {
           Expanded(
             child: Align(
               alignment: Alignment.centerLeft,
-              child: ConsoleShrink(
-                child: ConsoleText(
-                  label,
-                  role: ConsoleTextRole.body,
-                  tone: ConsoleTextTone.muted,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+              child: ConsoleText(
+                label,
+                role: ConsoleTextRole.body,
+                tone: ConsoleTextTone.muted,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
           ),

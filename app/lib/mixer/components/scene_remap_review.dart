@@ -51,14 +51,12 @@ Widget _inputLabel(
             ),
         ],
       ),
-      ConsoleShrink(
-        child: ConsoleText(
-          name.isEmpty ? input.source : '${plainKey(input.strip)} · ${input.source}',
-          role: ConsoleTextRole.caption,
-          tone: ConsoleTextTone.muted,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+      ConsoleText(
+        name.isEmpty ? input.source : '${plainKey(input.strip)} · ${input.source}',
+        role: ConsoleTextRole.caption,
+        tone: ConsoleTextTone.muted,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
       ),
     ],
   );

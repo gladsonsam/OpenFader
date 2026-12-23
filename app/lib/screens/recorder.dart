@@ -291,26 +291,17 @@ class _TrackMappingDialogState extends State<_TrackMappingDialog> {
           ],
         ),
       ),
-      actions: [
-        ConsoleButton(
-          label: 'Cancel',
-          size: ConsoleButtonSize.regular,
-          variant: ConsoleButtonVariant.quiet,
-          onPressed: () => Navigator.pop(context),
-        ),
-        ConsoleButton(
-          label: widget.confirmLabel,
-          size: ConsoleButtonSize.regular,
-          variant: ConsoleButtonVariant.primary,
-          onPressed: () {
-            if (error == null) {
-              Navigator.pop(context, List<int?>.of(_mapping));
-            } else {
-              setState(() => _submitted = true);
-            }
-          },
-        ),
-      ],
+      actions: consoleDialogActions(
+        context,
+        confirmLabel: widget.confirmLabel,
+        onConfirm: () {
+          if (error == null) {
+            Navigator.pop(context, List<int?>.of(_mapping));
+          } else {
+            setState(() => _submitted = true);
+          }
+        },
+      ),
     );
   }
 }
@@ -416,20 +407,11 @@ class _GoToTimeDialogState extends State<_GoToTimeDialog> {
           onSubmitted: (_) => submit(),
         ),
       ),
-      actions: [
-        ConsoleButton(
-          variant: ConsoleButtonVariant.quiet,
-          size: ConsoleButtonSize.regular,
-          onPressed: () => Navigator.pop(context),
-          label: 'Cancel',
-        ),
-        ConsoleButton(
-          variant: ConsoleButtonVariant.primary,
-          size: ConsoleButtonSize.regular,
-          onPressed: submit,
-          label: 'Go',
-        ),
-      ],
+      actions: consoleDialogActions(
+        context,
+        confirmLabel: 'Go',
+        onConfirm: submit,
+      ),
     );
   }
 }
@@ -548,20 +530,11 @@ class _LoopDialogState extends State<_LoopDialog> {
           ],
         ),
       ),
-      actions: [
-        ConsoleButton(
-          variant: ConsoleButtonVariant.quiet,
-          size: ConsoleButtonSize.regular,
-          onPressed: () => Navigator.pop(context),
-          label: 'Cancel',
-        ),
-        ConsoleButton(
-          variant: ConsoleButtonVariant.primary,
-          size: ConsoleButtonSize.regular,
-          onPressed: submit,
-          label: 'Set loop',
-        ),
-      ],
+      actions: consoleDialogActions(
+        context,
+        confirmLabel: 'Set loop',
+        onConfirm: submit,
+      ),
     );
   }
 }
@@ -3022,22 +2995,14 @@ class _PrepareTakeDialogState extends State<_PrepareTakeDialog> {
             ),
           ),
         ),
-        actions: [
-          ConsoleButton(
-            variant: ConsoleButtonVariant.quiet,
-            size: ConsoleButtonSize.regular,
-            onPressed: busy ? null : () => Navigator.pop(context),
-            label: 'Cancel',
-          ),
-          ConsoleButton(
-            variant: ConsoleButtonVariant.primary,
-            size: ConsoleButtonSize.regular,
-            onPressed: !busy && store.connected && device != null
-                ? _prepare
-                : null,
-            label: _preparing ? 'Preparing…' : 'Create take',
-          ),
-        ],
+        actions: consoleDialogActions(
+          context,
+          canCancel: !busy,
+          confirmLabel: _preparing ? 'Preparing…' : 'Create take',
+          onConfirm: !busy && store.connected && device != null
+              ? _prepare
+              : null,
+        ),
       );
     },
   );

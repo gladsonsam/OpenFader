@@ -335,14 +335,12 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
             2 * ConsoleValueBarPainter.inset;
         final name = Align(
           alignment: Alignment.centerLeft,
-          child: ConsoleShrink(
-            child: ConsoleText(
-              widget.label,
-              role: ConsoleTextRole.body,
-              tone: ConsoleTextTone.muted,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+          child: ConsoleText(
+            widget.label,
+            role: ConsoleTextRole.body,
+            tone: ConsoleTextTone.muted,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
         );
         final value = widget.showValue

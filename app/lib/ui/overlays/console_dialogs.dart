@@ -327,22 +327,33 @@ class ConsolePanelFrame extends StatelessWidget {
   );
 }
 
-/// Standard Cancel + primary action pair for a [ConsoleDialog]. Cancel pops
-/// [context] with no result; [canCancel] false disables it while busy.
+/// The key of a dialog that leaves it with no result. Not usable while
+/// [enabled] is false.
+Widget consoleDialogCancel(
+  BuildContext context, {
+  String label = 'Cancel',
+  bool enabled = true,
+}) => ConsoleButton(
+  label: label,
+  size: ConsoleButtonSize.regular,
+  onPressed: enabled ? () => Navigator.pop(context) : null,
+);
+
+/// Standard Cancel + primary action pair for a [ConsoleDialog]. [canCancel]
+/// false disables Cancel while busy. With [danger] the action cannot be undone.
 List<Widget> consoleDialogActions(
   BuildContext context, {
   required String confirmLabel,
   required VoidCallback? onConfirm,
   bool canCancel = true,
+  bool danger = false,
 }) => [
-  ConsoleButton(
-    label: 'Cancel',
-    size: ConsoleButtonSize.regular,
-    onPressed: canCancel ? () => Navigator.pop(context) : null,
-  ),
+  consoleDialogCancel(context, enabled: canCancel),
   ConsoleButton(
     label: confirmLabel,
-    variant: ConsoleButtonVariant.primary,
+    variant: danger
+        ? ConsoleButtonVariant.destructive
+        : ConsoleButtonVariant.primary,
     size: ConsoleButtonSize.regular,
     onPressed: onConfirm,
   ),
@@ -396,12 +407,7 @@ Future<T?> showConsoleChoice<T>(
     title: title,
     message: message,
     actions: [
-      ConsoleButton(
-        label: cancelLabel,
-        variant: ConsoleButtonVariant.quiet,
-        size: ConsoleButtonSize.regular,
-        onPressed: () => Navigator.pop(context),
-      ),
+      consoleDialogCancel(context, label: cancelLabel),
       for (final action in actions)
         ConsoleButton(
           label: action.label,
@@ -464,14 +470,7 @@ Future<T?> showConsoleSelection<T>(
           ),
       ],
     ),
-    actions: [
-      ConsoleButton(
-        label: 'Cancel',
-        variant: ConsoleButtonVariant.quiet,
-        size: ConsoleButtonSize.regular,
-        onPressed: () => Navigator.pop(context),
-      ),
-    ],
+    actions: [consoleDialogCancel(context)],
   ),
 );
 
@@ -568,21 +567,12 @@ Future<bool> showConsoleConfirmation(
       builder: (context) => ConsoleDialog(
         title: title,
         message: message,
-        actions: [
-          ConsoleButton(
-            label: 'Cancel',
-            size: ConsoleButtonSize.regular,
-            onPressed: () => Navigator.pop(context, false),
-          ),
-          ConsoleButton(
-            label: confirmLabel,
-            variant: danger
-                ? ConsoleButtonVariant.destructive
-                : ConsoleButtonVariant.primary,
-            size: ConsoleButtonSize.regular,
-            onPressed: () => Navigator.pop(context, true),
-          ),
-        ],
+        actions: consoleDialogActions(
+          context,
+          confirmLabel: confirmLabel,
+          danger: danger,
+          onConfirm: () => Navigator.pop(context, true),
+        ),
       ),
     ) ??
     false;
