@@ -1,5 +1,6 @@
 //! Destinations operations.
 
+use super::models::DestinationExtras;
 use super::*;
 
 /// How often the view goes out while a mixer is being read.
