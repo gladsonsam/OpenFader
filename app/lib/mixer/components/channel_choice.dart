@@ -213,6 +213,7 @@ class ChoiceBar extends StatelessWidget {
           'Color',
           Icons.palette_outlined,
           (anchor) => showAnchoredPopover<void>(
+            label: 'Color',
             anchor,
             (_) => _ColorPicker(controller, onDone: (e) => _say(context, e)),
           ),
@@ -225,6 +226,7 @@ class ChoiceBar extends StatelessWidget {
           'Groups',
           Icons.groups_outlined,
           (anchor) => showAnchoredPopover<void>(
+            label: 'Groups',
             anchor,
             (_) => _GroupPicker(controller, onDone: (e) => _say(context, e)),
           ),
@@ -542,6 +544,7 @@ class _ColorPicker extends StatelessWidget {
               label: color.label,
               child: Tooltip(
                 message: color.label,
+                excludeFromSemantics: true,
                 child: InkWell(
                   borderRadius: AppDesign.radius,
                   onTap: () async {

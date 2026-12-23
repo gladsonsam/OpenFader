@@ -135,7 +135,9 @@ class _PagesTab extends StatelessWidget {
 
   Future<void> _color(BuildContext anchor) async {
     // Null closes without a choice; -1 is no colour.
-    final color = await showAnchoredPopover<int>(anchor, (context) {
+    final color = await showAnchoredPopover<int>(label: 'Page color', anchor, (
+      context,
+    ) {
       final tapes = ConsolePalette.of(context).tapes;
       final now = controller.activeLayer.color;
       return Padding(
@@ -453,6 +455,7 @@ class _OtherMixers extends StatelessWidget {
     final palette = ConsolePalette.of(anchor);
     final page = controller.activeLayer;
     final from = await showAnchoredPopover<String>(
+      label: 'Use the one from',
       anchor,
       (popup) => SingleChildScrollView(
         primary: false,

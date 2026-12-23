@@ -321,7 +321,7 @@ Future<void> showMixerBuses(
     ]);
   }
 
-  final selected = await showAnchoredPopover<String>(context,
+  final selected = await showAnchoredPopover<String>(label: 'Mixes', context,
       (_) => ListenableBuilder(listenable: controller, builder: mixes),
       width: short ? 600 : 372);
   if (tool case final action?) {
@@ -460,9 +460,12 @@ class MixKey extends StatelessWidget {
         : Opacity(opacity: AppDesign.lastKnownOpacity, child: name);
     final key = ConsoleKey(
         label: row.name,
-        semanticLabel: row.remembered == null
-            ? semanticLabel
-            : '$semanticLabel, name from last time',
+        semanticLabel: [
+          semanticLabel,
+          if (row.remembered != null) 'name from last time',
+          if (row.muted && !semanticLabel.contains('muted')) 'muted',
+          if (row.insert) 'insert',
+        ].join(', '),
         width: double.infinity,
         height: height,
         horizontalPadding: AppDesign.spaceMd,

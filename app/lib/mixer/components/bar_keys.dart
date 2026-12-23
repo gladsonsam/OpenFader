@@ -337,10 +337,16 @@ class BarKey extends StatelessWidget {
     );
     final steps = item == BarItem.tools ? actions.onSnapshotSteps : null;
     if (steps == null) return key;
-    return Semantics(
-      onLongPressHint: 'Step snapshots',
-      onLongPress: steps,
-      child: GestureDetector(onLongPress: steps, child: key),
+    return MergeSemantics(
+      child: Semantics(
+        onLongPressHint: 'Step snapshots',
+        onLongPress: steps,
+        child: GestureDetector(
+          excludeFromSemantics: true,
+          onLongPress: steps,
+          child: key,
+        ),
+      ),
     );
   }
 }

@@ -601,6 +601,7 @@ class MixerEqPreview extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     button: true,
     label: '${channel.name} EQ',
+    value: compact && phantom == true ? '48V on' : null,
     child: Tooltip(
       message: 'Open ${channel.name} EQ',
       excludeFromSemantics: true,
