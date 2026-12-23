@@ -72,17 +72,17 @@ class RecorderClockWell extends StatelessWidget {
           child: Text(
             text,
             maxLines: 1,
-            style: TextStyle(
+            style: AppDesign.text(
               color: color,
-              fontFamily: _condensed,
-              fontSize: !hero
+              family: _condensed,
+              size: !hero
                   ? _clockSlimSize
                   : _short(context)
                   ? _clockHeroSizeShort
                   : _clockHeroSize,
-              fontWeight: FontWeight.w600,
+              weight: FontWeight.w600,
               height: 1,
-              fontFeatures: const [FontFeature.tabularFigures()],
+              features: const [FontFeature.tabularFigures()],
             ),
           ),
         ),

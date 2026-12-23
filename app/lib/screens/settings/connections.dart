@@ -120,11 +120,11 @@ class _SavedMixerRow extends StatelessWidget {
                   name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: AppDesign.font,
-                    fontSize: AppDesign.rowLabel,
+                  style: AppDesign.text(
+                    family: AppDesign.font,
+                    size: AppDesign.rowLabel,
                     height: wide ? 1.25 : 24 / 18,
-                    fontWeight: FontWeight.w500,
+                    weight: FontWeight.w500,
                     color: palette.text,
                   ),
                 ),
@@ -134,12 +134,12 @@ class _SavedMixerRow extends StatelessWidget {
                     addr,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontFamily: AppDesign.font,
-                      fontSize: AppDesign.body,
+                    style: AppDesign.text(
+                      family: AppDesign.font,
+                      size: AppDesign.body,
                       height: wide ? 1.4 : 1.5,
                       color: palette.mutedText,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                      features: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ],

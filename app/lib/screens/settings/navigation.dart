@@ -80,10 +80,10 @@ class _Sidebar extends StatelessWidget {
                                   Expanded(
                                     child: Text(
                                       s.label,
-                                      style: TextStyle(
-                                        fontFamily: AppDesign.font,
-                                        fontSize: AppDesign.controlLabel,
-                                        fontWeight: FontWeight.w500,
+                                      style: AppDesign.text(
+                                        family: AppDesign.font,
+                                        size: AppDesign.controlLabel,
+                                        weight: FontWeight.w500,
                                         color: s == active
                                             ? palette
                                                   .onAccent
@@ -134,10 +134,10 @@ class _OverviewBrand extends StatelessWidget {
                 SizedBox(width: 14),
                 Text(
                   'OpenFader',
-                  style: TextStyle(
-                    fontFamily: AppDesign.font,
-                    fontSize: AppDesign.controlLabel,
-                    fontWeight: FontWeight.w600,
+                  style: AppDesign.text(
+                    family: AppDesign.font,
+                    size: AppDesign.controlLabel,
+                    weight: FontWeight.w600,
                     color: ConsolePalette.of(context).text,
                   ),
                 ),
@@ -177,10 +177,10 @@ class _OverviewCard extends StatelessWidget {
                 Expanded(
                   child: Text(
                     section.label,
-                    style: TextStyle(
-                      fontFamily: AppDesign.font,
-                      fontSize: AppDesign.rowLabel,
-                      fontWeight: FontWeight.w500,
+                    style: AppDesign.text(
+                      family: AppDesign.font,
+                      size: AppDesign.rowLabel,
+                      weight: FontWeight.w500,
                       color: ConsolePalette.of(context).text,
                     ),
                   ),

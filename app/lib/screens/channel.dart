@@ -1034,10 +1034,10 @@ class _MenuRow extends StatelessWidget {
                   child: Text(
                     _tabLabels[tab]!,
                     maxLines: 1,
-                    style: TextStyle(
-                      fontFamily: AppDesign.font,
-                      fontSize: AppDesign.entryValue,
-                      fontWeight: FontWeight.w600,
+                    style: AppDesign.text(
+                      family: AppDesign.font,
+                      size: AppDesign.entryValue,
+                      weight: FontWeight.w600,
                       color: active
                           ? palette.accent
                           : off
@@ -1051,10 +1051,10 @@ class _MenuRow extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
                       status == null ? '' : status ? 'On' : 'Off',
-                      style: TextStyle(
-                        fontFamily: AppDesign.font,
-                        fontSize: AppDesign.smallLabel,
-                        fontWeight: FontWeight.w600,
+                      style: AppDesign.text(
+                        family: AppDesign.font,
+                        size: AppDesign.smallLabel,
+                        weight: FontWeight.w600,
                         color: palette.mutedText,
                       ),
                     ),
@@ -1155,10 +1155,10 @@ class _NavPreview extends StatelessWidget {
                     alignment: Alignment.centerRight,
                     child: Text(
                       '48V',
-                      style: TextStyle(
-                        fontFamily: AppDesign.font,
-                        fontSize: AppDesign.caption,
-                        fontWeight: FontWeight.w700,
+                      style: AppDesign.text(
+                        family: AppDesign.font,
+                        size: AppDesign.caption,
+                        weight: FontWeight.w700,
                         color: phantom ? palette.phantom : palette.textSubtle,
                       ),
                     ),
@@ -1286,10 +1286,10 @@ class _BottomCell extends StatelessWidget {
                 _tabLabels[tab]!,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: AppDesign.font,
-                  fontSize: AppDesign.body,
-                  fontWeight: FontWeight.w600,
+                style: AppDesign.text(
+                  family: AppDesign.font,
+                  size: AppDesign.body,
+                  weight: FontWeight.w600,
                   color: active ? palette.accent : palette.mutedText,
                 ),
               ),

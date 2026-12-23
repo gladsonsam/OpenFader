@@ -440,9 +440,9 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
                 ConsoleFitText(
                   [button.title],
                   leastSize: AppDesign.microText,
-                  style: const TextStyle(
-                    fontSize: AppDesign.body,
-                    fontWeight: FontWeight.w600,
+                  style: AppDesign.text(
+                    size: AppDesign.body,
+                    weight: FontWeight.w600,
                     height: 1.15,
                   ),
                 ),
@@ -506,9 +506,9 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
                 ConsoleFitText(
                   forms,
                   leastSize: AppDesign.microText,
-                  style: TextStyle(
-                    fontSize: size,
-                    fontWeight: weight,
+                  style: AppDesign.text(
+                    size: size,
+                    weight: weight,
                     height: 1.15,
                   ),
                 );
@@ -642,7 +642,7 @@ class ButtonStepIcons extends StatelessWidget {
               width: size + AppDesign.spaceXs,
               child: ConsoleFitText([
                 '+${steps.length - shown}',
-              ], style: const TextStyle(fontSize: AppDesign.minorText)),
+              ], style: AppDesign.text(size: AppDesign.minorText)),
             ),
         ],
       );

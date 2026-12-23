@@ -58,11 +58,11 @@ class _MixesDetail extends StatelessWidget {
                   children: [
                     Text(
                       'No mixes saved yet',
-                      style: TextStyle(
-                        fontFamily: AppDesign.font,
-                        fontSize: AppDesign.rowLabel,
+                      style: AppDesign.text(
+                        family: AppDesign.font,
+                        size: AppDesign.rowLabel,
                         height: wide ? 1.25 : 24 / 18,
-                        fontWeight: FontWeight.w500,
+                        weight: FontWeight.w500,
                         color: ConsolePalette.of(context).text,
                       ),
                     ),
@@ -203,10 +203,10 @@ class _MixRow extends StatelessWidget {
                   mix.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: AppDesign.font,
-                    fontSize: AppDesign.rowLabel,
-                    fontWeight: FontWeight.w500,
+                  style: AppDesign.text(
+                    family: AppDesign.font,
+                    size: AppDesign.rowLabel,
+                    weight: FontWeight.w500,
                     color: palette.text,
                   ),
                 ),
@@ -215,9 +215,9 @@ class _MixRow extends StatelessWidget {
                   mix.mixerModel,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: AppDesign.font,
-                    fontSize: AppDesign.body,
+                  style: AppDesign.text(
+                    family: AppDesign.font,
+                    size: AppDesign.body,
                     color: palette.mutedText,
                   ),
                 ),

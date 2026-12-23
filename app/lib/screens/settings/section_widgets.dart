@@ -29,11 +29,11 @@ class _Section extends StatelessWidget {
           ),
           child: Text(
             title,
-            style: TextStyle(
-              fontFamily: AppDesign.font,
-              fontSize: wide ? 18 : 17,
+            style: AppDesign.text(
+              family: AppDesign.font,
+              size: wide ? 18 : 17,
               height: 1.3,
-              fontWeight: FontWeight.w500,
+              weight: FontWeight.w500,
               color: palette.mutedText,
             ),
           ),
@@ -78,9 +78,9 @@ class _Note extends StatelessWidget {
       padding: EdgeInsets.fromLTRB(4, wide ? 14 : 12, 4, 0),
       child: Text(
         text,
-        style: TextStyle(
-          fontFamily: AppDesign.font,
-          fontSize: wide ? 14 : 14,
+        style: AppDesign.text(
+          family: AppDesign.font,
+          size: wide ? 14 : 14,
           height: wide ? 1.5 : 22 / 15,
           color: ConsolePalette.of(context).panFill,
         ),
@@ -151,12 +151,12 @@ class _ValueText extends StatelessWidget {
       text,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        fontFamily: AppDesign.font,
-        fontSize: wide ? 17 : 16,
+      style: AppDesign.text(
+        family: AppDesign.font,
+        size: wide ? 17 : 16,
         height: wide ? 1.3 : 24 / 18,
         color: ConsolePalette.of(context).mutedText,
-        fontFeatures: const [FontFeature.tabularFigures()],
+        features: const [FontFeature.tabularFigures()],
       ),
     );
   }

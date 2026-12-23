@@ -61,15 +61,15 @@ class U4SceneButton extends StatelessWidget {
                     children: [
                       TextSpan(
                         text: num.isEmpty ? '' : '$num  ',
-                        style: TextStyle(
-                            fontSize: AppDesign.body,
+                        style: AppDesign.text(
+                            size: AppDesign.body,
                             color: ConsolePalette.of(context).textSubtle),
                       ),
                       TextSpan(
                         text: name,
-                        style: TextStyle(
-                            fontSize: AppDesign.body,
-                            fontWeight: FontWeight.w600,
+                        style: AppDesign.text(
+                            size: AppDesign.body,
+                            weight: FontWeight.w600,
                             color: ConsolePalette.of(context).text),
                       ),
                     ],

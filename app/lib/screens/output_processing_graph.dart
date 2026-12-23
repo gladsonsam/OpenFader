@@ -240,7 +240,7 @@ class _GraphPainter extends CustomPainter {
         final text = TextPainter(
           text: TextSpan(
             text: band.id,
-            style: TextStyle(color: palette.text, fontSize: AppDesign.caption),
+            style: AppDesign.text(color: palette.text, size: AppDesign.caption),
           ),
           textDirection: TextDirection.ltr,
         )..layout();
