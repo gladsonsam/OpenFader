@@ -1021,7 +1021,9 @@ impl Engine {
                 .await;
                 let accepted = result.is_ok();
                 let mut message = result.err().map(|error| error.to_string());
+                // A receipt already carries the value that was read back.
                 if accepted
+                    && applied.is_none()
                     && self.active_drv().destination_controls().iter().any(|row| {
                         row.target == target
                             && row.id == control
