@@ -851,11 +851,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         message: error ?? (failed ? 'The mixer did not answer.' : hint),
         failed: failed,
         actions: [
-          ConsoleButton(
-            label: 'Connections',
-            variant: ConsoleButtonVariant.secondary,
-            onPressed: _leaveView,
-          ),
+          // Someone who joined for one mix has no other mixer to go to.
+          if (failed || !_lastView!.personal.assigned)
+            ConsoleButton(
+              label: 'Connections',
+              variant: ConsoleButtonVariant.secondary,
+              onPressed: _leaveView,
+            ),
           if (failed || hint.isNotEmpty)
             ConsoleButton(
               label: 'Try again',

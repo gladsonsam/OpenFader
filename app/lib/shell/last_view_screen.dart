@@ -77,15 +77,13 @@ class LastViewScreen extends StatelessWidget {
                 child: DecoratedBox(
                   position: DecorationPosition.foreground,
                   decoration: BoxDecoration(
-                    color: ConsolePalette.of(context).background.withValues(
-                      alpha: 1 - AppDesign.lastKnownOpacity,
-                    ),
+                    color: ConsolePalette.of(context).background
+                        .withValues(alpha: 1 - AppDesign.lastKnownOpacity),
                   ),
                   // A scrollbar that is not shown still draws the page again.
                   child: ScrollConfiguration(
-                    behavior: ScrollConfiguration.of(
-                      context,
-                    ).copyWith(scrollbars: false),
+                    behavior: ScrollConfiguration.of(context)
+                        .copyWith(scrollbars: false),
                     child: _LastMixer(view),
                   ),
                 ),
@@ -107,9 +105,8 @@ class _NoteLayer extends StatelessWidget {
   final LastViewNote note;
   const _NoteLayer(this.note);
 
-  String get _step => note.count.isEmpty
-      ? note.step
-      : '${note.step}, ${note.count}';
+  String get _step =>
+      note.count.isEmpty ? note.step : '${note.step}, ${note.count}';
 
   @override
   Widget build(BuildContext context) => Stack(
@@ -160,15 +157,14 @@ class _NoteLayer extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
-        ConsoleText(
-          message.isEmpty
-              ? 'Last known view. Controls unlock when the mixer answers.'
-              : message,
-          role: ConsoleTextRole.body,
-          tone: ConsoleTextTone.muted,
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-        ),
+        if (message.isNotEmpty)
+          ConsoleText(
+            message,
+            role: ConsoleTextRole.body,
+            tone: ConsoleTextTone.muted,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
       ],
     );
     final stacked =
@@ -193,7 +189,10 @@ class _NoteLayer extends StatelessWidget {
               )
             : Row(
                 spacing: AppDesign.spaceMd,
-                children: [Expanded(child: text), ...actions],
+                children: [
+                  Expanded(child: text),
+                  ...actions,
+                ],
               ),
       ),
     );
@@ -217,9 +216,7 @@ class _LastMixer extends StatelessWidget {
           store: view.personal,
           onSettings: () {},
           onLeave: () {},
-          tools: [
-            if (!mixer.store.accessLocked) MonitorChannelsButton(mixer),
-          ],
+          tools: [if (!mixer.store.accessLocked) MonitorChannelsButton(mixer)],
           readout: ConsoleText(
             'My mix · ${view.personal.name}',
             role: ConsoleTextRole.sectionTitle,
