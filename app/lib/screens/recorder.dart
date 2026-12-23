@@ -575,7 +575,10 @@ class RecorderPage extends StatefulWidget {
     required this.onTools,
     required this.mixerName,
   });
-  final VoidCallback onMixer, onFx, onSettings, onTools;
+  final VoidCallback onMixer, onSettings, onTools;
+
+  /// Opens the effects; null while the mixer has none for this device.
+  final VoidCallback? onFx;
   final String mixerName;
   final RecorderStore store;
   final NativeLibraryStore nativeStore;
@@ -1152,6 +1155,21 @@ class _RecorderPageState extends State<RecorderPage> {
     };
   }
 
+  /// Whether takes can be tied to snapshots of the connected mixer from here.
+  bool get _linksSnapshots {
+    final native = widget.nativeStore;
+    final view = native.nativeLibrary;
+    return store.canAdminRemote &&
+        native.nativeWritable &&
+        (view?.connected != true || view!.supports('recall'));
+  }
+
+  /// False once the recorder computer says that it cannot play takes.
+  bool get _playbackOffered {
+    final caps = store.state['capabilities'];
+    return caps is! Map || caps['prepare_playback'] != false;
+  }
+
   String? get _playbackUnavailableReason {
     final caps = store.state['capabilities'];
     if (caps is Map && caps['prepare_playback'] == true) return null;
@@ -1670,14 +1688,6 @@ class _RecorderPageState extends State<RecorderPage> {
   Future<void> _openTakes(String? currentId) async {
     final s = store.state;
     final live = s['input_mode'] == 'live' && s['transport'] == 'stopped';
-    final transfer = !kIsWeb && store.canAdminRemote && _localTransferAvailable;
-    final canLink =
-        store.canAdminRemote &&
-        !_editingLink &&
-        !_startingPlay &&
-        !store.pending &&
-        live &&
-        widget.nativeStore.nativeWritable;
     final choice = await showRecorderTakes(
       context,
       store: store,
@@ -1685,6 +1695,9 @@ class _RecorderPageState extends State<RecorderPage> {
       nameOf: _takeName,
       dateOf: (take) => _takeDate(take['id']),
       durationOf: (take) => _hms(take['duration_frames'], take['sample_rate']),
+      transfers: _localTransferAvailable,
+      snapshots: _linksSnapshots,
+      recovers: store.canAdminRemote,
       reasons: RecorderTakeReasons(
         open: store.pending
             ? 'Waiting for the recorder…'
@@ -1693,20 +1706,16 @@ class _RecorderPageState extends State<RecorderPage> {
             : !live
             ? 'Return to live inputs and stop playback to open another take.'
             : null,
-        importTake: !transfer
-            ? 'Import and export are available on the recorder computer.'
-            : _transferBusy || !live || store.pending
+        importTake: _transferBusy || !live || store.pending
             ? 'Return to live inputs to import.'
             : null,
-        export: !transfer
-            ? 'Import and export are available on the recorder computer.'
-            : _transferBusy || !live || store.pending
+        export: _transferBusy || !live || store.pending
             ? 'Return to live inputs to export.'
             : null,
-        linkSnapshot: canLink ? null : 'Linking needs the local recorder and a writable mixer connection.',
-        recover: _canPrepare && store.canAdminRemote
-            ? null
-            : 'Recovery needs the local recorder with live inputs.',
+        linkSnapshot: _editingLink || _startingPlay || store.pending || !live
+            ? 'Return to live inputs to link a snapshot.'
+            : null,
+        recover: _canPrepare ? null : 'Return to live inputs to recover.',
       ),
     );
     if (!mounted || choice == null) return;
@@ -1753,6 +1762,9 @@ class _RecorderPageState extends State<RecorderPage> {
     required bool canExport,
   }) async {
     final s0 = store.state;
+    final caps = s0['capabilities'] is Map
+        ? s0['capabilities'] as Map
+        : const {};
     final complete = take?['complete'] == true;
     final linked = take != null && _snapshotLinks.containsKey(take['id']);
     final editing = _startingPlay || _editingLink;
@@ -1795,42 +1807,36 @@ class _RecorderPageState extends State<RecorderPage> {
       if (take != null && !recording) ...[
         if (complete) _menuItem('details', 'Take details'),
         if (prepared) ...[
-          _menuItem(
-            'goto',
-            'Go to time',
-            enabled: canSeek,
-            reason: 'Seeking is unavailable for this playback session.',
-          ),
-          _menuItem(
-            'loop',
-            'Loop range',
-            enabled: canLoop,
-            reason: 'Looping is unavailable for this playback session.',
-          ),
+          if (caps['seek'] == true)
+            _menuItem('goto', 'Go to time', enabled: canSeek),
+          if (caps['loop'] == true)
+            _menuItem('loop', 'Loop range', enabled: canLoop),
           if (hasLoop) _menuItem('clear_loop', 'Clear loop', enabled: enabled),
         ],
         if (complete) ...[
-          _menuItem(
-            'export',
-            'Export take',
-            enabled: canExport,
-            reason: 'Needs the recorder computer with live inputs.',
-          ),
-          _menuItem(
-            'snapshot',
-            linked ? 'Change linked snapshot' : 'Link mixer snapshot',
-            enabled: enabled && !editing && !recording && !soundcheck,
-            reason: 'Needs live inputs and a writable mixer connection.',
-          ),
-          if (linked) ...[
+          if (_localTransferAvailable)
+            _menuItem(
+              'export',
+              'Export take',
+              enabled: canExport,
+              reason: 'Return to live inputs first.',
+            ),
+          if (_linksSnapshots)
+            _menuItem(
+              'snapshot',
+              linked ? 'Change linked snapshot' : 'Link mixer snapshot',
+              enabled: enabled && !editing && !soundcheck,
+              reason: 'Return to live inputs first.',
+            ),
+          if (linked && _linksSnapshots)
             _menuItem(
               'recall',
               'Recall linked snapshot…',
               enabled: _safeToRecall && !editing,
-              reason: 'Needs live inputs and a verified mixer.',
+              reason: 'Return to live inputs first.',
             ),
+          if (linked && store.canAdminRemote)
             _menuItem('unlink', 'Remove snapshot link', enabled: !editing),
-          ],
         ],
         _menuItem(
           'delete',
@@ -1842,7 +1848,7 @@ class _RecorderPageState extends State<RecorderPage> {
       if ((soundcheck || recovery) && !manualRestore)
         _menuItem('return', 'Return to live', enabled: enabled),
       const PopupMenuDivider(),
-      _menuItem('fx', 'Effects'),
+      if (widget.onFx != null) _menuItem('fx', 'Effects'),
       _menuItem('settings', 'Settings'),
       _menuItem('tools', 'Workspace tools'),
     ]);
@@ -1921,7 +1927,7 @@ class _RecorderPageState extends State<RecorderPage> {
       case 'return':
         await _returnLive();
       case 'fx':
-        widget.onFx();
+        widget.onFx?.call();
       case 'settings':
         widget.onSettings();
       case 'tools':
@@ -2162,20 +2168,21 @@ class _RecorderPageState extends State<RecorderPage> {
               unavailableReason: 'Return to live inputs to record.',
             ),
           ),
-          modeKey(
-            ConsoleKey(
-              label: 'Playback',
-              section: true,
-              toggle: true,
-              on: playbackView,
-              onPressed: playbackView
-                  ? () {}
-                  : recording
-                  ? null
-                  : () => setState(() => _playbackView = true),
-              unavailableReason: 'Stop recording to open playback.',
+          if (playbackView || _playbackOffered)
+            modeKey(
+              ConsoleKey(
+                label: 'Playback',
+                section: true,
+                toggle: true,
+                on: playbackView,
+                onPressed: playbackView
+                    ? () {}
+                    : recording
+                    ? null
+                    : () => setState(() => _playbackView = true),
+                unavailableReason: 'Stop recording to open playback.',
+              ),
             ),
-          ),
           if (!tight)
             Expanded(
               child: ConsoleNoticeSlot(
@@ -2373,7 +2380,8 @@ class _RecorderPageState extends State<RecorderPage> {
               unavailableReason: 'Waiting for the recorder…',
             ),
           ),
-          tight ? Expanded(child: soundcheckKey) : soundcheckKey,
+          if (soundcheck || _playbackOffered)
+            tight ? Expanded(child: soundcheckKey) : soundcheckKey,
         ];
         header = RecorderHeaderBar(
           sections: [
@@ -2529,21 +2537,6 @@ class _RecorderPageState extends State<RecorderPage> {
                   child: ConsoleText(_transferLabel ?? 'Transferring take…'),
                 ),
               ],
-            ),
-          ),
-        if (playbackView &&
-            prepared &&
-            (caps['seek'] != true || caps['loop'] != true))
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXl),
-            child: ConsoleText(
-              caps['seek'] != true && caps['loop'] != true
-                  ? 'Seeking and looping are unavailable for this playback session.'
-                  : caps['seek'] != true
-                  ? 'Seeking is unavailable for this playback session.'
-                  : 'Looping is unavailable for this playback session.',
-              role: ConsoleTextRole.caption,
-              tone: ConsoleTextTone.muted,
             ),
           ),
         ConsoleFeedback(
@@ -2719,7 +2712,7 @@ class _RecorderPageState extends State<RecorderPage> {
             ConsoleText(
               _localTransferAvailable
                   ? 'Import audio for playback or choose a saved take.'
-                  : 'Choose a saved take. Import is available on the recorder computer.',
+                  : 'Choose a saved take.',
               tone: ConsoleTextTone.muted,
             ),
             const SizedBox(height: AppDesign.spaceLg),
@@ -3129,9 +3122,12 @@ class _WebHostingSettingsState extends State<_WebHostingSettings> {
   }
 
   void _onStore() {
+    final status = widget.store.remoteStatus;
+    final browser =
+        status['web_enabled'] == true || status['web_assets_available'] == true;
     final error =
         widget.store.remoteError ??
-        widget.store.remoteStatus['web_reason'] as String?;
+        (browser ? status['web_reason'] as String? : null);
     if (error != null && error != _lastError) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) showConsoleFeedback(context, error);
@@ -3156,55 +3152,55 @@ class _WebHostingSettingsState extends State<_WebHostingSettings> {
         (status['web_urls'] as List?)?.whereType<String>().toList() ??
         const <String>[];
     final address = urls.firstOrNull;
-    final reason = status['web_reason'] as String?;
     return ConsoleSectionColumn(
       children: [
-        ConsolePreferenceRow(
-          label: 'Browser access',
-          description: !enabled && !available
-              ? reason ?? 'Browser app unavailable'
-              : null,
-          trailing: ConsoleSwitch(
+        // Without the browser app there is nothing to switch on.
+        if (enabled || available)
+          ConsolePreferenceRow(
             label: 'Browser access',
-            value: enabled,
-            onChanged: store.remotePending || !enabled && !available
-                ? null
-                : (on) => store.remoteAction(on ? 'web_enable' : 'web_disable'),
+            trailing: ConsoleSwitch(
+              label: 'Browser access',
+              value: enabled,
+              onChanged: store.remotePending
+                  ? null
+                  : (on) =>
+                        store.remoteAction(on ? 'web_enable' : 'web_disable'),
+            ),
           ),
-        ),
-        ConsoleSectionRow(
-          children: [
-            Expanded(
-              child: Container(
-                alignment: Alignment.centerLeft,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceMd,
-                ),
-                child: ConsoleText(
-                  address ?? 'No address yet',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  tone: address == null
-                      ? ConsoleTextTone.muted
-                      : ConsoleTextTone.normal,
+        if (enabled)
+          ConsoleSectionRow(
+            children: [
+              Expanded(
+                child: Container(
+                  alignment: Alignment.centerLeft,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDesign.spaceMd,
+                  ),
+                  child: ConsoleText(
+                    address ?? 'No address yet',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    tone: address == null
+                        ? ConsoleTextTone.muted
+                        : ConsoleTextTone.normal,
+                  ),
                 ),
               ),
-            ),
-            ConsoleIconKey(
-              label: 'Copy browser address',
-              icon: Icons.copy,
-              onPressed: address == null
-                  ? null
-                  : () async {
-                      await Clipboard.setData(ClipboardData(text: address));
-                      if (context.mounted) {
-                        showConsoleFeedback(context, 'Address copied');
-                      }
-                    },
-              unavailableReason: 'Switch browser access on first',
-            ),
-          ],
-        ),
+              ConsoleIconKey(
+                label: 'Copy browser address',
+                icon: Icons.copy,
+                onPressed: address == null
+                    ? null
+                    : () async {
+                        await Clipboard.setData(ClipboardData(text: address));
+                        if (context.mounted) {
+                          showConsoleFeedback(context, 'Address copied');
+                        }
+                      },
+                unavailableReason: 'No address yet',
+              ),
+            ],
+          ),
         ConsoleKey(
           label: 'Access settings',
           icon: Icons.phonelink_lock,

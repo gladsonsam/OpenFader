@@ -2,6 +2,7 @@ import 'dart:io' show File, Platform;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/painting.dart' show Rect;
 import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:path_provider/path_provider.dart';
@@ -36,7 +37,8 @@ class ShellLayoutFileStore implements LayoutFileStore {
   bool get hasPrevious => _prefs.hasPreviousLayout(_mixer.mixerScope);
 
   @override
-  bool get canShare => Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
+  bool get canShare =>
+      !kIsWeb && (Platform.isAndroid || Platform.isIOS || Platform.isMacOS);
 
   void _check() {
     if (unavailable case final reason?) throw StateError('$reason.');

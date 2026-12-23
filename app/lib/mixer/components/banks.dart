@@ -59,26 +59,34 @@ Future<void> showMixerLayout(BuildContext context, MixerController controller,
   if (context.mounted) action?.call();
 }
 
+/// Whether the mixer has [tool] and the host lets this device use it. A
+/// device with limits can only group what it is shown.
+bool _offers(MixerController controller, String tool) =>
+    controller.store.engine.offers(tool) &&
+    (const {'monitor_groups', 'local_groups'}.contains(tool) ||
+        controller.store.engine.clientPolicy?.allowsSharedChanges != false);
+
+bool _offersGain(MixerController controller) =>
+    controller.store.gainFadersOffered &&
+    controller.store.engine.clientPolicy?.allowsChannels != false;
+
 /// Whether the connected mixer has any of the tools for a mix.
-bool hasMixTools(MixerController controller) {
-  final store = controller.store;
-  return store.gainFadersOffered ||
-      const [
-        'mix_copy',
-        'monitor_presets',
-        'monitor_groups',
-        'local_groups',
-        'send_taps',
-        'mix_draft',
-      ].any(store.engine.offers);
-}
+bool hasMixTools(MixerController controller) =>
+    _offersGain(controller) ||
+    const [
+      'mix_copy',
+      'monitor_presets',
+      'monitor_groups',
+      'local_groups',
+      'send_taps',
+      'mix_draft',
+    ].any((tool) => _offers(controller, tool));
 
 /// What can be done with the mix on the faders. A tool that is not for this
 /// mix or this mixer is left out.
 Future<void> showMixTools(
     BuildContext context, MixerController controller) async {
   final store = controller.store;
-  final engine = store.engine;
   final epoch = store.connectionEpoch;
   final copyMenu = store.inspectMixCopy();
   final Future<Object?> groupMenu = store.sendsOnFaders
@@ -101,7 +109,7 @@ Future<void> showMixTools(
   List<(String, IconData, Future<void> Function()?)> tools(
           MixCopyMenu? copy, Object? groups, SendTapMenu? taps) =>
       [
-        if (engine.offers('mix_copy')) (
+        if (_offers(controller, 'mix_copy')) (
           'Copy mix',
           Icons.copy_outlined,
           copy != null &&
@@ -114,7 +122,7 @@ Future<void> showMixTools(
                 }
               : null
         ),
-        if (engine.offers('monitor_presets')) (
+        if (_offers(controller, 'monitor_presets')) (
           'Presets',
           Icons.bookmarks_outlined,
           copy != null && store.monitorPresetsCurrent(copy)
@@ -125,7 +133,7 @@ Future<void> showMixTools(
                 }
               : null
         ),
-        if (engine.offers(
+        if (_offers(controller,
             store.sendsOnFaders ? 'monitor_groups' : 'local_groups')) (
           'Groups',
           Icons.groups_outlined,
@@ -135,7 +143,7 @@ Future<void> showMixTools(
                   ? () => showMonitorGroups(context, controller, groups)
                   : null
         ),
-        if (engine.offers('send_taps') && store.sendsOnFaders) (
+        if (_offers(controller, 'send_taps') && store.sendsOnFaders) (
           'Tap points',
           Icons.call_split,
           taps != null &&
@@ -144,7 +152,7 @@ Future<void> showMixTools(
               ? () => showSendTaps(context, store, taps)
               : null
         ),
-        if (engine.offers('mix_draft') &&
+        if (_offers(controller, 'mix_draft') &&
             store.masterProcessingTarget == 'main') (
           'Mix draft',
           Icons.edit_note_outlined,
@@ -158,7 +166,7 @@ Future<void> showMixTools(
                 }
               : null
         ),
-        if (store.gainFadersAvailable) (
+        if (_offersGain(controller) && store.gainFadersAvailable) (
           'Gain',
           Icons.mic_none,
           () => showGainFaders(context, controller)

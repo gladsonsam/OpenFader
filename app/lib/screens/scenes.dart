@@ -142,17 +142,16 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     if (!_ready || !store.validateActionContext(captured)) return;
     final unavailable = store.fullRecallUnavailable;
     final choice = await showAnchoredMenu<String>(anchor, [
-      PopupMenuItem(
+      if (store.canRecall)
+        PopupMenuItem(
           enabled: unavailable == null,
           value: 'recall',
           child: Text(unavailable != null
               ? 'Recall · $unavailable'
               : entry == null ? 'Recall scene' : 'Recall snapshot')),
-      if (store.selectiveRecallOffered)
-        PopupMenuItem(
-            enabled: store.canRecall,
-            value: 'inputs',
-            child: const Text('Selective recall…')),
+      if (store.selectiveRecallOffered && store.canRecall)
+        const PopupMenuItem(
+            value: 'inputs', child: Text('Selective recall…')),
       if (entry == null &&
           store.showOrderSupported &&
           store.showScenes.length > 1)
@@ -255,8 +254,9 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                     Text(position.toString().padLeft(2, '0'),
                         style: TextStyle(color: palette.mutedText))
                   else
-                    Icon(Icons.layers_outlined, size: 19, color: palette.mutedText),
-                  const SizedBox(width: 12),
+                    Icon(Icons.layers_outlined,
+                        size: AppDesign.iconSize, color: palette.mutedText),
+                  const SizedBox(width: AppDesign.spaceMd),
                   Expanded(
                       child: ConsoleShrink(child: Text(name,
                           maxLines: 1,
@@ -268,10 +268,11 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                     Icon(Icons.check,
                         color: palette.accent,
                         semanticLabel: 'Current snapshot',
-                        size: 19),
+                        size: AppDesign.iconSize),
                   if (widget.store.showLibraryActions) ...[
-                    const SizedBox(width: 10),
-                    Icon(Icons.more_horiz, color: palette.mutedText, size: 21),
+                    const SizedBox(width: AppDesign.spaceSm),
+                    Icon(Icons.more_horiz,
+                        color: palette.mutedText, size: AppDesign.iconSize),
                   ],
                 ])))));
   }

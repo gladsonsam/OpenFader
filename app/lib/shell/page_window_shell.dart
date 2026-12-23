@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import '../boot/boot_controller.dart';
 import '../boot/launch_screen.dart';
 import '../desktop/page_windows.dart';
-import '../mixer/components/banks.dart' show hasMixTools;
 import '../mixer/components/bar_keys.dart';
 import '../mixer/components/meter.dart';
 import '../mixer/components/toolbar.dart';
@@ -22,6 +21,7 @@ import '../state/app_store.dart';
 import '../ui/console.dart';
 import '../widgets/native_library.dart' show snapshotStepShortcut;
 import 'button_targets.dart';
+import 'closed_keys.dart';
 import 'control_notices.dart';
 import 'fx_store.dart';
 import 'scenes_store.dart';
@@ -234,14 +234,8 @@ class _PageWindowShellState extends State<PageWindowShell>
       absent: {
         BarItem.talkback,
         BarItem.monitor,
-        // What the mixer does not have, as in the main window.
-        if (known && engine.fx.isEmpty && engine.fxSlotCount == 0)
-          BarItem.effects,
-        if (known &&
-            (engine.routingCaps['supported'] == false ||
-                engine.clientPolicy?.allowsPatching == false))
-          BarItem.routing,
-        if (known && !hasMixTools(_mixer)) BarItem.mixTools,
+        // As in the main window.
+        ...?closedKeys(_mixer),
       },
       // The main window does not know which channels are chosen here.
       sharedSettings: false,

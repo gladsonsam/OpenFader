@@ -117,7 +117,7 @@ class WorkspaceHome extends StatelessWidget {
                               BarItem.solo,
                               BarItem.connections,
                             ])
-                              item(key),
+                              if (!absent.contains(key)) item(key),
                             if (setups) item(BarItem.setups),
                             if (onMidi != null)
                               tile('MIDI', Icons.piano_outlined, onMidi),

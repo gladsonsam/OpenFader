@@ -28,30 +28,38 @@ class FxPresetActions extends StatelessWidget {
       );
       return;
     }
+    // An effect without values has nothing to keep.
+    final keeps = captured.slot?.fields.isEmpty != true;
+    // Not every algorithm has a known start.
+    final resets =
+        captured.canReset &&
+        (captured.slot != null ? keeps : store.resetFxError(captured) == null);
     final action = await showAnchoredMenu<String>(anchor, [
-      PopupMenuItem(
-        value: 'store',
-        enabled: store.fxPresetCaptureError(captured) == null,
-        child: Tooltip(
-          message: store.fxPresetCaptureError(captured) ?? '',
-          child: const Text('Store'),
+      if (keeps)
+        PopupMenuItem(
+          value: 'store',
+          enabled: store.fxPresetCaptureError(captured) == null,
+          child: Tooltip(
+            message: store.fxPresetCaptureError(captured) ?? '',
+            child: const Text('Store'),
+          ),
         ),
-      ),
       const PopupMenuItem(value: 'library', child: Text('Recall / Manage')),
-      PopupMenuItem(
-        value: 'copy',
-        enabled: store.fxPresetCaptureError(captured) == null,
-        child: Tooltip(
-          message: store.fxPresetCaptureError(captured) ?? '',
-          child: const Text('Copy'),
+      if (keeps)
+        PopupMenuItem(
+          value: 'copy',
+          enabled: store.fxPresetCaptureError(captured) == null,
+          child: Tooltip(
+            message: store.fxPresetCaptureError(captured) ?? '',
+            child: const Text('Copy'),
+          ),
         ),
-      ),
       PopupMenuItem(
         value: 'paste',
         enabled: store.canPasteFxPreset(captured),
         child: const Text('Paste'),
       ),
-      if (captured.canReset)
+      if (resets)
         PopupMenuItem<String>(
           value: 'reset',
           enabled: store.resetFxError(captured) == null,

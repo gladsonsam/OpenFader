@@ -1,6 +1,7 @@
 part of '../settings.dart';
 
 class _Sidebar extends StatelessWidget {
+  final List<SettingsSection> sections;
   final SettingsSection active;
   final ValueChanged<SettingsSection> onSelect;
   final Widget search;
@@ -10,6 +11,7 @@ class _Sidebar extends StatelessWidget {
   final VoidCallback onHome;
   final Future<void> Function()? onQuit;
   const _Sidebar({
+    required this.sections,
     required this.active,
     required this.onSelect,
     required this.onHome,
@@ -50,7 +52,7 @@ class _Sidebar extends StatelessWidget {
                       ],
                       ConsoleSections(
                         children: [
-                          for (final s in SettingsSection.values)
+                          for (final s in sections)
                             _SectionRow(
                               icon: s.icon,
                               label: s.label,

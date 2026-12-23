@@ -37,6 +37,8 @@ class _DataDetail extends StatelessWidget {
             },
           ),
         );
+    // A browser keeps no files of its own.
+    final files = store.mixes.unavailableReason == null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -44,31 +46,30 @@ class _DataDetail extends StatelessWidget {
           first: true,
           title: 'On this device',
           children: [
-            _PrefRow(
-              label: 'Local mixes',
-              trailing: _ValueText('${store.mixes.mixes.length}'),
-            ),
+            if (files)
+              _PrefRow(
+                label: 'Local mixes',
+                trailing: _ValueText('${store.mixes.mixes.length}'),
+              ),
             _PrefRow(
               label: 'Saved mixers',
               trailing: _ValueText('${store.recents.items.length}'),
             ),
-            _PrefRow(
-              label: 'App storage',
-              trailing: FutureBuilder<int>(
-                future: store.appStorageBytes(),
-                builder: (context, snap) => _ValueText(
-                  snap.hasError
-                      ? 'Unavailable'
-                      : (snap.hasData ? _bytes(snap.data!) : 'Calculating'),
+            if (files)
+              _PrefRow(
+                label: 'App storage',
+                trailing: FutureBuilder<int>(
+                  future: store.appStorageBytes(),
+                  builder: (context, snap) =>
+                      _ValueText(snap.hasData ? _bytes(snap.data!) : '–'),
                 ),
               ),
-            ),
           ],
         ),
         _Section(
           title: 'Manage data',
           children: [
-            action(
+            if (files) action(
                 label: 'Clear cache',
                 title: 'Clear cache?',
                 body: () =>
@@ -106,7 +107,7 @@ class _DataDetail extends StatelessWidget {
                 confirmLabel: 'Delete layouts',
                 run: store.deleteLayouts,
                 done: 'Layouts deleted'),
-            action(
+            if (files) action(
                 label: 'Delete local mixes',
                 danger: true,
                 title: 'Delete local mixes?',

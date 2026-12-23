@@ -77,6 +77,9 @@ abstract class SettingsStore extends ChangeNotifier {
   RecentMixers get recents;
   LocalMixStore get mixes;
   bool get mixerConnected;
+
+  /// Whether this device may set up the mixer that is open.
+  bool get mixerSetupOpen;
   String? get exclusiveSoloScope;
   StoredLanStore get storedLan;
   SetupActionStore get setup;
@@ -154,8 +157,31 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
   final _query = TextEditingController();
   final _target = ValueNotifier<String?>(null);
 
-  List<_Found> get _found =>
-      _findSettings(_query.text, widget.store, widget.desktop != null);
+  /// The sections with something in them. An open one stays while its mixer
+  /// is away.
+  List<SettingsSection> _sections({required bool wide}) => [
+    for (final section in SettingsSection.values)
+      if (section == (wide ? _sel : _page) || _offered(section)) section,
+  ];
+
+  bool _offered(SettingsSection section) => switch (section) {
+    SettingsSection.layout => widget.onEditLayout != null,
+    SettingsSection.mixer => widget.store.mixerSetupOpen,
+    SettingsSection.mixes =>
+      widget.store.mixes.unavailableReason == null ||
+          widget.store.layouts.unavailable == null ||
+          widget.store.layouts.hasPrevious,
+    _ => true,
+  };
+
+  List<_Found> get _found => [
+    for (final found in _findSettings(
+      _query.text,
+      widget.store,
+      widget.desktop != null,
+    ))
+      if (_offered(found.section)) found,
+  ];
 
   void _openFound(_Found found) {
     _query.clear();
@@ -220,7 +246,8 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
     }
     // Opened with a mixer this one goes to the mixer itself.
     if (_page == SettingsSection.layout) _place._page = null;
-    if (_sel == SettingsSection.layout) {
+    if (_sel == SettingsSection.layout || !_offered(_sel)) {
+      if (_page == _sel) _place._page = null;
       _place._section = SettingsSection.connections;
     }
     _query.addListener(() => setState(() {}));
@@ -447,6 +474,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _Sidebar(
+                sections: _sections(wide: true),
                 active: _sel,
                 onSelect: _select,
                 onHome: widget.onHome,
@@ -496,7 +524,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                       ],
                       ConsoleSections(
                         children: [
-                          for (final s in SettingsSection.values)
+                          for (final s in _sections(wide: false))
                             _SectionRow(
                               icon: s.icon,
                               label: s.label,

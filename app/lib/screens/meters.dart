@@ -197,7 +197,7 @@ class _U4MetersPageState extends State<U4MetersPage> {
                         openChannel: widget.openChannel,
                         height: height,
                       )
-                    else
+                    else if (group.collapsedReason != null)
                       _CollapsedGroup(group: group),
                   if (groups.isEmpty && !store.online)
                     const Padding(
@@ -661,7 +661,7 @@ class _CollapsedGroup extends StatelessWidget {
                 color: palette.mutedText,
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: AppDesign.spaceSm),
             Expanded(
               child: ConsoleShrink(child: Text(
                 reason,

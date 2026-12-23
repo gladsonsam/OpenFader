@@ -1317,9 +1317,8 @@ class _OverviewPainter extends CustomPainter {
   bool shouldRepaint(covariant _OverviewPainter old) => true;
 }
 
-/// Track header: colour stripe, number, name and, for the selected track, the
-/// mute/solo keys. The recorder host has no per-track mute or solo, so those
-/// keys are shown unavailable with the reason instead of pretending to work.
+/// Track header: colour stripe, number and name. The recorder has no mute or
+/// solo for one track, so there are no keys for them.
 class _LaneHeader extends StatelessWidget {
   const _LaneHeader({
     required this.palette,

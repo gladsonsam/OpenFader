@@ -47,6 +47,10 @@ class _GroupsState extends State<_Groups> {
   bool loading = false, saving = false, moving = false, stopping = false;
   bool current = true;
   Set<String> blocked = {};
+
+  /// Rows the list of members has shown. They stay while it is open, so that
+  /// nothing moves under a finger.
+  final _listed = <String>{};
   bool get busy => loading || saving || moving;
   MonitorGroupMenu get menu => widget.menu;
   MonitorGroupStore get store => widget.store;
@@ -145,6 +149,7 @@ class _GroupsState extends State<_Groups> {
       editor = true;
       fine = false;
       editing = target;
+      _listed.clear();
       name.text = target?.name ?? '';
       selected
         ..clear()
@@ -313,18 +318,17 @@ class _GroupsState extends State<_Groups> {
   };
 
   List<Widget> _editor(ConsolePalette colors) {
-    // One that cannot be added is only listed while it is in the group.
+    // A channel that cannot join is left out, unless it is in the group.
     final keys = [
       for (final key in menu.levelKeys([...menu.identities.keys, ...selected]))
-        if (menu
-            .levelScope(key)
-            .any(
-              (k) =>
-                  selected.contains(k) ||
-                  menu.identities.containsKey(k) && !blocked.contains(k),
+        if (_listed.contains(key) ||
+            menu.levelScope(key).any(selected.contains) ||
+            menu.levelScope(key).every(
+              (k) => menu.identities.containsKey(k) && !blocked.contains(k),
             ))
           key,
     ];
+    _listed.addAll(keys);
     final enabled = current && !busy;
     return [
       ConsoleFieldRow(
@@ -372,6 +376,13 @@ class _GroupsState extends State<_Groups> {
                       size: AppDesign.iconSize,
                       color: available ? colors.accent : colors.mutedText,
                       semanticLabel: 'Linked',
+                    ),
+                  if (!available && (checked || partial))
+                    Icon(
+                      Icons.remove_circle_outline,
+                      size: AppDesign.iconSize,
+                      color: colors.amber,
+                      semanticLabel: 'Not available, remove',
                     ),
                 ],
               );
