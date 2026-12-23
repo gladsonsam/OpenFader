@@ -5,8 +5,10 @@ import '../../core/local_group.dart' show LocalGroupMenu;
 import '../../core/monitor_group.dart';
 import '../../core/send_tap_batch.dart';
 import '../../ui/console.dart';
+import '../../ui/controls/console_key_body.dart';
 import 'package:material_ui/material_ui.dart';
 import '../controller.dart';
+import 'fader.dart' show PanelSection;
 import 'gain_faders.dart';
 import 'mix_copy.dart';
 import 'mix_draft.dart';
@@ -307,6 +309,24 @@ class MixerMixPicker extends StatelessWidget {
               consoleTextFits(context, word, style, room - beside);
           const arrow = 18.0;
           final word = active && fits('Sends') ? 'Sends' : 'Mix';
+          if (PanelSection.of(context)) {
+            final p = ConsolePalette.of(context);
+            final ink = active ? p.onAccent : p.mutedText;
+            return ConsoleKeyBody(
+                onPressed: action,
+                flat: BorderRadius.zero,
+                skin: RubberKeySkin(
+                    fill: active ? p.accent : p.well,
+                    text: ink,
+                    highlight: p.keyHighlight),
+                height: box.maxHeight,
+                textStyle: style,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(word),
+                  if (fits(word, arrow))
+                    Icon(Icons.expand_more, size: arrow, color: ink),
+                ]));
+          }
           return ConsoleButton(
               label: word,
               selected: active,

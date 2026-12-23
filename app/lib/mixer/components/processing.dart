@@ -17,6 +17,7 @@ import '../demo.dart';
 import '../../design.dart';
 import '../../ui/text/console_fit_text.dart';
 import 'hold_to_edit.dart';
+import 'strip_parts.dart' show rowOutline, rowSurface;
 
 const _compactPhantomLabelSize = 8.0;
 
@@ -301,14 +302,8 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
               onTap: _openCompact,
               child: Container(
                 clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  color: palette.well,
-                  borderRadius: AppDesign.radius,
-                ),
-                foregroundDecoration: BoxDecoration(
-                  borderRadius: AppDesign.radius,
-                  border: Border.all(color: palette.line),
-                ),
+                decoration: rowSurface(context),
+                foregroundDecoration: rowOutline(context),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -371,14 +366,8 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
           : box.maxHeight - gainHeight;
       return Container(
         clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: palette.well,
-          borderRadius: AppDesign.radius,
-        ),
-        foregroundDecoration: BoxDecoration(
-          borderRadius: AppDesign.radius,
-          border: Border.all(color: palette.line),
-        ),
+        decoration: rowSurface(context),
+        foregroundDecoration: rowOutline(context),
         child: Stack(
           fit: StackFit.expand,
           children: [

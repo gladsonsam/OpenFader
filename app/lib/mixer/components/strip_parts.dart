@@ -7,6 +7,7 @@ import '../../ui/console.dart';
 import '../../u4law.dart';
 import '../controller.dart';
 import '../design.dart' show mixerBox;
+import 'fader.dart' show PanelSection;
 
 /// A row of a strip that shows readings of its channel. A tap opens the page
 /// where they are changed.
@@ -54,18 +55,29 @@ class _Well extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
     return Container(
       clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(color: p.well, borderRadius: AppDesign.radius),
-      foregroundDecoration: BoxDecoration(
-        borderRadius: AppDesign.radius,
-        border: Border.all(color: p.line),
-      ),
+      decoration: rowSurface(context),
+      foregroundDecoration: rowOutline(context),
       child: child,
     );
   }
 }
+
+/// The surface of a row, which the panel of the strip gives where it has one.
+BoxDecoration rowSurface(BuildContext context) => PanelSection.of(context)
+    ? BoxDecoration(color: ConsolePalette.of(context).well)
+    : BoxDecoration(
+        color: ConsolePalette.of(context).well,
+        borderRadius: AppDesign.radius,
+      );
+
+BoxDecoration? rowOutline(BuildContext context) => PanelSection.of(context)
+    ? null
+    : BoxDecoration(
+        borderRadius: AppDesign.radius,
+        border: Border.all(color: ConsolePalette.of(context).line),
+      );
 
 Widget _line(
   BuildContext context,

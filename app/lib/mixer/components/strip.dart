@@ -2,6 +2,7 @@ import '../../widgets/channel_name_editor.dart';
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/name_action.dart';
@@ -11,11 +12,9 @@ import '../../state/app_store.dart' show StripParts;
 import '../controller.dart';
 import '../../screens/channel.dart' show ChannelTab;
 import '../geometry.dart';
-import '../design.dart' show MixerStripMetrics, mixerType;
+import '../design.dart' show MixerStripMetrics, mixerBox, mixerType;
 import '../strip_layout.dart';
-import '../surface_layout.dart' show BarItem;
 import 'banks.dart';
-import 'bar_keys.dart' show BarMetrics;
 import 'custom_button.dart';
 import 'fader.dart';
 import 'hold_to_edit.dart';
@@ -232,9 +231,15 @@ class _MixerStripState extends State<MixerStrip> {
       if (paired) heights[StripElement.solo] = 0;
       // Halves of a narrow strip are too small to hit the right one. Mute
       // takes the row, and Solo is in the channel.
-      final half = box.maxWidth / 2 + AppDesign.spaceXs / 2;
+      // Follows [visible], which loses rows below where the height is short.
+      bool joins(StripElement row) => _joinedRows(visible).contains(row);
+      double half() =>
+          box.maxWidth / 2 +
+          (joins(StripElement.mute)
+              ? AppDesign.spaceXs
+              : AppDesign.spaceXs / 2);
       final muteOnly =
-          paired && half - 2 * AppDesign.spaceXs < AppDesign.space2xl;
+          paired && half() - 2 * AppDesign.spaceXs < AppDesign.space2xl;
       var minimumFaderHeight = math.max(
         200.0,
         added
@@ -245,14 +250,18 @@ class _MixerStripState extends State<MixerStrip> {
       );
       double fixedHeight() =>
           visible.fold<double>(0, (sum, el) => sum + (heights[el] ?? 0));
-      // Pan and the toggles already have clear space inside their
-      // touch rows. Only add a gap between rows whose paint fills the box.
+      // Pan and the keys already have clear space inside their touch
+      // rows. Only add a gap between rows whose paint fills the box.
       bool hasPaintInset(StripElement element) =>
-          element == StripElement.pan ||
-          element == StripElement.mute ||
-          element == StripElement.solo;
+          !joins(element) &&
+          (element == StripElement.pan ||
+              element == StripElement.mute ||
+              element == StripElement.solo);
       double gapBefore(int index) {
         if (hasPaintInset(visible[index])) return 0;
+        if (index > 0 && joins(visible[index]) && joins(visible[index - 1])) {
+          return 0;
+        }
         if (index == 0) return AppDesign.spaceXs;
         return hasPaintInset(visible[index - 1]) ? 0 : gap;
       }
@@ -502,7 +511,7 @@ class _MixerStripState extends State<MixerStrip> {
           nameRoom - AppDesign.spaceXl,
         );
         nameHeight = nameRoom - identityHeight;
-        for (final el in faces.keys) {
+        for (final el in faces.keys.toList()) {
           faces[el] = math.min(
             (heights[el] ?? heights[StripElement.mute]!) - AppDesign.spaceSm,
             adjust(
@@ -529,6 +538,33 @@ class _MixerStripState extends State<MixerStrip> {
         box.maxHeight,
         fixed + spacing + minimumFaderHeight,
       );
+      final joined = {
+        ..._joinedRows(visible),
+        if (paired && joins(StripElement.mute)) StripElement.solo,
+      };
+      final isMaster = ch.master;
+      final chIndex = ch.channel;
+      // What a strip does not have is not drawn. The row keeps its height, so
+      // the faders line up.
+      final hasMute =
+          isMaster ||
+          chIndex != null && controller.store.stripOffers(chIndex, 'mute');
+      final hasSolo =
+          !personal &&
+          (!isMaster || controller.store.showMasterSolo) &&
+          (ready & 8 != 0 ||
+              (isMaster || chIndex != null) &&
+                  controller.store.stripOffers(
+                    isMaster ? -1 : chIndex!,
+                    'solo',
+                  ));
+      final store = controller.store;
+      final hasMixes =
+          store.busRows.length > 1 ||
+          store.gainFadersAvailable ||
+          store.engine.clientPolicy != null;
+      final hasPan =
+          chIndex != null && !isMaster && store.surfacePanOffered(chIndex);
       final positions = <StripElement, Rect>{};
       var y = barHeight;
       for (final (index, element) in visible.indexed) {
@@ -538,19 +574,16 @@ class _MixerStripState extends State<MixerStrip> {
             : heights[element] ?? 0;
         final row = Rect.fromLTWH(0, y, box.maxWidth, height);
         if (paired && element == StripElement.mute) {
-          final alone =
-              muteOnly ||
-              ch.channel == null &&
-              !(ch.master && controller.store.showMasterSolo);
+          final alone = muteOnly || !hasSolo;
           // Each half has an inset of its own; one gap between them is enough.
           positions[element] = alone
               ? row
-              : Rect.fromLTWH(0, y, half, height);
+              : Rect.fromLTWH(0, y, half(), height);
           if (!alone) {
             positions[StripElement.solo] = Rect.fromLTWH(
-              row.width - half,
+              row.width - half(),
               y,
-              half,
+              half(),
               height,
             );
           }
@@ -559,6 +592,36 @@ class _MixerStripState extends State<MixerStrip> {
         }
         y += height;
       }
+      // The rows next to the fader are sections of its panel.
+      bool has(StripElement row) => switch (row) {
+        StripElement.fader || StripElement.nameplate => true,
+        StripElement.mute => hasMute,
+        StripElement.solo => hasSolo,
+        StripElement.pan when isMaster => !personal && hasMixes,
+        StripElement.pan => hasPan,
+        StripElement.processing when isMaster && store.stripSendMaster => true,
+        _ => !personal && controller.edit.hasRow(ch, row),
+      };
+      final sections = [
+        for (final row in joined)
+          if (has(row)) ?positions[row]?.deflateX(AppDesign.spaceXs),
+      ];
+      final panel = sections.reduce((a, b) => a.expandToInclude(b));
+      BorderRadius? corners(StripElement row) {
+        final rect = positions[row]?.deflateX(AppDesign.spaceXs);
+        if (rect == null || !joined.contains(row)) return null;
+        Radius at(bool corner) => corner ? MixerPanel.corner : Radius.zero;
+        final top = rect.top == panel.top, bottom = rect.bottom == panel.bottom;
+        final left = rect.left == panel.left, right = rect.right == panel.right;
+        return BorderRadius.only(
+          topLeft: at(top && left),
+          topRight: at(top && right),
+          bottomLeft: at(bottom && left),
+          bottomRight: at(bottom && right),
+        );
+      }
+
+      final palette = ConsolePalette.of(context);
       Widget place(
         StripElement element,
         Widget child, {
@@ -566,6 +629,22 @@ class _MixerStripState extends State<MixerStrip> {
         double inset = AppDesign.spaceXs,
         bool live = false,
       }) {
+        if (!has(element)) {
+          child = const SizedBox.shrink();
+        } else if (joined.contains(element)) {
+          child = PanelSection(
+            child: switch (corners(element)) {
+              // Pan reaches into the row above it.
+              final corners?
+                  when corners != BorderRadius.zero && leadingHitInset == 0 =>
+                ClipRRect(
+                borderRadius: corners,
+                child: child,
+              ),
+              _ => child,
+            },
+          );
+        }
         if (live) child = _LiveControl(child: child);
         // Hidden rows must stay positioned children. A plain zero-size
         // child would be a non-positioned Stack child, and the Stack would
@@ -605,14 +684,12 @@ class _MixerStripState extends State<MixerStrip> {
       // Half of the key’s unused height is below its painted face.
       final nameIndex = visible.indexOf(StripElement.nameplate);
       final above = nameIndex > 0 ? visible[nameIndex - 1] : null;
-      final artworkLift = faces.containsKey(above)
+      final artworkLift = faces.containsKey(above) && !joined.contains(above)
           ? ((heights[above]! - faces[above]!) / 4).clamp(
               0.0,
               AppDesign.spaceXs,
             )
           : 0.0;
-      final isMaster = ch.master;
-      final chIndex = ch.channel;
       Widget part(bool Function(int) has, Widget Function() build) =>
           isMaster || personal || chIndex == null || !has(chIndex)
           ? const SizedBox.shrink()
@@ -760,6 +837,7 @@ class _MixerStripState extends State<MixerStrip> {
             kind: MixerToggleKind.mute,
             ready: ready,
             visualHeight: faces[StripElement.mute]!,
+            section: corners(StripElement.mute),
           ),
         ),
         StripElement.fader: place(
@@ -773,53 +851,22 @@ class _MixerStripState extends State<MixerStrip> {
             compact: compact,
             showMeter: layout.showMeter,
             showScale: layout.showScale,
+            framed: false,
             onControlFocus: onControlFocus,
           ),
         ),
-        // Reserve the shared Solo row so the master scale stays aligned
-        // with inputs even when this output has no Solo control.
-        if (!isMaster || controller.store.showMasterSolo)
-          StripElement.solo: place(
-            StripElement.solo,
-            MixerToggleCell(
-              personalMixValid: widget.personalMixValid,
-              channel: ch,
-              controller: controller,
-              kind: MixerToggleKind.solo,
-              ready: personal ? 0 : ready,
-              visualHeight: faces[StripElement.solo]!,
-            ),
-          )
-        else if (!personal &&
-            !BarMetrics.keys(
-              controller.surface,
-              MediaQuery.sizeOf(context),
-            ).contains(BarItem.solo))
-          StripElement.solo: place(
-            StripElement.solo,
-            ListenableBuilder(
-              listenable: controller,
-              builder: (context, _) => MixerToggle(
-                label: 'Solo off',
-                initial: 'Off',
-                channelName: 'All channels',
-                fontSize:
-                    faces[StripElement.solo]! >= AppDesign.actionLargeHeight
-                    ? AppDesign.rowLabel
-                    : AppDesign.body,
-                visualHeight: faces[StripElement.solo]!,
-                on: controller.hasSolo,
-                unavailableReason: controller.hasSolo
-                    ? null
-                    : 'No channel is soloed',
-                activeColor: ConsolePalette.of(context).solo,
-                activeForeground: ConsolePalette.of(context).onSolo,
-                onPressed: controller.hasSolo && controller.store.canClearSolos
-                    ? () => mixerSoloAction(context, controller)
-                    : null,
-              ),
-            ),
+        StripElement.solo: place(
+          StripElement.solo,
+          MixerToggleCell(
+            personalMixValid: widget.personalMixValid,
+            channel: ch,
+            controller: controller,
+            kind: MixerToggleKind.solo,
+            ready: ready,
+            visualHeight: faces[StripElement.solo]!,
+            section: corners(StripElement.solo),
           ),
+        ),
         StripElement.nameplate: place(
           StripElement.nameplate,
           inset: 0,
@@ -884,8 +931,28 @@ class _MixerStripState extends State<MixerStrip> {
                   color: mixerTapeColor(ConsolePalette.of(context), ch),
                 ),
               ),
+              Positioned.fromRect(
+                rect: panel,
+                child: DecoratedBox(decoration: MixerPanel.surface(palette)),
+              ),
               for (final MapEntry(key: row, value: child) in rows.entries)
                 if (row != lifted) child,
+              Positioned.fromRect(
+                rect: panel,
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _PanelLines(palette, [
+                      for (final rect in sections) rect.shift(-panel.topLeft),
+                    ]),
+                    child: DecoratedBox(
+                      decoration: MixerPanel.outline(
+                        palette,
+                        selected: ch.selected,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
               // This is what tells a locked strip from a live one.
               if (edit != null)
                 Positioned.fill(
@@ -983,6 +1050,53 @@ class _MixerStripState extends State<MixerStrip> {
       }
     };
   }
+}
+
+/// The rows that share the panel of the fader: all up to the name.
+Set<StripElement> _joinedRows(List<StripElement> rows) {
+  final fader = rows.indexOf(StripElement.fader);
+  bool key(StripElement row) => row != StripElement.nameplate;
+  return {
+    ...rows.take(fader).toList().reversed.takeWhile(key),
+    StripElement.fader,
+    ...rows.skip(fader + 1).takeWhile(key),
+  };
+}
+
+extension on Rect {
+  Rect deflateX(double by) =>
+      Rect.fromLTRB(left + by, top, right - by, bottom);
+}
+
+/// Hairlines between the sections of a panel.
+class _PanelLines extends CustomPainter {
+  final ConsolePalette palette;
+  final List<Rect> sections;
+  const _PanelLines(this.palette, this.sections);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final rect in sections) {
+      if (rect.top > 0) {
+        mixerBox(
+          canvas,
+          Rect.fromLTWH(rect.left, rect.top - .5, rect.width, 1),
+          palette.line,
+        );
+      }
+      if (rect.left > 0) {
+        mixerBox(
+          canvas,
+          Rect.fromLTWH(rect.left - .5, rect.top, 1, rect.height),
+          palette.line,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PanelLines old) =>
+      old.palette != palette || !listEquals(old.sections, sections);
 }
 
 /// A control whose value can change many times a second. Anything that rebuilds
