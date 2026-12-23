@@ -10,6 +10,7 @@ class ClientPolicy {
     this.allowRecall,
     this.allowFiles,
     this.maxFader,
+    this.ownMixes,
   );
 
   static const pending = ClientPolicy._(
@@ -21,6 +22,7 @@ class ClientPolicy {
     false,
     false,
     0,
+    <int>{},
   );
 
   final String role;
@@ -29,6 +31,9 @@ class ClientPolicy {
 
   /// Highest strip fader position, in the main mix. Sends are not limited.
   final double maxFader;
+
+  /// Mix buses whose level and mute are open although masters are not.
+  final Set<int> ownMixes;
 
   /// Only an explicit null allow-list means all strips. An incomplete or
   /// unrecognized projection must not grant permissions.
@@ -65,6 +70,9 @@ class ClientPolicy {
       frame['allow_recall'] as bool,
       frame['allow_files'] as bool,
       cap.toDouble(),
+      Set<int>.unmodifiable(
+        (frame['own_mixes'] as List? ?? const []).whereType<int>(),
+      ),
     );
     // Unrestricted admin and legacy connections share the normal hot path.
     return policy.role == 'admin' &&
@@ -88,6 +96,8 @@ class ClientPolicy {
       allowRecall == other.allowRecall &&
       allowFiles == other.allowFiles &&
       maxFader == other.maxFader &&
+      ownMixes.length == other.ownMixes.length &&
+      ownMixes.containsAll(other.ownMixes) &&
       allowedStrips?.length == other.allowedStrips?.length &&
       (allowedStrips == null ||
           allowedStrips!.containsAll(other.allowedStrips!));

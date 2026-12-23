@@ -289,9 +289,14 @@ impl Engine {
         let strips = grant
             .selection
             .iter()
-            .map(|key| targets.iter().find(|t| t.key == *key).map(|t| t.index))
+            .map(|key| targets.iter().find(|t| t.key == *key))
             .collect::<Option<Vec<_>>>()?;
-        Some(Policy::musician(strips).with_main_faders(grant.main_faders))
+        let mixes = strips.iter().filter(|t| t.kind == "bus").map(|t| t.index);
+        Some(
+            Policy::musician(strips.iter().map(|t| t.index))
+                .with_main_faders(grant.main_faders)
+                .with_own_mixes(mixes),
+        )
     }
 
     /// Whether the link is up with the mixer that this session was opened

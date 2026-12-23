@@ -93,7 +93,17 @@ impl Engine {
             // frame for this snapshot.
             let native = self.native_snapshots_message();
             let scenes = self.scenes_message();
-            let (state, info, routing, masters) = self.desk_snapshot(live).await;
+            // The engine follows every change on the mixer, so the newcomer gets
+            // what the others know and does not wait for the mixer.
+            let known = live && self.active_drv().is_hardware();
+            let loading = self.hydrating.load(Ordering::Acquire) != 0;
+            let (state, mut info, mut routing, mut masters) = if !known {
+                self.desk_snapshot(live).await
+            } else if loading {
+                (self.observed_state_message(None), None, None, Vec::new())
+            } else {
+                (self.known_state_message().await, None, None, Vec::new())
+            };
 
             {
                 // No async work under these locks. Prefix, current cache replay
@@ -112,6 +122,9 @@ impl Engine {
                 };
                 let fx = self.fx_message_cached();
                 let mut clients = self.clients.write().unwrap();
+                if known {
+                    (info, routing, masters) = self.known_desk();
+                }
                 self.policy_revisions.write().unwrap().insert(id.clone(), 0);
                 self.live_edits
                     .attach(&id, stable && !self.reads_suspended.load(Ordering::Acquire));
@@ -196,6 +209,10 @@ impl Engine {
             // waiting out the one-param-per-tick poller trickle.
             if live && (self.hydrating.load(Ordering::Acquire) != 0 || !self.fx_cache_complete()) {
                 self.kick_fill();
+            }
+            // A running load tells everything at its end.
+            if known && self.hydrating.load(Ordering::Acquire) == 0 {
+                self.check_known_desk(generation);
             }
             return ClientHandle {
                 id: id.clone(),
@@ -377,7 +394,9 @@ impl Engine {
                 allow_rename: policy.allow_rename,
                 allow_recall: policy.allow_recall,
                 allow_files: policy.allow_files,
+                allow_select: policy.allow_shared_change().is_ok(),
                 max_fader: policy.max_fader.unwrap_or(0.0),
+                own_mixes: policy.own_mixes.iter().copied().collect(),
             }),
         );
         self.notify.notify_one();

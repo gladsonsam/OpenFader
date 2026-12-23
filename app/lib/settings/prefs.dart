@@ -752,6 +752,8 @@ class PrefsService extends ChangeNotifier {
     _applyWakeLock();
   }
 
+  bool get followSelection =>
+      _prefs?.getBool('openfader.followSelection') ?? false;
   Future<void> setMeterRate(int v) => _set('openfader.meterRate', v);
   Future<void> setSpectrumPeakHold(int v) =>
       _set('openfader.spectrumPeakHold', v);
@@ -761,6 +763,8 @@ class PrefsService extends ChangeNotifier {
   Future<void> setSelectOnFaderTouch(bool v) =>
       _set('openfader.selectOnFaderTouch', v);
   Future<void> setFollowLastSolo(bool v) => _set('openfader.followLastSolo', v);
+  Future<void> setFollowSelection(bool v) =>
+      _set('openfader.followSelection', v);
   Future<void> setNameTap(String action) => _set('openfader.nameTap', action);
   Future<void> setNameDoubleTap(String action) =>
       _set('openfader.nameDoubleTap', action);
@@ -804,6 +808,7 @@ class PrefsService extends ChangeNotifier {
       'openfader.largeTargets',
       'openfader.selectOnFaderTouch',
       'openfader.followLastSolo',
+      'openfader.followSelection',
       'openfader.nameTap',
       'openfader.nameDoubleTap',
       'openfader.nameHold',

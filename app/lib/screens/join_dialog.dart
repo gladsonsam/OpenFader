@@ -36,7 +36,10 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
   String? _error;
 
   Future<void> _join() async {
-    setState(() => _joining = true);
+    setState(() {
+      _joining = true;
+      _error = null;
+    });
     try {
       final result = await widget.onJoin();
       if (mounted) {
@@ -51,7 +54,7 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
         _refused = error is StateError;
         _error = error is StateError
             ? error.message
-            : 'It did not answer. Use the same network.';
+            : 'No answer. Check the network.';
       });
     }
   }
@@ -60,13 +63,18 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final link = widget.link;
-    Widget line(IconData icon, String text, {bool strong = false}) => Row(
+    Widget line(
+      IconData icon,
+      String text, {
+      bool strong = false,
+      Color? tone,
+    }) => Row(
       spacing: AppDesign.spaceMd,
       children: [
         Icon(
           icon,
           size: AppDesign.iconSize,
-          color: strong ? p.accent : p.mutedText,
+          color: tone ?? (strong ? p.accent : p.mutedText),
         ),
         Expanded(
           child: ConsoleText(
@@ -94,24 +102,24 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
                 link.name.isEmpty ? 'No name' : link.name,
                 strong: true,
               ),
-              line(Icons.lan_outlined, link.hosts.join(', ')),
               if (widget.leaving case final leaving?)
                 line(Icons.logout, 'You leave $leaving'),
-              // Its room is kept, so nothing moves.
-              SizedBox(
-                height: AppDesign.controlHeight,
-                child: _joining
-                    ? const Center(child: LinearProgressIndicator())
-                    : Semantics(
-                        liveRegion: true,
-                        child: ConsoleText(
-                          _error ?? '',
-                          role: ConsoleTextRole.body,
-                          tone: ConsoleTextTone.danger,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+              // One line for where it is, how it goes and what went wrong.
+              Semantics(
+                liveRegion: true,
+                child: Stack(
+                  alignment: Alignment.bottomCenter,
+                  children: [
+                    if (_error case final error?)
+                      line(Icons.error_outline, error, tone: p.onErrorContainer)
+                    else
+                      line(Icons.lan_outlined, link.hosts.join(', ')),
+                    if (_joining)
+                      const Positioned.fill(
+                        child: Center(child: LinearProgressIndicator()),
                       ),
+                  ],
+                ),
               ),
             ],
           ),

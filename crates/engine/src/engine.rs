@@ -48,6 +48,7 @@ mod host_access;
 pub use host_access::{ControlCatalogue, ControlTarget, GrantHold, HostGrant};
 mod group_updates;
 mod hydration;
+mod known_frames;
 mod library_status;
 mod library_transactions;
 mod link;
@@ -321,6 +322,9 @@ pub struct Engine {
     fx_tick: AtomicU64,
     fx_refill_requested: AtomicBool,
     sync_state: std::sync::Mutex<SyncState>,
+    /// What a joining device gets without asking the mixer. Lock it last.
+    known_frames: std::sync::Mutex<known_frames::KnownFrames>,
+    checking_desk: AtomicBool,
     repair_dirty: AtomicBool,
     /// Consecutive control-health query failures (see
     /// [`Engine::measure_latency`]): the `link` holds `connected` until
@@ -548,6 +552,8 @@ impl Engine {
             fx_tick: AtomicU64::new(0),
             fx_refill_requested: AtomicBool::new(false),
             sync_state: std::sync::Mutex::new(SyncState::default()),
+            known_frames: std::sync::Mutex::default(),
+            checking_desk: AtomicBool::new(false),
             repair_dirty: AtomicBool::new(false),
             health_strikes: AtomicU8::new(0),
             silent: AtomicBool::new(false),

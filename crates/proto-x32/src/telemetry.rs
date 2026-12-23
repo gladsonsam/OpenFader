@@ -44,6 +44,9 @@ const M5_GRP: i32 = 0;
 /// Renewal period: desk-side expiry is 10 s, so 8 s leaves margin for
 /// two lost datagrams without ever relying on `/renew` (desk no-op).
 const METER_RENEW_INTERVAL: Duration = Duration::from_secs(8);
+/// A stream that stopped is asked for again at this pace. The mixer forgets
+/// its subscribers when the network was away, and a request can get lost.
+const METER_ASK_AGAIN: Duration = Duration::from_secs(1);
 /// Staleness bound: ~10 missed 50 ms frames. Slow enough to ride out
 /// jitter, short enough that a dead stream reads unavailable.
 const METER_STALE_AFTER: Duration = Duration::from_millis(500);
@@ -115,6 +118,22 @@ impl Default for Telemetry {
 impl Telemetry {
     fn current(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
+    }
+
+    /// Whether this `/meters` stream sent nothing lately.
+    fn stopped(&self, stream: &str) -> bool {
+        let state = self.state.lock().unwrap();
+        let level = |sample: &Option<Sample>| sample.as_ref().map(|s| s.at);
+        let at = match stream {
+            "/meters/0" => level(&state.page0),
+            "/meters/1" => level(&state.chan),
+            "/meters/2" => level(&state.mixbus),
+            "/meters/4" => level(&state.inout),
+            "/meters/5" => level(&state.page5),
+            "/meters/16" => state.automix.as_ref().map(|(at, _)| *at),
+            _ => return false,
+        };
+        at.is_none_or(|at| at.elapsed() > METER_ASK_AGAIN)
     }
 
     /// Bump the epoch and drop every sample. Called on connect (after
@@ -661,15 +680,16 @@ async fn meter_drain_task(session: Arc<OscSession>, tele: Arc<Telemetry>, gen: u
 }
 
 /// Renewal task: initial `/meters` subscribes, then re-send every 8 s
-/// (desk expiry is 10 s). `/xremote` keepalive does NOT renew meters
+/// (desk expiry is 10 s), and sooner for a stream that stopped. `/xremote` keepalive does NOT renew meters
 /// and `/renew` is a desk-side no-op, so only documented subscribes
 /// are re-sent. Ends with the connection.
 async fn meter_renewal_task(session: Arc<OscSession>, tele: Arc<Telemetry>, gen: u64) {
     for args in subscribe_requests() {
         let _ = session.send(METER_REQUEST, args).await;
     }
-    let mut ticker = keepalive_ticker(METER_RENEW_INTERVAL);
-    // The ticker fires immediately; consume it so the first renewal
+    let mut renewed = Instant::now();
+    let mut ticker = keepalive_ticker(METER_ASK_AGAIN);
+    // The ticker fires immediately; consume it so the first look
     // lands one full interval after the initial subscribe.
     ticker.tick().await;
     loop {
@@ -677,7 +697,15 @@ async fn meter_renewal_task(session: Arc<OscSession>, tele: Arc<Telemetry>, gen:
         if tele.generation.load(Ordering::Acquire) != gen {
             break;
         }
+        let due = renewed.elapsed() >= METER_RENEW_INTERVAL;
+        if due {
+            renewed = Instant::now();
+        }
         for args in subscribe_requests() {
+            let stopped = matches!(&args[0], OscType::String(id) if tele.stopped(id));
+            if !due && !stopped {
+                continue;
+            }
             if let Err(error) = session.send(METER_REQUEST, args).await {
                 openfader_core::diagnostic!("x32: meter resubscribe failed: {error}");
             }

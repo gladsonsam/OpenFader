@@ -11,13 +11,10 @@ abstract interface class _AppStoreSessionContract {
 
   String get _transportError;
   set _transportError(String value);
-  set _transportErrorAt(DateTime? value);
-  set _engineErrorAt(DateTime? value);
   int get _errorRevision;
   set _errorRevision(int value);
 
   void _noteTransportError(Object e);
-  void _trackEngineError();
   void _clearSessionValues({bool keepView = false});
   void _send(String json);
 }
@@ -32,14 +29,9 @@ mixin _AppStoreSession on _AppStoreContext {
   // --- visible transport errors (never silently swallowed) ---
   // Engine `error` frames already land in engine.error; poll/cmd transport
   // failures (socket/FFI hiccups) previously vanished in catch (_). They
-  // now surface here so the Link tab can render them with a timestamp.
+  // now surface here so the Link tab can render them.
   @override
   String _transportError = '';
-  @override
-  DateTime? _transportErrorAt;
-  String _lastEngineError = '';
-  @override
-  DateTime? _engineErrorAt;
   // Each received failure is distinct even when its message repeats.
   @override
   int _errorRevision = 0;
@@ -111,11 +103,6 @@ mixin _AppStoreSession on _AppStoreContext {
   String get visibleError =>
       _transportError.isNotEmpty ? _transportError : engine.error;
 
-  // Timestamp of the visible error, or null when healthy.
-
-  DateTime? get visibleErrorAt =>
-      _transportError.isNotEmpty ? _transportErrorAt : _engineErrorAt;
-
   @override
   void _noteTransportError(Object e) {
     _expireOpenControls();
@@ -144,7 +131,6 @@ mixin _AppStoreSession on _AppStoreContext {
     _errorRevision++;
     _transportError = s;
 
-    _transportErrorAt = DateTime.now();
     notifyListeners();
   }
 
@@ -152,17 +138,8 @@ mixin _AppStoreSession on _AppStoreContext {
 
   void clearErrors() {
     _transportError = '';
-    _transportErrorAt = null;
     engine.error = '';
     notifyListeners();
-  }
-
-  @override
-  void _trackEngineError() {
-    if (engine.error != _lastEngineError) {
-      _lastEngineError = engine.error;
-      _engineErrorAt = engine.error.isEmpty ? null : DateTime.now();
-    }
   }
 
   @override
