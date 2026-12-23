@@ -256,8 +256,14 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
         final skipped = result.skipped.isEmpty
             ? ''
             : ' · Not on this mixer: ${result.skipped.join(', ')}';
+        final kept = switch (result.kept) {
+          0 => '',
+          1 => ' · 1 level kept as moved',
+          final n => ' · $n levels kept as moved',
+        };
         _finish(switch (result.status) {
-          LocalRecallStatus.success => '$target · Recall sent$locks$skipped',
+          LocalRecallStatus.success =>
+            '$target · Recall sent$kept$locks$skipped',
           LocalRecallStatus.refused => 'Recall refused · ${result.message}',
           LocalRecallStatus.partial => 'Partial recall · Check levels and routing.',
           LocalRecallStatus.unconfirmed => 'Recall unconfirmed · Check the mixer.',
