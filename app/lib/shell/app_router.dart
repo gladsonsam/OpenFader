@@ -2596,7 +2596,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget _workspaceToolbar({bool side = false, double below = 0}) =>
       ConsoleBarCover(
         cover: _linkLost() ?? _recallBar(),
-        child: _toolbarKeys(side: side, below: below),
+        child: ConsoleFocusArea(
+          place: ConsoleAreaPlace.bar,
+          child: _toolbarKeys(side: side, below: below),
+        ),
       );
 
   Widget _toolbarKeys({required bool side, required double below}) => ListenableBuilder(
@@ -2994,8 +2997,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         alignment: _sideToolbar && _mixer.surface.railLeft
             ? Alignment.topRight
             : Alignment.topLeft,
-        child: () =>
-            KeyedSubtree(key: ValueKey(t), child: _pageContent(t, store)),
+        child: () => ConsoleFocusArea(
+          key: ValueKey(t),
+          place: ConsoleAreaPlace.content,
+          child: _pageContent(t, store),
+        ),
       );
 
   /// Whether the mixer had them when it was last here, so no row moves while
@@ -3298,9 +3304,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               ),
               SizedBox(
                 width: railWidth,
-                child: MixerRail(
-                  controller: _mixer,
-                  actions: _barActions(context),
+                child: ConsoleFocusArea(
+                  place: ConsoleAreaPlace.side,
+                  child: MixerRail(
+                    controller: _mixer,
+                    actions: _barActions(context),
+                  ),
                 ),
               ),
             ],

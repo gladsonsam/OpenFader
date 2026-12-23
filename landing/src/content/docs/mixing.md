@@ -49,6 +49,8 @@ On a computer, select a channel and use:
 | M | Mute |
 | S | Solo |
 | Ctrl+Z, or Cmd+Z on a Mac | Undo |
+| F6 / Shift+F6 | Go to the next or previous area: strips, main strip, sidebar, top bar |
+| Page Down / Page Up | Go to the same control of the next or previous channel |
 
 ## Undo
 

@@ -304,17 +304,20 @@ class _PageWindowShellState extends State<PageWindowShell>
             onConnections: () => _ask('connect'),
           )
         : SceneRecallBar(store: _scenes, showSuccess: false),
-    child: ListenableBuilder(
-      listenable: Listenable.merge([_mixer, _fx]),
-      builder: (context, _) => MixerToolbar(
-        controller: _mixer,
-        side: side,
-        compact:
-            MediaQuery.sizeOf(context).width <
-            AppDesign.compactToolbarBreakpoint,
-        actions: _actions(context),
-        onHome: () => _ask(null),
-        homeLabel: 'Main window',
+    child: ConsoleFocusArea(
+      place: ConsoleAreaPlace.bar,
+      child: ListenableBuilder(
+        listenable: Listenable.merge([_mixer, _fx]),
+        builder: (context, _) => MixerToolbar(
+          controller: _mixer,
+          side: side,
+          compact:
+              MediaQuery.sizeOf(context).width <
+              AppDesign.compactToolbarBreakpoint,
+          actions: _actions(context),
+          onHome: () => _ask(null),
+          homeLabel: 'Main window',
+        ),
       ),
     ),
   );

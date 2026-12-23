@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../design.dart';
 import '../../palette.dart';
+import 'console_focus_area.dart';
 
 /// Lets a keyboard reach something that is drawn or dragged. What it is called
 /// and does for a screen reader is told by the [Semantics] around it.
@@ -165,8 +166,8 @@ class ConsoleFocus extends StatelessWidget {
 }
 
 /// Draws a line around the control that has the keyboard, over everything, and
-/// slows down keys that are held. The line is there from the first Tab or
-/// arrow until the next touch or click.
+/// slows down keys that are held. F6 goes to the next [ConsoleFocusArea]. The
+/// line is there from the first of these keys until the next touch or click.
 class ConsoleFocusRing extends StatefulWidget {
   final Widget child;
   const ConsoleFocusRing({super.key, required this.child});
@@ -185,6 +186,8 @@ class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
     LogicalKeyboardKey.arrowDown,
     LogicalKeyboardKey.arrowLeft,
     LogicalKeyboardKey.arrowRight,
+    LogicalKeyboardKey.pageUp,
+    LogicalKeyboardKey.pageDown,
   };
   final _place = ValueNotifier<Rect?>(null);
   final _sinceStep = Stopwatch()..start();
@@ -199,6 +202,7 @@ class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
     FocusManager.instance
       ..addListener(_follow)
       ..addListener(_giveBack)
+      ..addListener(ConsoleFocusArea.note)
       ..addEarlyKeyEventHandler(_early)
       ..addLateKeyEventHandler(_late);
     GestureBinding.instance.pointerRouter.addGlobalRoute(_pointer);
@@ -209,6 +213,7 @@ class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
     FocusManager.instance
       ..removeListener(_follow)
       ..removeListener(_giveBack)
+      ..removeListener(ConsoleFocusArea.note)
       ..removeEarlyKeyEventHandler(_early)
       ..removeLateKeyEventHandler(_late);
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointer);
@@ -242,6 +247,17 @@ class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
     final key = event.logicalKey;
     if (event is KeyDownEvent) {
       _sinceStep.reset();
+      final keyboard = HardwareKeyboard.instance;
+      if (key == LogicalKeyboardKey.f6 &&
+          !event.synthesized &&
+          !keyboard.isControlPressed &&
+          !keyboard.isAltPressed &&
+          !keyboard.isMetaPressed &&
+          ConsoleFocusArea.step(back: keyboard.isShiftPressed)) {
+        _shown = true;
+        _follow();
+        return KeyEventResult.handled;
+      }
       if (!_shown && _moves.contains(key) && !ConsoleFocus.typing) {
         _shown = true;
         _follow();
