@@ -35,6 +35,7 @@ Tap **Protected channels** under **Fade** and choose channels and mixes, such as
 - What other channels send to a protected mix stays too.
 - If a protected channel shares its input with another channel, that input's gain and phantom power stay.
 - A DCA or mute group that the recall changes can still change what you hear from a protected channel.
+- The output socket that a protected mix goes out of is not protected.
 - **Selective recall…** and local snapshots do not use this list.
 
 ## Local snapshots
