@@ -156,7 +156,7 @@ class _TargetFaderState extends State<MusicianTargetFader> {
           decoration: BoxDecoration(
             color: p.panel,
             borderRadius: AppDesign.radius,
-            border: Border.all(color: level?.pending == true ? p.bus : p.line),
+            border: Border.all(color: level?.pending == true ? p.bus : p.panelLine),
           ),
           child: Padding(
             padding: const EdgeInsets.all(4),

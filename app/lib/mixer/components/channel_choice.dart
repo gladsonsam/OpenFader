@@ -26,7 +26,10 @@ class ChoiceOverlay extends StatelessWidget {
     final choice = controller.choice;
     if (!choice.canChoose(channel)) {
       return ExcludeFocus(
-        child: IgnorePointer(child: Opacity(opacity: .25, child: child)),
+        // It has no circle, and still tells which channel it is.
+        child: IgnorePointer(
+          child: Opacity(opacity: p.isLight ? .5 : .25, child: child),
+        ),
       );
     }
     return ListenableBuilder(
@@ -51,7 +54,7 @@ class ChoiceOverlay extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Opacity(opacity: on ? 1 : .5, child: child),
+                Opacity(opacity: on ? 1 : p.dimmed(.5), child: child),
                 Container(
                   margin: const EdgeInsets.only(right: 1),
                   decoration: BoxDecoration(
@@ -129,12 +132,13 @@ class ChoiceBar extends StatelessWidget {
     }) => Expanded(
       child: Builder(
         builder: (anchor) {
-          final key = _PictureKey(
+          return _PictureKey(
             label: label,
             picture: Icon(icon, size: AppDesign.iconSize),
             on: on,
             tone: tone,
             reason: reason,
+            dim: reason != null || busy,
             onPressed: busy
                 ? null
                 : reason == null
@@ -144,7 +148,6 @@ class ChoiceBar extends StatelessWidget {
                     ConsoleNotice(reason, icon: Icons.block, problem: true),
                   ),
           );
-          return reason == null && !busy ? key : ConsoleDimmed(child: key);
         },
       ),
     );
@@ -416,6 +419,9 @@ class _PictureKey extends StatelessWidget {
   final String? spoken, reason;
   final Widget picture;
   final bool on;
+
+  /// Does nothing now. It can still say why.
+  final bool dim;
   final ConsoleKeyTone tone;
   final VoidCallback? onPressed;
   const _PictureKey({
@@ -424,31 +430,39 @@ class _PictureKey extends StatelessWidget {
     this.reason,
     required this.picture,
     this.on = false,
+    this.dim = false,
     this.tone = ConsoleKeyTone.accent,
     required this.onPressed,
   });
 
   @override
-  Widget build(BuildContext context) => ConsoleKey(
-    label: label,
-    semanticLabel: [spoken ?? label, ?reason].join('. '),
-    on: on,
-    tone: tone,
-    expand: true,
-    horizontalPadding: 0,
-    height: AppDesign.touchTarget,
-    onPressed: onPressed,
-    glyph: Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        SizedBox(
-          height: AppDesign.space2xl - AppDesign.spaceXs,
-          child: Center(child: picture),
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return Opacity(
+      opacity: dim ? p.dimmed(.4) : 1,
+      child: ConsoleKey(
+        label: label,
+        semanticLabel: [spoken ?? label, ?reason].join('. '),
+        on: on,
+        tone: tone,
+        foreground: dim && p.isLight ? p.disabledText : null,
+        expand: true,
+        horizontalPadding: AppDesign.spaceXs / 2,
+        height: AppDesign.touchTarget,
+        onPressed: onPressed,
+        glyph: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            SizedBox(
+              height: AppDesign.space2xl - AppDesign.spaceXs,
+              child: Center(child: picture),
+            ),
+            ConsoleFitText([label], style: AppDesign.type(AppDesign.minorText)),
+          ],
         ),
-        ConsoleFitText([label], style: AppDesign.type(AppDesign.minorText)),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 class _ColorPicker extends StatelessWidget {
@@ -488,7 +502,7 @@ class _ColorPicker extends StatelessWidget {
                       borderRadius: AppDesign.radius,
                       border: Border.all(
                         width: 2,
-                        color: color.value == now ? p.text : p.panel,
+                        color: color.value == now ? p.text : Colors.transparent,
                       ),
                     ),
                     child: ChannelColorChip(color, size: AppDesign.space2xl),

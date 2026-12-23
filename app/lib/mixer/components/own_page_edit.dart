@@ -758,18 +758,21 @@ class _RemoveGhost extends StatelessWidget {
   const _RemoveGhost(this.tile, this.removes);
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: removes
-        ? Icon(
-            Icons.delete_outline,
-            size: AppDesign.space2xl,
-            color: ConsolePalette.of(context).mute,
-          )
-        : SizedBox.square(
-            dimension: AppDesign.space2xl,
-            child: PiecePicture(tile.control),
-          ),
-  );
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return Center(
+      child: removes
+          ? Icon(
+              Icons.delete_outline,
+              size: AppDesign.space2xl,
+              color: p.readable(p.mute),
+            )
+          : SizedBox.square(
+              dimension: AppDesign.space2xl,
+              child: PiecePicture(tile.control),
+            ),
+    );
+  }
 }
 
 class _Handle extends StatelessWidget {
@@ -897,7 +900,7 @@ class _BesidePieceState extends State<_BesidePiece> {
           elevation: 12,
           shape: RoundedRectangleBorder(
             borderRadius: AppDesign.radius,
-            side: BorderSide(color: p.line),
+            side: BorderSide(color: p.panelLine),
           ),
           clipBehavior: Clip.antiAlias,
           child: widget.child,

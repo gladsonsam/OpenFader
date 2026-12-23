@@ -543,9 +543,13 @@ class _Dots extends StatelessWidget {
                       ),
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: i >= at && i < at + shown
-                            ? p.accent
-                            : p.disabledText,
+                        // Full or empty, as the two inks are close on grey.
+                        color: i >= at && i < at + shown ? p.accent : null,
+                        border: Border.all(
+                          color: i >= at && i < at + shown
+                              ? p.accent
+                              : p.disabledText,
+                        ),
                       ),
                     ),
                   ),

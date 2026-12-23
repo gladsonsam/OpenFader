@@ -100,7 +100,10 @@ class _Face extends StatelessWidget {
       position: DecorationPosition.foreground,
       decoration: BoxDecoration(
         borderRadius: AppDesign.radius,
-        border: Border.all(color: selected ? p.accent : p.line),
+        border: Border.all(
+          color: selected ? p.selectedLine : p.panelLine,
+          width: selected ? p.selectedWidth : 1,
+        ),
       ),
       child: ClipRRect(
         borderRadius: AppDesign.radius,

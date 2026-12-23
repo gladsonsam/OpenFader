@@ -1794,6 +1794,7 @@ class MixerController extends ChangeNotifier {
         for (final ladder in group.ladders)
           if (strips[ladder.ch] case final strip?
               when paged.contains(strip.key) &&
+                  store.engine.hasMeter(strip.ch) &&
                   store.accessTargetAllowed(strip.key))
             _channel(strip),
     ];

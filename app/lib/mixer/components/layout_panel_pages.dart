@@ -613,6 +613,7 @@ class MonitorChannelsButton extends StatelessWidget {
     builder: (context, _) {
       final locked = controller.store.accessLocked;
       final some = controller.monitorOptions.any((option) => !option.shown);
+      final p = ConsolePalette.of(context);
       return ConsoleIconButton(
         label: locked ? '$_label. $_reason' : _label,
         filled: true,
@@ -624,11 +625,11 @@ class MonitorChannelsButton extends StatelessWidget {
               )
             : showMonitorChannels(context, controller),
         child: Opacity(
-          opacity: locked ? .4 : 1,
+          opacity: locked ? p.dimmed(.4) : 1,
           child: Icon(
             some ? Icons.visibility_off_outlined : Icons.visibility_outlined,
             size: AppDesign.iconSize,
-            color: ConsolePalette.of(context).mutedText,
+            color: locked ? p.disabledText : p.mutedText,
           ),
         ),
       );

@@ -179,9 +179,12 @@ extension MusicianControls on MixerController {
       }
       final has = switch (piece.control) {
         MusicianControl.eq => hasProcessor(strip, ChannelTab.eq),
-        MusicianControl.meter => store.groups.any(
-          (group) => group.ladders.any((lane) => lane.ch == strip.channel),
-        ),
+        MusicianControl.meter =>
+          strip.metered &&
+              store.groups.any(
+                (group) =>
+                    group.ladders.any((lane) => lane.ch == strip.channel),
+              ),
         _ => true,
       };
       if (!has) return absent;

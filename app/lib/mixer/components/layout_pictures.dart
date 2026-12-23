@@ -579,38 +579,38 @@ void paintPiece(
   switch (control) {
     case MusicianControl.strip:
       box(part(0, 0, 1, .82), p.well);
-      box(part(.1, .05, .8, .1), p.control);
+      box(part(.1, .05, .8, .1), p.groove(p.control));
       box(part(.1, .19, .8, .08), p.mute);
       cap(.5);
       box(part(0, .85, 1, .15), color ?? p.keyBorder);
     case MusicianControl.fader || MusicianControl.level:
       box(part(0, 0, 1, .82), p.well);
-      box(part(.45, .06, .1, .7), p.control);
+      box(part(.45, .06, .1, .7), p.groove(p.control));
       cap(.35);
       box(part(0, .85, 1, .15), color ?? p.keyBorder);
     case MusicianControl.group:
       // One cap over several channels.
       box(part(0, 0, 1, .82), p.well);
       for (final x in const [.18, .47, .76]) {
-        box(part(x, .06, .06, .7), p.control);
+        box(part(x, .06, .06, .7), p.groove(p.control));
       }
       cap(.35);
       for (final x in const [0.0, .35, .7]) {
         box(part(x, .85, .3, .15), color ?? p.keyBorder);
       }
     case MusicianControl.meter:
-      box(part(.25, 0, .5, 1), p.well);
-      box(part(.25, .4, .5, .6), p.meterGreen);
+      box(part(.25, 0, .5, 1), p.groove(p.well));
+      box(part(.25, .4, .5, .6), p.display.meterGreen);
     case MusicianControl.meters:
       const levels = [.5, .8, .35, .6, .9, .45, .7, .3];
       for (final (i, level) in levels.indexed) {
         box(
           part(i / levels.length, 1 - level, .7 / levels.length, level),
-          p.meterGreen,
+          p.readable(p.meterGreen),
         );
       }
     case MusicianControl.eq:
-      box(rect, p.well);
+      box(rect, p.display.well);
       final curve = Path()
         ..moveTo(rect.left, rect.top + h * .75)
         ..cubicTo(
@@ -632,7 +632,7 @@ void paintPiece(
       canvas.drawPath(
         curve,
         Paint()
-          ..color = p.text
+          ..color = p.display.text
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.5,
       );
@@ -640,6 +640,6 @@ void paintPiece(
       box(rect, p.mute);
     case MusicianControl.button || MusicianControl.shortcut:
       box(rect, p.keyBorder);
-      box(part(.2, .4, .6, .2), p.mutedText);
+      box(part(.2, .4, .6, .2), p.inkOn(p.keyBorder));
   }
 }

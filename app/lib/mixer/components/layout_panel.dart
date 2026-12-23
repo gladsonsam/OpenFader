@@ -433,7 +433,12 @@ class _Tile extends StatelessWidget {
     final enabled = onTap != null && reason == null;
     final name = [label, ?note, ?reason].join('. ');
     final off = on == false;
-    final color = selected ? p.accent : p.text;
+    final faded = !enabled || off || dim;
+    final color = selected
+        ? p.accent
+        : faded && p.isLight
+        ? p.disabledText
+        : p.text;
     return Semantics(
       button: true,
       excludeSemantics: true,
@@ -455,7 +460,7 @@ class _Tile extends StatelessWidget {
             borderRadius: AppDesign.actionCorners,
             side: BorderSide(
               color: selected ? p.accent : p.keyBorder,
-              width: selected ? 1.5 : 1,
+              width: selected ? p.selectedWidth : 1,
             ),
           ),
           child: InkWell(
@@ -466,7 +471,7 @@ class _Tile extends StatelessWidget {
                 children: [
                   Positioned.fill(
                     child: Opacity(
-                      opacity: !enabled || off || dim ? .4 : 1,
+                      opacity: faded ? p.dimmed(.4) : 1,
                       child: _face(p, color),
                     ),
                   ),

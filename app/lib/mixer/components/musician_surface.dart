@@ -163,7 +163,7 @@ class MixPiece extends StatelessWidget {
               decoration: BoxDecoration(
                 color: p.panel,
                 borderRadius: AppDesign.radius,
-                border: Border.all(color: p.line),
+                border: Border.all(color: p.panelLine),
               ),
               child: const LevelLoading(),
             );
@@ -211,7 +211,10 @@ class MixPiece extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: p.panel,
                   borderRadius: AppDesign.radius,
-                  border: Border.all(color: live.selected ? p.accent : p.line),
+                  border: Border.all(
+                    color: live.selected ? p.selectedLine : p.panelLine,
+                    width: live.selected ? p.selectedWidth : 1,
+                  ),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.all(4),

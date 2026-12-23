@@ -112,7 +112,7 @@ class _GroupPieceState extends State<GroupPiece> {
           position: DecorationPosition.foreground,
           decoration: BoxDecoration(
             borderRadius: AppDesign.radius,
-            border: Border.all(color: p.line),
+            border: Border.all(color: p.panelLine),
           ),
           child: ClipRRect(
             borderRadius: AppDesign.radius,

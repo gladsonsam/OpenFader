@@ -421,7 +421,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
         final off = reasons.first != null && edit == null;
         final running = _step;
         return Opacity(
-          opacity: off ? .6 : 1,
+          opacity: off ? p.dimmed(.6) : 1,
           child: ConsoleKey(
             label: button.title,
             semanticLabel: [
@@ -430,7 +430,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
               if (off) reasons.first!,
             ].join(', '),
             on: running != null,
-            foreground: off ? p.mutedText : null,
+            foreground: off ? p.disabledText : null,
             height: widget.height,
             expand: true,
             horizontalPadding: AppDesign.spaceXs,
@@ -525,7 +525,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
                 _ when now.mutes => ConsoleKeyTone.mute,
                 _ => ConsoleKeyTone.accent,
               },
-              foreground: off ? p.mutedText : null,
+              foreground: off ? p.disabledText : null,
               height: widget.height,
               expand: true,
               horizontalPadding: AppDesign.spaceXs,
@@ -542,7 +542,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
                 ],
               ),
             );
-            final faded = Opacity(opacity: off ? .6 : 1, child: key);
+            final faded = Opacity(opacity: off ? p.dimmed(.6) : 1, child: key);
             if (!hold || edit != null) return faded;
             return Semantics(
               button: true,
@@ -689,7 +689,7 @@ class CustomButtonStrip extends StatelessWidget {
       decoration: BoxDecoration(
         color: p.processingPanel,
         border: Border(
-          bottom: across ? BorderSide(color: p.line) : BorderSide.none,
+          bottom: across ? BorderSide(color: p.panelLine) : BorderSide.none,
         ),
       ),
       child: ListView.separated(

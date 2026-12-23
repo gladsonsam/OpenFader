@@ -142,7 +142,7 @@ class _MidiSheetState extends State<_MidiSheet> {
           midiAddressLabel(address),
       ].join(', '),
       on: learning || address != null,
-      onColor: learning ? p.amber : null,
+      onColor: learning ? p.meterAmber : null,
       tone: ConsoleKeyTone.accent,
       expand: true,
       horizontalPadding: AppDesign.spaceXs,
