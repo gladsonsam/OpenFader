@@ -1049,7 +1049,7 @@ impl Engine {
         }
         fade.close().await.map_err(surface::incomplete)?;
         fade.presses.copied();
-        fade.open_first(&strips)
+        fade.open_first(&strips, want_fader)
             .await
             .map_err(surface::incomplete)?;
         if want_fader && !strips.is_empty() {
@@ -1888,6 +1888,10 @@ impl openfader_core::show::FadeDriver for Engine {
 
     async fn fade_set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
         self.drv_set_fader(strip, value).await
+    }
+
+    async fn fade_may_be_muted(&self, strip: StripId) -> bool {
+        self.active_drv().get_mute(strip).await.unwrap_or(true)
     }
 }
 

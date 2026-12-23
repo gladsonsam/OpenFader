@@ -13,6 +13,8 @@ const OPENS: usize = 5;
 const LOST: Duration = Duration::from_millis(500);
 /// Strips that open and are read back at the same time.
 const OPEN_AT_ONCE: usize = 8;
+/// The coarsest step a mixer may round a level to.
+const ROUNDED: f32 = 0.01;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::engine) enum Muted {
@@ -392,26 +394,41 @@ impl ScopedSceneFade<'_> {
     /// Open the strips of a mixer whose surface is not checked one by one.
     /// Each is only opened when it is muted. A mixer that reports no changes is
     /// asked right after the open, and a lost open goes out again.
-    pub(super) async fn open_first(&self, strips: &[(&StoredStrip, u16)]) -> anyhow::Result<()> {
+    ///
+    /// A strip that is louder now than in the scene goes to its level while it
+    /// is still closed. It must not be heard at the old one.
+    pub(super) async fn open_first(
+        &mut self,
+        strips: &[(&StoredStrip, u16)],
+        want_fader: bool,
+    ) -> anyhow::Result<()> {
         if !self.recall_mutes {
             return Ok(());
         }
-        let strips: Vec<u16> = strips
+        let strips: Vec<(u16, Option<f32>)> = strips
             .iter()
             .filter(|(saved, _)| !saved.mute)
-            .map(|(_, index)| *index)
+            .map(|(saved, index)| (*index, want_fader.then_some(saved.fader)))
             .collect();
         for group in strips.chunks(OPEN_AT_ONCE) {
             (self.check)()?;
-            let opens = group.iter().map(|&index| self.open_one(index));
-            for opened in futures::future::join_all(opens).await {
-                opened?;
+            let fade = &*self;
+            let opens = group
+                .iter()
+                .map(|&(index, target)| fade.open_one(index, target));
+            let opened = futures::future::join_all(opens).await;
+            for (&(index, _), lowered) in group.iter().zip(opened) {
+                // The fade starts where the strip is now.
+                if let (Some(level), Some(before)) = (lowered?, self.before.get_mut(&index)) {
+                    before.0 = level;
+                }
             }
         }
         Ok(())
     }
 
-    async fn open_one(&self, index: u16) -> anyhow::Result<()> {
+    /// Returns the level that the strip was lowered to.
+    async fn open_one(&self, index: u16, target: Option<f32>) -> anyhow::Result<Option<f32>> {
         let strip = StripId(index);
         let muted = match self.before.get(&index) {
             Some((_, muted)) => Some(*muted),
@@ -424,7 +441,21 @@ impl ScopedSceneFade<'_> {
             }
         };
         if muted == Some(false) {
-            return Ok(());
+            return Ok(None);
+        }
+        let mut lowered = None;
+        if let Some(target) = target {
+            let level = match self.before.get(&index) {
+                Some((level, _)) => Some(*level),
+                None => self.driver.get_fader(strip).await.ok(),
+            };
+            if level.is_none_or(|level| level > target) {
+                if !self.lower(strip, level, target).await? {
+                    self.presses.leave(index);
+                    return Ok(None);
+                }
+                lowered = Some(target);
+            }
         }
         while self.send_open(strip, &[]).await? {
             if self.driver.reports_changes() {
@@ -438,7 +469,29 @@ impl ScopedSceneFade<'_> {
                 Err(error) => return Err(error),
             }
         }
-        Ok(())
+        Ok(lowered)
+    }
+
+    /// Bring a closed strip down to this level. False when the mixer does not
+    /// confirm it, or when somebody moves the fader up meanwhile.
+    async fn lower(&self, strip: StripId, from: Option<f32>, to: f32) -> anyhow::Result<bool> {
+        for _ in 0..OPENS {
+            self.write(strip, "fader", ParamValue::Float(to)).await?;
+            for wait in [0, 20] {
+                tokio::time::sleep(Duration::from_millis(wait)).await;
+                (self.check)()?;
+                match self.driver.get_fader(strip).await {
+                    Ok(level) if level <= to + ROUNDED => return Ok(true),
+                    Ok(level) if from.is_some_and(|from| level > from + ROUNDED) => {
+                        return Ok(false)
+                    }
+                    Ok(_) => {}
+                    Err(error) if is_timeout_error(&error) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok(false)
     }
 }
 
