@@ -311,37 +311,38 @@ class _LanePainter extends CustomPainter {
 /// Says when the levels look different. The scale starts higher than that of
 /// the Meters page, and noise below it paints nothing.
 class _Shown extends ChangeNotifier {
-  final List<BridgeTap> taps;
-  late final _on = Listenable.merge([
-    for (final tap in taps) ...[tap.db, tap.peakDb, tap.clip],
-  ]);
-  late List<Object> _last;
-  _Shown(this.taps) {
-    _last = _now();
-    _on.addListener(_look);
+  final _leave = <VoidCallback>[];
+  _Shown(List<BridgeTap> taps) {
+    for (final tap in taps) {
+      _follow(tap.db, _seen);
+      _follow(tap.peakDb, _seen);
+      _follow(tap.clip, (on) => on);
+    }
   }
 
   static double _seen(double db) =>
       db.isFinite ? math.max(_LevelPainter._floorDb, db) : double.infinity;
 
-  List<Object> _now() => [
-    for (final tap in taps) ...[
-      _seen(tap.db.value),
-      _seen(tap.peakDb.value),
-      tap.clip.value,
-    ],
-  ];
+  /// Each value looks after itself, so a new one costs the same with any
+  /// number of channels.
+  void _follow<T>(ValueListenable<T> value, Object Function(T value) seen) {
+    var last = seen(value.value);
+    void look() {
+      final now = seen(value.value);
+      if (now == last) return;
+      last = now;
+      notifyListeners();
+    }
 
-  void _look() {
-    final now = _now();
-    if (listEquals(now, _last)) return;
-    _last = now;
-    notifyListeners();
+    value.addListener(look);
+    _leave.add(() => value.removeListener(look));
   }
 
   @override
   void dispose() {
-    _on.removeListener(_look);
+    for (final leave in _leave) {
+      leave();
+    }
     super.dispose();
   }
 }
