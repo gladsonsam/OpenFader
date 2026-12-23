@@ -81,6 +81,10 @@ impl Engine {
         let changed = changed.map(SharedEvent::new);
         let mut all = None;
         for entry in clients.values() {
+            // What only others may see must not send this client its list again.
+            if changed.as_ref().is_some_and(|c| entry.misses(&c.event)) {
+                continue;
+            }
             let frame = match &changed {
                 Some(changed) if entry.destination_changes && !entry.sees_part() => {
                     changed.clone()
@@ -240,7 +244,8 @@ impl Engine {
         if !self.clients.read().unwrap().contains_key(id) {
             return;
         }
-        if let Ok(lease) = self.key_listen.try_lock() {
+        let lease = self.key_listen.try_lock();
+        if let Some(lease) = lease.ok().filter(|_| !self.holds_signal(id)) {
             if lease.as_ref().is_none_or(|(epoch, owner)| {
                 *epoch != self.connection_gen.load(Ordering::Acquire) || owner != id
             }) {

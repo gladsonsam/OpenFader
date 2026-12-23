@@ -547,7 +547,20 @@ impl MixerDriver for X32Driver {
         let mut rows = self.tap_control_rows();
         rows.extend(self.extra_control_rows());
         rows.extend(self.solo_control_rows());
+        rows.extend(self.shared.controls());
         rows
+    }
+    async fn set_destination_control_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+    ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
+        self.write_shared(target, control, value, expected, snapshot)
+            .await
+            .map(Some)
     }
     async fn set_routing_control_guarded(
         &self,
@@ -644,6 +657,10 @@ impl MixerDriver for X32Driver {
         let refresh = action["op"] == "refresh";
         if !refresh {
             self.unsettle_links();
+        }
+        if matches!(action["op"].as_str(), Some("scene_recall" | "snippet_recall")) {
+            // The scene may send the oscillator somewhere else.
+            self.stop_signals().await;
         }
         let result = self
             .native_action_with(&self.native, action, expected, check)

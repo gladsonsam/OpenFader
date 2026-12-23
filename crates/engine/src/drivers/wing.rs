@@ -42,6 +42,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn poll_bg_share(&self, _inflight: usize, _tick: u64, remaining: usize) -> usize { remaining.min(1) }
     fn change_parts(&self) -> usize { Self::change_parts(self) }
     async fn changed_settings(&self, part: usize) -> anyhow::Result<Vec<(StripId, Option<&'static str>)>> { Self::changed_settings(self, part).await }
+    fn unseen_params(&self) -> &'static [&'static str] { &openfader_proto_wing::KEY_LISTENS }
     fn unsearched_parts(&self) -> usize { self.output_ids().len() }
     async fn read_unsearched(&self, part: usize) -> anyhow::Result<()> {
         let id = self.output_ids().get(part).cloned().ok_or_else(|| anyhow::anyhow!("WING: no such output"))?;
@@ -102,6 +103,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn group_assign_caps(&self) -> (bool, bool) { (true, false) }
 
     // ---- Solo and monitoring ----
+    fn monitor_page(&self) -> openfader_core::shared_controls::MonitorPage { openfader_proto_wing::monitor_page() }
     fn live_solo_bank(&self) -> bool { true }
     async fn clear_solo(&self) -> anyhow::Result<()> { self.clear_solos().await }
     async fn owned_key_listen(&self, writer: &str, epoch: u64) -> Option<openfader_core::destinations::DestinationControl> {
@@ -306,6 +308,17 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     }
 
     // ---- Meters and spectrum ----
+    async fn select_spectrum(
+        &self,
+        owner: &str,
+        strip: Option<StripId>,
+        action: openfader_core::rta::SpectrumAction,
+        authorize: openfader_core::rta::SpectrumAuthorization,
+    ) -> anyhow::Result<Option<openfader_core::rta::SpectrumSelection>> {
+        Self::select_spectrum(self, owner, strip, action, authorize).await
+    }
+    /// The search for feedback has not been tried on this analyzer.
+    fn feedback_spectrum_eligible(&self, _frame: &openfader_core::AudioSpectrum) -> bool { false }
     fn poll_taps(&self) -> Option<Vec<TapLevels>> {
         self.meter_sample().map(|s| {
             let strips = s.levels.into_iter().enumerate();

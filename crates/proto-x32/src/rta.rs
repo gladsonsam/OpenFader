@@ -15,7 +15,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 const SOURCE: &str = "/-stat/rtasource";
 /// Another way to pick the source, used by other clients.
@@ -84,6 +84,8 @@ struct Actor {
     loan: SharedLoan,
     cache: Cache,
     updates: Updates,
+    /// Nobody looks at the analyzer. Its source stays borrowed.
+    resting: watch::Receiver<bool>,
     lease: Option<Lease>,
     /// Clients whose source somebody else changed. Only a release or an
     /// explicit resume lets them borrow it again.
@@ -442,6 +444,9 @@ impl Actor {
             self.give_back().await;
             return;
         }
+        if *self.resting.borrow() {
+            return;
+        }
         // The answer comes with the other updates, so nothing waits for it.
         let _ = self.session.send(SOURCE, vec![]).await;
         let silent = self.heard.is_none_or(|at| at.elapsed() > 2 * LOOK);
@@ -513,6 +518,11 @@ impl Actor {
                     None => break,
                 },
                 _ = look.tick() => self.look().await,
+                Ok(()) = self.resting.changed() => {
+                    // Somebody looks again, and the bands come back at once.
+                    self.asked = None;
+                    self.look().await;
+                }
                 update = self.updates.recv() => match update {
                     Ok((at, msg)) => self.receive(at, msg).await,
                     // A change may be among the lost updates. The next answer tells.
@@ -538,6 +548,7 @@ impl RtaStream {
         let now = Instant::now();
         let actor = Actor {
             updates: session.subscribe_received_updates(),
+            resting: telemetry.resting(),
             session,
             telemetry,
             generation,

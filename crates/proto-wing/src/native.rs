@@ -2,6 +2,24 @@
 //! V3.0.5-1 pp.25–26 and pp.84–85. These payloads are not TCP channel frames:
 //! length-delimited field bytes are consumed literally, without DF escaping.
 use anyhow::{ensure, Context};
+use rosc::OscType;
+
+/// Ask for the definitions of everything below a node.
+pub(crate) async fn read_definitions(
+    session: &openfader_transport::OscSession,
+    path: &str,
+) -> anyhow::Result<Vec<Definition>> {
+    let ask = vec![OscType::Blob(vec![0xdd])];
+    let msg = session
+        .read_with_args_timeout(path, ask, crate::QUERY_TIMEOUT, |m| {
+            matches!(m.args.as_slice(), [OscType::Blob(_)])
+        })
+        .await?;
+    let [OscType::Blob(data)] = msg.args.as_slice() else {
+        unreachable!()
+    };
+    addressed_definitions(data)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Definition {

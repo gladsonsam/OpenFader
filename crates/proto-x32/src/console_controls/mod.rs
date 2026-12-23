@@ -8,6 +8,8 @@ mod iq;
 mod observations;
 mod presentation;
 mod recorder;
+pub(crate) mod shared;
+pub use shared::monitor_page;
 mod specs;
 mod user_assign;
 use crate::{X32Driver, QUERY_TIMEOUT};

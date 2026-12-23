@@ -444,6 +444,7 @@ impl Engine {
     }
 
     pub(super) fn replace_client_policy(&self, id: &str, policy: Policy) -> bool {
+        let may_signal = policy.allow_master().is_ok();
         let released = {
             let mut clients = self.clients.write().unwrap();
             let Some(entry) = clients.get_mut(id) else {
@@ -477,6 +478,9 @@ impl Engine {
             });
             before != locks.len()
         };
+        if !may_signal {
+            self.revoke_signals(id);
+        }
         if released {
             self.broadcast(self.locks_message_inner());
         }

@@ -16,7 +16,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 mod priority;
 use priority::{Bank, Priority};
@@ -356,6 +356,7 @@ impl RtaStream {
         generation: u64,
         live: Arc<AtomicU64>,
         combined: bool,
+        mut resting: watch::Receiver<bool>,
     ) -> Self {
         let (tx, mut requests) = mpsc::channel::<Request>(16);
         let cache: Cache = Arc::new(Mutex::new(None));
@@ -548,9 +549,12 @@ impl RtaStream {
                         if req.stop { break; }
                     }
                     _ = renewal.tick() => {
-                        if !lease.as_ref().is_some_and(|l| (l.authorize)()) { continue; }
+                        // The source stays borrowed while nobody looks.
+                        if *resting.borrow() || !lease.as_ref().is_some_and(|l| (l.authorize)()) { continue; }
                         let _ = session.send("/meters", vec![OscType::String("/meters/4".into())]).await;
                     }
+                    // Somebody looks again, and the bands come back at once.
+                    Ok(()) = resting.changed() => renewal.reset_immediately(),
                     _ = check.tick() => {
                         let Some(active) = &mut lease else { continue };
                         let auth = active.authorize.clone();

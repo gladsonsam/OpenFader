@@ -193,6 +193,9 @@ impl Inbox {
 
     /// Note a frame. Returns the control that it moves.
     fn take(&mut self, frame: Option<Result<Message, axum::Error>>) -> Option<String> {
+        if matches!(frame, Some(Ok(_))) {
+            self.engine.note_heard(&self.writer);
+        }
         match frame {
             Some(Ok(Message::Text(text))) => return self.keep(text),
             Some(Ok(Message::Close(_))) => {

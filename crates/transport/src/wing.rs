@@ -10,9 +10,13 @@ use std::{
 use tokio::{
     io::AsyncReadExt,
     net::{TcpStream, UdpSocket},
-    sync::broadcast,
+    sync::{broadcast, mpsc},
     task::{JoinHandle, JoinSet},
 };
+
+const BANDS_TOKEN: u8 = 0xaa;
+/// The analyzer has this many bands.
+pub const WING_BANDS: usize = 120;
 
 #[derive(Clone, Copy, Debug)]
 pub struct WingMeterSpec {
@@ -74,7 +78,16 @@ pub fn meter_request(port: u16, report: u32, specs: &[WingMeterSpec]) -> anyhow:
     payload.push(0xde);
     Ok(native_meter_frame(&payload))
 }
-/// True only for a frame that [`meter_request`] can make.
+/// Ask for the bands of the analyzer, of which the mixer has one.
+fn band_request(port: u16, report: u32) -> Vec<u8> {
+    let mut payload = vec![0xd3];
+    payload.extend_from_slice(&port.to_be_bytes());
+    payload.push(0xd4);
+    payload.extend_from_slice(&report.to_be_bytes());
+    payload.extend_from_slice(&[0xdc, BANDS_TOKEN, 0xde]);
+    native_meter_frame(&payload)
+}
+/// True only for a frame that [`meter_request`] or [`band_request`] can make.
 pub(crate) fn is_meter_request(frame: &[u8]) -> bool {
     let Some(rest) = frame.strip_prefix(&[0xdf, 0xd3]) else {
         return false;
@@ -95,6 +108,9 @@ pub(crate) fn is_meter_request(frame: &[u8]) -> bool {
         [token, index] => WingMeterSpec { token, index }.words().is_some() && index < 128,
         _ => false,
     };
+    if specs == [BANDS_TOKEN] {
+        return true;
+    }
     !specs.is_empty() && specs.chunks(2).all(asks)
 }
 pub fn decode_meters(data: &[u8], report: u32, specs: &[WingMeterSpec]) -> Option<Vec<WingLevel>> {
@@ -256,6 +272,81 @@ impl Drop for WingMeterSession {
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+/// The analyzer of the mixer, over a connection of its own. The mixer has
+/// places for a few, so it stays open only while somebody looks.
+pub struct WingBandSession {
+    frames: mpsc::Receiver<(Instant, Vec<f32>)>,
+    task: JoinHandle<()>,
+}
+impl WingBandSession {
+    /// `guard` is that of the session beside this connection.
+    pub async fn connect(peer: SocketAddr, guard: Guard) -> anyhow::Result<Self> {
+        let bind = if peer.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        };
+        let udp = UdpSocket::bind(bind).await?;
+        let port = udp.local_addr()?.port();
+        let report = 0x4f52_0000 | u32::from(port);
+        let request = band_request(port, report);
+        let mut tcp =
+            tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(peer)).await??;
+        tcp.set_nodelay(true)?;
+        let asked = guard.ask_for_meters(&mut tcp, &request);
+        tokio::time::timeout(Duration::from_secs(1), asked).await??;
+        let (tx, frames) = mpsc::channel(4);
+        let task = tokio::spawn(async move {
+            let mut tick = keepalive_ticker(Duration::from_secs(2));
+            let mut control = [0u8; 1024];
+            let mut data = [0u8; 1024];
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => {
+                        let asked = guard.ask_for_meters(&mut tcp, &request);
+                        if !matches!(tokio::time::timeout(Duration::from_secs(1), asked).await, Ok(Ok(()))) { break; }
+                    }
+                    result = tcp.read(&mut control) => {
+                        if !matches!(result, Ok(n) if n > 0) { break; }
+                    }
+                    packet = udp.recv_from(&mut data) => {
+                        let Ok((n, from)) = packet else { break };
+                        if from.ip() != peer.ip() { continue; }
+                        let Some(bands) = decode_bands(&data[..n], report) else { continue };
+                        // A frame that nobody takes is old by the next one.
+                        if let Err(mpsc::error::TrySendError::Closed(_)) = tx.try_send((Instant::now(), bands)) { break; }
+                    }
+                }
+            }
+        });
+        Ok(Self { frames, task })
+    }
+
+    /// The next frame in dB, or `None` when the connection has ended.
+    pub async fn next(&mut self) -> Option<(Instant, Vec<f32>)> {
+        self.frames.recv().await
+    }
+}
+impl Drop for WingBandSession {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// One word for each band, in 1/256 dB.
+fn decode_bands(data: &[u8], report: u32) -> Option<Vec<f32>> {
+    let words = data.strip_prefix(&report.to_be_bytes())?;
+    if words.len() != 2 * WING_BANDS {
+        return None;
+    }
+    let words = words.as_chunks::<2>().0.iter();
+    Some(
+        words
+            .map(|w| f32::from(i16::from_be_bytes(*w)) / 256.)
+            .collect(),
+    )
 }
 
 #[cfg(test)]

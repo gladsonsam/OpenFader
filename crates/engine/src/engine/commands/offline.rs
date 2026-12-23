@@ -25,6 +25,7 @@ impl Engine {
                     editor.retains_offline_edits() && !editor.is_hardware(),
                     "Offline editor unavailable"
                 );
+                self.finish_signals(None).await;
                 let mut lease = self.key_listen.lock().await;
                 self.finish_key_listen(&mut lease, None).await;
                 let handoff = self.live_edits.handoff().await;

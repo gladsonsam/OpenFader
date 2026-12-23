@@ -1,0 +1,324 @@
+//! Monitor, talkback and oscillator of a WING. The mixer describes each of
+//! these settings itself, so only what it has is offered, with its own range.
+use crate::{
+    console_metadata::{child, encode, readback_agrees, value_of},
+    native::{self, Definition, Kind},
+    WingDriver, QUERY_TIMEOUT,
+};
+use anyhow::Context;
+use openfader_core::{
+    destinations::{DestinationChoice, DestinationControl, DestinationRange, DestinationSwitch},
+    shared_controls::{log_law, Desk, MonitorPage, Part, Setting},
+};
+use openfader_transport::OscSession;
+use rosc::{OscMessage, OscType};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    sync::{atomic::Ordering, Arc, Mutex},
+    time::Instant,
+};
+
+/// A setting, by any of its native names. Firmware versions differ.
+type Named = (&'static [&'static str], &'static str, &'static str);
+/// Node, target, name of the target, settings.
+type Group = (&'static str, &'static str, &'static str, &'static [Named]);
+
+const LEVEL: Named = (&["lvl", "$lvl"], "level", "Level");
+const OUTPUT: &[Named] = &[
+    LEVEL,
+    (&["src"], "source", "Source"),
+    (&["dim"], "dim_gain", "Dim gain"),
+];
+const TALK: &[Named] = &[(&["$on"], "enable", "Talk")];
+const OSCILLATOR: &[Named] = &[
+    (&["lvl"], "level", "Level"),
+    (&["mode"], "waveform", "Waveform"),
+    (&["f"], "frequency", "Frequency"),
+];
+const SOURCE: &[Named] = &[(&["mute"], "mute", "Mute")];
+const GROUPS: &[Group] = &[
+    (
+        "/cfg/solo",
+        "monitor",
+        "Monitor",
+        &[
+            (&["$dim"], "dim", "Dim"),
+            (&["$mono"], "mono", "Mono"),
+            (&["mute"], "mute", "Mute"),
+        ],
+    ),
+    ("/cfg/mon/1", "monitor_1", "Monitor 1", OUTPUT),
+    ("/cfg/mon/2", "monitor_2", "Monitor 2", OUTPUT),
+    ("/cfg/talk", "talkback", "Talkback", &[LEVEL]),
+    ("/cfg/talk/A", "talkback_a", "Talkback A", TALK),
+    ("/cfg/talk/B", "talkback_b", "Talkback B", TALK),
+    ("/io/in/OSC/1", "oscillator_1", "Oscillator 1", SOURCE),
+    (
+        "/io/in/OSC/1/osc",
+        "oscillator_1",
+        "Oscillator 1",
+        OSCILLATOR,
+    ),
+    ("/io/in/OSC/2", "oscillator_2", "Oscillator 2", SOURCE),
+    (
+        "/io/in/OSC/2/osc",
+        "oscillator_2",
+        "Oscillator 2",
+        OSCILLATOR,
+    ),
+];
+
+const ROOTS: [&str; 2] = ["/cfg/", "/io/in/OSC/"];
+
+/// Where talkback goes: a switch for each strip, by the family of its key.
+const DESTINATIONS: [(&str, &str, &str, usize); 3] = [
+    ("B", "bus", "Bus", 16),
+    ("M", "main", "Main", 4),
+    ("MX", "mtx", "Matrix", 8),
+];
+
+fn choice(value: usize, label: &str) -> DestinationChoice {
+    DestinationChoice {
+        value: value as f32,
+        label: label.into(),
+    }
+}
+
+/// Fill in the range that the mixer gives. False for what is no number,
+/// switch or list.
+fn describe(control: &mut DestinationControl, def: &Definition) -> bool {
+    let unit = match def.unit {
+        1 => "dB",
+        3 => "ms",
+        4 => "Hz",
+        _ => "",
+    };
+    let range = |min: f32, max: f32, unit: &str, step| DestinationRange {
+        min: min.min(max),
+        max: min.max(max),
+        unit: unit.into(),
+        decimals: u8::from(step != Some(1.) && unit != "Hz"),
+        step,
+    };
+    control.read_only = def.read_only;
+    match &def.kind {
+        Kind::Integer { min: 0, max: 1 } => {
+            control.choices = vec![choice(0, "Off"), choice(1, "On")];
+            control.switch = Some(if control.id == "mute" {
+                DestinationSwitch::Mute
+            } else {
+                DestinationSwitch::On
+            });
+        }
+        Kind::Linear { min, max, steps } => {
+            let step = (*steps > 1).then(|| (max - min).abs() / (steps - 1) as f32);
+            control.range = Some(range(*min, *max, unit, step));
+        }
+        Kind::Log { min, max, .. } => control.range = Some(range(*min, *max, unit, None)),
+        Kind::Fader => control.range = Some(range(-144., 10., "dB", None)),
+        Kind::Enum(options) => {
+            let named = |(i, (value, label)): (usize, &(String, String))| {
+                choice(i, if label.is_empty() { value } else { label })
+            };
+            control.choices = options.iter().enumerate().map(named).collect();
+            return control.choices.iter().all(|c| !c.label.is_empty());
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn number(def: &Definition, value: &Value) -> anyhow::Result<f32> {
+    match (&def.kind, value) {
+        (Kind::Enum(options), Value::String(text)) => options
+            .iter()
+            .position(|(value, _)| value == text)
+            .map(|index| index as f32)
+            .context("WING: unknown choice"),
+        (_, Value::Bool(on)) => Ok(f32::from(u8::from(*on))),
+        (_, value) => Ok(value.as_f64().context("WING: setting is no number")? as f32),
+    }
+}
+
+fn native_value(def: &Definition, value: f32) -> anyhow::Result<Value> {
+    Ok(match &def.kind {
+        Kind::Enum(options) => {
+            let option = options.get(value as usize);
+            json!(option.context("WING: unknown choice")?.0)
+        }
+        Kind::Integer { .. } => json!(value as i64),
+        _ => json!(value),
+    })
+}
+
+/// A connection and what it said about the settings.
+pub(crate) struct SharedDesk {
+    session: Arc<OscSession>,
+    defs: Definitions,
+}
+pub(crate) type Definitions = Arc<Mutex<HashMap<String, Definition>>>;
+
+impl SharedDesk {
+    pub(crate) fn new(session: Arc<OscSession>, defs: Definitions) -> Self {
+        Self { session, defs }
+    }
+
+    fn def(&self, path: &str) -> anyhow::Result<Definition> {
+        let defs = self.defs.lock().unwrap();
+        defs.get(path).cloned().context("WING: unknown setting")
+    }
+
+    async fn node(&self, path: &str) -> anyhow::Result<Vec<Definition>> {
+        native::read_definitions(&self.session, path).await
+    }
+
+    /// Keep the description of a setting that can be offered.
+    fn offer(&self, mut setting: Setting, def: &Definition) -> Option<Setting> {
+        if !describe(&mut setting.control, def) {
+            return None;
+        }
+        let mut defs = self.defs.lock().unwrap();
+        defs.insert(setting.path.clone(), def.clone());
+        Some(setting)
+    }
+}
+
+impl Desk for SharedDesk {
+    async fn settings(&self) -> Vec<Setting> {
+        let mut found = Vec::new();
+        for (node, target, name, settings) in GROUPS {
+            // A mixer without this node does not answer.
+            let Ok(defs) = self.node(node).await else {
+                continue;
+            };
+            for (natives, id, label) in settings.iter() {
+                let known = natives
+                    .iter()
+                    .find_map(|n| Some((*n, native::child(&defs, n)?)));
+                let Some((native, def)) = known else {
+                    continue;
+                };
+                let mut setting = Setting::new(target, name, id, label, &child(node, native));
+                if *id == "enable" {
+                    setting.control.gesture = Some("talkback");
+                }
+                found.extend(self.offer(setting, def));
+            }
+            if *settings != TALK {
+                continue;
+            }
+            for (native, family, label, count) in DESTINATIONS {
+                for n in 1..=count {
+                    let native = format!("{native}{n}");
+                    let Some(def) = native::child(&defs, &native) else {
+                        continue;
+                    };
+                    let id = format!("to_{family}_{n}");
+                    let label = format!("{label} {n}");
+                    let path = child(node, &native);
+                    let mut setting = Setting::new(target, name, &id, &label, &path);
+                    setting.control.members = vec![format!("{family}/{n:02}")];
+                    setting.rare = true;
+                    found.extend(self.offer(setting, def));
+                }
+            }
+        }
+        found
+    }
+
+    async fn read(&self, path: &str) -> anyhow::Result<f32> {
+        let def = self.def(path)?;
+        let reply = self.session.query_timeout(path, QUERY_TIMEOUT).await?;
+        number(&def, &value_of(&def, &reply)?)
+    }
+
+    async fn write(
+        &self,
+        path: &str,
+        value: f32,
+        admit: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let def = self.def(path)?;
+        let arg: OscType = encode(&def, &native_value(&def, value)?)?;
+        self.session.send_checked(path, vec![arg], admit).await
+    }
+
+    fn agrees(&self, path: &str, wanted: f32, read: f32) -> bool {
+        let Ok(def) = self.def(path) else {
+            return false;
+        };
+        let values = native_value(&def, wanted).and_then(|w| Ok((w, native_value(&def, read)?)));
+        values
+            .and_then(|(wanted, read)| readback_agrees(&def, &wanted, &read))
+            .is_ok_and(|(agrees, _)| agrees)
+    }
+}
+
+/// Which settings belong to a monitor, a talkback or an oscillator.
+pub fn monitor_page() -> MonitorPage {
+    let talk = |target| Part {
+        latch: true,
+        ..Part::new(target, &[])
+    };
+    let frequency = log_law(20., 20000.);
+    let oscillator = |target| Part::new(target, &[("frequency", frequency.as_slice())]);
+    MonitorPage {
+        monitor: ["monitor", "monitor_1", "monitor_2"]
+            .map(|target| Part::new(target, &[]))
+            .into(),
+        talkback: vec![
+            talk("talkback_a"),
+            talk("talkback_b"),
+            Part::new("talkback", &[]),
+        ],
+        oscillator: ["oscillator_1", "oscillator_2"].map(oscillator).into(),
+    }
+}
+
+impl WingDriver {
+    /// Follow what the mixer reports by itself.
+    pub(crate) fn note_shared(&self) -> impl Fn(Instant, &OscMessage) + Send + 'static {
+        let (shared, defs) = (self.shared.clone(), self.shared_defs.clone());
+        move |at, msg| {
+            if !ROOTS.iter().any(|root| msg.addr.starts_with(root)) || !shared.knows(&msg.addr) {
+                return;
+            }
+            let def = defs.lock().unwrap().get(&msg.addr).cloned();
+            let value = def.and_then(|def| number(&def, &value_of(&def, msg).ok()?).ok());
+            if let Some(value) = value {
+                shared.note(&msg.addr, value, at);
+            }
+        }
+    }
+
+    /// Turn off talkback if it was turned on from here.
+    pub(crate) async fn stop_signals(&self) {
+        if let Ok(session) = self.session() {
+            let desk = SharedDesk::new(session, self.shared_defs.clone());
+            self.shared.stop_started(&desk).await;
+        }
+    }
+
+    pub(crate) async fn write_shared(
+        &self,
+        target: &str,
+        id: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[DestinationControl],
+    ) -> anyhow::Result<DestinationControl> {
+        let session = self.session()?;
+        let _guard = self.writes.read().await;
+        self.ensure_current(&session)?;
+        self.shared_reads.forget_recent();
+        let desk = SharedDesk::new(session, self.shared_defs.clone());
+        let written = self
+            .shared
+            .write(&desk, (target, id), value, expected, snapshot)
+            .await;
+        // The browser of all settings must not trust what it read before.
+        self.native_revision.fetch_add(1, Ordering::AcqRel);
+        written
+    }
+}

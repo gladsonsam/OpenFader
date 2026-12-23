@@ -999,6 +999,15 @@ impl Engine {
                                     )
                                     .await?,
                             )
+                        } else if super::signal::is_signal(row) {
+                            self.write_signal(
+                                driver.as_ref(),
+                                row,
+                                (value, expected),
+                                &block,
+                                (writer, policy_revision),
+                            )
+                            .await?
                         } else {
                             anyhow::ensure!(policy_current(), "Destination access changed");
                             driver

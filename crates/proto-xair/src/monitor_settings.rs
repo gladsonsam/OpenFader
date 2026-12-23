@@ -2,8 +2,9 @@
 //! All admission and confirmation checks use the same ordered receiver.
 use super::*;
 use anyhow::Context;
-use openfader_core::destinations::{
-    DestinationChoice, DestinationControl, DestinationRange, DestinationValue,
+use openfader_core::{
+    destinations::{DestinationChoice, DestinationControl, DestinationRange, DestinationValue},
+    shared_controls::{MonitorPage, Part},
 };
 use std::{
     sync::{atomic::Ordering, Arc},
@@ -106,6 +107,18 @@ impl Cache {
                 }),
             })
             .collect()
+    }
+}
+
+/// The monitor is all that this mixer lets a client set. Its ranges list every
+/// position with its label.
+pub fn monitor_page() -> MonitorPage {
+    MonitorPage {
+        monitor: vec![Part {
+            surface: "output_monitor".into(),
+            ..Part::new("monitor", &[])
+        }],
+        ..Default::default()
     }
 }
 

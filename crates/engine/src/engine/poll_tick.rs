@@ -70,7 +70,10 @@ impl Engine {
         // more can wait while nobody looks.
         if batch.is_empty()
             && self.all_quiet()
-            && self.quiet_tick.fetch_add(1, Ordering::Relaxed) % QUIET_POLL_EVERY != 0
+            && !self
+                .quiet_tick
+                .fetch_add(1, Ordering::Relaxed)
+                .is_multiple_of(QUIET_POLL_EVERY)
         {
             return;
         }
@@ -90,6 +93,12 @@ impl Engine {
             let t = self.lane_tick.fetch_add(1, Ordering::Relaxed);
             let bg_share = self.drv(&driver).poll_bg_share(n, t, remaining);
             let mut rest = remaining - bg_share;
+            if rest > 0 {
+                if let Some(unseen) = self.next_unseen(&driver, t) {
+                    batch.push(unseen);
+                    rest -= 1;
+                }
+            }
             let vis = self.pop_visible_batch(&driver, self.drv(&driver).poll_visible_take(rest));
             rest -= vis.len();
             batch.extend(vis);

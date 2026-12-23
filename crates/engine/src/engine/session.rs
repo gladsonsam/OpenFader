@@ -149,6 +149,7 @@ impl Engine {
         // prevent disconnecting or selecting another driver.
         let _ = self.active_drv().set_spectrum_target("", None).await;
         let drv = self.drv(driver);
+        self.finish_signals(None).await;
         let mut lease = self.key_listen.lock().await;
         self.finish_key_listen(&mut lease, None).await;
         let handoff = self.live_edits.handoff().await;
