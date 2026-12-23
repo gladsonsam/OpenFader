@@ -249,6 +249,9 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
             return Ok(mapping);
         }
     }
+    if let Some(mapping) = crate::inserts::mapping(&r, kind, param) {
+        return Ok(mapping);
+    }
     let mut model = None;
     let (suffix, wire) = match param {
         "fader" => ("fdr".to_string(), WireKind::Fader),

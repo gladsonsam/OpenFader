@@ -434,7 +434,9 @@ class _InputTab extends StatelessWidget {
           'insert_on',
           'insert_sel',
           'provider:insert_position',
+          'provider:post_insert_on',
         ].any(store.paramApplies);
+    final twoInserts = store.paramApplies('provider:post_insert_on');
     final hasSignalPath =
         store.hasDelay || store.paramApplies('delay_ms') || hasInsert;
     final hasAssignments =
@@ -751,17 +753,25 @@ class _InputTab extends StatelessWidget {
           ),
         // Provider-labelled simple insert controls supplement the richer surface.
         if (store.inputInserts.isEmpty && store.paramApplies('insert_on')) ...[
-          onOffRow('insert_on', 'Insert'),
+          onOffRow('insert_on', twoInserts ? 'Pre insert' : 'Insert'),
           if (store.paramApplies('insert_sel') ||
               store.paramApplies('provider:insert_position'))
             const SizedBox(height: 8),
         ],
         if (store.inputInserts.isEmpty)
           for (final (leaf, label) in [
-            ('insert_sel', 'Insert source'),
+            ('insert_sel', twoInserts ? 'Pre insert effect' : 'Insert source'),
             ('provider:insert_position', 'Insert position'),
+            ('provider:post_insert_on', 'Post insert'),
+            ('provider:post_insert_mode', 'Post insert use'),
+            ('provider:post_insert_sel', 'Post insert effect'),
           ])
-            if (store.paramApplies(leaf) &&
+            if (leaf == 'provider:post_insert_on') ...[
+              if (twoInserts) ...[
+                onOffRow(leaf, label),
+                const SizedBox(height: 8),
+              ],
+            ] else if (store.paramApplies(leaf) &&
                 parameterChoices(store.paramMetadata(leaf)).isNotEmpty) ...[
               _ParameterChoices(
                 store: store,
