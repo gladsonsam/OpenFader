@@ -127,71 +127,73 @@ class _EqValueTileState extends State<_EqValueTile> {
                         widget.onChanged(reset);
                       }
                     : null,
-                onHorizontalDragStart: enabled
-                    ? (_) {
-                        widget.onFocus?.call();
-                        _motion = widget.beginDrag?.call();
-                        setState(() => _drag = widget.value);
-                      }
-                    : null,
-                onHorizontalDragUpdate: enabled
-                    ? (d) {
-                        final from = _drag;
-                        if (from == null) return;
-                        final next = scale.fromUnit(
-                            scale.toUnit(from) +
-                                d.delta.dx / math.max(1, context.size?.width ?? 1));
-                        final motion = _motion;
-                        if (motion != null && !motion.move(next)) {
-                          return _end(cancel: true);
+                child: ConsoleDragArea(
+                  onStart: enabled
+                      ? (_) {
+                          widget.onFocus?.call();
+                          _motion = widget.beginDrag?.call();
+                          setState(() => _drag = widget.value);
                         }
-                        setState(() => _drag = next);
-                        if (motion == null) widget.onChanged(next);
-                      }
-                    : null,
-                onHorizontalDragEnd:
-                    enabled ? (_) => _end() : null,
-                onHorizontalDragCancel:
-                    enabled ? () => _end(cancel: true) : null,
-                child: Opacity(
-                    opacity: enabled ? 1 : .4,
-                    child: SizedBox(
-                        height: _EqValueTile.heightOf(context),
-                        child: Stack(children: [
-                                  Positioned.fill(
-                                      child: CustomPaint(
-                                          painter: _TileBarPainter(
-                                              track: p.linePanel,
-                                              fill: widget.color,
-                                              n: enabled ? scale.toUnit(v) : 0,
-                                              zero: widget.bipolar
-                                                  ? scale.toUnit(0)
-                                                  : null))),
-                                  Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: AppDesign.spaceMd),
-                                      child: Row(children: [
-                                        IconTheme(
-                                            data: IconThemeData(
-                                                color: p.mutedText,
-                                                size: AppDesign.iconSize),
-                                            child: widget.icon),
-                                        Expanded(
-                                            child: Center(
-                                                child: enabled
-                                                    ? _value(context)
-                                                    : Text('—',
-                                                        style: consoleTextStyle(
-                                                            context,
-                                                            ConsoleTextRole
-                                                                .parameterValue,
-                                                            tone: ConsoleTextTone
-                                                                .muted)))),
-                                        // Mirrors the icon so the value stays
-                                        // centred in the tile.
-                                        const SizedBox(width: AppDesign.iconSize),
-                                      ])),
-                                ])))));
+                      : null,
+                  onUpdate: enabled
+                      ? (d) {
+                          final from = _drag;
+                          if (from == null) return;
+                          final next = scale.fromUnit(
+                              scale.toUnit(from) +
+                                  d.delta.dx / math.max(1, context.size?.width ?? 1));
+                          final motion = _motion;
+                          if (motion != null && !motion.move(next)) {
+                            return _end(cancel: true);
+                          }
+                          setState(() => _drag = next);
+                          if (motion == null) widget.onChanged(next);
+                        }
+                      : null,
+                  onEnd:
+                      enabled ? (_) => _end() : null,
+                  onCancel:
+                      enabled ? () => _end(cancel: true) : null,
+                  child: Opacity(
+                      opacity: enabled ? 1 : .4,
+                      child: SizedBox(
+                          height: _EqValueTile.heightOf(context),
+                          child: Stack(children: [
+                                    Positioned.fill(
+                                        child: CustomPaint(
+                                            painter: _TileBarPainter(
+                                                track: p.linePanel,
+                                                fill: widget.color,
+                                                n: enabled ? scale.toUnit(v) : 0,
+                                                zero: widget.bipolar
+                                                    ? scale.toUnit(0)
+                                                    : null))),
+                                    Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: AppDesign.spaceMd),
+                                        child: Row(children: [
+                                          IconTheme(
+                                              data: IconThemeData(
+                                                  color: p.mutedText,
+                                                  size: AppDesign.iconSize),
+                                              child: widget.icon),
+                                          Expanded(
+                                              child: Center(
+                                                  child: enabled
+                                                      ? _value(context)
+                                                      : Text('—',
+                                                          style: consoleTextStyle(
+                                                              context,
+                                                              ConsoleTextRole
+                                                                  .parameterValue,
+                                                              tone: ConsoleTextTone
+                                                                  .muted)))),
+                                          // Mirrors the icon so the value stays
+                                          // centred in the tile.
+                                          const SizedBox(width: AppDesign.iconSize),
+                                        ])),
+                                  ]))),
+                )));
   }
 
   Widget _value(BuildContext context) => FittedBox(

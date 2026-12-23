@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/control_reset.dart';
 import '../ui/console.dart';
 import 'recorder.dart';
 
@@ -501,6 +502,12 @@ class MonitorDbSlider extends StatelessWidget {
       text: text,
       inline: true,
       fillFromStart: true,
+      resetEnabled: canResetLevelToUnity(
+        clamped,
+        muted: false,
+        min: _min,
+        max: _max,
+      ),
       resetValue: 0,
       enabled: enabled,
       onChanged: onChanged,

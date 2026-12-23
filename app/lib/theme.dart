@@ -155,6 +155,8 @@ ThemeData u4Theme({
         decoration: BoxDecoration(color: p.control, borderRadius: AppDesign.radius),
         textStyle: AppDesign.type(12)),
     sliderTheme: theme.sliderTheme.copyWith(
+        // A touch on the track never jumps to that value.
+        allowedInteraction: SliderInteraction.slideOnly,
         activeTrackColor: p.accent,
         thumbColor: p.text,
         inactiveTrackColor: p.control,

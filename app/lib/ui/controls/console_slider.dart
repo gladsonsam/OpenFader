@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'console_drag_area.dart';
 import 'value_entry.dart';
 
 import '../../core/control_reset.dart';
@@ -142,45 +143,47 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
                         _commit(reset);
                       }
                     : null,
-                onHorizontalDragStart: widget.enabled
-                    ? (_) {
-                        widget.onFocus?.call();
-                        setState(() => _drag = widget.value);
-                      }
-                    : null,
-                onHorizontalDragUpdate: widget.enabled
-                    ? (d) {
-                        final next =
-                            ((_drag ?? widget.value) +
-                                    d.delta.dx /
-                                        (box.maxWidth - 24).clamp(
-                                          1,
-                                          double.infinity,
-                                        ) *
-                                        (widget.max - widget.min))
-                                .clamp(widget.min, widget.max)
-                                .toDouble();
-                        setState(() => _drag = next);
-                        widget.onChanged(next);
-                      }
-                    : null,
-                onHorizontalDragEnd: widget.enabled ? (_) => _endDrag() : null,
-                onHorizontalDragCancel: widget.enabled ? _endDrag : null,
-                child: Opacity(
-                  opacity: widget.enabled ? 1 : .45,
-                  child: CustomPaint(
-                    size: Size(box.maxWidth, 44),
-                    painter: _ConsoleSliderPainter(
-                      palette: ConsolePalette.of(context),
-                      n: ((v - widget.min) / (widget.max - widget.min)).clamp(
-                        0,
-                        1,
+                child: ConsoleDragArea(
+                  onStart: widget.enabled
+                      ? (_) {
+                          widget.onFocus?.call();
+                          setState(() => _drag = widget.value);
+                        }
+                      : null,
+                  onUpdate: widget.enabled
+                      ? (d) {
+                          final next =
+                              ((_drag ?? widget.value) +
+                                      d.delta.dx /
+                                          (box.maxWidth - 24).clamp(
+                                            1,
+                                            double.infinity,
+                                          ) *
+                                          (widget.max - widget.min))
+                                  .clamp(widget.min, widget.max)
+                                  .toDouble();
+                          setState(() => _drag = next);
+                          widget.onChanged(next);
+                        }
+                      : null,
+                  onEnd: widget.enabled ? (_) => _endDrag() : null,
+                  onCancel: widget.enabled ? _endDrag : null,
+                  child: Opacity(
+                    opacity: widget.enabled ? 1 : .45,
+                    child: CustomPaint(
+                      size: Size(box.maxWidth, 44),
+                      painter: _ConsoleSliderPainter(
+                        palette: ConsolePalette.of(context),
+                        n: ((v - widget.min) / (widget.max - widget.min)).clamp(
+                          0,
+                          1,
+                        ),
+                        color: color,
+                        solidFill: widget.solidFill,
+                        bipolar:
+                            !widget.fillFromStart && widget.min == -widget.max,
+                        pan: widget.pan,
                       ),
-                      color: color,
-                      solidFill: widget.solidFill,
-                      bipolar:
-                          !widget.fillFromStart && widget.min == -widget.max,
-                      pan: widget.pan,
                     ),
                   ),
                 ),

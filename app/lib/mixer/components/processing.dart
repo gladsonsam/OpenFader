@@ -1,4 +1,5 @@
 import '../../palette.dart';
+import '../../ui/controls/console_drag_area.dart';
 
 import 'dart:math' as math;
 
@@ -511,47 +512,49 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
         onTapUp: (tap) => widget.onOpen(
           tap.localPosition.dy > edge ? ChannelTab.eq : ChannelTab.input,
         ),
-        onHorizontalDragStart: !moves ? null : (_) => begin(),
-        onHorizontalDragUpdate: !moves ? null : (d) => move(d.delta.dx),
-        onHorizontalDragEnd: !moves ? null : (_) => end(),
-        onHorizontalDragCancel: !moves ? null : cancel,
-        // A slow drag starts as a hold. It still sets the gain, so it has to
-        // win from holding the strip to edit its layout.
-        child: RawGestureDetector(
-          excludeFromSemantics: true,
-          gestures: {
-            if (moves)
-              LongPressGestureRecognizer:
-                  GestureRecognizerFactoryWithHandlers<
-                    LongPressGestureRecognizer
-                  >(
-                    () => LongPressGestureRecognizer(
-                      duration: HoldToEdit.delay ~/ 2,
+        child: ConsoleDragArea(
+          onStart: !moves ? null : (_) => begin(),
+          onUpdate: !moves ? null : (d) => move(d.delta.dx),
+          onEnd: !moves ? null : (_) => end(),
+          onCancel: !moves ? null : cancel,
+          // A slow drag starts as a hold. It still sets the gain, so it has to
+          // win from holding the strip to edit its layout.
+          child: RawGestureDetector(
+            excludeFromSemantics: true,
+            gestures: {
+              if (moves)
+                LongPressGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<
+                      LongPressGestureRecognizer
+                    >(
+                      () => LongPressGestureRecognizer(
+                        duration: HoldToEdit.delay ~/ 2,
+                      ),
+                      (hold) => hold
+                        ..onLongPressStart = ((_) {
+                          _held = 0;
+                          begin();
+                        })
+                        ..onLongPressMoveUpdate = ((d) {
+                          move(d.offsetFromOrigin.dx - (_held ?? 0));
+                          _held = d.offsetFromOrigin.dx;
+                        })
+                        ..onLongPressEnd = ((_) {
+                          final moved = (_held ?? 0) != 0;
+                          _held = null;
+                          moved ? end() : cancel();
+                        })
+                        ..onLongPressCancel = () {
+                          if (_held == null) return;
+                          _held = null;
+                          cancel();
+                        },
                     ),
-                    (hold) => hold
-                      ..onLongPressStart = ((_) {
-                        _held = 0;
-                        begin();
-                      })
-                      ..onLongPressMoveUpdate = ((d) {
-                        move(d.offsetFromOrigin.dx - (_held ?? 0));
-                        _held = d.offsetFromOrigin.dx;
-                      })
-                      ..onLongPressEnd = ((_) {
-                        final moved = (_held ?? 0) != 0;
-                        _held = null;
-                        moved ? end() : cancel();
-                      })
-                      ..onLongPressCancel = () {
-                        if (_held == null) return;
-                        _held = null;
-                        cancel();
-                      },
-                  ),
-          },
-          child: Tooltip(
-            message: waiting ? 'Reading the preamp' : '',
-            child: child,
+            },
+            child: Tooltip(
+              message: waiting ? 'Reading the preamp' : '',
+              child: child,
+            ),
           ),
         ),
       ),

@@ -393,50 +393,52 @@ class _SendState extends State<_Send> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: widget.onTap,
-              onHorizontalDragStart: editable ? (_) => _begin(level) : null,
-              onHorizontalDragUpdate: editable
-                  ? (drag) => _move(drag.delta.dx / box.maxWidth)
-                  : null,
-              onHorizontalDragEnd: (_) => _drag = null,
-              onHorizontalDragCancel: () => _drag = null,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceXs,
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _line(
-                            context,
-                            widget.send.name,
-                            short: [
-                              widget.send.short,
-                              // The number alone, on the narrowest strip.
-                              ?RegExp(r'\d+$').stringMatch(widget.send.short),
-                            ],
-                            color: p.textSecondary,
+              child: ConsoleDragArea(
+                onStart: editable ? (_) => _begin(level) : null,
+                onUpdate: editable
+                    ? (drag) => _move(drag.delta.dx / box.maxWidth)
+                    : null,
+                onEnd: (_) => _drag = null,
+                onCancel: () => _drag = null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDesign.spaceXs,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _line(
+                              context,
+                              widget.send.name,
+                              short: [
+                                widget.send.short,
+                                // The number alone, on the narrowest strip.
+                                ?RegExp(r'\d+$').stringMatch(widget.send.short),
+                              ],
+                              color: p.textSecondary,
+                            ),
+                          ),
+                          _line(context, reading, bold: true),
+                        ],
+                      ),
+                      const SizedBox(height: AppDesign.spaceXs),
+                      SizedBox(
+                        height: AppDesign.spaceSm,
+                        child: CustomPaint(
+                          painter: _BarPainter(
+                            p,
+                            level == null ? null : dbToPos(level),
+                            editable ? p.display.bus : p.display.mutedText,
+                            knob: editable,
                           ),
                         ),
-                        _line(context, reading, bold: true),
-                      ],
-                    ),
-                    const SizedBox(height: AppDesign.spaceXs),
-                    SizedBox(
-                      height: AppDesign.spaceSm,
-                      child: CustomPaint(
-                        painter: _BarPainter(
-                          p,
-                          level == null ? null : dbToPos(level),
-                          editable ? p.display.bus : p.display.mutedText,
-                          knob: editable,
-                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

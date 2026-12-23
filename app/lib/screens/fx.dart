@@ -1597,39 +1597,42 @@ class _FxRotaryState extends State<_FxRotary> {
           behavior: HitTestBehavior.opaque,
           onTap: widget.enabled ? widget.onTap : null,
           onDoubleTap: canReset ? _reset : null,
-          onVerticalDragStart: adjustable
-              ? (_) {
-                  _drag = widget.fraction;
-                  _change = widget.bindGesture ? widget.onChange : null;
-                  widget.onTap?.call();
-                }
-              : null,
-          onVerticalDragUpdate: adjustable
-              ? (details) {
-                  final value = _drag;
-                  if (value == null) return;
-                  setState(
-                    () => _drag = (value - details.delta.dy / 160).clamp(0, 1),
-                  );
-                }
-              : null,
-          onVerticalDragEnd: adjustable ? (_) => _finishDrag() : null,
-          onVerticalDragCancel: adjustable ? _cancelDrag : null,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              CustomPaint(
-                size: Size.square(_knobSize(compact)),
-                painter: _FxKnobPainter(_drag ?? widget.fraction, palette),
-              ),
-              _KnobText(
-                label: widget.label,
-                text: _drag == null
-                    ? widget.text
-                    : '${(_drag! * 100).round()}%',
-                compact: compact,
-              ),
-            ],
+          child: ConsoleDragArea(
+            axis: Axis.vertical,
+            onStart: adjustable
+                ? (_) {
+                    _drag = widget.fraction;
+                    _change = widget.bindGesture ? widget.onChange : null;
+                    widget.onTap?.call();
+                  }
+                : null,
+            onUpdate: adjustable
+                ? (details) {
+                    final value = _drag;
+                    if (value == null) return;
+                    setState(
+                      () => _drag = (value - details.delta.dy / 160).clamp(0, 1),
+                    );
+                  }
+                : null,
+            onEnd: adjustable ? (_) => _finishDrag() : null,
+            onCancel: adjustable ? _cancelDrag : null,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                CustomPaint(
+                  size: Size.square(_knobSize(compact)),
+                  painter: _FxKnobPainter(_drag ?? widget.fraction, palette),
+                ),
+                _KnobText(
+                  label: widget.label,
+                  text: _drag == null
+                      ? widget.text
+                      : '${(_drag! * 100).round()}%',
+                  compact: compact,
+                ),
+              ],
+            ),
           ),
         ),
       ),
