@@ -30,6 +30,7 @@ pub mod soundcheck;
 pub(crate) mod telemetry;
 
 pub use addrs::{X32_STRIPS, X32_TOPOLOGY};
+pub use driver::send_level_agrees;
 pub use link::STEREO_PAIRS;
 
 use lifecycle::Link;

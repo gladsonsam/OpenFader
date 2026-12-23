@@ -8,11 +8,11 @@ use openfader_core::MeterFrame;
 use rosc::{OscMessage, OscType};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::UdpSocket;
-use tokio::sync::{broadcast, oneshot, Mutex};
+use tokio::sync::{broadcast, oneshot, Mutex, Notify};
 use tokio::task::JoinHandle;
 
 pub const DEFAULT_QUERY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -179,6 +179,14 @@ impl ReadRetry {
         same
     }
 
+    /// A reply may still come. The next read of the address waits for it.
+    fn drain(&self, addr: &str) {
+        let due = std::time::Instant::now() + RETRY_DRAIN.max(self.interval());
+        let mut draining = self.draining.lock().unwrap();
+        draining.retain(|_, at| at.elapsed().is_zero());
+        draining.insert(addr.to_string(), due);
+    }
+
     /// After a write, the old value is a change again.
     fn wrote(&self, addr: &str) {
         if let Some(late) = self.late.lock().unwrap().get_mut(addr) {
@@ -209,7 +217,40 @@ impl ReadRetry {
 /// them. There, addresses take turns in lanes, so a health check does not queue
 /// behind every read of a fill.
 #[derive(Default)]
-struct QueryLocks(std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>);
+struct QueryLocks(std::sync::Mutex<HashMap<String, Arc<Lane>>>);
+
+#[derive(Default)]
+struct Lane {
+    turn: Arc<Mutex<()>>,
+    /// Edits that wait for this lane.
+    urgent: AtomicUsize,
+    wanted: Notify,
+}
+
+struct Urgent<'a>(&'a Lane);
+
+impl Drop for Urgent<'_> {
+    fn drop(&mut self) {
+        self.0.urgent.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl Lane {
+    async fn urgent(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.urgent.fetch_add(1, Ordering::AcqRel);
+        let _waiting = Urgent(self);
+        self.wanted.notify_waiters();
+        self.turn.clone().lock_owned().await
+    }
+
+    /// Ends when an edit waits for this lane.
+    async fn wanted(&self) {
+        let notified = self.wanted.notified();
+        if self.urgent.load(Ordering::Acquire) == 0 {
+            notified.await;
+        }
+    }
+}
 
 impl QueryLocks {
     /// Idle locks are dropped above this count.
@@ -217,7 +258,7 @@ impl QueryLocks {
     /// More than the window, or reads would wait for each other by chance.
     const LANES: u64 = 256;
 
-    async fn lock(&self, addr: &str, lanes: bool) -> tokio::sync::OwnedMutexGuard<()> {
+    fn of(&self, addr: &str, lanes: bool) -> Arc<Lane> {
         use std::hash::{Hash, Hasher};
         let key = if lanes {
             let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -226,16 +267,18 @@ impl QueryLocks {
         } else {
             addr.to_string()
         };
-        let lock = {
-            let mut locks = self.0.lock().unwrap();
-            if locks.len() >= Self::IDLE_LIMIT && !locks.contains_key(&key) {
-                locks.retain(|_, lock| Arc::strong_count(lock) > 1);
-            }
-            locks.entry(key).or_default().clone()
-        };
-        lock.lock_owned().await
+        let mut locks = self.0.lock().unwrap();
+        if locks.len() >= Self::IDLE_LIMIT && !locks.contains_key(&key) {
+            locks.retain(|_, lane| Arc::strong_count(lane) > 1 || Arc::strong_count(&lane.turn) > 1);
+        }
+        locks.entry(key).or_default().clone()
     }
 }
+
+type Turn<'a> = (
+    Option<tokio::sync::SemaphorePermit<'a>>,
+    tokio::sync::OwnedMutexGuard<()>,
+);
 
 #[derive(Clone, Debug)]
 pub struct KeepaliveConfig {
@@ -863,16 +906,18 @@ impl OscSession {
         let repeats = self.retry.enabled.load(Ordering::Relaxed);
         let read = args.is_empty() && repeats && repeat;
         let bytes = osc::encode_message(addr, args)?;
-        let _guard = self.query_locks.lock(addr, repeats).await;
+        // The few reads of an edit do not queue behind a load or a poll.
+        let background = read && crate::edit::current().is_none();
+        let (_slot, _guard) = if background {
+            self.background_turn(addr).await?
+        } else {
+            (None, self.query_locks.of(addr, repeats).urgent().await)
+        };
         // A new read must not take the second reply to an older one.
         let due = self.retry.draining.lock().unwrap().remove(addr);
         if let Some(due) = due {
             tokio::time::sleep_until(due.into()).await;
         }
-        let _slot = match read {
-            true => Some(self.retry.window.acquire_many(self.retry.share()).await?),
-            false => None,
-        };
         let (tx, rx) = oneshot::channel();
         self.pending
             .lock()
@@ -895,6 +940,25 @@ impl OscSession {
                 self.pending.lock().await.remove(addr);
                 crate::edit::unanswered();
                 anyhow::bail!("{addr}: timed out after {timeout:?}")
+            }
+        }
+    }
+
+    /// The address and a place in the window. A read that still waits for its
+    /// place gives the address to an edit, and keeps its position.
+    async fn background_turn(&self, addr: &str) -> anyhow::Result<Turn<'_>> {
+        let lane = self.query_locks.of(addr, true);
+        let mut guard = lane.turn.clone().lock_owned().await;
+        let slot = self.retry.window.acquire_many(self.retry.share());
+        tokio::pin!(slot);
+        loop {
+            tokio::select! {
+                biased;
+                _ = lane.wanted() => {
+                    drop(guard);
+                    guard = lane.turn.clone().lock_owned().await;
+                }
+                slot = &mut slot => return Ok((Some(slot?), guard)),
             }
         }
     }
@@ -926,12 +990,15 @@ impl OscSession {
             if let Ok(reply) = tokio::time::timeout(interval.min(left), &mut rx).await {
                 self.retry.observe(sent.elapsed(), repeated || unclear);
                 if repeated {
-                    let due = std::time::Instant::now() + RETRY_DRAIN.max(self.retry.interval());
-                    let mut draining = self.retry.draining.lock().unwrap();
-                    draining.retain(|_, at| at.elapsed().is_zero());
-                    draining.insert(addr.to_string(), due);
+                    self.retry.drain(addr);
                 }
                 return Some(reply);
+            }
+            // Only the newest move of a control has to be confirmed. It waits
+            // for this read to end.
+            if crate::edit::replaced() {
+                self.retry.drain(addr);
+                return None;
             }
             if sent.elapsed() < limit {
                 {

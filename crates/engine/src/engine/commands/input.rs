@@ -112,9 +112,20 @@ impl Engine {
         for (member, id) in &peers {
             self.settle_read(member.0, id);
         }
+        let shown = openfader_transport::edit::take_shown();
+        let primary = async {
+            match shown {
+                Some((asked, level)) => {
+                    let level = ParamValue::Float(level);
+                    self.apply_received(ch, field, &level, Instant::now(), Some(asked));
+                    Some(param_value_json(&level))
+                }
+                None => self.refresh_param(StripId(ch), field, written).await,
+            }
+        };
         // Reading a partner publishes its value where it changed.
         let (primary, _) = tokio::join!(
-            self.refresh_param(StripId(ch), field, written),
+            primary,
             futures::future::join_all(
                 peers
                     .iter()
@@ -263,11 +274,11 @@ impl Engine {
         if let Some(locked) = self.foreign_lock(ch, writer) {
             return Ok(Some(locked));
         }
-        for member in self
+        let members = self
             .active_drv()
             .control_members(StripId(ch), field)
-            .await?
-        {
+            .await?;
+        for &member in &members {
             allow(member)?;
             if let Some(locked) = self.foreign_lock(member.0, writer) {
                 return Ok(Some(locked));
@@ -332,7 +343,8 @@ impl Engine {
             key: self.active_strip_key(ch),
             authority,
         });
-        self.push_state_after_strip(ch, field, writer, out).await;
+        self.push_state_after_strip(ch, field, &members, writer, out)
+            .await;
         Ok(None)
     }
 
@@ -769,31 +781,37 @@ impl Engine {
                     );
                 }
                 let linked_edit = !self.drv(&driver).linked_edit_fields(&field).is_empty();
-                let source_members = if linked_edit {
-                    anyhow::ensure!(
-                        expected.as_ref().is_some_and(|fields| {
-                            (fields.len() == 3
-                                || (fields.len() == 4 && fields.contains_key("coedit")
-                                    && !self.drv(&driver).linked_edit_group(&field).is_empty()))
-                                && fields.get("epoch") == Some(&ParamValue::Text(generation.to_string()))
-                                && fields.contains_key("link")
-                                && fields.contains_key("members")
-                        }),
-                        "Reopen this control to capture the current participants"
-                    );
-                    // The provider checks the actual participants using fresh
-                    // link policy and readback under the dispatch guard.
-                    vec![StripId(ch)]
-                } else {
-                    self.drv(&driver).control_members(StripId(ch), &field).await?
+                let source_members = async {
+                    if linked_edit {
+                        anyhow::ensure!(
+                            expected.as_ref().is_some_and(|fields| {
+                                (fields.len() == 3
+                                    || (fields.len() == 4 && fields.contains_key("coedit")
+                                        && !self.drv(&driver).linked_edit_group(&field).is_empty()))
+                                    && fields.get("epoch") == Some(&ParamValue::Text(generation.to_string()))
+                                    && fields.contains_key("link")
+                                    && fields.contains_key("members")
+                            }),
+                            "Reopen this control to capture the current participants"
+                        );
+                        // The provider checks the actual participants using fresh
+                        // link policy and readback under the dispatch guard.
+                        Ok(vec![StripId(ch)])
+                    } else {
+                        self.drv(&driver).control_members(StripId(ch), &field).await
+                    }
                 };
+                // Two reads of the mixer that do not need each other.
+                let (source_members, send_members) =
+                    tokio::join!(source_members, self.send_master_members(&driver, &field));
+                let source_members = source_members?;
                 for &member in &source_members {
                     authorize(policy, member)?;
                     if let Some(locked) = self.foreign_lock(member.0, writer) {
                         return Ok(Some(locked));
                     }
                 }
-                let send_members = self.send_master_members(&driver, &field).await?;
+                let send_members = send_members?;
                 self.check_send_output_scope(&driver, &send_scope, writer)?;
                 let stable_send = send_scope.as_ref().is_some_and(|(_, r, _)| r.is_some());
                 let guarded_send = send && self.drv(&driver).guarded_send_writes();
@@ -954,7 +972,10 @@ impl Engine {
                 self.project_param_dependents(ch, &field, writer, out).await;
                 // The state holds names, faders and mutes only.
                 if matches!(field.as_str(), "name" | "fader" | "mute") {
-                    self.push_state_after_strip(ch, &field, writer, out).await;
+                    // Here a linked edit names its own strip only.
+                    let members = if linked_edit { &[] } else { source_members.as_slice() };
+                    self.push_state_after_strip(ch, &field, members, writer, out)
+                        .await;
                 }
                 Ok(None)
             }

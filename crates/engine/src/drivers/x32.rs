@@ -35,6 +35,9 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
 
     // ---- Polling and readback proof ----
+    fn param_readback_equivalent(&self, param: &str, read: &ParamValue, written: &ParamValue) -> Option<bool> {
+        openfader_proto_x32::send_level_agrees(param, read, written)
+    }
     fn initial_read_timeout(&self) -> std::time::Duration { openfader_transport::session::CONNECT_BURST_TIMEOUT }
     fn mutation_state_from_observations(&self) -> bool { true }
     fn needs_hydration(&self) -> bool { true }

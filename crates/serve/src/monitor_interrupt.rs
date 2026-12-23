@@ -1,15 +1,22 @@
 //! Read ahead while a command is in flight. A client stop or lost socket must
 //! reach a reviewed monitor write or scene recall between individual sends,
-//! and a move must keep the time it came in. Commands still run in order.
-use super::{Message, VecDeque, WebSocket};
+//! and a move must keep the time it came in. Commands run in order, except that
+//! moves of different levels do not wait for each other.
+use super::{Arc, Message, VecDeque, WebSocket};
 use axum::extract::ws::Utf8Bytes;
-use futures::{stream::SplitStream, StreamExt};
+use futures::{
+    future::BoxFuture,
+    stream::{FuturesUnordered, SplitStream},
+    StreamExt,
+};
 use openfader_engine::{parse_cmd, Cmd, Engine};
-use std::time::Instant;
+use std::{collections::HashSet, time::Instant};
 
 const MAX_WAITING: usize = 32;
 // Moves of one control take one place, so this many never wait in practice.
 const MAX_QUEUED: usize = 256;
+// More levels than fingers. A client that sets a whole bank takes turns.
+const MAX_MOVING: usize = 16;
 const MAX_BYTES: usize = 256 * 1024;
 
 /// Why nothing more comes in. The sender of this ends with the inbox.
@@ -23,9 +30,15 @@ pub(super) enum Gone {
 
 pub(super) struct Inbox {
     rx: SplitStream<WebSocket>,
+    engine: Arc<Engine>,
+    writer: String,
     waiting: VecDeque<Waiting>,
-    /// When the frame that was handed out last came in.
-    received: Instant,
+    /// The moves on their way to the mixer, one of each control. Each ends
+    /// with its control.
+    moving: FuturesUnordered<BoxFuture<'static, String>>,
+    controls: HashSet<String>,
+    /// The frame that was handed out last.
+    current: Option<Waiting>,
     gone: tokio::sync::watch::Sender<Gone>,
 }
 
@@ -34,6 +47,20 @@ struct Waiting {
     received: Instant,
     /// Set for a move that a newer move of the same control replaces.
     control: Option<String>,
+    /// Set for a move that need not wait for other such moves.
+    level: bool,
+}
+
+impl Waiting {
+    fn new(text: Utf8Bytes) -> Self {
+        let cmd = parse_cmd(&text).ok();
+        Self {
+            control: cmd.as_ref().and_then(Cmd::control_key),
+            level: cmd.is_some_and(|cmd| cmd.moves_level()),
+            text,
+            received: Instant::now(),
+        }
+    }
 }
 
 fn monitor_write(text: &str) -> Option<Cmd> {
@@ -94,11 +121,15 @@ fn stops(active: &Cmd, text: &str) -> bool {
 }
 
 impl Inbox {
-    pub(super) fn new(rx: SplitStream<WebSocket>) -> Self {
+    pub(super) fn new(rx: SplitStream<WebSocket>, engine: Arc<Engine>, writer: String) -> Self {
         Self {
             rx,
+            engine,
+            writer,
             waiting: VecDeque::new(),
-            received: Instant::now(),
+            moving: FuturesUnordered::new(),
+            controls: HashSet::new(),
+            current: None,
             gone: tokio::sync::watch::Sender::new(Gone::Not),
         }
     }
@@ -111,23 +142,75 @@ impl Inbox {
         *self.gone.borrow() == Gone::Not
     }
 
-    pub(super) async fn next(&mut self) -> Option<Result<Message, axum::Error>> {
-        if let Some(frame) = self.waiting.pop_front() {
-            self.received = frame.received;
-            return Some(Ok(Message::Text(frame.text)));
+    /// The next command that may run now. Moves of different levels run side
+    /// by side. Any other command waits for all of them, and what came after
+    /// it waits for it.
+    pub(super) async fn next(&mut self) -> Option<Utf8Bytes> {
+        loop {
+            if let Some(frame) = self.ready().and_then(|index| self.waiting.remove(index)) {
+                let text = frame.text.clone();
+                self.current = Some(frame);
+                return Some(text);
+            }
+            let open = self.open();
+            if !open && self.moving.is_empty() {
+                // Nothing waits either: without moves the first one is ready.
+                return None;
+            }
+            let full = self.full();
+            tokio::select! {
+                biased;
+                Some(control) = self.moving.next(), if !self.moving.is_empty() => {
+                    self.controls.remove(&control);
+                }
+                frame = self.rx.next(), if open && !full => {
+                    let moved = self.take(frame);
+                    if let Some(control) = moved.filter(|moved| self.controls.contains(moved)) {
+                        self.engine.note_newer_move(&self.writer, control);
+                    }
+                }
+            }
         }
-        if !self.open() {
-            return None;
+    }
+
+    /// The first command that may run now.
+    fn ready(&self) -> Option<usize> {
+        for (index, frame) in self.waiting.iter().enumerate() {
+            let Some(control) = frame.control.as_ref().filter(|_| frame.level) else {
+                return (index == 0 && self.moving.is_empty()).then_some(index);
+            };
+            if self.moving.len() < MAX_MOVING && !self.controls.contains(control) {
+                return Some(index);
+            }
         }
-        let frame = self.rx.next().await;
-        self.received = Instant::now();
-        frame
+        None
+    }
+
+    fn full(&self) -> bool {
+        self.waiting.len() >= MAX_QUEUED
+            || self.waiting.iter().map(|frame| frame.text.len()).sum::<usize>() >= MAX_BYTES
+    }
+
+    /// Note a frame. Returns the control that it moves.
+    fn take(&mut self, frame: Option<Result<Message, axum::Error>>) -> Option<String> {
+        match frame {
+            Some(Ok(Message::Text(text))) => return self.keep(text),
+            Some(Ok(Message::Close(_))) => {
+                self.gone.send_replace(Gone::Closed);
+            }
+            Some(Err(_)) | None => {
+                self.gone.send_replace(Gone::Lost);
+            }
+            Some(Ok(_)) => {}
+        }
+        None
     }
 
     /// Keep a frame that came in while another command runs. Of the moves of
     /// one control only the newest stays, unless another command is between.
     fn keep(&mut self, text: Utf8Bytes) -> Option<String> {
-        let control = parse_cmd(&text).ok().and_then(|cmd| cmd.control_key());
+        let newer = Waiting::new(text);
+        let control = newer.control.clone();
         if control.is_some() {
             let older = self
                 .waiting
@@ -141,11 +224,7 @@ impl Inbox {
                 self.waiting.remove(index);
             }
         }
-        self.waiting.push_back(Waiting {
-            text,
-            received: Instant::now(),
-            control: control.clone(),
-        });
+        self.waiting.push_back(newer);
         control
     }
 
@@ -153,49 +232,44 @@ impl Inbox {
     /// does not count as new after it had to wait.
     async fn run(
         &mut self,
-        engine: &Engine,
-        writer: &str,
-        text: &str,
+        control: Option<String>,
         work: impl std::future::Future<Output = ()>,
     ) {
         tokio::pin!(work);
-        // Read only once a move waits, not for every fader command.
-        let mut active = None;
         loop {
             let open = self.open();
-            let full = self.waiting.len() >= MAX_QUEUED
-                || self.waiting.iter().map(|frame| frame.text.len()).sum::<usize>() >= MAX_BYTES;
+            let full = self.full();
             tokio::select! {
                 biased;
                 () = &mut work => return,
-                frame = self.rx.next(), if open && !full => match frame {
-                    Some(Ok(Message::Text(newer))) => {
-                        let Some(control) = self.keep(newer) else {
-                            continue;
-                        };
-                        let active = active.get_or_insert_with(|| {
-                            parse_cmd(text).ok().and_then(|cmd| cmd.control_key())
-                        });
-                        if active.as_ref() == Some(&control) {
-                            engine.note_newer_move(writer, control);
-                        }
+                frame = self.rx.next(), if open && !full => {
+                    let moved = self.take(frame);
+                    if let Some(newer) = moved.filter(|moved| Some(moved) == control.as_ref()) {
+                        self.engine.note_newer_move(&self.writer, newer);
                     }
-                    Some(Ok(Message::Close(_))) => {
-                        self.gone.send_replace(Gone::Closed);
-                    }
-                    Some(Err(_)) | None => {
-                        self.gone.send_replace(Gone::Lost);
-                    }
-                    Some(Ok(_)) => {}
-                },
+                }
             }
         }
     }
 
-    pub(super) async fn dispatch(&mut self, engine: &Engine, writer: &str, text: &str) -> bool {
-        let work = engine.handle_json_made(writer, text, self.received);
-        let Some(active) = monitor_write(text) else {
-            self.run(engine, writer, text, work).await;
+    /// Run the command that `next` gave. A level move is only started.
+    pub(super) async fn dispatch(&mut self) -> bool {
+        let Some(frame) = self.current.take() else {
+            return true;
+        };
+        let (engine, writer) = (self.engine.clone(), self.writer.clone());
+        let (text, received) = (frame.text, frame.received);
+        if let Some(control) = frame.control.clone().filter(|_| frame.level) {
+            self.controls.insert(control.clone());
+            self.moving.push(Box::pin(async move {
+                engine.handle_json_made(&writer, &text, received).await;
+                control
+            }));
+            return true;
+        }
+        let work = engine.handle_json_made(&writer, &text, received);
+        let Some(active) = monitor_write(&text) else {
+            self.run(frame.control, work).await;
             return true;
         };
         tokio::pin!(work);
@@ -214,11 +288,7 @@ impl Inbox {
                             stop = Some(self.waiting.len());
                         }
                         bytes += frame.len();
-                        self.waiting.push_back(Waiting {
-                            control: parse_cmd(&frame).ok().and_then(|cmd| cmd.control_key()),
-                            text: frame,
-                            received: Instant::now(),
-                        });
+                        self.waiting.push_back(Waiting::new(frame));
                     }
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
                         self.gone.send_replace(Gone::Lost);
@@ -232,7 +302,7 @@ impl Inbox {
         }
         // At the limit, apply backpressure and stop rather than continuing
         // to write while unable to observe the next cancellation or close.
-        engine.interrupt_monitor_write(writer, &active);
+        engine.interrupt_monitor_write(&writer, &active);
         if let Some(index) = stop {
             if matches!(
                 active,

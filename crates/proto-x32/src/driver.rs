@@ -59,21 +59,47 @@ impl X32Driver {
     async fn write_mapped(&self, m: &Mapping, value: ParamValue) -> anyhow::Result<()> {
         let arg = m.encode(value.clone())?;
         let session = self.session()?;
-        let _guard = self.setting_guard(&session, &m.path).await;
+        // Levels that move together do not wait for each other's readback.
+        // Switches and choices keep their place in the order.
+        let level = matches!(
+            m.kind,
+            WireKind::Raw01 | WireKind::LevelDb | WireKind::Linf(..)
+        );
+        let _guard = if level {
+            self.shared_guard(&m.path).await
+        } else {
+            self.setting_guard(&session, &m.path).await
+        };
         self.ensure_current(&session)?;
+        let asked = std::time::Instant::now();
         let agrees = |reply: &OscMessage| {
             m.decode(reply).is_ok_and(|read| readback_agrees(&value, &read, &m.kind))
         };
         let Some(reply) = self.send_and_read(&session, &m.path, arg, &agrees).await? else {
             return Ok(());
         };
+        let read = m.decode(&reply)?;
+        let landed = readback_agrees(&value, &read, &m.kind);
+        if !landed {
+            openfader_transport::edit::contradicted();
+        }
+        if let (ParamValue::Float(read), true) = (read, level) {
+            openfader_transport::edit::shown(asked, read);
+        }
         ensure!(
-            readback_agrees(&value, &m.decode(&reply)?, &m.kind),
+            landed,
             "x32: readback did not match the requested write at {}",
             m.path
         );
         Ok(())
     }
+}
+
+/// Whether the desk shows this send level. It keeps sends in larger steps
+/// than faders, so the plain comparison of a level would call them different.
+pub fn send_level_agrees(param: &str, read: &ParamValue, written: &ParamValue) -> Option<bool> {
+    let send = openfader_core::access::send_field(param)?;
+    (send.2 == "level").then(|| readback_agrees(written, read, &WireKind::LevelDb))
 }
 
 /// Engineering-unit agreement against the nearest documented desk
