@@ -18,9 +18,19 @@ String remoteClientCode(String id) =>
     id.length < 8 ? id : id.substring(0, 8).toUpperCase();
 
 class RemoteControlTarget {
-  const RemoteControlTarget(this.key, this.label, this.source);
+  const RemoteControlTarget(
+    this.key,
+    this.label, {
+    required this.source,
+    required this.mix,
+  });
   final String key, label;
+
+  /// An input or return.
   final bool source;
+
+  /// A mix that a musician can have as their own.
+  final bool mix;
 }
 
 /// Why a musician has no access now.
@@ -118,7 +128,8 @@ class RemoteAccessView {
       targets[row['key']] = RemoteControlTarget(
         row['key'],
         row['label'],
-        source,
+        source: source,
+        mix: row['kind'] == 'bus',
       );
     }
     final ids = <String>{};

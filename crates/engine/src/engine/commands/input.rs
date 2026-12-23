@@ -71,7 +71,7 @@ impl Engine {
             }
             for member in members {
                 if input {
-                    policy.allow_direct_edit(*member, || self.driver_topology(driver))?;
+                    policy.allow_source(*member, || self.driver_topology(driver))?;
                 }
                 match (&value, field) {
                     (ParamValue::Float(v), "fader") => policy.allow_fader(*member, *v)?,
@@ -253,7 +253,7 @@ impl Engine {
         let driver = self.active_driver();
         let epoch = self.connection_gen.load(Ordering::Acquire);
         let allow = |strip: StripId| {
-            policy.allow_direct_edit(strip, || self.driver_topology(&driver))?;
+            policy.allow_source(strip, || self.driver_topology(&driver))?;
             match value {
                 ParamValue::Float(v) => policy.allow_fader(strip, v),
                 _ => policy.allow_mute(strip),
@@ -477,6 +477,7 @@ impl Engine {
                 );
                 let ch = self.resolve_strip(ch, key.as_deref())?;
                 policy.allow_strip(StripId(ch))?;
+                policy.allow_channel()?;
                 if let Some(locked) = self.foreign_lock(ch, writer) {
                     return Ok(Some(locked));
                 }
@@ -634,7 +635,10 @@ impl Engine {
                 let level = fader_level(&field, &pv)?;
                 let authorize = |policy: &Policy, member: StripId| {
                     if !send || member.0 == ch {
-                        policy.allow_direct_edit(member, || self.driver_topology(&driver))?;
+                        policy.allow_source(member, || self.driver_topology(&driver))?;
+                        if !send && field != "fader" {
+                            policy.allow_channel()?;
+                        }
                     } else if send_topology.as_ref().is_some_and(|topology| {
                         topology.iter().any(|family| {
                             family.kind == openfader_core::StripKind::Main
@@ -819,6 +823,17 @@ impl Engine {
                     !guarded_send || !send_members.is_empty() || stable_send,
                     "send destination unavailable"
                 );
+                // A destination without a strip is on no one's list, so it is
+                // nobody's mix where mixes do have strips.
+                if send
+                    && send_members.is_empty()
+                    && !stable_send
+                    && send_topology.as_ref().is_some_and(|topology| {
+                        topology.iter().any(|family| family.kind == StripKind::Bus)
+                    })
+                {
+                    policy.allow_master()?;
+                }
                 anyhow::ensure!(
                     self.session_live(&driver, generation),
                     "mixer session changed"

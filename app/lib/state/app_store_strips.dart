@@ -1248,12 +1248,18 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   /// Whether access is what keeps this device from [field]. [ch] below zero is
   /// the master.
-  bool controlLocked(int ch, String field) =>
-      engine.clientPolicy?.waiting != true &&
-      (ch < 0
-          ? field == 'solo' && engine.clientPolicy?.allowMain == false ||
-                faderLockedReason(ch) != null
-          : !_directEditAllowed(ch) || !_accessParamAllowed(ch, field));
+  bool controlLocked(int ch, String field) {
+    if (engine.clientPolicy?.waiting == true) return false;
+    if (ch < 0) {
+      return field == 'solo' && engine.clientPolicy?.allowMain == false ||
+          faderLockedReason(ch) != null;
+    }
+    // The mute on the strip is the one of the mix, where it has its own.
+    final send = field == 'mute' && sendsOnFaders && surfaceMuteOffered(ch)
+        ? _mixerSendLevel(ch)?.replaceFirst('_level', '_on')
+        : null;
+    return !_levelsAllowed(ch) || !_accessParamAllowed(ch, send ?? field);
+  }
 
   /// Why this fader cannot be moved, when access is the reason and not the
   /// mixer. [ch] below zero is the master.
@@ -1275,7 +1281,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     if (field == null) return null;
     final route = sendsOnFaders ? _mixRoute?.target : null;
     final denied =
-        !_directEditAllowed(ch) ||
+        !_levelsAllowed(ch) ||
         !sendsOnFaders && policy?.allowMainFaders == false ||
         route != null && !accessTargetAllowed(route) ||
         blockedAccess.isNotEmpty &&

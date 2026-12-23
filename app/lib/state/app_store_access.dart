@@ -10,6 +10,7 @@ abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
   bool _accessParamAllowed(int ch, String field, {Map? command});
   bool _accessDestinationAllowed(DestinationControlVm control);
   bool _directEditAllowed(int ch);
+  bool _levelsAllowed(int ch);
   bool _ownMix(String target);
   void _expireOpenControls();
   void _invalidateAccess();
@@ -47,6 +48,16 @@ mixin _AppStoreAccess on _AppStoreContext {
     'usbreturn',
   };
   static const _micPreampFields = {'gain', 'phantom'};
+
+  /// What belongs to a channel itself and is heard in every mix.
+  static const _channelFamilies = {
+    AccessFamily.inputRouting,
+    AccessFamily.micPreamps,
+    AccessFamily.inputDsp,
+    AccessFamily.channelMute,
+    AccessFamily.channelSolo,
+    AccessFamily.channelId,
+  };
   @override
   Set<String> get blockedAccess => _blockedAccess;
 
@@ -64,6 +75,8 @@ mixin _AppStoreAccess on _AppStoreContext {
   @override
   bool accessFamilyAllowed(AccessFamily family) =>
       !_blockedAccess.contains(family.key) &&
+      (engine.clientPolicy?.allowsChannels != false ||
+          !_channelFamilies.contains(family)) &&
       (engine.clientPolicy?.allowMain != false ||
           family != AccessFamily.outputRouting &&
               family != AccessFamily.masterDsp);
@@ -71,7 +84,12 @@ mixin _AppStoreAccess on _AppStoreContext {
   // Match the engine's direct-edit rule. A permitted bus feed doesn't
   // imply permission to move that bus's master.
   @override
-  bool _directEditAllowed(int ch) {
+  bool _directEditAllowed(int ch) =>
+      engine.clientPolicy?.allowsChannels != false && _levelsAllowed(ch);
+
+  /// The rule for the sends and the fader of a strip.
+  @override
+  bool _levelsAllowed(int ch) {
     final policy = engine.clientPolicy;
     if (policy == null) return true;
     return policy.allowsStrip(ch) &&
@@ -171,7 +189,7 @@ mixin _AppStoreAccess on _AppStoreContext {
         engine.strips.any(
           (s) =>
               engine.hasConnector(s.ch) &&
-              _directEditAllowed(s.ch) &&
+              _levelsAllowed(s.ch) &&
               (policy.allowMainFaders || _accessParamAllowed(s.ch, 'mute')),
         );
   }
@@ -293,7 +311,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     final sources = active && mode is Map && mode['mode'] == 'independent'
         ? [ch]
         : _linkedStrips(ch);
-    if (engine.clientPolicy != null && !sources.every(_directEditAllowed)) {
+    if (engine.clientPolicy != null && !sources.every(_levelsAllowed)) {
       return false;
     }
     if (_blockedAccess.isNotEmpty && profile != null) {
@@ -412,7 +430,10 @@ mixin _AppStoreAccess on _AppStoreContext {
     }
     final policy = engine.clientPolicy;
     if (policy != null) {
-      if (!_directEditAllowed(ch) ||
+      final level = field == 'fader' ||
+          _sendField.hasMatch(field) ||
+          _legacySendField.hasMatch(field);
+      if (!(level ? _levelsAllowed(ch) : _directEditAllowed(ch)) ||
           field == 'name' && !policy.allowRename ||
           field == 'fader' && command != null &&
               !policy.allowsFader(command['value']) ||

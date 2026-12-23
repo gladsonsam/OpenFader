@@ -111,6 +111,10 @@ class ClientPolicy {
 
   bool allowsStrip(int ch) => allowedStrips?.contains(ch) ?? true;
 
+  /// Whether the channels themselves are open, such as mute, gain and EQ.
+  /// Who was given a mix of their own changes the levels in that mix only.
+  bool get allowsChannels => role != 'musician' || ownMixes.isEmpty;
+
   bool allowsFader(Object? value) => allowMainFaders && allowsUnmuteAt(value);
 
   /// Unmuting exposes a level the strip already has. It needs no right to

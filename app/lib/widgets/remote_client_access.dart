@@ -281,7 +281,11 @@ class _RoleEditorState extends State<_RoleEditor> {
                     padding: AppDesign.fieldPadding,
                     child: Text(
                       view.targets.any((t) => t.source)
-                          ? 'Allows mutes, processing and selected sends. The main mix stays locked.'
+                          ? view.targets.any(
+                                  (t) => t.mix && selected.contains(t.key),
+                                )
+                                ? 'Controls its own mix. Channel settings stay locked.'
+                                : 'Allows mutes, processing and selected sends. The main mix stays locked.'
                           : 'No inputs available for this mixer.',
                       style: TextStyle(color: p.mutedText),
                     ),

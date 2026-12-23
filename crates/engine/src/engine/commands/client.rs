@@ -46,6 +46,7 @@ impl Engine {
                             usize::from(ch) < drv.strip_count(),
                             "RTA strip out of range"
                         );
+                        self.policy_of(writer).allow_channel()?;
                     }
                     let explicit = request_id.is_some() && ch.is_some() && epoch.is_some();
                     let action = match (solo_priority, resume, spectrum_epoch, position) {

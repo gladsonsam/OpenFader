@@ -149,9 +149,7 @@ impl Client<'_> {
         for (key, &strip) in keys.iter().zip(&scope.strips) {
             ensure!(e.active_strip_key(strip.0).as_ref() == Some(key), EXPIRED);
             scope.locks.check(e, self.writer, strip, key)?;
-            client
-                .policy
-                .allow_direct_edit(strip, || driver.topology())?;
+            client.policy.allow_source(strip, || driver.topology())?;
             if let Some(n) = level {
                 client.policy.allow_fader(strip, n.value)?;
             }
