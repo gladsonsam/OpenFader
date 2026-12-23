@@ -120,7 +120,7 @@ impl X32Driver {
     async fn read_links(&self, session: &Arc<OscSession>) -> anyhow::Result<Vec<OscMessage>> {
         let mut paths = Vec::new();
         for [left, _] in crate::STEREO_PAIRS {
-            paths.push(crate::link::link_mapping(openfader_core::StripId(*left))?.path);
+            paths.push(crate::stereo_link::link_mapping(openfader_core::StripId(*left))?.path);
         }
         let replies = session.query_all(&paths, crate::QUERY_TIMEOUT).await?;
         self.ensure_current(session)?;

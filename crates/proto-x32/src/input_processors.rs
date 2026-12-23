@@ -141,11 +141,11 @@ impl X32Driver {
     ) -> anyhow::Result<Value> {
         let console_revision = self.console_epoch.load(Ordering::Acquire);
         let ids = fields(strip, processor)?;
-        let link = if crate::link::STEREO_PAIRS
+        let link = if crate::stereo_link::STEREO_PAIRS
             .iter()
             .any(|pair| pair.contains(&strip.0))
         {
-            let mapping = crate::link::link_mapping(strip)?;
+            let mapping = crate::stereo_link::link_mapping(strip)?;
             let (value, revision) = read(session, generation, &mapping).await?;
             ensure!(
                 value == ParamValue::Bool(false),

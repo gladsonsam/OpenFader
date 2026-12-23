@@ -11,7 +11,6 @@ pub mod groups;
 mod inbound;
 mod input_processors;
 mod lifecycle;
-mod link;
 mod mapping;
 pub mod models;
 pub mod native;
@@ -24,11 +23,12 @@ mod rta;
 pub mod sends;
 mod solo;
 pub mod soundcheck;
+mod stereo_link;
 pub(crate) mod telemetry;
 
 pub use addrs::{X32_STRIPS, X32_TOPOLOGY};
 pub use driver::send_level_agrees;
-pub use link::STEREO_PAIRS;
+pub use stereo_link::STEREO_PAIRS;
 
 use lifecycle::Link;
 use openfader_core::ParamUpdate;
@@ -47,7 +47,7 @@ pub struct X32Driver {
     /// Writes to one setting take turns when they share `writes`.
     setting_writes: [tokio::sync::Mutex<()>; 64],
     /// Edits that need the same stereo link read it once.
-    link_reads: [tokio::sync::Mutex<()>; link::STEREO_PAIRS.len()],
+    link_reads: [tokio::sync::Mutex<()>; stereo_link::STEREO_PAIRS.len()],
     console_epoch: std::sync::atomic::AtomicU64,
     updates: broadcast::Sender<ParamUpdate>,
     last_control: Arc<Mutex<Option<Instant>>>,

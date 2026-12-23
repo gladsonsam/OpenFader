@@ -273,7 +273,7 @@ impl MixerDriver for X32Driver {
         addrs::X32_TOPOLOGY.to_vec()
     }
     fn stereo_pairs(&self) -> Vec<[u16; 2]> {
-        crate::link::STEREO_PAIRS.to_vec()
+        crate::stereo_link::STEREO_PAIRS.to_vec()
     }
     async fn control_members(&self, strip: StripId, param: &str) -> anyhow::Result<Vec<StripId>> {
         if param == "link" {

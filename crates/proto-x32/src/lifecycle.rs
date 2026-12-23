@@ -19,7 +19,7 @@ pub(crate) struct Link {
     pub(crate) session: Arc<OscSession>,
     pub(crate) info: MixerInfo,
     pub(crate) facts: &'static models::ModelFacts,
-    pub(crate) pair_links: Arc<crate::link::ReportedLinks>,
+    pub(crate) pair_links: Arc<crate::stereo_link::ReportedLinks>,
     pub(crate) updates: tokio::task::JoinHandle<()>,
     /// These renew and receive the meters.
     pub(crate) meter_tasks: Vec<tokio::task::JoinHandle<()>>,
@@ -158,7 +158,7 @@ impl X32Driver {
         let tx = self.updates.clone();
         let last_control = self.last_control.clone();
         let (link_renew_tx, link_renew_rx) = tokio::sync::mpsc::unbounded_channel();
-        let pair_links = Arc::new(crate::link::ReportedLinks::new(link_renew_tx));
+        let pair_links = Arc::new(crate::stereo_link::ReportedLinks::new(link_renew_tx));
         let reported_links = pair_links.clone();
         // Routes and solos are read by tasks of their own, which end with the
         // link. The task below only tells them what changed.
@@ -256,7 +256,7 @@ impl X32Driver {
         });
         let (analyzer, mixer) = (session.clone(), info.addr.clone());
         let mut tasks = vec![
-            tokio::spawn(crate::link::renew_links(
+            tokio::spawn(crate::stereo_link::renew_links(
                 session.clone(),
                 pair_links.clone(),
                 link_renew_rx,
