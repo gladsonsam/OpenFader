@@ -200,28 +200,31 @@ Future<void> _showMixTools(
           if (tool.$3 != null || reading) tool,
     ];
     return SingleChildScrollView(
-        child: ConsoleSectionColumn(children: [
-      Padding(
-          padding: AppDesign.panelPadding,
-          child: ConsoleText(controller.master.name,
-              role: ConsoleTextRole.sectionTitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis)),
-      if (shown.isEmpty) const ConsolePanelNote('No tools for this mix'),
-      for (final (label, icon, action) in shown)
-        ConsoleKey(
-            label: label,
-            icon: icon,
-            section: true,
-            height: AppDesign.controlHeight,
-            width: double.infinity,
-            // Keeps the names at the left.
-            trailing: const SizedBox.shrink(),
-            unavailableReason: 'Reading the mix',
-            onPressed: action == null
-                ? null
-                : () => Navigator.pop(panel, action)),
-    ]));
+      padding: AppDesign.panelPadding,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ConsolePopoverTitle(controller.master.name),
+          if (shown.isEmpty)
+            const ConsoleText('No tools for this mix',
+                tone: ConsoleTextTone.muted),
+          ConsoleKeyGrid(columns: 2, children: [
+            for (final (label, icon, action) in shown)
+              ConsoleKey(
+                  expand: true,
+                  label: label,
+                  icon: icon,
+                  height: AppDesign.controlHeight,
+                  horizontalPadding: AppDesign.spaceSm,
+                  unavailableReason: 'Reading the mix',
+                  onPressed: action == null
+                      ? null
+                      : () => Navigator.pop(panel, action)),
+          ]),
+        ],
+      ),
+    );
   }
 
   final open = await showAnchoredPopover<Future<void> Function()>(
@@ -236,7 +239,7 @@ Future<void> _showMixTools(
                       future: tapMenu,
                       builder: (_, taps) =>
                           panelOf(panel, copy, groups, taps))))),
-      width: 222);
+      width: AppDesign.touchTarget * 7 + AppDesign.spaceSm);
   if (open != null && context.mounted && store.connectionEpoch == epoch) {
     await open();
   }

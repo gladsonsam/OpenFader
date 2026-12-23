@@ -185,11 +185,9 @@ class _CopyState extends State<_CopyDialog> {
         final count = changes == 1 ? '1 change' : '$changes changes';
         return PopScope(
           canPop: !applying,
-          child: ConsolePanelDialog(
-            title: 'Copy $source',
-            maxWidth: 436,
-            header: ConsolePanelTitle(
-              'Copy $source',
+          child: ConsoleToolPanel(
+              title: 'Copy $source',
+              maxWidth: 436,
               busy: busy,
               leading:
                   target != null &&
@@ -222,7 +220,7 @@ class _CopyState extends State<_CopyDialog> {
                     )
                   : null,
               endAir: applying ? 0 : AppDesign.keyAir,
-              child: Row(
+              header: Row(
                 children: [
                   title(
                     to == null ? 'Copy $source' : source,
@@ -261,13 +259,12 @@ class _CopyState extends State<_CopyDialog> {
                   ],
                 ],
               ),
-            ),
-            sections: [
+            children: [
               if (copied || warning != null)
                 Flexible(
                   child: ConsoleMoreBelow(
                     child: SingleChildScrollView(
-                      child: ConsoleSectionColumn(
+                      child: ConsoleSections(
                         children: [
                           ConsolePanelNote(
                             copied
@@ -304,7 +301,6 @@ class _CopyState extends State<_CopyDialog> {
                 Flexible(
                   child: ConsoleMoreBelow(
                     child: SingleChildScrollView(
-                      padding: AppDesign.panelPadding,
                       child: ConsoleKeyGrid(
                         columns: 2,
                         children: [
@@ -330,20 +326,27 @@ class _CopyState extends State<_CopyDialog> {
                 const SizedBox(height: AppDesign.touchTarget * 2)
               else ...[
                 Flexible(
-                  child: ConsoleMoreBelow(
-                    child: _Deltas(
-                      menu: menu,
-                      roster: roster,
-                      preview: item,
-                      selected: selected,
-                      onChanged: busy || saved != null
-                          ? null
-                          : (keys) => _read(target, strips: keys),
-                    ),
+                  child: ConsoleSections(
+                    children: [
+                      Flexible(
+                        child: ConsoleMoreBelow(
+                          surface: palette.well,
+                          child: _Deltas(
+                            menu: menu,
+                            roster: roster,
+                            preview: item,
+                            selected: selected,
+                            onChanged: busy || saved != null
+                                ? null
+                                : (keys) => _read(target, strips: keys),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 if (saved == null || busy || changes > 0)
-                  Padding(padding: AppDesign.panelPadding, child: ConsoleButton(
+                  ConsoleButton(
                     variant: ConsoleButtonVariant.primary,
                     label: stopping
                         ? 'Stopping…'
@@ -363,7 +366,7 @@ class _CopyState extends State<_CopyDialog> {
                         ? 'Copy $count'
                         : 'Apply $count',
                     onPressed: busy || changes == 0 ? null : _apply,
-                  )),
+                  ),
               ],
             ],
           ),

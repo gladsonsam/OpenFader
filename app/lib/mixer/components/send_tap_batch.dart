@@ -67,6 +67,14 @@ class _TapDialogState extends State<_TapDialog> {
     super.dispose();
   }
 
+  Future<void> _choose(BuildContext anchor) async {
+    final tap = await showAnchoredMenu<int>(anchor, [
+      for (final choice in menu.choices.entries)
+        PopupMenuItem(value: choice.key, child: Text(choice.value)),
+    ]);
+    if (tap != null) await _read(tap);
+  }
+
   void _back() {
     widget.store.clearSendTapReview(menu);
     setState(() => review = null);
@@ -173,248 +181,159 @@ class _TapDialogState extends State<_TapDialog> {
     final count = changes == 1 ? '1 change' : '$changes changes';
     return PopScope(
       canPop: !applying,
-      child: Dialog(
-        backgroundColor: p.panel,
-        shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-        insetPadding: const EdgeInsets.all(16),
-        clipBehavior: Clip.antiAlias,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 428, maxHeight: 560),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
+      child: ConsoleToolPanel(
+        title: menu.title,
+        maxWidth: 428,
+        busy: reading || applying,
+        leading: item != null && !summary && !applying
+            ? ConsoleIconButton(
+                label: 'Edit selection',
+                onPressed: _back,
+                child: const Icon(Icons.arrow_back),
+              )
+            : null,
+        end: applying
+            ? ConsoleButton(
+                label: 'Stop',
+                icon: Icons.stop_rounded,
+                variant: ConsoleButtonVariant.quiet,
+                accent: p.amber,
+                onPressed: stopping ? null : _stop,
+              )
+            : null,
+        endAir: applying ? 0 : AppDesign.keyAir,
+        keys: [
+          if (summary) ...[
+            if (reread != null)
+              ConsoleKey(
+                expand: true,
+                label: 'Read again',
+                onPressed: reading ? null : () => _read(reread, refresh: true),
+              ),
+          ] else if (item == null)
+            Builder(
+              builder: (anchor) => ConsoleKey(
+                expand: true,
+                label: 'Set tap point',
+                trailing: const Icon(Icons.expand_more),
+                unavailableReason: selected.isEmpty
+                    ? 'Choose inputs first'
+                    : null,
+                onPressed: reading || selected.isEmpty
+                    ? null
+                    : () => _choose(anchor),
+              ),
+            )
+          else if (changes > 0)
+            ConsoleKey(
+              expand: true,
+              label: item.needsMute ? 'Mute & apply $count' : 'Apply $count',
+              tone: ConsoleKeyTone.accent,
+              onPressed: applying ? null : () => _apply(item),
+            ),
+        ],
+        children: [
+          if (summary)
+            ConsoleSections(
+              children: [
+                ConsolePanelNote(
+                  done ? '$changes updated · Mix muted' : warning!.message,
+                  icon: done
+                      ? Icons.check_circle_outline
+                      : Icons.warning_amber_rounded,
+                  tone: done ? ConsoleTextTone.accent : ConsoleTextTone.warning,
+                ),
+              ],
+            )
+          else ...[
+            Flexible(
+              child: ConsoleSections(
                 children: [
-                  if (item != null && !summary && !applying)
-                    ConsoleIconButton(label: 'Edit selection', onPressed: _back, child: const Icon(Icons.arrow_back))
-                  else
-                    const SizedBox(width: 16),
-                  Expanded(
-                    child: Semantics(
-                      container: true,
-                      header: true,
-                      child: Text(
-                        menu.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: mixerType(context, 17, weight: FontWeight.w600),
+                  if (item == null)
+                    ConsoleCheckRow(
+                      label: 'Select all',
+                      checked: selected.length == eligible.length
+                          ? true
+                          : selected.isEmpty
+                          ? false
+                          : null,
+                      onTap: reading
+                          ? null
+                          : () => setState(() {
+                              if (selected.length == eligible.length) {
+                                selected.clear();
+                              } else {
+                                selected.addAll(eligible);
+                              }
+                            }),
+                      marks: [
+                        ConsoleText(
+                          '${selected.length} / ${eligible.length}',
+                          role: ConsoleTextRole.caption,
+                          tone: ConsoleTextTone.muted,
+                        ),
+                      ],
+                    ),
+                  Flexible(
+                    child: ConsoleMoreBelow(
+                      surface: p.well,
+                      child: ListView.separated(
+                        key: ValueKey(item),
+                        shrinkWrap: true,
+                        padding: EdgeInsets.zero,
+                        itemCount: rows.length,
+                        separatorBuilder: (_, _) => const ConsoleSectionLine(),
+                        itemBuilder: (context, i) {
+                          final input = rows[i];
+                          final key = input.members.first;
+                          final checked = selected.contains(key);
+                          final available =
+                              eligible.contains(key) &&
+                              item?.blocked[key] == null;
+                          return _TapLine(
+                            input: input,
+                            checked: checked,
+                            available: available,
+                            blocked: item?.blocked[key],
+                            after: item != null && item.changesInput(input)
+                                ? menu.choices[item.tap]
+                                : null,
+                            editing: item == null,
+                            onToggle: reading || item != null || !available
+                                ? null
+                                : () => setState(() {
+                                    if (checked) {
+                                      selected.remove(key);
+                                    } else {
+                                      selected.add(key);
+                                    }
+                                  }),
+                          );
+                        },
                       ),
                     ),
                   ),
-                  if (item != null && !applying && !summary)
-                    Icon(
-                      item.muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                      semanticLabel: item.muted ? 'Mix muted' : 'Mix unmuted',
-                      size: 18,
-                      color: item.muted ? p.amber : p.text,
-                    ),
-                  if (applying)
-                    ConsoleButton(
-                      label: 'Stop',
-                      icon: Icons.stop_rounded,
-                      variant: ConsoleButtonVariant.quiet,
-                      accent: p.amber,
-                      onPressed: stopping ? null : _stop,
-                    )
-                  else
-                    ConsoleIconButton(label: 'Close', onPressed: () => Navigator.pop(context), child: const Icon(Icons.close)),
                 ],
               ),
-              if (reading || applying)
-                LinearProgressIndicator(minHeight: 2, color: p.accent)
-              else
-                Divider(color: p.line, height: 1),
-              if (summary)
-                Flexible(
-                  child: ConsoleMoreBelow(child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              done ? Icons.check_circle_outline : Icons.warning_amber_rounded,
-                              color: done ? p.accent : p.amber,
-                            ),
-                            const SizedBox(width: 10),
-                            Flexible(
-                              child: Semantics(
-                                container: true,
-                                liveRegion: true,
-                                child: Text(
-                                  done ? '$changes updated · Mix muted' : warning!.message,
-                                  style: mixerType(context, 15),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (reread != null)
-                          ConsoleButton(label: 'Read again', variant: ConsoleButtonVariant.quiet, onPressed: reading ? null : () => _read(reread, refresh: true), leading: const Icon(Icons.refresh, size: 18)),
-                      ],
-                    ),
-                  )),
-                )
-              else ...[
-                Flexible(
-                  child: ConsoleMoreBelow(child: ListView.builder(
-                    key: ValueKey(item),
-                    shrinkWrap: true,
-                    itemCount: rows.length,
-                    itemBuilder: (context, i) {
-                      final input = rows[i];
-                      final key = input.members.first;
-                      final checked = selected.contains(key);
-                      final available = eligible.contains(key) && item?.blocked[key] == null;
-                      return _TapLine(
-                        input: input,
-                        checked: checked,
-                        available: available,
-                        blocked: item?.blocked[key],
-                        after: item != null && item.changesInput(input)
-                            ? menu.choices[item.tap]
-                            : null,
-                        editing: item == null,
-                        onToggle: reading || item != null || !available
-                            ? null
-                            : () => setState(() {
-                                if (checked) {
-                                  selected.remove(key);
-                                } else {
-                                  selected.add(key);
-                                }
-                              }),
-                      );
-                    },
-                  )),
-                ),
-                Divider(color: p.line, height: 1),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  child: Row(
-                    children: [
-                      if (item == null) ...[
-                        Expanded(
-                          child: Semantics(
-                            container: true,
-                            child: ConsoleButton(
-                              variant: ConsoleButtonVariant.quiet,
-                              alignment: MainAxisAlignment.start,
-                              label: '${selected.length} selected',
-                              leading: Icon(
-                                selected.isEmpty
-                                    ? Icons.check_box_outline_blank
-                                    : selected.length == eligible.length
-                                    ? Icons.check_box
-                                    : Icons.indeterminate_check_box,
-                                size: 18,
-                                semanticLabel: selected.length == eligible.length
-                                    ? 'Deselect all'
-                                    : 'Select all',
-                              ),
-                              onPressed: reading
-                                  ? null
-                                  : () => setState(() {
-                                      if (selected.length == eligible.length) {
-                                        selected.clear();
-                                      } else {
-                                        selected.addAll(eligible);
-                                      }
-                                    }),
-                            ),
-                          ),
-                        ),
-                        Semantics(
-                          container: true,
-                          child: PopupMenuButton<int>(
-                            enabled: !reading && selected.isNotEmpty,
-                            tooltip: 'Choose tap point',
-                            color: p.panel,
-                            popUpAnimationStyle: AnimationStyle.noAnimation,
-                            onSelected: _read,
-                            itemBuilder: (_) => [
-                              for (final choice in menu.choices.entries)
-                                PopupMenuItem<int>(
-                                  height: 48,
-                                  value: choice.key,
-                                  child: Text(choice.value),
-                                ),
-                            ],
-                            child: Container(
-                              height: 44,
-                              padding: const EdgeInsets.symmetric(horizontal: 12),
-                              decoration: BoxDecoration(
-                                color: p.selected,
-                                borderRadius: AppDesign.radius,
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    'Tap point',
-                                    style: mixerType(
-                                      context,
-                                      15,
-                                      color: selected.isEmpty ? p.mutedText : p.accent,
-                                      weight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  Icon(
-                                    Icons.expand_more,
-                                    size: 18,
-                                    color: selected.isEmpty ? p.mutedText : p.accent,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ] else ...[
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 6),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  changes == 0 ? 'No changes' : count,
-                                  style: mixerType(context, 14, color: p.text),
-                                ),
-                                if (changes > 0)
-                                  Text(
-                                    'Stays muted',
-                                    style: mixerType(context, 12, color: p.amber),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        if (changes > 0)
-                          Flexible(
-                            flex: 2,
-                            fit: FlexFit.loose,
-                            child: Semantics(
-                              container: true,
-                              child: ConsoleButton(
-                                label: item.needsMute ? 'Mute & apply' : 'Apply',
-                                variant: ConsoleButtonVariant.primary,
-                                accent: item.needsMute ? p.amber : p.accent,
-                                icon: item.needsMute ? Icons.volume_off_rounded : Icons.check,
-                                onPressed: applying ? null : () => _apply(item),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ],
+            ),
+            if (item != null)
+              ConsoleSections(
+                children: [
+                  ConsolePanelNote(
+                    changes == 0
+                        ? 'No changes'
+                        : item.needsMute
+                        ? 'The mix is muted first and stays muted'
+                        : 'The mix stays muted',
+                    icon: changes == 0 ? null : Icons.volume_off_outlined,
+                    tone: changes == 0
+                        ? ConsoleTextTone.muted
+                        : ConsoleTextTone.warning,
                   ),
-                ),
-              ],
-            ],
-          ),
-        ),
+                ],
+              ),
+          ],
+        ],
       ),
     );
   }
@@ -445,10 +364,10 @@ class _TapLine extends StatelessWidget {
       child: InkWell(
         onTap: onToggle,
         child: Container(
-          constraints: const BoxConstraints(minHeight: 48),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: p.line)),
+          constraints: const BoxConstraints(minHeight: AppDesign.controlHeight),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppDesign.spaceMd,
+            vertical: AppDesign.spaceXs,
           ),
           child: Row(
             children: [
@@ -459,7 +378,7 @@ class _TapLine extends StatelessWidget {
                       : checked
                       ? Icons.check_box
                       : Icons.check_box_outline_blank,
-                  size: 18,
+                  size: AppDesign.iconSize,
                   color: !available
                       ? p.amber
                       : checked
@@ -467,7 +386,7 @@ class _TapLine extends StatelessWidget {
                       : p.mutedText,
                   semanticLabel: !available ? 'Excluded' : null,
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: AppDesign.spaceSm),
               ],
               Expanded(
                 flex: 5,
@@ -484,8 +403,8 @@ class _TapLine extends StatelessWidget {
                 ),
               ),
               if (input.members.length > 1)
-                Icon(Icons.link, semanticLabel: 'Linked inputs', size: 16, color: p.accent),
-              const SizedBox(width: 8),
+                Icon(Icons.link, semanticLabel: 'Linked inputs', size: AppDesign.removeIconSize, color: p.accent),
+              const SizedBox(width: AppDesign.spaceSm),
               Expanded(
                 flex: editing ? 3 : 6,
                 child: Align(
@@ -501,12 +420,14 @@ class _TapLine extends StatelessWidget {
                         ),
                         if (after != null) ...[
                           Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 5),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppDesign.spaceXs,
+                            ),
                             child: Icon(
                               Icons.arrow_forward,
                               semanticLabel: 'to',
                               color: p.accent,
-                              size: 16,
+                              size: AppDesign.removeIconSize,
                             ),
                           ),
                           Text(
