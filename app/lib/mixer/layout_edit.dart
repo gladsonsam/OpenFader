@@ -883,6 +883,28 @@ class LayoutEdit {
     );
   }
 
+  /// How the open page looks on other mixers, where it differs from here.
+  Map<String, PageLayout> get otherArrangements =>
+      page.otherArrangements(_mixer.layerEndpoint);
+
+  /// Whether it differed before this edit. What is above the channels to add
+  /// then stays as it is while pieces are added.
+  bool get differedAtStart {
+    final start = _start;
+    return start != null &&
+        start.states[start.at].setup.pages.any(
+          (saved) =>
+              saved.id == page.id &&
+              saved.otherArrangements(_mixer.layerEndpoint).isNotEmpty,
+        );
+  }
+
+  void takeArrangement(String from) {
+    final endpoint = _mixer.layerEndpoint;
+    if (endpoint == null || !page.arrangements.containsKey(from)) return;
+    _putPage(page.takeArrangement(endpoint, from));
+  }
+
   void putPieces(PageLayout layout) {
     final endpoint = _mixer.layerEndpoint;
     if (endpoint == null || page.builtIn) return;

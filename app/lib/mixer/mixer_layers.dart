@@ -202,6 +202,40 @@ class MixerLayer {
     return copyWith(arrangements: next);
   }
 
+  /// How the page looks on other mixers, where that is not as on [endpoint].
+  Map<String, PageLayout> otherArrangements(String? endpoint) {
+    if (builtIn || scope != null) return const {};
+    final here = arrangementFor(endpoint);
+    if (here == null) return const {};
+    final seen = {jsonEncode(here)};
+    return {
+      for (final MapEntry(:key, :value) in arrangements.entries)
+        if (seen.add(jsonEncode(value))) key: value,
+    };
+  }
+
+  /// This page with the controls that [from] has on [endpoint] as well. They
+  /// are those of [from] again, so its later changes show here, unless the
+  /// model of [endpoint] has controls of its own.
+  MixerLayer takeArrangement(String endpoint, String from) {
+    final layout = arrangements[from]!;
+    final shared = copyWith(
+      channelKeys: layout.strips,
+      // The last one with the channels of the page is the one others get.
+      arrangements: {...arrangements}
+        ..remove(endpoint)
+        ..remove(from)
+        ..[from] = layout,
+    );
+    return identical(shared.arrangementFor(endpoint), layout)
+        ? shared
+        : shared.withArrangement(endpoint, layout);
+  }
+
+  /// The model that the key of an arrangement names.
+  static String modelLabel(String key) =>
+      (_modelOf(key) ?? key).split(':').last;
+
   /// A copy for another device. The controls arranged for [endpoint] win over
   /// those for another mixer of the same model.
   MixerLayer shared(String? endpoint) =>

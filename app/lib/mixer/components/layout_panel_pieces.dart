@@ -313,6 +313,7 @@ class _PiecesTabState extends State<_PiecesTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (edit.differedAtStart) _OtherMixers(controller),
         const SizedBox(height: AppDesign.spaceXs),
         Row(
           spacing: AppDesign.spaceXs,

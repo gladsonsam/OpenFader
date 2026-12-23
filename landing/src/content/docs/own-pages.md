@@ -39,7 +39,7 @@ If the connected mixer does not have something on the page, that piece is left o
 
 In **Pages** you can rename the open page, give it a color, hide it, copy it or delete it. Drag the pages to change their order.
 
-A page belongs to the mixer you built it on. To use it on others, tap **More**, then **Show on every mixer**. A change you make on another mixer stays with that mixer.
+A page belongs to the mixer you built it on. To use it on others, tap **More**, then **Show on every mixer**. A change you make on another mixer stays with that mixer, and **Pages** then shows **Differs per mixer**. Tap it and pick a mixer to use its version here again.
 
 To open a page, tap the page button in the top bar, or use **Tools**, then **Pages**.
 

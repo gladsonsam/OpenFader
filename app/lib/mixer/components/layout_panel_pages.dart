@@ -264,6 +264,7 @@ class _PagesTab extends StatelessWidget {
             ),
           ],
         ),
+        _OtherMixers(controller),
         _gap,
         _SortTiles(
           gestures: gestures,
@@ -306,6 +307,69 @@ class _PagesTab extends StatelessWidget {
         ),
       ],
     );
+  }
+}
+
+/// Tells that the open page looks different on another mixer. A tap shows how,
+/// and takes that over.
+class _OtherMixers extends StatelessWidget {
+  final MixerController controller;
+  const _OtherMixers(this.controller);
+
+  @override
+  Widget build(BuildContext context) =>
+      controller.edit.otherArrangements.isEmpty
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: AppDesign.spaceXs),
+          child: Builder(
+            builder: (anchor) => ConsoleButton(
+              label: 'Differs per mixer',
+              icon: Icons.call_split,
+              trailing: const ConsoleEndIcon(Icons.arrow_drop_down),
+              size: ConsoleButtonSize.regular,
+              onPressed: () => _choose(anchor),
+            ),
+          ),
+        );
+
+  Future<void> _choose(BuildContext anchor) async {
+    final palette = ConsolePalette.of(anchor);
+    final page = controller.activeLayer;
+    final from = await showAnchoredPopover<String>(
+      anchor,
+      (popup) => SingleChildScrollView(
+        primary: false,
+        padding: AppDesign.panelPadding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const _Heading('Use the one from'),
+            _Tiles(
+              least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
+              children: [
+                for (final MapEntry(:key, :value)
+                    in controller.edit.otherArrangements.entries)
+                  _Tile(
+                    label: 'Use the page of ${MixerLayer.modelLabel(key)}',
+                    caption: MixerLayer.modelLabel(key),
+                    height: _pageTileHeight,
+                    padding: const EdgeInsets.all(AppDesign.spaceSm),
+                    onTap: () => Navigator.pop(popup, key),
+                    child: PagePicture(
+                      const [],
+                      main: palette.bus,
+                      arranged: value,
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (from == null || !controller.edit.active) return;
+    if (controller.activeLayer == page) controller.edit.takeArrangement(from);
   }
 }
 
