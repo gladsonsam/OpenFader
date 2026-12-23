@@ -141,9 +141,31 @@ class PrefsService extends ChangeNotifier {
     await _saveAccess(accessPolicy.copyWith(locked: true));
   }
 
+  /// After a few wrong passcodes in a row each further one has to wait.
+  void _requirePasscode(String passcode) {
+    const free = 5, pause = Duration(seconds: 30);
+    if (_wrongPasscodes >= free && _wrongPasscode.elapsed < pause) {
+      final left = (pause - _wrongPasscode.elapsed).inSeconds + 1;
+      throw StateError('Too many wrong passcodes. Wait $left s.');
+    }
+    try {
+      accessPolicy.requirePasscode(passcode);
+    } catch (_) {
+      _wrongPasscodes++;
+      _wrongPasscode
+        ..reset()
+        ..start();
+      rethrow;
+    }
+    _wrongPasscodes = 0;
+  }
+
+  int _wrongPasscodes = 0;
+  final _wrongPasscode = Stopwatch();
+
   Future<void> unlockAccess(String passcode) async {
     await ensureInitialized();
-    accessPolicy.requirePasscode(passcode);
+    _requirePasscode(passcode);
     await _saveAccess(accessPolicy.copyWith(locked: false));
   }
 
@@ -154,7 +176,7 @@ class PrefsService extends ChangeNotifier {
   ) async {
     await ensureInitialized();
     requireAccessEditable();
-    accessPolicy.requirePasscode(current);
+    _requirePasscode(current);
     AccessPolicy.validatePasscode(next, confirmation);
     await _saveAccess(accessPolicy.copyWith(passcode: next));
   }
@@ -162,7 +184,7 @@ class PrefsService extends ChangeNotifier {
   Future<void> removeAccessPasscode(String current) async {
     await ensureInitialized();
     requireAccessEditable();
-    accessPolicy.requirePasscode(current);
+    _requirePasscode(current);
     await _saveAccess(accessPolicy.copyWith(passcode: ''));
   }
 
@@ -368,7 +390,7 @@ class PrefsService extends ChangeNotifier {
 
   // --- mixer layout ----------------------------------------------------------
   MixerSetup? _setup;
-  (String?, int)? _setupSource;
+  (String?, int, String?)? _setupSource;
 
   /// Pages, strips and surfaces. A failed save or a reload brings back what
   /// is stored, so the snapshot is compared with it.
@@ -376,11 +398,14 @@ class PrefsService extends ChangeNotifier {
     final prefs = _prefs;
     final scopes = _scopes;
     if (prefs == null || scopes == null) return const MixerSetup();
-    final source = (prefs.getString(MixerSetup.key), scopes.unsaved);
+    final sizes = prefs.getString(MixerSetup.sizesKey);
+    final source = (prefs.getString(MixerSetup.key), scopes.unsaved, sizes);
     final current = _setup;
     if (current != null && source == _setupSource) return current;
     _setupSource = source;
-    return _setup = scopes.adoptUnsaved(MixerSetup.load(prefs));
+    return _setup = scopes.adoptUnsaved(
+      MixerSetup.load(prefs).withSizes(sizes),
+    );
   }
 
   /// A mixer with setups has a layout of its own, and so has one on which a
@@ -389,20 +414,42 @@ class PrefsService extends ChangeNotifier {
   OwnLayouts _own(String scope) {
     final raw = _scopes?.read(MixerScopes.ownLayoutKey, scope);
     if (raw is! String) return const OwnLayouts(null, null);
+    final sizes = _prefs?.getString('${MixerSetup.sizesKey}.$scope');
     final cached = _owns[scope];
-    if (cached != null && cached.$1 == raw) return cached.$2;
-    final own = OwnLayouts.decode(raw, scope);
-    _owns[scope] = (raw, own);
+    if (cached != null && cached.$1 == raw && cached.$2 == sizes) {
+      return cached.$3;
+    }
+    final own = OwnLayouts.decode(raw, scope, sizes);
+    _owns[scope] = (raw, sizes, own);
     return own;
   }
 
-  final _owns = <String, (String, OwnLayouts)>{};
+  final _owns = <String, (String, String?, OwnLayouts)>{};
 
-  Future<void> _saveOwn(String scope, OwnLayout? now, OwnLayout? before) =>
-      _set(
-        '${MixerScopes.ownLayoutKey}.$scope',
-        OwnLayouts(now, before).encode(),
-      );
+  Future<void> _saveOwn(
+    String scope,
+    OwnLayout? now,
+    OwnLayout? before,
+  ) async {
+    await _saveSizes('.$scope', now?.file.setup);
+    await _set(
+      '${MixerScopes.ownLayoutKey}.$scope',
+      OwnLayouts(now, before).encode(),
+    );
+  }
+
+  Future<void> _saveShared(MixerSetup layout) async {
+    await _saveSizes('', layout);
+    await _set(MixerSetup.key, layout.encode());
+  }
+
+  /// Beside the layout, for when an earlier version of the app saves that.
+  Future<void> _saveSizes(String of, MixerSetup? layout) async {
+    final key = '${MixerSetup.sizesKey}$of', sizes = layout?.encodeSizes();
+    if (sizes != null) return _set(key, sizes);
+    final p = await _store();
+    if (p.containsKey(key)) await _remove(p, key);
+  }
 
   /// What the mixer at [scope] shows.
   MixerSetup layoutOf(String scope) => _own(scope).layout ?? setup;
@@ -410,7 +457,7 @@ class PrefsService extends ChangeNotifier {
   Future<void> saveLayout(MixerSetup layout, String scope) {
     final OwnLayouts(:now, :before) = _own(scope);
     return now == null
-        ? _set(MixerSetup.key, layout.encode())
+        ? _saveShared(layout)
         : _saveOwn(
             scope,
             OwnLayout(now.setup, LayoutFile(layout.share(scope))),
@@ -563,7 +610,7 @@ class PrefsService extends ChangeNotifier {
       mixer is String ? mixer : null,
       colors: file.accent != null,
     );
-    await _set(MixerSetup.key, file.setup.encode());
+    await _saveShared(file.setup);
     await _useColors(file);
   }
 
@@ -1024,6 +1071,7 @@ class PrefsService extends ChangeNotifier {
         key == MixerSetup.key ||
         key == MixerSetup.layersKey ||
         key == MixerSetup.stripKey ||
+        key == MixerSetup.sizesKey ||
         key == 'openfader.activeLayerId' ||
         const [
           mixerSelectionPrefix,

@@ -88,7 +88,7 @@ class FxPresetActions extends StatelessWidget {
         if (name == null) return;
         error = await store.saveFxPreset(captured, name);
       case 'library':
-        await showAnchoredPopover<void>(
+        await showAnchoredPopover<void>(label: 'Effect presets', 
           anchor,
           (_) => _FxPresetLibrary(store: store, target: captured),
           width: AppDesign.dialogMaxWidth,

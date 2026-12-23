@@ -50,6 +50,9 @@ class _ProcessingButton extends StatelessWidget {
         enabled: usable,
         selected: active,
         label: semanticsLabel ?? label,
+        value: detail,
+        onTap: usable ? onTap : null,
+        excludeSemantics: true,
         child: InkWell(
             onTap: onTap,
             borderRadius: AppDesign.actionCorners,

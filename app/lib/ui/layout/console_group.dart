@@ -118,11 +118,14 @@ class ConsoleGroupTitle extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: AppDesign.spaceXs,
           children: [
-            ConsoleText(
-              title,
-              role: ConsoleTextRole.sectionTitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            Semantics(
+              header: true,
+              child: ConsoleText(
+                title,
+                role: ConsoleTextRole.sectionTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
             if (note case final note?)
               ConsoleText(

@@ -125,9 +125,80 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   SetupActionStore get setup => app;
   @override
   MixerNameStore get mixerName => app;
+  // --- the setup of a mixer that is away -------------------------------------
+
+  KeptMixerSetup? _setup;
+  Object? _setupFrom, _setupMixer, _setupEpoch;
+
+  @override
+  KeptMixerSetup? get keptMixerSetup => engine.connected ? null : _setup;
+
+  @override
+  void forwardChange() {
+    if (!isDisposed) _keepSetup();
+    super.forwardChange();
+  }
+
+  /// Keeps what the mixer said last. It takes back the values it no longer
+  /// renews some time before the connection counts as lost.
+  void _keepSetup() {
+    if (!engine.connected) {
+      // The user left this mixer.
+      if (!prefs.reconnectArmed) _setup = _setupFrom = null;
+      return;
+    }
+    final from = (
+      engine.destinationControls,
+      engine.setupActions,
+      engine.loadProgress?.finished,
+      app.currentMixerName,
+      app.mixerNameOffered,
+      app.lanOffered,
+    );
+    if (from == _setupFrom) return;
+    _setupFrom = from;
+    final mixer = (engine.driver, engine.linkIp), epoch = engine.syncEpoch;
+    final before =
+        _setupMixer == mixer &&
+            (_setupEpoch == epoch || engine.loadProgress?.finished != true)
+        ? _setup
+        : null;
+    if (before == null || engine.loadProgress?.finished == true) {
+      _setupEpoch = epoch;
+    }
+    _setupMixer = mixer;
+    final rows = _setupRows;
+    final known = {
+      for (final row in before?.controls ?? const <DestinationControlVm>[])
+        if (row.valueLabel != null) (row.target, row.surface, row.id): row,
+    };
+    _setup = KeptMixerSetup(
+      name: app.currentMixerName,
+      model: app.currentMixerModel,
+      renames: app.mixerNameOffered,
+      lan: app.lanOffered,
+      controls: List.unmodifiable(
+        rows.isEmpty && before != null
+            ? before.controls
+            : [
+                for (final row in rows)
+                  row.valueLabel != null
+                      ? row
+                      : known[(row.target, row.surface, row.id)] ?? row,
+              ],
+      ),
+      actions: engine.setupActions.isEmpty && before != null
+          ? before.actions
+          : engine.setupActions,
+    );
+  }
+
   @override
   List<DestinationControlVm> get mixerSetupControls =>
-      List.unmodifiable(engine.destinationControls.where((row) =>
+      _setup?.controls ?? List.unmodifiable(_setupRows);
+
+  Iterable<DestinationControlVm> get _setupRows =>
+      (engine.destinationControls.where((row) =>
           // Monitor, talkback, oscillator and player have a page.
           row.surface == 'global' && !engine.monitorPage.holds(row) ||
           row.surface == 'automix_settings' ||

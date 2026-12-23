@@ -135,7 +135,9 @@ class _PagesTab extends StatelessWidget {
 
   Future<void> _color(BuildContext anchor) async {
     // Null closes without a choice; -1 is no colour.
-    final color = await showAnchoredPopover<int>(anchor, (context) {
+    final color = await showAnchoredPopover<int>(label: 'Page color', anchor, (
+      context,
+    ) {
       final tapes = ConsolePalette.of(context).tapes;
       final now = controller.activeLayer.color;
       return Padding(
@@ -201,13 +203,13 @@ class _PagesTab extends StatelessWidget {
 
   Future<void> _share(BuildContext context) async {
     final pages = controller.pages.where((entry) => !entry.page.builtIn);
-    final arranged = pages.any((entry) => entry.page.arrangements.isNotEmpty);
+    final left = edit.unsharedPages;
     await Clipboard.setData(ClipboardData(text: edit.sharedPages));
     if (!context.mounted) return;
     InlineFeedbackScope.show(
       context,
       'Copied ${pages.length == 1 ? '1 page' : '${pages.length} pages'}.'
-      '${arranged ? ' Arranged controls work on the same mixer model.' : ''}',
+      '${left > 0 ? ' Left out: ${left == 1 ? '1 changed page' : '$left changed pages'} of the mixer.' : ''}',
     );
   }
 
@@ -453,6 +455,7 @@ class _OtherMixers extends StatelessWidget {
     final palette = ConsolePalette.of(anchor);
     final page = controller.activeLayer;
     final from = await showAnchoredPopover<String>(
+      label: 'Use the one from',
       anchor,
       (popup) => SingleChildScrollView(
         primary: false,
@@ -597,6 +600,7 @@ Future<bool> showMixerPages(
   MixerController controller,
 ) async {
   var fresh = false;
+  String? held;
   final chosen = await showAnchoredPopover<bool>(
     anchor,
     (popup) => ListenableBuilder(
@@ -612,14 +616,21 @@ Future<bool> showMixerPages(
                 Navigator.pop(popup, false);
               },
             },
-            child: _PageTile(
-              controller,
-              page,
-              selected: key == controller.selectionKey,
-              onTap: () {
-                controller.openPage(key);
+            child: HoldToEdit(
+              controller: controller,
+              onEdit: () {
+                held = key;
                 Navigator.pop(popup, true);
               },
+              child: _PageTile(
+                controller,
+                page,
+                selected: key == controller.selectionKey,
+                onTap: () {
+                  controller.openPage(key);
+                  Navigator.pop(popup, true);
+                },
+              ),
             ),
           ),
         if (controller.canEditLayout)
@@ -638,6 +649,9 @@ Future<bool> showMixerPages(
     ),
   );
   if (fresh && controller.canEditLayout) controller.edit.beginNewPage();
+  if (held case final key? when controller.canHoldToEdit) {
+    unawaited(controller.edit.beginAtPage(key));
+  }
   return chosen ?? false;
 }
 

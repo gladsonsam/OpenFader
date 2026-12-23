@@ -12,6 +12,7 @@ import '../../settings/prefs.dart';
 import '../../ui/console.dart';
 import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
+import '../page_fit.dart';
 import '../page_layout.dart';
 import '../surface_layout.dart';
 import 'button_face.dart';
@@ -32,6 +33,7 @@ import 'piece_face.dart';
 import 'processing.dart';
 import 'toggle.dart';
 
+part 'own_page_frame.dart';
 part 'own_page_piece.dart';
 part 'own_page_edit.dart';
 part 'own_page_edit_widgets.dart';
@@ -77,7 +79,7 @@ class OwnPageState extends State<OwnPage> {
   LayoutEdit get edit => controller.edit;
 
   /// The pieces can be moved and changed.
-  bool get editing => edit.active && !edit.pointing;
+  bool get editing => edit.active && !edit.pointing && !edit.looking;
 
   late PageController _pages;
   final _pager = GlobalKey();
@@ -87,6 +89,9 @@ class OwnPageState extends State<OwnPage> {
   final _chosen = ValueNotifier<int?>(null);
   int _shown = 0;
   Object? _inspected;
+
+  /// The size an edit draws in a frame, or null.
+  PageSize? _framed;
 
   /// Turns to the next screen while a piece is held at the edge.
   Timer? _flip;
@@ -99,6 +104,8 @@ class OwnPageState extends State<OwnPage> {
     _pages = PageController(
       initialPage: controller.pageScreens[controller.activeLayer.id] ?? 0,
     );
+    controller.faderTouchActive.addListener(_released);
+    _form = _formNow;
     _inspect();
   }
 
@@ -113,7 +120,11 @@ class OwnPageState extends State<OwnPage> {
         });
       }
     }
-    if (editing && !gestures.dragging && layout != oldWidget.layout) {
+    final form = _formNow;
+    if (form != _form) {
+      _form = form;
+      if (layout != oldWidget.layout) _stayAt(oldWidget.layout);
+    } else if (editing && !gestures.dragging && layout != oldWidget.layout) {
       // Undo can change a screen that is out of sight.
       final now = layout.tiles, old = oldWidget.layout.tiles;
       final changed =
@@ -128,6 +139,36 @@ class OwnPageState extends State<OwnPage> {
     _inspect();
   }
 
+  /// The page changes as a whole with the size of the window and with an edit.
+  late Object _form;
+  Object get _formNow =>
+      (controller.pageFit, edit.active, edit.active ? edit.size : null);
+
+  /// The piece that was first in view on [old] stays in view. Every piece has
+  /// the same place in the list of both.
+  void _stayAt(PageLayout old) {
+    if (old.tiles.length != layout.tiles.length || _position == null) return;
+    final from = _at.round();
+    int? first;
+    for (final (index, tile) in old.tiles.indexed) {
+      if (tile.screen < from) continue;
+      final best = first == null ? null : old.tiles[first];
+      if (best == null ||
+          (tile.screen - best.screen) * PageLayout.rows * PageLayout.columns +
+                  (tile.y - best.y) * PageLayout.columns +
+                  tile.x -
+                  best.x <
+              0) {
+        first = index;
+      }
+    }
+    if (first == null) return;
+    final screen = layout.tiles[first].screen;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _goTo(screen);
+    });
+  }
+
   /// Where the piece [chosen] of [old] is now. Null when it was taken off.
   int? _follow(int chosen, PageLayout old) {
     final tiles = layout.tiles;
@@ -140,6 +181,7 @@ class OwnPageState extends State<OwnPage> {
 
   @override
   void dispose() {
+    controller.faderTouchActive.removeListener(_released);
     _flip?.cancel();
     _pages.dispose();
     _chosen.dispose();
@@ -285,9 +327,22 @@ class OwnPageState extends State<OwnPage> {
   /// Four strips are never wider than strips can be.
   static const _most = SurfaceLayout.maxWidth * 4.0;
 
+  bool _late = false;
+  void _released() {
+    if (_late && !controller.faderTouchActive.value && mounted) {
+      setState(() {});
+    }
+  }
+
   void _show(int shown) {
-    // A drag keeps the screens as they are.
-    if (shown == _shown || gestures.dragging && _shown > 0) return;
+    // A drag keeps the screens as they are, and so does a finger on a fader.
+    if (shown == _shown) return;
+    if (_shown > 0 &&
+        (gestures.dragging || controller.faderTouchActive.value)) {
+      _late = true;
+      return;
+    }
+    _late = false;
     final first = _position == null ? _pages.initialPage : _at.round();
     final old = _pages;
     _shown = shown;
@@ -300,22 +355,36 @@ class OwnPageState extends State<OwnPage> {
     expand: true,
     builder: (context) => LayoutBuilder(
       builder: (context, box) {
+        if (edit.looking) return _LookedAt(this);
         final screens = math.max(1, layout.screens);
         // An edit has an empty screen at the end, in sight if there is room.
         final count = editing
             ? math.min(screens + 1, PageLayout.maxScreens)
             : screens;
-        final room = math.max(1, box.maxWidth ~/ _least(context));
-        _show(math.min(room, editing && edit.tab != null ? count : screens));
+        final frame = edit.framed ? _Frame(edit.size, box.biggest) : null;
+        _framed = frame?.size;
+        final room =
+            frame?.room ?? math.max(1, box.maxWidth ~/ _least(context));
+        _show(
+          math.min(
+            room,
+            (frame != null || editing && edit.tab != null) ? count : screens,
+          ),
+        );
         final more = count > _shown;
         WidgetsBinding.instance.addPostFrameCallback((_) => _settled());
         return Column(
           children: [
+            if (frame != null) _SizeTitle(edit),
             Expanded(
-              child: Center(
+              child: Align(
+                alignment: frame == null ? Alignment.center : Alignment.topLeft,
                 child: SizedBox(
                   key: _pager,
-                  width: math.min(box.maxWidth, _most * _shown),
+                  width: frame == null
+                      ? math.min(box.maxWidth, _most * _shown)
+                      : frame.screen.width * _shown,
+                  height: frame?.screen.height,
                   child: _screens(count),
                 ),
               ),
@@ -331,15 +400,28 @@ class OwnPageState extends State<OwnPage> {
     final editing = this.editing;
     _fitButtons();
     // The same for every finger on a fader, so that builds no piece again.
-    final screens = SliverChildBuilderDelegate(
-      (context, screen) => LayoutBuilder(
+    final screens = SliverChildBuilderDelegate((context, screen) {
+      final view = LayoutBuilder(
         builder: (context, box) => StripNames(
           fit: _namesFor(box.maxWidth),
           child: _screen(context, screen, box.biggest),
         ),
-      ),
-      childCount: count,
-    );
+      );
+      final framed = _framed;
+      return framed == null
+          ? view
+          : CustomPaint(
+              painter: _FramePainter(
+                framed,
+                screen,
+                ConsolePalette.of(context),
+              ),
+              child: Padding(
+                padding: _Frame.inset(framed, screen),
+                child: view,
+              ),
+            );
+    }, childCount: count);
     return ScrollConfiguration(
       behavior: const MaterialScrollBehavior().copyWith(
         scrollbars: false,

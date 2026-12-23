@@ -33,6 +33,8 @@ A fader follows the mix that is open. To keep it in one mix, tap it, tap **Which
 
 A page can have several screens. Swipe sideways to reach the next one. The dots show where you are.
 
+A phone arranges the page by itself, so every control stays large enough to touch.
+
 If the connected mixer does not have something on the page, that piece is left out and the others keep their place. It comes back with a mixer that has it.
 
 ### Manage pages

@@ -1254,6 +1254,19 @@ mixin _AppStoreChannel on _AppStoreContext {
   bool get locked => engine.locks.containsKey(_channel);
 
   @override
+  String? get lockAction => switch (engine.locks[_channel]) {
+    null => 'Lock channel',
+    final holder when holder == engine.clientId => 'Unlock channel',
+    _ => lockTakable ? 'Take over lock' : null,
+  };
+
+  /// Whether a device with less access has the lock, and this one may take it.
+  bool get lockTakable =>
+      engine.limitedLocks.contains(_channel) &&
+      engine.locks[_channel] != engine.clientId &&
+      engine.clientPolicy?.allowsSharedChanges != false;
+
+  @override
   bool get focused => _focusCh == _channel;
 
   @override

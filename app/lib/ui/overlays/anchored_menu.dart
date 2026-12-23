@@ -88,7 +88,10 @@ class _LongMenuState<T> extends State<_LongMenu<T>> {
 /// enough room for forms and a live viewport that excludes the keyboard.
 /// Where neither side of the control has [room], it may cover the control.
 Future<T?> showAnchoredPopover<T>(BuildContext anchor, WidgetBuilder builder,
-    {Rect? anchorBounds, double width = 340, double room = 0}) {
+    {String? label,
+    Rect? anchorBounds,
+    double width = 340,
+    double room = 0}) {
   final box = anchor.findRenderObject() as RenderBox?;
   final navigator = Navigator.of(anchor);
   final overlay = navigator.overlay?.context.findRenderObject() as RenderBox?;
@@ -101,6 +104,7 @@ Future<T?> showAnchoredPopover<T>(BuildContext anchor, WidgetBuilder builder,
           anchorBounds ?? Offset.zero & box.size),
       width: width,
       room: room,
+      label: label,
       themes: InheritedTheme.capture(from: anchor, to: navigator.context),
       dismissLabel: MaterialLocalizations.of(anchor).modalBarrierDismissLabel,
       builder: builder));
@@ -109,6 +113,9 @@ Future<T?> showAnchoredPopover<T>(BuildContext anchor, WidgetBuilder builder,
 class _AnchoredPopoverRoute<T> extends PopupRoute<T> {
   final Rect anchor;
   final double width, room;
+
+  /// What a screen reader calls it, where it has no title.
+  final String? label;
   final CapturedThemes themes;
   final String dismissLabel;
   final WidgetBuilder builder;
@@ -116,6 +123,7 @@ class _AnchoredPopoverRoute<T> extends PopupRoute<T> {
       {required this.anchor,
       required this.width,
       required this.room,
+      required this.label,
       required this.themes,
       required this.dismissLabel,
       required this.builder});
@@ -156,8 +164,12 @@ class _AnchoredPopoverRoute<T> extends PopupRoute<T> {
                     removeTop: true,
                     removeRight: true,
                     removeBottom: true,
-                    child: ConsoleMoreBelow(
-                        child: Builder(builder: builder))))));
+                    child: Semantics(
+                        namesRoute: label != null,
+                        explicitChildNodes: true,
+                        label: label,
+                        child: ConsoleMoreBelow(
+                            child: Builder(builder: builder)))))));
   }
 }
 

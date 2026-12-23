@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import '../../core/haptics.dart';
+import '../../core/steps.dart';
 import '../../ui/console.dart';
 
 import 'dart:math' as math;
@@ -72,6 +73,9 @@ class MixerFader extends StatefulWidget {
   /// A thin line along the track below the cap, for a track that does not set
   /// the level.
   final Color? line;
+
+  /// At the top of the track and over the cap, without taking input.
+  final Widget? sign;
   const MixerFader({
     super.key,
     required this.channel,
@@ -94,6 +98,7 @@ class MixerFader extends StatefulWidget {
     this.noun = 'level',
     this.marks,
     this.line,
+    this.sign,
   });
   @override
   State<MixerFader> createState() => _MixerFaderState();
@@ -403,13 +408,13 @@ class _MixerFaderState extends State<MixerFader> {
       String? adjacent(bool up) {
         if (!level.isFinite) return null;
         if (native != null) return up ? native.higher : native.lower;
-        return '${fmtDb(MixerFaderScale.toEngine(position + (up ? .01 : -.01)))} dB';
+        return '${fmtDb(MixerFaderScale.toEngine(stepped(position, up ? .01 : -.01)))} dB';
       }
 
       void adjust(bool up) {
         if (native == null) {
           widget.onSelect();
-          widget.onPosition(position + (up ? .01 : -.01));
+          widget.onPosition(stepped(position, up ? .01 : -.01));
         } else if (_contacts.isEmpty) {
           native.adjust(up);
         }
@@ -427,20 +432,21 @@ class _MixerFaderState extends State<MixerFader> {
             ? '${ch.name}, linked level ${ch.number}'
             : '${ch.name} ${widget.noun}',
         value: label,
-        hint: native != null
-            ? 'Tap for single steps'
-            : [
-                if (fineEnabled) 'Hold and drag for fine control',
-                if (canUnity) 'Double-tap fader cap for unity',
-              ].join('. '),
-        customSemanticsActions: fineEnabled && native == null
-            ? {
-                const CustomSemanticsAction(label: 'Fine increase'): () =>
-                    _nudge(true),
-                const CustomSemanticsAction(label: 'Fine decrease'): () =>
-                    _nudge(false),
-              }
-            : null,
+        hint: native != null ? 'Tap for single steps' : null,
+        customSemanticsActions: native != null
+            ? null
+            : {
+                if (fineEnabled) ...{
+                  const CustomSemanticsAction(label: 'Fine increase'): () =>
+                      _nudge(true),
+                  const CustomSemanticsAction(label: 'Fine decrease'): () =>
+                      _nudge(false),
+                },
+                if (canUnity)
+                  const CustomSemanticsAction(label: 'Set to unity'): () {
+                    if (_canUnity) widget.onUnity?.call();
+                  },
+              },
         increasedValue: adjacent(true),
         decreasedValue: adjacent(false),
         slider: level.isFinite,
@@ -452,7 +458,13 @@ class _MixerFaderState extends State<MixerFader> {
           foregroundDecoration: widget.framed
               ? MixerPanel.outline(palette, selected: ch.selected || _held)
               : null,
-          child: RepaintBoundary(
+          // A tap beside the cap selects. The cap takes its own touches, and a
+          // swipe goes to what scrolls.
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: level.isFinite && native == null ? widget.onSelect : null,
+            child: RepaintBoundary(
             child: Stack(
               clipBehavior: Clip.none,
               children: [
@@ -632,6 +644,15 @@ class _MixerFaderState extends State<MixerFader> {
                       ),
                     ),
                   ),
+                // The level of a fine move takes this place.
+                if (widget.sign case final sign?
+                    when _fine == null || position >= .5)
+                  Positioned(
+                    top: AppDesign.spaceSm,
+                    left: AppDesign.spaceXs,
+                    right: AppDesign.spaceXs,
+                    child: IgnorePointer(child: sign),
+                  ),
                 if (native != null &&
                     _steps &&
                     !_held &&
@@ -684,7 +705,7 @@ class _MixerFaderState extends State<MixerFader> {
                     ),
               ],
             ),
-          ),
+          ),),
         ),
       ),);
       if (native == null) return track;
@@ -695,6 +716,70 @@ class _MixerFaderState extends State<MixerFader> {
       );
     },
   );
+}
+
+/// Tells a musician that nothing comes from the channel, where their own Mute
+/// key does not show it: it is muted on the mixer or by a group.
+class _MutedSign extends StatelessWidget {
+  final MixerController controller;
+  final MixerChannel channel;
+  final int ready;
+  const _MutedSign(this.controller, this.channel, this.ready);
+
+  @override
+  Widget build(BuildContext context) {
+    final index = channel.channel, store = controller.store;
+    final own = controller.muteNoteOf(index, channel.master);
+    final group = store.controlGroupNoteOf(channel.master ? -1 : index ?? -1);
+    // The key mutes the send, if the mix has mutes of its own.
+    final muted =
+        !channel.master &&
+            index != null &&
+            store.sendsOnFaders &&
+            store.surfaceMuteOffered(index)
+        ? store.channelMuteOf(index)
+        : null;
+    return ListenableBuilder(
+      listenable: Listenable.merge([own, group, muted]),
+      builder: (context, _) {
+        final by = group.value.mutedBy;
+        if (by == null &&
+            muted?.value != true &&
+            (ready & 2 != 0 || !own.value)) {
+          return const SizedBox.shrink();
+        }
+        final palette = ConsolePalette.of(context);
+        return Semantics(
+          container: true,
+          label: by ?? '${channel.name} is muted',
+          excludeSemantics: true,
+          child: Center(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: palette.mute,
+                borderRadius: AppDesign.radius,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceXs,
+                  vertical: AppDesign.spaceXs / 2,
+                ),
+                child: Text(
+                  'Muted',
+                  maxLines: 1,
+                  style: AppDesign.type(
+                    AppDesign.caption,
+                    color: palette.onDanger,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
 /// Readiness, unity and provider gating stay on the controller.
@@ -767,20 +852,28 @@ class MixerFaderCell extends StatelessWidget {
                         channel: ch,
                         shared: members.isNotEmpty,
                         level: controller.faderNoteOf(chIndex, isMaster),
+                        sign: personalMixValid == null
+                            ? null
+                            : _MutedSign(controller, ch, ready),
                         compact: compact,
                         showMeter: showMeter,
                         showScale: showScale,
                         framed: framed,
                         beginFine:
-                            faderScope == null || personalMixValid != null
+                            faderScope == null
                             ? null
                             : (initial) {
                                 if (!current()) return null;
-                                return controller.beginFineFader(
+                                final move = controller.beginFineFader(
                                   ch,
                                   faderScope,
                                   initial,
                                 );
+                                return move == null
+                                    ? null
+                                    : (travel, {nudge}) => current()
+                                          ? move(travel, nudge: nudge)
+                                          : null;
                               },
                         beginPositionEdit: () {
                           final write = controller.beginPositionEdit(ch);

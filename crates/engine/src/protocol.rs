@@ -1986,6 +1986,12 @@ pub enum Event {
     Locks {
         holds: BTreeMap<String, String>,
     },
+    /// Which of the locks belong to a client with limited access. Sent to
+    /// clients with full access, which can take these over. `locks` clears
+    /// the list; this follows it when there are any.
+    LimitedLocks {
+        chs: Vec<u16>,
+    },
     Clients {
         count: usize,
         writers: Vec<String>,
@@ -2540,6 +2546,7 @@ impl Event {
             Event::Params { .. } => "params",
             Event::ParamInvalidated { .. } => "param_invalidated",
             Event::Locks { .. } => "locks",
+            Event::LimitedLocks { .. } => "limited_locks",
             Event::Clients { .. } => "clients",
             Event::Error { .. } => "error",
             Event::EditNotSent { .. } => "edit_not_sent",

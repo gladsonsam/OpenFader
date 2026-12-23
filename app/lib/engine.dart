@@ -534,7 +534,7 @@ class ServerEntry {
       id: node['id'] as String,
       name: node['name'] is String
           ? node['name'] as String
-          : 'OpenFader server',
+          : 'OpenFader computer',
       url: uri.replace(path: '').toString(),
       opensBrowser: browser,
     );
@@ -1104,6 +1104,10 @@ class EngineState {
   Map<String, bool> subgroupAssign = {};
   Map<String, bool> muteGroupAssign = {};
   Map<int, String> locks = {};
+
+  /// Locks of devices with limited access, which full access can take over.
+  /// Empty from an older host.
+  Set<int> limitedLocks = const {};
   LocalLibraryStatus? localLibrary;
   int _localLibraryRevision = 0;
 
@@ -1439,6 +1443,7 @@ class EngineState {
     solos.clear();
     _observedSolos.clear();
     locks.clear();
+    limitedLocks = const {};
     fx = [];
     routing = [];
     _sourceSockets = const {};
@@ -2414,10 +2419,23 @@ class EngineState {
       case 'locks':
         final holds = e['holds'];
         if (holds is! Map) return false;
+        final before = locks;
         locks = {
           for (final kv in holds.entries)
             if (int.tryParse(kv.key.toString()) != null && kv.value is String)
               int.parse(kv.key.toString()): kv.value as String,
+        };
+        // The list for these comes a moment later. Until then it is known for
+        // the locks that nobody else took.
+        limitedLocks = {
+          for (final ch in limitedLocks)
+            if (locks[ch] != null && locks[ch] == before[ch]) ch,
+        };
+        return true;
+      case 'limited_locks':
+        limitedLocks = {
+          for (final ch in e['chs'] as List? ?? const [])
+            if (ch is int) ch,
         };
         return true;
       case 'offline_diff':

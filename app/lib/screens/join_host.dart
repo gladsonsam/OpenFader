@@ -110,7 +110,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
         builder: (context, _) => Column(
           children: [
             _Bar(
-              'Add a device',
+              'Add device',
               actions: [
                 ConsoleIconButton(
                   label: 'Joined devices',
@@ -448,7 +448,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
               store.protectsNew
                   ? note(
                       Icons.lock_outline,
-                      'Other new devices will start read only',
+                      'Other new devices will start view only',
                       low: tight,
                     )
                   : note(
@@ -510,6 +510,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
   }
 
   void _pickChannels(BuildContext anchor) => showAnchoredPopover<void>(
+    label: 'Channels',
     anchor,
     (_) => ListenableBuilder(
       listenable: store,

@@ -141,7 +141,7 @@ class RecorderMonitorController extends ChangeNotifier {
   String? get editReason {
     if (!store.connected) return 'Reconnect the recorder computer first.';
     if (_outputs.isEmpty) {
-      return _outputsError ?? 'No monitor outputs are available on this host.';
+      return _outputsError ?? 'No monitor outputs are available on this computer.';
     }
     if (_config.outputDeviceId.isEmpty) return 'Choose a monitor output first.';
     return null;
@@ -251,7 +251,7 @@ class RecorderMonitorPanel extends StatelessWidget {
           : config.channels.isEmpty
           ? 'Choose an audio interface with inputs.'
           : outputs.isEmpty
-          ? outputsError ?? 'No monitor outputs are available on this host.'
+          ? outputsError ?? 'No monitor outputs are available on this computer.'
           : endpoint == null
           ? 'Choose a monitor output.'
           : enabled == 0
@@ -409,6 +409,7 @@ class RecorderMonitorPanel extends StatelessWidget {
               label: 'Show',
               semanticLabel: 'Show diagnostics',
               onPressed: () => showAnchoredPopover<void>(
+                label: 'Diagnostics',
                 anchor,
                 (_) => _DiagnosticsPopover(store: controller.store),
                 width: 260,
@@ -563,13 +564,18 @@ class MonitorPanSlider extends StatelessWidget {
   }
 }
 
+/// Room for a level like "−60.0 dB" at any text size.
+double _valueWidth(BuildContext context) =>
+    MediaQuery.textScalerOf(context)
+        .scale(AppDesign.touchTarget + AppDesign.spaceLg);
+
 class _SliderValue extends StatelessWidget {
   const _SliderValue(this.text);
   final String text;
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    width: AppDesign.touchTarget + AppDesign.spaceLg,
+    width: _valueWidth(context),
     child: ConsoleText(
       text,
       role: ConsoleTextRole.caption,
@@ -608,7 +614,7 @@ class _PeakMeter extends StatelessWidget {
     return Row(
       children: [
         SizedBox(
-          width: 18,
+          width: MediaQuery.textScalerOf(context).scale(AppDesign.spaceLg),
           child: ConsoleText(
             label,
             role: ConsoleTextRole.caption,
@@ -638,7 +644,7 @@ class _PeakMeter extends StatelessWidget {
           ),
         ),
         SizedBox(
-          width: 68,
+          width: _valueWidth(context),
           child: ConsoleText(
             muted
                 ? 'Muted'
@@ -665,7 +671,7 @@ class _DiagnosticRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 3),
+    padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceXs),
     child: Row(
       children: [
         Expanded(

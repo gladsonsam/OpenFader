@@ -333,6 +333,9 @@ impl Engine {
         if steps[&row.id] <= Step::Settings {
             return None;
         }
+        if board.left.values().all(|left| left.reason == KEPT) {
+            return None;
+        }
         // What should have made this strip quieter, and before it opens also
         // its levels, has to be in place.
         let opens = opens(run.drv.as_ref(), row);

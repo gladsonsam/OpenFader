@@ -239,7 +239,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         final order = List<String>.unmodifiable(store.showScenes);
         final from = order.indexOf(name);
         if (from < 0) return;
-        final to = await showAnchoredPopover<int>(
+        final to = await showAnchoredPopover<int>(label: 'Move $name', 
             anchor, (_) => _ScenePositionPicker(order: order, from: from));
         if (mounted && identical(widget.store, store) && to != null) {
           store.moveScene(name, to, captured);
@@ -685,7 +685,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
           builder: (context, page) => SliverToBoxAdapter(
               child: SizedBox(
                   height: math.max(
-                      _leastLibrary,
+                      _leastLibrary(context),
                       page.viewportMainAxisExtent -
                           page.precedingScrollExtent),
                   child: _libraries(context)))),
@@ -693,7 +693,8 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
   }
 
   /// The title, its keys and a few rows of a list.
-  static const _leastLibrary = AppDesign.touchTarget * 7;
+  static double _leastLibrary(BuildContext context) =>
+      ConsoleSectionRow.heightOf(context) * 9;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -894,16 +895,18 @@ class _ProtectedStripsState extends State<_ProtectedStrips> {
   @override
   Widget build(BuildContext context) => ConsoleDialog(
       title: 'Not changed by a recall',
-      content: ConsoleSections(children: [
-        for (final strip in _rows)
-          ConsoleCheckRow(
-              label: strip.label,
-              checked: _chosen.contains(strip.keys.first),
-              onTap: () => setState(() =>
-                  _chosen.contains(strip.keys.first)
-                      ? _chosen.removeAll(strip.keys)
-                      : _chosen.addAll(strip.keys))),
-      ]),
+      content: SizedBox(
+          width: AppDesign.dialogMaxWidth,
+          child: ConsoleSections(children: [
+            for (final strip in _rows)
+              ConsoleCheckRow(
+                  label: strip.label,
+                  checked: _chosen.contains(strip.keys.first),
+                  onTap: () => setState(() =>
+                      _chosen.contains(strip.keys.first)
+                          ? _chosen.removeAll(strip.keys)
+                          : _chosen.addAll(strip.keys))),
+          ])),
       actions: consoleDialogActions(context,
           confirmLabel: 'Save',
           onConfirm: () => Navigator.pop(context, {
@@ -923,7 +926,8 @@ class _ScenePositionPicker extends StatefulWidget {
 }
 
 class _ScenePositionPickerState extends State<_ScenePositionPicker> {
-  static const _height = 48.0;
+  double get _height => math.max(
+      AppDesign.controlHeight, ConsoleSectionRow.heightOf(context));
   ScrollController? _scroll;
 
   @override
@@ -959,7 +963,8 @@ class _ScenePositionPickerState extends State<_ScenePositionPicker> {
                           style: TextStyle(
                               color: current ? palette.accent : palette.text)))),
                   if (current)
-                    Icon(Icons.check, size: 18, color: palette.accent),
+                    Icon(Icons.check,
+                        size: AppDesign.iconSize, color: palette.accent),
                 ]))));
   }
 
@@ -967,7 +972,7 @@ class _ScenePositionPickerState extends State<_ScenePositionPicker> {
   Widget build(BuildContext context) {
     final count = widget.order.length;
     return ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 7 * _height),
+        constraints: BoxConstraints(maxHeight: 7 * _height),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Padding(
               padding: AppDesign.panelPadding,
@@ -1040,8 +1045,10 @@ class _NativeSnapshotsSection extends StatelessWidget {
               child: Row(children: [
                 const SizedBox(width: AppDesign.spaceMd),
                 SizedBox(
-                    width: AppDesign.space2xl,
+                    width: MediaQuery.textScalerOf(context)
+                        .scale(AppDesign.space2xl),
                     child: Text('${slot.slot}',
+                        maxLines: 1,
                         style: TextStyle(color: palette.mutedText))),
                 Expanded(
                     child: ConsoleShrink(child: Text(

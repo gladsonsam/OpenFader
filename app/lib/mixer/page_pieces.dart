@@ -202,9 +202,21 @@ extension PagePieces on MixerController {
     return piece.control.ofMix ? store.musicianMissing(piece) : null;
   }
 
+  /// The open page as this window shows it, or in an edit the chosen size.
   PageLayout? get pageLayout {
     if (_disposed || !isCustomLayerActive) return null;
-    return activeLayer.arrangementFor(store.musicianEndpoint);
+    final page = activeLayer.arrangementFor(store.musicianEndpoint);
+    var fit = pageFit;
+    if (page == null || fit == null) return page;
+    if (edit.active) fit = fit.on(edit.size);
+    // Worked out once for a page and a size, never while a fader moves.
+    final last = _fitted;
+    if (last != null && identical(last.from, page) && last.fit == fit) {
+      return last.page;
+    }
+    final fitted = fit.show(page);
+    _fitted = (from: page, fit: fit, page: fitted);
+    return fitted;
   }
 
   PieceBinding? _layoutBinding(PagePiece tile) {

@@ -81,7 +81,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     final role = engine.clientPolicy?.summary;
     if (api is! RemoteClientEngine) return role;
     return [
-      'Client ${api.publicSessionCode}',
+      'Device ${api.publicSessionCode}',
       ?role,
     ].join(' · ');
   }
@@ -1116,6 +1116,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     _interruptInputLink();
     _failNameEdits('Access limits changed. Reopen the name editor.');
     _invalidateDerived();
+    _dropClosedUndo();
     _syncControlNotes();
     notifyListeners();
   }

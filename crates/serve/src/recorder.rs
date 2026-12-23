@@ -750,6 +750,29 @@ async fn worker_with_config(
             }
         };
     }
+    // A helper that neither records nor monitors only keeps the interface
+    // busy, and with it everything that needs a stopped recorder.
+    macro_rules! close_idle {
+        () => {
+            if client.is_some()
+                && !meter_only
+                && capture_status
+                    .as_ref()
+                    .is_some_and(|status| status["transport"] == "stopped")
+                && monitor_status
+                    .as_ref()
+                    .is_none_or(|status| status["active"] != true)
+            {
+                generation = generation.wrapping_add(1);
+                monitor_status = None;
+                if let Some(c) = client.take() {
+                    // The take is finished already. Dropping the client ends a
+                    // helper that does not answer.
+                    let _ = c.stop(Instant::now() + Duration::from_secs(2)).await;
+                }
+            }
+        };
+    }
     // Unattended restore: retry without app polling, never duplicate the ASIO
     // owner and never tear down a take to retry the output endpoint.
     let mut monitor_auto = monitor_pref
@@ -1648,6 +1671,7 @@ async fn worker_with_config(
                     "devices" | "refresh_devices" => {
                         if request["op"] == "refresh_devices" {
                             close_meter!();
+                            close_idle!();
                         }
                         if let Some(rx) = &scan {
                             match rx.try_recv() {
@@ -1982,6 +2006,7 @@ async fn worker_with_config(
                                     | "analyze_channels"
                             ) {
                                 close_meter!();
+                                close_idle!();
                             }
                             let capture_active = pending.is_some()
                                 || monitor_pending.is_some()
@@ -2332,6 +2357,9 @@ async fn worker_with_config(
                                         }
                                     }
                                 };
+                                if outcome.is_ok() && action == "stop_recording" {
+                                    close_idle!();
+                                }
                                 let response = match outcome {
                                     Ok(()) => json!({"ok":true,"request_id":id,"error":null}),
                                     Err(e) => json!({"ok":false,"request_id":id,"error":e}),
@@ -2794,7 +2822,19 @@ async fn worker_with_config(
                                             } else {
                                                 (Vec::new(), Vec::new())
                                             };
-                                        active_capture_names = automatic_names;
+                                        // A take needs a name for each input, also where the
+                                        // mixer has none.
+                                        active_capture_names = automatic_names
+                                            .into_iter()
+                                            .enumerate()
+                                            .map(|(index, name)| {
+                                                if name.trim().is_empty() {
+                                                    format!("Channel {}", index + 1)
+                                                } else {
+                                                    name
+                                                }
+                                            })
+                                            .collect();
                                         if active_capture_names.is_empty() {
                                             descriptor_reason = Some("Fresh capture mapping could not be verified for the selected interface at record start".into());
                                         }
@@ -3223,6 +3263,9 @@ async fn worker_with_config(
                                 "accept_current_routing" => Err("Stop recording and input monitoring before accepting routing recovery.".into()),
                                 _ => Err("unknown action".to_string()),
                             };
+                            if result.is_ok() && action == "stop" {
+                                close_idle!();
+                            }
                             if result.is_ok() && matches!(action, "recover_take" | "delete_take") {
                                 capture_status = None;
                                 capture_error = None;

@@ -394,14 +394,63 @@ impl Engine {
         let clients = self.clients.read().unwrap();
         let locks = self.locks.read().unwrap();
         let shared = SharedEvent::new(Self::live_locks(&locks));
+        let limited = Self::limited_locks(&locks, &clients);
+        let limited =
+            (!limited.is_empty()).then(|| SharedEvent::new(Event::LimitedLocks { chs: limited }));
         for (id, entry) in clients.iter() {
             if only.is_none_or(|target| target == id) {
                 Self::push_to(entry, shared.clone());
+                if let Some(limited) = limited.as_ref().filter(|_| entry.takes_locks()) {
+                    Self::push_to(entry, limited.clone());
+                }
             }
         }
         drop(locks);
         drop(clients);
         self.notify.notify_one();
+    }
+
+    /// The same locks after the access of a client changed.
+    pub(super) fn publish_limited_locks(&self) {
+        let clients = self.clients.read().unwrap();
+        let locks = self.locks.read().unwrap();
+        if locks.is_empty() {
+            return;
+        }
+        let chs = Self::limited_locks(&locks, &clients);
+        let shared = SharedEvent::new(Event::LimitedLocks { chs });
+        for entry in clients.values().filter(|entry| entry.takes_locks()) {
+            Self::push_to(entry, shared.clone());
+        }
+        drop(locks);
+        drop(clients);
+        self.notify.notify_one();
+    }
+
+    /// The list for a client that has just been attached, if there is one.
+    pub(super) fn limited_locks_message(
+        &self,
+        entry: &ClientEntry,
+        clients: &HashMap<String, ClientEntry>,
+    ) -> Option<Event> {
+        let chs = Self::limited_locks(&self.locks.read().unwrap(), clients);
+        (entry.takes_locks() && !chs.is_empty()).then_some(Event::LimitedLocks { chs })
+    }
+
+    /// Strips whose lock belongs to a client without full access.
+    fn limited_locks(
+        locks: &HashMap<u16, StripLock>,
+        clients: &HashMap<String, ClientEntry>,
+    ) -> Vec<u16> {
+        let now = Instant::now();
+        let mut chs: Vec<u16> = locks
+            .iter()
+            .filter(|(_, lock)| now < lock.expires_at)
+            .filter(|(_, lock)| clients.get(&lock.holder).is_none_or(|c| !c.takes_locks()))
+            .map(|(ch, _)| *ch)
+            .collect();
+        chs.sort_unstable();
+        chs
     }
 
     fn live_locks(locks: &HashMap<u16, StripLock>) -> Event {

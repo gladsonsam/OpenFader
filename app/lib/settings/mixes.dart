@@ -40,7 +40,7 @@ class MixValidation {
 
 class LocalMixStore extends ChangeNotifier {
   String? get unavailableReason => kIsWeb
-      ? 'Local mix files and backups are available in the desktop and mobile apps. Browser controls use the connected server.'
+      ? 'Local mix files and backups are available in the desktop and mobile apps. Browser controls use the connected computer.'
       : null;
 
   void _requireLocalFiles() {

@@ -47,30 +47,53 @@ class _LastMixer extends StatelessWidget {
     final size = MediaQuery.sizeOf(context);
     final compact = size.width < AppDesign.compactToolbarBreakpoint;
     final mixer = view.mixer;
+    final side = AppDesign.landscapePhone(size);
     if (view.personal.active) {
-      return U4Shell(
-        header: MixerStatusBar(
-          source: status,
-          compact: compact,
-          over: 'My mix · ${view.personal.name}',
-          keys: [
-            if (!mixer.store.accessLocked) MonitorChannelsButton(mixer),
-            MixerSettingsButton(onPressed: () {}),
-          ],
-        ),
-        bottomSafeArea: false,
-        child: RepaintBoundary(
-          child: MixerPage(
-            controller: mixer,
-            embedded: true,
-            personalMix: true,
-            personalMixValid: () => view.personal.valid,
-            onNavigate: (_) {},
-          ),
+      final keys = [
+        if (!mixer.store.accessLocked) MonitorChannelsButton(mixer),
+        MixerSettingsButton(onPressed: () {}),
+      ];
+      final page = RepaintBoundary(
+        child: MixerPage(
+          controller: mixer,
+          embedded: true,
+          personalMix: true,
+          personalMixValid: () => view.personal.valid,
+          onNavigate: (_) {},
         ),
       );
+      return U4Shell(
+        header: side
+            ? const SizedBox.shrink()
+            : MixerStatusBar(
+                source: status,
+                compact: compact,
+                over: 'My mix · ${view.personal.name}',
+                keys: keys,
+              ),
+        bottomSafeArea: false,
+        child: side
+            ? MixerSideBar(
+                left: mixer.surface.railLeft,
+                bar: (_) => Align(
+                  alignment: Alignment.topCenter,
+                  child: MixerSideStatus(
+                    source: status,
+                    bar: (status) => MixerSideFrame(
+                      onHome: status.onLeave,
+                      homeLabel: 'Connections',
+                      keys: [
+                        for (final key in keys) NotLive.still(context, key),
+                      ],
+                      readout: MixerSideConnecting(status.name),
+                    ),
+                  ),
+                ),
+                child: page,
+              )
+            : page,
+      );
     }
-    final side = AppDesign.landscapePhone(size);
     final actions = BarActions(
       onNavigate: (_) {},
       onHome: () {},

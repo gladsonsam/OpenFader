@@ -140,6 +140,9 @@ class MixerToggleCell extends StatelessWidget {
         final channelNote = send
             ? controller.store.channelMuteOf(chIndex)
             : null;
+        // A mute is not locked by accident in a mix of one's own. One that is
+        // locked can be unlocked there.
+        final lockable = locked || personalMixValid == null;
         void lock() {
           if (current()) switchMuteLock(context, controller, ch);
         }
@@ -148,10 +151,11 @@ class MixerToggleCell extends StatelessWidget {
           listenable: Listenable.merge([muteNote, groupNote, channelNote]),
           builder: (context, _) => MixerToggle(
             locked: locked,
-            onLock: ready & 2 != 0 ? lock : null,
+            onLock: ready & 2 != 0 && lockable ? lock : null,
             key: ValueKey(layer),
-            label: send ? 'Send mute' : 'Mute',
-            short: send ? 'Mute' : null,
+            // A musician has no other mute.
+            label: send && personalMixValid == null ? 'Send mute' : 'Mute',
+            short: send && personalMixValid == null ? 'Mute' : null,
             initial: 'M',
             unavailableReason: ready & 2 != 0
                 ? null

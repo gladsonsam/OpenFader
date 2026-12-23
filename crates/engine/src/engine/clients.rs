@@ -204,6 +204,7 @@ impl Engine {
                 // Sample under the registration barrier after the async
                 // desk reads. Later lock broadcasts queue behind this replay.
                 let locks = self.locks_message();
+                let limited = self.limited_locks_message(entry, &clients);
                 // Read-only native slots ride after the param plane (past
                 // every position existing snapshots assert) and before the
                 // epoch barrier.
@@ -217,6 +218,7 @@ impl Engine {
                     .chain(params)
                     .chain(std::iter::once(native))
                     .chain(self.device_library_status())
+                    .chain(limited)
                     .chain(
                         sync.typed
                             .values()
@@ -540,6 +542,8 @@ impl Engine {
         }
         if released {
             self.broadcast(self.locks_message_inner());
+        } else {
+            self.publish_limited_locks();
         }
         true
     }

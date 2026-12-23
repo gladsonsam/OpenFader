@@ -130,7 +130,7 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
               const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
           childrenPadding: const EdgeInsets.fromLTRB(AppDesign.spaceMd, 0,
               AppDesign.spaceMd, AppDesign.spaceMd),
-          title: Text('About access limits', style: titleStyle),
+          title: Semantics(button: true, child: Text('About access limits', style: titleStyle)),
           children: [
             Text(
                 'Limits apply only to this device and remain saved across mixers and offline sessions. The passcode protects these settings; it does not secure the mixer.\n\n'

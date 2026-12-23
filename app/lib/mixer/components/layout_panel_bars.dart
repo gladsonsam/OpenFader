@@ -11,6 +11,7 @@ class _BarsTab extends StatelessWidget {
   Future<void> _pin(BuildContext anchor) async {
     final pins = controller.surface.pins;
     final key = await showAnchoredPopover<String>(
+      label: 'Pin a channel',
       anchor,
       (context) => SingleChildScrollView(
         padding: AppDesign.panelPadding,

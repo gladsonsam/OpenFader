@@ -228,7 +228,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     if (_maySwitch) return false;
     _operationError = _waitingForRights
         ? 'OpenFader is still starting. Try again in a moment.'
-        : 'Mixer connections are managed by the host.';
+        : 'The computer you joined chooses the mixer.';
     notifyListeners();
     return true;
   }
@@ -618,7 +618,7 @@ class ShellConnectionStore extends ShellStoreAdapter
         name: server.name,
         mixerType: MixerType.server,
         opensBrowser: server.opensBrowser,
-        sub: 'OpenFader server, ${server.url}',
+        sub: 'OpenFader computer, ${server.url}',
         state: 'available',
       ),
   ];

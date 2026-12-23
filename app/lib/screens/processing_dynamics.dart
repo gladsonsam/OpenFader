@@ -523,7 +523,12 @@ class _AdvancedDynamics extends StatelessWidget {
     return ConsoleSections(children: [ExpansionTile(
             shape: const Border(),
             key: PageStorageKey(('advanced-dynamics', store.stripKey, kind)),
-            title: Row(children: [
+            title: Semantics(
+                button: true,
+                label: 'Advanced',
+                value: summary,
+                excludeSemantics: true,
+                child: Row(children: [
               const ConsoleText('Advanced',
                   role: ConsoleTextRole.sectionTitle),
               if (summary.isNotEmpty) ...[
@@ -534,7 +539,7 @@ class _AdvancedDynamics extends StatelessWidget {
                         style: consoleTextStyle(
                             context, ConsoleTextRole.body))),
               ],
-            ]),
+            ])),
             tilePadding:
                 const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
             childrenPadding: const EdgeInsets.fromLTRB(
@@ -915,7 +920,11 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
         final ratioStep = parameterStepIndex(widget.ratioSteps, shown.ratio);
         return Stack(clipBehavior: Clip.none, children: [
               Positioned.fill(
-                  child: CustomPaint(
+                  child: Semantics(
+                      container: true,
+                      label: 'Dynamics graph',
+                      hint: 'Drag a handle, or set the same values in the controls beside it.',
+                      child: CustomPaint(
                       painter: _DisplayPainter(ConsolePalette.of(context)),
                       foregroundPainter: _DynamicsPainter(
                           shown,
@@ -926,7 +935,7 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                           widget.compact,
                           ConsolePalette.of(context).display,
                           _held,
-                          _focused))),
+                          _focused)))),
               for (final prop in geom.handles(widget.dyn))
                 Positioned(
                     left: (geom.node(shown, prop).dx - AppDesign.graphNodeHitRadius)

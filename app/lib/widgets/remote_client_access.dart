@@ -27,6 +27,10 @@ class RemoteClientAccess extends StatelessWidget {
   /// Set where the channels are chosen on their strips.
   final ValueChanged<StripsAsked>? onAskStrips;
 
+  /// What view only means for new devices, wherever it is set.
+  static const _newLook =
+      'New devices can only look until you give them access. Known devices keep theirs.';
+
   Future<void> _default(BuildContext context, RemoteRole role) async {
     if (role == view.defaultRole) return;
     final full = role == RemoteRole.full;
@@ -34,11 +38,11 @@ class RemoteClientAccess extends StatelessWidget {
       context,
       title: full
           ? 'Give new devices full access?'
-          : 'Start new devices read only?',
+          : 'Start new devices view only?',
       message: full
-          ? 'Anyone signing in again can get full access. Current sessions keep their roles.'
-          : 'Current sessions keep their roles. New sign-ins need your approval to edit.',
-      confirmLabel: full ? 'Allow full access' : 'Set read only',
+          ? 'Any device that connects can then change the mixer. Known devices keep their access.'
+          : _newLook,
+      confirmLabel: full ? 'Allow full access' : 'Set view only',
       danger: full,
     );
     if (!confirmed || !context.mounted) return;
@@ -78,9 +82,9 @@ class RemoteClientAccess extends StatelessWidget {
             ? 'Give ${client.name} full access?'
             : 'Restrict this device?',
         message: full
-            ? 'This device can edit the full mixer, scenes and recorder.'
-            : 'New sign-ins will start read only. Other joined devices keep their roles.',
-        confirmLabel: full ? 'Grant full access' : 'Apply',
+            ? 'It can then change the whole mixer, scenes and recordings.'
+            : _newLook,
+        confirmLabel: full ? 'Allow full access' : 'Apply',
         danger: full,
       );
       if (!confirmed || !context.mounted) return;
@@ -93,7 +97,8 @@ class RemoteClientAccess extends StatelessWidget {
       final confirmed = await showConsoleConfirmation(
         context,
         title: 'Remove ${client.name}?',
-        message: 'It will disconnect and need to join again.',
+        message:
+            'It disconnects now and loses this access. It can sign in again and wait for a new decision.',
         confirmLabel: 'Remove',
         danger: true,
       );
@@ -197,14 +202,22 @@ class RemoteClientAccess extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                       ConsoleText(
-                        client.hold != null
-                            ? 'Read only · ${client.hold!.label}'
-                            : [
-                                client.role.label,
-                                if (client.connections == 0) 'Offline',
-                                if (client.connections > 1)
-                                  '${client.connections} connections',
-                              ].join(' · '),
+                        [
+                          if (client.hold case final hold?) ...[
+                            'View only',
+                            hold.label,
+                          ] else if (client.waiting) ...[
+                            'View only',
+                            'waiting for access',
+                          ] else
+                            client.role.label,
+                          if (client.connections == 0)
+                            _lastHere(context, client.seen)
+                          else if (client.connections == 1)
+                            'Connected'
+                          else
+                            '${client.connections} connections',
+                        ].join(' · '),
                         role: ConsoleTextRole.caption,
                         tone: ConsoleTextTone.muted,
                         maxLines: 1,
@@ -227,6 +240,17 @@ class RemoteClientAccess extends StatelessWidget {
       ),
     ],
   );
+
+  static String _lastHere(BuildContext context, DateTime? at) {
+    if (at == null) return 'Offline';
+    final words = MaterialLocalizations.of(context);
+    final now = DateTime.now();
+    return 'Last here ${DateUtils.isSameDay(at, now)
+        ? words.formatTimeOfDay(TimeOfDay.fromDateTime(at), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context))
+        : at.year == now.year
+        ? words.formatShortMonthDay(at)
+        : words.formatShortDate(at)}';
+  }
 
   static const _rowHeight = AppDesign.touchTarget + AppDesign.spaceMd;
 }
@@ -285,16 +309,22 @@ class _RoleEditorState extends State<_RoleEditor> {
     final musician = role == RemoteRole.musician;
     final changed =
         role != client.role ||
+        client.waiting ||
         client.hold != null ||
         musician &&
             (mainFaders != client.mainFaders ||
                 selected.length != client.stripKeys.length ||
                 !selected.containsAll(client.stripKeys));
+    final mixes = view.targets.any((t) => t.mix);
+    final hasMix = view.targets.any((t) => t.mix && selected.contains(t.key));
     final valid =
         !musician ||
-        view.targets.any((t) => t.source && selected.contains(t.key));
+        view.targets.any((t) => t.source && selected.contains(t.key)) &&
+            (hasMix || !mixes);
     return ConsoleDialog(
-      title: client.device ?? 'Device ${client.name}',
+      title: (client.device ?? client.label) == null
+          ? 'Device ${client.name}'
+          : client.name,
       content: SizedBox(
         width: AppDesign.dialogMaxWidth,
         child: Column(
@@ -310,7 +340,16 @@ class _RoleEditorState extends State<_RoleEditor> {
                       (choice, choice.label),
                   ],
                   isOn: (choice) => choice == role,
-                  onTap: (choice) => setState(() => role = choice),
+                  onTap: (choice) => setState(() {
+                    role = choice;
+                    // Only the mix is left to choose, as for a new device.
+                    if (choice == RemoteRole.musician && selected.isEmpty) {
+                      selected.addAll([
+                        for (final t in view.targets)
+                          if (t.source) t.key,
+                      ]);
+                    }
+                  }),
                 ),
               ],
             ),
@@ -325,11 +364,11 @@ class _RoleEditorState extends State<_RoleEditor> {
                   ConsoleGroup(
                     title: 'Main mix',
                     note: view.targets.any((t) => t.source)
-                        ? view.targets.any(
-                                (t) => t.mix && selected.contains(t.key),
-                              )
+                        ? hasMix
                               ? 'Controls its own mix. Channel settings stay locked.'
-                              : 'Allows mutes, processing and selected sends. The main mix stays locked.'
+                              : mixes
+                              ? 'Choose a mix under Sends.'
+                              : 'Allows mutes, gain, processing and selected sends. The main mix stays locked.'
                         : 'No inputs available for this mixer.',
                     children: [
                       ConsolePreferenceRow(
@@ -348,7 +387,7 @@ class _RoleEditorState extends State<_RoleEditor> {
                   for (final source in [true, false])
                     if (view.targets.any((t) => t.source == source))
                       ConsoleGroup(
-                        title: source ? 'Inputs & returns' : 'Sends',
+                        title: source ? 'Channels' : 'Sends',
                         children: [
                           if (source && widget.onStrips)
                             ConsoleKey(

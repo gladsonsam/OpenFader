@@ -4,6 +4,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../core/file_dialog.dart';
 import '../core/plain_error.dart';
+import '../core/recorder_error.dart';
 import '../widgets/inline_feedback.dart';
 
 import 'dart:convert';
@@ -78,27 +79,6 @@ abstract class RecorderStore extends ChangeNotifier {
 const noRecorderInterface = 'No interface found. Connect one by USB.';
 const noRecorderTakes = 'No takes yet. Each recording is a take.';
 
-/// What went wrong with a recording, without the words of the recorder itself.
-/// Short enough for two lines beside a key on a phone.
-String _captureProblem(String error) {
-  final low = error.toLowerCase();
-  return low.contains('disk full')
-      ? low.contains('recover take')
-            ? 'Recording stopped: disk full. Recover the take.'
-            : 'Recording ended: disk full. The take is saved.'
-      : low.contains('queue overflow')
-      ? 'Recording stopped: computer too slow.'
-      : low.contains('channel layout')
-      ? 'Recording stopped: audio inputs changed.'
-      : low.contains('device failed')
-      ? 'Recording stopped: audio interface lost.'
-      : low.contains('interrupted')
-      ? 'The recording was interrupted.'
-      : low.contains('recover take')
-      ? 'Recording stopped: take not saved in full.'
-      : 'Recording problem: $error';
-}
-
 String? _inputWarning(Object? value) {
   if (value is! Map) return null;
   final threshold = value['below_dbfs'];
@@ -127,6 +107,16 @@ int recorderChannelCount(dynamic value) {
   return 0;
 }
 
+/// A name that no take has yet, also after some were deleted.
+String nextTakeName(List<Map<String, dynamic>> takes) {
+  var last = takes.length;
+  for (final take in takes) {
+    final match = RegExp(r'^Take (\d{1,9})$').firstMatch('${take['name']}');
+    if (match != null) last = max(last, int.parse(match[1]!));
+  }
+  return 'Take ${last + 1}';
+}
+
 Map<int, String> recorderChannelNames(Map source) {
   final manifest = source['manifest'];
   final names =
@@ -144,11 +134,11 @@ Map<int, String> recorderChannelNames(Map source) {
     // USB send mapping. Only names carried by this capture/take are authoritative.
     if (list != null)
       for (var i = 0; i < list.length && i < 64; i++)
-        if (list[i] is String && (list[i] as String).isNotEmpty)
+        if (list[i] is String && (list[i] as String).trim().isNotEmpty)
           i: list[i] as String
         else if (list[i] is Map &&
             list[i]['name'] is String &&
-            (list[i]['name'] as String).isNotEmpty)
+            (list[i]['name'] as String).trim().isNotEmpty)
           i: list[i]['name'] as String,
   };
 }
@@ -635,7 +625,6 @@ class _RecorderPageState extends State<RecorderPage> {
       'take_id': take['id'],
       'gain_db': gain,
     });
-    if (store.error != null) _fail(store.error!);
   }
 
   /// Record and Playback share the arrangement with their own transport controls.
@@ -660,8 +649,7 @@ class _RecorderPageState extends State<RecorderPage> {
   void _observeCapture() {
     final id = _draftId;
     if (!mounted || id == null) return;
-    if (store.state['selected_take_id'] == id ||
-        store.takes.any((t) => t['id'] == id)) {
+    if (store.state['selected_take_id'] == id || _takeAvailable(id)) {
       setState(() {
         _previewTakeId = id;
         _draftId = _draftName = _draftDeviceId = null;
@@ -807,18 +795,32 @@ class _RecorderPageState extends State<RecorderPage> {
       store.canAdminRemote &&
       (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
 
-  Future<void> _rejectLinkedParents(String value) async {
-    var current = path.absolute(value);
+  /// The place itself where a folder on the way to [value] is a link, as the
+  /// home folder is on some systems.
+  Future<String> _withoutLinks(String value) async {
+    final place = path.absolute(value);
+    var current = place;
     while (true) {
       if (await FileSystemEntity.type(current, followLinks: false) ==
           FileSystemEntityType.link) {
-        throw StateError(
-          'Choose a location without symbolic links ($current).',
-        );
+        return File(place).resolveSymbolicLinks();
       }
       final parent = path.dirname(current);
-      if (parent == current) break;
+      if (parent == current) return place;
       current = parent;
+    }
+  }
+
+  /// [name] in [folder], with a number when that is taken already.
+  Future<String> _freeName(String folder, String name) async {
+    final stem = path.basenameWithoutExtension(name);
+    final end = path.extension(name);
+    for (var n = 1; ; n++) {
+      final place = path.join(folder, n == 1 ? name : '$stem $n$end');
+      if (await FileSystemEntity.type(place, followLinks: false) ==
+          FileSystemEntityType.notFound) {
+        return place;
+      }
     }
   }
 
@@ -946,17 +948,14 @@ class _RecorderPageState extends State<RecorderPage> {
     });
     String? staged;
     String? exportDestination;
-    var safeToClean = false;
+    var safeToClean = false, failed = false;
     try {
       final hostRoot = store.state['transfer_directory'];
       if (hostRoot is! String || !path.isAbsolute(hostRoot)) {
         throw StateError(
-          'The recorder has no transfer folder. Restart the recorder host.',
+          'The recorder has no transfer folder. Restart OpenFader on the recorder computer.',
         );
       }
-      final root = hostRoot;
-      await _rejectLinkedParents(root);
-      await _rejectLinkedParents(selected);
       if (!importing) {
         final filename = switch (format) {
           'wav' => '$takeId.wav',
@@ -964,18 +963,13 @@ class _RecorderPageState extends State<RecorderPage> {
           'tracks' => '$takeId-tracks',
           _ => '$takeId-native',
         };
-        exportDestination = path.join(selected, filename);
-        if (await FileSystemEntity.type(
-              exportDestination,
-              followLinks: false,
-            ) !=
-            FileSystemEntityType.notFound) {
-          throw StateError(
-            '"$filename" already exists in that folder. Choose another folder.',
-          );
-        }
+        exportDestination = await _freeName(
+          await _withoutLinks(selected),
+          filename,
+        );
       }
-      await Directory(root).create(recursive: true);
+      await Directory(hostRoot).create(recursive: true);
+      final root = await _withoutLinks(hostRoot);
       if (await FileSystemEntity.type(root, followLinks: false) !=
           FileSystemEntityType.directory) {
         throw StateError(
@@ -989,7 +983,7 @@ class _RecorderPageState extends State<RecorderPage> {
       final name = 'transfer-$nonce';
       staged = path.join(root, name);
       if (importing) {
-        await _copyTransfer(selected, staged);
+        await _copyTransfer(await _withoutLinks(selected), staged);
         safeToClean = true;
       }
       final id = importing
@@ -1004,7 +998,7 @@ class _RecorderPageState extends State<RecorderPage> {
         throw StateError(
           store.connected
               ? 'Stop the recorder, then try again.'
-              : 'The recorder host disconnected. Reconnect, then try again.',
+              : 'Recorder computer disconnected. Reconnect, then try again.',
         );
       }
       safeToClean = false;
@@ -1014,7 +1008,11 @@ class _RecorderPageState extends State<RecorderPage> {
         'format': format,
       });
       if (store.error != null) {
-        throw StateError('The recorder reported: ${store.error}');
+        failed = true;
+        // The recorder answers in order. Once it is heard again, it is done
+        // with this copy. The file it was made from stays.
+        safeToClean = importing && store.connected && !store.pending;
+        return;
       }
       // The host acknowledged the transfer. A failed destination copy can
       // discard staging; the source take and import source remain intact.
@@ -1030,6 +1028,7 @@ class _RecorderPageState extends State<RecorderPage> {
         await _selectImportedTake(id, selected, format);
       }
     } catch (e) {
+      failed = true;
       debugPrint('Take transfer failed: $e; staging: $staged');
       final reason = switch (e) {
         StateError(:final message) => message,
@@ -1051,7 +1050,11 @@ class _RecorderPageState extends State<RecorderPage> {
           }
           if (entity == FileSystemEntityType.file) await File(staged).delete();
         } catch (e) {
-          _fail('Transfer finished, but temporary files remain at $staged.');
+          debugPrint('Transfer files remain at $staged: $e');
+          // A transfer that failed has said why.
+          if (!failed) {
+            _fail('Transfer finished, but temporary files remain at $staged.');
+          }
         }
       }
       if (mounted) {
@@ -1196,7 +1199,7 @@ class _RecorderPageState extends State<RecorderPage> {
     final caps = store.state['capabilities'];
     if (caps is Map && caps['prepare_playback'] == true) return null;
     return caps is Map && caps['prepare_playback'] == false
-        ? 'Playback is unavailable on this recorder host.'
+        ? 'Playback is unavailable on this recorder computer.'
         : 'Quit OpenFader on the recorder computer, then reopen the updated app to enable playback.';
   }
 
@@ -1285,21 +1288,13 @@ class _RecorderPageState extends State<RecorderPage> {
           return;
         }
         await store.command('select_device', {'device_id': deviceId});
-        if (store.error != null) {
-          _fail('Could not select the interface: ${store.error}');
-          return;
-        }
+        if (store.error != null) return;
       }
       if (!mounted) return;
       final selected = devices.firstWhere((d) => d['id'] == deviceId);
       final outputs = (selected['output_channels'] as num).toInt();
       await store.command('prepare_soundcheck');
-      if (!mounted || store.error != null) {
-        if (store.error != null) {
-          _fail('Playback setup failed: ${store.error}');
-        }
-        return;
-      }
+      if (!mounted || store.error != null) return;
       final caps = store.state['capabilities'] as Map? ?? {};
       if (caps['soundcheck'] == true) {
         // The provider revalidates its routing profile and physical state on
@@ -1389,9 +1384,6 @@ class _RecorderPageState extends State<RecorderPage> {
           }
         }
       }
-      if (store.error != null) {
-        _fail('Playback could not start: ${store.error}');
-      }
     } catch (error) {
       _fail('Playback could not start. ${plainError(error)}');
     } finally {
@@ -1402,11 +1394,7 @@ class _RecorderPageState extends State<RecorderPage> {
   Future<void> _returnManualLive() async {
     if (store.pending) return;
     await store.command('stop_manual_output');
-    if (store.error != null) {
-      _fail('Could not stop playback output: ${store.error}');
-      return;
-    }
-    if (!mounted || store.pending) return;
+    if (!mounted || store.error != null || store.pending) return;
     final restored = await showConsoleDialog<bool>(
       context,
       builder: (context) => ConsoleDialog(
@@ -1432,9 +1420,6 @@ class _RecorderPageState extends State<RecorderPage> {
     );
     if (restored == true && mounted) {
       await store.command('return_manual_live', {'routing_restored': true});
-      if (mounted && store.error != null) {
-        _fail('Could not return to live: ${store.error}');
-      }
     }
   }
 
@@ -1483,13 +1468,16 @@ class _RecorderPageState extends State<RecorderPage> {
     );
     if (!mounted || draft == null || !_canPrepare) return;
     setState(() {
-      _draftId = 'take-${DateTime.now().toUtc().microsecondsSinceEpoch}';
+      _draftId = _newTakeId();
       _draftName = draft.name;
       _draftDeviceId = draft.deviceId;
       _previewTakeId = null;
       _forgetLoop();
     });
   }
+
+  static String _newTakeId() =>
+      'take-${DateTime.now().toUtc().microsecondsSinceEpoch}';
 
   Future<void> _record() async {
     if (!_canPrepare || _startingRecord) return;
@@ -1505,9 +1493,9 @@ class _RecorderPageState extends State<RecorderPage> {
       );
       return;
     }
-    final now = DateTime.now();
-    final id = _draftId ?? 'take-${now.toUtc().microsecondsSinceEpoch}';
-    final name = _draftName ?? 'Take ${store.takes.length + 1}';
+    final named = _draftId != null;
+    final id = _draftId ?? _newTakeId();
+    final name = _draftName ?? nextTakeName(store.takes);
     setState(() {
       _startingRecord = true;
       _draftId = id;
@@ -1517,7 +1505,19 @@ class _RecorderPageState extends State<RecorderPage> {
     });
     await store.command('start_recording', {'take_id': id, 'name': name});
     if (!mounted) return;
-    setState(() => _startingRecord = false);
+    setState(() {
+      _startingRecord = false;
+      if (store.error != null &&
+          !store.pending &&
+          store.state['transport'] == 'stopped') {
+        // What was begun of this take may lie on the disk already.
+        if (named) {
+          _draftId = _newTakeId();
+        } else {
+          _draftId = _draftName = _draftDeviceId = null;
+        }
+      }
+    });
     _observeCapture();
   }
 
@@ -1527,9 +1527,7 @@ class _RecorderPageState extends State<RecorderPage> {
       return;
     }
     await store.command('return_live');
-    if (mounted && store.error != null) {
-      _fail('Could not return to live: ${store.error}');
-    } else if (mounted && store.state['input_mode'] == 'live') {
+    if (mounted && store.error == null && store.state['input_mode'] == 'live') {
       _snapshotMessage(
         'Live inputs restored. Your mixer adjustments are kept.',
       );
@@ -2014,12 +2012,14 @@ class _RecorderPageState extends State<RecorderPage> {
           : !store.canOperate
           ? 'Recording requires full access.'
           : s['available'] != true
-          ? '${s['unavailable_reason'] ?? 'Recording is unavailable on this host.'}'
+          ? '${s['unavailable_reason'] ?? 'Recording is unavailable on this computer.'}'
           : recovery
           ? 'Restore live routing before recording.'
           : soundcheck
           ? 'Return to live inputs to record again.'
-          : store.pending || _startingRecord
+          : _startingRecord
+          ? 'Starting…'
+          : store.pending
           ? 'Waiting for the recorder…'
           : recording
           ? null
@@ -2103,18 +2103,14 @@ class _RecorderPageState extends State<RecorderPage> {
           ? s['capture_channel_names']
           : s['channel_names'];
       final names = recorderChannelNames({'channel_names': captureNames});
-      final takeNumber = store.takes.length + 1;
-      final recordTitle = recording
-          ? (take != null ? _takeName(take) : _draftName ?? 'Take $takeNumber')
-          : _draftName ?? 'Take $takeNumber';
+      final nextName = nextTakeName(store.takes);
+      final recordTitle = recording && take != null
+          ? _takeName(take)
+          : _draftName ?? nextName;
       final kHz = rate is num && rate > 0
           ? '${(rate / 1000).toStringAsFixed(rate % 1000 == 0 ? 0 : 1)} kHz'
           : null;
-      final takeLabel = take != null && recording
-          ? 'Take ${store.takes.indexOf(take) + 1}'
-          : 'Take $takeNumber';
       final format = [
-        if (recordTitle != takeLabel) takeLabel,
         ?kHz,
         '24-bit',
         if (channels > 0) '$channels ch',
@@ -2131,6 +2127,10 @@ class _RecorderPageState extends State<RecorderPage> {
       final wordless =
           size.width < AppDesign.phoneBreakpoint && consoleLargeText(context);
       final tight = size.width < AppDesign.phoneBreakpoint && !low;
+      // A small phone with large text. Lines give way there, so that a few
+      // tracks stay in view.
+      final cramped =
+          tight && wordless && RecorderClockWell.shortWindow(context);
       final deviceFormat = device == null
           ? null
           : [
@@ -2168,6 +2168,9 @@ class _RecorderPageState extends State<RecorderPage> {
                 (low || device != null || s['device_restore_reason'] != null)
           ? recordReason
           : null;
+      final audioNote = cramped && dropouts > 0
+          ? ['Dropouts $dropouts', ?note].join('. ')
+          : note;
 
       final soundcheckKey = RecorderKey(
         label: low
@@ -2306,9 +2309,21 @@ class _RecorderPageState extends State<RecorderPage> {
               spacing: AppDesign.spaceMd,
               children: [
                 Expanded(
-                  child: RecorderTitle(title: recordTitle, detail: format),
+                  child: RecorderTitle(
+                    title: recordTitle,
+                    detail: cramped && remaining != null
+                        ? '$remaining left, $format'
+                        : format,
+                  ),
                 ),
-                if (remaining != null)
+                if (cramped)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: AppDesign.touchTarget * 3,
+                    ),
+                    child: clock,
+                  )
+                else if (remaining != null)
                   Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.end,
@@ -2370,7 +2385,7 @@ class _RecorderPageState extends State<RecorderPage> {
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       spacing: AppDesign.spaceSm,
-                      children: [title, clock, record],
+                      children: [title, if (!cramped) clock, record],
                     )
                   : Row(
                       spacing: AppDesign.spaceMd,
@@ -2439,6 +2454,7 @@ class _RecorderPageState extends State<RecorderPage> {
         final title = RecorderTitle(
           title: take != null ? _takeName(take) : 'No take open',
           detail: switch (_takeDate(take?['id'])) {
+            _ when cramped => null,
             '' => null,
             final date => date,
           },
@@ -2489,7 +2505,9 @@ class _RecorderPageState extends State<RecorderPage> {
               Expanded(
                 child: RecorderTitle(
                   title: 'Soundcheck',
-                  detail: recovery
+                  detail: cramped && !recovery
+                      ? null
+                      : recovery
                       ? 'Routing needs recovery'
                       : soundcheck
                       ? 'The mixer hears the take'
@@ -2525,7 +2543,7 @@ class _RecorderPageState extends State<RecorderPage> {
 
       final tracks = ConsoleSections(
         children: [
-          if (!low)
+          if (!low && !cramped)
             Padding(
               padding: AppDesign.panelPadding,
               child: ConsoleGroupTitle(
@@ -2583,7 +2601,8 @@ class _RecorderPageState extends State<RecorderPage> {
           device: device == null ? null : '${device['name']}',
           format: deviceFormat,
           onDevice: openDevice,
-          note: note,
+          note: audioNote,
+          oneLine: cramped && playbackView,
           monitor: monitorState == null
               ? null
               : RecorderMonitorSummary.fromState(store.state),
@@ -2613,7 +2632,8 @@ class _RecorderPageState extends State<RecorderPage> {
       final canRecover =
           store.connected &&
           store.canAdminRemote &&
-          store.error == null &&
+          (store.error == null ||
+              store.error == recordingProblem('${s['capture_error']}')) &&
           s['control_error'] == null &&
           !_takeAvailable('${s['selected_take_id']}') &&
           '${s['capture_error']}'.toLowerCase().contains('recover take');
@@ -2623,16 +2643,22 @@ class _RecorderPageState extends State<RecorderPage> {
         action: canRecover ? 'Recover' : null,
         onAction: canRecover ? _openFailedTake : null,
         message: !store.connected
-            ? 'Recorder host unavailable. Check the recorder computer.'
+            ? 'Recorder computer unavailable. Check that it is on.'
+            // The last failure is no news while the next try runs.
+            : _startingRecord
+            ? null
             : store.error ??
                   (s['control_error'] != null
-                      ? 'Recorder control unavailable. Audio may still be running: ${s['control_error']}'
+                      ? 'Recorder control unavailable. Audio may still be running.'
                       : s['capture_error'] != null
-                      ? _captureProblem('${s['capture_error']}')
+                      ? recordingProblem('${s['capture_error']}')
                       : s['playback_error'] != null
-                      ? 'Playback problem: ${s['playback_error']}'
+                      ? plainError(
+                          s['playback_error'],
+                          fallback: 'Playback stopped. Check the interface.',
+                        )
                       : s['error'] != null
-                      ? 'Recorder host error: ${s['error']}'
+                      ? recordingProblem('${s['error']}')
                       : null),
       );
 
@@ -2743,9 +2769,6 @@ class _RecorderPageState extends State<RecorderPage> {
     );
     if (!confirmed) return;
     await store.command('rebind_recovery');
-    if (mounted && store.error != null) {
-      _fail('Rebind failed: ${store.error}');
-    }
   }
 
   Future<void> _keepRouting() async {
@@ -2753,16 +2776,13 @@ class _RecorderPageState extends State<RecorderPage> {
       context,
       title: 'Keep current routing?',
       message:
-          'Use after restoring the mixer yourself. The host checks '
+          'Use after restoring the mixer yourself. The recorder checks '
           'routing matches the original, then archives the journal. '
           'Nothing is changed.',
       confirmLabel: 'Keep routing and archive',
     );
     if (!confirmed) return;
     await store.command('accept_current_routing', {'accept_current': true});
-    if (mounted && store.error != null) {
-      _fail('Routing does not match yet: ${store.error}');
-    }
   }
 
   /// The surface above names the state and has the key for the takes.
@@ -2844,7 +2864,7 @@ class _PrepareTakeDialogState extends State<_PrepareTakeDialog> {
   void initState() {
     super.initState();
     _deviceId = widget.store.state['selected_device_id'] as String?;
-    _name.text = 'Take ${widget.store.takes.length + 1}';
+    _name.text = nextTakeName(widget.store.takes);
     widget.store.refreshDevices();
   }
 
@@ -2903,7 +2923,6 @@ class _PrepareTakeDialogState extends State<_PrepareTakeDialog> {
     listenable: widget.store,
     builder: (context, _) {
       final store = widget.store;
-      final p = ConsolePalette.of(context);
       final devices = store.devices
           .where((d) => (d['input_channels'] as num? ?? 0) > 0)
           .toList();
@@ -2933,62 +2952,50 @@ class _PrepareTakeDialogState extends State<_PrepareTakeDialog> {
                     if (device != null) _prepare();
                   },
                 ),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<String>(
-                  key: ValueKey(
-                    '${_deviceId}_${devices.map((d) => d['id']).join(',')}',
-                  ),
-                  initialValue: device == null ? null : _deviceId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Capture interface',
-                  ),
-                  hint: const Text('Choose an audio interface'),
-                  items: [
-                    for (final d in devices)
-                      DropdownMenuItem(
-                        value: '${d['id']}',
-                        child: Text(
-                          '${d['name']}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+                const SizedBox(height: AppDesign.spaceMd),
+                ConsoleSelect<String?>(
+                  label: 'Audio interface',
+                  displayLabel: device == null ? 'Choose an interface' : null,
+                  value: device == null ? null : _deviceId,
+                  expand: true,
+                  maxWidth: double.infinity,
+                  options: [
+                    for (final d in devices) ('${d['id']}', '${d['name']}'),
                   ],
-                  onChanged: busy
+                  onChanged: busy || devices.isEmpty
                       ? null
                       : (id) => setState(() => _deviceId = id),
                 ),
-                if (device != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      'Records all ${device['input_channels']} inputs, ${device['sample_rate']} Hz',
-                      style: TextStyle(color: p.mutedText),
+                const SizedBox(height: AppDesign.spaceSm),
+                Row(
+                  spacing: AppDesign.spaceSm,
+                  children: [
+                    Expanded(
+                      child: ConsoleText(
+                        device != null
+                            ? 'Records all ${device['input_channels']} inputs, ${device['sample_rate']} Hz'
+                            : devices.isNotEmpty
+                            ? ''
+                            : store.state['device_scan_pending'] == true
+                            ? 'Searching for interfaces'
+                            : '${store.state['device_scan_error'] ?? noRecorderInterface}',
+                        tone: ConsoleTextTone.muted,
+                      ),
                     ),
-                  ),
-                if (devices.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      store.state['device_scan_pending'] == true
-                          ? 'Scanning audio interfaces…'
-                          : '${store.state['device_scan_error'] ?? 'No capture interfaces found. Connect an interface, then refresh.'}',
-                      style: TextStyle(color: p.mutedText),
+                    ConsoleKey(
+                      label: 'Refresh',
+                      semanticLabel: 'Refresh interfaces',
+                      icon: Icons.refresh,
+                      horizontalPadding: AppDesign.spaceSm,
+                      onPressed:
+                          busy || store.state['device_scan_pending'] == true
+                          ? null
+                          : store.refreshDevices,
+                      unavailableReason: 'Wait for the current operation.',
                     ),
-                  ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: ConsoleButton(
-                    variant: ConsoleButtonVariant.quiet,
-                    onPressed:
-                        busy || store.state['device_scan_pending'] == true
-                        ? null
-                        : store.refreshDevices,
-                    icon: Icons.refresh,
-                    label: 'Refresh interfaces',
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: AppDesign.spaceSm),
                 ConsoleText(
                   'Recording starts when you press Record.',
                   tone: ConsoleTextTone.muted,

@@ -542,7 +542,8 @@ async fn wing_scoped_scene_recall_writes_only_the_selected_send_family() {
             key: Some("ch/01".into()),
             name: String::new(),
             fader: 0.5,
-            mute: false,
+            // The desk says that it is open, and an open strip is not opened again.
+            mute: true,
             params: [1, 16, 17, 24, 25, 28]
                 .into_iter()
                 .map(|slot| (format!("send{slot}_on"), json!(true)))

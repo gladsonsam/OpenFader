@@ -532,7 +532,7 @@ class _InputGridState extends State<_InputGrid> {
     if (device == null || index >= monitor.inputCount) return;
     final surface = _surface.currentContext;
     if (surface == null) return;
-    showAnchoredPopover<void>(
+    showAnchoredPopover<void>(label: 'Input ${index + 1}', 
       surface,
       (_) => _InputEditor(monitor: monitor, index: index, device: device),
       anchorBounds: _rect(index),
@@ -772,9 +772,9 @@ class _InputTile extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(
-              AppDesign.spaceMd,
+              AppDesign.spaceSm,
               AppDesign.spaceXs,
-              AppDesign.spaceXs,
+              AppDesign.spaceSm,
               AppDesign.spaceXs + AppDesign.valueBarHeight,
             ),
             child: Column(
@@ -801,21 +801,25 @@ class _InputTile extends StatelessWidget {
                       ),
                   ],
                 ),
-                ConsoleText(
-                  name,
-                  role: ConsoleTextRole.smallLabel,
-                  weight: FontWeight.w600,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (source != null)
-                  ConsoleText(
-                    source!,
-                    role: ConsoleTextRole.minor,
-                    tone: ConsoleTextTone.subtle,
+                ConsoleShrink(
+                  child: ConsoleText(
+                    name,
+                    role: ConsoleTextRole.smallLabel,
                     weight: FontWeight.w600,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (source != null)
+                  ConsoleShrink(
+                    child: ConsoleText(
+                      source!,
+                      role: ConsoleTextRole.minor,
+                      tone: ConsoleTextTone.subtle,
+                      weight: FontWeight.w600,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
               ],
             ),
@@ -919,7 +923,13 @@ class _InputEditorState extends State<_InputEditor> {
 
   Future<void> _save() async {
     if (_saving) return;
-    final name = _name.text.trim();
+    // Without a name of its own it has the one of the mixer again.
+    final name = switch (_name.text.trim()) {
+      '' =>
+        _sourceAt(store.state, monitor.inputCount, widget.index) ??
+            'Channel ${widget.index + 1}',
+      final typed => typed,
+    };
     if (name == _initial) {
       Navigator.pop(context);
       return;

@@ -110,19 +110,16 @@ class MixerEntry extends StatelessWidget {
         ),
       if (!store.none)
         Builder(
-          builder: (anchor) => Semantics(
-            hint: reason ?? 'Change only your own mix',
-            child: ConsoleNavigationTile(
-              label: 'Musician',
-              detail: reason ?? 'Change only your own mix',
-              leading: symbol(
-                Icons.headphones,
-                reason == null ? palette.bus : palette.mutedText,
-              ),
-              trailing: const ConsoleSelectArrow(),
-              outlined: true,
-              onTap: reason == null ? () => _pick(anchor) : null,
+          builder: (anchor) => ConsoleNavigationTile(
+            label: 'Musician',
+            detail: reason ?? 'Change only your own mix',
+            leading: symbol(
+              Icons.headphones,
+              reason == null ? palette.bus : palette.mutedText,
             ),
+            trailing: const ConsoleSelectArrow(),
+            outlined: true,
+            onTap: reason == null ? () => _pick(anchor) : null,
           ),
         ),
     ];
@@ -202,7 +199,7 @@ class MixerEntry extends StatelessWidget {
 }
 
 const _halfMix = 'One side of your stereo mix is missing';
-const _halfMixHelp = 'Ask the host to add the other side.';
+const _halfMixHelp = 'Ask the engineer to add the other side.';
 
 /// For a device that the host gave mixes: which of them.
 class AssignedMixEntry extends StatelessWidget {
@@ -330,7 +327,10 @@ class PersonalMixPage extends StatelessWidget {
     required this.store,
     required this.onSettings,
     required this.onLeave,
+    this.only = false,
     required this.readout,
+    this.side = false,
+    this.sideLeft = false,
     this.away = false,
     this.cover,
     this.tools = const [],
@@ -340,7 +340,13 @@ class PersonalMixPage extends StatelessWidget {
   final PersonalMixStore store;
   final VoidCallback onSettings;
   final VoidCallback onLeave;
+
+  /// There is no other mix, so [onLeave] leaves the mixer.
+  final bool only;
   final Widget readout;
+
+  /// The bar stands beside the mix, on a phone on its side.
+  final bool side, sideLeft;
 
   /// The mixer is away. [child] shows the mix as it was, or says so.
   final bool away;
@@ -376,32 +382,52 @@ class PersonalMixPage extends StatelessWidget {
         action: ConsoleButton(label: 'Choose mix', onPressed: onLeave),
       );
     }
+    const leave = 'Leave mix';
+    final out = only ? Icons.logout : Icons.arrow_back;
+    final keys = [...tools, MixerSettingsButton(onPressed: onSettings)];
+    Widget bar(Widget frame) => ConsoleBarCover(
+      cover: cover ?? const SizedBox.shrink(),
+      child: ConsoleFocusArea(place: ConsoleAreaPlace.bar, child: frame),
+    );
+    if (side) {
+      return MixerSideBar(
+        left: sideLeft,
+        bar: (_) => Align(
+          alignment: Alignment.topCenter,
+          child: bar(
+            MixerSideFrame(
+              onHome: onLeave,
+              homeLabel: leave,
+              homeIcon: out,
+              keys: keys,
+              mark: store.prepared ? const PreparedShowMark(wide: true) : null,
+              readout: readout,
+            ),
+          ),
+        ),
+        child: child,
+      );
+    }
     return Column(
       children: [
-        ConsoleBarCover(
-          cover: cover ?? const SizedBox.shrink(),
-          child: ConsoleFocusArea(
-            place: ConsoleAreaPlace.bar,
-            child: MixerBarFrame(
-              compact:
-                  MediaQuery.sizeOf(context).width <
-                  AppDesign.compactToolbarBreakpoint,
-              onHome: onLeave,
-              homeLabel: 'Leave mix',
-              homeStays: true,
-              mark: store.prepared
-                  ? PreparedShowMark(
-                      compact:
-                          MediaQuery.sizeOf(context).width <
-                          AppDesign.compactToolbarBreakpoint,
-                    )
-                  : null,
-              readout: readout,
-              actions: [
-                ...tools,
-                MixerSettingsButton(onPressed: onSettings),
-              ],
-            ),
+        bar(
+          MixerBarFrame(
+            compact:
+                MediaQuery.sizeOf(context).width <
+                AppDesign.compactToolbarBreakpoint,
+            onHome: onLeave,
+            homeLabel: leave,
+            homeIcon: out,
+            homeStays: true,
+            mark: store.prepared
+                ? PreparedShowMark(
+                    compact:
+                        MediaQuery.sizeOf(context).width <
+                        AppDesign.compactToolbarBreakpoint,
+                  )
+                : null,
+            readout: readout,
+            actions: keys,
           ),
         ),
         Expanded(child: child),

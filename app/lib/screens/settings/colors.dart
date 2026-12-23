@@ -130,6 +130,7 @@ class _AccentRow extends StatelessWidget {
               label: 'Your own color',
               selected: own,
               onTap: () => showAnchoredPopover<void>(
+                label: 'Your own color',
                 anchor,
                 (_) => _AccentPicker(prefs),
               ),

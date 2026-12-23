@@ -151,11 +151,14 @@ class ConsolePanelTitle extends StatelessWidget {
               Expanded(
                 child:
                     child ??
-                    ConsoleText(
-                      title,
-                      role: ConsoleTextRole.sectionTitle,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                    Semantics(
+                      header: true,
+                      child: ConsoleText(
+                        title,
+                        role: ConsoleTextRole.sectionTitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
               ),
               ...actions,
@@ -531,6 +534,8 @@ class _SelectionRow<T> extends StatelessWidget {
       enabled: option.enabled,
       selected: selected,
       label: option.label,
+      hint: option.detail,
+      onTap: option.enabled ? onTap : null,
       excludeSemantics: true,
       child: ConsolePressFeedback(
         enabled: option.enabled,

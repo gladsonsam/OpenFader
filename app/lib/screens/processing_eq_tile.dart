@@ -124,7 +124,7 @@ class _EqValueTileState extends State<_EqValueTile> {
     final step = (widget.max - widget.min) / 100;
     void nudge(double delta) {
       widget.onFocus?.call();
-      widget.onChanged((v + delta).clamp(widget.min, widget.max).toDouble());
+      widget.onChanged(stepped(v, delta, min: widget.min, max: widget.max));
     }
 
     return Semantics(
@@ -133,14 +133,20 @@ class _EqValueTileState extends State<_EqValueTile> {
             label: widget.label,
             value: enabled ? '${widget.text} ${widget.unit}'.trim() : null,
             increasedValue: enabled
-                ? (v + step).clamp(widget.min, widget.max).toStringAsPrecision(3)
+                ? stepped(v, step, min: widget.min, max: widget.max).toStringAsPrecision(3)
                 : null,
             decreasedValue: enabled
-                ? (v - step).clamp(widget.min, widget.max).toStringAsPrecision(3)
+                ? stepped(v, -step, min: widget.min, max: widget.max).toStringAsPrecision(3)
                 : null,
-            hint: enabled
-                ? (reset != null ? 'Double-tap to reset to $reset' : null)
-                : widget.unavailableReason,
+            hint: enabled ? null : widget.unavailableReason,
+            customSemanticsActions: enabled && reset != null
+                ? {
+                    const CustomSemanticsAction(label: 'Reset'): () {
+                      widget.onFocus?.call();
+                      widget.onChanged(reset);
+                    },
+                  }
+                : null,
             onIncrease: enabled ? () => nudge(step) : null,
             onDecrease: enabled ? () => nudge(-step) : null,
             child: ConsoleFocus(onTap: enabled ? widget.onFocus : null, onStep: enabled ? (up) => nudge(up ? step : -step) : null, child: GestureDetector(

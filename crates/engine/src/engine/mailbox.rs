@@ -432,3 +432,11 @@ pub(super) struct ClientEntry {
     /// a unicast full `caps` and flips this. Later hellos are pure re-acks.
     pub(super) caps_full: bool,
 }
+
+impl ClientEntry {
+    /// Whether this client has full access, and so may take over the channel
+    /// lock of one that has not.
+    pub(super) fn takes_locks(&self) -> bool {
+        self.policy.allow_shared_change().is_ok()
+    }
+}

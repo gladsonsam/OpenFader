@@ -111,7 +111,9 @@ class MixPiece extends StatelessWidget {
         final steps = tile.actions.length;
         final focus = tile.strip == null ? mix : '$mix · $name';
         final blocked = handle == null;
-        final hint = blocked
+        final hint = tile.strip == null && steps == 0
+            ? 'Mix'
+            : blocked
             ? mix
             : tile.control == PieceKind.mute
             ? 'CH MUTE'
@@ -172,9 +174,9 @@ class MixPiece extends StatelessWidget {
                             PieceLabel(main, secondary: true, color: ink)
                           else if (!low || mutes)
                             Icon(icon, size: low ? AppDesign.removeIconSize : AppDesign.iconSize, color: ink),
-                          PieceLabel(title, color: ink),
                           if (!low || !mutes)
                             PieceLabel(hint, secondary: true, color: ink),
+                          PieceLabel(title, color: ink),
                         ],
                       );
                       final fit = this.fit;
@@ -192,7 +194,6 @@ class MixPiece extends StatelessWidget {
                               if (tile.singleLevel && !blocked) '$main · $hint',
                               hint,
                             ],
-                            nameFirst: true,
                             pictured: tile.control == PieceKind.mute,
                             picture: (size) =>
                                 Icon(icon, size: size.icon, color: ink),

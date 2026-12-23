@@ -702,7 +702,7 @@ class _MixerStripState extends State<MixerStrip> {
             // A gesture never ends on the channel of another page.
             key: ValueKey(controller.stripLayer),
             channel: ch,
-            members: controller.linkedMembers(ch),
+            members: personal ? const [] : controller.linkedMembers(ch),
             showArtwork: layout.showArtwork && ch.showsArtwork,
             showNumber: layout.showNumber,
             iconHeight:

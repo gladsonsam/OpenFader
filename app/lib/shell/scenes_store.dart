@@ -92,7 +92,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   @override
   String? get heldReason {
     if (busy) return 'Wait until this is done';
-    if (engine.clientPolicy?.waiting == true) return 'Waiting for permissions';
+    if (engine.clientPolicy?.waiting == true) return 'Loading access';
     if (!engine.connected) return 'The mixer is not connected';
     if (app.libraryPending) return 'The last change is not confirmed yet';
     return switch (engine.localLibrary?.status) {
@@ -108,9 +108,9 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   String? get libraryDescription {
     if (engine.clientPolicy?.waiting == true) return null;
     if (engine.clientPolicy?.allowsSharedChanges == false) {
-      return 'Read only · Server permissions';
+      return 'View only';
     }
-    if (app.blockedAccess.isNotEmpty) return 'Read only · Access limits';
+    if (app.blockedAccess.isNotEmpty) return 'View only · Access limits';
     final library = engine.localLibrary;
     if (library?.status == LocalLibraryHealth.error) {
       return 'Read only · Library unavailable';
@@ -463,7 +463,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   @override
   String? get fullRecallUnavailable {
     if (!canRecall) return 'Restricted';
-    if (engine.localLibrary?.guardedRecall != true) return 'Update host';
+    if (engine.localLibrary?.guardedRecall != true) return 'Update computer';
     if (engine.syncEpoch == null || engine.driver.isEmpty) return 'Waiting for sync';
     return null;
   }
