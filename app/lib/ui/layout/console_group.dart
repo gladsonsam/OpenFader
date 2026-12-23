@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
@@ -161,7 +163,22 @@ class ConsoleKeys extends StatelessWidget {
     ),
   };
 
-  Widget _rows(int columns) => Column(
+  /// A key grows with its surface up to this.
+  static const _widest = AppDesign.touchTarget * 8;
+
+  Widget _rows(int columns) => Align(
+    alignment: Alignment.centerLeft,
+    heightFactor: 1,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(
+        // One key alone still fills a dialog.
+        maxWidth: math.max(AppDesign.dialogMaxWidth, columns * _widest),
+      ),
+      child: _grid(columns),
+    ),
+  );
+
+  Widget _grid(int columns) => Column(
     mainAxisSize: MainAxisSize.min,
     spacing: AppDesign.spaceSm,
     children: [

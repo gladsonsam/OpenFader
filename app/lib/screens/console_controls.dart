@@ -337,6 +337,13 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
           for (final item in store.items)
             if (!_missing(item)) item,
         ];
+        final status = ConsoleStatusLine(
+          store.receipt ?? store.unavailableReason,
+          tone: ConsoleTextTone.muted,
+          padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+        );
+        // The first page has no way back, so what is said fits beside the key.
+        final first = store.breadcrumbs.length < 2;
         return ColoredBox(
           color: palette.page,
           child: Column(
@@ -349,17 +356,19 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                 child: Row(
                   children: [
                     Expanded(
-                      child: Wrap(
-                        spacing: AppDesign.spaceXs,
-                        children: [
-                          for (final crumb in store.breadcrumbs)
-                            ConsoleButton(
-                              variant: ConsoleButtonVariant.quiet,
-                              onPressed: () => store.open(crumb.path),
-                              label: crumb.label,
+                      child: first
+                          ? status
+                          : Wrap(
+                              spacing: AppDesign.spaceXs,
+                              children: [
+                                for (final crumb in store.breadcrumbs)
+                                  ConsoleButton(
+                                    variant: ConsoleButtonVariant.quiet,
+                                    onPressed: () => store.open(crumb.path),
+                                    label: crumb.label,
+                                  ),
+                              ],
                             ),
-                        ],
-                      ),
                     ),
                     ConsoleIconButton(
                       label: 'Refresh controls',
@@ -371,13 +380,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                 ),
               ),
               ConsoleBusyBar(busy: store.loading),
-              ConsoleStatusLine(
-                store.receipt ?? store.unavailableReason,
-                tone: ConsoleTextTone.muted,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceMd,
-                ),
-              ),
+              if (!first) status,
               Expanded(
                 child:
                     items.isEmpty &&
