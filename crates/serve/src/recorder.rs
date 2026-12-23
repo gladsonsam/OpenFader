@@ -134,6 +134,29 @@ impl RequestCache {
     }
 }
 
+/// Changes when a take is added, changed or removed, so that the list of takes
+/// is asked for only then. `growing` is the one being recorded: its manifest is
+/// written every few seconds.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn takes_revision(root: &Path, growing: Option<&str>) -> Option<String> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut takes: Vec<_> = std::fs::read_dir(root)
+        .ok()?
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let manifest = std::fs::metadata(entry.path().join("manifest.json")).ok()?;
+            let name = entry.file_name();
+            let settled = growing.is_none_or(|take| name != take);
+            let state = settled.then(|| (manifest.modified().ok(), manifest.len()));
+            Some((name, state))
+        })
+        .collect();
+    takes.sort();
+    let mut hash = DefaultHasher::new();
+    takes.hash(&mut hash);
+    Some(format!("{:016x}", hash.finish()))
+}
+
 #[derive(Clone)]
 pub struct Recorder {
     tx: tokio::sync::mpsc::UnboundedSender<Message>,
@@ -824,6 +847,7 @@ async fn worker_with_config(
     let mut measured_take: Option<String> = None;
     let mut measured_bytes: Option<u64> = None;
     let mut measured_error: Option<String> = None;
+    let mut takes_known: Option<String> = None;
     let mut generation = 0u64;
     type Pending = (
         String,
@@ -1255,7 +1279,8 @@ async fn worker_with_config(
             },
             request = rx.recv(), if rx_open => match request { Some(v) => v, None => { rx_open = false; continue; } },
         };
-        if disk_checked.elapsed() >= Duration::from_secs(2) {
+        let disk_due = disk_checked.elapsed() >= Duration::from_secs(2);
+        if disk_due {
             disk_checked = Instant::now();
             match openfader_audio::available_storage_bytes(&root) {
                 Ok(bytes) => {
@@ -1294,6 +1319,15 @@ async fn worker_with_config(
                     measured_error = None;
                 }
             }
+        }
+        // The take that the recorder is writing now.
+        let growing = measured_take.as_deref().filter(|_| {
+            capture_status
+                .as_ref()
+                .is_some_and(|status| status["transport"] == "recording")
+        });
+        if disk_due || request["op"] == "takes" {
+            takes_known = takes_revision(&root, growing);
         }
         let current_generation = engine.as_ref().map(|e| e.connection_generation());
         // A monitor-only helper owns the audio stream without owning a take.
@@ -1816,6 +1850,7 @@ async fn worker_with_config(
                             o.insert("take_storage_bytes".into(), json!(measured_bytes));
                             o.insert("take_storage_error".into(), json!(measured_error));
                             o.insert("transfer_directory".into(), json!(root.join("transfers")));
+                            o.insert("takes_revision".into(), json!(takes_known));
                             o.insert(
                                 "transfer".into(),
                                 json!(transfer.as_ref().map(Transfer::to_json)),
@@ -1992,7 +2027,7 @@ async fn worker_with_config(
                     }
                     "takes" => match s.takes() {
                         Ok(v) => {
-                            json!({"takes":v.into_iter().map(|(id,manifest)| json!({"id":id,"manifest":manifest})).collect::<Vec<_>>()})
+                            json!({"takes":v.into_iter().map(|(id,manifest)| json!({"id":id,"manifest":manifest})).collect::<Vec<_>>(),"revision":takes_known})
                         }
                         Err(e) => json!({"takes":[],"error":e.to_string()}),
                     },

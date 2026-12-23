@@ -78,6 +78,8 @@ class ShellRecorderStore extends RecorderStore {
   bool _uncertain = false;
   bool _transferring = false;
   bool _uncertainAutomatic = false;
+  Object? _takesRevision;
+  bool _takesDue = true;
   Completer<void>? _verification;
   bool _observedUncertainPending = false;
   final _random = Random.secure();
@@ -352,6 +354,7 @@ class ShellRecorderStore extends RecorderStore {
     if (workspaceOpen && !_workspaceOpen) {
       // Make a full refresh due even if a status request is still in flight.
       _lastRefresh = _remoteLastRefresh = DateTime.fromMillisecondsSinceEpoch(0);
+      _takesDue = true;
     }
     _workspaceOpen = workspaceOpen;
     final now = DateTime.now();
@@ -428,6 +431,7 @@ class ShellRecorderStore extends RecorderStore {
   Future<bool> _freshSnapshot() async {
     final earlier = _refreshing;
     if (earlier != null) await earlier;
+    _takesDue = true;
     return refresh();
   }
 
@@ -459,11 +463,12 @@ class ShellRecorderStore extends RecorderStore {
       final instance =
           host is DesktopHost ? (host as DesktopHost).instanceId : null;
       final details = _workspaceOpen;
+      final asked = details && _takesDue;
       final results = await Future.wait([
         read('state'),
         if (details || _deviceScanDue || instance != _deviceHost)
           read('devices'),
-        if (details) read('takes'),
+        if (asked) read('takes'),
       ]);
       if (_disposed) return false;
       final state = results[0].$1;
@@ -495,8 +500,21 @@ class ShellRecorderStore extends RecorderStore {
           'device_scan_error': deviceResult['scan_error']
         };
       }
-      final takes = results.elementAtOrNull(2)?.$1;
+      // The list of takes is long, so it is asked for again only when it
+      // changed. A recorder computer of an older version does not tell that.
+      final revision = state?['takes_revision'];
+      final listed = asked
+          ? results.last
+          : details &&
+                state != null &&
+                (revision == null || revision != _takesRevision)
+          ? await read('takes')
+          : null;
+      if (_disposed) return false;
+      final takes = listed?.$1;
       if (takes != null) {
+        _takesDue = false;
+        _takesRevision = takes['revision'];
         _takes = _list(takes['takes']).map((take) {
           final manifest = take['manifest'];
           return manifest is Map
@@ -511,7 +529,7 @@ class ShellRecorderStore extends RecorderStore {
         }).toList();
       }
       final failures =
-          results.map((result) => result.$2).whereType<String>().toList();
+          [...results, ?listed].map((result) => result.$2).whereType<String>().toList();
       if (_error == null || _error!.startsWith('Recorder:')) {
         _error =
             failures.isEmpty ? null : 'Recorder: ${failures.first}';
