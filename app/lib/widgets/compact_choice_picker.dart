@@ -137,7 +137,7 @@ class _CompactChoicePickerState<T> extends State<CompactChoicePicker<T>> {
         child: InkWell(
           onTap: select == null ? null : () => select(choice),
           child: Ink(
-            color: selected ? p.accentFill : null,
+            color: selected ? p.selected : null,
             height: ConsoleSectionRow.heightOf(context),
             padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
             child: Row(
@@ -149,9 +149,7 @@ class _CompactChoicePickerState<T> extends State<CompactChoicePicker<T>> {
                     overflow: TextOverflow.ellipsis,
                     style: AppDesign.type(
                       AppDesign.controlLabel,
-                      color: selected
-                          ? p.onAccent
-                          : select == null
+                      color: select == null
                           ? p.disabledText
                           : p.text,
                       weight: FontWeight.w500,
@@ -162,7 +160,7 @@ class _CompactChoicePickerState<T> extends State<CompactChoicePicker<T>> {
                   Icon(
                     Icons.check,
                     size: AppDesign.iconSize,
-                    color: p.onAccent,
+                    color: p.accent,
                   ),
               ],
             ),

@@ -210,6 +210,7 @@ class _InputTab extends StatelessWidget {
                       child: _ProcessingButton(
                         label: choice.label,
                         active: selected == choice.value,
+                        choice: true,
                         onTap: current()
                             ? () => setLocalState(() => selected = choice.value)
                             : null,
@@ -370,6 +371,7 @@ class _InputTab extends StatelessWidget {
         semanticLabel: 'Activate source $label',
         toggle: true,
         on: src.selected == index,
+        outlined: true,
         expand: true,
         unavailableReason: 'Source selection is unavailable on this device.',
         onPressed: store.supports('source_select') && src.selected != null

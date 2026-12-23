@@ -445,6 +445,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       expand: true,
       toggle: true,
       on: strip.isRoutedFrom(mode),
+      outlined: !mode.normal,
       onColor: mode.normal ? p.selected : null,
       foreground: mode.normal ? p.text : null,
       label: mode.label,

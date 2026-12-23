@@ -299,6 +299,8 @@ class BarKey extends StatelessWidget {
         onPressed: tap,
         unavailableReason: reason,
         on: soloed || open || on,
+        // The open page is no more than a place.
+        outlined: open && !soloed && !on,
         tone: solo ? ConsoleKeyTone.solo : ConsoleKeyTone.accent,
         foreground: reason != null && !solo ? p.mutedText : null,
         size: ConsoleDensity.of(context).largeTargets
