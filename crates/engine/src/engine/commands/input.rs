@@ -876,6 +876,9 @@ impl Engine {
                 if field == "fader" {
                     self.take_levels(&source_members).await;
                     self.take_levels(&[StripId(ch)]).await;
+                } else if matches!(pv, ParamValue::Float(_)) {
+                    self.take_number(&source_members, &field).await;
+                    self.take_number(&[StripId(ch)], &field).await;
                 }
                 if let ("mute", ParamValue::Bool(muted)) = (field.as_str(), &pv) {
                     self.press_mutes(&source_members, *muted).await;

@@ -96,7 +96,9 @@ pub(in crate::engine) struct Presses {
     opening: Mutex<()>,
     hurry: Notify,
     /// Faders that somebody moves.
-    pub(super) levels: Levels,
+    pub(super) levels: Arc<Levels>,
+    /// The same for other numbers, by their name.
+    numbers: std::sync::Mutex<BTreeMap<String, Arc<Levels>>>,
 }
 
 /// An open may leave as long as this is held.
@@ -412,6 +414,40 @@ impl Presses {
         // Somebody pressed it meanwhile, and that comes after this.
         sent.map_or(Ok(false), |sent| sent.map(|()| true))
     }
+
+    fn hands_on(&self, param: &str) -> Arc<Levels> {
+        if param == "fader" {
+            return self.levels.clone();
+        }
+        let mut numbers = self.numbers.lock().unwrap();
+        numbers.entry(param.to_string()).or_default().clone()
+    }
+
+    /// Whether somebody moved this number of one of these strips.
+    pub(in crate::engine) fn moved(&self, param: &str, strips: &[u16]) -> bool {
+        let hands = self.hands_on(param);
+        strips.iter().any(|strip| hands.taken(*strip))
+    }
+
+    /// Set a number of one strip with `set`, which also reaches `members`.
+    /// False when somebody moved it, and then nothing leaves.
+    pub(in crate::engine) async fn set_unless_moved(
+        &self,
+        param: &str,
+        strip: StripId,
+        members: &[u16],
+        value: f32,
+        set: impl std::future::Future<Output = anyhow::Result<()>>,
+    ) -> anyhow::Result<bool> {
+        if self.moved(param, members) {
+            return Ok(false);
+        }
+        let hands = self.hands_on(param);
+        let Some(_turn) = hands.turn(strip.0, value).await else {
+            return Ok(false);
+        };
+        set.await.map(|()| true)
+    }
 }
 
 fn unmuted(strip: u16, why: &str) -> anyhow::Error {
@@ -627,6 +663,17 @@ impl Engine {
         if let Some(presses) = self.pressed_during_recall() {
             let which: Vec<_> = strips.iter().map(|strip| Muted::Strip(strip.0)).collect();
             presses.pressed(&which, muted).await;
+        }
+    }
+
+    /// Somebody sets this number of these strips now, such as a send level.
+    /// Call this before the write. `take_levels` does it for a fader.
+    pub(in crate::engine) async fn take_number(&self, strips: &[StripId], param: &str) {
+        if self.registry(&self.active_driver()).find(param).is_none() {
+            return;
+        }
+        if let Some(presses) = self.pressed_during_recall() {
+            presses.hands_on(param).take(strips).await;
         }
     }
 

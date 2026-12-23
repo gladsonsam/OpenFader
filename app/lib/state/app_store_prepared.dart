@@ -40,9 +40,9 @@ mixin _AppStorePrepared on _AppStoreContext {
 
   @override
   String? get preparedHeld => engine.clientPolicy?.allowRecall == false
-      ? 'Read only · Server permissions'
+      ? 'View only'
       : blockedAccess.isNotEmpty
-      ? 'Read only · Access limits'
+      ? 'View only · Access limits'
       : null;
 
   @override

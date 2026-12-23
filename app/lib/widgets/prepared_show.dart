@@ -832,7 +832,9 @@ class _TransferPanelState extends State<_TransferPanel> {
     if (transfer.writing || outcome == null) {
       return [
         (_) => _line('What gets louder is sent last.'),
-        (_) => _line('You can mute channels meanwhile. They stay muted.'),
+        (_) => _line(
+          'Faders and mutes work meanwhile. They stay as you set them.',
+        ),
       ];
     }
     return [

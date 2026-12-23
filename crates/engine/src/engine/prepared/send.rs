@@ -2,7 +2,7 @@
 //!
 //! Only the rows themselves are written. Each one is read again right before,
 //! so that what somebody does at the mixer meanwhile stays. A mute pressed
-//! meanwhile always wins.
+//! meanwhile always wins, and so does a fader that somebody moves.
 use super::transfer::{
     agrees, arrived, effect_arrived, same_effect, same_position, EffectRow, Place, Row,
 };
@@ -20,6 +20,7 @@ pub(super) const KEPT: &str = "Protected in the open show";
 const BASIS: &str = "What it belongs to changed on the mixer";
 const PAIRED: &str = "A stereo link changed on the mixer";
 const BY_HAND: &str = "Somebody muted it";
+const HELD: &str = "Somebody moved it";
 const LOST: &str = "The connection to the mixer changed. Check the mixer";
 const STOPPED: &str = "Stopped";
 /// How many settings are read together, right before they are written.
@@ -116,7 +117,7 @@ impl<'a> Run<'a> {
         progress: &'a RecallProgress<'a>,
         board: Board,
     ) -> Self {
-        // Mutes pressed from now on win.
+        // Mutes pressed and faders moved from now on win.
         engine.begin_presses();
         Self {
             access,
@@ -438,6 +439,10 @@ impl Engine {
                 Some(Err(error)) => left = Some(why(error)),
                 _ => {}
             }
+            let changes = left.is_some() || !change.is_empty();
+            if changes && run.presses.moved(row.param, &row.members) {
+                left = Some(HELD.into());
+            }
             if let Some(reason) = left {
                 run.leave(row, Left::new(reason));
                 continue;
@@ -513,10 +518,16 @@ impl Engine {
                 }
             }
             let write = self.write_value(run, row, strip, &leg.to);
+            let presses = &run.presses;
+            let mut wins = HELD;
             let sent = if row.param == "mute" && opens(run.drv.as_ref(), row) {
-                let presses = &run.presses;
+                wins = BY_HAND;
                 presses
                     .open_once(run.drv.as_ref(), StripId(strip), &members, write)
+                    .await
+            } else if let ParamValue::Float(value) = leg.to {
+                presses
+                    .set_unless_moved(row.param, StripId(strip), &row.members, value, write)
                     .await
             } else {
                 write.await.map(|()| true)
@@ -526,7 +537,7 @@ impl Engine {
                 Ok(false) => {
                     let sent = run.board.lock().unwrap().sent.contains(&row.id);
                     if !sent {
-                        run.leave(row, Left::new(BY_HAND));
+                        run.leave(row, Left::new(wins));
                     }
                     return;
                 }
@@ -733,6 +744,9 @@ impl Engine {
                         self.settle_read(member, row.param);
                     }
                     run.board.lock().unwrap().done.insert(row.id, held);
+                } else if run.presses.moved(row.param, &row.members) {
+                    run.leave(row, Left::new(HELD));
+                    return false;
                 } else if look == 1 && !back.is_empty() && !opens(drv, row) {
                     lost.push((*row, back));
                 }
