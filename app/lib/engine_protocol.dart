@@ -233,6 +233,8 @@ class Cmds {
   static String focus(List<int> chs) => chs.length == 1
       ? '{"cmd":"focus","ch":${chs.first}}'
       : '{"cmd":"focus","chs":[${chs.join(',')}]}';
+  static String selectStrip(String key) =>
+      '{"cmd":"select_strip","key":${_q(key)}}';
   static String readFirst(List<String> fields) =>
       jsonEncode({'cmd': 'read_first', 'fields': fields});
   static String lock(int ch) => '{"cmd":"lock","ch":$ch}';

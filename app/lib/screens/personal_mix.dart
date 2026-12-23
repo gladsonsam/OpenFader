@@ -190,6 +190,96 @@ class MixerEntry extends StatelessWidget {
   }
 }
 
+/// For a device that the host gave mixes: which of them.
+class AssignedMixEntry extends StatelessWidget {
+  const AssignedMixEntry({
+    super.key,
+    required this.store,
+    required this.ready,
+    required this.onSettings,
+    required this.onMonitor,
+    required this.onBack,
+  });
+
+  final PersonalMixStore store;
+
+  /// Whether every mix is known. One alone opens by itself.
+  final bool ready;
+  final VoidCallback onSettings, onBack;
+  final bool Function(MonitorChoice) onMonitor;
+
+  @override
+  Widget build(BuildContext context) {
+    final choices = store.choices;
+    final back = ConsoleButton(
+      label: 'Back',
+      variant: ConsoleButtonVariant.quiet,
+      size: ConsoleButtonSize.regular,
+      onPressed: onBack,
+    );
+    if (!ready || choices.length == 1) {
+      return ConsoleStatus(
+        label: 'Opening the mixer',
+        loading: true,
+        action: back,
+      );
+    }
+    return Column(
+      children: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.all(AppDesign.spaceSm),
+            child: MixerSettingsButton(onPressed: onSettings),
+          ),
+        ),
+        Expanded(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: AppDesign.pagePadding,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: AppDesign.dialogMaxWidth,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: AppDesign.spaceMd,
+                  children: [
+                    const ConsoleText(
+                      'Choose your mix',
+                      role: ConsoleTextRole.pageTitle,
+                      textAlign: TextAlign.center,
+                    ),
+                    for (final choice in choices)
+                      ConsoleNavigationTile(
+                        label: choice.name,
+                        leading: Icon(
+                          Icons.headphones,
+                          color: ConsolePalette.of(context).bus,
+                        ),
+                        outlined: true,
+                        onTap: () {
+                          if (!onMonitor(choice)) {
+                            showConsoleFeedback(
+                              context,
+                              'The mixer changed. Choose your mix again.',
+                            );
+                          }
+                        },
+                      ),
+                    back,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class PersonalMixPage extends StatelessWidget {
   const PersonalMixPage({
     super.key,

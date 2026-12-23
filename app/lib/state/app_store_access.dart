@@ -10,6 +10,7 @@ abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
   bool _accessParamAllowed(int ch, String field, {Map? command});
   bool _accessDestinationAllowed(DestinationControlVm control);
   bool _directEditAllowed(int ch);
+  bool _ownMix(String target);
   void _expireOpenControls();
   void _invalidateAccess();
   Future<void> _command(String clientId, String json);
@@ -76,6 +77,27 @@ mixin _AppStoreAccess on _AppStoreContext {
     return policy.allowsStrip(ch) &&
         (policy.allowMain ||
             const {'in', 'ret'}.contains(_presetFamily(ch)?['kind']));
+  }
+
+  /// Whether [target], with all that is linked to it, is a mix whose level and
+  /// mute are open although masters are not.
+  @override
+  bool _ownMix(String target) {
+    final own = engine.clientPolicy?.ownMixes ?? const <int>{};
+    if (own.isEmpty || !accessTargetAllowed(target)) return false;
+    final linked = _outputRelationship(_targetKey(target));
+    return _targetMembers(target)
+        .followedBy([
+          if (linked != null &&
+              linked.state != OutputRelationshipState.unlinked)
+            ...linked.members,
+        ])
+        .every(
+          (member) => engine.strips.any(
+            (s) =>
+                _targetKey(s.key) == _targetKey(member) && own.contains(s.ch),
+          ),
+        );
   }
 
   static String _targetKey(String target) {
@@ -784,6 +806,47 @@ mixin _AppStoreAccess on _AppStoreContext {
   bool isPersonalMix(String target) =>
       busRows.any((row) => personalMixRoute(row.id)?.target == target);
 
+  /// The strips that [target] stands for: itself, and the other side of a
+  /// stereo mix. A link that is not read yet does not count.
+  Set<String> mixMembers(String target) {
+    final key = _targetKey(target);
+    final link = engine.destinationControls
+        .where(
+          (control) =>
+              (control.surface == 'bus_link' ||
+                  control.surface == 'bus_link_state') &&
+              control.members.contains(key),
+        )
+        .firstOrNull;
+    final read =
+        link == null || link.available && link.authority == 'verified';
+    final related = _outputRelationship(key);
+    final keys = {
+      key,
+      if (read) ..._targetMembers(key),
+      if (related?.state == OutputRelationshipState.linked)
+        ...related!.members.map(_targetKey),
+    };
+    return {
+      for (final strip in engine.strips)
+        if (keys.contains(_targetKey(strip.key))) strip.key,
+    };
+  }
+
+  /// Whether each mix that is this device's own can be opened by now.
+  bool get ownMixesRead {
+    final own = engine.clientPolicy?.ownMixes ?? const <int>{};
+    if (own.isEmpty) return false;
+    final open = {
+      for (final row in busRows)
+        if (personalMixRoute(row.id) case final route?)
+          ...mixMembers(route.target),
+    };
+    return own.every(
+      (ch) => engine.strips.any((s) => s.ch == ch && open.contains(s.key)),
+    );
+  }
+
   /// Where the sends of this mix go. The same route in another connection to
   /// the same mixer is the same mix.
   PersonalMixRoute? personalMixRoute(String id) {
@@ -995,6 +1058,7 @@ mixin _AppStoreAccess on _AppStoreContext {
             command['position'] != null || command['resume'] == true)) {
       return _spectrumCommandAllowed(command);
     }
+    if (cmd == 'select_strip') return engine.canLeadSelection;
     if (cmd == 'feedback_eq') return _feedbackCommandAllowed(command);
     if (cmd == 'local_group' || cmd == 'processor_group') {
       return _localGroupCommandAllowed(command);
@@ -1192,7 +1256,10 @@ mixin _AppStoreAccess on _AppStoreContext {
       'subgroup_mute',
       'subgroup_assign',
     ].contains(cmd)) {
+      final own = cmd.toString().startsWith('bus_') &&
+          _ownMix('bus/${((command['bus'] as int) + 1).toString().padLeft(2, '0')}');
       if (policy != null &&
+          !own &&
           (!policy.allowMain ||
               cmd.toString().endsWith('_fader') &&
                   !policy.allowsFader(command['value']))) {

@@ -73,7 +73,9 @@ void toggleStripSolo(
     : mixerSoloAction(context, controller, ch);
 
 String _muteUnavailable(MixerController controller, MixerChannel ch) =>
-    ch.master ||
+    controller.store.controlLocked(ch.master ? -1 : ch.channel ?? -1, 'mute')
+    ? 'Mute is not open to you'
+    : ch.master ||
         ch.channel == null ||
         controller.store.surfaceMuteOffered(ch.channel!)
     ? 'Mute unavailable'
@@ -282,7 +284,11 @@ class MixerToggle extends StatelessWidget {
           message: mutedBy ?? unavailableReason ?? '$label $channelName',
           child: ConsolePressFeedback(
               enabled: onPressed != null,
-              child: SizedBox(
+              child: ConsoleReasonTap(
+                  reason: onPressed == null
+                      ? mutedBy ?? unavailableReason
+                      : null,
+                  child: SizedBox(
                   height: math.max(AppDesign.touchTarget, visualHeight),
                   width: double.infinity,
                   child: Center(
@@ -350,7 +356,7 @@ class MixerToggle extends StatelessWidget {
                                           [label, ?short, ?initial],
                                           style: TextStyle(fontSize: fontSize),
                                           leastSize: AppDesign.caption))));
-                          })))))));
+                          }))))))));
 
   /// Marks sit on the upper corners, above the height of the word, so nothing
   /// moves or is covered when one appears.

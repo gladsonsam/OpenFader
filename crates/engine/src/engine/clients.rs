@@ -377,7 +377,9 @@ impl Engine {
                 allow_rename: policy.allow_rename,
                 allow_recall: policy.allow_recall,
                 allow_files: policy.allow_files,
+                allow_select: policy.allow_shared_change().is_ok(),
                 max_fader: policy.max_fader.unwrap_or(0.0),
+                own_mixes: policy.own_mixes.iter().copied().collect(),
             }),
         );
         self.notify.notify_one();

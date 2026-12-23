@@ -16,6 +16,9 @@ abstract interface class JoinHostStore implements Listenable {
   /// What a musician can be given. A send without levels of its own is no mix.
   List<RemoteControlTarget> get mixes;
 
+  /// The strips of a mix. A stereo one can have two.
+  Set<String> mixStrips(String key);
+
   /// Null while there is none to show.
   JoinLink? get link;
 
@@ -46,6 +49,7 @@ abstract interface class JoinHostStore implements Listenable {
 
   void open();
   void close();
+
   /// A musician starts with every channel, so only the mix is left to choose.
   void choose(RemoteRole role);
   void chooseStrips(Set<String> strips);
