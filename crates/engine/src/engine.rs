@@ -395,8 +395,8 @@ pub struct Engine {
     /// Lane splitter tick: alternates the background reservation (see
     /// [`Engine::poll_tick`]).
     lane_tick: AtomicU64,
-    /// Counts the poller ticks while every client is quiet.
-    quiet_tick: AtomicU64,
+    /// Told when somebody looks at a client again.
+    looked_at: Notify,
     /// R2 poller pipelining: max concurrent driver queries per tick
     /// (`None` in config = per-driver default).
     poll_inflight: Option<usize>,
@@ -622,7 +622,7 @@ impl Engine {
             prio_taken: AtomicU64::new(0),
             prio_armed: AtomicBool::new(false),
             lane_tick: AtomicU64::new(0),
-            quiet_tick: AtomicU64::new(0),
+            looked_at: Notify::new(),
             poll_inflight: config.poll_inflight,
             rtt_ema_us: AtomicU64::new(0),
             scanner,

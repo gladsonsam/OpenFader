@@ -161,6 +161,7 @@ impl Engine {
                     count: clients.len(),
                     writers,
                 };
+                self.looked_at.notify_waiters();
                 let entry = clients.get(&id).expect("client just inserted");
                 // Sample under the registration barrier after the async
                 // desk reads. Later lock broadcasts queue behind this replay.

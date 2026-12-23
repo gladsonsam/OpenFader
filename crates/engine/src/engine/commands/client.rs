@@ -298,6 +298,7 @@ impl Engine {
                     if !v && before == Some(true) {
                         self.meters_wanted.fetch_add(1, Ordering::Relaxed);
                         self.notice_sleep();
+                        self.looked_at.notify_waiters();
                     }
                 }
                 if let Some(v) = binary_outputs {

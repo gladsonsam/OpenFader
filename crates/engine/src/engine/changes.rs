@@ -7,6 +7,8 @@ use super::*;
 pub(super) const CHANGE_TICK: Duration = Duration::from_millis(50);
 /// One look at every part.
 const LOOK_ROUND: f64 = 10.0;
+/// How much longer that takes while nobody looks.
+const UNSEEN: f64 = 3.0;
 /// A value that changed is read once more after this. A look came around
 /// meanwhile, so the search notices what happens later.
 const MOVED_AGAIN: Duration = Duration::from_secs(12);
@@ -51,6 +53,9 @@ pub(super) struct ChangeWatch {
     stopped: bool,
     looks: f64,
     reads: f64,
+    unseen: bool,
+    /// Parts to look at without a pause, because somebody looks again.
+    hurry: usize,
     looking: tokio::task::JoinSet<Found>,
     reading: tokio::task::JoinSet<Found>,
     waiting: VecDeque<Leaf>,
@@ -180,12 +185,25 @@ impl Engine {
         if !answering || Self::poller_yields(self.writes_in_flight.load(Ordering::Relaxed)) {
             return;
         }
-        state.looks = (state.looks + passed * parts as f64 / LOOK_ROUND).min(1.0);
+        let unseen = self.all_quiet();
+        if std::mem::replace(&mut state.unseen, unseen) && !unseen {
+            state.hurry = parts;
+        }
+        let round = if unseen {
+            LOOK_ROUND * UNSEEN
+        } else {
+            LOOK_ROUND
+        };
+        // While nobody looks, the ticks come more slowly too.
+        state.looks = (state.looks + passed * parts as f64 / round).min(LOOKS_IN_ROUND as f64);
         state.reads = (state.reads + passed * MOST_READS).min(MOST_READS / 10.0);
         while match state.asked {
             false => state.looking.len() < FIRST_LOOKS,
-            true => !loading && state.looks >= 1.0 && state.looking.len() < LOOKS_IN_ROUND,
+            true if loading => false,
+            true if state.hurry > 0 => state.looking.len() < FIRST_LOOKS,
+            true => state.looks >= 1.0 && state.looking.len() < LOOKS_IN_ROUND,
         } {
+            state.hurry = state.hurry.saturating_sub(1);
             state.looks = (state.looks - 1.0).max(0.0);
             let part = state.unseen.pop_front().unwrap_or_else(|| {
                 let next = state.part % parts;
