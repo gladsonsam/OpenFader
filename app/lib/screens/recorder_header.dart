@@ -190,17 +190,20 @@ class RecorderHeader extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(
-      AppDesign.spaceMd,
-      AppDesign.spaceMd,
-      AppDesign.spaceMd,
-      0,
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: AppDesign.spaceMd,
-      children: children,
+  Widget build(BuildContext context) => ConsoleFocusArea(
+    place: ConsoleAreaPlace.bar,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppDesign.spaceMd,
+        AppDesign.spaceMd,
+        AppDesign.spaceMd,
+        0,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: AppDesign.spaceMd,
+        children: children,
+      ),
     ),
   );
 }
