@@ -12,8 +12,9 @@ class MusicianLabel extends StatelessWidget {
   const MusicianLabel(this.text, {super.key, this.color, this.secondary = false});
 
   @override
-  Widget build(BuildContext context) => SizedBox(
+  Widget build(BuildContext context) => Container(
     height: secondary ? 16 : 20,
+    padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
     child: LayoutBuilder(
       builder: (context, box) => FittedBox(
         fit: BoxFit.scaleDown,
