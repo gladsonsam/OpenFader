@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' show PointMode;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 
@@ -51,8 +51,128 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   double? _loopStart;
   double? _loopEnd;
 
+  /// Taps on Mute and Solo that the recorder has not answered yet, in order.
+  /// They show at once and are sent one by one.
+  final List<({String take, int? track, bool solo, bool on})> _mixTaps = [];
+  bool _sendingMix = false;
+  final _mixShown = ValueNotifier(0);
+
+  void _changeMix(VoidCallback change) {
+    setState(change);
+    _mixShown.value++;
+  }
+
+  /// The host switches single tracks of a take on and off.
+  bool get _canMix {
+    final caps = widget.store.state['capabilities'];
+    return caps is Map &&
+        caps['track_mix'] == true &&
+        widget.store.canOperate &&
+        widget.previewTakeId != null &&
+        widget.store.state['transport'] != 'recording';
+  }
+
+  Set<int> _mixed(bool solo) {
+    final take = widget.previewTakeId;
+    final all = widget.store.state['track_mix'];
+    final mix = all is Map ? all[take] : null;
+    final value = mix is Map ? mix[solo ? 'solo' : 'muted'] : null;
+    final out = {
+      if (value is List)
+        for (final track in value)
+          if (track is int) track,
+    };
+    for (final tap in _mixTaps) {
+      if (tap.take != take || tap.solo != solo) continue;
+      switch (tap.track) {
+        case null:
+          out.clear();
+        case final track:
+          tap.on ? out.add(track) : out.remove(track);
+      }
+    }
+    return out;
+  }
+
+  void _mixTrack(int track, {required bool solo}) {
+    final take = widget.previewTakeId;
+    if (take == null || !_canMix || !widget.store.connected) return;
+    _changeMix(
+      () => _mixTaps.add((
+        take: take,
+        track: track,
+        solo: solo,
+        on: !_mixed(solo).contains(track),
+      )),
+    );
+    _sendMix();
+  }
+
+  void _hearAll() {
+    final take = widget.previewTakeId;
+    if (take == null || !_canMix || !widget.store.connected) return;
+    _changeMix(() {
+      for (final solo in const [false, true]) {
+        if (_mixed(solo).isNotEmpty) {
+          _mixTaps.add((take: take, track: null, solo: solo, on: false));
+        }
+      }
+    });
+    _sendMix();
+  }
+
+  /// Also called when the recorder is done with something else.
+  Future<void> _sendMix() async {
+    if (_sendingMix) return;
+    _sendingMix = true;
+    try {
+      while (mounted && _mixTaps.isNotEmpty && !widget.store.pending) {
+        final store = widget.store;
+        if (!store.connected || !_canMix) {
+          _changeMix(_mixTaps.clear);
+          return;
+        }
+        final tap = _mixTaps.first;
+        await store.command('set_track_mix', {
+          'take_id': tap.take,
+          'track': ?tap.track,
+          tap.solo ? 'solo' : 'muted': tap.on,
+        });
+        if (!mounted) return;
+        // The page tells what went wrong.
+        _changeMix(
+          () => store.error == null ? _mixTaps.removeAt(0) : _mixTaps.clear(),
+        );
+      }
+    } finally {
+      _sendingMix = false;
+    }
+  }
+
+  void _openMix(BuildContext lane, int track, String title) {
+    showAnchoredPopover<void>(
+      lane,
+      width: AppDesign.touchTarget * 6,
+      (_) => ListenableBuilder(
+        listenable: Listenable.merge([widget.store, _mixShown]),
+        builder: (context, _) => _TrackMixPanel(
+          title: title,
+          muted: _mixed(false).contains(track),
+          solo: _mixed(true).contains(track),
+          onMute: () => _mixTrack(track, solo: false),
+          onSolo: () => _mixTrack(track, solo: true),
+          onAll: _mixed(false).isEmpty && _mixed(true).isEmpty
+              ? null
+              : _hearAll,
+        ),
+      ),
+    );
+  }
+
   /// Lane height follows the allocated box between these bounds; large
   /// targets keep every lane header at the 44 pt target.
+  /// Beside the lanes from this width, names have room for keys after them.
+  static const _wideLabel = 200.0;
   static const laneMax = 62.0;
   static const laneMinCompact = 34.0;
   static const rulerHeight = AppDesign.touchTarget;
@@ -132,11 +252,17 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   void initState() {
     super.initState();
     _horizontal.addListener(_onScroll);
+    widget.store.addListener(_sendMix);
   }
 
   @override
   void didUpdateWidget(covariant RecorderArrangement oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.store, widget.store)) {
+      oldWidget.store.removeListener(_sendMix);
+      widget.store.addListener(_sendMix);
+      _mixTaps.clear();
+    }
     if (oldWidget.fitRequest != widget.fitRequest) {
       _setZoom(1);
     }
@@ -271,6 +397,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
 
   @override
   void dispose() {
+    widget.store.removeListener(_sendMix);
+    _mixShown.dispose();
     _horizontal.dispose();
     _vertical.dispose();
     super.dispose();
@@ -419,19 +547,34 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   });
 
   Widget? _headers;
-  (ConsolePalette, double, int?)? _headersOf;
+  (ConsolePalette, double, int?, bool, bool)? _headersOf;
   List<String?> _headerNames = const [];
+  Set<int> _headerMuted = const {}, _headerSolo = const {};
 
   /// The names beside the lanes. The same widget again while nothing in them
   /// changed, because the position moves many times a second.
-  Widget _laneHeaders(ConsolePalette p, double height, List<String?> names) {
-    final of = (p, height, _selectedLane);
+  Widget _laneHeaders(
+    ConsolePalette p,
+    double height,
+    List<String?> names, {
+    required Set<int> muted,
+    required Set<int> solo,
+    required bool keys,
+  }) {
+    final canMix = _canMix;
+    final of = (p, height, _selectedLane, canMix, keys);
     final known = _headers;
-    if (known != null && _headersOf == of && listEquals(_headerNames, names)) {
+    if (known != null &&
+        _headersOf == of &&
+        listEquals(_headerNames, names) &&
+        setEquals(_headerMuted, muted) &&
+        setEquals(_headerSolo, solo)) {
       return known;
     }
     _headersOf = of;
     _headerNames = names;
+    _headerMuted = muted;
+    _headerSolo = solo;
     return _headers = RepaintBoundary(
       child: Column(
         children: [
@@ -444,13 +587,24 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
               name: name,
               color: _channelColor(p, i),
               selected: _selectedLane == i,
-              onSelect: () =>
-                  setState(() => _selectedLane = _selectedLane == i ? null : i),
+              muted: muted.contains(i),
+              solo: solo.contains(i),
+              silent: _silent(i, muted, solo),
+              onMute: canMix && keys ? () => _mixTrack(i, solo: false) : null,
+              onSolo: canMix && keys ? () => _mixTrack(i, solo: true) : null,
+              onSelect: canMix && !keys
+                  ? (lane, title) => _openMix(lane, i, title)
+                  : (_, _) => setState(
+                      () => _selectedLane = _selectedLane == i ? null : i,
+                    ),
             ),
         ],
       ),
     );
   }
+
+  static bool _silent(int track, Set<int> muted, Set<int> solo) =>
+      muted.contains(track) || solo.isNotEmpty && !solo.contains(track);
 
   Color _channelColor(ConsolePalette p, int i) {
     final colors = [
@@ -654,9 +808,15 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                           }
                         });
                       }
+                      final muted = _canMix ? _mixed(false) : const <int>{};
+                      final solo = _canMix ? _mixed(true) : const <int>{};
                       final colors = [
-                        for (var i = 0; i < laneCount; i++) _channelColor(p, i),
+                        for (var i = 0; i < laneCount; i++)
+                          _silent(i, muted, solo)
+                              ? p.disabledText
+                              : _channelColor(p, i),
                       ];
+                      final mixed = muted.isNotEmpty || solo.isNotEmpty;
                       _requestOverview(
                         recording ? null : take?['id'] as String?,
                         (take?['duration_frames'] as num?)?.toInt() ?? 0,
@@ -673,10 +833,20 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                               children: [
                                 SizedBox(
                                   width: labelWidth,
-                                  child: _laneHeaders(p, laneHeight, [
-                                    for (var i = 0; i < laneCount; i++)
-                                      names[i],
-                                  ]),
+                                  child: _laneHeaders(
+                                    p,
+                                    laneHeight,
+                                    [
+                                      for (var i = 0; i < laneCount; i++)
+                                        names[i],
+                                    ],
+                                    muted: muted,
+                                    solo: solo,
+                                    // Both keys and a name beside them.
+                                    keys:
+                                        labelWidth >= _wideLabel &&
+                                        laneHeight >= AppDesign.touchTarget,
+                                  ),
                                 ),
                                 Expanded(
                                   child: NotificationListener<ScrollStartNotification>(
@@ -912,8 +1082,17 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                               child: Row(
                                 children: [
                                   Expanded(
-                                    child: labelWidth >= 200
-                                        ? Padding(
+                                    child: labelWidth < _wideLabel
+                                        ? const SizedBox.shrink()
+                                        : mixed
+                                        ? ConsoleKey(
+                                            label: 'All on',
+                                            semanticLabel: 'Hear all tracks',
+                                            horizontalPadding:
+                                                AppDesign.spaceSm,
+                                            onPressed: _hearAll,
+                                          )
+                                        : Padding(
                                             padding: const EdgeInsets.only(
                                               left: AppDesign.spaceMd,
                                             ),
@@ -924,8 +1103,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                             ),
-                                          )
-                                        : const SizedBox.shrink(),
+                                          ),
                                   ),
                                   ConsoleIconButton(
                                     label: 'Zoom out',
@@ -1504,15 +1682,26 @@ class _LaneHeader extends StatelessWidget {
     required this.name,
     required this.color,
     required this.selected,
+    required this.muted,
+    required this.solo,
+    required this.silent,
+    required this.onMute,
+    required this.onSolo,
     required this.onSelect,
   });
+
+  /// Not heard, by its own mute or by the solo of another track.
+  final bool muted, solo, silent;
+
+  /// Null where the keys have no room or the recorder has no such choice.
+  final VoidCallback? onMute, onSolo;
   final ConsolePalette palette;
   final double height;
   final int index;
   final String? name;
   final Color color;
   final bool selected;
-  final VoidCallback onSelect;
+  final void Function(BuildContext lane, String title) onSelect;
 
   /// The number alone says it all when the name is only the number.
   String? get _ownName =>
@@ -1523,15 +1712,46 @@ class _LaneHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    return Semantics(
+    final title = ['Track ${index + 1}', ?_ownName].join(', ');
+    final tone = silent ? ConsoleTextTone.subtle : ConsoleTextTone.normal;
+    void select() => onSelect(context, title);
+    Widget state(String letter, Color color) => Padding(
+      padding: const EdgeInsets.only(left: AppDesign.spaceXs),
+      child: Text(
+        letter,
+        style: AppDesign.text(color: color, weight: FontWeight.w700),
+      ),
+    );
+    Widget key(
+      String letter,
+      String name,
+      ConsoleKeyTone tone,
+      bool on,
+      VoidCallback press,
+    ) => ConsoleKey(
+      label: letter,
+      semanticLabel: '$name, $title',
+      toggle: true,
+      on: on,
+      tone: tone,
+      width: AppDesign.touchTarget,
+      horizontalPadding: 0,
+      onPressed: press,
+    );
+    final header = Semantics(
       button: true,
       selected: selected,
-      label: ['Track ${index + 1}', ?_ownName].join(', '),
+      label: title,
+      value: [
+        if (muted) 'muted',
+        if (solo) 'solo',
+        if (silent && !muted) 'not heard',
+      ].join(', '),
       excludeSemantics: true,
-      onTap: onSelect,
+      onTap: select,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: onSelect,
+        onTap: select,
         child: Container(
           height: height,
           decoration: BoxDecoration(
@@ -1559,6 +1779,7 @@ class _LaneHeader extends StatelessWidget {
                   child: ConsoleText(
                     name,
                     role: ConsoleTextRole.body,
+                    tone: tone,
                     weight: FontWeight.w600,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1569,15 +1790,101 @@ class _LaneHeader extends StatelessWidget {
                   child: ConsoleText(
                     '${index + 1}',
                     role: ConsoleTextRole.body,
+                    tone: tone,
                     weight: FontWeight.w600,
                     maxLines: 1,
                   ),
                 ),
+              if (onMute != null)
+                const SizedBox(
+                  width: AppDesign.touchTarget * 2 + AppDesign.spaceXs,
+                ),
+              if (onMute == null && muted) state('M', p.readable(p.mute)),
+              if (onSolo == null && solo) state('S', p.soloMark),
               const SizedBox(width: AppDesign.spaceXs),
             ],
           ),
         ),
       ),
     );
+    final mute = onMute, solos = onSolo;
+    if (mute == null || solos == null) return header;
+    return Stack(
+      alignment: Alignment.centerRight,
+      children: [
+        header,
+        Padding(
+          padding: const EdgeInsets.only(right: AppDesign.spaceXs),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: AppDesign.spaceXs,
+            children: [
+              key('M', 'Mute', ConsoleKeyTone.mute, muted, mute),
+              key('S', 'Solo', ConsoleKeyTone.solo, solo, solos),
+            ],
+          ),
+        ),
+      ],
+    );
   }
+}
+
+/// Mute and Solo of one track, where its lane has no room for the keys.
+class _TrackMixPanel extends StatelessWidget {
+  const _TrackMixPanel({
+    required this.title,
+    required this.muted,
+    required this.solo,
+    required this.onMute,
+    required this.onSolo,
+    required this.onAll,
+  });
+  final String title;
+  final bool muted, solo;
+  final VoidCallback onMute, onSolo;
+
+  /// Null while every track is heard.
+  final VoidCallback? onAll;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: AppDesign.panelPadding,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceSm,
+      children: [
+        ConsoleGroupTitle(title),
+        ConsoleKeys(
+          fill: true,
+          columns: 2,
+          children: [
+            ConsoleKey(
+              label: 'Mute',
+              toggle: true,
+              on: muted,
+              tone: ConsoleKeyTone.mute,
+              expand: true,
+              onPressed: onMute,
+            ),
+            ConsoleKey(
+              label: 'Solo',
+              toggle: true,
+              on: solo,
+              tone: ConsoleKeyTone.solo,
+              expand: true,
+              onPressed: onSolo,
+            ),
+          ],
+        ),
+        // Keeps its place, so that the keys above stay under the finger.
+        ConsoleKey(
+          label: 'Hear all tracks',
+          expand: true,
+          unavailableReason: 'All tracks are heard',
+          onPressed: onAll,
+        ),
+      ],
+    ),
+  );
 }
