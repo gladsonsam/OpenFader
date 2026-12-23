@@ -1879,9 +1879,6 @@ class MixerController extends ChangeNotifier {
     }
   }
 
-  /// Rail shortcut; groups that need a member review stay in the sheet.
-  void toggleMuteGroup(int index) => store.muteGroup(index).toggle?.call();
-
   @override
   void dispose() {
     _disposed = true;

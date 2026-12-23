@@ -347,7 +347,6 @@ extension OwnPageEdit on OwnPageState {
                   onTap: () => _tap(index),
                   child: _Inert(
                     page: this,
-                    index: index,
                     tile: tile,
                     missing: missing,
                     name: name,
@@ -666,7 +665,6 @@ String _pieceName(MixerController controller, MusicianTile tile) {
 /// The piece as it looks, but not to use.
 class _Inert extends StatelessWidget {
   final OwnPageState page;
-  final int index;
   final MusicianTile tile;
 
   /// Why it is not on the live page, or null.
@@ -674,7 +672,6 @@ class _Inert extends StatelessWidget {
   final String name;
   const _Inert({
     required this.page,
-    required this.index,
     required this.tile,
     required this.missing,
     required this.name,
