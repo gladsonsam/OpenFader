@@ -370,6 +370,12 @@ impl X32Driver {
         link.as_ref().map_or(1, |link| link.session.load_window())
     }
 
+    pub fn renew_reports(&self) {
+        if let Some(link) = self.link.read().unwrap().as_ref() {
+            link.session.renew_reports();
+        }
+    }
+
     pub fn hold_writes(&self, hold: bool) {
         if let Some(link) = self.link.read().unwrap().as_ref() {
             link.session.hold_writes(hold);

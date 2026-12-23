@@ -98,7 +98,7 @@ pub use models::{
 use models::{
     bus_event_key, mute_group_event_key, pv_bool, strip_is_kind, subgroup_event_key,
     CommitDisposition, FxSlotRt, ReadFailures, SyncState, DIRECT_IDENTIFY_TIMEOUT,
-    SCAN_VERIFY_TIMEOUT,
+    LINK_CHECK_PAUSE, LINK_CHECK_TIMEOUT, SCAN_VERIFY_TIMEOUT, SLEPT_AFTER,
 };
 use models::{StoredNamedScene as Scene, StoredShow as Show};
 use poll_lanes::*;
@@ -352,6 +352,13 @@ pub struct Engine {
     health_strikes: AtomicU8,
     /// The connected mixer has not answered for [`SILENT_AFTER`].
     silent: AtomicBool,
+    /// When the clock was last looked at. Only this clock goes on while the
+    /// device sleeps.
+    awake_at: std::sync::Mutex<std::time::SystemTime>,
+    /// Wakes the link ticker for a check ahead of its next turn.
+    link_check: Arc<Notify>,
+    /// Such a check is under way.
+    checking_link: AtomicBool,
     // Long-lived selector leases must also see a complete interruption
     // between their checks, without changing the connection generation.
     control_recoveries: Arc<AtomicU64>,
@@ -592,6 +599,9 @@ impl Engine {
             repair_dirty: AtomicBool::new(false),
             health_strikes: AtomicU8::new(0),
             silent: AtomicBool::new(false),
+            awake_at: std::sync::Mutex::new(std::time::SystemTime::now()),
+            link_check: Arc::new(Notify::new()),
+            checking_link: AtomicBool::new(false),
             control_recoveries: Arc::default(),
             read_failures: RwLock::new(HashMap::new()),
             offline: RwLock::new(OfflineState::default()),
