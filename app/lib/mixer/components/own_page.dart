@@ -316,6 +316,16 @@ class OwnPageState extends State<OwnPage> {
 
   Widget _screens(int count) {
     final editing = this.editing;
+    // The same for every finger on a fader, so that builds no piece again.
+    final screens = SliverChildBuilderDelegate(
+      (context, screen) => LayoutBuilder(
+        builder: (context, box) => StripNames(
+          fit: _namesFor(box.maxWidth),
+          child: _screen(context, screen, box.biggest),
+        ),
+      ),
+      childCount: count,
+    );
     return ScrollConfiguration(
       behavior: const MaterialScrollBehavior().copyWith(
         scrollbars: false,
@@ -336,7 +346,7 @@ class OwnPageState extends State<OwnPage> {
         },
         child: ValueListenableBuilder<bool>(
           valueListenable: controller.faderTouchActive,
-          builder: (context, touched, _) => PageView.builder(
+          builder: (context, touched, _) => PageView.custom(
             key: ObjectKey(_pages),
             controller: _pages,
             padEnds: false,
@@ -344,13 +354,7 @@ class OwnPageState extends State<OwnPage> {
             physics: touched && !editing
                 ? const NeverScrollableScrollPhysics()
                 : null,
-            itemCount: count,
-            itemBuilder: (context, screen) => LayoutBuilder(
-              builder: (context, box) => StripNames(
-                fit: _namesFor(box.maxWidth),
-                child: _screen(context, screen, box.biggest),
-              ),
-            ),
+            childrenDelegate: screens,
           ),
         ),
       ),
