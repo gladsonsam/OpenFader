@@ -33,6 +33,9 @@ part 'recorder_snapshot.dart';
 /// Recorder data and commands are supplied by the shell's host adapter.
 abstract class RecorderStore extends ChangeNotifier {
   bool get canAdminRemote;
+
+  /// Whether the user of this computer may choose who joins it.
+  bool get canShareMixer;
   bool get canOperate;
   Object? get automaticOwner;
   int get playbackEpoch;
@@ -1798,7 +1801,7 @@ class _RecorderPageState extends State<RecorderPage> {
         enabled: !recording,
         reason: 'Stop recording first.',
       ),
-      if (store.canAdminRemote) _menuItem('web_access', 'Web access'),
+      if (store.canShareMixer) _menuItem('web_access', 'Web access'),
       if (recorderMonitorSupported(s0))
         _menuItem(
           'monitor',

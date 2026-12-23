@@ -287,6 +287,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       controlAllowed: () =>
           host is! RemoteHost ||
           widget.store.engine.clientPolicy?.allowsSharedChanges != false,
+      shareAllowed: () => widget.store.blockedAccess.isEmpty,
       automaticContext: () {
         final app = widget.store;
         final engine = app.engine;
