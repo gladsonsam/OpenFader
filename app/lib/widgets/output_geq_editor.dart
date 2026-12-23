@@ -10,6 +10,7 @@ import '../core/output_geq.dart';
 import '../core/output_presets.dart';
 import '../core/output_processing.dart';
 import '../ui/console.dart';
+import 'channel/graph_touch_surface.dart';
 
 /// Flat and freehand edits share the same local draft. Only Apply writes.
 class OutputGeqDraftActions extends StatelessWidget {
@@ -56,6 +57,10 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
   late final double _max;
   int _selected = 0;
   Offset? _previous;
+
+  /// The finger that draws, and the curve before it came down.
+  int? _pointer;
+  List<double> _before = const [];
   bool _applying = false;
   bool _finished = false;
   bool _stopping = false;
@@ -141,6 +146,23 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
     });
   }
 
+  void _drawDown(PointerDownEvent event, Size size) {
+    if (!_editable || _pointer != null) return;
+    _pointer = event.pointer;
+    _before = List.of(_gains);
+    _previous = null;
+    _draw(event.localPosition, size);
+  }
+
+  void _drawEnd(PointerEvent event) {
+    if (event.pointer != _pointer) return;
+    _pointer = null;
+    _previous = null;
+    if (event is PointerCancelEvent && _editable) {
+      setState(() => _gains.setAll(0, _before));
+    }
+  }
+
   Future<void> _apply() async {
     if (!_editable || !_changed) return;
     final error = widget.store.outputGeqDraftTargetError(widget.target);
@@ -195,26 +217,15 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
                       );
                       return Semantics(
                         label: 'Local Graphic EQ curve. Use the band selector and gain slider to adjust individual bands.',
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onPanStart: _editable
-                              ? (event) {
-                                  _previous = null;
-                                  _draw(event.localPosition, size);
-                                }
-                              : null,
-                          onPanUpdate: _editable
-                              ? (event) => _draw(event.localPosition, size)
-                              : null,
-                          onPanEnd: (_) => _previous = null,
-                          onPanCancel: () => _previous = null,
-                          onTapDown: _editable
-                              ? (event) {
-                                  _previous = null;
-                                  _draw(event.localPosition, size);
-                                  _previous = null;
-                                }
-                              : null,
+                        child: U4GraphTouchSurface(
+                          onDown: (event) => _drawDown(event, size),
+                          onMove: (event) {
+                            if (event.pointer == _pointer) {
+                              _draw(event.localPosition, size);
+                            }
+                          },
+                          onUp: _drawEnd,
+                          onCancel: _drawEnd,
                           child: CustomPaint(
                             painter: _GeqDraftPainter(
                               List.of(_gains),
