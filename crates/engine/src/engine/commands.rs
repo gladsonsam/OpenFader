@@ -227,9 +227,12 @@ impl Engine {
                 | Cmd::Offline { .. }
         );
         if connecting {
+            // A prepared show on its way to the mixer ends for this.
+            let leaving = cmd.leaves_mixer().then(|| self.prepared.leave());
             let completed = self
-                .run_connection_intent(async {
+                .run_connection_intent(async move {
                     let _session = self.command_session.write().await;
+                    drop(leaving);
                     if !self.check_command_epoch(writer, session) {
                         return;
                     }

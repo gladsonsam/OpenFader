@@ -1,29 +1,22 @@
 //! Take a show from the connected mixer, and put a prepared one on it.
 //!
-//! Writes go the way of a scene recall, with its guards. Every value is read
-//! before and after, so the answer says what did not arrive.
+//! A comparison says what differs. Only rows of it are sent, by `send`, and
+//! the answer tells of each one whether it arrived.
+use super::send::{why, Board, Left, Run, Step, KEPT, SILENT};
 use super::*;
 use crate::drivers::deciding_params;
 use anyhow::ensure;
 use futures::future::{BoxFuture, FutureExt};
 use futures::stream::{self, StreamExt};
-use openfader_core::params::{ParamCondition, ParamKind};
-use scene_recall::{Protected, RecallProgress, SceneRecallAccess};
+use openfader_core::params::{ParamCondition, ParamDef, ParamKind};
+use scene_recall::{RecallProgress, SceneRecallAccess};
+use std::collections::BTreeSet;
 
 const CHANGED: &str = "The mixer changed since the comparison. Compare again";
-const MOVED: &str = "Changed on the mixer in the meantime";
-const SILENT: &str = "The mixer did not answer";
 const BUSY: &str = "The mixer is busy with another change. Try again in a moment";
-/// How long a mixer may take to show a value it was sent.
-const ARRIVES: [Duration; 4] = [
-    Duration::ZERO,
-    Duration::from_millis(150),
-    Duration::from_millis(400),
-    Duration::from_millis(900),
-];
 
 /// One setting of one strip of the connected mixer.
-type Place = (u16, &'static str);
+pub(super) type Place = (u16, &'static str);
 
 pub(super) struct Ask<'a> {
     pub(super) writer: &'a str,
@@ -31,26 +24,52 @@ pub(super) struct Ask<'a> {
     pub(super) request_id: &'a str,
 }
 
+/// The value of one strip, before and after.
 #[derive(Clone, Debug)]
-struct Row {
-    id: usize,
-    strip: u16,
+pub(super) struct Leg {
+    pub(super) strip: u16,
+    pub(super) from: ParamValue,
+    pub(super) to: ParamValue,
+}
+
+/// One setting. It has more than one strip where the mixer links them.
+#[derive(Clone, Debug)]
+pub(super) struct Row {
+    pub(super) id: usize,
+    pub(super) legs: Vec<Leg>,
+    /// Every strip that changes with it, also without a value in the show.
+    pub(super) members: Vec<u16>,
     key: String,
-    param: &'static str,
+    /// The other members.
+    with: Vec<String>,
+    pub(super) param: &'static str,
     part: &'static str,
     /// The mixes that a send goes to.
-    into: Vec<String>,
+    pub(super) into: Vec<String>,
     /// The rows that decide what this one means.
-    needs: Vec<usize>,
-    from: ParamValue,
-    to: ParamValue,
+    pub(super) needs: Vec<usize>,
+    /// What else decides about it, as it was on the mixer.
+    pub(super) given: Vec<(&'static str, ParamValue)>,
 }
 
 #[derive(Clone, Debug)]
-struct EffectRow {
-    slot: u8,
-    from: OfflineEffect,
-    to: OfflineEffect,
+pub(super) struct EffectRow {
+    pub(super) slot: u8,
+    /// The strips that are heard through it.
+    strips: Vec<String>,
+    pub(super) from: OfflineEffect,
+    pub(super) to: OfflineEffect,
+}
+
+/// A strip that is protected, and what else changes how it sounds.
+struct Kept {
+    key: String,
+    /// The strip and the ones linked to it.
+    strips: BTreeSet<u16>,
+    /// The groups that hold it.
+    groups: BTreeSet<u16>,
+    /// The inputs it plays.
+    sources: Vec<ParamValue>,
 }
 
 /// One comparison. What is put on the mixer comes from it, so that nothing
@@ -71,14 +90,6 @@ pub(in crate::engine) struct Undo {
     driver: String,
     rows: Vec<Row>,
     effects: Vec<EffectRow>,
-}
-
-/// What a write left open.
-#[derive(Default)]
-struct Written {
-    rows: Vec<(Row, String)>,
-    effects: Vec<(EffectRow, String)>,
-    locks: std::collections::BTreeSet<u16>,
 }
 
 fn number(value: &ParamValue) -> Option<f32> {
@@ -116,19 +127,18 @@ fn meanings(drv: &dyn DynDriver, param: &str, value: &dyn Fn(&str) -> Option<f32
 /// The part of a show a setting belongs to.
 fn part_of(drv: &dyn DynDriver, kind: StripKind, param: &str) -> &'static str {
     let group = crate::drivers::recall_group(drv, param);
-    if kind == StripKind::Main && matches!(group, "fader_pan" | "mute") {
-        return "main";
-    }
     let look = param == "name"
         || !drv.param_swatches(param).is_empty()
         || !drv.param_symbols(param).is_empty();
-    match group {
+    match (kind, group) {
+        (StripKind::Main, _) => "main",
         _ if look => "names",
-        "eq" | "dyn" => "processing",
-        "fader_pan" | "mute" | "sends_main" => "levels",
-        "input" => "preamp",
-        _ if group.starts_with("sends_") => "sends",
-        _ => "other",
+        (_, "input") => "preamp",
+        (_, group) if group.starts_with("sends_") && group != "sends_main" => "sends",
+        (StripKind::In | StripKind::Ret, "eq" | "dyn") => "processing",
+        (StripKind::In | StripKind::Ret, "fader_pan" | "mute" | "sends_main") => "levels",
+        (StripKind::In | StripKind::Ret, _) => "other",
+        _ => "mixes",
     }
 }
 
@@ -137,7 +147,12 @@ fn never(drv: &dyn DynDriver, param: &str) -> bool {
     param == "phantom" || crate::drivers::recall_group(drv, param) == "source"
 }
 
-fn agrees(drv: &dyn DynDriver, param: &str, read: &ParamValue, wanted: &ParamValue) -> bool {
+pub(super) fn agrees(
+    drv: &dyn DynDriver,
+    param: &str,
+    read: &ParamValue,
+    wanted: &ParamValue,
+) -> bool {
     drv.param_readback_equivalent(param, read, wanted)
         .unwrap_or_else(|| refresh_agrees(&param_value_json(read), &param_value_json(wanted)))
 }
@@ -153,22 +168,27 @@ fn one_step(min: f32, max: f32, a: f32, b: f32) -> bool {
 
 /// A mixer rounds to its own steps, so a value that came near the wanted one,
 /// and not nearer to the one before, did arrive.
-fn arrived(
-    def: Option<&openfader_core::params::ParamDef>,
-    before: f32,
-    read: f32,
-    wanted: f32,
-) -> bool {
+pub(super) fn arrived(def: Option<&ParamDef>, leg: &Leg, read: &ParamValue) -> bool {
+    let values = (number(&leg.from), number(read), number(&leg.to));
+    let (Some(before), Some(read), Some(wanted)) = values else {
+        return false;
+    };
     def.is_some_and(|def| def.kind == ParamKind::Float && one_step(def.min, def.max, read, wanted))
         && (read - wanted).abs() <= (read - before).abs()
 }
 
-fn why(error: &anyhow::Error) -> String {
-    if is_timeout_error(error) {
-        SILENT.into()
-    } else {
-        error.to_string()
-    }
+/// The same for a whole effect.
+pub(super) fn effect_arrived(row: &EffectRow, now: &OfflineEffect) -> bool {
+    now.fx_type == row.to.fx_type
+        && row.to.params.iter().all(|(id, wanted)| {
+            let before = row.from.params.get(id);
+            let before = before.filter(|_| row.from.fx_type == row.to.fx_type);
+            now.params.get(id).is_some_and(|read| {
+                let off = (read - wanted).abs();
+                same_position(*read, *wanted)
+                    || off <= 0.0125 && before.is_none_or(|before| off <= (read - before).abs())
+            })
+        })
 }
 
 /// For each row the ones that decide what it means, and what decides about
@@ -188,7 +208,10 @@ fn needs_of(drv: &dyn DynDriver, rows: &[Row]) -> Vec<Vec<usize>> {
                     continue;
                 }
                 for other in rows {
-                    if other.strip == row.strip
+                    if other
+                        .members
+                        .iter()
+                        .any(|strip| row.members.contains(strip))
                         && ids.contains(other.param)
                         && !found.contains(&other.id)
                     {
@@ -231,7 +254,7 @@ impl Engine {
         Ok((driver, drv))
     }
 
-    async fn read_setting(
+    pub(super) async fn read_setting(
         &self,
         driver: &str,
         epoch: u64,
@@ -261,7 +284,7 @@ impl Engine {
     }
 
     /// Read settings side by side, without holding up the mixer.
-    async fn read_settings(
+    pub(super) async fn read_settings(
         &self,
         driver: &str,
         epoch: u64,
@@ -282,7 +305,7 @@ impl Engine {
         Ok(read)
     }
 
-    async fn live_effect(
+    pub(super) async fn live_effect(
         &self,
         drv: &dyn DynDriver,
         desk: &OfflineDesk,
@@ -304,7 +327,7 @@ impl Engine {
         let index = drv
             .fx_type_index(slot)
             .await
-            .ok_or_else(|| anyhow::anyhow!("The mixer did not answer"))?;
+            .ok_or_else(|| anyhow::anyhow!(SILENT))?;
         let native = drv.fx_type_name_for_slot(slot, index).unwrap_or_default();
         let caps = desk
             .effect_named(slot, native)
@@ -374,7 +397,7 @@ impl Engine {
             "The connection to the mixer changed"
         );
         ensure!(self.has_client(ask.writer), "The mixer client left");
-        ensure!(!taken.params.is_empty(), "The mixer did not answer");
+        ensure!(!taken.params.is_empty(), SILENT);
         let values = taken.params.len() + taken.effects.len();
         let work = OfflineWork {
             taken,
@@ -393,6 +416,7 @@ impl Engine {
         epoch: u64,
         model: &str,
         whole: bool,
+        protected: &[String],
     ) -> anyhow::Result<Value> {
         let (driver, drv) = self.mixer_for_show(epoch)?;
         let (model, plan) = drv
@@ -400,6 +424,20 @@ impl Engine {
             .ok_or_else(|| anyhow::anyhow!("This show is for another mixer"))?;
         let from = plan.topology();
         let work = self.prepared_work(&driver, &model.id, &from);
+        let desk = OfflineDesk::new(model.clone(), plan, OfflineWork::default()).await?;
+        let mut lacks = BTreeMap::<String, HashSet<String>>::new();
+        let mut names = BTreeMap::<String, String>::new();
+        let (work, wrong, wrong_slots) = desk.sound(work);
+        for (strip, _) in wrong {
+            let key = openfader_core::strip_key_for_index(&from, usize::from(strip));
+            let key = key.unwrap_or_else(|| strip.to_string());
+            lacks.entry("value".into()).or_default().insert(key);
+        }
+        for slot in wrong_slots {
+            let places = lacks.entry("effect_value".into()).or_default();
+            places.insert(slot.to_string());
+        }
+        desk.replace(work.clone());
         let mut wanted = if whole {
             work.taken.clone()
         } else {
@@ -411,7 +449,6 @@ impl Engine {
                 wanted.params.insert(key.clone(), value.clone());
             }
         }
-        let desk = OfflineDesk::new(model.clone(), plan, work.clone()).await?;
 
         // A setting means what the ones that decide about it say, so those
         // are compared too, but never with a start value.
@@ -436,7 +473,6 @@ impl Engine {
 
         let to = self.driver_topology(&driver);
         let registry = self.registry(&driver);
-        let mut lacks = BTreeMap::<String, HashSet<String>>::new();
         let mut plan_rows = Vec::new();
         for ((strip, id), value) in &wanted.params {
             let Some(key) = openfader_core::strip_key_for_index(&from, usize::from(*strip)) else {
@@ -445,6 +481,9 @@ impl Engine {
             let place = openfader_core::strip_index_for_key(&to, &key)
                 .and_then(|index| Some((index, to.iter().find(|family| family.contains(index))?)));
             let Some((index, family)) = place else {
+                if let Some(label) = desk.strip_label(*strip) {
+                    names.insert(key.clone(), label);
+                }
                 lacks.entry("strip".into()).or_default().insert(key);
                 continue;
             };
@@ -458,6 +497,7 @@ impl Engine {
             });
             let Some((id, _)) = applies else {
                 if !desk_only(&desk, id) {
+                    names.extend(desk.param_label(id).map(|label| (id.clone(), label)));
                     lacks.entry(format!("param:{id}")).or_default().insert(key);
                 }
                 continue;
@@ -479,6 +519,11 @@ impl Engine {
         // A few are read again, many come from what is known already.
         let reads = reads.into_iter().collect();
         let read = self.read_settings(&driver, epoch, reads, whole).await?;
+
+        let shown: HashMap<Place, ParamValue> = plan_rows
+            .iter()
+            .map(|(_, strip, _, id, _, value)| ((*strip, *id), value.clone()))
+            .collect();
 
         let mut rows = Vec::new();
         let mut same = 0;
@@ -528,20 +573,34 @@ impl Engine {
                 lacks.entry("unread".into()).or_default().insert(key);
                 continue;
             };
+            let decides = deciding.get(id).into_iter().flatten();
+            let given = decides.filter_map(|id| {
+                let value = read.get(&(index, *id))?.as_ref().ok()?;
+                Some((*id, value.clone()))
+            });
             rows.push(Row {
                 id: 0,
-                strip: index,
+                members: vec![index],
                 key,
+                with: Vec::new(),
                 param: id,
                 part,
                 into,
                 needs: Vec::new(),
-                from: now.clone(),
-                to: value,
+                given: given.collect(),
+                legs: vec![Leg {
+                    strip: index,
+                    from: now.clone(),
+                    to: value,
+                }],
             });
         }
+        let mut rows = self
+            .with_basis(&driver, epoch, rows, &live_caps, &mut lacks)
+            .await?;
+        rows = self.pair_up(&driver, rows, &shown, &mut lacks).await;
         rows.sort_by(|a, b| {
-            (a.strip, safe_order_key(a.param)).cmp(&(b.strip, safe_order_key(b.param)))
+            (a.strip(), safe_order_key(a.param)).cmp(&(b.strip(), safe_order_key(b.param)))
         });
         for (id, row) in rows.iter_mut().enumerate() {
             row.id = id;
@@ -549,6 +608,12 @@ impl Engine {
         let needs = needs_of(drv.as_ref(), &rows);
         for (row, needs) in rows.iter_mut().zip(needs) {
             row.needs = needs;
+        }
+        // What is a row of its own is looked at as one.
+        let places: HashSet<_> = rows.iter().flat_map(Row::places).collect();
+        for row in &mut rows {
+            let strip = row.strip();
+            row.given.retain(|(id, _)| !places.contains(&(strip, *id)));
         }
 
         let caps = drv.fx_type_caps().into_iter();
@@ -606,6 +671,7 @@ impl Engine {
             } else {
                 effects.push(EffectRow {
                     slot,
+                    strips: effect_strips(drv.as_ref(), slot),
                     from: now,
                     to,
                 });
@@ -616,6 +682,7 @@ impl Engine {
             "The connection to the mixer changed"
         );
         ensure!(self.has_client(ask.writer), "The mixer client left");
+        let kept = self.kept_strips(&driver, epoch, protected).await?;
 
         let label = |slot: u8, id: &str| {
             desk.effect_named(slot, id)
@@ -626,9 +693,11 @@ impl Engine {
             .iter()
             .map(|row| {
                 json!({
-                    "id": row.id, "part": row.part, "ch": row.strip, "key": row.key,
-                    "param": row.param, "into": row.into, "needs": row.needs,
-                    "from": param_value_json(&row.from), "to": param_value_json(&row.to),
+                    "id": row.id, "part": row.part, "ch": row.strip(), "key": row.key,
+                    "with": row.with, "param": row.param, "into": row.into,
+                    "needs": row.needs, "from": param_value_json(&row.legs[0].from),
+                    "to": param_value_json(&row.legs[0].to),
+                    "reaches": kept_by(&kept, |held| held.reached_by(drv.as_ref(), row, &to)),
                 })
             })
             .collect();
@@ -653,7 +722,8 @@ impl Engine {
                 json!({
                     "slot": row.slot, "from": label(row.slot, &row.from.fx_type),
                     "to": label(row.slot, &row.to.fx_type), "values": changed,
-                    "on": switched.then_some(on),
+                    "on": switched.then_some(on), "strips": row.strips,
+                    "reaches": kept_by(&kept, |held| held.heard_through(row, &to)),
                 })
             })
             .collect();
@@ -677,12 +747,216 @@ impl Engine {
         *self.prepared.review.lock().unwrap() = Some(review);
         Ok(json!({
             "ok": true, "review": id, "driver": driver, "model": model.id, "label": model.label,
-            "rows": shown_rows, "effects": shown_effects, "lacks": lacks, "same": same,
+            "rows": shown_rows, "effects": shown_effects, "lacks": lacks, "names": names, "same": same,
         }))
     }
 
     fn next_prepared_id(&self) -> u64 {
         self.prepared.sequence.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// Note what else a value depends on, such as the input behind a gain.
+    async fn with_basis(
+        &self,
+        driver: &str,
+        epoch: u64,
+        rows: Vec<Row>,
+        caps: &[&'static str],
+        lacks: &mut BTreeMap<String, HashSet<String>>,
+    ) -> anyhow::Result<Vec<Row>> {
+        let drv = self.drv(driver);
+        let source = caps.iter().copied().find(|id| *id == "source");
+        let basis = |param: &str| -> Vec<&'static str> {
+            let mut ids = drv.param_write_context(param).to_vec();
+            if drv.input_params().contains(&param) {
+                ids.extend(source.filter(|id| !ids.contains(id)));
+            }
+            ids
+        };
+        let places: HashSet<Place> = rows
+            .iter()
+            .flat_map(|row| {
+                let strip = row.strip();
+                basis(row.param).into_iter().map(move |id| (strip, id))
+            })
+            .collect();
+        let places = places.into_iter().collect();
+        let read = self.read_settings(driver, epoch, places, false).await?;
+        let mut known = Vec::with_capacity(rows.len());
+        for mut row in rows {
+            let strip = row.strip();
+            let ids = basis(row.param);
+            let values = ids
+                .iter()
+                .map(|id| Some((*id, read[&(strip, *id)].as_ref().ok()?.clone())));
+            match values.collect::<Option<Vec<_>>>() {
+                Some(values) => {
+                    row.given.extend(values);
+                    known.push(row);
+                }
+                None => {
+                    lacks.entry("unread".into()).or_default().insert(row.key);
+                }
+            }
+        }
+        Ok(known)
+    }
+
+    /// Make one row of what the mixer changes together. Where the show has
+    /// different values for the strips of a pair, neither of them is sent.
+    async fn pair_up(
+        &self,
+        driver: &str,
+        rows: Vec<Row>,
+        shown: &HashMap<Place, ParamValue>,
+        lacks: &mut BTreeMap<String, HashSet<String>>,
+    ) -> Vec<Row> {
+        let drv = self.drv(driver);
+        let topology = self.driver_topology(driver);
+        let places = rows.iter().map(|row| (row.strip(), row.param)).collect();
+        let mut members = self.members_of(driver, places).await;
+        let mut paired = Vec::<Row>::with_capacity(rows.len());
+        let mut held = HashMap::<Place, usize>::new();
+        let mut apart = Vec::<Place>::new();
+        for mut row in rows {
+            let place = (row.strip(), row.param);
+            let Some(Ok(strips)) = members.remove(&place) else {
+                lacks.entry("unread".into()).or_default().insert(row.key);
+                apart.push(place);
+                continue;
+            };
+            let two = strips.iter().any(|strip| {
+                let other = shown.get(&(*strip, row.param));
+                other.is_some_and(|other| !agrees(drv.as_ref(), row.param, other, &row.legs[0].to))
+            });
+            if two {
+                let what = format!("pair:{}", row.param);
+                lacks.entry(what).or_default().insert(row.key);
+                apart.push(place);
+                continue;
+            }
+            if let Some(&first) = held.get(&place) {
+                paired[first].legs.append(&mut row.legs);
+                continue;
+            }
+            held.extend(
+                strips
+                    .iter()
+                    .map(|strip| ((*strip, row.param), paired.len())),
+            );
+            let others = strips.iter().filter(|strip| **strip != place.0);
+            row.with = others
+                .filter_map(|strip| {
+                    openfader_core::strip_key_for_index(&topology, usize::from(*strip))
+                })
+                .collect();
+            row.members = strips;
+            paired.push(row);
+        }
+        // What belongs to a value that stays behind stays as well.
+        while !apart.is_empty() {
+            let gone = std::mem::take(&mut apart);
+            paired.retain(|row| {
+                let ids = deciding_params(drv.as_ref(), row.param);
+                let decides = |(strip, id): &Place| row.members.contains(strip) && ids.contains(id);
+                if !gone.iter().any(decides) {
+                    return true;
+                }
+                apart.extend(row.places());
+                lacks
+                    .entry("model".into())
+                    .or_default()
+                    .insert(row.key.clone());
+                false
+            });
+        }
+        paired
+    }
+
+    /// What changes how each of the protected strips sounds. Fails when the
+    /// mixer does not tell, so that nothing is sent on a guess.
+    async fn kept_strips(
+        &self,
+        driver: &str,
+        epoch: u64,
+        keys: &[String],
+    ) -> anyhow::Result<Vec<Kept>> {
+        let topology = self.driver_topology(driver);
+        let known = keys.iter().filter_map(|key| {
+            let strip = openfader_core::strip_index_for_key(&topology, key)?;
+            Some((key.clone(), strip as u16))
+        });
+        let known: Vec<_> = known.collect();
+        if known.is_empty() {
+            return Ok(Vec::new());
+        }
+        let unsure = || anyhow::anyhow!("The protected channels could not be read. Try again");
+        let places = known
+            .iter()
+            .flat_map(|(_, strip)| [(*strip, "fader"), (*strip, "mute")]);
+        let mut kept: Vec<_> = known
+            .iter()
+            .map(|(key, strip)| Kept {
+                key: key.clone(),
+                strips: BTreeSet::from([*strip]),
+                groups: BTreeSet::new(),
+                sources: Vec::new(),
+            })
+            .collect();
+        let members = self.members_of(driver, places.collect()).await;
+        for ((strip, _), members) in members {
+            let members = members.map_err(|_| unsure())?;
+            for held in &mut kept {
+                if known
+                    .iter()
+                    .any(|(key, own)| *own == strip && *key == held.key)
+                {
+                    held.strips.extend(&members);
+                }
+            }
+        }
+
+        let drv = self.drv(driver);
+        let registry = self.registry(driver);
+        let caps = self.driver_capabilities(driver);
+        let telling = caps
+            .iter()
+            .copied()
+            .filter(|id| *id == "source" || group_of(id).is_some());
+        let telling: Vec<_> = telling.collect();
+        let strips: BTreeSet<_> = kept.iter().flat_map(|held| held.strips.clone()).collect();
+        let mut places = Vec::new();
+        for &strip in &strips {
+            let family = topology.iter().find(|family| family.contains(strip.into()));
+            for &id in &telling {
+                let applies = family.zip(registry.find(id)).is_some_and(|(family, def)| {
+                    drv.param_applies_at(def, family, StripId(strip))
+                        && drv
+                            .param_applicable_strips(id)
+                            .is_none_or(|strips| strips.contains(&strip))
+                });
+                if applies {
+                    places.push((strip, id));
+                }
+            }
+        }
+        for ((strip, id), value) in self.read_settings(driver, epoch, places, false).await? {
+            let value = value.map_err(|_| unsure())?;
+            for held in kept.iter_mut().filter(|held| held.strips.contains(&strip)) {
+                match (group_of(id), &value) {
+                    (Some(group), ParamValue::Bool(true)) => {
+                        let key = openfader_core::strip_key("dca", group);
+                        let index = openfader_core::strip_index_for_key(&topology, &key);
+                        held.groups.extend(index.map(|index| index as u16));
+                    }
+                    (None, ParamValue::Text(text)) if !text.is_empty() => {
+                        held.sources.push(value.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(kept)
     }
 
     pub(super) async fn put_prepared(
@@ -691,10 +965,11 @@ impl Engine {
         epoch: u64,
         review: u64,
         (rows, slots): (&[usize], &[u8]),
+        protected: &[String],
         out: &mut Vec<Event>,
     ) -> anyhow::Result<Value> {
         self.policy_of(ask.writer).allow_recall()?;
-        let (driver, _) = self.mixer_for_show(epoch)?;
+        let (driver, drv) = self.mixer_for_show(epoch)?;
         let reviewed = self.prepared.review.lock().unwrap().clone();
         let reviewed = reviewed
             .filter(|held| held.id == review && held.epoch == epoch && held.driver == driver)
@@ -725,22 +1000,47 @@ impl Engine {
                 missing.map_or("", |id| reviewed.rows[*id].param)
             );
         }
-        let (mut result, done) = self
-            .write_reviewed(ask, epoch, &driver, (rows, effects), true, out)
+        // The app leaves these out too. This holds whatever it sends.
+        let topology = self.driver_topology(&driver);
+        let kept = self.kept_strips(&driver, epoch, protected).await?;
+        let mut board = Board::default();
+        for row in &rows {
+            if kept
+                .iter()
+                .any(|held| held.reached_by(drv.as_ref(), row, &topology))
+            {
+                board.left.insert(row.id, Left::new(KEPT));
+            }
+        }
+        for row in &effects {
+            if kept.iter().any(|held| held.heard_through(row, &topology)) {
+                board.effects_left.insert(row.slot, Left::new(KEPT));
+            }
+        }
+        let (mut result, board) = self
+            .send_reviewed(ask, epoch, &driver, (&rows, &effects), board, out)
             .await?;
         // Another comparison starts from what the mixer holds now.
         *self.prepared.review.lock().unwrap() = None;
-        self.settle_work(&driver, &reviewed.model, &done);
+        self.settle_work(&driver, &reviewed.model, (&rows, &effects), &board);
+        let sent = rows.iter().filter(|row| board.sent.contains(&row.id));
+        let changed = effects
+            .iter()
+            .filter(|row| board.effects_sent.contains(&row.slot));
         let undo = Undo {
             id: review,
             epoch,
             driver: driver.clone(),
-            rows: done.rows.iter().map(Row::turned).collect(),
-            effects: done.effects.iter().map(EffectRow::turned).collect(),
+            rows: sent
+                .map(|row| row.turned(board.done.get(&row.id)))
+                .collect(),
+            effects: changed
+                .map(|row| row.turned(board.effects_done.get(&row.slot)))
+                .collect(),
         };
         let undoes = !undo.rows.is_empty() || !undo.effects.is_empty();
         *self.prepared.undo.lock().unwrap() = undoes.then(|| Arc::new(undo));
-        result["undo"] = json!(undoes);
+        result["undo"] = json!(undoes && self.session_live(&driver, epoch));
         result["review"] = json!(review);
         Ok(result)
     }
@@ -758,55 +1058,82 @@ impl Engine {
         let undo = undo
             .filter(|held| held.id == review && held.epoch == epoch && held.driver == driver)
             .ok_or_else(|| anyhow::anyhow!("This can no longer be undone"))?;
-        let work = (undo.rows.clone(), undo.effects.clone());
-        let (result, _) = self
-            .write_reviewed(ask, epoch, &driver, work, false, out)
+        let work = (&undo.rows[..], &undo.effects[..]);
+        let (mut result, board) = self
+            .send_reviewed(ask, epoch, &driver, work, Board::default(), out)
             .await?;
-        *self.prepared.undo.lock().unwrap() = None;
+        // What was not reached, because somebody stopped it, can still be
+        // undone.
+        let rows = undo.rows.iter().filter(|row| !board.settled(row));
+        let effects = undo
+            .effects
+            .iter()
+            .filter(|row| !board.effect_settled(row.slot));
+        let rest = Undo {
+            id: undo.id,
+            epoch,
+            driver: driver.clone(),
+            rows: rows.cloned().collect(),
+            effects: effects.cloned().collect(),
+        };
+        let more = !rest.rows.is_empty() || !rest.effects.is_empty();
+        *self.prepared.undo.lock().unwrap() = more.then(|| Arc::new(rest));
+        result["undo"] = json!(more && self.session_live(&driver, epoch));
+        result["review"] = json!(review);
         Ok(result)
     }
 
     /// Keep what the mixer made of the values, with its own steps. The next
     /// comparison would show each rounding as a difference otherwise.
-    fn settle_work(&self, driver: &str, model: &str, done: &Done) {
+    fn settle_work(
+        &self,
+        driver: &str,
+        model: &str,
+        (rows, effects): (&[Row], &[EffectRow]),
+        board: &Board,
+    ) {
         let Some((model, plan)) = self.real_drv(driver).offline_model(model) else {
             return;
         };
+        let live = self.driver_topology(driver);
         let topology = plan.topology();
         let mut work = self.prepared_work(driver, &model.id, &topology);
-        for row in &done.rows {
-            let index = openfader_core::strip_index_for_key(&topology, &row.key);
-            let key = index.map(|index| (index as u16, row.param.to_string()));
-            if let Some(value) = key.and_then(|key| work.edited.params.get_mut(&key)) {
-                *value = row.to.clone();
+        for row in rows {
+            let held = board.done.get(&row.id).into_iter().flatten();
+            for (leg, now) in row.legs.iter().zip(held) {
+                let key = openfader_core::strip_key_for_index(&live, leg.strip.into());
+                let index =
+                    key.and_then(|key| openfader_core::strip_index_for_key(&topology, &key));
+                let key = index.map(|index| (index as u16, row.param.to_string()));
+                if let Some(value) = key.and_then(|key| work.edited.params.get_mut(&key)) {
+                    *value = now.clone();
+                }
             }
         }
-        for row in &done.effects {
-            if let Some(effect) = work.edited.effects.get_mut(&row.slot) {
+        for row in effects {
+            let now = board.effects_done.get(&row.slot);
+            if let Some((now, effect)) = now.zip(work.edited.effects.get_mut(&row.slot)) {
                 for (id, value) in &mut effect.params {
-                    if let Some(now) = row.to.params.get(id) {
+                    if let Some(now) = now.params.get(id) {
                         *value = *now;
                     }
                 }
             }
         }
-        if let Err(error) = self.keep_work(driver, &model.id, &work, &topology) {
-            openfader_core::diagnostic!("engine: a prepared show was not saved: {error}");
-        }
+        self.keep_or_tell(driver, &model.id, &work, &topology);
     }
 
-    /// Write rows that still are as reviewed, and read all of them back. If
-    /// one is not, `strict` refuses all of it, and otherwise it stays out.
-    /// Returns the answer, and what the mixer holds now of what arrived.
-    async fn write_reviewed(
+    /// Send these rows, what makes it quieter first. Fails only as long as
+    /// nothing was sent. `board` has what is left out from the start.
+    async fn send_reviewed(
         &self,
         ask: &Ask<'_>,
         epoch: u64,
         driver: &str,
-        (mut rows, mut effects): (Vec<Row>, Vec<EffectRow>),
-        strict: bool,
+        (rows, effects): (&[Row], &[EffectRow]),
+        board: Board,
         out: &mut Vec<Event>,
-    ) -> anyhow::Result<(Value, Done)> {
+    ) -> anyhow::Result<(Value, Board)> {
         ensure!(
             self.reserve_native_request(ask.writer, epoch, ask.request_id),
             "This was already sent. Check the mixer"
@@ -820,41 +1147,16 @@ impl Engine {
             .try_lock()
             .map_err(|_| anyhow::anyhow!(BUSY))?;
         let drv = self.drv(driver);
-        let topology = self.driver_topology(driver);
-        let (desk_model, plan) = drv
-            .offline_model(&drv.query_info().await?.model)
-            .ok_or_else(|| anyhow::anyhow!(CHANGED))?;
-        let desk = OfflineDesk::new(desk_model, plan, OfflineWork::default()).await?;
-
-        // Nobody has seen another value than the reviewed one replaced.
-        let places = rows.iter().map(Row::place).collect();
-        let now = self.read_settings(driver, epoch, places, false).await?;
-        let mut moved = Vec::new();
-        for row in &rows {
-            let same = match &now[&(row.strip, row.param)] {
-                Ok(now) => agrees(drv.as_ref(), row.param, now, &row.from),
-                Err(error) => anyhow::bail!("{}. Nothing was changed", why(error)),
-            };
-            ensure!(same || !strict, CHANGED);
-            if !same {
-                moved.push(row.missing(Some(MOVED)));
-            }
-        }
-        rows.retain(|row| {
-            let now = now[&(row.strip, row.param)].as_ref();
-            now.is_ok_and(|now| agrees(drv.as_ref(), row.param, now, &row.from))
-        });
-        let mut still = Vec::new();
-        for row in effects {
-            let now = self.live_effect(drv.as_ref(), &desk, row.slot).await?;
-            let same = same_effect(&now, &row.from);
-            ensure!(same || !strict, CHANGED);
-            match same {
-                true => still.push(row),
-                false => moved.push(row.missing(Some(MOVED))),
-            }
-        }
-        effects = still;
+        let desk = if effects.is_empty() {
+            None
+        } else {
+            let (model, plan) = drv
+                .offline_model(&drv.query_info().await?.model)
+                .ok_or_else(|| anyhow::anyhow!(CHANGED))?;
+            Some(OfflineDesk::new(model, plan, OfflineWork::default()).await?)
+        };
+        // Levels that still move from a recall would take the ones sent here.
+        self.end_glide().await;
 
         let access = SceneRecallAccess {
             writer: ask.writer,
@@ -862,250 +1164,166 @@ impl Engine {
             generation: epoch,
             driver: driver.to_string(),
         };
-        let active = || self.native_access(ask.writer, driver, epoch, ask.request_id, false);
+        let active = || {
+            self.native_access(ask.writer, driver, epoch, ask.request_id, false)
+                && !self.prepared.leaving()
+        };
         let progress = RecallProgress {
             active: &active,
             dispatch: AtomicBool::new(false),
         };
-        let mut open = Written::default();
-        // Levels come last, so that nothing gets loud before it is set up.
-        let level = |row: &Row| {
-            matches!(
-                crate::drivers::recall_group(drv.as_ref(), row.param),
-                "fader_pan" | "mute"
-            )
-        };
-        let (levels, others): (Vec<_>, Vec<_>) = rows.iter().cloned().partition(level);
-        let steps = [(others, effects.clone()), (levels, Vec::new())];
-        let mut stopped = None;
-        for (rows, effects) in steps {
-            let sent = self
-                .write_apart(&access, &progress, &topology, rows, effects, &mut open, out)
-                .await;
-            if let Err(error) = sent {
-                stopped = Some(why(&error));
-                break;
-            }
+        let run = Run::new(self, &access, &progress, board);
+        let steps = super::send::steps_of(drv.as_ref(), rows);
+        self.send_rows(&run, rows, &steps, |step| step <= Step::Settings)
+            .await;
+        if let Some(desk) = &desk {
+            self.send_effects(&run, desk, effects, out).await;
         }
-        let wrote = progress.dispatch.load(Ordering::Acquire);
-        if wrote {
+        self.send_rows(&run, rows, &steps, |step| step > Step::Settings)
+            .await;
+
+        let stopped = run.check(self).err().map(|error| why(&error));
+        if progress.dispatch.load(Ordering::Acquire) {
             self.note_write(ask.writer);
+            self.touch_holder_locks(ask.writer);
         }
         if !self.session_live(driver, epoch) {
             self.repair_dirty.store(true, Ordering::Release);
-            anyhow::bail!(
-                "The connection to the mixer changed. Check the mixer, then compare again"
-            );
         }
-
-        // The values read back tell more than the ones that were sent.
-        let sent: HashSet<_> = rows.iter().map(|row| (row.strip, row.param)).collect();
-        out.retain(|event| {
-            !matches!(event, Event::Param { ch, field, .. } if sent.contains(&(*ch, field.as_str())))
-        });
-        let (done, mut missing) = self
-            .what_arrived(
-                driver,
-                epoch,
-                &desk,
-                (rows, effects),
-                &open,
-                stopped.as_deref(),
-            )
-            .await?;
-        missing.append(&mut moved);
-        self.touch_holder_locks(ask.writer);
-        let count = done.rows.len() + done.effects.len();
-        Ok((
-            json!({
-                "ok": true, "arrived": count, "missing": missing,
-                "overrode_locks": open.locks, "message": stopped,
-            }),
-            done,
-        ))
-    }
-
-    /// Send everything at once. Where the mixer refuses, look for the values
-    /// it refuses in halves, so that one of them does not keep back the rest.
-    #[allow(clippy::too_many_arguments)]
-    async fn write_apart(
-        &self,
-        access: &SceneRecallAccess<'_>,
-        progress: &RecallProgress<'_>,
-        topology: &[StripFamily],
-        rows: Vec<Row>,
-        effects: Vec<EffectRow>,
-        open: &mut Written,
-        out: &mut Vec<Event>,
-    ) -> anyhow::Result<()> {
-        let drv = self.drv(&access.driver);
-        let mut waiting = vec![(rows, effects)];
-        while let Some((mut rows, mut effects)) = waiting.pop() {
-            if rows.is_empty() && effects.is_empty() {
-                continue;
-            }
-            let sent = async {
-                let (scene, scope) = recall_of(drv.as_ref(), &rows, &effects, topology).await?;
-                let only = Protected::within(Some(&scope));
-                self.recall_transaction(&scene, 0, &only, access, out, Some(progress))
-                    .await
-            };
-            let error = match sent.await {
-                Ok(done) => {
-                    open.locks.extend(done.locks);
-                    continue;
-                }
-                Err(error) => error,
-            };
-            self.check_scene_recall(access)?;
-            ensure!((progress.active)(), "Stopped");
-            if is_timeout_error(&error) && drv.control_health().await.is_err() {
-                return Err(error);
-            }
-            if rows.len() + effects.len() == 1 {
-                let reason = why(&error);
-                open.rows
-                    .extend(rows.pop().map(|row| (row, reason.clone())));
-                open.effects.extend(effects.pop().map(|row| (row, reason)));
-            } else if effects.is_empty() {
-                let second = rows.split_off(rows.len() / 2);
-                waiting.push((second, Vec::new()));
-                waiting.push((rows, Vec::new()));
-            } else {
-                for effect in effects.into_iter().rev() {
-                    waiting.push((Vec::new(), vec![effect]));
-                }
-                waiting.push((rows, Vec::new()));
-            }
-        }
-        Ok(())
-    }
-
-    async fn what_arrived(
-        &self,
-        driver: &str,
-        epoch: u64,
-        desk: &OfflineDesk,
-        (rows, effects): (Vec<Row>, Vec<EffectRow>),
-        open: &Written,
-        stopped: Option<&str>,
-    ) -> anyhow::Result<(Done, Vec<Value>)> {
-        let drv = self.drv(driver);
-        let registry = self.registry(driver);
-        let mut done = Done::default();
-        let mut waiting = rows;
-        let mut unread = HashSet::new();
-        for pause in ARRIVES {
-            if waiting.is_empty() {
-                break;
-            }
-            tokio::time::sleep(pause).await;
-            let started = Instant::now();
-            let places = waiting.iter().map(Row::place).collect();
-            let now = self.read_settings(driver, epoch, places, false).await?;
-            waiting.retain(|row| {
-                let Ok(read) = &now[&(row.strip, row.param)] else {
-                    unread.insert(row.id);
-                    return true;
-                };
-                unread.remove(&row.id);
-                self.apply_received(row.strip, row.param, read, Instant::now(), Some(started));
-                let near = || {
-                    let (before, read) = (number(&row.from)?, number(read)?);
-                    Some(arrived(
-                        registry.find(row.param),
-                        before,
-                        read,
-                        number(&row.to)?,
-                    ))
-                };
-                if !agrees(drv.as_ref(), row.param, read, &row.to) && near() != Some(true) {
-                    return true;
-                }
-                done.rows.push(Row {
-                    to: read.clone(),
-                    ..row.clone()
-                });
-                false
-            });
-        }
-        done.rows.sort_by_key(|row| row.id);
-        let mut missing: Vec<_> = waiting
+        let board = std::mem::take(&mut *run.board.lock().unwrap());
+        let unsettled = rows.iter().any(|row| !board.settled(row))
+            || effects.iter().any(|row| !board.effect_settled(row.slot));
+        let missing: Vec<_> = rows
             .iter()
+            .filter(|row| !board.done.contains_key(&row.id))
             .map(|row| {
-                let refused = open.rows.iter().find(|(open, _)| open.id == row.id);
-                let reason = refused.map(|(_, reason)| reason.as_str()).or(stopped);
-                row.missing(reason.or(unread.contains(&row.id).then_some(SILENT)))
+                let left = board.left.get(&row.id);
+                let because = left.and_then(|left| left.because);
+                let because = because.and_then(|id| rows.iter().find(|row| row.id == id));
+                json!({
+                    "id": row.id, "ch": row.strip(), "key": row.key, "with": row.with,
+                    "param": row.param, "to": param_value_json(&row.legs[0].to),
+                    "reason": reason(left, board.sent.contains(&row.id)),
+                    "because": because.map(|row| json!({"key": row.key, "param": row.param})),
+                    "sent": board.sent.contains(&row.id),
+                })
             })
+            .chain(
+                effects
+                    .iter()
+                    .filter(|row| !board.effects_done.contains_key(&row.slot))
+                    .map(|row| {
+                        let sent = board.effects_sent.contains(&row.slot);
+                        let left = board.effects_left.get(&row.slot);
+                        json!({"slot": row.slot, "reason": reason(left, sent), "sent": sent})
+                    }),
+            )
             .collect();
-        for row in effects {
-            let now = self.live_effect(drv.as_ref(), desk, row.slot).await.ok();
-            let held = now.filter(|now| {
-                now.fx_type == row.to.fx_type
-                    && row.to.params.iter().all(|(id, wanted)| {
-                        let read = now.params.get(id).copied();
-                        let before = row.from.params.get(id).copied();
-                        let before = before.filter(|_| row.from.fx_type == row.to.fx_type);
-                        read.is_some_and(|read| {
-                            same_position(read, *wanted)
-                                || ((read - wanted).abs() <= 0.0125
-                                    && before.is_none_or(|before| {
-                                        (read - wanted).abs() <= (read - before).abs()
-                                    }))
-                        })
-                    })
-            });
-            if let Some(now) = held {
-                done.effects.push(EffectRow { to: now, ..row });
-                continue;
-            }
-            let refused = open.effects.iter().find(|(open, _)| open.slot == row.slot);
-            let reason = refused.map(|(_, reason)| reason.as_str()).or(stopped);
-            missing.push(row.missing(reason));
-        }
-        Ok((done, missing))
+        let result = json!({
+            "ok": true, "arrived": board.done.len() + board.effects_done.len(),
+            "missing": missing, "overrode_locks": board.locks,
+            "message": stopped.filter(|_| unsettled),
+        });
+        Ok((result, board))
     }
 }
 
-/// What arrived, with the values the mixer made of it.
-#[derive(Default)]
-struct Done {
-    rows: Vec<Row>,
-    effects: Vec<EffectRow>,
+fn reason(left: Option<&Left>, sent: bool) -> String {
+    match left {
+        Some(left) => left.reason.clone(),
+        None if sent => "Sent, but not checked".into(),
+        None => "Not sent".into(),
+    }
+}
+
+/// The number of the group that this setting assigns a strip to.
+fn group_of(param: &str) -> Option<u16> {
+    param
+        .strip_prefix("dca")?
+        .strip_suffix("_assign")?
+        .parse()
+        .ok()
+}
+
+/// The strips that are heard through an effect: the ones that hold it as an
+/// insert, and the ones that bring it back.
+fn effect_strips(drv: &dyn DynDriver, slot: u8) -> Vec<String> {
+    let target = openfader_core::strip_key("fx", slot.into());
+    let mut strips: BTreeSet<_> = drv.fx_return_strips(slot).into_iter().collect();
+    for control in drv.destination_controls() {
+        if control.surface == openfader_core::effect_inserts::SURFACE && control.target == target {
+            strips.extend(control.members);
+        }
+    }
+    strips.into_iter().collect()
+}
+
+fn kept_by(kept: &[Kept], reaches: impl Fn(&Kept) -> bool) -> Vec<&str> {
+    let reached = kept.iter().filter(|held| reaches(held));
+    reached.map(|held| held.key.as_str()).collect()
+}
+
+impl Kept {
+    fn has(&self, keys: &[String], topology: &[StripFamily]) -> bool {
+        keys.iter().any(|key| {
+            openfader_core::strip_index_for_key(topology, key)
+                .is_some_and(|index| self.strips.contains(&(index as u16)))
+        })
+    }
+
+    /// Whether this row changes how the strip sounds, or how it looks.
+    fn reached_by(&self, drv: &dyn DynDriver, row: &Row, topology: &[StripFamily]) -> bool {
+        let own = |strips: &BTreeSet<u16>| row.members.iter().any(|strip| strips.contains(strip));
+        let shared = drv.input_params().contains(&row.param)
+            && row
+                .given
+                .iter()
+                .any(|(id, source)| *id == "source" && self.sources.contains(source));
+        own(&self.strips)
+            || matches!(row.param, "fader" | "mute") && own(&self.groups)
+            || self.has(&row.into, topology)
+            || shared
+    }
+
+    fn heard_through(&self, row: &EffectRow, topology: &[StripFamily]) -> bool {
+        self.has(&row.strips, topology)
+    }
 }
 
 impl Row {
-    fn place(&self) -> Place {
-        (self.strip, self.param)
+    pub(super) fn strip(&self) -> u16 {
+        self.legs[0].strip
     }
 
-    fn turned(&self) -> Self {
+    pub(super) fn places(&self) -> impl Iterator<Item = Place> + '_ {
+        self.legs.iter().map(|leg| (leg.strip, self.param))
+    }
+
+    /// The way back. `held` is what the mixer made of the values.
+    fn turned(&self, held: Option<&Vec<ParamValue>>) -> Self {
+        let legs = self.legs.iter().enumerate();
+        let legs = legs.map(|(index, leg)| {
+            let now = held.and_then(|held| held.get(index)).unwrap_or(&leg.to);
+            Leg {
+                strip: leg.strip,
+                from: now.clone(),
+                to: leg.from.clone(),
+            }
+        });
         Self {
-            from: self.to.clone(),
-            to: self.from.clone(),
+            legs: legs.collect(),
             ..self.clone()
         }
-    }
-
-    fn missing(&self, reason: Option<&str>) -> Value {
-        json!({
-            "ch": self.strip, "key": self.key, "param": self.param,
-            "to": param_value_json(&self.to), "reason": reason,
-        })
     }
 }
 
 impl EffectRow {
-    fn turned(&self) -> Self {
+    fn turned(&self, held: Option<&OfflineEffect>) -> Self {
         Self {
-            slot: self.slot,
-            from: self.to.clone(),
+            from: held.unwrap_or(&self.to).clone(),
             to: self.from.clone(),
+            ..self.clone()
         }
-    }
-
-    fn missing(&self, reason: Option<&str>) -> Value {
-        json!({"slot": self.slot, "reason": reason})
     }
 }
 
@@ -1114,112 +1332,15 @@ fn desk_only(desk: &OfflineDesk, id: &str) -> bool {
     desk.plan().param_read_only(id)
 }
 
-fn same_position(a: f32, b: f32) -> bool {
+pub(super) fn same_position(a: f32, b: f32) -> bool {
     (a - b).abs() <= 2e-3
 }
 
-fn same_effect(a: &OfflineEffect, b: &OfflineEffect) -> bool {
+pub(super) fn same_effect(a: &OfflineEffect, b: &OfflineEffect) -> bool {
     a.fx_type == b.fx_type
         && b.params.iter().all(|(id, value)| {
             a.params
                 .get(id)
                 .is_some_and(|held| same_position(*held, *value))
         })
-}
-
-/// A recall of these rows and nothing else.
-async fn recall_of(
-    drv: &dyn DynDriver,
-    rows: &[Row],
-    effects: &[EffectRow],
-    topology: &[StripFamily],
-) -> anyhow::Result<(StoredScene, RecallScope)> {
-    let mut strips = Vec::<StoredStrip>::new();
-    let mut groups = std::collections::BTreeSet::new();
-    for row in rows {
-        groups.insert(crate::drivers::recall_group(drv, row.param).to_string());
-        let held = strips.iter().position(|strip| strip.strip == row.strip);
-        let place = match held {
-            Some(place) => place,
-            None => {
-                // A recall of levels sets both, so the other one stays as it is.
-                let strip = StripId(row.strip);
-                strips.push(StoredStrip {
-                    strip: row.strip,
-                    key: openfader_core::strip_key_for_index(topology, usize::from(row.strip)),
-                    name: String::new(),
-                    fader: drv.get_fader(strip).await?,
-                    mute: drv.get_mute(strip).await?,
-                    params: HashMap::new(),
-                });
-                strips.len() - 1
-            }
-        };
-        let strip = &mut strips[place];
-        match (row.param, &row.to) {
-            ("fader", ParamValue::Float(value)) => strip.fader = *value,
-            ("mute", ParamValue::Bool(value)) => strip.mute = *value,
-            (id, value) => {
-                strip.params.insert(id.to_string(), param_value_json(value));
-            }
-        }
-        // Which preamp this gain belongs to, as it is now. Not in the scope,
-        // so it is compared and not written.
-        for context in drv.param_write_context(row.param) {
-            if !strip.params.contains_key(*context) {
-                let value = drv.get_param(StripId(row.strip), context).await?;
-                strip
-                    .params
-                    .insert(context.to_string(), param_value_json(&value));
-            }
-        }
-    }
-    let scope = RecallScope {
-        strips: Some(strips.iter().map(|strip| strip.strip).collect()),
-        strip_keys: None,
-        groups: Some(groups.into_iter().collect()),
-        globals: Some(match effects.is_empty() {
-            true => Vec::new(),
-            false => vec!["fx".to_string()],
-        }),
-    };
-    // These mixers have no on or bypass for a slot, only a switch among the
-    // values of some effects and the inserts of the strips. What does not
-    // differ is not sent, so both stay as they are on the mixer.
-    let differs = |row: &EffectRow, id: &str, value: f32| {
-        let held = row.from.params.get(id);
-        row.from.fx_type != row.to.fx_type || held.is_none_or(|held| !same_position(*held, value))
-    };
-    let fx = effects.iter().map(|row| StoredFx {
-        slot: row.slot,
-        fx_type: row.to.fx_type.clone(),
-        on: true,
-        bypass: false,
-        params: row
-            .to
-            .params
-            .iter()
-            .filter(|(id, value)| differs(row, id, **value))
-            .map(|(id, value)| (id.clone(), *value))
-            .collect(),
-        insert: None,
-    });
-    let scene = StoredScene {
-        number: 0,
-        name: String::new(),
-        saved_at: now_unix(),
-        main_fader: None,
-        strips,
-        fx: fx.collect(),
-        routing: Vec::new(),
-        mute_groups: None,
-        automix: None,
-        output_taps: None,
-        monitor: None,
-        rta: None,
-        output_eq: None,
-        link_settings: None,
-        native_processors: None,
-    };
-    Ok((scene, scope))
 }

@@ -1893,6 +1893,7 @@ pub async fn run_with_full(
 
     eprintln!("openfader-serve: listening on http://{local} (ws://{local}/ws)");
     let result = serve_loop(listener, app, shutdown).await;
+    state.engine.save_prepared();
     remote.access.set_enabled(false);
     web_host::disable(&state, false).await;
     stop_listener(remote.listener.lock().await.take()).await;

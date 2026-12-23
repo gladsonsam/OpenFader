@@ -78,6 +78,7 @@ fn monitor_write(text: &str) -> Option<Cmd> {
         && !text.contains("gain_compensation")
         && !text.contains("monitor_group")
         && !text.contains("local_library_recall")
+        && !text.contains("prepare")
         && !text.contains("\\u")
     {
         return None;
@@ -95,6 +96,7 @@ fn monitor_write(text: &str) -> Option<Cmd> {
         Cmd::GainCompensation(req) if req.operation == "apply" => Some(cmd),
         Cmd::MonitorGroup(req) if req.operation == "move" => Some(cmd),
         Cmd::LocalLibraryRecall(_) => Some(cmd),
+        Cmd::Prepare { action, .. } if action.uses_mixer() => Some(cmd),
         _ => None,
     }
 }
@@ -113,6 +115,11 @@ fn stops(active: &Cmd, text: &str) -> bool {
         (Cmd::LocalLibraryRecall(req), Ok(Cmd::NativeLibraryCancel { request_id })) => {
             req.request_id == request_id
         }
+        (Cmd::Prepare { request_id: active, .. }, Ok(Cmd::NativeLibraryCancel { request_id })) => {
+            *active == request_id
+        }
+        // Leaving the mixer does not wait for a show that is being sent.
+        (Cmd::Prepare { .. }, Ok(cmd)) => cmd.leaves_mixer(),
         (Cmd::FxParamGuarded(req), Ok(Cmd::FxPresetCancel(cancel))) => cancel.cancels(req),
         (Cmd::ProcessorGroup(req), Ok(Cmd::ProcessorGroup(cancel))) => cancel.cancels(req),
         (Cmd::LocalGroup(req), Ok(Cmd::LocalGroup(cancel))) => cancel.cancels(req),
@@ -123,9 +130,9 @@ fn stops(active: &Cmd, text: &str) -> bool {
     }
 }
 
-/// A mute must not wait for a recall that fades.
+/// A mute must not wait for a recall that fades, or for a prepared show.
 fn silences(active: &Cmd, text: &str) -> bool {
-    matches!(active, Cmd::LocalLibraryRecall(_))
+    matches!(active, Cmd::LocalLibraryRecall(_) | Cmd::Prepare { .. })
         && text.contains("mute")
         && matches!(
             parse_cmd(text),
@@ -351,13 +358,19 @@ impl Inbox {
         // to write while unable to observe the next cancellation or close.
         engine.interrupt_monitor_write(&writer, &active);
         if let Some(index) = stop {
-            if matches!(
-                active,
+            let consumed = match active {
                 Cmd::MixCopy(_)
-                    | Cmd::SendTapBatch(_)
-                    | Cmd::LocalLibraryRecall(_)
-                    | Cmd::FxParamGuarded(_)
-            ) {
+                | Cmd::SendTapBatch(_)
+                | Cmd::LocalLibraryRecall(_)
+                | Cmd::FxParamGuarded(_) => true,
+                // A new connection stops it too, and still has to run.
+                Cmd::Prepare { .. } => matches!(
+                    parse_cmd(&self.waiting[index].text),
+                    Ok(Cmd::NativeLibraryCancel { .. })
+                ),
+                _ => false,
+            };
+            if consumed {
                 // These cancellations have no reply and were consumed above.
                 self.waiting.remove(index);
             }

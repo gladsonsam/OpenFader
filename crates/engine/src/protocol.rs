@@ -278,15 +278,19 @@ pub enum PrepareAction {
         replace: bool,
     },
     /// Show where the connected mixer differs from the changes made to
-    /// `model`, or with `whole` from everything known about it.
+    /// `model`, or with `whole` from everything known about it. The answer
+    /// names what each row reaches of the `protected` strip keys.
     Compare {
         epoch: u64,
         model: String,
         #[serde(default)]
         whole: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        protected: Vec<String>,
     },
     /// Put these rows and effect slots of a comparison on the mixer, and
-    /// nothing else. A row whose `needs` are not all there is refused.
+    /// nothing else. A row whose `needs` are not all there is refused. What
+    /// reaches one of the `protected` strip keys is left out.
     Put {
         epoch: u64,
         review: u64,
@@ -294,9 +298,18 @@ pub enum PrepareAction {
         rows: Vec<usize>,
         #[serde(default)]
         effects: Vec<u8>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        protected: Vec<String>,
     },
     /// Bring back what was on the mixer before.
     Undo { epoch: u64, review: u64 },
+}
+
+impl PrepareAction {
+    /// Whether it asks or changes the connected mixer.
+    pub fn uses_mixer(&self) -> bool {
+        !matches!(self, Self::Models | Self::Discard { .. })
+    }
 }
 
 /// Full local recall uses the same reviewed identity as selective recall.
@@ -2895,6 +2908,17 @@ impl Cmd {
             }
             _ => false,
         }
+    }
+
+    /// Whether it ends the connection that is there now.
+    pub fn leaves_mixer(&self) -> bool {
+        matches!(
+            self,
+            Self::Connect { .. }
+                | Self::ConnectDevice { .. }
+                | Self::Disconnect
+                | Self::Offline { .. }
+        )
     }
 
     /// Edits that must not arrive long after they were made.

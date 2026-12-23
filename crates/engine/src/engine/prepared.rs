@@ -4,23 +4,58 @@ use super::*;
 use crate::drivers::{OfflineDesk, OfflineEffect, OfflineModel, OfflineValues, OfflineWork};
 use openfader_core::StripFamily;
 
+mod files;
+mod send;
 mod transfer;
 pub(super) use transfer::{Review, Undo};
 
 /// How long to collect edits before they are written to the file.
-const SAVE_AFTER: Duration = Duration::from_millis(300);
+const SAVE_AFTER: Duration = Duration::from_secs(2);
+/// How often a comparison looks whether somebody still waits for it.
+const LOOK: Duration = Duration::from_millis(50);
+const LEFT: &str = "Stopped. Nothing was changed";
 
 /// What belongs to the prepared shows, beside the desk that is open.
 #[derive(Default)]
 pub(super) struct Prepared {
     /// Work of this run, and the only copy where nothing is kept on disk.
-    works: std::sync::Mutex<HashMap<(String, String), SavedWork>>,
+    works: std::sync::Mutex<HashMap<Model, SavedWork>>,
+    /// Work that is not in its file yet, because writing it failed.
+    unsaved: std::sync::Mutex<HashSet<Model>>,
+    /// Files that could not be used, and the names they are kept under.
+    aside: std::sync::Mutex<HashMap<Model, String>>,
     sequence: AtomicU64,
     pub(super) review: std::sync::Mutex<Option<Arc<Review>>>,
     pub(super) undo: std::sync::Mutex<Option<Arc<Undo>>>,
+    /// How many commands wait to change the connection.
+    waiting: tokio::sync::watch::Sender<usize>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+/// A driver, and one of its models.
+type Model = (String, String);
+
+/// As long as this is held, work on the mixer ends early.
+pub(super) struct Leaving<'a>(&'a tokio::sync::watch::Sender<usize>);
+
+impl Drop for Leaving<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count -= 1);
+    }
+}
+
+impl Prepared {
+    /// Somebody wants another connection, or none.
+    pub(super) fn leave(&self) -> Leaving<'_> {
+        self.waiting.send_modify(|count| *count += 1);
+        Leaving(&self.waiting)
+    }
+
+    fn leaving(&self) -> bool {
+        *self.waiting.borrow() > 0
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct SavedValues {
     /// Settings by strip key, so that they survive a change of the strip order.
     #[serde(default)]
@@ -29,7 +64,7 @@ struct SavedValues {
     effects: BTreeMap<u8, OfflineEffect>,
 }
 
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 struct SavedWork {
     version: u8,
     #[serde(default)]
@@ -94,96 +129,51 @@ impl Engine {
         self.offline_desk.read().unwrap().clone()
     }
 
-    fn prepared_file(&self, driver: &str, model: &str) -> Option<PathBuf> {
-        let plain = |name: &str| {
-            name.chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() {
-                        c.to_ascii_lowercase()
-                    } else {
-                        '-'
-                    }
-                })
-                .collect::<String>()
-        };
-        let dir = self.data_dir.as_ref()?.join("prepared");
-        Some(dir.join(format!("{}_{}.json", plain(driver), plain(model))))
-    }
-
-    fn saved_work(&self, driver: &str, model: &str) -> SavedWork {
-        let key = (driver.to_string(), model.to_string());
-        let mut works = self.prepared.works.lock().unwrap();
-        if let Some(work) = works.get(&key) {
-            return work.clone();
-        }
-        let raw = self
-            .prepared_file(driver, model)
-            .and_then(|file| std::fs::read(file).ok());
-        let work = raw
-            .and_then(|raw| serde_json::from_slice::<SavedWork>(&raw).ok())
-            .filter(|work| work.version == VERSION)
-            .unwrap_or_default();
-        works.insert(key, work.clone());
-        work
-    }
-
     fn prepared_work(&self, driver: &str, model: &str, topology: &[StripFamily]) -> OfflineWork {
         let open = self.offline_desk();
         if let Some(desk) = open.filter(|desk| desk.name() == driver && desk.model.id == model) {
             return desk.work();
         }
-        let saved = self.saved_work(driver, model);
+        // A file that cannot be read now is told where the shows are listed,
+        // and nothing is written over it.
+        let saved = self.saved_work(driver, model).unwrap_or_default();
         OfflineWork {
             taken: loaded_values(saved.taken, topology),
             edited: loaded_values(saved.edited, topology),
         }
     }
 
-    /// Store the work on one model. An empty one removes the file.
-    pub(super) fn keep_work(
+    /// Keep what was done on the open model, before the program ends.
+    pub fn save_prepared(&self) {
+        if let Some(desk) = self.offline_desk() {
+            self.keep_desk(&desk);
+        }
+    }
+
+    pub(super) fn keep_desk(&self, desk: &OfflineDesk) {
+        let topology = desk.plan().topology();
+        self.keep_or_tell(desk.name(), &desk.model.id, &desk.work(), &topology);
+    }
+
+    /// Store the work, and tell everybody once when that fails.
+    fn keep_or_tell(
         &self,
         driver: &str,
         model: &str,
         work: &OfflineWork,
         topology: &[StripFamily],
-    ) -> anyhow::Result<()> {
-        let saved = SavedWork {
-            version: VERSION,
-            taken: saved_values(&work.taken, topology),
-            edited: saved_values(&work.edited, topology),
-        };
-        // The lock also keeps an older save from landing after a newer one.
-        let mut works = self.prepared.works.lock().unwrap();
-        let empty = *work == OfflineWork::default();
-        let raw = serde_json::to_vec_pretty(&saved)?;
-        works.insert((driver.to_string(), model.to_string()), saved);
-        let Some(file) = self.prepared_file(driver, model) else {
-            return Ok(());
-        };
-        if empty {
-            return match std::fs::remove_file(&file) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-                _ => Ok(()),
-            };
-        }
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let part = file.with_extension("part");
-        std::fs::write(&part, raw)?;
-        std::fs::rename(&part, &file)?;
-        Ok(())
-    }
-
-    pub(super) fn keep_desk(&self, desk: &OfflineDesk) {
-        let kept = self.keep_work(
-            desk.name(),
-            &desk.model.id,
-            &desk.work(),
-            &desk.plan().topology(),
-        );
-        if let Err(error) = kept {
+    ) {
+        let key = (driver.to_string(), model.to_string());
+        let known = self.prepared.unsaved.lock().unwrap().contains(&key);
+        if let Err(error) = self.keep_work(driver, model, work, topology) {
             openfader_core::diagnostic!("engine: a prepared show was not saved: {error}");
+            if !known {
+                self.broadcast(Event::Error {
+                    message: format!("The show was not saved: {error}"),
+                    locked_by: None,
+                    ch: None,
+                });
+            }
         }
     }
 
@@ -202,11 +192,12 @@ impl Engine {
         let work = if fresh {
             OfflineWork::default()
         } else {
+            self.saved_work(driver, &model.id)?;
             self.prepared_work(driver, &model.id, &topology)
         };
         let target = format!("offline://{}", model.id);
         let id = model.id.clone();
-        let desk = Arc::new(OfflineDesk::new(model, plan, work.clone()).await?);
+        let desk = Arc::new(OfflineDesk::new(model, plan, work).await?);
         self.select_desk(
             driver,
             Some(&target),
@@ -216,7 +207,7 @@ impl Engine {
         .await?;
         if fresh {
             // After the switch, which stores what was open before.
-            self.keep_work(driver, &id, &work, &topology)?;
+            self.forget_work(driver, &id)?;
         }
         let mut edits = desk.edits();
         let desk = Arc::downgrade(&desk);
@@ -234,7 +225,9 @@ impl Engine {
                         .offline_desk()
                         .is_some_and(|open| Arc::ptr_eq(&open, &desk))
                     {
-                        engine.keep_desk(&desk);
+                        // Writing can take a while on a slow disk.
+                        let saved = tokio::task::spawn_blocking(move || engine.keep_desk(&desk));
+                        let _ = saved.await;
                     }
                 }
             });
@@ -254,15 +247,45 @@ impl Engine {
                 if let Some(desk) = open {
                     self.keep_desk(desk);
                 }
-                let saved = self.saved_work(driver, &id);
+                let (saved, problem) = match self.saved_work(driver, &id) {
+                    Ok(saved) => (saved, None),
+                    Err(error) => (SavedWork::default(), Some(error.to_string())),
+                };
+                let key = (driver.clone(), id.clone());
+                let aside = self.prepared.aside.lock().unwrap().get(&key).cloned();
+                let unsaved = self.prepared.unsaved.lock().unwrap().contains(&key);
                 rows.push(json!({
                     "driver": driver, "model": id, "label": label,
                     "edits": saved.edited.count(), "taken": saved.taken.count() > 0,
-                    "open": open.is_some(),
+                    "open": open.is_some(), "problem": problem, "aside": aside,
+                    "unsaved": unsaved,
                 }));
             }
         }
         json!({"ok": true, "models": rows})
+    }
+
+    /// Read from the mixer until somebody stops it or wants another
+    /// connection. Only for work that writes nothing to the mixer.
+    async fn while_wanted(
+        &self,
+        ask: &transfer::Ask<'_>,
+        epoch: u64,
+        work: impl Future<Output = anyhow::Result<Value>>,
+    ) -> anyhow::Result<Value> {
+        let driver = self.active_driver();
+        let stopped = async {
+            while !self.prepared.leaving()
+                && self.native_access(ask.writer, &driver, epoch, ask.request_id, false)
+            {
+                tokio::time::sleep(LOOK).await;
+            }
+        };
+        tokio::select! {
+            biased;
+            done = work => done,
+            () = stopped => Err(anyhow::anyhow!(LEFT)),
+        }
     }
 
     pub(super) async fn apply_prepare(
@@ -289,7 +312,7 @@ impl Engine {
                 PrepareAction::Models => Ok(self.prepared_models()),
                 PrepareAction::Discard { driver, model } => {
                     anyhow::ensure!(self.known(&driver), "This mixer is not known");
-                    let (model, plan) = self
+                    let (model, _) = self
                         .real_drv(&driver)
                         .offline_model(&model)
                         .ok_or_else(|| anyhow::anyhow!("This mixer is not known"))?;
@@ -299,25 +322,30 @@ impl Engine {
                             .is_some_and(|desk| desk.name() == driver && desk.model.id == model.id),
                         "Close this show first"
                     );
-                    let none = OfflineWork::default();
-                    self.keep_work(&driver, &model.id, &none, &plan.topology())?;
+                    self.forget_work(&driver, &model.id)?;
                     Ok(self.prepared_models())
                 }
                 PrepareAction::Take { epoch, replace } => {
-                    self.take_from_mixer(&ask, epoch, replace).await
+                    let taken = self.take_from_mixer(&ask, epoch, replace);
+                    self.while_wanted(&ask, epoch, taken).await
                 }
                 PrepareAction::Compare {
                     epoch,
                     model,
                     whole,
-                } => self.compare_prepared(&ask, epoch, &model, whole).await,
+                    protected,
+                } => {
+                    let compared = self.compare_prepared(&ask, epoch, &model, whole, &protected);
+                    self.while_wanted(&ask, epoch, compared).await
+                }
                 PrepareAction::Put {
                     epoch,
                     review,
                     rows,
                     effects,
+                    protected,
                 } => {
-                    self.put_prepared(&ask, epoch, review, (&rows, &effects), out)
+                    self.put_prepared(&ask, epoch, review, (&rows, &effects), &protected, out)
                         .await
                 }
                 PrepareAction::Undo { epoch, review } => {
