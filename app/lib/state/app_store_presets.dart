@@ -10,6 +10,8 @@ abstract interface class _AppStorePresetsContract {
   void _invalidatePresetOperations(String message);
   void _stopPresetRecalls(String message);
   Map<int, Set<String>> get _presetVerifiedFields;
+  set _verifiedBefore(Map<int, Set<String>> value);
+  bool _verifiedForGuard(int ch, String field);
   void _pollPresetRecalls(double now);
   void _observeInputPresetCatalogue();
   bool _recordParameterAuthority(
@@ -30,6 +32,18 @@ mixin _AppStorePresets on _AppStoreContext {
   // provenance are unknown, never independent readback proof.
   @override
   final Map<int, Set<String>> _presetVerifiedFields = {};
+
+  /// What was verified when a console setting changed.
+  @override
+  Map<int, Set<String>> _verifiedBefore = const {};
+
+  /// Good enough for an edit that names the value it replaces: the engine
+  /// compares that one with its own reading, and refuses what is out of date.
+  @override
+  bool _verifiedForGuard(int ch, String field) =>
+      _presetVerifiedFields[ch]?.contains(field) == true ||
+      engine.valueKept(ch, field) &&
+          _verifiedBefore[ch]?.contains(field) == true;
 
   @override
   bool _recordParameterAuthority(

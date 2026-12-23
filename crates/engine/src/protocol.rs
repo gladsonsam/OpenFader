@@ -1657,6 +1657,11 @@ pub enum Event {
     NativeControlsInvalidated {
         epoch: u64,
     },
+    /// Everything was read again after [`Event::NativeControlsInvalidated`]. A
+    /// value that was not sent since then does not exist any more.
+    NativeControlsRead {
+        epoch: u64,
+    },
     /// Provider-described controls shared by all sends to a destination.
     DestinationControls {
         #[serde(default)]
@@ -2364,6 +2369,7 @@ impl Event {
             Event::SyncEpoch { .. } => "sync_epoch",
             Event::LoadProgress { .. } => "load_progress",
             Event::NativeControlsInvalidated { .. } => "native_controls_invalidated",
+            Event::NativeControlsRead { .. } => "native_controls_read",
             Event::DestinationControls { .. } => "destination_controls",
             Event::DestinationChanges { .. } => "destination_changes",
             Event::InputProcessorResult { .. } => "input_processor_result",

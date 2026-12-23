@@ -725,6 +725,8 @@ impl Engine {
                     {
                         continue;
                     }
+                    // Set first, so there is no moment without either flag.
+                    engine.fx_refilling.store(true, Ordering::Release);
                     if engine.active_drv().fx_flavor() == FxFlavor::Numbered
                         && engine.fx_refill_requested.swap(false, Ordering::AcqRel)
                     {
@@ -736,6 +738,7 @@ impl Engine {
                             _ = engine.refresh_fx_cache() => {},
                         }
                     }
+                    engine.fx_refilling.store(false, Ordering::Release);
                 }
             });
         }

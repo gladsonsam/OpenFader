@@ -1942,13 +1942,13 @@ class MixerController extends ChangeNotifier {
     final engine = store.engine;
     final session = engine.session;
     final destination = store.mixerFaderDestination;
-    final access = store.controlAccessEpoch;
+    final access = store.levelAccessEpoch;
     final relationships = engine.outputRelationships;
     final pair = ch.channel == null ? null : _linkedPair(ch.channel!);
     return (position) {
       if (store.engine.session != session ||
           store.mixerFaderDestination != destination ||
-          store.controlAccessEpoch != access ||
+          store.levelAccessEpoch != access ||
           (!ch.master &&
               !store.engine.strips.any(
                 (s) => s.ch == ch.channel && s.key == ch.key,

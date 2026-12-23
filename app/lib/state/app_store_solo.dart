@@ -28,7 +28,7 @@ extension _SoloControls on _AppStoreContext {
       final pair = engine.stereoPairs.where((p) => p.contains(strip.ch));
       if (pair.length > 1 ||
           pair.any((p) => p.any((ch) =>
-              !engine.valueKnown(ch, 'link') ||
+              !engine.valueCurrent(ch, 'link') ||
               engine.params[ch]?['link'] != false ||
               ps.isPending(_maps, ch, 'link')))) {
         return false;

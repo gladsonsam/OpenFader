@@ -331,6 +331,10 @@ pub struct Engine {
     fx_cursor: AtomicU64,
     fx_tick: AtomicU64,
     fx_refill_requested: AtomicBool,
+    fx_refilling: AtomicBool,
+    /// The connection whose values are all read again after a console setting
+    /// changed, or 0.
+    reread: AtomicU64,
     sync_state: std::sync::Mutex<SyncState>,
     /// What a joining device gets without asking the mixer. Lock it last.
     known_frames: std::sync::Mutex<known_frames::KnownFrames>,
@@ -576,6 +580,8 @@ impl Engine {
             fx_cursor: AtomicU64::new(0),
             fx_tick: AtomicU64::new(0),
             fx_refill_requested: AtomicBool::new(false),
+            fx_refilling: AtomicBool::new(false),
+            reread: AtomicU64::new(0),
             sync_state: std::sync::Mutex::new(SyncState::default()),
             known_frames: std::sync::Mutex::default(),
             checking_desk: AtomicBool::new(false),
