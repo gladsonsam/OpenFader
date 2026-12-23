@@ -227,7 +227,7 @@ class MixerToolbar extends StatelessWidget {
                 Container(
                   width: 1,
                   height: AppDesign.space2xl,
-                  margin: const EdgeInsets.only(right: AppDesign.spaceXs),
+                  margin: const EdgeInsets.only(right: AppDesign.spaceMd),
                   color: ConsolePalette.of(context).line,
                 ),
               ],
@@ -360,6 +360,11 @@ class MixerToolbar extends StatelessWidget {
       compact: compact,
       onHome: onHome,
       homeLabel: homeLabel,
+      startsWithKey:
+          readoutContent == null &&
+          pageTitle == null &&
+          _paged(context) &&
+          _page() != null,
       readout: Stack(
         fit: StackFit.expand,
         children: [
@@ -597,8 +602,12 @@ class MixerBarFrame extends StatelessWidget {
     required this.homeLabel,
     required this.readout,
     required this.actions,
+    this.startsWithKey = false,
   });
   final bool compact;
+
+  /// The readout begins with a key, which has its own space around the icon.
+  final bool startsWithKey;
   final VoidCallback? onHome;
   final String homeLabel;
   final Widget readout;
@@ -627,8 +636,9 @@ class MixerBarFrame extends StatelessWidget {
             gap,
             Expanded(
               child: Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
+                padding: EdgeInsets.only(
+                  left: startsWithKey ? 0 : AppDesign.spaceMd,
+                  right: AppDesign.spaceMd,
                 ),
                 height: AppDesign.touchTarget,
                 decoration: BoxDecoration(
@@ -1125,40 +1135,47 @@ class _SelectedLevelState extends State<_SelectedLevel> {
         AppDesign.minorText,
         color: p.mutedText,
       ).copyWith(height: 1);
-      // The small line keeps its place while it is empty.
+      // Alone it stands in the middle of the bar.
       Widget lane(String? over, Widget child, CrossAxisAlignment side) =>
-          Column(
-            crossAxisAlignment: side,
-            children: [
-              Expanded(
-                child: Align(
-                  alignment: Alignment.bottomLeft,
-                  widthFactor: 1,
-                  child: Text(
-                    over ?? '',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: small,
+          over == null
+          ? Align(
+              alignment: side == CrossAxisAlignment.end
+                  ? Alignment.centerRight
+                  : Alignment.centerLeft,
+              widthFactor: 1,
+              child: child,
+            )
+          : Column(
+              crossAxisAlignment: side,
+              children: [
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.bottomLeft,
+                    widthFactor: 1,
+                    child: Text(
+                      over,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: small,
+                    ),
                   ),
                 ),
-              ),
-              SizedBox(
-                height: AppDesign.spaceLg + AppDesign.spaceXs,
-                child: Align(
-                  alignment: side == CrossAxisAlignment.end
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
-                  widthFactor: 1,
-                  child: child,
+                SizedBox(
+                  height: AppDesign.spaceLg + AppDesign.spaceXs,
+                  child: Align(
+                    alignment: side == CrossAxisAlignment.end
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
+                    widthFactor: 1,
+                    child: child,
+                  ),
                 ),
-              ),
-              const SizedBox(height: AppDesign.spaceSm),
-            ],
-          );
+                const SizedBox(height: AppDesign.spaceSm),
+              ],
+            );
       final channel = widget.channel;
       return Row(
         children: [
-          const SizedBox(width: AppDesign.spaceXs),
           Expanded(
             child: lane(
               widget.page,
@@ -1182,7 +1199,6 @@ class _SelectedLevelState extends State<_SelectedLevel> {
             value,
             CrossAxisAlignment.end,
           ),
-          const SizedBox(width: AppDesign.spaceXs),
         ],
       );
     }
@@ -1316,9 +1332,13 @@ class SelectedControlReadout extends StatelessWidget {
           hint: data.onEdit == null ? null : 'Activate to type a value',
           child: InkWell(
             onTap: data.onEdit,
-            child: Center(
+            child: Align(
+              alignment: compact ? Alignment.centerRight : Alignment.center,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: compact
+                    ? CrossAxisAlignment.end
+                    : CrossAxisAlignment.center,
                 children: [
                   FittedBox(
                     fit: BoxFit.scaleDown,
@@ -1342,28 +1362,29 @@ class SelectedControlReadout extends StatelessWidget {
           ),
         ),
       ),
-      Expanded(
-        child: compact || connectionName.isEmpty
-            ? const SizedBox.shrink()
-            : InkWell(
-                onTap: onConnection,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      connectionName,
-                      maxLines: 1,
-                      style: mixerType(
-                        context,
-                        compact ? 11 : 13,
-                        color: ConsolePalette.of(context).text,
+      if (!compact)
+        Expanded(
+          child: connectionName.isEmpty
+              ? const SizedBox.shrink()
+              : InkWell(
+                  onTap: onConnection,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        connectionName,
+                        maxLines: 1,
+                        style: mixerType(
+                          context,
+                          13,
+                          color: ConsolePalette.of(context).text,
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-      ),
+        ),
     ],
   );
 }
