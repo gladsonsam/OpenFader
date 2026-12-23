@@ -480,7 +480,9 @@ class _GroupsState extends State<_Groups> {
                     onTap: enabled ? () => _choose(anchor, target) : null,
                   ),
                 ),
-                if (fresh != null && fresh.offsets.length > 1)
+                if (fresh == null && busy)
+                  _heldSlider(target)
+                else if (fresh != null && fresh.offsets.length > 1)
                   ValueListenableBuilder<double>(
                     key: ObjectKey(fresh),
                     valueListenable: offset,
@@ -569,6 +571,23 @@ class _GroupsState extends State<_Groups> {
         ),
     ];
   }
+
+  /// Keeps the place of the slider while the levels are read.
+  Widget _heldSlider(MonitorGroup target) => ConsoleSlider(
+    headed: true,
+    label: 'Level',
+    semanticLabel: '${target.name} relative level',
+    text: '0 dB',
+    format: (_) => '0 dB',
+    value: 0,
+    min: 0,
+    max: 1,
+    fillFromStart: true,
+    resetEnabled: false,
+    enabled: false,
+    onFocus: () {},
+    onChanged: (_) {},
+  );
 
   Widget _slider(MonitorGroupCapture fresh, double delta, bool enabled) {
     final steps = fresh.offsets;
