@@ -689,7 +689,7 @@ class _Box extends StatelessWidget {
             child: ConsoleMoreBelow(
               surface: ConsolePalette.of(context).well,
               child: SingleChildScrollView(
-                child: ConnectionRows(
+                child: ConsoleSectionColumn(
                   children: [for (final row in rows) _mixer(row)],
                 ),
               ),
@@ -810,8 +810,16 @@ class _ManualAddDialog extends StatefulWidget {
 class _ManualAddDialogState extends State<_ManualAddDialog> {
   final _addr = TextEditingController();
   final _name = TextEditingController();
-  String? _error;
   MixerType _mixerType = MixerType.automatic;
+
+  /// Why this cannot be added yet. Told when the key is used, over the dialog,
+  /// so nothing in it moves.
+  String? get _problem {
+    final addr = _addr.text.trim();
+    if (addr.isEmpty) return 'Enter an address first.';
+    if (JoinLink.matches(addr) || _mixerType == MixerType.server) return null;
+    return _validHost(addr) ? null : 'This is not an address or a name.';
+  }
 
   @override
   void dispose() {
@@ -821,6 +829,13 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
   }
 
   void _submit() {
+    if (_problem case final problem?) {
+      showConsoleNotice(
+        context,
+        ConsoleNotice(problem, icon: Icons.block, problem: true),
+      );
+      return;
+    }
     final addr = _addr.text.trim();
     if (JoinLink.matches(addr)) {
       Navigator.pop(context);
@@ -828,16 +843,8 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
       return;
     }
     if (_mixerType == MixerType.server) {
-      if (addr.isEmpty) {
-        setState(() => _error = 'Enter the server IP address or hostname.');
-        return;
-      }
       Navigator.pop(context);
       widget.onConnectServer?.call(addr);
-      return;
-    }
-    if (!_validHost(addr)) {
-      setState(() => _error = 'Enter a valid IP address or hostname.');
       return;
     }
     widget.onSubmit(addr, _name.text.trim(), _mixerType);
@@ -853,48 +860,40 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
         // Scrolls where a keyboard leaves too little room.
         Flexible(
           child: SingleChildScrollView(
-            child: ConnectionRows(
+            child: ConsoleSectionColumn(
               children: [
                 MixerTypeRow(
                   value: _mixerType,
                   includeServer: widget.onConnectServer != null,
-                  onChanged: (type) => setState(() {
-                    _mixerType = type;
-                    _error = null;
-                  }),
+                  onChanged: (type) => setState(() => _mixerType = type),
                 ),
-                MixerFieldRow(
+                ConsoleFieldRow(
                   label: 'Address',
                   hint: 'IP, name or join link',
                   controller: _addr,
                   keyboardType: TextInputType.url,
-                  onChanged: (_) {
-                    if (_error != null) setState(() => _error = null);
-                  },
                   onSubmitted: submit,
                 ),
                 if (_mixerType != MixerType.server)
-                  MixerFieldRow(
+                  ConsoleFieldRow(
                     label: 'Name',
                     hint: 'Optional',
                     controller: _name,
                     onSubmitted: submit,
                   ),
-                // Its line is kept, so nothing moves when it comes or goes.
-                ConsoleStatusLine(
-                  _error,
-                  role: ConsoleTextRole.body,
-                  tone: ConsoleTextTone.danger,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppDesign.spaceMd,
-                    vertical: AppDesign.spaceSm,
-                  ),
-                ),
               ],
             ),
           ),
         ),
-        ConsoleKey(label: 'Add mixer', section: true, onPressed: _submit),
+        ValueListenableBuilder(
+          valueListenable: _addr,
+          builder: (context, _, _) => ConsoleKey(
+            label: 'Add mixer',
+            section: true,
+            onPressed: _problem == null ? _submit : null,
+            unavailableReason: _problem,
+          ),
+        ),
       ],
     );
   }

@@ -8,6 +8,8 @@ export 'density.dart';
 export 'motion.dart';
 export 'controls/console_button.dart';
 export 'controls/console_choice_grid.dart';
+export 'controls/console_check_row.dart';
+export 'controls/console_field_row.dart';
 export 'controls/console_key.dart';
 export 'controls/console_action_group.dart';
 export 'controls/console_icon_button.dart';

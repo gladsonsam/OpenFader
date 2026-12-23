@@ -495,7 +495,9 @@ class _WindowCorner extends StatelessWidget {
   const _WindowCorner(this.page, {required this.onOpen, required this.child});
 
   @override
-  Widget build(BuildContext context) => onOpen == null
+  Widget build(BuildContext context) =>
+      onOpen == null ||
+          MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint
       ? child
       : Stack(
           fit: StackFit.passthrough,

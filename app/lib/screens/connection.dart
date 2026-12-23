@@ -26,29 +26,6 @@ enum MixerType {
   );
 }
 
-/// The rows of [ConsoleSections] that belong together, such as a list that
-/// scrolls inside a panel.
-class ConnectionRows extends StatelessWidget {
-  final List<Widget> children;
-  const ConnectionRows({super.key, required this.children});
-
-  @override
-  Widget build(BuildContext context) {
-    final line = ConsolePalette.of(context).line;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (index, child) in children.indexed) ...[
-          if (index > 0)
-            ColoredBox(color: line, child: const SizedBox(height: 1)),
-          child,
-        ],
-      ],
-    );
-  }
-}
-
 /// Names a list of mixers and holds the key that searches for them. The key
 /// shows the search while it runs.
 class MixerListTitle extends StatelessWidget {
@@ -105,8 +82,8 @@ class MixerListTitle extends StatelessWidget {
         label: 'Find mixers',
         section: true,
         width: AppDesign.touchTarget + AppDesign.spaceSm,
-        onPressed: searching ? null : onSearch,
-        unavailableReason: 'Searching…',
+        // It stays lit while it turns.
+        onPressed: searching ? () {} : onSearch,
         glyph: searching
             ? const SizedBox.square(
                 dimension: AppDesign.iconSize,
@@ -247,72 +224,6 @@ class MixerTypeRow extends StatelessWidget {
         (type, type.label),
     ],
     onChanged: onChanged,
-  );
-}
-
-/// A field behind its name, in line with [MixerTypeRow].
-class MixerFieldRow extends StatelessWidget {
-  final String label;
-  final String hint;
-  final TextEditingController controller;
-  final TextInputType? keyboardType;
-  final ValueChanged<String>? onChanged;
-  final ValueChanged<String> onSubmitted;
-
-  /// A key behind it.
-  final Widget? end;
-  const MixerFieldRow({
-    super.key,
-    required this.label,
-    this.hint = '',
-    required this.controller,
-    this.keyboardType,
-    this.onChanged,
-    required this.onSubmitted,
-    this.end,
-  });
-
-  @override
-  Widget build(BuildContext context) => ConsoleSectionRow(
-    children: [
-      Container(
-        width: AppDesign.touchTarget * 2,
-        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-        alignment: Alignment.centerLeft,
-        child: ExcludeSemantics(
-          child: ConsoleText(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ),
-      Expanded(
-        child: Center(
-          child: Semantics(
-            label: label,
-            child: TextField(
-              controller: controller,
-              keyboardType: keyboardType,
-              autocorrect: false,
-              textAlignVertical: TextAlignVertical.center,
-              style: consoleTextStyle(context, ConsoleTextRole.controlLabel),
-              decoration: InputDecoration(
-                hintText: hint,
-                isDense: true,
-                filled: false,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-              ),
-              onChanged: onChanged,
-              onSubmitted: onSubmitted,
-            ),
-          ),
-        ),
-      ),
-      ?end,
-    ],
   );
 }
 
@@ -530,7 +441,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                             ? null
                             : (type) => setState(() => _mixerType = type),
                       ),
-                      MixerFieldRow(
+                      ConsoleFieldRow(
                         label: 'Address',
                         hint: '192.168.1.120',
                         controller: _ipCtl,

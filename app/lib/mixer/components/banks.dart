@@ -165,41 +165,30 @@ Future<void> showMixTools(
                   builder: (_, groups) => FutureBuilder<SendTapMenu?>(
                       future: tapMenu,
                       builder: (_, taps) => SingleChildScrollView(
-                              child: Padding(
-                            padding: const EdgeInsets.all(AppDesign.spaceSm),
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: AppDesign.spaceMd),
-                                      child: ConsoleText(controller.master.name,
-                                          role: ConsoleTextRole.sectionTitle,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis)),
-                                  const SizedBox(height: AppDesign.spaceSm),
-                                  for (final (label, icon, action)
-                                      in store.connectionEpoch == epoch
-                                          ? tools(copy.data, groups.data,
-                                              taps.data)
-                                          : tools(null, null, null))
-                                    Semantics(
-                                        hint: action == null
-                                            ? 'Not for this mix'
-                                            : null,
-                                        child: Padding(
-                                            padding: const EdgeInsets.only(
-                                                bottom: AppDesign.spaceXs),
-                                            child: ConsoleNavigationTile(
-                                                label: label,
-                                                leading: Icon(icon),
-                                                showChevron: false,
-                                                onTap: action == null
-                                                    ? null
-                                                    : () => Navigator.pop(
-                                                        panel, action)))),
-                                ]),
-                          )))))),
+                              child: ConsoleSectionColumn(children: [
+                            Padding(
+                                padding: AppDesign.panelPadding,
+                                child: ConsoleText(controller.master.name,
+                                    role: ConsoleTextRole.sectionTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis)),
+                            for (final (label, icon, action)
+                                in store.connectionEpoch == epoch
+                                    ? tools(copy.data, groups.data, taps.data)
+                                    : tools(null, null, null))
+                              ConsoleKey(
+                                  label: label,
+                                  icon: icon,
+                                  section: true,
+                                  height: AppDesign.controlHeight,
+                                  width: double.infinity,
+                                  // Keeps the names at the left.
+                                  trailing: const SizedBox.shrink(),
+                                  unavailableReason: 'Not for this mix',
+                                  onPressed: action == null
+                                      ? null
+                                      : () => Navigator.pop(panel, action)),
+                          ])))))),
       width: 222);
   if (open != null && context.mounted && store.connectionEpoch == epoch) {
     await open();

@@ -127,6 +127,7 @@ class ChoiceBar extends StatelessWidget {
       IconData icon,
       void Function(BuildContext anchor) onTap, {
       String? reason,
+      String? short,
       bool on = false,
       ConsoleKeyTone tone = ConsoleKeyTone.accent,
     }) => Expanded(
@@ -134,6 +135,7 @@ class ChoiceBar extends StatelessWidget {
         builder: (anchor) {
           return _PictureKey(
             label: label,
+            short: short,
             picture: Icon(icon, size: AppDesign.iconSize),
             on: on,
             tone: tone,
@@ -159,6 +161,7 @@ class ChoiceBar extends StatelessWidget {
           child: Builder(
             builder: (anchor) => _PictureKey(
               label: busy ? 'Changing' : 'Chosen',
+              short: busy ? 'Busy' : null,
               spoken: busy
                   ? 'Changing ${progress.done + 1} of ${progress.all}'
                   : '$count chosen',
@@ -237,7 +240,7 @@ class ChoiceBar extends StatelessWidget {
         reason: muteReason,
       ),
       if (onSettings case final open?)
-        key('Settings', Icons.tune, (_) => open(), reason: none),
+        key('Settings', short: 'Edit', Icons.tune, (_) => open(), reason: none),
       key('Undo', Icons.undo, (_) async {
         final error = await choice.undo();
         if (context.mounted) _say(context, error);
@@ -418,6 +421,9 @@ class _SharedSettingsBarState extends State<SharedSettingsBar> {
 class _PictureKey extends StatelessWidget {
   final String label;
   final String? spoken, reason;
+
+  /// Where [label] does not fit.
+  final String? short;
   final Widget picture;
   final bool on;
 
@@ -429,6 +435,7 @@ class _PictureKey extends StatelessWidget {
     required this.label,
     this.spoken,
     this.reason,
+    this.short,
     required this.picture,
     this.on = false,
     this.dim = false,
@@ -448,7 +455,7 @@ class _PictureKey extends StatelessWidget {
         tone: tone,
         foreground: dim && p.isLight ? p.disabledText : null,
         expand: true,
-        horizontalPadding: AppDesign.spaceXs / 2,
+        horizontalPadding: 0,
         height: AppDesign.touchTarget,
         onPressed: onPressed,
         glyph: Column(
@@ -458,7 +465,10 @@ class _PictureKey extends StatelessWidget {
               height: AppDesign.space2xl - AppDesign.spaceXs,
               child: Center(child: picture),
             ),
-            ConsoleFitText([label], style: AppDesign.type(AppDesign.minorText)),
+            ConsoleFitText([
+              label,
+              ?short,
+            ], style: AppDesign.type(AppDesign.minorText)),
           ],
         ),
       ),

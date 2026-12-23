@@ -380,3 +380,43 @@ class ConsoleKey extends StatelessWidget {
     );
   }
 }
+
+/// A square key with only an icon at the end of a [ConsoleSectionRow].
+class ConsoleIconKey extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final Color? foreground;
+  final bool on;
+  final ConsoleKeyTone tone;
+  final String? unavailableReason;
+
+  /// Of its row, where that is not one touch target high.
+  final double? height;
+  const ConsoleIconKey({
+    this.height,
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.onPressed,
+    this.foreground,
+    this.on = false,
+    this.tone = ConsoleKeyTone.neutral,
+    this.unavailableReason,
+  });
+
+  @override
+  Widget build(BuildContext context) => ConsoleKey(
+    label: label,
+    section: true,
+    width: AppDesign.touchTarget + AppDesign.spaceSm,
+    height: height,
+    horizontalPadding: 0,
+    foreground: foreground,
+    on: on,
+    tone: tone,
+    onPressed: onPressed,
+    unavailableReason: unavailableReason,
+    glyph: Icon(icon, size: AppDesign.iconSize),
+  );
+}

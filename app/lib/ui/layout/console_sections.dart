@@ -35,19 +35,40 @@ class ConsoleSections extends StatelessWidget {
         color: p.well,
         borderRadius: corners,
         clipBehavior: Clip.antiAlias,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final (index, child) in children.indexed) ...[
-              if (index > 0) ColoredBox(color: p.line, child: const SizedBox(height: 1)),
-              child,
-            ],
-          ],
-        ),
+        child: ConsoleSectionColumn(children: children),
       ),
     );
   }
+}
+
+/// The hairline between two sections or two rows of a list in one.
+class ConsoleSectionLine extends StatelessWidget {
+  const ConsoleSectionLine({super.key});
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: ConsolePalette.of(context).line,
+    child: const SizedBox(height: 1),
+  );
+}
+
+/// Rows of [ConsoleSections] that belong together, such as a list that scrolls
+/// inside a panel.
+class ConsoleSectionColumn extends StatelessWidget {
+  final List<Widget> children;
+  const ConsoleSectionColumn({super.key, required this.children});
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final (index, child) in children.indexed) ...[
+        if (index > 0) const ConsoleSectionLine(),
+        child,
+      ],
+    ],
+  );
 }
 
 /// Keys side by side in one section. Each child is an [Expanded] or has a
