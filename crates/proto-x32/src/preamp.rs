@@ -4,11 +4,13 @@
 //! the index again just before, so that a change of the source at the console
 //! cannot send it to another preamp.
 use crate::{
+    headamp_table::read_indexes,
     mapping::{fam_of, ha_index_addr, Mapping, WireKind},
     X32Driver,
 };
-use anyhow::ensure;
+use anyhow::{ensure, Context};
 use openfader_core::{ParamValue, StripId};
+use openfader_transport::edit;
 use std::collections::BTreeMap;
 
 /// The strip was read, and its source has no preamp to control.
@@ -22,6 +24,13 @@ impl std::fmt::Display for NoPreamp {
 }
 
 impl std::error::Error for NoPreamp {}
+
+/// What a gain edit needs to know about its input.
+struct GainScope {
+    source: ParamValue,
+    index: i32,
+    members: Vec<StripId>,
+}
 
 fn headamp_mapping(index: i32) -> anyhow::Result<(Mapping, Mapping)> {
     anyhow::ensure!(
@@ -42,6 +51,17 @@ fn headamp_mapping(index: i32) -> anyhow::Result<(Mapping, Mapping)> {
 }
 
 impl X32Driver {
+    /// The source of an input and the preamp behind it, read at the same time.
+    async fn preamp_route(&self, strip: StripId) -> anyhow::Result<(ParamValue, i32)> {
+        let (source, index) = tokio::join!(self.source_label(strip), self.read_ha_index(strip));
+        let source = source?;
+        ensure!(
+            source != ParamValue::Text("OFF".into()),
+            NoPreamp("The input source is off.".into())
+        );
+        Ok((source, self.headamp(index?)?))
+    }
+
     /// Resolve the routed headamp index for a channel/aux strip.
     /// `-1` (internal source) and non-channel strips are unavailable,
     /// never derived from the channel number.
@@ -174,17 +194,15 @@ impl X32Driver {
     /// headamp is routed (the engine omits the value, never invents one).
     pub async fn preamp_display(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {
         let session = self.session()?;
-        let source = self.source_label(strip).await?;
-        let index = self.resolve_headamp(strip).await?;
-        let (gain, phantom) = headamp_mapping(index)?;
+        let route = self.preamp_route(strip).await?;
+        let (gain, phantom) = headamp_mapping(route.1)?;
         let value = match param {
             "gain" => self.read(&gain).await,
             "phantom" => self.read(&phantom).await,
             _ => anyhow::bail!("x32: unknown preamp parameter"),
         }?;
         ensure!(
-            self.resolve_headamp(strip).await? == index
-                && self.source_label(strip).await? == source,
+            self.preamp_route(strip).await? == route,
             "x32: input source changed during preamp read"
         );
         self.ensure_current(&session)?;
@@ -197,7 +215,14 @@ impl X32Driver {
 
     /// Every strip consuming the same physical headamp is affected, even
     /// when the strips have different source labels or are not linked.
-    pub async fn preamp_control_members(&self, strip: StripId) -> anyhow::Result<Vec<StripId>> {
+    pub async fn preamp_control_members(
+        &self,
+        strip: StripId,
+        param: &str,
+    ) -> anyhow::Result<Vec<StripId>> {
+        if param == "gain" {
+            return Ok(self.gain_members(strip).await?.members);
+        }
         let index = self.resolve_headamp(strip).await?;
         let mut members = self.linked_members_now(strip).await?;
         let strips: Vec<_> = (0..40).map(StripId).collect();
@@ -220,6 +245,62 @@ impl X32Driver {
         );
         members.sort_by_key(|member| member.0);
         Ok(members)
+    }
+
+    /// Every strip that a gain edit affects, and the route of the edited one,
+    /// which is always read. The moves of one gesture share what the other
+    /// inputs go by. It only decides whose access is checked.
+    async fn gain_members(&self, strip: StripId) -> anyhow::Result<GainScope> {
+        let (session, table) = {
+            let link = self.link.read().unwrap();
+            let link = link.as_ref().context("x32: not connected")?;
+            (link.session.clone(), link.headamps.clone())
+        };
+        let (route, linked) =
+            tokio::join!(self.preamp_route(strip), self.linked_members_now(strip));
+        let (source, index) = route?;
+        let mut members = linked?;
+        let made = edit::made().filter(|_| !session.logging_writes());
+        let own = (usize::from(strip.0), index);
+        let known = || made.and_then(|made| table.known(made, own, &session.silence()));
+        let indexes = match known() {
+            Some(indexes) => indexes,
+            None => {
+                let _turn = match made {
+                    Some(_) => {
+                        let turn = table.turn.lock();
+                        tokio::time::timeout(edit::EDIT_LIMIT, turn).await.ok()
+                    }
+                    None => None,
+                };
+                let indexes = match known() {
+                    Some(indexes) => indexes,
+                    None => {
+                        let begun = table.begin();
+                        let indexes = read_indexes(&session).await?;
+                        table.keep(begun, indexes);
+                        indexes
+                    }
+                };
+                ensure!(
+                    self.preamp_route(strip).await? == (source.clone(), index),
+                    "x32: routed headamp changed while resolving affected strips"
+                );
+                indexes
+            }
+        };
+        self.ensure_current(&session)?;
+        for (member, routed) in (0..).map(StripId).zip(indexes) {
+            if routed == index && !members.contains(&member) {
+                members.push(member);
+            }
+        }
+        members.sort_by_key(|member| member.0);
+        Ok(GainScope {
+            source,
+            index,
+            members,
+        })
     }
 
     /// Guarded write: the caller's captured `source` must still match
@@ -290,25 +371,46 @@ impl X32Driver {
         let headamp = format!("/headamp/{captured_headamp:03}");
         let _guard = self.setting_guard(&session, &headamp).await;
         self.ensure_current(&session)?;
-        let index = self.resolve_headamp(strip).await?;
-        ensure!(
-            index == captured_headamp && self.source_label(strip).await? == *captured_source,
-            "Input source or physical headamp changed; reopen the control."
-        );
-        let members = self.preamp_control_members(strip).await?;
-        check(&members)?;
-        ensure!(
-            self.preamp_control_members(strip).await? == members,
-            "x32: shared headamp membership changed; reopen the control"
-        );
-        ensure!(
-            self.resolve_headamp(strip).await? == captured_headamp
-                && self.source_label(strip).await? == *captured_source,
-            "Input source or physical headamp changed; reopen the control."
-        );
+        let members = if param == "gain" {
+            let captured = |scope: &GainScope| -> anyhow::Result<()> {
+                ensure!(
+                    scope.index == captured_headamp && scope.source == *captured_source,
+                    "Input source or physical headamp changed; reopen the control."
+                );
+                Ok(())
+            };
+            let scope = self.gain_members(strip).await?;
+            captured(&scope)?;
+            check(&scope.members)?;
+            let again = self.gain_members(strip).await?;
+            captured(&again)?;
+            ensure!(
+                again.members == scope.members,
+                "x32: shared headamp membership changed; reopen the control"
+            );
+            again.members
+        } else {
+            ensure!(
+                self.resolve_headamp(strip).await? == captured_headamp
+                    && self.source_label(strip).await? == *captured_source,
+                "Input source or physical headamp changed; reopen the control."
+            );
+            let members = self.preamp_control_members(strip, param).await?;
+            check(&members)?;
+            ensure!(
+                self.preamp_control_members(strip, param).await? == members,
+                "x32: shared headamp membership changed; reopen the control"
+            );
+            ensure!(
+                self.resolve_headamp(strip).await? == captured_headamp
+                    && self.source_label(strip).await? == *captured_source,
+                "Input source or physical headamp changed; reopen the control."
+            );
+            members
+        };
         self.ensure_current(&session)?;
         check(&members)?;
-        let (gain, phantom) = headamp_mapping(index)?;
+        let (gain, phantom) = headamp_mapping(captured_headamp)?;
         let m = if param == "gain" { gain } else { phantom };
         let ok = |read: &ParamValue| match (&value, read) {
             // 0.5 dB steps: tolerate one desk quantum.
