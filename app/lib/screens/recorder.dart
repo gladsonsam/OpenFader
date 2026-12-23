@@ -66,25 +66,21 @@ abstract class RecorderStore extends ChangeNotifier {
   );
 }
 
-/// What went wrong with a recording and what to do, without the words of the
-/// recorder itself.
+/// What went wrong with a recording, without the words of the recorder itself.
+/// Short enough for two lines beside a key on a phone.
 String _captureProblem(String error) {
   final low = error.toLowerCase();
-  final cause = low.contains('queue overflow')
-      ? 'Recording stopped: this computer could not keep up.'
+  return low.contains('queue overflow')
+      ? 'Recording stopped: computer too slow.'
       : low.contains('channel layout')
-      ? 'Recording stopped: the audio interface changed its inputs.'
+      ? 'Recording stopped: audio inputs changed.'
       : low.contains('device failed')
-      ? 'Recording stopped: the audio interface was lost.'
+      ? 'Recording stopped: audio interface lost.'
       : low.contains('interrupted')
       ? 'The recording was interrupted.'
       : low.contains('recover take')
-      ? 'Recording stopped: the take could not be saved in full.'
-      : null;
-  if (cause == null) return 'Recording problem: $error';
-  return low.contains('recover take')
-      ? '$cause Recover the take under Playback, Takes.'
-      : cause;
+      ? 'Recording stopped: take not saved in full.'
+      : 'Recording problem: $error';
 }
 
 String? _inputWarning(Object? value) {
@@ -1654,6 +1650,19 @@ class _RecorderPageState extends State<RecorderPage> {
     ),
   );
 
+  /// Opens Takes on the take that a failed recording left behind.
+  void _openFailedTake() {
+    final id = store.state['selected_take_id'];
+    final unfinished = store.takes.where((t) => t['complete'] != true).toList()
+      ..sort((a, b) => _takeTimestamp(b).compareTo(_takeTimestamp(a)));
+    // The list of takes can be older than the failure.
+    _openTakes(
+      id is String && !_takeAvailable(id)
+          ? id
+          : unfinished.firstOrNull?['id'] as String?,
+    );
+  }
+
   Future<void> _openTakes(String? currentId) async {
     final s = store.state;
     final live = s['input_mode'] == 'live' && s['transport'] == 'stopped';
@@ -2358,14 +2367,17 @@ class _RecorderPageState extends State<RecorderPage> {
             keys,
             if (tight) ...[
               ConsoleSectionRow(children: transportKeys),
-              // Leaves the pages and the transport free under a notice.
-              ConsoleNoticeSlot(child: ConsoleSectionRow(children: takeKeys)),
+              ConsoleSectionRow(children: takeKeys),
             ] else
               ConsoleSectionRow(children: [...transportKeys, ...takeKeys]),
           ],
         );
       }
 
+      final deviceName = device != null
+          ? '${device['name']}'
+          : 'No audio interface';
+      final dropouts = (s['xruns'] as num?)?.toInt() ?? 0;
       final Widget body;
       if (!playbackView) {
         final monitorState = RecorderMonitorSummary.fromState(s);
@@ -2396,11 +2408,9 @@ class _RecorderPageState extends State<RecorderPage> {
                 ),
               ),
               RecorderStatusBar(
-                device: device != null
-                    ? '${device['name']}'
-                    : 'No audio interface',
+                device: deviceName,
                 note: note,
-                dropouts: (s['xruns'] as num?)?.toInt() ?? 0,
+                dropouts: dropouts,
                 monitor: recorderMonitorSupported(s) ? monitorState : null,
                 onMonitor: store.connected
                     ? () => showRecorderSetup(
@@ -2413,36 +2423,62 @@ class _RecorderPageState extends State<RecorderPage> {
             ],
           ),
         );
-      } else if (take == null && !soundcheck && !recovery) {
-        body = _emptyWorkspace(store.connected ? recordReason : null);
       } else {
+        final status = RecorderStatusBar(
+          device: deviceName,
+          note: null,
+          dropouts: dropouts,
+        );
         body = Padding(
           padding: const EdgeInsets.all(AppDesign.spaceMd),
           child: ConsoleSections(
             children: [
               Expanded(
-                child: RecorderArrangement(
-                  store: store,
-                  previewTakeId: previewId,
-                  enlargeWaveforms: _enlargeWaveforms,
-                  fitRequest: _fitTimelineRequest,
-                  zoomRequest: _zoomTimelineRequest,
-                  followRequest: _followTimelineRequest,
-                  takeName:
-                      _draftName ?? (take != null ? _takeName(take) : null),
-                  loopStartFrame: _loopTake == previewId ? _loopStart : null,
-                  loopEndFrame: _loopTake == previewId ? _loopEnd : null,
-                  onLoopSelection: (start, end, total) => setState(() {
-                    _loopStart = start;
-                    _loopEnd = end;
-                    _loopTake = store.state['selected_take_id'];
-                  }),
-                ),
+                child: take == null && !soundcheck && !recovery
+                    ? _emptyWorkspace()
+                    : RecorderArrangement(
+                        store: store,
+                        previewTakeId: previewId,
+                        enlargeWaveforms: _enlargeWaveforms,
+                        fitRequest: _fitTimelineRequest,
+                        zoomRequest: _zoomTimelineRequest,
+                        followRequest: _followTimelineRequest,
+                        takeName:
+                            _draftName ??
+                            (take != null ? _takeName(take) : null),
+                        loopStartFrame: _loopTake == previewId
+                            ? _loopStart
+                            : null,
+                        loopEndFrame: _loopTake == previewId ? _loopEnd : null,
+                        onLoopSelection: (start, end, total) => setState(() {
+                          _loopStart = start;
+                          _loopEnd = end;
+                          _loopTake = store.state['selected_take_id'];
+                        }),
+                      ),
               ),
+              // On a phone every key above stays free under a notice.
+              tight
+                  ? ConsoleNoticeSlot(
+                      corners: BorderRadius.vertical(
+                        bottom: ConsoleSections.corners.bottomLeft,
+                      ),
+                      child: status,
+                    )
+                  : status,
             ],
           ),
         );
       }
+
+      // Only the recorder computer can recover a take, and only once.
+      final canRecover =
+          store.connected &&
+          store.canAdminRemote &&
+          store.error == null &&
+          s['control_error'] == null &&
+          !_takeAvailable('${s['selected_take_id']}') &&
+          '${s['capture_error']}'.toLowerCase().contains('recover take');
 
       // What comes and goes lies over the tracks and moves nothing.
       final notes = <Widget>[
@@ -2478,16 +2514,10 @@ class _RecorderPageState extends State<RecorderPage> {
               tone: ConsoleTextTone.muted,
             ),
           ),
-        if (playbackView && (s['xruns'] as num? ?? 0) > 0)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXl),
-            child: ConsoleText(
-              'Audio dropouts: ${s['xruns']}',
-              role: ConsoleTextRole.caption,
-              tone: ConsoleTextTone.warning,
-            ),
-          ),
         ConsoleFeedback(
+          problem: true,
+          action: canRecover ? 'Recover' : null,
+          onAction: canRecover ? _openFailedTake : null,
           message: !store.connected
               ? 'Recorder host unavailable. Check the recorder computer.'
               : store.error ??
@@ -2642,7 +2672,7 @@ class _RecorderPageState extends State<RecorderPage> {
     },
   );
 
-  Widget _emptyWorkspace(String? recordReason) => Align(
+  Widget _emptyWorkspace() => Align(
     alignment: const Alignment(0, -.35),
     child: SingleChildScrollView(
       padding: const EdgeInsets.all(AppDesign.spaceXl),

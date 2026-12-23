@@ -8,6 +8,8 @@ VoidCallback showConsoleFeedback(
   BuildContext context,
   String message, {
   bool problem = false,
+  String? action,
+  VoidCallback? onAction,
 }) {
   final text = plainMessage(message);
   final failed = problem || text == notConfirmed;
@@ -17,6 +19,8 @@ VoidCallback showConsoleFeedback(
       text,
       icon: failed ? Icons.error_outline : Icons.info_outline,
       problem: failed,
+      action: action,
+      onAction: onAction,
     ),
   );
 }
@@ -27,11 +31,17 @@ class ConsoleFeedback extends StatefulWidget {
     super.key,
     required this.message,
     this.problem = false,
+    this.action,
+    this.onAction,
   });
   final String? message;
 
   /// Something failed, rather than news.
   final bool problem;
+
+  /// The next step, as a key in the notice.
+  final String? action;
+  final VoidCallback? onAction;
   @override
   State<ConsoleFeedback> createState() => _ConsoleFeedbackState();
 }
@@ -60,6 +70,8 @@ class _ConsoleFeedbackState extends State<ConsoleFeedback> {
           context,
           widget.message!,
           problem: widget.problem,
+          action: widget.action,
+          onAction: widget.onAction,
         );
       }
     });
