@@ -1236,6 +1236,14 @@ mixin _AppStoreStrips on _AppStoreContext {
     };
   }
 
+  /// Whether access is what keeps this device from [field]. [ch] below zero is
+  /// the master.
+  bool controlLocked(int ch, String field) =>
+      engine.clientPolicy?.waiting != true &&
+      (ch < 0
+          ? faderLockedReason(ch) != null
+          : !_directEditAllowed(ch) || !_accessParamAllowed(ch, field));
+
   /// Why this fader cannot be moved, when access is the reason and not the
   /// mixer. [ch] below zero is the master.
   String? faderLockedReason(int ch) {
@@ -1266,6 +1274,7 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   String soloUnavailableReason(int ch) {
+    if (controlLocked(ch, 'solo')) return 'Solo is not open to you';
     if (_soloChangePending) return 'Solo change pending';
     if (!exclusiveSoloEnabled) {
       if (_guardedSolo &&
