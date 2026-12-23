@@ -837,6 +837,10 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
             out.push(crate::protocol::FxTypeCaps {
                 number: self.known_model().then_some(u32::from(index)),
                 tap_target,
+                switches: xfx::fx_switches(index).into_iter()
+                    .map(|par| format!("par{par:02}"))
+                    .filter(|id| params.iter().any(|p| p.id == *id))
+                    .collect(),
                     slots: Vec::new(),
                 id: code.to_string(),
                 label: label.to_string(),

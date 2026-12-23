@@ -15,6 +15,9 @@ use std::{
 };
 use tokio::sync::broadcast;
 
+/// The first screen comes before what is read for the effects.
+const INSERTS_AFTER: Duration = Duration::from_secs(4);
+
 pub(crate) struct Link {
     pub(crate) session: Arc<OscSession>,
     pub(crate) info: MixerInfo,
@@ -170,9 +173,12 @@ impl X32Driver {
             tokio::sync::mpsc::unbounded_channel::<crate::solo::SoloRefresh>();
         let solo_push_tx = solo_dirty_tx.clone();
         self.shared.begin(route_generation, &info.addr);
+        self.inserts
+            .begin(route_generation, crate::effect_inserts::points());
         let (scene_tx, scene_rx) = tokio::sync::mpsc::unbounded_channel();
         self.scene_names.lock().unwrap().begin(&session, scene_tx.clone());
         let note_shared = self.note_shared();
+        let note_inserts = self.note_inserts();
         let mut reported_fx = crate::fx::ReportedFx::default();
         let updates = tokio::spawn(async move {
             // After lost messages no route and no solo is known any more.
@@ -188,6 +194,7 @@ impl X32Driver {
                         Ok((at, msg)) => {
                             reported_links.note(at, &msg);
                             note_shared(at, &msg);
+                            note_inserts(at, &msg);
                             (at, msg, false)
                         }
                         Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -295,6 +302,9 @@ impl X32Driver {
             let desk = crate::console_controls::shared::SharedDesk(session.clone());
             let shared = self.shared.clone();
             tasks.push(tokio::spawn(shared.follow(desk, route_generation)));
+            let rack = crate::effect_inserts::InsertRack(session.clone());
+            let inserts = self.inserts.clone();
+            tasks.push(tokio::spawn(inserts.follow(rack, route_generation, INSERTS_AFTER)));
             tasks.push(tokio::spawn(crate::native::follow_scene_names(
                 session.clone(),
                 self.scene_names.clone(),
@@ -325,6 +335,7 @@ impl X32Driver {
         self.rta.stop().await;
         self.stop_signals().await;
         self.shared.end();
+        self.inserts.end();
         self.link.write().unwrap().take();
         *self.last_control.lock().unwrap() = None;
         // New epoch + cleared caches: late in-flight blobs cannot
