@@ -22,20 +22,14 @@ bool consoleTextFits(
 );
 
 /// The width of [text] on one line, at the reader's text size.
-double consoleTextWidth(BuildContext context, String text, TextStyle style) {
-  final painter = TextPainter(
-    text: TextSpan(
-      text: text,
-      style: DefaultTextStyle.of(context).style.merge(style),
-    ),
-    textDirection: TextDirection.ltr,
-    textScaler: MediaQuery.textScalerOf(context),
-    maxLines: 1,
-  )..layout();
-  final width = painter.width;
-  painter.dispose();
-  return width;
-}
+double consoleTextWidth(BuildContext context, String text, TextStyle style) =>
+    _measure(
+      text,
+      DefaultTextStyle.of(context).style.merge(style),
+      MediaQuery.textScalerOf(context),
+      1,
+      double.infinity,
+    ).size.width;
 
 /// The height of [text] on at most [lines] lines of [width], at the reader's
 /// text size. Null where it does not fit. A word is never broken over two lines.
@@ -46,20 +40,14 @@ double? consoleTextHeight(
   double width, {
   int lines = 1,
 }) {
-  final painter = TextPainter(
-    text: TextSpan(
-      text: text,
-      style: DefaultTextStyle.of(context).style.merge(style),
-    ),
-    textDirection: TextDirection.ltr,
-    textScaler: MediaQuery.textScalerOf(context),
-    maxLines: lines,
-  )..layout(maxWidth: math.max(0, width));
-  final fits =
-      !painter.didExceedMaxLines && painter.minIntrinsicWidth <= width;
-  final height = painter.height;
-  painter.dispose();
-  return fits ? height : null;
+  final found = _measure(
+    text,
+    DefaultTextStyle.of(context).style.merge(style),
+    MediaQuery.textScalerOf(context),
+    lines,
+    math.max(0, width),
+  );
+  return !found.cut && found.word <= width ? found.size.height : null;
 }
 
 bool _fits(
@@ -69,20 +57,58 @@ bool _fits(
   BoxConstraints room, [
   int lines = 1,
 ]) {
+  final found = _measure(
+    text,
+    style,
+    scaler,
+    lines,
+    lines == 1 ? double.infinity : room.maxWidth,
+  );
+  return lines == 1
+      ? found.size.width <= room.maxWidth
+      // A word is never broken over two lines.
+      : !found.cut &&
+            found.word <= room.maxWidth &&
+            found.size.height <= room.maxHeight;
+}
+
+/// The size of a text, the width of its longest word, and whether it needs
+/// more lines than it may have.
+typedef _Measured = ({Size size, double word, bool cut});
+
+final _measured = <(String, TextStyle, TextScaler, int, double), _Measured>{};
+bool _followsFonts = false;
+
+/// Names and labels stay the same while a page is built again for a new
+/// selection, so each of them is laid out only once.
+_Measured _measure(
+  String text,
+  TextStyle style,
+  TextScaler scaler,
+  int lines,
+  double width,
+) {
+  if (!_followsFonts) {
+    _followsFonts = true;
+    PaintingBinding.instance.systemFonts.addListener(_measured.clear);
+  }
+  final key = (text, style, scaler, lines, width);
+  final known = _measured[key];
+  if (known != null) return known;
   final painter = TextPainter(
     text: TextSpan(text: text, style: style),
     textDirection: TextDirection.ltr,
     textScaler: scaler,
     maxLines: lines,
-  )..layout(maxWidth: lines == 1 ? double.infinity : room.maxWidth);
-  final fits = lines == 1
-      ? painter.width <= room.maxWidth
-      // A word is never broken over two lines.
-      : !painter.didExceedMaxLines &&
-            painter.minIntrinsicWidth <= room.maxWidth &&
-            painter.height <= room.maxHeight;
+  )..layout(maxWidth: width);
+  final found = (
+    size: painter.size,
+    word: painter.minIntrinsicWidth,
+    cut: painter.didExceedMaxLines,
+  );
   painter.dispose();
-  return fits;
+  if (_measured.length >= 4000) _measured.clear();
+  return _measured[key] = found;
 }
 
 /// With larger text a line may go down to what [size] is at the normal text

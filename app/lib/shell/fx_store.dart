@@ -106,8 +106,10 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   }
 
   /// By slot: the switches that were on when an effect was taken out. A side
-  /// that was off before stays off when it comes back.
-  final Map<int, ({int session, String type, Set<String> ids})> _takenOut = {};
+  /// that was off before stays off when it comes back. With [partly] the mixer
+  /// has not confirmed all of them yet, so the ones it did belong to it too.
+  final Map<int, ({int session, String type, Set<String> ids, bool partly})>
+  _takenOut = {};
 
   /// The inserts that hold the effect come first, because they leave the
   /// strips as they are. Else it is the switch in the effect itself.
@@ -190,14 +192,21 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
       for (final id in ids)
         if (before.params[id]! >= 0.5) id,
     };
-    final taken = _takenOut[shown.slot];
-    final back =
-        on &&
-            wereOn.isEmpty &&
-            taken?.session == session &&
-            taken?.type == shown.type
-        ? taken!.ids
+    final last = _takenOut[shown.slot];
+    final taken = last?.session == session && last?.type == shown.type
+        ? last!
+        : null;
+    final back = on && wereOn.isEmpty && taken != null
+        ? taken.ids
         : ids.toSet();
+    final whole = on ? back : {...wereOn, if (taken?.partly == true) ...taken!.ids};
+    void keep({required bool partly}) => _takenOut[shown.slot] = (
+      session: session,
+      type: shown.type,
+      ids: whole,
+      partly: partly,
+    );
+    if (whole.isNotEmpty) keep(partly: true);
     for (final id in ids) {
       final slot = current();
       if (slot == null) return changed;
@@ -212,12 +221,8 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
     }
     if (on) {
       _takenOut.remove(shown.slot);
-    } else if (wereOn.isNotEmpty) {
-      _takenOut[shown.slot] = (
-        session: session,
-        type: shown.type,
-        ids: wereOn,
-      );
+    } else if (whole.isNotEmpty) {
+      keep(partly: false);
     }
     return null;
   }
