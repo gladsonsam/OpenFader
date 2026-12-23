@@ -6,7 +6,9 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, ValueListenable, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart' show Clipboard;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/join_link.dart';
@@ -172,7 +174,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
               _store.checkStatusOf(r.addr) == 'available' ||
               (_store.checkStatusOf(r.addr) == null && d != null),
           unavailableReason: isServer && widget.onConnectServer == null
-              ? 'Leave the current server in Settings before connecting to another.'
+              ? 'Disconnect the computer in Settings first.'
               : null,
         ),
       );
@@ -196,7 +198,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
               !d.opensBrowser &&
                   d.mixerType == MixerType.server &&
                   widget.onConnectServer == null
-              ? 'Leave the current server in Settings before connecting to another.'
+              ? 'Disconnect the computer in Settings first.'
               : null,
         ),
       );
@@ -472,6 +474,9 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                     hint: hint,
                     onOpen: _store.openDiscoverySettings,
                   ),
+                // On a phone or a tablet that has no mixer of its own yet.
+                if (_carried && own.isEmpty)
+                  _JoinComputer(onPaste: busy ? null : _pasteLink),
               ],
             );
           },
@@ -556,6 +561,25 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
       _store.cancelProbe();
     } else {
       _store.dismissConnectError();
+    }
+  }
+
+  /// Joins with a link that was copied. What happens next is asked first.
+  Future<void> _pasteLink() async {
+    String? text;
+    try {
+      text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
+    } catch (_) {
+      // Nothing that can be read.
+    }
+    if (!mounted) return;
+    if (text != null && JoinLink.matches(text)) {
+      openedJoinLink.value = text;
+    } else {
+      showConsoleNotice(
+        context,
+        const ConsoleNotice('No join link copied', icon: Icons.link_off),
+      );
     }
   }
 
@@ -771,6 +795,125 @@ class _Brand extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// A phone or a tablet, which has a camera for the code of a computer.
+bool get _carried =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS);
+
+/// How this device joins a computer that runs the mixer.
+class _JoinComputer extends StatelessWidget {
+  final VoidCallback? onPaste;
+  const _JoinComputer({required this.onPaste});
+
+  static const _picture = Size(AppDesign.touchTarget * 1.25, 40);
+
+  @override
+  Widget build(BuildContext context) => ConsoleSections(
+    clip: false,
+    children: [
+      Padding(
+        padding: AppDesign.panelPadding.copyWith(top: AppDesign.spaceXs),
+        child: LayoutBuilder(
+          builder: (context, box) => Row(
+            spacing: AppDesign.spaceMd,
+            children: [
+              // Large text needs the room for its words.
+              if (box.maxWidth >= AppDesign.touchTarget * 6.75)
+                ExcludeSemantics(
+                  child: CustomPaint(
+                    size: _picture,
+                    painter: _JoinPainter(ConsolePalette.of(context)),
+                  ),
+                ),
+              Expanded(
+                child: ConsoleGroupTitle(
+                  'Join a computer',
+                  note: 'Scan its code with the camera',
+                  end: ConsoleKey(
+                    label: 'Paste link',
+                    semanticLabel: 'Join with the copied link',
+                    horizontalPadding: AppDesign.spaceSm,
+                    onPressed: onPaste,
+                    unavailableReason: 'Connecting…',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+/// A computer with a code on its screen, and a phone in front of it.
+class _JoinPainter extends CustomPainter {
+  final ConsolePalette palette;
+  const _JoinPainter(this.palette);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Drawn on 55 by 40.
+    canvas.scale(size.width / 55, size.height / 40);
+    final line = Paint()
+      ..color = palette.mutedText
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+    final fill = Paint()..color = palette.text;
+    RRect round(double x, double y, double w, double h, double r) =>
+        RRect.fromRectAndRadius(Rect.fromLTWH(x, y, w, h), Radius.circular(r));
+    canvas
+      ..drawRRect(round(2, 3, 40, 27, 3), line)
+      ..drawLine(const Offset(1, 35), const Offset(32, 35), line);
+    // The corners of a code, and a few of its dots.
+    for (final (x, y) in const [(9.0, 7.0), (21.0, 7.0), (9.0, 19.0)]) {
+      canvas
+        ..drawRect(
+          Rect.fromLTWH(x + .75, y + .75, 5.5, 5.5),
+          Paint()
+            ..color = palette.text
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5,
+        )
+        ..drawRect(Rect.fromLTWH(x + 2.5, y + 2.5, 2, 2), fill);
+    }
+    for (final (x, y) in const [
+      (18.0, 9.0),
+      (18.0, 15.0),
+      (12.0, 16.0),
+      (21.0, 17.0),
+      (24.0, 20.0),
+      (18.0, 23.0),
+      (21.0, 23.0),
+    ]) {
+      canvas.drawRect(Rect.fromLTWH(x, y, 2, 2), fill);
+    }
+    final phone = round(35, 9, 17, 29, 3);
+    canvas
+      ..drawRRect(phone, Paint()..color = palette.well)
+      ..drawRRect(phone, line..color = palette.text);
+    // What its camera looks for.
+    final frame = Path();
+    for (final (x, y, dx, dy) in const [
+      (39.0, 18.0, 3.0, 3.0),
+      (48.0, 18.0, -3.0, 3.0),
+      (39.0, 28.0, 3.0, -3.0),
+      (48.0, 28.0, -3.0, -3.0),
+    ]) {
+      frame
+        ..moveTo(x + dx, y)
+        ..lineTo(x, y)
+        ..lineTo(x, y + dy);
+    }
+    canvas.drawPath(frame, line..color = palette.accent);
+  }
+
+  @override
+  bool shouldRepaint(_JoinPainter old) => old.palette != palette;
 }
 
 /// What can be done while no mixer is there.

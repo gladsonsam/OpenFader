@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart'
 import 'dart:async';
 import 'dart:io';
 import '../core/plain_error.dart';
+import '../core/recorder_error.dart';
 import '../boot/desktop_host.dart';
 import 'dart:math';
 import 'package:flutter/services.dart';
@@ -138,7 +139,7 @@ class ShellRecorderStore extends RecorderStore {
       {Map<String, dynamic>? body,
       Duration timeout = const Duration(seconds: 4)}) async {
     final currentHost = host;
-    if (currentHost == null) throw StateError('Desktop host unavailable');
+    if (currentHost == null) throw StateError('Recorder unavailable');
     return currentHost.recorderRequest(path, body: body, timeout: timeout);
   }
 
@@ -424,6 +425,10 @@ class ShellRecorderStore extends RecorderStore {
   Future<bool> _readSnapshot() async {
     _stateGeneration++;
     final transferInstance = _uncertainTransferInstance;
+    // The recorder answers in order. What it says after a command that got no
+    // answer in time is the outcome of that command.
+    final overdue =
+        _uncertain && !_uncertainAutomatic && transferInstance == null;
     _lastRefresh = DateTime.now();
     Future<(Map<String, dynamic>?, String?)> read(String path) async {
       try {
@@ -476,6 +481,10 @@ class ShellRecorderStore extends RecorderStore {
           _uncertain = false;
           _uncertainAutomatic = false;
           _observedUncertainPending = false;
+        } else if (overdue &&
+            state['soundcheck_pending'] != true &&
+            state['monitor_pending'] != true) {
+          _uncertain = false;
         }
       }
       final deviceResult = results.elementAtOrNull(1)?.$1;
@@ -506,9 +515,9 @@ class ShellRecorderStore extends RecorderStore {
       }
       final failures =
           results.map((result) => result.$2).whereType<String>().toList();
-      if (_error == null || _error!.startsWith('Recorder host:')) {
+      if (_error == null || _error!.startsWith('Recorder:')) {
         _error =
-            failures.isEmpty ? null : 'Recorder host: ${failures.first}';
+            failures.isEmpty ? null : 'Recorder: ${failures.first}';
       }
       return failures.isEmpty &&
           state?['available'] == true &&
@@ -563,7 +572,7 @@ class ShellRecorderStore extends RecorderStore {
         // Includes Stop and callbacks returning from a previously opened
         // dialog. Recorder commands use HTTP rather than the mixer socket.
         if (!canOperate) {
-          throw StateError('Recorder control is restricted by the host.');
+          throw StateError('This device may not control the recorder.');
         }
         if (automatic &&
             (owner == null || owner != automaticOwner || epoch != _playbackEpoch)) {
@@ -629,20 +638,15 @@ class ShellRecorderStore extends RecorderStore {
         debugPrint('Recorder command $action timed out: $e');
         _error = automatic
             ? 'Playback unconfirmed. Stop and check the mixer.'
-            : 'The recorder is taking longer than expected. Waiting for its status before allowing another action.';
+            : 'The recorder took too long. Check what it shows, then try again.';
       } catch (e) {
         // Permission and command validation failures do not disconnect a
         // reachable host. The refresh below still detects a lost transport.
         if (e is IOException) _connected = false;
         debugPrint('Recorder command $action failed: $e');
-        final detail = plainError(e);
-        _error = detail == 'unknown action'
-            ? 'The recorder service needs an update. Quit OpenFader on the recorder computer, then reopen the updated app.'
-            : detail == 'capture active'
-            ? 'Stop recording before starting playback.'
-            : e is IOException
+        _error = e is IOException
             ? 'The recorder computer disconnected. Reconnect before trying again.'
-            : detail;
+            : recorderError(e, action);
       } finally {
         _transferring = false;
         if (verification != null && identical(verification, _verification)) {
@@ -748,7 +752,7 @@ class ShellRecorderStore extends RecorderStore {
       await host!.quitHost();
       return true;
     } catch (e) {
-      _error = 'Could not quit host. ${plainError(e)}';
+      _error = 'Could not quit OpenFader. ${plainError(e)}';
       return false;
     } finally {
       _pending = false;

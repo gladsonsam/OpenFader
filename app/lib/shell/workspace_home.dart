@@ -29,6 +29,9 @@ class WorkspaceHome extends StatelessWidget {
   /// stay where they are. Null while there is nothing to take back.
   final Widget? undo;
 
+  /// What waits for the user, such as a device without access. It comes last.
+  final Widget? notice;
+
   /// The most a tile takes of a large screen.
   static const _widest = AppDesign.touchTarget * 4.5;
   static const _tallest = AppDesign.touchTarget * 3.25;
@@ -38,6 +41,7 @@ class WorkspaceHome extends StatelessWidget {
     this.absent = const {},
     required this.item,
     this.undo,
+    this.notice,
   });
 
   @override
@@ -76,7 +80,7 @@ class WorkspaceHome extends StatelessWidget {
             spacing: gap,
             runSpacing: gap,
             children: [
-              for (final tile in [...places, ?undo])
+              for (final tile in [...places, ?undo, ?notice])
                 SizedBox(
                   width: width,
                   child: ConsoleSections(
@@ -86,15 +90,18 @@ class WorkspaceHome extends StatelessWidget {
             ],
           ),
         );
-        final rows = (places.length / columns).ceil();
-        final free = box.maxHeight - rows * (height + gap) - gap;
+        final all = places.length + [?undo, ?notice].length;
+        double free(int tiles) =>
+            box.maxHeight - (tiles / columns).ceil() * (height + gap) - gap;
+        // What comes after the places moves them only when it needs the room.
+        final top = math.min(free(places.length) / 2, free(all));
         return SingleChildScrollView(
           primary: false,
           padding: const EdgeInsets.all(gap),
           child: phone
               ? grid
               : Padding(
-                  padding: EdgeInsets.only(top: math.max(0, free / 2)),
+                  padding: EdgeInsets.only(top: math.max(0, top)),
                   child: Align(alignment: Alignment.topCenter, child: grid),
                 ),
         );

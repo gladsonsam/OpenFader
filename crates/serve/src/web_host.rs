@@ -134,7 +134,7 @@ async fn origin_guard(
     }
     response
 }
-/// A browser that joined goes on as the same client after a reload.
+/// A browser that is kept goes on as the same client after a reload.
 async fn connect_info(
     AxumState(app): AxumState<AppState>,
     headers: axum::http::HeaderMap,
@@ -146,12 +146,10 @@ async fn connect_info(
         serde_json::json!({"password_required":app.remote.access.password_required(),"client_id":joined}),
     )
 }
-/// Notes the client as one of the browser and gives it its cookie.
-fn signed_in(
-    app: &AppState,
-    client: remote_access::ClientCredential,
-    seconds: u32,
-) -> axum::response::Response {
+/// Notes the client as one of the browser and gives it its cookie. It is of use
+/// for as long as the owner keeps the client.
+fn signed_in(app: &AppState, client: remote_access::ClientCredential) -> axum::response::Response {
+    const KEPT: u32 = 400 * 24 * 60 * 60;
     app.remote
         .web_clients
         .lock()
@@ -161,7 +159,7 @@ fn signed_in(
         [(
             header::SET_COOKIE,
             format!(
-                "{COOKIE}={}; Path=/; HttpOnly; SameSite=Strict; Max-Age={seconds}",
+                "{COOKIE}={}; Path=/; HttpOnly; SameSite=Strict; Max-Age={KEPT}",
                 client.bearer_token
             ),
         )],
@@ -175,23 +173,23 @@ async fn join(
     AxumState(app): AxumState<AppState>,
     Json(body): Json<serde_json::Value>,
 ) -> axum::response::Response {
-    const KEPT: u32 = 400 * 24 * 60 * 60;
     let secret = body["secret"].as_str().unwrap_or("");
     let name = body["device"].as_str().unwrap_or("");
     match app.remote.access.exchange_in_browser(secret, name) {
-        Ok(client) => signed_in(&app, client, KEPT),
+        Ok(client) => signed_in(&app, client),
         Err(_) => error_reply(StatusCode::UNAUTHORIZED, "Code has ended").into_response(),
     }
 }
 async fn connect(
     AxumState(app): AxumState<AppState>,
+    peer: Option<Peer>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<serde_json::Value>,
 ) -> axum::response::Response {
-    let password = body["password"].as_str().unwrap_or("").to_owned();
-    let remote = app.remote.clone();
-    let result = tokio::task::spawn_blocking(move || remote.access.connect(&password)).await;
-    match result {
-        Ok(Ok(client)) => signed_in(&app, client, 43200),
+    let kept = token(&headers).unwrap_or_default().to_owned();
+    let kept = Some((remote_access::Keeper::Browser, kept));
+    match sign_in(app.remote.clone(), peer, body, kept).await {
+        Ok(Ok(client)) => signed_in(&app, client),
         Ok(Err(e)) if e.to_string() == "retry later" => error_reply(
             StatusCode::TOO_MANY_REQUESTS,
             "Please wait before trying again",
@@ -434,7 +432,8 @@ pub(super) async fn enable(app: &AppState, ip: std::net::IpAddr, port: u16) -> R
                     None
                 }
             };
-        let _ = axum::serve(bound, router)
+        let service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
+        let _ = axum::serve(bound, service)
             .with_graceful_shutdown(async {
                 let _ = stopped.await;
             })

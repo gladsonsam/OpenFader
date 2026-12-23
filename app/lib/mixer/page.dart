@@ -1,7 +1,7 @@
 import 'dart:async' show Timer, scheduleMicrotask;
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show setEquals;
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderMetaData;
 import 'package:material_ui/material_ui.dart';
@@ -74,7 +74,7 @@ class MixerPage extends StatefulWidget {
 enum _Over { strips, panel, page, itsPage }
 
 class _MixerPageState extends State<MixerPage> {
-  late final ScrollController _scroll;
+  late final _StripScroll _scroll;
   /// Has the keyboard while no control of the page has it. The arrows then go
   /// to the selected strip.
   final _focus = FocusNode(debugLabel: 'Mixer keyboard', skipTraversal: true);
@@ -248,7 +248,7 @@ class _MixerPageState extends State<MixerPage> {
     super.initState();
     // Retain horizontal scroll across tab switches (channel home returns
     // to the same mixer state).
-    _scroll = ScrollController(
+    _scroll = _StripScroll(
       initialScrollOffset: widget.personalMix
           ? 0
           : widget.controller.scrollOffset,
@@ -716,6 +716,42 @@ class _MixerPageState extends State<MixerPage> {
     return position;
   }
 
+  ({List<String> order, int pinned, double width})? _ownPlace;
+
+  /// The channels of a musician can change at any moment. The first one on
+  /// screen that is still there stays under the finger. The start of the list
+  /// stays the start for what is [chosenHere], in the list of channels.
+  void _keepOwnPlace(
+    List<String> order,
+    int pinned,
+    double width, {
+    required bool chosenHere,
+  }) {
+    final old = _ownPlace;
+    _ownPlace = (order: order, pinned: pinned, width: width);
+    final position = _scroll.positions.singleOrNull as _StripPosition?;
+    if (old == null ||
+        old.width != width ||
+        old.pinned == pinned && listEquals(old.order, order) ||
+        position == null ||
+        !position.hasPixels ||
+        !position.hasViewportDimension ||
+        chosenHere && position.pixels <= 0) {
+      return;
+    }
+    final first = math.max(0, (position.pixels / width).floor());
+    for (var was = first; was < old.order.length; was++) {
+      final now = order.indexOf(old.order[was]);
+      if (now < 0) continue;
+      final pins = (pinned - old.pinned) * width;
+      final most = order.length * width - (position.viewportDimension - pins);
+      final next = position.pixels + (now - was) * width + pins;
+      // The list is laid out after this, so nothing is seen to move.
+      position.shiftTo(next.clamp(0.0, math.max(0.0, most)).toDouble());
+      return;
+    }
+  }
+
   // Item offsets run from the leading edge of the list in either direction.
   // Only navigation can scroll the surface. A shortcut that changes audio
   // needs the selected strip to be in view already.
@@ -1003,7 +1039,7 @@ class _MixerPageState extends State<MixerPage> {
             builder: (context, _) {
               if (widget.personalMix &&
                   widget.personalMixValid?.call() != true) {
-                return const ConsoleStatus(label: 'Monitor mix unavailable');
+                return const ConsoleStatus(label: 'Mix unavailable');
               }
               final spillId = controller.spill?.group.id;
               final shownPage = controller.selectionKey;
@@ -1223,6 +1259,14 @@ class _MixerPageState extends State<MixerPage> {
                 (_) => _reportShown(),
               );
               final order = [for (final ch in channels) ch.key];
+              if (widget.personalMix) {
+                _keepOwnPlace(
+                  order,
+                  pinned.length,
+                  stripWidth,
+                  chosenHere: ModalRoute.of(this.context)?.isCurrent == false,
+                );
+              }
               if (editing) {
                 // A channel that was just added is not left out of sight.
                 if (controller.edit.takeAdded() case final added?) {
@@ -1411,9 +1455,18 @@ class _MixerPageState extends State<MixerPage> {
                 if (widget.personalMix) {
                   return controller.monitorOptions.isEmpty
                       ? const ConsoleStatus(label: 'No sources for this mix')
-                      : const ConsoleStatus(
+                      : ConsoleStatus(
                           label: 'No channels chosen',
                           icon: Icons.visibility_off_outlined,
+                          action: controller.store.accessLocked
+                              ? null
+                              : Builder(
+                                  builder: (anchor) => ConsoleButton(
+                                    label: 'Choose channels',
+                                    onPressed: () =>
+                                        showMonitorChannels(anchor, controller),
+                                  ),
+                                ),
                         );
                 }
                 if (editing ||
@@ -1577,7 +1630,7 @@ class _MixerPageState extends State<MixerPage> {
                               scrollDirection: Axis.horizontal,
                               itemExtent: stripWidth,
                               itemCount: channels.length,
-                              findChildIndexCallback: !editing
+                              findChildIndexCallback: !editing && !widget.personalMix
                                   ? null
                                   : (key) {
                                       final index = key is ValueKey<String>
@@ -1905,4 +1958,43 @@ class _StripGrid {
   /// Places before the list.
   int get before => pins.length + (mainLeft ? 1 : 0);
   int get count => pins.length + order.length + 1;
+}
+
+class _StripScroll extends ScrollController {
+  _StripScroll({super.initialScrollOffset, super.onAttach, super.onDetach});
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _StripPosition(
+    physics: physics,
+    context: context,
+    initialPixels: initialScrollOffset,
+    keepScrollOffset: keepScrollOffset,
+    oldPosition: oldPosition,
+  );
+}
+
+class _StripPosition extends ScrollPositionWithSingleContext {
+  _StripPosition({
+    required super.physics,
+    required super.context,
+    super.initialPixels,
+    super.keepScrollOffset,
+    super.oldPosition,
+  });
+
+  /// Goes along with strips that get another place, before they are laid out.
+  /// A list that still runs has its way from the old place, so it goes on from
+  /// here with the same speed.
+  void shiftTo(double pixels) {
+    correctPixels(pixels);
+    final run = activity;
+    if (run is! BallisticScrollActivity && run is! DrivenScrollActivity) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (identical(activity, run)) goBallistic(run!.velocity);
+    });
+  }
 }

@@ -18,6 +18,7 @@ import '../boot/remote_host.dart';
 import '../desktop/desktop_integration.dart';
 import '../desktop/page_windows.dart';
 import '../ui/console.dart';
+import '../widgets/remote_client_access.dart';
 
 import 'dart:async';
 import 'dart:ui' show ViewFocusEvent, ViewFocusState;
@@ -335,7 +336,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             widget.store.mixName(key),
         widget.store.isPersonalMix,
         widget.store.mixMembers,
-      );
+      )..addListener(_deviceWaits);
     }
     openedJoinLink.addListener(_takeJoinLink);
     WidgetsBinding.instance.addPostFrameCallback((_) => _takeJoinLink());
@@ -547,7 +548,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _pageWindows?.closeAll();
         if (!await _recorder.quitHost()) {
           throw StateError(
-            _recorder.error ?? 'The recorder host could not confirm shutdown.',
+            _recorder.error ?? 'The recorder could not confirm that it stopped.',
           );
         }
       } else {
@@ -775,7 +776,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         !widget.store.engine.connected) {
       return;
     }
-    final asked = role.isEmpty || _personalMix.active || !_choosingRole;
+    final asked = role.isEmpty || _personalMix.active || !_roleOpen;
     if (!asked && role != 'front') {
       final choice = _personalMix.choices
           .where((choice) => choice.id == role)
@@ -1172,7 +1173,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         : reached
         ? 'Connecting takes long'
         : _joining || widget.store.transportError.isNotEmpty
-        ? 'Host not answering'
+        ? 'Computer not answering'
         : 'Mixer not answering';
     _setViewStatus(
       BarStatus(
@@ -1438,6 +1439,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _recorder.tick(workspaceOpen: !_showStart && _tab == AppTab.recorder);
       }
       _joinHost?.tick();
+      _tellWaiting();
       if (mounted && _tab == AppTab.debug) _debug.captureFrame();
       if (mounted && _tab == AppTab.consoleControls) _consoleControls.poll();
     } catch (_) {
@@ -1518,9 +1520,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         final trust = await showConsoleDialog<bool>(
           context,
           builder: (context) => ConsoleDialog(
-            title: 'Server identity changed',
+            title: 'Computer identity changed',
             content: SelectableText(
-              'The server at ${server.endpoint.host} has a different TLS identity. Verify that you are connecting to the intended server before continuing.\n\nPrevious: ${server.previousFingerprint}\n\nCurrent: ${server.fingerprint}',
+              'The computer at ${server.endpoint.host} has a different TLS identity. Check that it is the right one before continuing.\n\nPrevious: ${server.previousFingerprint}\n\nCurrent: ${server.fingerprint}',
             ),
             actions: [
               ConsoleButton(
@@ -1530,7 +1532,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 onPressed: () => Navigator.pop(context, false),
               ),
               ConsoleButton(
-                label: 'Trust this server',
+                label: 'Trust this computer',
                 variant: ConsoleButtonVariant.destructive,
                 size: ConsoleButtonSize.regular,
                 onPressed: () => Navigator.pop(context, true),
@@ -1564,7 +1566,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (!left()) {
         setState(
           () => _serverConnectionError =
-              'Could not connect to server. ${plainError(error)}',
+              'Could not connect. ${plainError(error)}',
         );
       }
     } finally {
@@ -1585,7 +1587,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   /// The host has removed this device, so its key is of no use any more.
-  Future<void> _forgetServer(String fingerprint, String address) async {
+  Future<void> _forgetServer(
+    String fingerprint,
+    String address, {
+    bool joined = true,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(RemoteHost.deviceKey(fingerprint));
     await LastViews.forget(address);
@@ -1594,8 +1600,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (!mounted) return;
     _endJoining();
     setState(
-      () => _serverConnectionError =
-          'The server removed this device. Join it again.',
+      () => _serverConnectionError = joined
+          ? 'The computer removed this device. Join again.'
+          : 'The computer signed this device out. Connect again.',
     );
   }
 
@@ -1620,7 +1627,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         RemoteHost.pinKey(endpoint),
         host.fingerprint,
       )) {
-        throw StateError('Could not save server identity');
+        throw StateError('Could not save the identity of the computer');
       }
       final id = await host.boot();
       remoteStore = AppStore(host, id);
@@ -1637,10 +1644,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (!mounted || left?.call() == true) return null;
       final prefsService = PrefsService.instance;
       final saved = RecentMixers.instance.items.any(
-        (entry) => entry.addr == endpoint.toString() && entry.name.isNotEmpty,
+        (entry) => entry.addr == endpoint.toString() &&
+            entry.name.isNotEmpty &&
+            entry.name != 'OpenFader server',
       );
       await RecentMixers.instance.remember(
-        host.name.isEmpty && !saved ? 'OpenFader server' : host.name,
+        host.name.isEmpty && !saved ? MixerType.server.label : host.name,
         endpoint.toString(),
         driver: MixerType.server.driver,
       );
@@ -1683,7 +1692,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       host.removed.removeListener(leave);
       // Until then the page would report that its server is gone.
       await route.completed;
-      if (host.removed.value) await _forgetServer(host.fingerprint, '${host.endpoint}');
+      if (host.removed.value) {
+        await _forgetServer(
+          host.fingerprint,
+          '${host.endpoint}',
+          joined: host.deviceToken != null,
+        );
+      }
       return next;
     } finally {
       remoteStore?.dispose();
@@ -1761,10 +1776,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           : _conn.isConnected && !_mixer.demo
           ? _mixer.connectionDisplayName
           : null,
-      name: switch (PrefsService.instance.joinName) {
-        '' => RemoteHost.deviceName,
-        final name => name,
-      },
+      name: _deviceName,
       onJoin: (name) => _join(link, endpoints, prefs, name),
       onDrop: (host) => unawaited(host.disconnect()),
     );
@@ -1820,8 +1832,157 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       name: name,
     );
     await PrefsService.instance.setJoinName(name).catchError((_) {});
-    if (host.deviceToken case final token?) await prefs.setString(key, token);
+    if (host.deviceToken case final token?) {
+      await prefs.setString(key, token);
+      await prefs.remove(RemoteHost.signInKey(link.fingerprint));
+    }
     return host..name = link.name;
+  }
+
+  /// What a host calls this device in its list.
+  String get _deviceName => switch (PrefsService.instance.joinName) {
+    '' => RemoteHost.deviceName,
+    final name => name,
+  };
+
+  /// The devices that the user was told about. One that sleeps and comes back
+  /// is not told again.
+  final _toldDevices = <String>{};
+
+  /// The connected devices that the user of this computer can decide about.
+  List<WaitingDevice> get _waitingHere => _onAddDevice == null
+      ? const []
+      : [
+          for (final device in _joinHost!.waiting)
+            if (device.connected) device,
+        ];
+
+  List<WaitingDevice> _seenWaiting = const [];
+  void _deviceWaits() {
+    final now = _joinHost?.waiting ?? const [];
+    if (!mounted || listEquals(now, _seenWaiting)) return;
+    setState(() => _seenWaiting = now);
+  }
+
+  /// From the shell loop, so that what came under a page or a dialog is told
+  /// once that has closed.
+  void _tellWaiting() {
+    final host = _joinHost;
+    if (host == null || !mounted) return;
+    if (host.waiting.isEmpty && _toldDevices.isEmpty) return;
+    _toldDevices.retainAll([for (final device in host.waiting) device.id]);
+    final here = _waitingHere;
+    final fresh = [
+      for (final device in here)
+        if (!_toldDevices.contains(device.id)) device,
+    ];
+    // Not over the page that has the list, or over a dialog.
+    if (fresh.isEmpty ||
+        _reviewing ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    _toldDevices.addAll([for (final device in fresh) device.id]);
+    showConsoleNotice(
+      context,
+      ConsoleNotice(
+        here.length == 1
+            ? '${here.single.name ?? 'A device'} waits for access.'
+            : '${here.length} devices wait for access.',
+        icon: Icons.phonelink_lock,
+        action: 'Choose',
+        onAction: () => _reviewDevices(fresh.first.id),
+      ),
+    );
+  }
+
+  bool _reviewing = false;
+
+  /// Opens what a device that waits may do, [first] before the others. The next
+  /// one follows until one is left undecided.
+  Future<void> _reviewDevices([String? first]) async {
+    final host = _joinHost;
+    if (host == null || _reviewing) return;
+    _reviewing = true;
+    try {
+      for (var any = false; mounted; any = true) {
+        final view = await host.readAccess();
+        if (!mounted || view == null) break;
+        final waiting = [
+          for (final client in view.clients)
+            if (client.waiting && client.connections > 0) client,
+        ];
+        if (waiting.isEmpty) {
+          if (!any) {
+            showConsoleNotice(
+              context,
+              const ConsoleNotice(
+                'No device is waiting now.',
+                icon: Icons.phonelink_lock,
+              ),
+            );
+          }
+          return;
+        }
+        final client = waiting.firstWhere(
+          (client) => client.id == first,
+          orElse: () => waiting.first,
+        );
+        _toldDevices.add(client.id);
+        var decided = false;
+        await RemoteClientAccess.edit(
+          context,
+          view,
+          client,
+          onApply: (edit) async {
+            await host.applyAccess(edit);
+            decided = host.error == null;
+          },
+        );
+        if (!decided) break;
+      }
+    } finally {
+      _reviewing = false;
+    }
+    if (!mounted) return;
+    if (host.error case final error?) {
+      showConsoleNotice(
+        context,
+        ConsoleNotice(error, icon: Icons.phonelink_lock, problem: true),
+      );
+    }
+  }
+
+  /// The computer that can give this device access, or null for a host.
+  String? get _givesAccess => switch (widget.api) {
+    RemoteHost(:final name) => name.isEmpty ? 'the computer you joined' : name,
+    _ => null,
+  };
+
+  /// What waits for somebody: a device here, or this one at its host.
+  BarActivity? _access(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    final waiting = _waitingHere;
+    if (waiting.isNotEmpty) {
+      return (
+        label: waiting.length == 1
+            ? 'Device waiting'
+            : '${waiting.length} devices waiting',
+        icon: Icons.phonelink_lock,
+        color: palette.amber,
+        onOpen: _reviewDevices,
+      );
+    }
+    final host = _givesAccess;
+    if (host == null || widget.store.engine.clientPolicy?.viewOnly != true) {
+      return null;
+    }
+    return (
+      label: 'View only',
+      icon: Icons.visibility_outlined,
+      color: palette.mutedText,
+      onOpen: () => showConsoleNotice(context, viewOnlyNotice(host)),
+    );
   }
 
   Future<void> _addDevice() async {
@@ -1875,13 +2036,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       ? null
       : _addDevice;
 
+  /// Signs in as the same device as the last time, so its rights stay.
+  Future<RemoteHost> _signIn(RemoteServer server, [String? password]) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = RemoteHost.signInKey(server.fingerprint);
+    final host = await RemoteHost.connect(
+      server,
+      password: password,
+      name: _deviceName,
+      kept: prefs.getString(key),
+      trustIdentityChange: server.identityChanged,
+    );
+    if (host.signInToken case final token?) await prefs.setString(key, token);
+    return host;
+  }
+
   Future<RemoteHost?> _authenticateServer(RemoteServer server) async {
-    if (!server.passwordRequired) {
-      return RemoteHost.connect(
-        server,
-        trustIdentityChange: server.identityChanged,
-      );
-    }
+    if (!server.passwordRequired) return _signIn(server);
     final password = TextEditingController();
     var pending = false;
     String? error;
@@ -1898,11 +2069,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 error = null;
               });
               try {
-                final host = await RemoteHost.connect(
-                  server,
-                  password: password.text,
-                  trustIdentityChange: server.identityChanged,
-                );
+                final host = await _signIn(server, password.text);
                 if (dialogContext.mounted) {
                   Navigator.pop(dialogContext, host);
                 } else {
@@ -1921,7 +2088,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             return PopScope(
               canPop: !pending,
               child: ConsoleDialog(
-                title: 'Server password',
+                title: 'Password',
                 content: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -2016,11 +2183,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     try {
       if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-        throw StateError('Could not open the server in a browser.');
+        throw StateError('Could not open the browser.');
       }
     } catch (_) {
       if (mounted) {
-        showConsoleFeedback(context, 'Could not open the server in a browser.');
+        showConsoleFeedback(context, 'Could not open the browser.');
       }
     }
   }
@@ -2083,6 +2250,24 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   bool _openingMix = false;
   void _openOnlyMix() {
+    // Without a mix of its own there is nothing to ask a musician.
+    bool none() =>
+        !_personalMix.active &&
+        _choosingRole &&
+        _hostRole == null &&
+        widget.api is RemoteHost &&
+        widget.store.engine.clientPolicy?.role == 'musician' &&
+        _personalMix.none;
+    if (!_openingMix && none()) {
+      _openingMix = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _openingMix = false;
+        if (mounted && none()) {
+          setState(() => _frontOfHouseRun = _conn.connectionRun);
+        }
+      });
+      return;
+    }
     bool only() =>
         !_personalMix.active &&
         _choosingRole &&
@@ -2099,8 +2284,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     });
   }
 
-  bool get _choosingRole =>
+  /// Whether nobody has said in this connection how this device mixes.
+  bool get _roleOpen =>
       _tab == AppTab.mixer && _frontOfHouseRun != _conn.connectionRun;
+
+  /// One that only looks at the mixer is not asked before it has access.
+  bool get _choosingRole =>
+      _roleOpen &&
+      (widget.api is! RemoteHost ||
+          widget.store.engine.clientPolicy?.viewOnly != true);
 
   void _leaveRoleChoice() => widget.api is RemoteHost
       ? unawaited(_leaveServer())
@@ -2218,6 +2410,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       store: store,
       mixerName: _mixer.connectionDisplayName,
       onReconnect: _personalMix.active ? null : () => _go(AppTab.connect),
+      host: _givesAccess,
       barTells: () =>
           store.engine.driver != 'sim' &&
           (store.losingHost || !store.engine.connected) &&
@@ -2240,6 +2433,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           // processor or tool. A personal mix never mounts the FOH toolbar.
           if (_personalMix.active || _choosingRole) {
             _openOnlyMix();
+            if (_personalMix.valid) _wasOnlyMix = _isOnlyMix;
             Timings.markFrame('role-shown');
             final away = _needsMixer(AppTab.mixer);
             return U4Shell(
@@ -2249,19 +2443,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   ? PersonalMixPage(
                       store: _personalMix,
                       onSettings: _openDisplaySettings,
-                      onLeave: () {
-                        _rememberRole('');
-                        // There is nothing else to choose with one mix.
-                        if (_assignedMix &&
-                            (_personalMix.valid &&
-                                    _personalMix.choices.length == 1 ||
-                                _personalMix.halfMix &&
-                                    _personalMix.choices.isEmpty)) {
-                          return _leaveRoleChoice();
-                        }
-                        setState(_personalMix.leave);
-                      },
-                      readout: _monitorReadout(),
+                      onLeave: _leaveMix,
+                      only: _wasOnlyMix,
+                      side: _sideToolbar,
+                      sideLeft: _mixer.surface.railLeft,
+                      readout: _monitorReadout(side: _sideToolbar),
                       away:
                           away &&
                           (_hold.has(context, _ownMix) ||
@@ -2345,6 +2531,34 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
+  bool get _isOnlyMix => _assignedMix && _personalMix.choices.length == 1;
+
+  /// [_isOnlyMix] while the mix was last there, so that the key to leave stays
+  /// the same while the mixer is away.
+  bool _wasOnlyMix = false;
+
+  /// There is nothing else to choose with one mix, so this ends the
+  /// connection.
+  Future<void> _leaveMix() async {
+    if (_personalMix.valid && _isOnlyMix) {
+      final leave = await showConsoleConfirmation(
+        context,
+        title: 'Leave your mix?',
+        message: 'This device disconnects from the mixer.',
+        confirmLabel: 'Leave mix',
+      );
+      if (!leave || !mounted || !_personalMix.active) return;
+    }
+    _rememberRole('');
+    if (_personalMix.valid && _isOnlyMix ||
+        _assignedMix &&
+            _personalMix.halfMix &&
+            _personalMix.choices.isEmpty) {
+      return _leaveRoleChoice();
+    }
+    setState(_personalMix.leave);
+  }
+
   /// Instead of a mix that is away and was not on the screen before.
   Widget _mixAway() {
     final reading = widget.store.engine.connected && !widget.store.hostLost;
@@ -2364,23 +2578,25 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  Widget _monitorReadout() => ListenableBuilder(
+  Widget _monitorReadout({required bool side}) => ListenableBuilder(
     listenable: _mixer,
     builder: (context, _) => Stack(
       fit: StackFit.expand,
       children: [
-        Align(alignment: Alignment.centerLeft, child: _monitorLevel()),
+        Align(alignment: Alignment.centerLeft, child: _monitorLevel(side)),
         if (_personalMix.valid && widget.store.engine.mixerSilent)
           MixerSilentLane(
+            wide: side,
             compact:
+                side ||
                 MediaQuery.sizeOf(context).width <
-                AppDesign.compactToolbarBreakpoint,
+                    AppDesign.compactToolbarBreakpoint,
           ),
       ],
     ),
   );
 
-  Widget _monitorLevel() => ListenableBuilder(
+  Widget _monitorLevel(bool side) => ListenableBuilder(
     listenable: _mixer,
     builder: (context, _) {
       if (!_personalMix.valid) return const SizedBox.shrink();
@@ -2388,6 +2604,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final ch = selected?.channel;
       final mix = _personalMix.name;
       if (selected == null) {
+        if (side) {
+          return Center(
+            child: ConsoleFitText(
+              ['My mix · $mix'],
+              wrap: true,
+              style: AppDesign.type(
+                AppDesign.controlLabel,
+                color: ConsolePalette.of(context).accent,
+                weight: FontWeight.w600,
+              ),
+            ),
+          );
+        }
         return ConsoleText(
           'My mix · $mix',
           role: ConsoleTextRole.sectionTitle,
@@ -2398,15 +2627,18 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       final level = _mixer.faderNoteOf(ch, selected.master);
       final ready = widget.store.controlReadyNote(ch ?? -1);
+      final compact =
+          side ||
+          MediaQuery.sizeOf(context).width < AppDesign.compactToolbarBreakpoint;
       return ListenableBuilder(
         listenable: Listenable.merge([level, ready]),
         builder: (context, _) => SelectedControlReadout(
-          compact:
-              MediaQuery.sizeOf(context).width <
-              AppDesign.compactToolbarBreakpoint,
+          stacked: side,
+          compact: compact,
           data: SelectedControlReadoutData(
-            target: 'My mix · $mix',
-            label: selected.master ? 'Bus master' : selected.name,
+            // A phone has room for the name only.
+            target: compact ? mix : 'My mix · $mix',
+            label: selected.master ? 'Mix level' : selected.name,
             value: ready.value & 1 != 0 && level.value.isFinite
                 ? '${fmtDb(level.value)} dB'
                 : 'Unavailable',
@@ -2463,14 +2695,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           context,
           _mixer,
           _navigateMixer,
-          locked: widget.store.locked,
+          lockAction: widget.store.lockAction,
           onLock: _toggleLock,
         );
     }
   }
 
   void _toggleLock() =>
-      widget.store.locked ? widget.store.cmdUnlock() : widget.store.cmdLock();
+      widget.store.locked && !widget.store.lockTakable
+      ? widget.store.cmdUnlock()
+      : widget.store.cmdLock();
 
   VoidCallback? Function(int) _openMeter() {
     final shown = {for (final lane in _mixer.meterLanes) lane.channel};
@@ -2612,67 +2846,47 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _tab == AppTab.channel &&
         !_needsMixer(_tab) &&
         widget.store.outputProcessingTarget == null;
-    return LayoutBuilder(
-      builder: (context, box) => ListenableBuilder(
-        listenable: _mixer,
-        builder: (context, _) {
-          final left = _mixer.surface.railLeft;
-          final held = _needsMixer(_tab)
-              ? _hold.menuOf(context, _placeOf(_tab))
-              : null;
-          final side = SizedBox(
-            width: MixerGeometry.mixerRailWidth(box.maxWidth),
-            child: Material(
-              color: ConsolePalette.of(context).railSurface,
-              child: SafeArea(
-                left: false,
-                right: false,
-                child: Column(
-                  children: [
-                    _workspaceToolbar(
-                      side: true,
-                      below: menu || held != null
-                          ? (held?.size.height ??
-                                    ChannelTabMenu.heightOf(
-                                      context,
-                                      widget.store,
-                                    )) +
-                                MediaQuery.sizeOf(context).height -
-                                box.maxHeight +
-                                MediaQuery.paddingOf(context).bottom +
-                                AppDesign.spaceSm
-                          : 0,
-                    ),
-                    if (menu)
-                      _hold.menu(
-                        ChannelTabMenu(
-                          store: widget.store,
-                          focus: _channelFocus,
-                        ),
-                      )
-                    else if (held != null)
-                      SizedBox.fromSize(
-                        size: held.size,
-                        child: HeldPicture(held),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          );
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    return ListenableBuilder(
+      listenable: _mixer,
+      builder: (context, _) {
+        final held = _needsMixer(_tab)
+            ? _hold.menuOf(context, _placeOf(_tab))
+            : null;
+        return MixerSideBar(
+          left: _mixer.surface.railLeft,
+          bar: (box) => Column(
             children: [
-              if (left) side,
-              Expanded(
-                key: const ValueKey('page'),
-                child: SafeArea(left: false, right: false, child: page),
+              _workspaceToolbar(
+                side: true,
+                below: menu || held != null
+                    ? (held?.size.height ??
+                              ChannelTabMenu.heightOf(
+                                context,
+                                widget.store,
+                              )) +
+                          MediaQuery.sizeOf(context).height -
+                          box.maxHeight +
+                          MediaQuery.paddingOf(context).bottom +
+                          AppDesign.spaceSm
+                    : 0,
               ),
-              if (!left) side,
+              if (menu)
+                _hold.menu(
+                  ChannelTabMenu(
+                    store: widget.store,
+                    focus: _channelFocus,
+                  ),
+                )
+              else if (held != null)
+                SizedBox.fromSize(
+                  size: held.size,
+                  child: HeldPicture(held),
+                ),
             ],
-          );
-        },
-      ),
+          ),
+          child: page,
+        );
+      },
     );
   }
 
@@ -2884,13 +3098,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (widget.api is RemoteHost) ...[
         if (kIsWeb && widget.store.transportError.isNotEmpty)
           SettingsLink(
-            'Server sign in',
+            'Sign in',
             Icons.login,
             row: SettingsLinkPlace.last,
             onOpen: reloadBrowserSession,
           ),
         SettingsLink(
-          kIsWeb ? 'Sign out' : 'Disconnect server',
+          kIsWeb ? 'Sign out' : 'Disconnect computer',
           Icons.logout,
           row: SettingsLinkPlace.last,
           onOpen: () => unawaited(_leaveServer()),
@@ -3040,6 +3254,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       onEditLayout: _editLayout,
       onEditKey: _needsMixer(AppTab.mixer) ? null : _editLayout,
       activity: _activity(context),
+      access: _access(context),
       talkback: _talkback,
       absent: _absentKeys(),
       unavailable: {
@@ -3169,6 +3384,18 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   ),
                   onTap: () => undoMixChange(store),
                 ),
+          notice: switch (_access(context)) {
+            final access? => ConsoleTile(
+              label: access.label,
+              icon: Icon(
+                access.icon,
+                size: AppDesign.iconSize,
+                color: access.color,
+              ),
+              onTap: access.onOpen,
+            ),
+            null => null,
+          },
         ),
       ),
       AppTab.mixer => _mixerPage(),

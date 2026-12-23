@@ -29,6 +29,17 @@ pub struct SelectorSession {
     _guard: tokio::sync::OwnedMutexGuard<()>,
 }
 
+/// A name of the mixer as a track of a take may carry it. It can be empty.
+fn track_name(name: &str) -> String {
+    let name: String = name
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(120)
+        .collect();
+    name.trim().to_owned()
+}
+
 impl Engine {
     pub fn connection_generation(&self) -> u64 {
         self.connection_gen.load(Ordering::Acquire)
@@ -155,9 +166,9 @@ impl SelectorSession {
             let mut actual = std::collections::BTreeMap::new();
             for (id, value) in reads {
                 if let Ok(openfader_core::ParamValue::Text(name)) = value {
-                    let name = name.trim();
+                    let name = track_name(&name);
                     if !name.is_empty() {
-                        actual.insert(id, name.to_owned());
+                        actual.insert(id, name);
                     }
                 }
             }
@@ -186,10 +197,13 @@ impl SelectorSession {
                                 .cloned()
                                 .unwrap_or_default()
                         } else {
-                            names.join(" / ").chars().take(120).collect()
+                            names.join(" / ")
                         }
                     })
                     .collect();
+            }
+            for name in &mut descriptor.channel_names {
+                *name = track_name(name);
             }
         }
         self.check()?;

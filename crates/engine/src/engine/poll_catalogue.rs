@@ -132,6 +132,27 @@ impl Engine {
     /// most-recent-first) backing the poller's visible-group lane
     /// (EQ/dyn/sends of visible strips ahead of the background sweep).
     pub(super) fn request_focus(&self, writer: &str, chs: &[u16]) {
+        self.queue_focus(writer, chs, false);
+    }
+
+    /// As [`Self::request_focus`], after everything that waits already. The
+    /// strips do not become the visible set.
+    pub(super) fn focus_behind(&self, writer: &str, chs: &[u16]) {
+        self.queue_focus(writer, chs, true);
+    }
+
+    /// Whether what this client looks at is read after what others look at: it
+    /// cannot change the whole mixer, and somebody who can is here.
+    pub(super) fn reads_behind(&self, writer: &str) -> bool {
+        let clients = self.clients.read().unwrap();
+        let full = |id: &str| {
+            let policy = clients.get(id).map(|client| &client.policy);
+            policy.is_none_or(|policy| policy.allow_shared_change().is_ok())
+        };
+        !full(writer) && clients.keys().any(|id| full(id))
+    }
+
+    fn queue_focus(&self, writer: &str, chs: &[u16], behind: bool) {
         let driver = self.active_driver();
         let nstrips = self.driver_strips(&driver);
         let valid: Vec<u16> = chs
@@ -154,7 +175,13 @@ impl Engine {
         let family_of = |ch: u16| topo.iter().find(|family| family.contains(usize::from(ch)));
         let cache = self.param_cache.read().unwrap();
         let mut q = self.focus_queue.write().unwrap();
-        q.retain(|(d, c, _, _)| d != &driver || !chs.contains(c));
+        let ahead = if behind {
+            q.retain(|(_, _, _, asked)| asked != writer);
+            std::mem::take(&mut *q)
+        } else {
+            q.retain(|(d, c, _, _)| d != &driver || !chs.contains(c));
+            Default::default()
+        };
         // Core-first drain order (three push waves; each wave pushes its
         // strips back-to-front so the queue head ends up in `chs` order):
         // fader+mute for every strip, then name+pan, then the rest.
@@ -201,6 +228,10 @@ impl Engine {
                 }
             }
         }
+        if behind {
+            let own = std::mem::replace(&mut *q, ahead);
+            q.extend(own);
+        }
         let max = 4 * nstrips * ids.len().max(1);
         while q.len() > max {
             q.pop_back();
@@ -210,7 +241,7 @@ impl Engine {
         // R2 visible set: most-recent focused strips first, capped at 16.
         // Re-arms the one-shot visible boost (one full sweep of the new
         // set's EQ/dyn/sends, then the background owns the wire again).
-        if !valid.is_empty() {
+        if !valid.is_empty() && !behind {
             let fresh = {
                 let vis = self.visible.read().unwrap().clone();
                 let mut fresh: Vec<u16> = valid;

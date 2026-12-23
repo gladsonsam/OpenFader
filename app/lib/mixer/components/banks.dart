@@ -22,13 +22,13 @@ import 'toggle.dart';
 
 Future<void> showMixerLayout(BuildContext context, MixerController controller,
     ValueChanged<MixerDestination> onNavigate,
-    {bool? locked, VoidCallback? onLock}) async {
+    {String? lockAction, VoidCallback? onLock}) async {
   final action = await showAnchoredMenu<VoidCallback>(context, [
-    if (locked != null && onLock != null)
+    if (lockAction != null && onLock != null)
       PopupMenuItem(
           height: 48,
           value: onLock,
-          child: Text(locked ? 'Unlock channel' : 'Lock channel')),
+          child: Text(lockAction)),
     for (final (:key, :page) in controller.shownPages)
       PopupMenuItem(
           height: 48,

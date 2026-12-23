@@ -8,6 +8,9 @@ import '../core/join_host.dart';
 import '../core/join_link.dart';
 import '../core/remote_access.dart';
 
+/// A device that looks on until the owner decides what it may do.
+typedef WaitingDevice = ({String id, String? name, bool connected});
+
 /// Asks the server of this computer. The shell loop drives it.
 class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   ShellJoinHostStore(
@@ -30,6 +33,13 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   int _turn = 0;
   int? _paired;
   Map<String, dynamic> _status = const {};
+
+  /// Also those that are away now.
+  List<WaitingDevice> waiting = const [];
+
+  /// What [waiting] was read at, while no other device can connect.
+  (String, int)? _closedAt;
+  (String, int) get _now => (_host.instanceId, _host.adminChanges);
 
   @override
   RemoteAccessView? access;
@@ -222,15 +232,57 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
     }
     busy = false;
     _notify();
-    await _poll();
+    await (_open ? _poll() : _look());
   }
 
   /// From the shell loop.
   void tick() {
-    if (_open &&
-        DateTime.now().difference(_polled) >= const Duration(seconds: 1)) {
-      unawaited(_poll());
+    final age = DateTime.now().difference(_polled);
+    if (_open) {
+      if (age >= const Duration(seconds: 1)) unawaited(_poll());
+    } else if (age >= const Duration(seconds: 3) && _closedAt != _now) {
+      unawaited(_look());
     }
+  }
+
+  /// Only sees who waits, while the page is closed.
+  Future<void> _look() async {
+    if (_polling || _disposed) return;
+    _polling = true;
+    _polled = DateTime.now();
+    final before = waiting, asked = _now;
+    try {
+      _seen(await _host.remoteAdminRequest('status'));
+      _closedAt = appAccess || webAddress != null ? null : asked;
+    } catch (_) {
+      // The next look can answer.
+    } finally {
+      _polling = false;
+    }
+    if (_open) return _poll();
+    if (!listEquals(waiting, before)) _notify();
+  }
+
+  void _seen(Map<String, dynamic> status) {
+    _status = status;
+    waiting = [
+      if (status['waiting'] case final List rows)
+        for (final row in rows)
+          if (row case {'id': final String id, 'connected': final bool here})
+            (id: id, name: row['name'] as String?, connected: here),
+    ];
+  }
+
+  /// Reads the joined devices for an editor outside the page.
+  Future<RemoteAccessView?> readAccess() async {
+    error = null;
+    try {
+      access = RemoteAccessView.read(await _host.remoteAdminRequest('clients'));
+    } catch (e) {
+      error = _plain(e);
+      return null;
+    }
+    return access;
   }
 
   Future<void> _poll() async {
@@ -244,7 +296,7 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
         await _host.remoteAdminRequest('clients'),
       );
       if (_disposed || !_open || turn != _turn) return;
-      _status = status;
+      _seen(status);
       final before = access;
       access = view;
       if (before != null &&

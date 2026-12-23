@@ -306,7 +306,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
     final reset = action.operation == 'reset';
     if (engine.clientPolicy?.allowsSharedChanges == false) {
       return Future.value(const LocalLibraryCompletion.notDispatched(
-          'Scene changes are restricted by the server.'));
+          'This device may not change scenes.'));
     }
     if (blockedAccess.isNotEmpty ||
         _libraryDisposed ||
@@ -427,7 +427,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
   /// settings may clear Flutter recents only after the exact local ack arrives.
   Future<void> forgetSavedMixers() {
     if (engine.clientPolicy?.allowsSharedChanges == false) {
-      return Future.error(StateError('Saved mixers are managed by the host.'));
+      return Future.error(StateError('Saved mixers are managed on the computer.'));
     }
     if (_libraryDisposed) {
       return Future.error(StateError('The engine was closed.'));

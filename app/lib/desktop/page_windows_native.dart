@@ -26,7 +26,8 @@ const _pageKey = '${MixerScopes.selectionKey}.';
 bool _shared(String key) =>
     !key.startsWith(_pageKey) &&
     !key.startsWith('desktop.') &&
-    !key.startsWith('remote_server_device_');
+    !key.startsWith('remote_server_device_') &&
+    !key.startsWith('remote_server_sign_in_');
 
 /// The limits of this device are only changed in the main window.
 bool _writable(String key) =>
