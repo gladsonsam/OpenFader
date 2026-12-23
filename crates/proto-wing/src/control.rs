@@ -4,11 +4,13 @@ use crate::{
     groups::{self, group_assignment, tag_mapping},
     mapping::{self, mapping, root, Mapping, WireKind, STRIPS},
     routing::ROUTING_GROUPS,
+    shared_reads::RENEW,
     source, WingDriver,
 };
 use anyhow::{ensure, Context};
 use openfader_core::{MixerDriver, ParamValue, StripId};
 use rosc::OscType;
+use std::time::Duration;
 pub(crate) fn number(v: ParamValue) -> anyhow::Result<f32> {
     if let ParamValue::Float(v) = v {
         Ok(v)
@@ -53,24 +55,24 @@ impl WingDriver {
     async fn loaded_model(&self, strip: StripId, block: &str) -> anyhow::Result<ParamValue> {
         self.read(&model_mapping(strip, block)?).await
     }
-    /// Whether an earlier move of the same gesture just found this model.
-    pub(crate) fn model_seen(
+    /// How long ago the same gesture found this model, if that still counts.
+    pub(crate) fn model_age(
         &self,
         session: &std::sync::Arc<openfader_transport::OscSession>,
         strip: StripId,
         m: &Mapping,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<Option<Duration>> {
         let Some((block, model)) = m.model else {
-            return Ok(false);
+            return Ok(None);
         };
         if openfader_transport::edit::made().is_none() {
-            return Ok(false);
+            return Ok(None);
         }
         let mapping = model_mapping(strip, block)?;
         let seen = self.shared_reads.recent(session, &mapping.path);
-        Ok(seen.is_some_and(|reply| {
-            mapping.decode(&reply).ok() == Some(ParamValue::Text(model.into()))
-        }))
+        Ok(seen
+            .filter(|(_, reply)| mapping.decode(reply).ok() == Some(ParamValue::Text(model.into())))
+            .map(|(age, _)| age))
     }
     /// Whether an input strip shows the name and color of its source.
     pub(crate) async fn follows_source(&self, strip: StripId) -> anyhow::Result<bool> {
@@ -319,8 +321,11 @@ impl WingDriver {
             );
         }
         let rounds = self.write_rounds(&session);
-        let seen = rounds == 1 && self.model_seen(&session, strip, &m)?;
-        if !seen {
+        let seen = match rounds {
+            1 => self.model_age(&session, strip, &m)?,
+            _ => None,
+        };
+        if seen.is_none() {
             self.check_model(strip, &m).await?;
         }
         // The physical address was pinned before checking context. A later
@@ -336,9 +341,9 @@ impl WingDriver {
             self.shared_reads.forget_recent();
         }
         done?;
-        if let (true, Some((block, model))) = (seen, m.model) {
+        if let (true, Some((block, model))) = (seen.is_some_and(|age| age > RENEW), m.model) {
             // This move did not wait for the model, so it looks afterwards. The
-            // next move goes by this reading and need not wait either.
+            // next moves go by this reading and need not wait either.
             drop(strip_turn);
             drop(shared);
             if let Ok(current) = self.loaded_model(strip, block).await {

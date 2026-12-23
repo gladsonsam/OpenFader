@@ -5,7 +5,9 @@ use crate::{
     delay,
     groups::{self, group_assignment, tag_mapping},
     mapping::{self, mapping, root, Mapping, WireKind, STRIPS, TOPOLOGY},
-    presentation, source, WingDriver,
+    presentation,
+    shared_reads::RENEW,
+    source, WingDriver,
 };
 use anyhow::{ensure, Context};
 use openfader_core::{
@@ -306,10 +308,14 @@ impl MixerDriver for WingDriver {
         } else {
             mapping(strip, param)?
         };
-        if self.model_seen(&self.session()?, strip, &m)? {
+        if let Some(age) = self.model_age(&self.session()?, strip, &m)? {
             // An edit reads back what it wrote, and the next move of the
-            // control waits for that. The model was just read, so the value
-            // and the last look at the model leave together.
+            // control waits for that. The model was just read, so the value is
+            // enough, or it leaves together with the next look at the model. The
+            // read after the gesture looks at the model before and after.
+            if age <= RENEW {
+                return self.read(&m).await;
+            }
             let (value, model) = futures::join!(self.read(&m), self.check_model(strip, &m));
             model?;
             return value;
