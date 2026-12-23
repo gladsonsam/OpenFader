@@ -366,6 +366,7 @@ class _AdvancedDynamics extends StatelessWidget {
         ('env', 'Envelope'),
       ],
       ('key_src', 'Key source'),
+      ('key_tap', 'Key tap'),
       ('filter_type', 'Key filter type'),
     ];
     final numbers = <(String, String, String)>[
@@ -374,6 +375,7 @@ class _AdvancedDynamics extends StatelessWidget {
         ('mix', 'Mix', '%'),
       ],
       ('filter_freq', 'Key frequency', 'Hz'),
+      ('filter_q', 'Key Q', ''),
     ];
     final toggles = <(String, String)>[
       if (kind == DynKind.comp) ('auto', 'Auto time'),
@@ -456,10 +458,13 @@ class _AdvancedDynamics extends StatelessWidget {
       final current = target(leaf);
       final edit = store.linkedEditContext(leaf);
       String format(double live) {
-        final amount = prop == 'hold'
-            ? _timeAmount(live)
-            : live.toStringAsFixed(prop == 'filter_freq' && live < 1000 ? 1 : 0);
-        return '$amount $unit';
+        final amount = switch (prop) {
+          'hold' => _timeAmount(live),
+          'filter_q' => live.toStringAsFixed(2),
+          'filter_freq' when live < 1000 => live.toStringAsFixed(1),
+          _ => live.toStringAsFixed(0),
+        };
+        return unit.isEmpty ? amount : '$amount $unit';
       }
 
       String readout() {

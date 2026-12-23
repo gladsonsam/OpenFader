@@ -25,6 +25,7 @@ mod routing;
 pub mod sends;
 mod shared_reads;
 mod show_library;
+mod sidechain;
 pub mod soundcheck;
 pub mod source;
 pub(crate) use catalogue::capabilities;

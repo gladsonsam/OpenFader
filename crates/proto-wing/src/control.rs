@@ -105,6 +105,9 @@ impl WingDriver {
         if matches!(m.kind, WireKind::Fixed(_)) {
             return Ok(false);
         }
+        if let Some(block) = crate::sidechain::filter_block(param) {
+            return Ok(self.loaded_model(strip, block).await? != ParamValue::Text("CMB".into()));
+        }
         if let Some((block, model)) = m.model {
             return Ok(self.loaded_model(strip, block).await? == ParamValue::Text(model.into()));
         }

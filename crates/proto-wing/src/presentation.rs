@@ -135,7 +135,7 @@ pub fn defs() -> &'static [ParamDef] {
                 scope: ParamScope::Channel,
                 scopes,
                 min: 0.,
-                max: 1.,
+                max: 2.,
                 unit: "",
                 default: ParamDefault::Float(0.),
             });
@@ -182,6 +182,7 @@ pub fn defs() -> &'static [ParamDef] {
         defs.extend_from_slice(crate::filters::DEFS);
         defs.extend_from_slice(crate::source::DEFS);
         defs.extend_from_slice(crate::inserts::DEFS);
+        defs.extend_from_slice(crate::sidechain::DEFS);
         defs
     })
 }
@@ -332,6 +333,7 @@ pub fn presentations() -> &'static [ParamPresentation] {
         rows.extend_from_slice(crate::filters::PRESENTATIONS);
         rows.extend_from_slice(crate::source::PRESENTATIONS);
         rows.extend_from_slice(crate::inserts::PRESENTATIONS);
+        rows.extend(crate::sidechain::presentations());
         for n in 1..=24 {
             let id = crate::capabilities()
                 .iter()
@@ -517,6 +519,8 @@ pub fn scopes() -> Vec<(&'static str, &'static [StripKind])> {
         .chain(&[GATE_LOADED, COMP_LOADED])
         .filter_map(|&id| {
             let kinds = if let Some(kinds) = crate::inserts::scope(id) {
+                kinds
+            } else if let Some(kinds) = crate::sidechain::scope(id) {
                 kinds
             } else if id == GATE_LOADED
                 || id.starts_with("hpf_")

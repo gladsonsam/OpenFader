@@ -95,7 +95,8 @@ pub enum WireKind {
     Int(i32, i32),
     Text(usize),
     Enum(&'static [&'static str]),
-    /// Read only: 0 while this model is loaded, 1 with any other.
+    /// Read only: 0 while this model is loaded, 2 with the combined one, 1 with
+    /// any other.
     Model(&'static str),
     Ratio,
     Choices(&'static [(&'static str, f32)]),
@@ -185,9 +186,11 @@ impl Mapping {
             (WireKind::Ratio, OscType::Float(v)) if RATIOS.contains(v) => ParamValue::Float(*v),
             (WireKind::Fader, OscType::Float(v)) => ParamValue::Float(fader_unit(*v)?),
             (WireKind::Text(_), OscType::String(v)) => ParamValue::Text(v.clone()),
-            (WireKind::Model(name), OscType::String(v)) => {
-                ParamValue::Float(if v == name { 0. } else { 1. })
-            }
+            (WireKind::Model(name), OscType::String(v)) => ParamValue::Float(match v.as_str() {
+                v if v == *name => 0.,
+                "CMB" => 2.,
+                _ => 1.,
+            }),
             (WireKind::Enum(choices), OscType::String(v)) => ParamValue::Float(
                 choices
                     .iter()
@@ -255,6 +258,9 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
         }
     }
     if let Some(mapping) = crate::inserts::mapping(&r, kind, param) {
+        return Ok(mapping);
+    }
+    if let Some(mapping) = crate::sidechain::mapping(&r, kind, param) {
         return Ok(mapping);
     }
     let mut model = None;
