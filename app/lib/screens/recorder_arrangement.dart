@@ -1,4 +1,6 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' show PointMode;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show listEquals;
@@ -61,6 +63,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   String? _desiredKey;
   bool _loadingPeaks = false;
   List<Map<String, dynamic>> _peaks = [];
+  String? _peaksTake;
   List<Map<String, dynamic>> _overviewPeaks = [];
   String? _overviewKey;
   String? _peakError;
@@ -279,6 +282,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     double width,
     double viewport,
     int takeFrames, {
+    required double rate,
     bool live = false,
     int refreshFrames = 1,
   }) {
@@ -297,72 +301,107 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     );
     if (end <= start) return;
     final key = '$id:$start:$end:${viewport.round()}';
-    if (_desiredKey != key && !live) {
+    // What is drawn stays in its place until the new part is there.
+    if (_peaksTake != id) {
+      _peaksTake = id;
       _peaks = [];
-      _peakError = null;
     }
+    if (_desiredKey != key && !live) _peakError = null;
     _desiredKey = key;
     if (key == _requestKey || _loadingPeaks) return;
     _requestKey = key;
     _loadingPeaks = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      try {
-        final chunks = <Map<String, dynamic>>[];
-        for (var from = start; from < end; from += 1000000) {
-          final to = math.min(end, from + 1000000);
-          final buckets = math.min(
-            to - from,
-            math.max(1, ((to - from) / frames * width).ceil()),
-          );
-          chunks.add(
-            await widget.store.waveform(id, from, to, buckets.clamp(1, 2048)),
-          );
-        }
-        if (mounted &&
-            (_desiredKey == key || live && widget.previewTakeId == id)) {
-          setState(() {
-            _peaks = chunks;
-            _peakError = null;
-          });
-        }
-      } catch (_) {
-        if (mounted && _desiredKey == key) {
-          setState(() {
-            _peaks = [];
-            _peakError = live
-                ? 'Live waveforms are unavailable; recording continues.'
-                : 'Waveform peaks are unavailable for this take.';
-          });
-        }
-      } finally {
-        _loadingPeaks = false;
-        if (mounted && _desiredKey != key) setState(() {});
-      }
-    });
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _loadPeaks(key, id, start, end, frames / width, rate, live: live),
+    );
   }
 
-  void _requestOverview(String? id, int frames) {
+  /// The peaks between two frames. The host reads a narrow range from the
+  /// audio itself, so that one is asked for in parts.
+  Future<List<Map<String, dynamic>>> _fetch(
+    String id,
+    int start,
+    int end,
+    double framesPerBucket,
+    double rate,
+  ) async {
+    final most = framesPerBucket < rate / 40
+        ? 1000000
+        : math.max(1000000, (2048 * framesPerBucket).floor());
+    final chunks = <Map<String, dynamic>>[];
+    for (var from = start; from < end; from += most) {
+      final to = math.min(end, from + most);
+      final buckets = math.min(
+        to - from,
+        ((to - from) / framesPerBucket).ceil(),
+      );
+      chunks.add(
+        await widget.store.waveform(id, from, to, buckets.clamp(1, 2048)),
+      );
+    }
+    return chunks;
+  }
+
+  static bool _unfinished(List<Map<String, dynamic>> chunks) =>
+      chunks.any((chunk) => chunk['complete'] == false);
+
+  /// Until more of the peaks of an older take may be ready.
+  static const _peaksPause = Duration(milliseconds: 700);
+
+  Future<void> _loadPeaks(
+    String key,
+    String id,
+    int start,
+    int end,
+    double framesPerPixel,
+    double rate, {
+    required bool live,
+  }) async {
+    _loadingPeaks = true;
+    var again = false;
+    try {
+      final chunks = await _fetch(id, start, end, framesPerPixel, rate);
+      if (mounted &&
+          (_desiredKey == key || live && widget.previewTakeId == id)) {
+        again = !live && _unfinished(chunks);
+        setState(() {
+          _peaks = chunks;
+          _peakError = null;
+        });
+      }
+    } catch (_) {
+      if (mounted && _desiredKey == key) {
+        setState(() {
+          _peaks = [];
+          _peakError = live
+              ? 'Live waveforms are unavailable; recording continues.'
+              : 'Waveform peaks are unavailable for this take.';
+        });
+      }
+    } finally {
+      _loadingPeaks = false;
+      if (mounted && _desiredKey != key) setState(() {});
+    }
+    if (!again) return;
+    await Future<void>.delayed(_peaksPause);
+    if (mounted && _requestKey == key && _desiredKey == key && !_loadingPeaks) {
+      await _loadPeaks(key, id, start, end, framesPerPixel, rate, live: live);
+    }
+  }
+
+  void _requestOverview(String? id, int frames, double rate) {
     final key = '$id:$frames';
     if (id == null || frames <= 0 || key == _overviewKey) return;
     _overviewKey = key;
     _overviewPeaks = [];
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
-        final chunks = <Map<String, dynamic>>[];
-        for (var from = 0; from < frames; from += 1000000) {
+        while (mounted && _overviewKey == key) {
+          final chunks = await _fetch(id, 0, frames, frames / 512, rate);
           if (!mounted || _overviewKey != key) return;
-          final to = math.min(frames, from + 1000000);
-          chunks.add(
-            await widget.store.waveform(
-              id,
-              from,
-              to,
-              math.max(1, ((to - from) / frames * 512).ceil()),
-            ),
-          );
-        }
-        if (mounted && _overviewKey == key) {
           setState(() => _overviewPeaks = chunks);
+          if (!_unfinished(chunks)) return;
+          await Future<void>.delayed(_peaksPause);
         }
       } catch (_) {
         // An unavailable overview stays empty; the main waveform has its own
@@ -590,8 +629,13 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                         recording
                             ? recordedFrames
                             : (take?['duration_frames'] as num?)?.toInt() ?? 0,
+                        rate: rate,
                         live: recording,
-                        refreshFrames: math.max(1, (rate / 4).round()),
+                        // Four times a second, or once for each new pixel.
+                        refreshFrames: math.max(
+                          1,
+                          math.max(rate / 4, frames / width).round(),
+                        ),
                       );
                       if (recording && _followRecording) {
                         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -616,6 +660,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                       _requestOverview(
                         recording ? null : take?['id'] as String?,
                         (take?['duration_frames'] as num?)?.toInt() ?? 0,
+                        rate,
                       );
                       return Stack(
                         children: [
@@ -783,8 +828,6 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                     child: CustomPaint(
                                                       painter: _TimelinePainter(
                                                         palette: p,
-                                                        waveformGain:
-                                                            _waveformGain,
                                                         laneHeight: laneHeight,
                                                         frames: frames,
                                                         rate: rate,
@@ -795,8 +838,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                             (scrollOffset +
                                                                 viewport) /
                                                             width,
-                                                        peaks: _peaks,
-                                                        colors: colors,
+                                                        laneCount: laneCount,
                                                         loopStart:
                                                             _loopStart ??
                                                             (widget.loopStartFrame ==
@@ -811,6 +853,19 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                                 ? null
                                                                 : widget.loopEndFrame! /
                                                                       frames),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  RepaintBoundary(
+                                                    child: CustomPaint(
+                                                      painter: _WavesPainter(
+                                                        palette: p,
+                                                        waveformGain:
+                                                            _waveformGain,
+                                                        laneHeight: laneHeight,
+                                                        frames: frames,
+                                                        peaks: _peaks,
+                                                        colors: colors,
                                                       ),
                                                     ),
                                                   ),
@@ -1040,8 +1095,7 @@ class _StickyRulerPainter extends CustomPainter {
       rate: rate,
       visibleStart: offset / timelineWidth,
       visibleEnd: (offset + size.width) / timelineWidth,
-      peaks: const [],
-      colors: const [],
+      laneCount: 0,
     ).paint(canvas, ruler);
     _PositionPainter(palette, position / frames).paint(canvas, ruler);
     canvas.restore();
@@ -1141,7 +1195,7 @@ class _PositionPainter extends CustomPainter {
       old.palette != palette || old.position != position;
 }
 
-/// The times, the loop and the waveforms.
+/// The times and the loop.
 class _TimelinePainter extends CustomPainter {
   const _TimelinePainter({
     required this.palette,
@@ -1150,19 +1204,15 @@ class _TimelinePainter extends CustomPainter {
     required this.rate,
     required this.visibleStart,
     required this.visibleEnd,
-    required this.peaks,
-    required this.colors,
+    required this.laneCount,
     this.loopStart,
     this.loopEnd,
-    this.waveformGain = 1,
   });
   final ConsolePalette palette;
   final double laneHeight;
-  final List<Color> colors;
+  final int laneCount;
   final double frames, rate, visibleStart, visibleEnd;
   final double? loopStart, loopEnd;
-  final double waveformGain;
-  final List<Map<String, dynamic>> peaks;
   @override
   void paint(Canvas canvas, Size size) {
     if (loopStart != null && loopEnd != null) {
@@ -1188,7 +1238,7 @@ class _TimelinePainter extends CustomPainter {
     final grid = Paint()
       ..color = palette.line
       ..strokeWidth = 1;
-    for (var i = 0; i <= colors.length; i++) {
+    for (var i = 0; i <= laneCount; i++) {
       final y = _RecorderArrangementState.rulerHeight + i * laneHeight;
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
@@ -1226,9 +1276,42 @@ class _TimelinePainter extends CustomPainter {
       )..layout();
       text.paint(canvas, Offset(x + 4, 9));
     }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TimelinePainter old) =>
+      old.laneHeight != laneHeight ||
+      old.laneCount != laneCount ||
+      old.palette != palette ||
+      old.frames != frames ||
+      old.rate != rate ||
+      old.visibleStart != visibleStart ||
+      old.visibleEnd != visibleEnd ||
+      old.loopStart != loopStart ||
+      old.loopEnd != loopEnd;
+}
+
+/// The waveforms, in a layer that a scroll does not paint again.
+class _WavesPainter extends CustomPainter {
+  const _WavesPainter({
+    required this.palette,
+    required this.laneHeight,
+    required this.frames,
+    required this.peaks,
+    required this.colors,
+    required this.waveformGain,
+  });
+  final ConsolePalette palette;
+  final double laneHeight, frames, waveformGain;
+  final List<Color> colors;
+  final List<Map<String, dynamic>> peaks;
+
+  @override
+  void paint(Canvas canvas, Size size) {
     final wave = Paint()
       ..color = palette.meter
       ..strokeWidth = 1;
+    final amp = laneHeight / 2 - AppDesign.spaceSm;
     for (final chunk in peaks) {
       final channels = chunk['channels'];
       final start = chunk['start_frame'];
@@ -1244,6 +1327,13 @@ class _TimelinePainter extends CustomPainter {
         wave.color = colors[channel];
         final values = channels[channel];
         if (values is! List || values.isEmpty) continue;
+        final y =
+            _RecorderArrangementState.rulerHeight +
+            channel * laneHeight +
+            laneHeight / 2;
+        // One line from top to bottom for each pair.
+        final lines = Float32List(values.length * 4);
+        var at = 0;
         for (var i = 0; i < values.length; i++) {
           final pair = values[i];
           if (pair is! List ||
@@ -1254,41 +1344,35 @@ class _TimelinePainter extends CustomPainter {
           }
           final frame = start + (end - start) * (i + .5) / values.length;
           final x = frame / frames * size.width;
-          final y =
-              _RecorderArrangementState.rulerHeight +
-              channel * laneHeight +
-              laneHeight / 2;
-          final amp = laneHeight / 2 - AppDesign.spaceSm;
           final top =
               y -
               ((pair[1] as num).toDouble() * waveformGain).clamp(-1, 1) * amp;
           final bottom =
               y -
               ((pair[0] as num).toDouble() * waveformGain).clamp(-1, 1) * amp;
+          lines[at++] = x;
+          lines[at++] = top;
+          lines[at++] = x;
           // A silent or very quiet bucket still needs a visible center line.
-          canvas.drawLine(
-            Offset(x, top),
-            Offset(x, math.max(bottom, top + 1)),
-            wave,
-          );
+          lines[at++] = math.max(bottom, top + 1);
         }
+        canvas.drawRawPoints(
+          PointMode.lines,
+          Float32List.sublistView(lines, 0, at),
+          wave,
+        );
       }
     }
   }
 
   @override
-  bool shouldRepaint(covariant _TimelinePainter old) =>
+  bool shouldRepaint(covariant _WavesPainter old) =>
       old.laneHeight != laneHeight ||
       !listEquals(old.colors, colors) ||
       old.peaks != peaks ||
       old.waveformGain != waveformGain ||
       old.palette != palette ||
-      old.frames != frames ||
-      old.rate != rate ||
-      old.visibleStart != visibleStart ||
-      old.visibleEnd != visibleEnd ||
-      old.loopStart != loopStart ||
-      old.loopEnd != loopEnd;
+      old.frames != frames;
 }
 
 class _OverviewPainter extends CustomPainter {

@@ -683,7 +683,7 @@ class ShellRecorderStore extends RecorderStore {
       'buckets': buckets
     });
     if (result['error'] != null) throw StateError('${result['error']}');
-    if (_waveformCache.length >= 24) {
+    if (_waveformCache.length >= 8) {
       _waveformCache.remove(_waveformCache.keys.first);
     }
     // A live interval can gain more published PCM bins on the next shell poll.

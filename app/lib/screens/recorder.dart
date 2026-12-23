@@ -74,7 +74,11 @@ abstract class RecorderStore extends ChangeNotifier {
 /// Short enough for two lines beside a key on a phone.
 String _captureProblem(String error) {
   final low = error.toLowerCase();
-  return low.contains('queue overflow')
+  return low.contains('disk full')
+      ? low.contains('recover take')
+            ? 'Recording stopped: disk full. Recover the take.'
+            : 'Recording ended: disk full. The take is saved.'
+      : low.contains('queue overflow')
       ? 'Recording stopped: computer too slow.'
       : low.contains('channel layout')
       ? 'Recording stopped: audio inputs changed.'
