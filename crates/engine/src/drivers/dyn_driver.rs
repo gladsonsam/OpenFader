@@ -1166,6 +1166,11 @@ pub trait DynDriver: Send + Sync {
     fn routing_planes(&self) -> Vec<crate::protocol::RoutingPlaneCaps> {
         routing::input_planes(self)
     }
+    /// The socket behind each input source, by source group, where the mixer lets
+    /// one choose what feeds its inputs.
+    fn source_sockets(&self) -> BTreeMap<String, Vec<String>> {
+        BTreeMap::new()
+    }
     /// Stable IDs of the outputs in `routing_planes`. Sampled on every meter
     /// tick, so a provider whose IDs are fixed should not rebuild the planes.
     fn output_destination_ids(&self) -> Vec<String> {

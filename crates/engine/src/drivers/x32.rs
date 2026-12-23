@@ -187,6 +187,9 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
             .map(|(key, label, count)| RoutingGroup { key, label, count: *count })
             .collect()
     }
+    fn source_sockets(&self) -> BTreeMap<String, Vec<String>> {
+        openfader_proto_x32::X32Driver::source_sockets(self)
+    }
     fn routing_control(&self, _target: &str) -> &str { "source" }
     fn output_destination_ids(&self) -> Vec<String> {
         openfader_proto_x32::routing::all_route_ids(self.model_facts())
@@ -200,7 +203,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                 key: g.key.into(),
                 label: g.label.into(),
                 count: g.count,
-                options: Vec::new(),
+                options: x32_routing::input_source_names(g.key, g.count),
                 mode: false,
                 unavailable: Vec::new(),
             })

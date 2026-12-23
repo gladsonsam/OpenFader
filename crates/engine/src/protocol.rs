@@ -2071,6 +2071,10 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         destinations: Vec<PatchEntry>,
         patches: Vec<PatchEntry>,
+        /// The socket behind each input source, by source group. Empty names are
+        /// not known.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        sockets: BTreeMap<String, Vec<String>>,
     },
     /// Pending local values for review. The legacy confirmation cannot
     /// authorize writes to a connected mixer.

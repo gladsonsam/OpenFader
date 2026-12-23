@@ -1111,6 +1111,15 @@ class EngineState {
 
   List<FxSlot> fx = [];
   List<Map<String, dynamic>> routing = [];
+  Map<String, List<String>> _sourceSockets = const {};
+
+  /// The name of an input source, with the socket that feeds it if known.
+  String withSocket(String name, String group, int index) {
+    final sockets = _sourceSockets[group] ?? const [];
+    final socket = index > 0 && index <= sockets.length ? sockets[index - 1] : '';
+    return socket.isEmpty ? name : '$name · $socket';
+  }
+
   List<Map<String, dynamic>> factoryProcessorPresets = const [];
   List<DeviceEntry> devices = [];
   List<ServerEntry> servers = [];
@@ -1283,6 +1292,7 @@ class EngineState {
     locks.clear();
     fx = [];
     routing = [];
+    _sourceSockets = const {};
     linkState = '';
     mixerSilent = false;
     linkName = '';
@@ -1467,6 +1477,7 @@ class EngineState {
         factoryFxPresets = const [];
         fxResetTargets = const {};
         routing = [];
+        _sourceSockets = const {};
         fx = [];
         mainFader = null;
         mainMuted = null;
@@ -2134,6 +2145,12 @@ class EngineState {
             if (p is Map)
               {for (final kv in p.entries) kv.key.toString(): kv.value},
         ];
+        final sockets = e['sockets'];
+        _sourceSockets = {
+          if (sockets is Map)
+            for (final MapEntry(:key, :value) in sockets.entries)
+              if (value is List) '$key': [for (final name in value) '$name'],
+        };
         return true;
       case 'servers':
         if (e['request_id'] != serverDiscoveryRequest) return false;

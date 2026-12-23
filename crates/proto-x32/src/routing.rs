@@ -1561,6 +1561,60 @@ impl X32Driver {
         input_source_label(index)
     }
 
+    /// The socket behind each input source, by source group. The mixer numbers its
+    /// inputs by position, and the input banks choose what feeds a position. Empty
+    /// where a bank or the record and play switch was not read yet.
+    pub fn source_sockets(&self) -> std::collections::BTreeMap<String, Vec<String>> {
+        let generation = self.route_generation().ok();
+        let choice = |id: &str| -> Option<(String, usize)> {
+            let source = shown_route_state(generation, id).ok()?.source;
+            let (group, index) = source.rsplit_once(' ')?;
+            Some((group.to_string(), index.parse().ok()?))
+        };
+        let play = match choice("routing/mode/01") {
+            Some((_, mode)) => mode == 2,
+            None => return Default::default(),
+        };
+        let (inputs, aux) = if play { ("play", "playaux") } else { ("in", "inaux") };
+        let socket = |bank: Option<&&str>, offset: usize| -> Option<String> {
+            let (kind, number) = bank_socket(bank?, offset)?;
+            let user = (kind == "User In").then(|| choice(&format!("userrout/in/{number:02}")));
+            let (kind, number) = match user.flatten() {
+                Some((group, chosen)) => match group.as_str() {
+                    "Local" => ("Local In", chosen),
+                    "AesA" => ("AES50 A", chosen),
+                    "AesB" => ("AES50 B", chosen),
+                    "Card" => ("Card", chosen),
+                    "AuxIn" => ("Aux In", chosen),
+                    "Talkback" => ("Talkback", chosen),
+                    _ => (kind, number),
+                },
+                None => (kind, number),
+            };
+            // The mixer writes AES50 A1, but Card 1.
+            let space = if kind.starts_with("AES50") { "" } else { " " };
+            Some(format!("{kind}{space}{number}"))
+        };
+        let names = |plane: &str, banks: &[&str], slot: usize, offset: usize| {
+            let chosen = choice(&format!("routing/{plane}/{slot:02}"));
+            let bank = chosen.and_then(|(_, index)| banks.get(index.checked_sub(1)?));
+            socket(bank, offset).unwrap_or_default()
+        };
+        [
+            (
+                "In".to_string(),
+                (0..32)
+                    .map(|n| names(inputs, ROUTING_IN, n / 8 + 1, n % 8))
+                    .collect(),
+            ),
+            (
+                "Aux".to_string(),
+                (0..6).map(|n| names(aux, ROUTING_IN_AUX, 1, n)).collect(),
+            ),
+        ]
+        .into()
+    }
+
     /// Guarded input-source write. `expected` carries the caller's captured
     /// `source` label; the write lands only while it is still live, and the
     /// fresh readback must decode to the requested socket.

@@ -167,6 +167,42 @@ pub const INPUT_SOURCE_GROUPS: &[(&str, &str, usize)] = &[
     ("Bus", "Mix buses", 16),
 ];
 
+/// What the mixer calls each input source, in the order of `INPUT_SOURCE_GROUPS`.
+pub fn input_source_names(group: &str, count: usize) -> Vec<String> {
+    (1..=count)
+        .map(|n| match group {
+            "In" => format!("In {n:02}"),
+            "Bus" => format!("Bus {n:02}"),
+            "USB" => format!("USB {}", if n == 1 { "L" } else { "R" }),
+            "Fx" => format!("Fx {}{}", n.div_ceil(2), if n % 2 == 1 { "L" } else { "R" }),
+            _ => format!("{group} {n}"),
+        })
+        .collect()
+}
+
+/// The socket at `offset` in a bank such as `A17-24`, as the routing pages of the
+/// mixer name it. `None` where the bank is too short.
+pub(super) fn bank_socket(bank: &str, offset: usize) -> Option<(&'static str, usize)> {
+    let digits = bank.find(|c: char| c.is_ascii_digit())?;
+    let (first, last) = bank[digits..].split_once('-')?;
+    let (first, mut last) = (first.parse::<usize>().ok()?, last.parse::<usize>().ok()?);
+    let kind = match &bank[..digits] {
+        "AN" => "Local In",
+        "A" => "AES50 A",
+        "B" => "AES50 B",
+        "CARD" => "Card",
+        "UIN" => "User In",
+        "AUX" => {
+            // The document calls it AUX1-4 but it holds all six.
+            last = 6;
+            "Aux In"
+        }
+        _ => return None,
+    };
+    let socket = first + offset;
+    (socket <= last).then_some((kind, socket))
+}
+
 /// Canonical label for an input-source wire int (`0` = cleared).
 pub fn input_source_label(index: i32) -> anyhow::Result<String> {
     if index == 0 {
