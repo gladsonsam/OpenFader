@@ -1,5 +1,6 @@
 //! Connection lifecycle and mixer identity.
 use super::*;
+use openfader_transport::read_only::{Access, Traffic};
 
 impl XAirDriver {
     /// Connect-time port sweep for a bare host (no `:port`): ping `/info`
@@ -32,7 +33,16 @@ impl XAirDriver {
         }
     }
 
-    pub(super) async fn driver_connect(&self, addr: &str) -> anyhow::Result<()> {
+    /// Connect over a session that refuses everything but reads.
+    pub async fn connect_read_only(&self, addr: &str) -> anyhow::Result<std::sync::Arc<Traffic>> {
+        self.driver_connect(addr, Access::ReadOnly).await
+    }
+
+    pub(super) async fn driver_connect(
+        &self,
+        addr: &str,
+        access: Access,
+    ) -> anyhow::Result<std::sync::Arc<Traffic>> {
         // Connect-time port sweep: bare hosts try 10024 then the 10023
         // fallback (sub-second probes each); an explicit `:port` is dialed
         // as-is with no sweep. Neither path touches the steady-state 2 s
@@ -42,8 +52,10 @@ impl XAirDriver {
         } else {
             Self::sweep_peer(addr).await?
         };
-        let session =
-            std::sync::Arc::new(OscSession::connect(peer, Some(KeepaliveConfig::xremote())).await?);
+        let session = std::sync::Arc::new(
+            OscSession::connect_as(peer, Some(KeepaliveConfig::xremote()), access).await?,
+        );
+        let traffic = session.traffic();
         session.retry_reads();
         // Authoritative discovery ping: a UDP "connect" always succeeds, so
         // without this a silent desk would link as connected and then time
@@ -835,7 +847,7 @@ impl XAirDriver {
                     name: None,
                 });
         }
-        Ok(())
+        Ok(traffic)
     }
 
     pub(super) async fn driver_disconnect(&self) -> anyhow::Result<()> {

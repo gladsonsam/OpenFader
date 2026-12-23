@@ -200,7 +200,9 @@ impl MixerDriver for WingDriver {
         Some((self.meter_sample().map(|s| s.received), None))
     }
     async fn connect(&self, addr: &str) -> anyhow::Result<()> {
-        self.connect_session(addr).await
+        self.connect_session(addr, openfader_transport::read_only::Access::Full)
+            .await
+            .map(drop)
     }
     async fn refresh_streams(&self) -> anyhow::Result<()> {
         self.refresh_meter_streams().await

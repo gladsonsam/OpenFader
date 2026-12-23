@@ -6,7 +6,11 @@ use crate::{
 };
 use anyhow::{ensure, Context};
 use openfader_core::{MixerInfo, ParamUpdate, ParamValue, StripId};
-use openfader_transport::{discovery::parse_info_reply, OscSession};
+use openfader_transport::{
+    discovery::parse_info_reply,
+    read_only::{Access, Traffic},
+    OscSession,
+};
 use rosc::OscType;
 use std::{
     sync::Arc,
@@ -116,12 +120,22 @@ impl WingDriver {
         self.key_listen.reset();
         *self.last_control.lock().unwrap() = None;
     }
-    pub(crate) async fn connect_session(&self, addr: &str) -> anyhow::Result<()> {
+    /// Connect over a session that refuses everything but reads.
+    pub async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<Traffic>> {
+        self.connect_session(addr, Access::ReadOnly).await
+    }
+
+    pub(crate) async fn connect_session(
+        &self,
+        addr: &str,
+        access: Access,
+    ) -> anyhow::Result<Arc<Traffic>> {
         let _guard = self.lifecycle.lock().await;
         let peer = openfader_transport::resolve_peer(addr, 2223)?;
         // WING allows ONE global OSC event subscriber, so use query polling
         // by default: connecting must not steal another client's subscription.
-        let session = Arc::new(OscSession::connect(peer, None).await?);
+        let session = Arc::new(OscSession::connect_as(peer, None, access).await?);
+        let traffic = session.traffic();
         session.retry_reads();
         let response = session
             .query_timeout("/?", Duration::from_secs(2))
@@ -207,7 +221,7 @@ impl WingDriver {
             meters,
         });
         *self.last_control.lock().unwrap() = Some(Instant::now());
-        Ok(())
+        Ok(traffic)
     }
     pub(crate) async fn refresh_meter_streams(&self) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;

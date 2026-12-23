@@ -4,6 +4,7 @@
 //! and `/info`-style string discovery.
 use crate::meters::parse_meter_message;
 use crate::osc;
+use crate::read_only::{note_answer, Access, Traffic, Wire};
 use openfader_core::MeterFrame;
 use rosc::{OscMessage, OscType};
 use std::collections::{HashMap, HashSet};
@@ -537,7 +538,7 @@ struct UpdateSubscription {
 
 /// Shared UDP session. Cloneable via Arc internals through &self methods.
 pub struct OscSession {
-    socket: Arc<UdpSocket>,
+    socket: Arc<Wire>,
     started: std::time::Instant,
     retry: Arc<ReadRetry>,
     silence: Arc<crate::edit::Silence>,
@@ -568,9 +569,17 @@ impl OscSession {
         peer: SocketAddr,
         keepalive: Option<KeepaliveConfig>,
     ) -> anyhow::Result<Self> {
+        Self::connect_as(peer, keepalive, Access::Full).await
+    }
+
+    pub async fn connect_as(
+        peer: SocketAddr,
+        keepalive: Option<KeepaliveConfig>,
+        access: Access,
+    ) -> anyhow::Result<Self> {
         let socket = UdpSocket::bind("0.0.0.0:0").await?;
         socket.connect(peer).await?;
-        Ok(Self::from_connected_socket(Arc::new(socket), keepalive))
+        Ok(Self::over(Wire::new(Arc::new(socket), access), keepalive))
     }
 
     /// Wrap an already-connected socket (used by tests with loopback pairs).
@@ -578,6 +587,11 @@ impl OscSession {
         socket: Arc<UdpSocket>,
         keepalive: Option<KeepaliveConfig>,
     ) -> Self {
+        Self::over(Wire::new(socket, Access::Full), keepalive)
+    }
+
+    fn over(socket: Wire, keepalive: Option<KeepaliveConfig>) -> Self {
+        let socket = Arc::new(socket);
         let pending: Arc<Mutex<HashMap<String, PendingQuery>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let (meter_tx, _) = broadcast::channel::<MeterFrame>(64);
@@ -1120,6 +1134,8 @@ impl OscSession {
         } else {
             tokio::time::timeout(timeout, rx).await.ok()
         };
+        let answer = reply.as_ref().and_then(|reply| reply.as_ref().ok());
+        note_answer(addr, answer.map(|(_, message)| message.args.as_slice()));
         match reply.ok_or(()) {
             Ok(Ok(msg)) => Ok(msg),
             Ok(Err(_)) => anyhow::bail!("{addr}: reply channel closed"),
@@ -1227,6 +1243,7 @@ impl OscSession {
                     late.insert(addr.to_string(), Late { until, used: None });
                 }
                 let _ = self.socket.send(bytes).await;
+                self.socket.traffic().repeats();
                 repeated = true;
                 interval = (interval * 5 / 4).min(RETRY_SLOWEST.max(interval));
             }
@@ -1359,8 +1376,13 @@ impl OscSession {
     }
 
     /// Raw socket access for driver-specific fire-and-forget flows.
-    pub fn socket(&self) -> &Arc<UdpSocket> {
+    pub fn socket(&self) -> &Arc<Wire> {
         &self.socket
+    }
+
+    /// Counts of what this session sent.
+    pub fn traffic(&self) -> Arc<Traffic> {
+        self.socket.traffic().clone()
     }
 }
 
