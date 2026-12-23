@@ -6,6 +6,8 @@ import '../../core/haptics.dart';
 import '../../ui/console.dart';
 import '../../widgets/channel_name_editor.dart' show ChannelColorChip;
 import '../controller.dart';
+import '../musician_layout.dart' show MusicianControl;
+import 'layout_pictures.dart' show PiecePicture;
 
 /// A strip while channels are chosen: a tap anywhere on it chooses it, and
 /// nothing on it can be moved by mistake.
@@ -194,30 +196,35 @@ class ChoiceBar extends StatelessWidget {
 
     final colors = choice.colors, groups = choice.groups;
     final muted = choice.allMuted;
-    final muteReason = none ?? choice.muteReason;
+    // What the chosen channels do not have leaves its place empty, so no other
+    // key moves.
+    Widget has(bool offered, Widget key) =>
+        offered || count == 0 ? key : const Expanded(child: SizedBox.shrink());
     final keys = [
       ...chosen,
-      key(
-        'Color',
-        Icons.palette_outlined,
-        (anchor) => showAnchoredPopover<void>(
-          anchor,
-          (_) => _ColorPicker(controller, onDone: (e) => _say(context, e)),
+      has(
+        colors.isNotEmpty,
+        key(
+          'Color',
+          Icons.palette_outlined,
+          (anchor) => showAnchoredPopover<void>(
+            anchor,
+            (_) => _ColorPicker(controller, onDone: (e) => _say(context, e)),
+          ),
+          reason: none,
         ),
-        reason:
-            none ??
-            (colors.isEmpty ? 'No color that all of them can have' : null),
       ),
-      key(
-        'Groups',
-        Icons.groups_outlined,
-        (anchor) => showAnchoredPopover<void>(
-          anchor,
-          (_) => _GroupPicker(controller, onDone: (e) => _say(context, e)),
+      has(
+        groups.isNotEmpty || choice.newGroup != null,
+        key(
+          'Groups',
+          Icons.groups_outlined,
+          (anchor) => showAnchoredPopover<void>(
+            anchor,
+            (_) => _GroupPicker(controller, onDone: (e) => _say(context, e)),
+          ),
+          reason: none,
         ),
-        reason:
-            none ??
-            (groups.isEmpty ? 'No group that all of them can be in' : null),
       ),
       key(
         'Fader',
@@ -228,16 +235,22 @@ class ChoiceBar extends StatelessWidget {
         ),
         reason: none ?? (choice.hasLevels ? null : 'All of them are down'),
       ),
-      key(
-        muted ? 'Unmute' : 'Mute',
-        Icons.volume_off_outlined,
-        (_) => _say(context, choice.setMuted(!muted)),
-        on: muted,
-        tone: ConsoleKeyTone.mute,
-        reason: muteReason,
+      has(
+        choice.muteReason == null,
+        key(
+          muted ? 'Unmute' : 'Mute',
+          Icons.volume_off_outlined,
+          (_) => _say(context, choice.setMuted(!muted)),
+          on: muted,
+          tone: ConsoleKeyTone.mute,
+          reason: none,
+        ),
       ),
       if (onSettings case final open?)
-        key('Settings', Icons.tune, (_) => open(), reason: none),
+        has(
+          choice.settingsChannels.isNotEmpty,
+          key('Settings', Icons.tune, (_) => open(), reason: none),
+        ),
       key('Undo', Icons.undo, (_) async {
         final error = await choice.undo();
         if (context.mounted) _say(context, error);
@@ -354,7 +367,7 @@ class _SharedSettingsBarState extends State<SharedSettingsBar> {
   Future<void> _pick(BuildContext anchor) async {
     final open = choice.settingsChannel?.key;
     final channel = await showAnchoredMenu<MixerChannel>(anchor, [
-      for (final channel in choice.channels)
+      for (final channel in choice.settingsChannels)
         CheckedPopupMenuItem(
           checked: channel.key == open,
           value: channel,
@@ -376,7 +389,7 @@ class _SharedSettingsBarState extends State<SharedSettingsBar> {
     builder: (context, _) {
       final p = ConsolePalette.of(context);
       final progress = choice.progress;
-      final others = choice.count - 1;
+      final others = choice.settingsChannels.length - 1;
       return Container(
         color: p.selectionFill,
         padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
@@ -536,6 +549,22 @@ class _GroupPicker extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: AppDesign.spaceXs,
             children: [
+              if (choice.newGroup != null)
+                ConsoleKey(
+                  label: 'Group fader',
+                  semanticLabel: 'Group fader for $count channels',
+                  expand: true,
+                  trailing: const SizedBox.square(
+                    dimension: AppDesign.space2xl,
+                    child: PiecePicture(MusicianControl.group),
+                  ),
+                  onPressed: choice.progress != null
+                      ? null
+                      : () {
+                          Navigator.pop(context);
+                          choice.makeGroup();
+                        },
+                ),
               for (final group in choice.groups)
                 ConsoleKey(
                   label: group.label,

@@ -6,13 +6,13 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/haptics.dart';
+import '../../core/name_action.dart';
 import '../../screens/channel.dart' show ChannelTab;
 import '../../settings/prefs.dart';
 import '../../ui/console.dart';
 import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
 import '../musician_layout.dart';
-import '../strip_layout.dart';
 import '../surface_layout.dart';
 import 'channel_choice.dart';
 import 'custom_button.dart';
@@ -105,6 +105,10 @@ class OwnPageState extends State<OwnPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _chosen.value = null;
       });
+    }
+    final opened = edit.openPiece;
+    if (editing && opened != null && opened < layout.tiles.length) {
+      _reveal(layout.tiles[opened].screen);
     }
     _inspect();
   }
@@ -446,12 +450,24 @@ class OwnPageState extends State<OwnPage> {
     final channel = tile.strip == null
         ? null
         : controller.pieceStrip(tile.strip!);
-    final piece = _PieceView(
+    final view = _PieceView(
       page: this,
       tile: tile,
       channel: channel,
       plain: false,
     );
+    final piece = switch (tile.control) {
+      // Only to look at. On the others a hand rests, so they are held by the
+      // name, and buttons can act while they are held.
+      MusicianControl.meter ||
+      MusicianControl.meters ||
+      MusicianControl.eq => HoldToEdit(
+        controller: controller,
+        onEdit: () => edit.beginAtPiece(tile),
+        child: view,
+      ),
+      _ => view,
+    };
     if (tile.control == MusicianControl.group) {
       return IgnorePointer(ignoring: edit.pointing, child: piece);
     }

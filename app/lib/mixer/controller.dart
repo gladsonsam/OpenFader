@@ -189,9 +189,8 @@ class MixerController extends ChangeNotifier {
   /// Whether holding a part of the mixer opens the editor at it. A musician
   /// does not get it, nor anyone while the limits of this device are locked.
   bool get canHoldToEdit =>
-      !edit.active &&
-      !choice.active &&
-      _spill == null &&
+      !edit.active && !choice.active && _spill == null && canEditLayout;
+  bool get canEditLayout =>
       store.engine.strips.isNotEmpty &&
       store.engine.clientPolicy?.role != 'musician' &&
       !store.accessLocked;

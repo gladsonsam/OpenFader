@@ -8,6 +8,7 @@ import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
 import '../musician_layout.dart';
 import 'fader.dart';
+import 'hold_to_edit.dart';
 import 'musician_label.dart';
 
 /// This tile controls one send, even while another mix is selected. The
@@ -162,8 +163,17 @@ class _TargetFaderState extends State<MusicianTargetFader> {
             padding: const EdgeInsets.all(4),
             child: Column(
               children: [
-                MusicianName(name, color: p.text),
-                MusicianLabel(mix, secondary: true, color: p.bus),
+                HoldToEdit(
+                  controller: controller,
+                  onEdit: () => controller.edit.beginAtPiece(tile),
+                  child: ColoredBox(
+                    color: p.panel,
+                    child: Column(children: [
+                      MusicianName(name, color: p.text),
+                      MusicianLabel(mix, secondary: true, color: p.bus),
+                    ]),
+                  ),
+                ),
                 Expanded(
                   child: Center(
                     child: input == null && retry && controller.loadsTarget(tile)

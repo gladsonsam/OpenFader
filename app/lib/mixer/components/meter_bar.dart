@@ -66,23 +66,28 @@ class _MeterBarState extends State<MeterBar> {
           child: LayoutBuilder(
             builder: (context, room) {
               final lanes = _lanesFor(room.maxWidth);
+              // Holding the meters can replace them under the finger.
+              void hold(int? channel) {
+                if (mounted) _held.value = channel;
+              }
+
               void point(PointerEvent event) =>
-                  _held.value = lanes.at(event.localPosition);
+                  hold(lanes.at(event.localPosition));
               return IgnorePointer(
                 ignoring: locked,
                 child: MouseRegion(
                   cursor: SystemMouseCursors.click,
-                  onExit: (_) => _held.value = null,
+                  onExit: (_) => hold(null),
                   child: Listener(
                     behavior: HitTestBehavior.opaque,
                     onPointerHover: point,
                     onPointerDown: point,
                     onPointerMove: point,
-                    onPointerCancel: (_) => _held.value = null,
+                    onPointerCancel: (_) => hold(null),
                     onPointerUp: (event) {
                       final channel = lanes.at(event.localPosition);
-                      _held.value = null;
-                      if (channel != null) controller.goTo(channel);
+                      hold(null);
+                      if (mounted && channel != null) controller.goTo(channel);
                     },
                     child: Stack(
                       fit: StackFit.expand,

@@ -21,7 +21,11 @@ class _PieceView extends StatelessWidget {
         channel,
         plain: plain,
       ),
-      (MusicianControl.fader, final channel?) => _FaderPiece(page, channel),
+      (MusicianControl.fader, final channel?) => _FaderPiece(
+        page,
+        tile,
+        channel,
+      ),
       (MusicianControl.meter, final channel?) => _NamedPiece(
         page,
         channel,
@@ -116,8 +120,9 @@ class _Face extends StatelessWidget {
 /// A level with the name of its channel, and nothing else.
 class _FaderPiece extends StatelessWidget {
   final OwnPageState page;
+  final MusicianTile tile;
   final MixerChannel channel;
-  const _FaderPiece(this.page, this.channel);
+  const _FaderPiece(this.page, this.tile, this.channel);
 
   @override
   Widget build(BuildContext context) {
@@ -155,6 +160,7 @@ class _FaderPiece extends StatelessWidget {
               channel: channel,
               height: AppDesign.touchTarget,
               onOpen: () => page.widget.open(channel, null),
+              onEdit: () => controller.edit.beginAtPiece(tile),
             ),
           ),
         ],
@@ -220,17 +226,19 @@ class _PieceName extends StatelessWidget {
   final MixerController controller;
   final MixerChannel channel;
   final double height;
-  final VoidCallback? onOpen;
+  final VoidCallback? onOpen, onEdit;
   const _PieceName({
     required this.controller,
     required this.channel,
     required this.height,
     this.onOpen,
+    this.onEdit,
   });
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
+      final gestures = PrefsService.instance.nameGestures;
       final at = channel.channel ?? -1;
       int ready() => controller.store.controlReadyNote(at).value;
       return MixerNameplate(
@@ -248,10 +256,16 @@ class _PieceName extends StatelessWidget {
         readOnly: onOpen == null,
         onSelect: () => controller.select(channel),
         onOpen: onOpen ?? () {},
-        gestures: PrefsService.instance.nameGestures,
+        // It has no icon to change, so holding it edits the piece.
+        gestures: gestures.hold == NameAction.icon
+            ? (
+                tap: gestures.tap,
+                doubleTap: gestures.doubleTap,
+                hold: NameAction.layout,
+              )
+            : gestures,
         onEditLayout: () {
-          if (!controller.canHoldToEdit) return;
-          controller.edit.beginAtRow(channel, StripElement.nameplate);
+          if (controller.canHoldToEdit) onEdit?.call();
         },
         onChoose: () => controller.choice.start(channel.key),
         onMute: () => toggleStripMute(context, controller, channel, ready()),

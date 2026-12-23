@@ -114,6 +114,7 @@ class LayoutEdit {
   /// Without a tab a narrow window starts with only the strips.
   void begin([EditTab? open]) {
     if (_active || _mixer._disposed) return;
+    _atPiece = null;
     _mixer.endSpill();
     _mixer.choice.stop();
     _mixer.midi.release();
@@ -153,6 +154,33 @@ class LayoutEdit {
     if (_active) _spot = (channel: null, row: null, key: key);
   }
 
+  int? _atPiece;
+
+  /// The piece of its page this edit was opened at, by its place in the
+  /// layout. It calls [arriveAtPiece] once it is on screen.
+  int? get openPiece => _active ? _atPiece : null;
+  bool arriveAtPiece(int index) {
+    if (openPiece != index) return false;
+    _atPiece = null;
+    return true;
+  }
+
+  void beginAtPiece(MusicianTile piece) {
+    final at = _mixer.musicianLayout?.tiles.indexOf(piece) ?? -1;
+    if (at < 0) return;
+    begin();
+    if (_active) _atPiece = at;
+  }
+
+  /// Begin with [piece] as a new one on the open page.
+  void beginWithPiece(MusicianTile piece) {
+    begin();
+    if (!_active) return;
+    final screen = _mixer.pageScreens[page.id] ?? 0;
+    if (addPiece(piece, from: screen) == null) return;
+    _atPiece = _mixer.musicianLayout!.tiles.length - 1;
+  }
+
   Future<void> beginAtPage(String key) async {
     await _mixer.openPage(key);
     begin(EditTab.pages);
@@ -174,6 +202,7 @@ class LayoutEdit {
   void open(EditTab? next) {
     _pointing = null;
     _spot = null;
+    _atPiece = null;
     tab = next;
     lastTab = next ?? lastTab;
     _mixer._editChanged();
@@ -222,6 +251,7 @@ class LayoutEdit {
 
   void _clear() {
     _spot = null;
+    _atPiece = null;
     final held = _held;
     _held = null;
     _pointing = null;
