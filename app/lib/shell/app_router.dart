@@ -2595,16 +2595,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       final level = _mixer.faderNoteOf(ch, selected.master);
       final ready = widget.store.controlReadyNote(ch ?? -1);
+      final compact =
+          side ||
+          MediaQuery.sizeOf(context).width < AppDesign.compactToolbarBreakpoint;
       return ListenableBuilder(
         listenable: Listenable.merge([level, ready]),
         builder: (context, _) => SelectedControlReadout(
           stacked: side,
-          compact:
-              side ||
-              MediaQuery.sizeOf(context).width <
-              AppDesign.compactToolbarBreakpoint,
+          compact: compact,
           data: SelectedControlReadoutData(
-            target: 'My mix · $mix',
+            // A phone has room for the name only.
+            target: compact ? mix : 'My mix · $mix',
             label: selected.master ? 'Mix level' : selected.name,
             value: ready.value & 1 != 0 && level.value.isFinite
                 ? '${fmtDb(level.value)} dB'
