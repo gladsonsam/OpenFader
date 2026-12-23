@@ -243,15 +243,8 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   /// Around a control that has the keyboard focus.
   double get focusWidth => isLight ? 2 : 1;
 
-  /// How much thinner a value is than the round slot it runs in.
-  double get grooveEdge => isLight ? 2 : 0;
-
   /// The key of a small state, such as the phase, while it is on.
   Color get chipOn => isLight ? accentFill : chip;
-
-  /// An icon whose colour alone tells that it is off.
-  Color offIcon(Color dark) =>
-      isLight ? Color(contrast ? 0xff5a5a5a : 0xff6a6a6a) : dark;
 
   /// A mark for something that is off, such as 48V.
   Color get offMark => isLight ? disabledText : mutedText;
@@ -334,10 +327,7 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get lineHeader => line;
   Color get linePanel => line;
   Color get lineCtl => pair(0xff484848, 0xff6a6a6a, 0xffa0a0a0, 0xff2a2a2a);
-  Color get railBorder => line;
   Color get divider => line;
-  Color get tileBg => control;
-  Color get tileBorder => line;
   Color get textSecondary => pair(0xffc8c8c8, 0xff000000, 0xffffffff, 0xff000000);
   Color get textSubtle => pair(0xff929292, 0xff202020, 0xffd0d0d0, 0xff000000);
   Color get meterGreen => meter;

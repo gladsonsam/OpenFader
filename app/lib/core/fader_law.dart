@@ -189,20 +189,3 @@ const Map<String, FaderLaw> _laws = {
 /// Registered provider law, or null when no conversion is known.
 FaderLaw? lawForDriver(String? driver) => _laws[driver];
 
-/// Max design-to-xair deviation in dB over a sweep (the mismatch report).
-({double maxDb, double atF}) maxLawDeviation([int samples = 1001]) {
-  var maxDb = 0.0;
-  var atF = 0.0;
-  for (var i = 1; i <= samples; i++) {
-    final f = i / samples;
-    final a = designLaw.toDb(f);
-    final b = xairLaw.toDb(f);
-    if (!a.isFinite || !b.isFinite) continue;
-    final d = (a - b).abs();
-    if (d > maxDb) {
-      maxDb = d;
-      atF = f;
-    }
-  }
-  return (maxDb: maxDb, atF: atF);
-}

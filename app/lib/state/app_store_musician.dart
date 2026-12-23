@@ -14,7 +14,6 @@ typedef PieceBinding = ({
 extension MusicianSurface on AppStore {
   Object? get musicianTargetsContext => _musicianTargets.context;
   Future<void> inspectMusicianTargets() => _musicianTargets.inspect();
-  void cancelMusicianTargets() => _musicianTargets.interrupt();
   bool isMusicianTarget(PagePiece tile) => _musicianTargets.candidate(tile);
   bool hasMusicianTargetProfile(PagePiece tile) => _musicianTargets.supports(tile);
   bool offersMusicianTarget(String strip, String mix) =>

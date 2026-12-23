@@ -271,7 +271,6 @@ class Cmds {
       jsonEncode({'cmd': 'read_first', 'fields': fields});
   static String lock(int ch) => '{"cmd":"lock","ch":$ch}';
   static String unlock(int ch) => '{"cmd":"unlock","ch":$ch}';
-  static String listShows() => '{"cmd":"list_shows"}';
   static String localLibraryStatus() => '{"cmd":"local_library_status"}';
   static String localLibraryDocument(String requestId) =>
       jsonEncode({'cmd': 'local_library_document', 'request_id': requestId});
@@ -304,11 +303,6 @@ class Cmds {
 
   static String captureScene(String show, String name) =>
       '{"cmd":"capture_scene","show":${_q(show)},"name":${_q(name)}}';
-  static String recallScene(String show, String name, [int? fadeMs]) =>
-      '{"cmd":"recall_scene","show":${_q(show)},"name":${_q(name)},"fade_ms":${fadeMs ?? 'null'}}';
-
-  static String sceneRecall(int n, [int? fadeMs]) =>
-      '{"cmd":"scene_recall","n":$n${fadeMs == null ? '' : ',"fade_ms":$fadeMs'}}';
 
   static String fxSetType(int slot, String type) =>
       '{"cmd":"fx_set_type","slot":$slot,"type":${_q(type)}}';
@@ -406,23 +400,8 @@ class Cmds {
     if (relationship != null)
       'output_relationship': outputRelationship(relationship),
   });
-  static String subgroupAssign(
-    int ch,
-    int group,
-    bool member, {
-    OutputRelationship? relationship,
-  }) => jsonEncode({
-    'cmd': 'subgroup_assign',
-    'ch': ch,
-    'group': group,
-    'member': member,
-    if (relationship != null)
-      'output_relationship': outputRelationship(relationship),
-  });
   static String muteGroup(int group, bool muted) =>
       '{"cmd":"mute_group","group":$group,"muted":$muted}';
-  static String muteGroupAssign(int ch, int group, bool member) =>
-      '{"cmd":"mute_group_assign","ch":$ch,"group":$group,"member":$member}';
 
   static String _q(String s) =>
       '"${s.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"';
