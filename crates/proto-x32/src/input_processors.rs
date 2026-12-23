@@ -5,7 +5,7 @@ use crate::{
 };
 use anyhow::{ensure, Context};
 use openfader_core::{
-    input_processors::{domain, member, value, writable, RecallCheck},
+    input_processors::{member, segmented_domain_with, value, writable, RecallCheck},
     ParamValue, StripId,
 };
 use openfader_transport::OscSession;
@@ -210,7 +210,7 @@ impl X32Driver {
             "unlinked"
         };
         Ok(
-            json!({"provider":"x32","generation":generation,"ch":strip.0,"processor":processor,"domain":domain(&ids),"rows":rows,"links":links,"link_mode":link_mode}),
+            json!({"provider":"x32","generation":generation,"ch":strip.0,"processor":processor,"domain":segmented_domain_with(processor, &ids, presentation::defs())?,"rows":rows,"links":links,"link_mode":link_mode}),
         )
     }
 

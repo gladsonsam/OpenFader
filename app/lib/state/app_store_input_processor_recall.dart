@@ -96,11 +96,12 @@ extension _InputProcessorRecall on _AppStorePresets {
   }
 
   String _processorDelta(
+    int channel,
     String field,
     Map<String, Object> current,
     Map<String, Object> desired,
   ) {
-    final change = _describeChange(field, current, desired);
+    final change = _describeChange(channel, field, current, desired);
     if (change.before != null && change.after != null) {
       return '${change.label} ${change.before} → ${change.after}';
     }
@@ -108,6 +109,7 @@ extension _InputProcessorRecall on _AppStorePresets {
   }
 
   ProcessingChange _describeChange(
+    int channel,
     String field,
     Map<String, Object> current,
     Map<String, Object> desired,
@@ -127,7 +129,8 @@ extension _InputProcessorRecall on _AppStorePresets {
       if (value is bool) return value ? 'On' : 'Off';
       if (value is! num) return null;
       final meta = parameterPresentation(engine.parameterMetadata[field], (id) {
-        final dependency = values[id];
+        // The loaded model is not part of the block on every mixer.
+        final dependency = values[id] ?? _maps.confirmed[channel]?[id];
         return dependency is num ? dependency.toDouble() : null;
       });
       if (meta == null || meta['available'] == false) return null;
@@ -189,7 +192,7 @@ extension _InputProcessorRecall on _AppStorePresets {
         destination: partner ? target.recallDestination : target.name,
         summary: single == null
             ? '$count changes'
-            : _processorDelta(single, current, source.values),
+            : _processorDelta(target.channel, single, current, source.values),
         changes: count,
         inactive: inactive,
       );

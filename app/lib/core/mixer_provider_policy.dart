@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'channel_views.dart';
 import 'destination_controls.dart';
 import 'output_processing.dart';
+import 'processor_presets.dart' show ProcessorPresetKind;
 
 typedef ProviderSourceMode = ({
   String target,
@@ -131,6 +132,13 @@ abstract class MixerProviderPolicy {
           : (hasSix ? 6 : 4);
   bool skipRecalledField(String field, Map<String, dynamic> values) => false;
   bool validRawPreset(String field, double value) => true;
+
+  /// The settings that tell the loaded model of a processor, where only the
+  /// standard one (0) has presets. A strip has one of them.
+  List<String> presetModelFields(ProcessorPresetKind kind) => const [];
+
+  /// A setting that the mixer shows on this kind of strip but never changes.
+  bool presetFieldFixed(String field, String? stripKind) => false;
   bool eqQEditable(EqFilterShape? shape) => true;
   List<ChannelModeChoice> get sourceModeChoices => const [];
   bool get supportsDelayCodec => false;
@@ -460,6 +468,23 @@ class WingProviderPolicy extends MixerProviderPolicy {
   bool get directMuteGroupSwitches => true;
   @override
   bool get hpfInResponse => false;
+  @override
+  List<String> presetModelFields(ProcessorPresetKind kind) => switch (kind) {
+        ProcessorPresetKind.eq => const ['eq_mode'],
+        ProcessorPresetKind.gate => const ['gate_mode', 'wing:gate_model'],
+        ProcessorPresetKind.compressor =>
+          const ['comp_mode', 'wing:comp_model'],
+        _ => const [],
+      };
+  // Only the outer bands have a choice of shapes.
+  @override
+  bool presetFieldFixed(String field, String? stripKind) {
+    final band = RegExp(r'^eq(\d+)_type$').firstMatch(field)?[1];
+    if (band == null) return false;
+    final last = const {'in', 'ret'}.contains(stripKind) ? '6' : '8';
+    return band != '1' && band != last;
+  }
+
   static const _sourceCodes = ['M', 'ST', 'M/S'];
   static const _delayCodes = ['M', 'FT', 'MS', 'SMP'];
   @override

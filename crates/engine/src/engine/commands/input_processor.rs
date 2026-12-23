@@ -154,7 +154,8 @@ impl Engine {
             let mut provider_guard = guard;
             if let Some(g) = provider_guard.as_mut() {
                 anyhow::ensure!(
-                    g["engine_context"] == context && g.to_string().len() <= 65536,
+                    // The context alone can be large: it names every choice.
+                    g["engine_context"] == context && g.to_string().len() <= 262_144,
                     "Input descriptor, access or session changed"
                 );
                 g.as_object_mut()

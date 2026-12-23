@@ -161,15 +161,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     /// 1..8; honestly unavailable until the /meters/16 stream lands).
     fn automix_gain_param(&self) -> Option<&'static str> { Some("x32:automix_gain") }
     fn guarded_processor_targets(&self) -> Option<Vec<openfader_core::input_processors::GuardedProcessorTargets>> {
-        Some(["eq", "gate", "compressor", "channel_processing"].into_iter().map(|processor| {
-            let topology = MixerDriver::topology(self);
-            let strip_keys = (0..MixerDriver::strip_count(self)).filter_map(|index| {
-                let strip = StripId(index as u16);
-                self.guarded_processor_applicable(strip, processor)
-                    .then(|| openfader_core::strip_key_for_index(&topology, index)).flatten()
-            }).collect();
-            openfader_core::input_processors::GuardedProcessorTargets { processor: processor.into(), strip_keys }
-        }).collect())
+        Some(guarded_processors(self, |strip, processor| self.guarded_processor_applicable(strip, processor)))
     }
 
     // ---- Sends and mixes ----
