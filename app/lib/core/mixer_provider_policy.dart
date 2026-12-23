@@ -10,6 +10,12 @@ typedef ProviderSourceMode = ({
   String port,
   int mode
 });
+typedef ProviderSourceSetting = ({
+  String target,
+  String group,
+  String port,
+  String value
+});
 typedef ProviderCompensatedInput = ({
   String label,
   bool independentHead,
@@ -125,6 +131,8 @@ abstract class MixerProviderPolicy {
   ProviderDelayUnit? delayUnit(int unit) => null;
   ProviderSourceMode? decodeSourceMode(Object? raw) => null;
   Object? encodeSourceMode(ChannelSourceModeVm snapshot, int mode) => null;
+  ProviderSourceSetting? decodeSourceSetting(Object? raw) => null;
+  Object? encodeSourceSetting(String target, String value) => null;
   ProviderDelay? decodeDelay(Object? raw, double? currentUnit) => null;
   Object? encodeDelay(ChannelDelayVm snapshot, double value) => null;
 }
@@ -451,6 +459,26 @@ class WingProviderPolicy extends MixerProviderPolicy {
     return (target: parts[0], group: port[0], port: port[1], mode: mode);
   }
 
+  /// `A/1:Vocal`. The value can hold a colon itself.
+  @override
+  ProviderSourceSetting? decodeSourceSetting(Object? raw) {
+    if (raw is! String) return null;
+    final colon = raw.indexOf(':');
+    if (colon < 0) return null;
+    final target = raw.substring(0, colon);
+    final port = target.split('/');
+    if (port.length != 2 || int.tryParse(port[1]) == null) return null;
+    return (
+      target: target,
+      group: port[0],
+      port: port[1],
+      value: raw.substring(colon + 1)
+    );
+  }
+
+  @override
+  Object? encodeSourceSetting(String target, String value) => '$target:$value';
+
   @override
   Object? encodeSourceMode(ChannelSourceModeVm snapshot, int mode) {
     if (mode < 0 ||
@@ -531,7 +559,7 @@ class WingProviderPolicy extends MixerProviderPolicy {
       : leaf;
   @override
   bool isInputRoutingField(String leaf) =>
-      leaf == 'wing:source_auto' || leaf == 'wing:source_mode';
+      leaf.startsWith('wing:source_');
   @override
   bool isDspField(String leaf) =>
       RegExp(r'^wing:(eq_|filter_|hcf_)').hasMatch(leaf);

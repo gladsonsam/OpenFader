@@ -189,6 +189,9 @@ fn every_advertised_parameter_has_metadata_and_only_valid_family_scopes() {
                         | "wing:delay_value"
                         | "wing:source_mode"
                         | "wing:source_mode_writable"
+                        | "wing:source_name"
+                        | "wing:source_color"
+                        | "wing:source_mute"
                 )
             {
                 continue;

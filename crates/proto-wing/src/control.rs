@@ -150,6 +150,12 @@ impl WingDriver {
             };
             return self.set_source_mode(strip, &tagged).await;
         }
+        if source::is_label(param) {
+            let ParamValue::Text(tagged) = value else {
+                anyhow::bail!("WING: source settings require source-tagged text")
+            };
+            return self.set_source_label(strip, param, &tagged).await;
+        }
         ensure!(
             !matches!(param, source::EFFECTIVE | source::WRITABLE),
             "WING: input mode metadata is read-only"

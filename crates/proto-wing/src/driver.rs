@@ -206,6 +206,9 @@ impl MixerDriver for WingDriver {
         if param == source::MODE {
             return self.source_mode_value(strip).await.map(ParamValue::Text);
         }
+        if source::is_label(param) {
+            return self.source_label(strip, param).await.map(ParamValue::Text);
+        }
         if param == source::WRITABLE {
             return self.source_mode_writable(strip).await.map(ParamValue::Bool);
         }
