@@ -400,9 +400,16 @@ struct PlaybackOutput {
     take_channels: usize,
     mapping: Option<Vec<Option<usize>>>,
     ramp: f32,
+    /// One bit for each take track that is heard.
+    audible: Arc<AtomicU64>,
+    /// Follows `audible` over a few milliseconds, so that nothing clicks.
+    levels: [f32; MAX_CHANNELS],
     underrun: bool,
 }
 impl PlaybackOutput {
+    fn is_audible(tracks: u64, track: usize) -> bool {
+        (tracks >> track) & 1 == 1
+    }
     fn render<T: cpal::SizedSample + cpal::FromSample<f32>>(&mut self, output: &mut [T]) {
         // Clear any incomplete frame as well as every frame after EOF/failure.
         output.fill(T::EQUILIBRIUM);
@@ -413,6 +420,7 @@ impl PlaybackOutput {
             self.ramp = 0.0;
             self.underrun = false;
         }
+        let audible = self.audible.load(Ordering::Acquire);
         // Discard old epochs even while paused or prebuffering. The queue is
         // bounded and each callback limits this work to avoid a realtime stall.
         let mut discard_budget = 2048;
@@ -447,6 +455,11 @@ impl PlaybackOutput {
                 }
                 Some(Some((frame, samples))) => {
                     self.underrun = false;
+                    if self.ramp == 0.0 {
+                        for (track, level) in self.levels.iter_mut().enumerate() {
+                            *level = f32::from(u8::from(Self::is_audible(audible, track)));
+                        }
+                    }
                     if self.fade.load(Ordering::Acquire) {
                         self.ramp = (self.ramp - 1.0 / 256.0).max(0.0);
                         if self.ramp == 0.0 {
@@ -464,7 +477,13 @@ impl PlaybackOutput {
                             }
                         });
                         if let Some(track) = track.filter(|_| self.mask[i]) {
-                            let value = samples[track] * self.ramp;
+                            let level = &mut self.levels[track];
+                            *level = if Self::is_audible(audible, track) {
+                                (*level + 1.0 / 256.0).min(1.0)
+                            } else {
+                                (*level - 1.0 / 256.0).max(0.0)
+                            };
+                            let value = samples[track] * self.ramp * *level;
                             *o = T::from_sample(
                                 if matches!(
                                     T::FORMAT,
@@ -639,6 +658,7 @@ pub struct RecorderService {
     paused: bool,
     playback_mask: Option<Vec<bool>>,
     playback_mapping: Option<Vec<Option<usize>>>,
+    audible: Arc<AtomicU64>,
     selected_info: Option<DeviceInfo>,
     capture_sources: Vec<String>,
 }
@@ -663,6 +683,7 @@ impl RecorderService {
             paused: false,
             playback_mask: None,
             playback_mapping: None,
+            audible: Arc::new(AtomicU64::new(u64::MAX)),
             selected_info: None,
             capture_sources: Vec::new(),
         })
@@ -1519,6 +1540,19 @@ impl RecorderService {
         self.playback_mask = Some(mask);
         Ok(())
     }
+    /// Which take tracks are heard, also while playing. The rest play silence.
+    pub fn set_audible_tracks(&mut self, tracks: &[bool]) -> io::Result<()> {
+        if tracks.is_empty() || tracks.len() > MAX_CHANNELS {
+            return Err(error("invalid track list"));
+        }
+        let bits = tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, on)| **on)
+            .fold(0, |bits, (track, _)| bits | 1u64 << track);
+        self.audible.store(bits, Ordering::Release);
+        Ok(())
+    }
     /// Map each take track to a distinct zero-based output channel.
     pub fn set_playback_mapping(&mut self, mapping: Vec<Option<usize>>) -> io::Result<()> {
         let outputs = self.selected_info()?.output_channels as usize;
@@ -1746,6 +1780,8 @@ impl RecorderService {
             take_channels: 0,
             mapping: None,
             ramp: 0.0,
+            audible: Arc::new(AtomicU64::new(0)),
+            levels: [0.0; MAX_CHANNELS],
             underrun: false,
         };
         let stream = Self::build_playback_stream(device_id, sample_rate, output, done)?;
@@ -1837,6 +1873,8 @@ impl RecorderService {
                 inverted
             }),
             ramp: 0.0,
+            audible: self.audible.clone(),
+            levels: [0.0; MAX_CHANNELS],
             underrun: false,
         };
         let stream =
@@ -2092,6 +2130,8 @@ mod tests {
             take_channels: CHANNELS,
             mapping: None,
             ramp: 1.0,
+            audible: Arc::new(AtomicU64::new(u64::MAX)),
+            levels: [1.0; MAX_CHANNELS],
             underrun: false,
         }
     }
