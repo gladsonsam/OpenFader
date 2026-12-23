@@ -389,7 +389,7 @@ Widget _observation(BuildContext context, MixCopyObservation entry) {
           size: AppDesign.iconSize,
           color: color,
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: AppDesign.spaceSm),
         Expanded(
           child: Text(
             entry.inputs.map(_title).join(' + '),
@@ -398,7 +398,7 @@ Widget _observation(BuildContext context, MixCopyObservation entry) {
             style: mixerType(context, 14),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: AppDesign.spaceSm),
         Text(
           !entry.verified
               ? '$field · Check'
@@ -457,8 +457,8 @@ class _Deltas extends StatelessWidget {
             padding: AppDesign.panelPadding,
             child: Row(
               children: [
-                Icon(Icons.volume_up_outlined, color: palette.amber, size: 17),
-                const SizedBox(width: 6),
+                Icon(Icons.volume_up_outlined, color: palette.amber, size: AppDesign.removeIconSize),
+                const SizedBox(width: AppDesign.spaceSm),
                 Text(
                   restored == 1
                       ? '1 send from Off'
@@ -634,7 +634,7 @@ class _ChangeState extends State<_Change> {
                       color: widget.selected ? p.accent : p.mutedText,
                       size: AppDesign.iconSize,
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: AppDesign.spaceSm),
                   ],
                   Expanded(
                     flex: 4,
@@ -655,11 +655,11 @@ class _ChangeState extends State<_Change> {
                       Icons.link,
                       semanticLabel: 'Linked inputs ${widget.linked}',
                       color: widget.selected ? p.accent : p.mutedText,
-                      size: 15,
+                      size: AppDesign.removeIconSize,
                     ),
                   if (r.muted)
-                    Icon(Icons.volume_off_outlined, color: p.readable(p.mute), size: 15),
-                  const SizedBox(width: 6),
+                    Icon(Icons.volume_off_outlined, color: p.readable(p.mute), size: AppDesign.removeIconSize),
+                  const SizedBox(width: AppDesign.spaceSm),
                   Expanded(
                     flex: 6,
                     child: Visibility(
@@ -696,12 +696,12 @@ class _ChangeState extends State<_Change> {
                     ),
                   ),
                   SizedBox(
-                    width: 30,
-                    height: 38,
+                    width: AppDesign.touchTarget,
+                    height: AppDesign.touchTarget,
                     child: visible
                         ? ConsoleIconButton(label: 'Strip details', onPressed: () => setState(() => details = !details), child: Icon(
                               details ? Icons.expand_less : Icons.expand_more,
-                              size: 17,
+                              size: AppDesign.removeIconSize,
                               color: p.mutedText,
                             ))
                         : null,
@@ -710,7 +710,7 @@ class _ChangeState extends State<_Change> {
               ),
               if (details && visible)
                 Padding(
-                  padding: const EdgeInsets.only(top: 8),
+                  padding: const EdgeInsets.only(top: AppDesign.spaceSm),
                   child: Text(
                     [r.key, ...extra].join(' · '),
                     style: mixerType(context, 12, color: p.mutedText),

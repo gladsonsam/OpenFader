@@ -170,7 +170,7 @@ class _PresetsState extends State<_Presets> {
           canPop: !busy,
           child: Dialog(
             backgroundColor: p.panel,
-            insetPadding: const EdgeInsets.all(16),
+            insetPadding: const EdgeInsets.all(AppDesign.spaceMd),
             shape: const RoundedRectangleBorder(
               borderRadius: AppDesign.radius,
             ),
@@ -200,7 +200,7 @@ class _PresetsState extends State<_Presets> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        ConsoleIconButton(label: 'Import preset', onPressed: enabled ? _importFile : null, child: const Icon(Icons.file_open_outlined, size: 20)),
+                        ConsoleIconButton(label: 'Import preset', onPressed: enabled ? _importFile : null, child: const Icon(Icons.file_open_outlined, size: AppDesign.iconSize)),
                         ConsoleIconButton(label: 'Close', onPressed: busy ? null : () => Navigator.pop(context), child: const Icon(Icons.close)),
                       ],
                     ),
@@ -229,10 +229,10 @@ class _PresetsState extends State<_Presets> {
                                     onTap: enabled ? () => _review(item) : null,
                                     child: Padding(
                                       padding: const EdgeInsets.fromLTRB(
-                                        14,
-                                        14,
-                                        6,
-                                        14,
+                                        AppDesign.spaceMd,
+                                        AppDesign.spaceMd,
+                                        AppDesign.spaceSm,
+                                        AppDesign.spaceMd,
                                       ),
                                       child: Row(
                                         children: [
@@ -247,7 +247,7 @@ class _PresetsState extends State<_Presets> {
                                               ),
                                             ),
                                           ),
-                                          const SizedBox(width: 14),
+                                          const SizedBox(width: AppDesign.spaceMd),
                                           Expanded(
                                             child: Text(
                                               item.name,
@@ -298,10 +298,10 @@ class _PresetsState extends State<_Presets> {
                     ),
                   if (current)
                     Padding(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(AppDesign.spaceMd),
                       child: SizedBox(
                         width: double.infinity,
-                        child: ConsoleButton(label: 'Save current mix', variant: ConsoleButtonVariant.primary, onPressed: enabled ? () => _name() : null, leading: const Icon(Icons.add, size: 18)),
+                        child: ConsoleButton(label: 'Save current mix', variant: ConsoleButtonVariant.primary, onPressed: enabled ? () => _name() : null, leading: const Icon(Icons.add, size: AppDesign.iconSize)),
                       ),
                     ),
                 ],

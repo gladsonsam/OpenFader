@@ -130,7 +130,10 @@ class _GroupLevelsState extends State<_GroupLevels> {
     return Semantics(
       label: '$title, ${row.source}${row.muted ? ', muted' : ''}',
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppDesign.spaceMd,
+          vertical: AppDesign.spaceSm,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -138,13 +141,13 @@ class _GroupLevelsState extends State<_GroupLevels> {
               children: [
                 if (capture.menu.pair(row.key) != null)
                   Padding(
-                    padding: const EdgeInsets.only(right: 5),
-                    child: Icon(Icons.link, size: 16, color: colors.accent, semanticLabel: 'Linked'),
+                    padding: const EdgeInsets.only(right: AppDesign.spaceXs),
+                    child: Icon(Icons.link, size: AppDesign.removeIconSize, color: colors.accent, semanticLabel: 'Linked'),
                   ),
                 if (row.muted)
                   Padding(
-                    padding: const EdgeInsets.only(right: 5),
-                    child: Icon(Icons.volume_off_outlined, size: 16, color: colors.readable(colors.mute)),
+                    padding: const EdgeInsets.only(right: AppDesign.spaceXs),
+                    child: Icon(Icons.volume_off_outlined, size: AppDesign.removeIconSize, color: colors.readable(colors.mute)),
                   ),
                 Expanded(
                   flex: moved ? 2 : 3,
@@ -157,7 +160,7 @@ class _GroupLevelsState extends State<_GroupLevels> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: AppDesign.spaceSm),
                 Flexible(
                   flex: moved ? 3 : 2,
                   child: Align(
@@ -177,16 +180,16 @@ class _GroupLevelsState extends State<_GroupLevels> {
                           ),
                           if (moved || newlyMuted) ...[
                             Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 5),
+                              padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
                               child: Icon(
                                 Icons.arrow_forward,
-                                size: 14,
+                                size: AppDesign.removeIconSize,
                                 color: colors.mutedText,
                                 semanticLabel: 'to',
                               ),
                             ),
                             if (newlyMuted)
-                              Icon(Icons.volume_off, size: 17, color: accent, semanticLabel: 'Muted')
+                              Icon(Icons.volume_off, size: AppDesign.removeIconSize, color: accent, semanticLabel: 'Muted')
                             else
                               Text(
                                 to.label,
@@ -200,7 +203,7 @@ class _GroupLevelsState extends State<_GroupLevels> {
                 ),
               ],
             ),
-            const SizedBox(height: 7),
+            const SizedBox(height: AppDesign.spaceSm),
             SizedBox(
               height: 5,
               child: LayoutBuilder(

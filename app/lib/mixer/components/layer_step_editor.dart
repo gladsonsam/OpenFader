@@ -46,9 +46,9 @@ class LayerStepEditor extends StatelessWidget {
             style: mixerType(context, 14, color: valid ? p.text : p.amber),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: AppDesign.spaceSm),
         if (choices.isEmpty)
-          Text('Unavailable', style: mixerType(context, 13, color: p.amber))
+          Text('–', style: mixerType(context, 13, color: p.amber))
         else
           SizedBox(
             width: 142,
@@ -68,11 +68,11 @@ class LayerStepEditor extends StatelessWidget {
                               : option.target.value == true
                               ? Icons.volume_off_outlined
                               : Icons.volume_up_outlined,
-                          size: 18,
+                          size: AppDesign.removeIconSize,
                           color: option.target.value == false ? p.amber : p.bus,
                           semanticLabel: option.field == LayerField.fader ? '$main strip fader' : null,
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: AppDesign.spaceSm),
                         Flexible(
                           child: Text(
                             option.target.label,
@@ -94,7 +94,7 @@ class LayerStepEditor extends StatelessWidget {
         ConsoleIconButton(
           label: 'Remove $name',
           onPressed: () => onChanged(orderedSteps(steps.where((other) => step != other))),
-          child: const Icon(Icons.remove_circle_outline, size: 20),
+          child: const Icon(Icons.remove_circle_outline, size: AppDesign.iconSize),
         ),
       ],
     );

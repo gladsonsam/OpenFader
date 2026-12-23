@@ -263,7 +263,10 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
     final before = shown?.before[index];
     final moved = delta != 0 && (!finished || verified);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppDesign.spaceMd,
+        vertical: AppDesign.spaceSm,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -278,7 +281,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
                   style: mixerType(context, 14),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: AppDesign.spaceSm),
               if (before != null)
                 Flexible(
                   flex: 3,
@@ -299,11 +302,11 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
                           ),
                           if (moved) ...[
                             Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
                               child: Icon(
                                 Icons.arrow_forward,
                                 color: colors.mutedText,
-                                size: 15,
+                                size: AppDesign.removeIconSize,
                                 semanticLabel: 'to',
                               ),
                             ),
@@ -315,7 +318,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
                           Text(' dB', style: mixerType(context, 12, color: colors.mutedText)),
                           if (finished)
                             Padding(
-                              padding: const EdgeInsets.only(left: 6),
+                              padding: const EdgeInsets.only(left: AppDesign.spaceXs),
                               child: Icon(
                                 verified
                                     ? Icons.check_circle_outline
@@ -323,7 +326,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
                                     ? Icons.help_outline
                                     : Icons.remove,
                                 color: unchanged ? colors.mutedText : accent,
-                                size: 17,
+                                size: AppDesign.removeIconSize,
                                 semanticLabel: verified
                                     ? 'Verified'
                                     : uncertain
@@ -339,7 +342,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
             ],
           ),
           if (shown != null && before != null && !uncertain && !unchanged) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: AppDesign.spaceSm),
             _track(shown.options.fields[shown.kind]!, before, before + delta, accent, colors),
           ],
         ],

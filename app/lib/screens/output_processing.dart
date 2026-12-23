@@ -118,7 +118,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
             color: palette.selectionFill, borderRadius: AppDesign.radius),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           if (linked) ...[
-            Icon(Icons.link, size: 16, color: palette.accent),
+            Icon(Icons.link, size: AppDesign.removeIconSize, color: palette.accent),
             const SizedBox(width: AppDesign.spaceXs),
           ],
           Text(mode.valueLabel ?? 'EQ',
@@ -382,7 +382,9 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                               surface != null &&
                               surface != 'output_controls')
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: AppDesign.spaceMd,
+                                  vertical: AppDesign.spaceSm),
                               child: ConsoleActionGroup(children: [
                                 if (eq?.active == OutputEqKind.graphic &&
                                     strip != null)
@@ -681,7 +683,8 @@ class _ControlTileState extends State<_ControlTile> {
     return Card(
       color: palette.panel,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: const EdgeInsets.symmetric(
+            horizontal: AppDesign.spaceMd, vertical: AppDesign.spaceSm),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

@@ -39,7 +39,7 @@ Future<void> showMixerLayout(BuildContext context, MixerController controller,
                     maxLines: 1, overflow: TextOverflow.ellipsis)),
             if (key == controller.selectionKey)
               Icon(Icons.check,
-                  color: ConsolePalette.of(context).accent, size: 18),
+                  color: ConsolePalette.of(context).accent, size: AppDesign.removeIconSize),
           ])),
     const PopupMenuDivider(),
     PopupMenuItem(
@@ -247,7 +247,7 @@ Future<void> showMixerBuses(
     final palette = ConsolePalette.of(panel);
     final gain = store.gainFadersAvailable;
     return GridView.builder(
-        padding: const EdgeInsets.all(8),
+        padding: const EdgeInsets.all(AppDesign.spaceSm),
         shrinkWrap: true,
         itemCount: rows.length + (gain ? 1 : 0),
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -316,7 +316,7 @@ Future<void> showMixerBuses(
                   tool = () => showMixTools(context, controller);
                   Navigator.pop(panel);
                 },
-                child: Icon(Icons.more_horiz, size: 20, color: color)),
+                child: Icon(Icons.more_horiz, size: AppDesign.iconSize, color: color)),
           ]);
         });
   }

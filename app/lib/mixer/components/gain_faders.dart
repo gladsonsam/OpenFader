@@ -84,8 +84,8 @@ class _GainBankState extends State<_GainBank> {
                     widget.store.cancelGainFaders();
                     Navigator.pop(context);
                   }, child: const Icon(Icons.close)),
-                Icon(Icons.mic_none, color: p.phantom, size: 20),
-                const SizedBox(width: 6),
+                Icon(Icons.mic_none, color: p.phantom, size: AppDesign.iconSize),
+                const SizedBox(width: AppDesign.spaceSm),
                 Expanded(
                   child: Text(
                     'Gain',
@@ -104,7 +104,7 @@ class _GainBankState extends State<_GainBank> {
             ),
             Container(height: 3, color: p.phantom),
             if (strips.isEmpty)
-              const Expanded(child: Center(child: Text('Gain unavailable')))
+              const Expanded(child: Center(child: Text('No gain to change')))
             else
               Expanded(
                 child: GestureDetector(
