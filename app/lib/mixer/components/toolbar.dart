@@ -537,6 +537,9 @@ class MixerSideBar extends StatelessWidget {
 class MixerSideFrame extends StatelessWidget {
   final VoidCallback? onHome;
   final String homeLabel;
+
+  /// As in [MixerBarFrame].
+  final IconData? homeIcon;
   final List<Widget> keys;
 
   /// Over the readout, where there is a choice of pages.
@@ -546,6 +549,7 @@ class MixerSideFrame extends StatelessWidget {
     super.key,
     required this.onHome,
     required this.homeLabel,
+    this.homeIcon,
     required this.keys,
     this.page,
     required this.readout,
@@ -560,7 +564,7 @@ class MixerSideFrame extends StatelessWidget {
       spacing: AppDesign.spaceXs,
       children: [
         for (final keys in pairs([
-          _BrandButton(onHome: onHome, label: homeLabel),
+          _BrandButton(onHome: onHome, label: homeLabel, icon: homeIcon),
           ...keys,
         ]))
           Row(
@@ -1013,11 +1017,15 @@ class MixerBarFrame extends StatelessWidget {
     this.startsWithKey = false,
     this.endKey,
     this.homeStays = false,
+    this.homeIcon,
   });
   final bool compact;
 
   /// A notice leaves [onHome] free too. It is the only way out of the page.
   final bool homeStays;
+
+  /// Instead of the logo, where [onHome] leaves the page.
+  final IconData? homeIcon;
 
   /// The readout begins with a key, which has its own space around the icon.
   final bool startsWithKey;
@@ -1035,7 +1043,10 @@ class MixerBarFrame extends StatelessWidget {
     final gap = SizedBox(
       width: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
     );
-    final home = [_BrandButton(onHome: onHome, label: homeLabel), gap];
+    final home = [
+      _BrandButton(onHome: onHome, label: homeLabel, icon: homeIcon),
+      gap,
+    ];
     return ConsoleControlBar(
         verticalPadding: AppDesign.toolbarVerticalPadding,
         minHeight: compact
@@ -1703,9 +1714,30 @@ class _PageButton extends StatelessWidget {
 class _BrandButton extends StatelessWidget {
   final VoidCallback? onHome;
   final String label;
-  const _BrandButton({required this.onHome, required this.label});
+
+  /// In the place of the logo, where the key leaves the page.
+  final IconData? icon;
+  const _BrandButton({required this.onHome, required this.label, this.icon});
   @override
   Widget build(BuildContext context) {
+    if (icon case final icon?) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppDesign.spaceXs,
+          vertical: AppDesign.spaceXs / 2,
+        ),
+        child: ConsoleIconButton(
+          label: label,
+          filled: true,
+          onPressed: onHome,
+          child: Icon(
+            icon,
+            size: AppDesign.iconSize,
+            color: ConsolePalette.of(context).text,
+          ),
+        ),
+      );
+    }
     const logo = BrandLogo(size: AppDesign.touchTarget);
     return Row(
       mainAxisSize: MainAxisSize.min,

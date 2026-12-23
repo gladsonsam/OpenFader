@@ -327,6 +327,7 @@ class PersonalMixPage extends StatelessWidget {
     required this.store,
     required this.onSettings,
     required this.onLeave,
+    this.only = false,
     required this.readout,
     this.side = false,
     this.sideLeft = false,
@@ -339,6 +340,9 @@ class PersonalMixPage extends StatelessWidget {
   final PersonalMixStore store;
   final VoidCallback onSettings;
   final VoidCallback onLeave;
+
+  /// There is no other mix, so [onLeave] leaves the mixer.
+  final bool only;
   final Widget readout;
 
   /// The bar stands beside the mix, on a phone on its side.
@@ -379,6 +383,7 @@ class PersonalMixPage extends StatelessWidget {
       );
     }
     const leave = 'Leave mix';
+    final out = only ? Icons.logout : Icons.arrow_back;
     final keys = [...tools, MixerSettingsButton(onPressed: onSettings)];
     Widget bar(Widget frame) => ConsoleBarCover(
       cover: cover ?? const SizedBox.shrink(),
@@ -393,6 +398,7 @@ class PersonalMixPage extends StatelessWidget {
             MixerSideFrame(
               onHome: onLeave,
               homeLabel: leave,
+              homeIcon: out,
               keys: keys,
               readout: readout,
             ),
@@ -410,6 +416,7 @@ class PersonalMixPage extends StatelessWidget {
                 AppDesign.compactToolbarBreakpoint,
             onHome: onLeave,
             homeLabel: leave,
+            homeIcon: out,
             homeStays: true,
             readout: readout,
             actions: keys,

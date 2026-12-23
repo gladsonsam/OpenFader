@@ -42,7 +42,7 @@ This is what a musician sees after joining. With more than one mix, choose yours
 - The strip that stays at the side is the level of your whole mix.
 - **Muted** on a channel means that it is muted on the mixer or by a group. You can still move its fader.
 - To hide channels you do not need, tap **Choose channels** in the bar, then tap a channel. Tap it again to show it.
-- To leave, tap the OpenFader logo. With one mix, the app asks first, because leaving disconnects the device.
+- To choose another mix, tap the arrow in the top-left corner. With one mix there is a door instead. The app asks first, because leaving disconnects the device.
 
 On a phone on its side the bar is beside the faders, so they are longer.
 

@@ -2433,6 +2433,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           // processor or tool. A personal mix never mounts the FOH toolbar.
           if (_personalMix.active || _choosingRole) {
             _openOnlyMix();
+            if (_personalMix.valid) _wasOnlyMix = _isOnlyMix;
             Timings.markFrame('role-shown');
             final away = _needsMixer(AppTab.mixer);
             return U4Shell(
@@ -2443,6 +2444,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       store: _personalMix,
                       onSettings: _openDisplaySettings,
                       onLeave: _leaveMix,
+                      only: _wasOnlyMix,
                       side: _sideToolbar,
                       sideLeft: _mixer.surface.railLeft,
                       readout: _monitorReadout(side: _sideToolbar),
@@ -2529,11 +2531,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
+  bool get _isOnlyMix => _assignedMix && _personalMix.choices.length == 1;
+
+  /// [_isOnlyMix] while the mix was last there, so that the key to leave stays
+  /// the same while the mixer is away.
+  bool _wasOnlyMix = false;
+
   /// There is nothing else to choose with one mix, so this ends the
   /// connection.
   Future<void> _leaveMix() async {
-    bool only() => _assignedMix && _personalMix.choices.length == 1;
-    if (_personalMix.valid && only()) {
+    if (_personalMix.valid && _isOnlyMix) {
       final leave = await showConsoleConfirmation(
         context,
         title: 'Leave your mix?',
@@ -2543,7 +2550,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (!leave || !mounted || !_personalMix.active) return;
     }
     _rememberRole('');
-    if (_personalMix.valid && only() ||
+    if (_personalMix.valid && _isOnlyMix ||
         _assignedMix &&
             _personalMix.halfMix &&
             _personalMix.choices.isEmpty) {
