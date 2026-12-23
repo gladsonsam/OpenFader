@@ -5,6 +5,7 @@ import '../../core/channel_name.dart' show ChannelNameTarget;
 import '../../core/mix_copy.dart';
 import '../../core/local_group.dart' show LocalGroupMenu;
 import '../../core/monitor_group.dart';
+import '../../core/plain_key.dart';
 import '../../core/send_tap_batch.dart';
 import '../../ui/console.dart';
 import 'package:material_ui/material_ui.dart';
@@ -710,7 +711,7 @@ class _GroupMembershipState extends State<_GroupMembership> {
       MixerStore store, String name, ChannelNameTarget target, String id) {
     final p = ConsolePalette.of(context);
     final label = name.isEmpty
-        ? target.key.replaceAll('/', '').toUpperCase()
+        ? plainKey(target.key)
         : name;
     final current = store.assignmentForChannel(target, id);
     final fixed = !pending && store.assignmentEditError(target, id) != null;

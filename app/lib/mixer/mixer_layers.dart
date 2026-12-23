@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 
-import '../engine.dart' show EngineState, Strip;
+import '../engine.dart' show EngineState, Strip, plainKey;
 import 'custom_buttons.dart';
 import 'page_layout.dart';
 import 'strip_layout.dart';
@@ -55,7 +55,7 @@ LayerChannelOption layerChannel(EngineState engine, Strip strip) {
     }
     break;
   }
-  final source = label ?? strip.key;
+  final source = label ?? plainKey(strip.key);
   final unnamed = name.isEmpty || name == strip.key;
   return (
     key: strip.key,

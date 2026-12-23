@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show Listenable, listEquals;
 
+import 'plain_key.dart';
 import 'send_receipt.dart';
 
 /// Local groups save ordered identities only. Main groups can also pin
@@ -117,7 +118,7 @@ class MonitorGroupMenu {
 
   String label(String key, {Map<String, String>? observed}) {
     final keys = levelScope(key);
-    final ids = keys.map((k) => identities[k] ?? k).join(' + ');
+    final ids = keys.map((k) => identities[k] ?? plainKey(k)).join(' + ');
     final distinct = <String, String>{};
     for (final k in keys) {
       final name = (observed ?? names)[k]?.trim() ?? '';

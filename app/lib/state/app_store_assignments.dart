@@ -314,7 +314,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
     final ch = event['ch'];
     if (event['type'] == 'error' && (ch == null || ch == edit.target.channel)) {
       _interruptAssignmentEdit(
-        'Backend reported an error: ${event['message'] ?? 'Unknown error'}. '
+        '${plainError(event['message'])} '
         'The assignment result is uncertain.',
       );
       return;

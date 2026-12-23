@@ -156,7 +156,8 @@ class ClientPolicy {
   bool get viewOnly =>
       !waiting && allowedStrips?.isEmpty == true && !allowMain && !allowRecall;
 
-  String get summary {
+  /// [level] writes a fader position as the fader does.
+  String summary(String Function(double fader) level) {
     if (waiting) return 'Loading access';
     if (viewOnly) return 'View only';
     return [
@@ -166,7 +167,7 @@ class ClientPolicy {
       if (!allowMainFaders)
         'Main faders locked'
       else if (maxFader < 1)
-        'Main mix limit ${(maxFader * 100).toStringAsFixed(1)}%',
+        'Main mix limit ${level(maxFader)}',
     ].join(' · ');
   }
 }

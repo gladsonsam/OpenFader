@@ -278,13 +278,12 @@ extension _ChannelClipboard on _AppStorePresets {
         final cmp = order(a).compareTo(order(b));
         return cmp == 0 ? a.compareTo(b) : cmp;
       });
-      String label(String key) => key.replaceAll('/', '').toUpperCase();
       String channel(String name, String key) {
-        final tag = label(key);
+        final tag = plainKey(key);
         return name.isEmpty || name == tag ? tag : '$tag · $name';
       }
       final pair = recall.pair;
-      final destination = label(recall.target.key);
+      final destination = plainKey(recall.target.key);
       final groups = <ProcessingChanges>[];
       for (final shared in [true, false]) {
         final rows = [
@@ -295,7 +294,7 @@ extension _ChannelClipboard on _AppStorePresets {
         if (rows.isEmpty) continue;
         groups.add((
           target: shared
-              ? '$destination + ${label(pair!.key)}'
+              ? '$destination + ${plainKey(pair!.key)}'
               : pair == null
                   ? destination
                   : '$destination only',

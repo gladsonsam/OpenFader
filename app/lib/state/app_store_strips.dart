@@ -51,7 +51,7 @@ class _MixSend {
 
   String get target => destination['key'] as String;
   String? get master => destination['master_key'] as String?;
-  String get label => destination['label'] as String? ?? target;
+  String get label => destination['label'] as String? ?? plainKey(target);
   bool get reviewed => destination.containsKey('mode_control');
   bool active(DestinationControlVm row) {
     final mode = destination['mode_control'];

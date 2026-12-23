@@ -9,6 +9,7 @@ import '../core/control_reset.dart';
 import '../core/output_geq.dart';
 import '../core/output_presets.dart';
 import '../core/output_processing.dart';
+import '../core/plain_key.dart';
 import '../ui/console.dart';
 import 'channel/graph_touch_surface.dart';
 
@@ -192,7 +193,7 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
     final linked = members.length > 1;
     final scope = linked
         ? members
-              .map((key) => widget.store.outputTargets[key] ?? key)
+              .map((key) => widget.store.outputTargets[key] ?? plainKey(key))
               .join(' + ')
         : widget.target.name;
     return PopScope(

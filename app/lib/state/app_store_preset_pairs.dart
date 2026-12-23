@@ -136,10 +136,9 @@ extension _InputPresetPairs on _AppStorePresets {
       if (policy.members.contains(peer)) shared.add(field);
     }
     if (fields.isEmpty) return null;
-    String label(String key) => key.replaceAll('/', '').toUpperCase();
     final coupled = shared.where((f) => processing || processorPresetField(kind, f));
-    final peerLabel = label(other.key);
-    final selectedLabel = label(selected.key);
+    final peerLabel = plainKey(other.key);
+    final selectedLabel = plainKey(selected.key);
     final cue = coupled.isEmpty
         ? null
         : coupled.every((f) => f.startsWith('hpf_'))

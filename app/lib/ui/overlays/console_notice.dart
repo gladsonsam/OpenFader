@@ -257,8 +257,9 @@ VoidCallback showConsoleNotice(BuildContext context, ConsoleNotice notice) {
   return dismiss;
 }
 
-/// Says why a grey control cannot be used when it is tapped.
-class ConsoleReasonTap extends StatelessWidget {
+/// Says why a grey control cannot be used when it is tapped, for as long as
+/// that is so.
+class ConsoleReasonTap extends StatefulWidget {
   final String? reason;
   final Widget child;
   const ConsoleReasonTap({
@@ -268,17 +269,44 @@ class ConsoleReasonTap extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    excludeFromSemantics: true,
-    behavior: reason == null ? null : HitTestBehavior.opaque,
-    onTap: reason == null
-        ? null
-        : () => showConsoleNotice(
-            context,
-            ConsoleNotice(reason!, icon: Icons.block, problem: true),
-          ),
-    child: child,
-  );
+  State<ConsoleReasonTap> createState() => _ConsoleReasonTapState();
+}
+
+class _ConsoleReasonTapState extends State<ConsoleReasonTap> {
+  VoidCallback? _dismiss;
+
+  @override
+  void didUpdateWidget(ConsoleReasonTap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.reason != widget.reason) _close();
+  }
+
+  @override
+  void dispose() {
+    _close();
+    super.dispose();
+  }
+
+  void _close() {
+    _dismiss?.call();
+    _dismiss = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reason = widget.reason;
+    return GestureDetector(
+      excludeFromSemantics: true,
+      behavior: reason == null ? null : HitTestBehavior.opaque,
+      onTap: reason == null
+          ? null
+          : () => _dismiss = showConsoleNotice(
+              context,
+              ConsoleNotice(reason, icon: Icons.block, problem: true),
+            ),
+      child: widget.child,
+    );
+  }
 }
 
 class _NoticeView extends StatelessWidget {

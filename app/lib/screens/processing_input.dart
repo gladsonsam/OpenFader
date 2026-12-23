@@ -1186,6 +1186,10 @@ class _InputDelayControl extends StatelessWidget {
           min: snapshot?.min ?? 0,
           max: snapshot?.max ?? 1,
           text: snapshot == null ? '–' : readout(snapshot),
+          spoken: snapshot == null
+              ? null
+              : (v) => '${v.toStringAsFixed(snapshot.precision)} '
+                    '${snapshot.unitLabel}',
           enabled: snapshot?.editable == true,
           onFocus: focus,
           onChanged: (value) {

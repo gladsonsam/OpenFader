@@ -12,12 +12,13 @@ import '../core/channel_clipboard.dart';
 import '../core/channel_name.dart';
 import '../core/channel_preset_store.dart' show ChannelPresetStore;
 import '../core/file_dialog.dart';
+import '../core/plain_key.dart';
 import '../core/processor_presets.dart';
 import '../ui/console.dart';
 import 'channel_preset_library.dart';
 import 'channel_symbol.dart';
 
-String _identityLabel(ChannelNameTarget target) => target.label ?? target.key;
+String _identityLabel(ChannelNameTarget target) => target.label ?? plainKey(target.key);
 
 String _pairLabel(Iterable<ChannelNameTarget> pair) =>
     pair.map((t) => t.compactLabel ?? _identityLabel(t)).join(' + ');

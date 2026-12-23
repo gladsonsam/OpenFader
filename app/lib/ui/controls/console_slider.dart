@@ -63,6 +63,9 @@ class ConsoleSlider extends StatefulWidget {
   /// Reads the value under the finger before it is sent.
   final String Function(double value)? format;
 
+  /// A value as a screen reader says it, when [format] is not used.
+  final String Function(double value)? spoken;
+
   /// The value is on its way to the mixer. It shows as it was left and cannot
   /// be moved until the mixer answers.
   final bool sent;
@@ -95,6 +98,7 @@ class ConsoleSlider extends StatefulWidget {
     this.scale,
     this.level,
     this.format,
+    this.spoken,
     this.sent = false,
     this.color,
   });
@@ -212,7 +216,8 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
     }
 
     String spoken(double value) =>
-        widget.format?.call(value) ?? value.toStringAsFixed(2);
+        (widget.spoken ?? widget.format)?.call(value) ??
+        value.toStringAsFixed(2);
     Widget draggable(double travel, Widget child) => Semantics(
       slider: true,
       enabled: usable,

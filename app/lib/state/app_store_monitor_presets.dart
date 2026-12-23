@@ -185,7 +185,7 @@ mixin _AppStoreMonitorPresets
     if (result['status'] != 'captured') {
       throw MixCopyException(
         result['message'] is String
-            ? result['message'] as String
+            ? plainMessage(result['message'] as String)
             : 'Could not read this mix.',
       );
     }
@@ -253,7 +253,7 @@ mixin _AppStoreMonitorPresets
     if (result['status'] != 'preview') {
       throw MixCopyException(
         result['message'] is String
-            ? result['message'] as String
+            ? plainMessage(result['message'] as String)
             : 'Could not review this mix.',
       );
     }

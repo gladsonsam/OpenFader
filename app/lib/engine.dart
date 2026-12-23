@@ -9,6 +9,7 @@ import 'core/client_policy.dart';
 import 'core/master_updates.dart';
 import 'core/mixer_check.dart';
 import 'core/monitor_page.dart';
+import 'core/plain_key.dart';
 import 'core/provider_diagnostics.dart';
 
 import 'core/output_meters.dart';
@@ -22,6 +23,7 @@ export 'core/fx_edit.dart';
 export 'core/local_library.dart';
 export 'core/destination_controls.dart';
 export 'core/output_relationships.dart';
+export 'core/plain_key.dart';
 
 /// Passive native desk reports, separate from OpenFader's local scene library.
 /// `complete` distinguishes a validated stored-show catalogue from partial pushes.
@@ -325,7 +327,7 @@ class Strip {
 
   /// The name, or CH02 for a strip without one.
   String get shownName =>
-      name.trim().isEmpty ? key.replaceAll('/', '').toUpperCase() : name;
+      name.trim().isEmpty ? plainKey(key) : name;
 }
 
 // ---------------------------------------------------------------------------

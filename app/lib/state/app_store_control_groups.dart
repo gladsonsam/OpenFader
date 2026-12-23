@@ -131,7 +131,7 @@ extension _MuteGroupControls on _AppStoreContext {
       if (!review) return '';
       final names = row.members.map((key) {
         final strip = engine.strips.where((s) => s.key == key).singleOrNull;
-        return strip?.shownName ?? key;
+        return strip?.shownName ?? plainKey(key);
       });
       return '${row.description}\n\n${names.join('\n')}';
     }

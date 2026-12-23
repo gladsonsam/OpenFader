@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/layer_action.dart';
+import '../../core/plain_key.dart';
 import '../../ui/console.dart';
 import '../design.dart';
 
@@ -23,11 +24,13 @@ class LayerStepEditor extends StatelessWidget {
 
   String _label(String strip) {
     final name = names[strip]?.trim();
-    if (name == null || name.isEmpty || name == strip) return strip;
+    if (name == null || name.isEmpty || name == strip) {
+      return plainKey(strip);
+    }
     final duplicate = names.entries.any(
       (e) => e.key != strip && e.value.trim().toLowerCase() == name.toLowerCase(),
     );
-    return duplicate ? '$name · $strip' : name;
+    return duplicate ? '$name · ${plainKey(strip)}' : name;
   }
 
   Widget _step(BuildContext context, LayerActionMenu menu, LayerTarget step) {

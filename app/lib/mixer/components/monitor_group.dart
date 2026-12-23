@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/monitor_group.dart';
+import '../../core/plain_key.dart';
 import '../../ui/console.dart';
 import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
@@ -705,7 +706,7 @@ class _GroupsState extends State<_Groups> {
               ),
               if (muted.isNotEmpty && muted.length != members.length)
                 Text(
-                  muted.map((m) => menu.identities[m.key] ?? m.key).join(' + '),
+                  muted.map((m) => menu.identities[m.key] ?? plainKey(m.key)).join(' + '),
                   style: mixerType(context, 12, color: colors.readable(colors.mute)),
                 ),
               if (muted.isNotEmpty)

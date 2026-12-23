@@ -183,6 +183,8 @@ class _DynTab extends StatelessWidget {
           key: ValueKey((target, k.prop, edit)),
           label: k.label,
           text: k.prop == 'ratio' ? ratioText() : controlText(k),
+          spoken: (v) =>
+              _dynReadout(k.prop, grid?.snap(v) ?? v, knobMetadata[k.prop]),
           value: k.value,
           resetValue: numericResetValue(k.min, k.max,
               nativeDefault: knobMetadata[k.prop]?['default']),
@@ -491,6 +493,7 @@ class _AdvancedDynamics extends StatelessWidget {
               key: ValueKey(current),
               label: label,
               text: readout(),
+              spoken: (v) => format(grid?.snap(v) ?? v),
               trailing: edit?.paired == true ? const _LinkedEditIcon() : null,
               value: store.sentParam(leaf)?.value ??
                   store.paramNum(leaf) ?? value,

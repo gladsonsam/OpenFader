@@ -78,7 +78,14 @@ mixin _AppStoreAccess on _AppStoreContext {
   @override
   String? get serverAccessSummary {
     final api = _api;
-    final role = engine.clientPolicy?.summary;
+    final role = engine.clientPolicy?.summary((fader) {
+      final db = lawForDriver(engine.driver)?.toDb(fader);
+      return db == null
+          ? '${(fader * 100).toStringAsFixed(1)}%'
+          : db.isFinite
+          ? '${db.toStringAsFixed(1)} dB'
+          : '-∞ dB';
+    });
     if (api is! RemoteClientEngine) return role;
     return [
       'Device ${api.publicSessionCode}',

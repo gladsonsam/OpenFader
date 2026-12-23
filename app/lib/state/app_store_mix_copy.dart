@@ -118,12 +118,13 @@ mixin _AppStoreMixCopy on _AppStoreContext {
 
   String _mixLabel(String key) {
     final strip = engine.strips.where((s) => s.key == key).firstOrNull;
-    return strip == null ? key : captureNameTarget(strip.ch)?.label ?? key;
+    final label = strip == null ? null : captureNameTarget(strip.ch)?.label;
+    return label ?? plainKey(key);
   }
 
   String _mixStripLabel(String key) {
     final strip = engine.strips.where((s) => s.key == key).firstOrNull;
-    if (strip == null) return key;
+    if (strip == null) return plainKey(key);
     final family = _presetFamily(strip.ch);
     final first = family?['first'];
     if (family?['kind'] == 'in' &&
@@ -490,7 +491,7 @@ mixin _AppStoreMixCopy on _AppStoreContext {
     if (!mixCopyCurrent(menu) || result['status'] != 'preview') {
       throw MixCopyException(
         result['message'] is String
-            ? result['message'] as String
+            ? plainMessage(result['message'] as String)
             : 'Could not read the mix.',
       );
     }
@@ -546,7 +547,7 @@ mixin _AppStoreMixCopy on _AppStoreContext {
     if (result['status'] == 'rejected' || result['status'] == 'unsupported') {
       throw MixCopyException(
         result['message'] is String
-            ? result['message'] as String
+            ? plainMessage(result['message'] as String)
             : 'Review changed. Read again.',
       );
     }

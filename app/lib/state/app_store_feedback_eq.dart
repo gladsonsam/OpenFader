@@ -367,7 +367,7 @@ mixin _AppStoreFeedbackEq on _AppStoreContext {
       _feedback.value = view.update(
         read ? FeedbackEqPhase.refused : FeedbackEqPhase.verify,
         message: message is String && message.isNotEmpty
-            ? message
+            ? plainMessage(message)
             : 'EQ review unavailable.',
       );
       return;

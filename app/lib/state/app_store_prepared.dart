@@ -366,8 +366,8 @@ mixin _AppStorePrepared on _AppStoreContext {
     for (final key in keys) {
       final strip = engine.strips.where((s) => s.key == key).firstOrNull;
       final number = strip == null
-          ? _preparedNames[key] ?? key.replaceAll('/', ' ')
-          : captureNameTarget(strip.ch)?.label ?? key.replaceAll('/', ' ');
+          ? _preparedNames[key] ?? plainKey(key)
+          : captureNameTarget(strip.ch)?.label ?? plainKey(key);
       final cut = number.lastIndexOf(' ') + 1;
       final first = numbers.firstOrNull;
       numbers.add(

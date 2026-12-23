@@ -595,7 +595,7 @@ class _RecorderPageState extends State<RecorderPage> {
   String? _capturePreviewId;
   RecorderStore get store => widget.store;
   String? _draftId, _draftName, _draftDeviceId;
-  bool _startingRecord = false;
+  bool _startingRecord = false, _stoppingRecord = false;
   int? _loopStart, _loopEnd;
   Object? _loopTake;
   String? _previewTakeId;
@@ -1521,6 +1521,13 @@ class _RecorderPageState extends State<RecorderPage> {
     _observeCapture();
   }
 
+  Future<void> _stopRecord() async {
+    if (_stoppingRecord) return;
+    setState(() => _stoppingRecord = true);
+    await store.command('stop');
+    if (mounted) setState(() => _stoppingRecord = false);
+  }
+
   Future<void> _returnLive() async {
     if (store.state['manual_routing'] == true) {
       await _returnManualLive();
@@ -2351,7 +2358,18 @@ class _RecorderPageState extends State<RecorderPage> {
                   : ConsoleKeySize.regular.height + AppDesign.spaceSm
             : RecorderClockWell.heightOf(context, true);
         final keyWidth = tight ? null : _recordKeyWidth;
-        final record = recording
+        // While it starts or stops the key says so. A second tap does nothing,
+        // so tapping twice never ends a take that was just begun.
+        final record = _startingRecord || _stoppingRecord
+            ? ConsoleKey(
+                label: _startingRecord ? 'Starting…' : 'Stopping…',
+                size: ConsoleKeySize.hero,
+                height: keyHeight,
+                expand: tight,
+                width: keyWidth,
+                onPressed: null,
+              )
+            : recording
             ? ConsoleKey(
                 label: 'Stop',
                 icon: Icons.stop,
@@ -2363,7 +2381,7 @@ class _RecorderPageState extends State<RecorderPage> {
                 width: keyWidth,
                 onPressed: store.pending || !store.canOperate
                     ? null
-                    : () => store.command('stop'),
+                    : _stopRecord,
                 unavailableReason: 'Waiting for the recorder…',
               )
             : ConsoleKey(
