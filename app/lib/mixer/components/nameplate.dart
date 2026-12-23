@@ -45,6 +45,69 @@ Color mixerMixColor(
       : _nativeColor(choice) ?? palette.mutedText;
 }
 
+/// The colour and the name of the open mix, over a strip that stands without
+/// the main strip beside it. Nothing where there is only one mix.
+class OpenMixName extends StatelessWidget {
+  final MixerController controller;
+  const OpenMixName(this.controller, {super.key});
+
+  static const height = AppDesign.space2xl - AppDesign.spaceXs;
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = controller.store.busRows;
+    final open = rows.where((row) => row.active).firstOrNull;
+    if (open == null || rows.length < 2) return const SizedBox.shrink();
+    final palette = ConsolePalette.of(context);
+    final name = open.remembered ?? open.name;
+    return Semantics(
+      container: true,
+      label: 'Open mix, $name',
+      excludeSemantics: true,
+      child: Container(
+        height: height,
+        decoration: BoxDecoration(
+          color: palette.masterBody,
+          border: Border(
+            right: BorderSide(
+              color: palette.stripDivider,
+              width: palette.stripDividerWidth,
+            ),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: AppDesign.spaceSm,
+              child: ColoredBox(
+                color: mixerMixColor(palette, controller, open.id),
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceSm,
+                ),
+                child: Center(
+                  child: ConsoleFitText(
+                    [name],
+                    style: mixerType(
+                      context,
+                      AppDesign.smallLabel,
+                      weight: FontWeight.w600,
+                    ).copyWith(height: 1),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// The colour chosen for a page.
 Color? mixerPageColor(ConsolePalette palette, MixerLayer page) =>
     page.color == null
