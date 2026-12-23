@@ -1,7 +1,7 @@
-//! Which preamp each input goes by, for the moves of a gain control. They only
-//! need it to know who else shares a preamp, so one reading of all inputs serves
-//! them until something may have changed a route. The input that is moved asks
-//! for its own preamp every time.
+//! Which preamp each input goes by, for the moves of a gain control and for a
+//! recall. They only need it to know who else shares a preamp, so one reading of
+//! all inputs serves them until something may have changed a route. The input
+//! that is written asks for its own preamp every time.
 use anyhow::ensure;
 use openfader_transport::{edit, OscSession};
 use rosc::OscMessage;
@@ -26,6 +26,21 @@ const KNOWN: Duration = Duration::from_secs(1);
 const RENEW: Duration = Duration::from_millis(700);
 /// How long routes may still move after a scene load or a new source.
 const UNSETTLED: Duration = Duration::from_secs(2);
+/// The same for a single route during a recall, which writes many of them.
+const ROUTED: Duration = Duration::from_millis(300);
+/// How long a recall goes by one reading.
+const RECALLED: Duration = Duration::from_secs(10);
+
+/// Which readings can serve.
+#[derive(Clone, Copy)]
+pub(crate) enum Since {
+    /// Only one that began after this question came up.
+    Asked(Instant),
+    /// The move of a control, made at that time.
+    Edit(Instant),
+    /// A recall is running. This question came up at that time.
+    Recall(Instant),
+}
 
 #[derive(Clone, Copy)]
 struct Reading {
@@ -41,6 +56,7 @@ struct State {
     /// A reading that began earlier does not serve later moves.
     unsettled: Option<Instant>,
     renewing: bool,
+    recalling: bool,
 }
 
 /// A reading of all inputs that is under way.
@@ -59,22 +75,31 @@ pub(crate) struct HeadampTable {
 /// Whether a setting decides which preamp an input goes by, or loads others
 /// that do.
 fn moves_routes(addr: &str) -> bool {
+    is_route(addr)
+        || ["/-show/", "/-action/", "/-prefs/"]
+            .iter()
+            .any(|branch| addr.starts_with(branch))
+}
+
+/// A setting that is part of a route itself.
+fn is_route(addr: &str) -> bool {
     addr.ends_with("/config/source")
-        || [
-            "/-ha/",
-            "/config/routing/",
-            "/config/userrout/",
-            "/-show/",
-            "/-action/",
-            "/-prefs/",
-        ]
-        .iter()
-        .any(|branch| addr.starts_with(branch))
+        || ["/-ha/", "/config/routing/", "/config/userrout/"]
+            .iter()
+            .any(|branch| addr.starts_with(branch))
 }
 
 fn input_of(addr: &str) -> Option<usize> {
     let input = addr.strip_prefix("/-ha/")?.strip_suffix("/index")?;
     input.parse().ok().filter(|input| *input < INPUTS)
+}
+
+impl State {
+    fn unsettle(&mut self, time: Duration) {
+        self.reading = None;
+        self.changes += 1;
+        self.unsettled = self.unsettled.max(Some(Instant::now() + time));
+    }
 }
 
 impl HeadampTable {
@@ -101,22 +126,32 @@ impl HeadampTable {
                 return;
             }
         }
-        self.unsettle();
+        self.moved(&msg.addr);
     }
 
     /// We changed this. The mixer does not report it back to us.
     pub(crate) fn wrote(&self, addr: &str) {
         // `/load`, `/copy` and the like have a single part.
         if moves_routes(addr) || addr.rfind('/') == Some(0) {
-            self.unsettle();
+            self.moved(addr);
         }
     }
 
-    pub(crate) fn unsettle(&self) {
+    fn moved(&self, addr: &str) {
         let mut state = self.state.lock().unwrap();
-        state.reading = None;
-        state.changes += 1;
-        state.unsettled = Some(Instant::now() + UNSETTLED);
+        let single = state.recalling && is_route(addr);
+        state.unsettle(if single { ROUTED } else { UNSETTLED });
+    }
+
+    pub(crate) fn unsettle(&self) {
+        self.state.lock().unwrap().unsettle(UNSETTLED);
+    }
+
+    /// A recall starts with a reading of its own. After it, edits do too.
+    pub(crate) fn recall(&self, on: bool) {
+        let mut state = self.state.lock().unwrap();
+        state.recalling = on;
+        state.unsettle(if on { Duration::ZERO } else { UNSETTLED });
     }
 
     pub(crate) fn begin(&self) -> Begun {
@@ -138,11 +173,11 @@ impl HeadampTable {
         }
     }
 
-    /// What an edit made at that time can go by. `input` was just read and goes
-    /// by `index`. A reading that says otherwise is out of date.
+    /// A reading to go by. `input` was just read and goes by `index`. A reading
+    /// that says otherwise is out of date.
     pub(crate) fn known(
         &self,
-        made: Instant,
+        since: Since,
         (input, index): (usize, i32),
         silence: &edit::Silence,
     ) -> Option<Indexes> {
@@ -153,16 +188,21 @@ impl HeadampTable {
             return None;
         }
         let age = last.began.elapsed();
-        if last.began >= made && age <= JUST_READ {
+        let (new, limit) = match since {
+            Since::Asked(at) => (last.began >= at, Duration::ZERO),
+            Since::Edit(made) => (last.began >= made && age <= JUST_READ, KNOWN),
+            Since::Recall(at) => (last.began >= at, RECALLED),
+        };
+        if new {
             return Some(last.indexes);
         }
         if state.unsettled.is_some_and(|until| last.began < until)
-            || age > KNOWN
+            || age > limit
             || !silence.unbroken_since(last.began)
         {
             return None;
         }
-        if age > RENEW && !state.renewing {
+        if matches!(since, Since::Edit(_)) && age > RENEW && !state.renewing {
             state.renewing = self.renew.send(()).is_ok();
         }
         Some(last.indexes)

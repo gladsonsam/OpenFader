@@ -132,7 +132,10 @@ impl X32Driver {
     pub async fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
         let session = self.session()?;
         session.log_writes(on);
-        self.unsettle_links();
+        if let Some(link) = self.link.read().unwrap().as_ref() {
+            link.pair_links.unsettle();
+            link.headamps.recall(on);
+        }
         if on {
             let links = self.read_links(&session).await?;
             session.watch_settings(links.into_iter().map(|m| (m.addr, m.args)).collect());

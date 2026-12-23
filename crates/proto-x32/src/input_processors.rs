@@ -17,7 +17,11 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc, LazyLock, Mutex,
     },
+    time::Duration,
 };
+
+/// Wait this long when a write does not show yet.
+const SETTLE: Duration = Duration::from_millis(35);
 
 struct Observation {
     wire: String,
@@ -154,10 +158,16 @@ impl X32Driver {
         } else {
             None
         };
+        let settings = ids
+            .iter()
+            .map(|id| mapping(strip, id))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let paths: Vec<_> = settings.iter().map(|m| m.path.as_str()).collect();
+        let replies = session.query_all(&paths, QUERY_TIMEOUT).await?;
         let mut rows = Vec::with_capacity(ids.len());
-        for id in &ids {
-            let m = mapping(strip, id)?;
-            let (observed, revision) = read(session, generation, &m).await?;
+        for ((id, m), (_, reply)) in ids.iter().zip(&settings).zip(&replies) {
+            let observed = m.decode(reply)?;
+            let revision = observe(generation, reply)?;
             rows.push(json!({"id":id,"value":value(&observed),"revision":revision,"native":m.path,"encoding":format!("{:?}",m.kind)}));
         }
         if let Some((mapping, revision)) = &link {
@@ -220,19 +230,22 @@ impl X32Driver {
         let before = self
             .processor_snapshot(&session, generation, strip, processor)
             .await?;
-        ensure!(
-            self.processor_snapshot(&session, generation, strip, processor)
-                .await?
-                == before,
-            "Input processor changed during capture"
-        );
-        check()?;
+        // The first capture of a control is made twice. A later one has to
+        // agree with the one that came before.
         if let Some(expected) = expected {
             ensure!(
                 *expected == before,
                 "Input processor changed; refresh before dispatch"
             );
+        } else {
+            ensure!(
+                self.processor_snapshot(&session, generation, strip, processor)
+                    .await?
+                    == before,
+                "Input processor changed during capture"
+            );
         }
+        check()?;
         let Some((id, desired)) = write else {
             return Ok(before);
         };
@@ -244,13 +257,6 @@ impl X32Driver {
         );
         let m = mapping(strip, id)?;
         let arg = m.encode(desired.clone())?;
-        let final_before = self
-            .processor_snapshot(&session, generation, strip, processor)
-            .await?;
-        ensure!(
-            before == final_before,
-            "Input processor changed before dispatch"
-        );
         self.ensure_current(&session)?;
         check()?;
         snapshot_still_observed(&before, generation)?;
@@ -258,10 +264,22 @@ impl X32Driver {
             .send(&m.path, vec![arg])
             .await
             .map_err(|e| anyhow::anyhow!("Input write attempted: {e}; result uncertain"))?;
-        let after = self
-            .processor_snapshot(&session, generation, strip, processor)
-            .await
-            .map_err(|e| anyhow::anyhow!("Input write attempted: {e}; result uncertain"))?;
+        let capture = || async {
+            self.processor_snapshot(&session, generation, strip, processor)
+                .await
+                .map_err(|e| anyhow::anyhow!("Input write attempted: {e}; result uncertain"))
+        };
+        let mut after = capture().await?;
+        let moves = |row: &Value| row["id"] == id && row["value"] != value(&desired);
+        if after == before
+            && before["rows"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(moves))
+        {
+            // The answers can be faster than the change.
+            tokio::time::sleep(SETTLE).await;
+            after = capture().await?;
+        }
         self.ensure_current(&session)
             .map_err(|e| anyhow::anyhow!("{e}; result uncertain"))?;
         check().map_err(|e| anyhow::anyhow!("{e}; result uncertain"))?;

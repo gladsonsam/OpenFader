@@ -24,6 +24,18 @@ impl std::fmt::Display for WriteLost {
 
 impl std::error::Error for WriteLost {}
 
+/// The preamp is shared in another way than at the first look. Nothing was sent.
+#[derive(Debug)]
+struct ScopeMoved;
+
+impl std::fmt::Display for ScopeMoved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("xair: preamp scope changed; reopen the control")
+    }
+}
+
+impl std::error::Error for ScopeMoved {}
+
 /// Times one scene setting is reviewed and sent when the network loses it.
 const SCENE_SENDS: usize = 4;
 
@@ -545,12 +557,15 @@ impl XAirDriver {
         check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
         let mut send = 1;
+        let mut looked = 1;
         loop {
             let result = self
                 .write_active_preamp_guarded_checked(strip, param, value.clone(), expected, check)
                 .await;
             match result {
                 Err(e) if send < SCENE_SENDS && e.is::<WriteLost>() => send += 1,
+                // The look that found this out serves the next one.
+                Err(e) if looked == 1 && e.is::<ScopeMoved>() => looked += 1,
                 result => return result,
             }
         }
@@ -567,7 +582,18 @@ impl XAirDriver {
         publish_gain: bool,
     ) -> anyhow::Result<Option<(Instant, ParamValue)>> {
         // A gain that was reviewed only goes out if the sweep below agrees.
-        let recent = if param == "gain" && expected.contains_key("xair:preamp_state") {
+        let recent = if !expected.contains_key("xair:preamp_state") {
+            // A refusal has to come from a new sweep.
+            let label = |scope: &scope::Scope| scope.source.label(self.model_facts());
+            self.recalled_preamp_scope(strip).await.filter(|scope| {
+                expected.get("source") == Some(&ParamValue::Text(label(scope)))
+                    && check(&scope.members).is_ok()
+                    && match param {
+                        "gain" => scope.gain,
+                        _ => scope.phantom,
+                    }
+            })
+        } else if param == "gain" {
             self.recent_preamp_scope(strip).await
         } else {
             None
@@ -662,10 +688,7 @@ impl XAirDriver {
         let receipt = |started, observed: &[ParamValue]| {
             direct_receipt.then(|| (started, observed[index].clone()))
         };
-        anyhow::ensure!(
-            self.fresh_preamp_scope(strip).await? == scope,
-            "xair: preamp scope changed; reopen the control"
-        );
+        anyhow::ensure!(self.fresh_preamp_scope(strip).await? == scope, ScopeMoved);
         if expected.contains_key("xair:preamp_state") {
             scope.confirm_configs(&session, param).await?;
         }
