@@ -24,7 +24,7 @@ A page only appears if your mixer has that processing for this kind of channel. 
 ![The Input page](/screenshots/ipad-2026-11-07/channel-input-framed.png)
 
 - **Gain** sets the preamp gain. The bar under it is the level of the input.
-- **Trim** adjusts the level after the preamp. **Ø** flips polarity.
+- **Trim** adjusts the level after the preamp. **Polarity** flips the signal.
 - **48V** turns phantom power on or off. The app always asks you to confirm first. It is not there for an input without it.
 - **Keep level** changes the gain and moves the levels after it the other way, so the mixes stay as loud as they were. It asks you to check first.
 - **Delay** and **Insert** appear when your mixer has them.
@@ -39,7 +39,7 @@ The right-hand column lists this channel's sends, one row per bus, matrix or eff
 
 Under **Groups** are buttons that assign the channel to the main mix, subgroups, DCAs (or VCAs), mute groups and views. Only the groups your mixer has are shown.
 
-On mixers with automix, **Automix** is here too.
+On mixers with automix, **Automix** has a group of its own here.
 
 ## Gate
 

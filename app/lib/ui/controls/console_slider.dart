@@ -4,13 +4,16 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import 'console_drag_area.dart';
+import 'console_value_bar.dart';
 import 'value_entry.dart';
 
 import '../../core/channel_views.dart' show ParameterStep;
 import '../../core/control_reset.dart';
 import '../../core/parameter_marks.dart';
 import '../../design.dart';
+import '../density.dart';
 import '../text/console_shrink.dart';
+import '../text/console_text.dart';
 import '../../palette.dart';
 
 /// Horizontal value slider with a fader cap on a recessed track. Drag the
@@ -31,9 +34,15 @@ class ConsoleSlider extends StatefulWidget {
   /// Called once when a drag, reset or step finishes.
   final ValueChanged<double>? onChangeEnd;
 
-  /// The name at the left and the value at the right of one line, over a track
-  /// as wide as the control.
+  /// A value row: the name at the left, the value at the right and a thin bar
+  /// under both, as wide as the control. The whole row can be dragged.
   final bool headed;
+
+  /// A value row on a single line, where its width allows that.
+  final bool oneLine;
+
+  /// What a screen reader calls it, where [label] needs its surroundings.
+  final String? semanticLabel;
 
   /// Numbers under the track.
   final ParameterStep? scale;
@@ -70,6 +79,8 @@ class ConsoleSlider extends StatefulWidget {
     this.solidFill = false,
     this.fillFromStart = false,
     this.headed = false,
+    this.oneLine = false,
+    this.semanticLabel,
     this.scale,
     this.level,
     this.format,
@@ -97,6 +108,29 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
 
   @override
   Widget build(BuildContext context) {
+    final span = widget.max - widget.min;
+    // A wide range above zero, as of a frequency or a time, gives each octave
+    // the same travel.
+    final log =
+        widget.headed &&
+        widget.scale == null &&
+        widget.min > 0 &&
+        widget.max / widget.min >= 10;
+    double unit(double value) {
+      final at = value.clamp(widget.min, widget.max).toDouble();
+      return log
+          ? math.log(at / widget.min) / math.log(widget.max / widget.min)
+          : (at - widget.min) / span;
+    }
+
+    double moved(double from, double by) {
+      final n = (unit(from) + by).clamp(0.0, 1.0);
+      final to = log
+          ? widget.min * math.pow(widget.max / widget.min, n)
+          : widget.min + span * n;
+      return to.clamp(widget.min, widget.max).toDouble();
+    }
+
     final usable = widget.enabled && !widget.sent;
     final lit = widget.enabled || widget.sent;
     final color = widget.color ?? ConsolePalette.of(context).accentFill;
@@ -122,107 +156,71 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
               child: widget.trailing,
             ),
           );
-    final track = Row(
-      children: [
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, box) => Semantics(
-              slider: true,
-              enabled: usable,
-              label: widget.label,
-              value: widget.text,
-              hint: usable && reset != null
-                  ? 'Double-tap to reset to $reset'
-                  : null,
-              increasedValue: usable
-                  ? (v + (widget.max - widget.min) / 100)
-                        .clamp(widget.min, widget.max)
-                        .toStringAsFixed(2)
-                  : null,
-              decreasedValue: usable
-                  ? (v - (widget.max - widget.min) / 100)
-                        .clamp(widget.min, widget.max)
-                        .toStringAsFixed(2)
-                  : null,
-              onIncrease: usable
-                  ? () {
-                      widget.onFocus?.call();
-                      _commit(
-                        (v + (widget.max - widget.min) / 100)
-                            .clamp(widget.min, widget.max)
-                            .toDouble(),
-                      );
-                    }
-                  : null,
-              onDecrease: usable
-                  ? () {
-                      widget.onFocus?.call();
-                      _commit(
-                        (v - (widget.max - widget.min) / 100)
-                            .clamp(widget.min, widget.max)
-                            .toDouble(),
-                      );
-                    }
-                  : null,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: usable ? _focusControl : null,
-                onDoubleTap: usable && reset != null
-                    ? () {
-                        _focusControl();
-                        _commit(reset);
-                      }
-                    : null,
-                child: ConsoleDragArea(
-                  onStart: usable
-                      ? (_) {
-                          widget.onFocus?.call();
-                          setState(() => _drag = widget.value);
-                        }
-                      : null,
-                  onUpdate: usable
-                      ? (d) {
-                          final next =
-                              ((_drag ?? widget.value) +
-                                      d.delta.dx /
-                                          (box.maxWidth - 24).clamp(
-                                            1,
-                                            double.infinity,
-                                          ) *
-                                          (widget.max - widget.min))
-                                  .clamp(widget.min, widget.max)
-                                  .toDouble();
-                          setState(() => _drag = next);
-                          widget.onChanged(next);
-                        }
-                      : null,
-                  onEnd: usable ? (_) => _endDrag() : null,
-                  onCancel: usable ? _endDrag : null,
-                  child: Opacity(
-                    opacity: lit ? 1 : .45,
-                    child: CustomPaint(
-                      size: Size(box.maxWidth, 44),
-                      painter: _ConsoleSliderPainter(
-                        palette: ConsolePalette.of(context),
-                        n: ((v - widget.min) / (widget.max - widget.min)).clamp(
-                          0,
-                          1,
-                        ),
-                        color: color,
-                        solidFill: widget.solidFill,
-                        bipolar:
-                            !widget.fillFromStart && widget.min == -widget.max,
-                        pan: widget.pan,
-                      ),
-                    ),
-                  ),
+    void nudge(double by) {
+      widget.onFocus?.call();
+      _commit(moved(v, by));
+    }
+
+    Widget draggable(double travel, Widget child) => Semantics(
+      slider: true,
+      enabled: usable,
+      label: widget.semanticLabel ?? widget.label,
+      value: widget.text,
+      hint: usable && reset != null ? 'Double-tap to reset to $reset' : null,
+      increasedValue: usable ? moved(v, .01).toStringAsFixed(2) : null,
+      decreasedValue: usable ? moved(v, -.01).toStringAsFixed(2) : null,
+      onIncrease: usable ? () => nudge(.01) : null,
+      onDecrease: usable ? () => nudge(-.01) : null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: usable ? _focusControl : null,
+        onDoubleTap: usable && reset != null
+            ? () {
+                _focusControl();
+                _commit(reset);
+              }
+            : null,
+        child: ConsoleDragArea(
+          onStart: usable
+              ? (_) {
+                  widget.onFocus?.call();
+                  setState(() => _drag = widget.value);
+                }
+              : null,
+          onUpdate: usable
+              ? (d) {
+                  final next = moved(
+                    _drag ?? widget.value,
+                    d.delta.dx / math.max(1, travel),
+                  );
+                  setState(() => _drag = next);
+                  widget.onChanged(next);
+                }
+              : null,
+          onEnd: usable ? (_) => _endDrag() : null,
+          onCancel: usable ? _endDrag : null,
+          child: Opacity(opacity: lit ? 1 : .45, child: child),
+        ),
+      ),
+    );
+    final track = widget.headed
+        ? const SizedBox.shrink()
+        : LayoutBuilder(
+            builder: (context, box) => draggable(
+              box.maxWidth - 24,
+              CustomPaint(
+                size: Size(box.maxWidth, 44),
+                painter: _ConsoleSliderPainter(
+                  palette: ConsolePalette.of(context),
+                  n: unit(v),
+                  color: color,
+                  solidFill: widget.solidFill,
+                  bipolar: !widget.fillFromStart && widget.min == -widget.max,
+                  pan: widget.pan,
                 ),
               ),
             ),
-          ),
-        ),
-      ],
-    );
+          );
     final type = usable && widget.onFocus != null
         ? ValueEntry.of(context)
         : null;
@@ -252,7 +250,7 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
     Widget entry(Widget child) => Semantics(
       button: type != null,
       enabled: usable,
-      label: '${widget.label}, $shown',
+      label: '${widget.semanticLabel ?? widget.label}, $shown',
       hint: type == null ? null : 'Activate to type a value',
       excludeSemantics: true,
       child: InkWell(
@@ -269,51 +267,138 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
       ),
     );
     if (widget.headed) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: entry(
+      final large = MediaQuery.textScalerOf(context);
+      Widget row(double width) {
+        const valueWidth = AppDesign.touchTarget * 1.5;
+        final least =
+            AppDesign.inlineLabelWidth +
+            valueWidth +
+            AppDesign.spaceMd * 2 +
+            AppDesign.touchTarget * 2;
+        final single = widget.oneLine && width >= least;
+        final travel =
+            (single ? width - least + AppDesign.touchTarget * 2 : width) -
+            2 * ConsoleValueBarPainter.inset;
+        final name = ConsoleText(
+          widget.label,
+          role: ConsoleTextRole.body,
+          tone: ConsoleTextTone.muted,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        );
+        final value = widget.showValue
+            ? _RowValue(shown, muted: !lit)
+            : const SizedBox.shrink();
+        final bar = CustomPaint(
+          size: Size.infinite,
+          painter: ConsoleValueBarPainter(
+            track: palette.linePanel,
+            fill: color,
+            cap: palette.panKnob,
+            grip: palette.sliderGrip,
+            n: unit(v),
+            zero: !widget.fillFromStart && widget.min < 0 && widget.max > 0
+                ? unit(0)
+                : null,
+          ),
+        );
+        final height = single
+            ? AppDesign.touchTarget
+            : (ConsoleDensity.of(context).largeTargets
+                      ? AppDesign.space2xl
+                      : AppDesign.spaceXl) +
+                  large.scale(AppDesign.parameterValue) *
+                      AppDesign.textHeight +
+                  AppDesign.spaceMd;
+        return SizedBox(
+          height: height,
+          child: draggable(
+            travel,
+            Stack(
+              fit: StackFit.expand,
+              children: [
+                if (single)
                   Row(
-                    spacing: AppDesign.spaceSm,
+                    spacing: AppDesign.spaceMd,
                     children: [
-                      Expanded(child: name),
-                      ?value,
+                      SizedBox(width: AppDesign.inlineLabelWidth, child: name),
+                      Expanded(child: SizedBox.expand(child: bar)),
+                      SizedBox(
+                        width: valueWidth,
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: value,
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  Column(
+                    children: [
+                      const SizedBox(height: AppDesign.spaceMd),
+                      Row(
+                        spacing: AppDesign.spaceSm,
+                        children: [
+                          Expanded(child: name),
+                          value,
+                        ],
+                      ),
+                      Expanded(child: SizedBox.expand(child: bar)),
                     ],
                   ),
-                ),
-              ),
-              ?trailing,
-            ],
+                // Over the value, with room for a finger.
+                if (widget.showValue && type != null)
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    width: valueWidth,
+                    height: AppDesign.touchTarget,
+                    child: entry(const SizedBox.expand()),
+                  ),
+              ],
+            ),
           ),
-          track,
-          if (widget.level case final level?)
-            ExcludeSemantics(
-              child: CustomPaint(
-                size: const Size(double.infinity, AppDesign.spaceMd),
-                painter: _LevelPainter(palette, level),
+        );
+      }
+
+      return LayoutBuilder(
+        builder: (context, box) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (trailing == null)
+              row(box.maxWidth)
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, room) => row(room.maxWidth),
+                    ),
+                  ),
+                  trailing,
+                ],
               ),
-            ),
-          if (widget.scale case final scale?)
-            ExcludeSemantics(
-              child: CustomPaint(
-                size: Size(
-                  double.infinity,
-                  MediaQuery.textScalerOf(context).scale(AppDesign.microText) *
-                          AppDesign.textHeight +
-                      AppDesign.spaceXs,
-                ),
-                painter: _ScalePainter(
-                  palette,
-                  scale,
-                  MediaQuery.textScalerOf(context),
+            if (widget.level case final level?)
+              ExcludeSemantics(
+                child: CustomPaint(
+                  size: const Size(double.infinity, AppDesign.spaceMd),
+                  painter: _LevelPainter(palette, level),
                 ),
               ),
-            ),
-        ],
+            if (widget.scale case final scale?)
+              ExcludeSemantics(
+                child: CustomPaint(
+                  size: Size(
+                    double.infinity,
+                    large.scale(AppDesign.microText) * AppDesign.textHeight +
+                        AppDesign.spaceXs,
+                  ),
+                  painter: _ScalePainter(palette, scale, large),
+                ),
+              ),
+          ],
+        ),
       );
     }
     final heading = entry(
@@ -357,6 +442,51 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
           ],
         );
       },
+    );
+  }
+}
+
+/// A number with its unit smaller beside it.
+class _RowValue extends StatelessWidget {
+  final String text;
+  final bool muted;
+  const _RowValue(this.text, {required this.muted});
+
+  @override
+  Widget build(BuildContext context) {
+    // Only a unit follows the last space: "12.0 dB", not "4 : 1".
+    final cut = text.lastIndexOf(' ');
+    final unit = cut < 0 ? '' : text.substring(cut + 1);
+    final split = unit.isNotEmpty && !unit.contains(RegExp(r'\d'));
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        spacing: AppDesign.spaceXs,
+        children: [
+          Text(
+            split ? text.substring(0, cut) : text,
+            maxLines: 1,
+            style: consoleTextStyle(
+              context,
+              ConsoleTextRole.parameterValue,
+              tone: muted ? ConsoleTextTone.muted : ConsoleTextTone.normal,
+            ),
+          ),
+          if (split)
+            Text(
+              unit,
+              maxLines: 1,
+              style: consoleTextStyle(
+                context,
+                ConsoleTextRole.caption,
+                tone: ConsoleTextTone.muted,
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -441,8 +571,7 @@ class _ScalePainter extends CustomPainter {
       old.palette != palette || old.scale != scale || old.scaler != scaler;
 }
 
-/// From the end of a track to the middle of its cap there.
-const _inset = 12.0;
+const _inset = ConsoleValueBarPainter.inset;
 
 class _ConsoleSliderPainter extends CustomPainter {
   final ConsolePalette palette;

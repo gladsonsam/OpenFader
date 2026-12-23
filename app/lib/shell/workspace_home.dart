@@ -5,8 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../mixer/surface_layout.dart' show BarItem;
 import '../ui/console.dart';
 
-/// The places to go to during a show. They fill the page of a phone, so that
-/// none of them is hard to hit, and stay together on a larger screen. All the rest is in Settings or in the page it is for.
+/// The places to go to during a show, each a tile of its own. All the rest is in Settings or in the page it is for.
 class WorkspaceHome extends StatelessWidget {
   static const _places = [
     BarItem.effects,
@@ -29,6 +28,7 @@ class WorkspaceHome extends StatelessWidget {
   /// The most a tile takes of a large screen.
   static const _widest = AppDesign.touchTarget * 4.5;
   static const _tallest = AppDesign.touchTarget * 3.25;
+  static const _phoneHeight = AppDesign.touchTarget * 2.25;
   const WorkspaceHome({super.key, this.absent = const {}, required this.item});
 
   @override
@@ -40,59 +40,51 @@ class WorkspaceHome extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, box) {
         final size = MediaQuery.sizeOf(context);
-        final least = ConsoleTile.leastHeight(context);
-        if (size.width >= AppDesign.narrowBreakpoint &&
-            !AppDesign.landscapePhone(size)) {
-          final room = box.maxWidth - 2 * AppDesign.spaceMd;
-          final columns = math.min(
-            math.max(1, (places.length / 2).ceil()),
-            math.max(1, (room / _widest).floor()),
-          );
-          return SingleChildScrollView(
-            primary: false,
-            padding: const EdgeInsets.all(AppDesign.spaceMd),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: math.max(0, box.maxHeight - 2 * AppDesign.spaceMd),
-              ),
-              child: Center(
-                child: SizedBox(
-                  width: math.min(room, columns * _widest),
+        final phone =
+            size.width < AppDesign.narrowBreakpoint ||
+            AppDesign.landscapePhone(size);
+        const gap = AppDesign.spaceMd;
+        final room = box.maxWidth - 2 * gap;
+        final half = math.max(1, (places.length / 2).ceil());
+        // Two beside each other on an upright phone, else two rows.
+        final columns = phone
+            ? box.maxHeight > box.maxWidth
+                  ? 2
+                  : math.max(2, half)
+            : math.min(
+                half,
+                math.max(1, ((room + gap) / (_widest + gap)).floor()),
+              );
+        final share = ((room - (columns - 1) * gap) / columns).floorToDouble();
+        final width = phone ? share : math.min(share, _widest);
+        final height = math.max(
+          ConsoleTile.leastHeight(context),
+          phone ? _phoneHeight : _tallest,
+        );
+        final tiles = SizedBox(
+          width: columns * width + (columns - 1) * gap,
+          child: Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (final place in places)
+                SizedBox(
+                  width: width,
                   child: ConsoleSections(
-                    children: [
-                      ConsoleSectionGrid(
-                        columns: columns,
-                        height: math.max(least, _tallest),
-                        children: [for (final place in places) item(place)],
-                      ),
-                    ],
+                    children: [SizedBox(height: height, child: item(place))],
                   ),
                 ),
-              ),
-            ),
-          );
-        }
-        // Two beside each other on an upright screen, else two rows.
-        final columns = box.maxHeight > box.maxWidth
-            ? 2
-            : math.max(2, (places.length / 2).ceil());
-        final rows = (places.length / columns).ceil();
+            ],
+          ),
+        );
         return SingleChildScrollView(
           primary: false,
-          padding: const EdgeInsets.all(AppDesign.spaceMd),
-          child: ConsoleSections(
-            children: [
-              ConsoleSectionGrid(
-                columns: columns,
-                height: math.max(
-                  least,
-                  ((box.maxHeight - 2 * AppDesign.spaceMd) / rows)
-                      .floorToDouble(),
-                ),
-                fill: true,
-                children: [for (final place in places) item(place)],
-              ),
-            ],
+          padding: const EdgeInsets.all(gap),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: phone ? 0 : math.max(0, box.maxHeight - 2 * gap),
+            ),
+            child: phone ? tiles : Center(child: tiles),
           ),
         );
       },

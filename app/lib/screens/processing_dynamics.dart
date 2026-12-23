@@ -120,18 +120,18 @@ class _DynTab extends StatelessWidget {
           steps.length >= 2 &&
           d.ranges[k.prop] != null &&
           index >= 0;
-      final picker = _ParameterChoices(
-          valueOnly: stepped,
-          store: store,
-          leaf: '${kind.name}_${k.prop}',
-          label: k.label,
-          fallback: isStepControl
-              ? _dynLiveText(store, kind, k.prop)
-              : controlText(k),
-          enabled: !isStepControl || d.ranges[k.prop] != null,
-          onOpened: isStepControl ? () => focus(k) : null,
-          onChanged: (v) => apply(k, v));
-      if (!stepped) return picker;
+      if (!stepped) {
+        return _ParameterChoices(
+            store: store,
+            leaf: '${kind.name}_${k.prop}',
+            label: k.label,
+            fallback: isStepControl
+                ? _dynLiveText(store, kind, k.prop)
+                : controlText(k),
+            enabled: !isStepControl || d.ranges[k.prop] != null,
+            onOpened: isStepControl ? () => focus(k) : null,
+            onChanged: (v) => apply(k, v));
+      }
       final reset = knobMetadata[k.prop]?['default'];
       final resetIndex =
           parameterStepIndex(steps, reset is num ? reset.toDouble() : null);
@@ -142,29 +142,23 @@ class _DynTab extends StatelessWidget {
       }
 
       final release = edits[k.prop] != null;
-      // One row like its neighbours; the listed values open at its end.
-      return Row(children: [
-        Expanded(child: ConsoleSlider(
-            key: ValueKey((target, Object.hashAll(steps), edits[k.prop])),
-            label: k.label,
-            text: steps[index].label,
-            showValue: false,
-            value: index.toDouble(),
-            min: 0,
-            max: (steps.length - 1).toDouble(),
-            compact: true,
-            inline: true,
-            fontSize: AppDesign.body,
-            resetEnabled: resetIndex >= 0,
-            resetValue: resetIndex >= 0 ? resetIndex.toDouble() : null,
-            color: sliderColor(),
-            solidFill: true,
-            onFocus: () => focus(k),
-            onChanged: release ? (_) {} : choose,
-            onChangeEnd: release ? choose : null)),
-        const SizedBox(width: AppDesign.spaceXs),
-        picker,
-      ]);
+      return ConsoleSlider(
+          key: ValueKey((target, Object.hashAll(steps), edits[k.prop])),
+          label: k.label,
+          text: steps[index].label,
+          format: (v) =>
+              steps[v.round().clamp(0, steps.length - 1)].label,
+          value: index.toDouble(),
+          min: 0,
+          max: (steps.length - 1).toDouble(),
+          headed: true,
+          oneLine: sideways,
+          resetEnabled: resetIndex >= 0,
+          resetValue: resetIndex >= 0 ? resetIndex.toDouble() : null,
+          color: sliderColor(),
+          onFocus: () => focus(k),
+          onChanged: release ? (_) {} : choose,
+          onChangeEnd: release ? choose : null);
     }
 
     Widget control(_KnobDef k) {
@@ -189,11 +183,9 @@ class _DynTab extends StatelessWidget {
               nativeDefault: knobMetadata[k.prop]?['default']),
           min: k.min,
           max: k.max,
-          compact: true,
-          inline: true,
-          fontSize: AppDesign.body,
+          headed: true,
+          oneLine: sideways,
           color: sliderColor(),
-          solidFill: true,
           enabled: d.ranges[k.prop] != null,
           trailing: edit?.paired == true ? const _LinkedEditIcon() : null,
           onFocus: () => focus(k),
@@ -275,16 +267,18 @@ class _DynTab extends StatelessWidget {
           note: store.dynamicsMetersUnavailableReason,
           graph: plot,
           panels: [
-            ConsoleSections(children: [Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (controlKnobs.isNotEmpty || kneeChoices)
-              Padding(
-                  padding: AppDesign.panelPadding,
-                  // Inline rows (name, track) flow into as many columns as keep
+              ConsoleSections(children: [Padding(
+                  padding: sideways
+                      ? const EdgeInsets.symmetric(
+                          horizontal: AppDesign.spaceMd,
+                          vertical: AppDesign.spaceXs)
+                      : AppDesign.panelPadding,
+                  // The value rows flow into as many columns as keep
                   // a usable track; the count follows the provider's own list.
                   child: LayoutBuilder(builder: (context, grid) {
-                    const gap = AppDesign.spaceMd;
+                    const gap = AppDesign.spaceXl;
                     const minColumn = AppDesign.inlineLabelWidth +
-                        AppDesign.spaceSm +
                         AppDesign.inlineTrackMin;
                     final columns = ((grid.maxWidth + gap) / (minColumn + gap))
                         .floor()
@@ -323,10 +317,9 @@ class _DynTab extends StatelessWidget {
                   ),
                 ])),
                     ]);
-                  })),
+                  }))]),
             _AdvancedDynamics(
                 store: store, kind: kind, compact: compact, onFocus: onFocus),
-            ])]),
           ]);
     });
   }
@@ -424,10 +417,10 @@ class _AdvancedDynamics extends StatelessWidget {
                     role: ConsoleTextRole.body,
                     tone: ConsoleTextTone.muted)),
             if (paired) const _LinkedEditIcon(),
-            _PowerKey(
+            ConsoleSwitch(
                 label: paired ? '$label, linked pair' : label,
-                on: value ?? false,
-                onTap: value == null ? null : () => update(!value)),
+                value: value ?? false,
+                onChanged: value == null ? null : (_) => update(!value)),
           ])));
     }
     for (final (prop, label, unit) in numbers) {
@@ -481,8 +474,8 @@ class _AdvancedDynamics extends StatelessWidget {
                   nativeDefault: metadata?['default']),
               min: range.first,
               max: range.last,
-              compact: true,
-              inline: true,
+              headed: true,
+              oneLine: AppDesign.landscapePhone(MediaQuery.sizeOf(context)),
               color: kind == DynKind.gate
                   ? palette.processingBlue
                   : palette.processingPurple,
@@ -502,16 +495,12 @@ class _AdvancedDynamics extends StatelessWidget {
           store.paramBool('comp_auto') == true)
         'Auto',
     ].where((text) => text.isNotEmpty).join(' · ');
-    return DecoratedBox(
-        decoration:
-            BoxDecoration(border: Border(top: BorderSide(color: palette.line))),
-        child: ExpansionTile(
+    return ConsoleSections(children: [ExpansionTile(
             shape: const Border(),
             key: PageStorageKey(('advanced-dynamics', store.stripKey, kind)),
             title: Row(children: [
-              Text('Advanced',
-                  style: consoleTextStyle(context, ConsoleTextRole.body,
-                      tone: ConsoleTextTone.muted)),
+              const ConsoleText('Advanced',
+                  role: ConsoleTextRole.sectionTitle),
               if (summary.isNotEmpty) ...[
                 const SizedBox(width: AppDesign.spaceSm),
                 Expanded(
@@ -532,14 +521,14 @@ class _AdvancedDynamics extends StatelessWidget {
                     : bounds.maxWidth >= AppDesign.settingsSidebarBreakpoint
                         ? 3
                         : 2;
-                const gap = 8.0;
+                const gap = AppDesign.spaceMd;
                 final width = (bounds.maxWidth - gap * (columns - 1)) / columns;
                 return Wrap(spacing: gap, runSpacing: gap, children: [
                   for (final control in controls)
                     SizedBox(width: width, child: control),
                 ]);
               }),
-            ]));
+            ])]);
   }
 }
 

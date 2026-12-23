@@ -447,8 +447,6 @@ class _InputTab extends StatelessWidget {
           'provider:post_insert_on',
         ].any(store.paramApplies);
     final twoInserts = store.paramApplies('provider:post_insert_on');
-    final hasSignalPath =
-        store.hasDelay || store.paramApplies('delay_ms') || hasInsert;
     final hasAssignments =
         store.supports('automix_group') ||
         store.paramApplies('automix_group') ||
@@ -463,7 +461,6 @@ class _InputTab extends StatelessWidget {
       final on = store.paramBool(leaf) == true;
       return _InputToggleRow(
         label: label,
-        value: on ? 'On' : 'Off',
         active: on,
         enabled: store.supports(leaf),
         onTap: () => store.cmdParam(leaf, store.paramBool(leaf) != true),
@@ -508,7 +505,7 @@ class _InputTab extends StatelessWidget {
                   AppDesign.spaceSm * 3;
               if (constraints.maxWidth >= room) {
                 return _ValueRow(
-                  label: 'Source',
+                  label: 'Active',
                   child: Row(
                     spacing: AppDesign.spaceSm,
                     children: [...keys, Expanded(child: sourceAssignments())],
@@ -519,7 +516,7 @@ class _InputTab extends StatelessWidget {
                 spacing: AppDesign.spaceXs,
                 children: [
                   _ValueRow(
-                    label: 'Source',
+                    label: 'Active',
                     child: Row(
                       spacing: AppDesign.spaceSm,
                       children: [for (final key in keys) Expanded(child: key)],
@@ -531,7 +528,7 @@ class _InputTab extends StatelessWidget {
             },
           )
         else if (choosesSource)
-          _ValueRow(label: 'Source', child: sourceAssignments()),
+          _ValueRow(label: 'Input', child: sourceAssignments()),
         if (hasReturnTrim) ...[
           if (choosesSource) const SizedBox(height: AppDesign.spaceSm),
           _InputPreampControl(
@@ -548,7 +545,7 @@ class _InputTab extends StatelessWidget {
           if (choosesSource || hasReturnTrim) const SizedBox(height: AppDesign.spaceSm),
           if (store.sourceMode?.editable == true)
             _ValueRow(
-              label: 'Source mode',
+              label: 'Mode',
               child: _ValueKey(
                 label: 'Edit shared source mode',
                 value: store.sourceMode!.label,
@@ -557,66 +554,52 @@ class _InputTab extends StatelessWidget {
             )
           else
             _InputReadout(
-              label: 'Source mode',
+              label: 'Mode',
               value: _choiceText(store, 'provider:input_mode', '–'),
             ),
         ],
         if (store.sourceSettings case final socket?) ...[
           const SizedBox(height: AppDesign.spaceSm),
-          _ProcessingButton(
-            label: 'Source name',
-            detail: socket.name == null
-                ? '–'
-                : socket.name!.isEmpty
-                ? 'No name'
-                : socket.name!,
-            semanticsLabel: 'Edit shared source name',
-            onTap: socket.editable && socket.name != null
-                ? () => _editSourceName(context)
-                : null,
+          _ValueRow(
+            label: 'Name',
+            child: _ValueKey(
+              label: 'Edit shared source name',
+              value: switch (socket.name) {
+                null => '–',
+                '' => 'No name',
+                final name => name,
+              },
+              onTap: socket.editable && socket.name != null
+                  ? () => _editSourceName(context)
+                  : null,
+            ),
           ),
           const SizedBox(height: AppDesign.spaceSm),
-          Row(
-            children: [
-              Expanded(
-                child: ConsoleText(
-                  'Source color',
-                  role: ConsoleTextRole.body,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: AppDesign.spaceSm),
-              Flexible(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: ConsoleSelect<double?>(
-                    label: 'Source color',
-                    value: socket.color,
-                    displayLabel: socket.color == null
-                        ? '–'
-                        : socket.colors
-                                  .where((choice) => choice.$1 == socket.color)
-                                  .firstOrNull
-                                  ?.$2 ??
-                              'Color ${socket.color!.toInt()}',
-                    options: socket.colors,
-                    onChanged: socket.editable && socket.color != null
-                        ? (color) {
-                            if (color != null) {
-                              store.setSourceColor(socket, color);
-                            }
-                          }
-                        : null,
-                  ),
-                ),
-              ),
-            ],
+          _ValueRow(
+            label: 'Color',
+            child: ConsoleSelect<double?>(
+              label: 'Source color',
+              expand: true,
+              value: socket.color,
+              displayLabel: socket.color == null
+                  ? '–'
+                  : socket.colors
+                            .where((choice) => choice.$1 == socket.color)
+                            .firstOrNull
+                            ?.$2 ??
+                        'Color ${socket.color!.toInt()}',
+              options: socket.colors,
+              onChanged: socket.editable && socket.color != null
+                  ? (color) {
+                      if (color != null) store.setSourceColor(socket, color);
+                    }
+                  : null,
+            ),
           ),
           const SizedBox(height: AppDesign.spaceSm),
           _InputToggleRow(
-            label: 'Source mute',
-            value: socket.muted == true ? 'On' : 'Off',
+            label: 'Mute',
+            semanticLabel: 'Source mute',
             active: socket.muted == true,
             enabled: socket.editable && socket.muted != null,
             onTap: () => store.setSourceMuted(socket, socket.muted != true),
@@ -627,7 +610,7 @@ class _InputTab extends StatelessWidget {
           onOffRow('provider:source_link', 'Follow source name'),
         ],
         if (store.paramApplies('provider:source_auto')) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: AppDesign.spaceSm),
           onOffRow('provider:source_auto', 'Auto alternate source'),
         ],
       ],
@@ -665,7 +648,7 @@ class _InputTab extends StatelessWidget {
       child: Tooltip(
         message: pre.invert ? 'Polarity inverted' : 'Polarity normal',
         child: ConsoleKey(
-          label: 'Ø',
+          label: 'Polarity',
           expand: true,
           horizontalPadding: AppDesign.spaceXs,
           toggle: true,
@@ -784,63 +767,92 @@ class _InputTab extends StatelessWidget {
       ],
     );
 
-    final signalPathControls = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: AppDesign.spaceSm,
-      children: [
-        if (store.hasDelay) _InputDelayControl(store: store, onFocus: onFocus),
-        // Native delay leaves without a structured unit codec (X32
-        // `delay/time` 0.3..500 ms, protocol reference v4.09-02): generic direct
-        // control where the provider range proves valid, never a codec.
-        if (!store.hasDelay && store.paramApplies('delay_ms'))
-          _InputPreampControl(
-            store: store,
-            leaf: 'delay_ms',
-            label: 'Delay',
-            onFocus: onFocus,
-            trailing: _delayOnButton(store),
-          ),
-        if (store.inputInserts.isNotEmpty)
-          _InsertRow(
+    Widget? partSwitch(String leaf, String label) => !store.paramApplies(leaf)
+        ? null
+        : ConsoleSwitch(
+            label: label,
+            value: store.paramBool(leaf) == true,
+            onChanged: store.supports(leaf)
+                ? (_) => store.cmdParam(leaf, store.paramBool(leaf) != true)
+                : null,
+          );
+
+    final delay = _InputSection(
+      title: 'Delay',
+      end: partSwitch('delay_on', 'Delay'),
+      child: store.hasDelay
+          ? _InputDelayControl(store: store, onFocus: onFocus)
+          // Native delay leaves without a structured unit codec (X32
+          // `delay/time` 0.3..500 ms, protocol reference v4.09-02): generic
+          // direct control where the provider range proves valid, never a
+          // codec.
+          : _InputPreampControl(
+              store: store,
+              leaf: 'delay_ms',
+              label: 'Time',
+              section: 'Delay',
+              onFocus: onFocus,
+            ),
+    );
+    final insert = store.inputInserts.isNotEmpty
+        ? _InsertRow(
             key: ValueKey((
               store.connectionEpoch,
               store.controlAccessEpoch,
               store.stripKey,
             )),
             store: store,
-          ),
-        // Provider-labelled simple insert controls supplement the richer surface.
-        if (store.inputInserts.isEmpty && store.paramApplies('insert_on'))
-          onOffRow('insert_on', twoInserts ? 'Pre insert' : 'Insert'),
-        if (store.inputInserts.isEmpty)
-          for (final (leaf, label) in [
-            ('insert_sel', twoInserts ? 'Pre insert effect' : 'Insert source'),
-            ('provider:insert_position', 'Insert position'),
-            ('provider:post_insert_on', 'Post insert'),
-            ('provider:post_insert_mode', 'Post insert use'),
-            ('provider:post_insert_sel', 'Post insert effect'),
-          ])
-            if (leaf == 'provider:post_insert_on') ...[
-              if (twoInserts) onOffRow(leaf, label),
-            ] else if (store.paramApplies(leaf) &&
-                parameterChoices(store.paramMetadata(leaf)).isNotEmpty)
-              _ParameterChoices(
-                store: store,
-                leaf: leaf,
-                label: label,
-                fallback: '–',
-                onChanged: (value) => store.cmdParam(leaf, value),
-              ),
-      ],
-    );
+          )
+        // Provider-labelled simple insert controls supplement the richer
+        // surface.
+        : _InputSection(
+            title: twoInserts ? 'Inserts' : 'Insert',
+            end: twoInserts ? null : partSwitch('insert_on', 'Insert'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: AppDesign.spaceSm,
+              children: [
+                if (twoInserts && store.paramApplies('insert_on'))
+                  onOffRow('insert_on', 'Pre insert'),
+                for (final (leaf, label) in [
+                  ('insert_sel', twoInserts ? 'Pre effect' : 'Effect'),
+                  ('provider:insert_position', 'Position'),
+                  ('provider:post_insert_on', 'Post insert'),
+                  ('provider:post_insert_mode', 'Post use'),
+                  ('provider:post_insert_sel', 'Post effect'),
+                ])
+                  if (leaf == 'provider:post_insert_on') ...[
+                    if (twoInserts) onOffRow(leaf, label),
+                  ] else if (store.paramApplies(leaf) &&
+                      parameterChoices(store.paramMetadata(leaf)).isNotEmpty)
+                    _ParameterChoices(
+                      store: store,
+                      leaf: leaf,
+                      label: label,
+                      fallback: '–',
+                      onChanged: (value) => store.cmdParam(leaf, value),
+                    ),
+              ],
+            ),
+          );
 
     final primary = [
-      if (hasSource) _InputSection(child: sourceControls),
-      if (hasPreamp) _InputSection(child: preampControls),
-      if (hasSignalPath) _InputSection(child: signalPathControls),
-      if (hasAssignments)
-        _InputSection(child: _InputAssignments(store: store, onFocus: onFocus)),
+      if (hasSource) _InputSection(title: 'Source', child: sourceControls),
+      if (hasPreamp)
+        _InputSection(
+          title: hasGain || hasPhantom ? 'Preamp' : 'Input',
+          child: preampControls,
+        ),
+      if (store.hasDelay || store.paramApplies('delay_ms')) delay,
+      if (hasInsert) insert,
+      if (hasAssignments) _InputAssignments(store: store, onFocus: onFocus),
     ];
+    Widget surfaces(List<Widget> children) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
+      children: children,
+    );
 
     final hasSends =
         store.sends.isNotEmpty || store.supports('provider:send_tap');
@@ -849,7 +861,7 @@ class _InputTab extends StatelessWidget {
           // Ends with its content, however tall the page is.
           ? Align(
               alignment: Alignment.topCenter,
-              child: ConsoleSections(children: primary),
+              child: surfaces(primary),
             )
           : const Padding(
               padding: EdgeInsets.all(AppDesign.spaceLg),
@@ -874,14 +886,14 @@ class _InputTab extends StatelessWidget {
               fallback: '–',
               onChanged: (value) => store.cmdParam('provider:send_tap', value),
             ),
-            if (store.sends.isNotEmpty) const SizedBox(height: 12),
+            if (store.sends.isNotEmpty)
+              const SizedBox(height: AppDesign.spaceSm),
           ],
           for (var i = 0; i < store.sends.length; i++) ...[
-            if (i > 0) const SizedBox(height: AppDesign.spaceXs),
+            if (i > 0) const ConsoleSectionLine(),
             _ProcessingSend(
               store: store,
               send: store.sends[i],
-              wide: wide,
               onFocus: onFocus,
             ),
           ],
@@ -889,14 +901,14 @@ class _InputTab extends StatelessWidget {
       ),
     );
     if (!wide || primary.isEmpty) {
-      return ConsoleSections(children: [...primary, sends]);
+      return surfaces([...primary, sends]);
     }
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: AppDesign.spaceSm,
+      spacing: AppDesign.spaceMd,
       children: [
-        Expanded(flex: 5, child: ConsoleSections(children: primary)),
-        Expanded(flex: 7, child: ConsoleSections(children: [sends])),
+        Expanded(flex: 5, child: surfaces(primary)),
+        Expanded(flex: 7, child: sends),
       ],
     );
   }
@@ -905,13 +917,12 @@ class _InputTab extends StatelessWidget {
 /// Switches one part of the signal path on. The row beside it says which.
 class _PowerKey extends StatelessWidget {
   final String label;
-  final bool on, busy;
+  final bool on;
   final VoidCallback? onTap;
   const _PowerKey({
     required this.label,
     required this.on,
     required this.onTap,
-    this.busy = false,
   });
 
   @override
@@ -921,12 +932,7 @@ class _PowerKey extends StatelessWidget {
     on: on,
     width: AppDesign.touchTarget,
     horizontalPadding: 0,
-    glyph: busy
-        ? const SizedBox.square(
-            dimension: AppDesign.removeIconSize,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          )
-        : const Icon(Icons.power_settings_new, size: AppDesign.iconSize),
+    glyph: const Icon(Icons.power_settings_new, size: AppDesign.iconSize),
     onPressed: onTap,
   );
 }
@@ -983,12 +989,12 @@ class _InsertRowState extends State<_InsertRow> {
             control: row));
   }
 
-  Widget _picker(DestinationControlVm row, {bool compact = false}) {
+  Widget _picker(DestinationControlVm row, {String? label}) {
     final enabled = _current(row);
     final detail = row.valueLabel ?? '–';
     final action = enabled ? () => _choose(row) : null;
     return _ValueRow(
-        label: compact ? 'Insert' : row.label,
+        label: label ?? row.label,
         child: _ValueKey(label: row.label, value: detail, onTap: action));
   }
 
@@ -1001,60 +1007,84 @@ class _InsertRowState extends State<_InsertRow> {
         source == null ||
         power == null ||
         power.target != source.target) {
-      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        for (var i = 0; i < rows.length; i++) ...[
-          if (i > 0) const SizedBox(height: 8),
-          _picker(rows[i]),
-        ],
-      ]);
+      return _InputSection(
+        title: 'Insert',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: AppDesign.spaceSm,
+          children: [for (final row in rows) _picker(row)],
+        ),
+      );
     }
     final verified = power.authority == 'verified' && power.available;
     final enabled = verified && _current(power);
     final active = power.value == 1;
-    final change = enabled ? () => _switch(power) : null;
-    final label = !verified
-        ? power.label
-        : active
-            ? 'Bypass ${power.label}'
-            : 'Enable ${power.label}';
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        Expanded(child: _picker(source, compact: true)),
-        const SizedBox(width: AppDesign.spaceSm),
-        if (power.members.length > 1) const _LinkedEditIcon(),
-        _PowerKey(
-            label: label, on: active, busy: _pending, onTap: change),
-      ]),
-      ConsoleFeedback(message: _error),
-    ]);
-  }
-}
-
-class _InputSection extends StatelessWidget {
-  /// Only where the rows do not say what they are.
-  final String? title;
-  final Widget child;
-  const _InputSection({this.title, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: AppDesign.panelPadding,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    return _InputSection(
+      title: 'Insert',
+      end: Row(
+        mainAxisSize: MainAxisSize.min,
         spacing: AppDesign.spaceSm,
         children: [
-          if (title case final title?)
-            ConsoleText(
-              title,
-              role: ConsoleTextRole.body,
-              tone: ConsoleTextTone.muted,
+          if (power.members.length > 1) const _LinkedEditIcon(),
+          if (_pending)
+            const SizedBox.square(
+              dimension: AppDesign.removeIconSize,
+              child: CircularProgressIndicator(strokeWidth: 2),
             ),
-          child,
+          ConsoleSwitch(
+            label: power.label,
+            value: active,
+            onChanged: enabled ? (_) => _switch(power) : null,
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _picker(source, label: 'Effect'),
+          ConsoleFeedback(message: _error),
         ],
       ),
     );
   }
+}
+
+/// One group of the page: a surface of its own with its name, and a switch or
+/// key for the whole group at the right of it.
+class _InputSection extends StatelessWidget {
+  final String title;
+  final Widget? end;
+  final Widget child;
+  const _InputSection({required this.title, this.end, required this.child});
+
+  @override
+  Widget build(BuildContext context) => ConsoleSections(
+    children: [
+      Padding(
+        padding: AppDesign.panelPadding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: AppDesign.spaceSm,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: ConsoleText(
+                    title,
+                    role: ConsoleTextRole.sectionTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                ?end,
+              ],
+            ),
+            child,
+          ],
+        ),
+      ),
+    ],
+  );
 }
 
 class _InputReadout extends StatelessWidget {
@@ -1094,53 +1124,41 @@ class _InputReadout extends StatelessWidget {
 }
 
 class _InputToggleRow extends StatelessWidget {
-  final String label, value;
+  final String label;
+  final String? semanticLabel;
   final bool active, enabled;
   final VoidCallback onTap;
   const _InputToggleRow({
     required this.label,
-    required this.value,
+    this.semanticLabel,
     required this.active,
     required this.enabled,
     required this.onTap,
   });
 
   @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Semantics(
-                label: '$label, $value',
-                excludeSemantics: true,
-                child: ConsoleText(
-                  label,
-                  role: ConsoleTextRole.body,
-                  tone: ConsoleTextTone.muted,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
+  Widget build(BuildContext context) => Row(
+    spacing: AppDesign.spaceSm,
+    children: [
+      Expanded(
+        child: ExcludeSemantics(
+          child: ConsoleText(
+            label,
+            role: ConsoleTextRole.body,
+            tone: ConsoleTextTone.muted,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
         ),
-        const SizedBox(width: AppDesign.spaceSm),
-        _PowerKey(label: label, on: active, onTap: enabled ? onTap : null),
-      ],
-    );
-  }
+      ),
+      ConsoleSwitch(
+        label: semanticLabel ?? label,
+        value: active,
+        onChanged: enabled ? (_) => onTap() : null,
+      ),
+    ],
+  );
 }
-
-Widget _delayOnButton(ChannelStore store) => _PowerKey(
-  label: 'Delay',
-  on: store.paramBool('delay_on') == true,
-  onTap: store.supports('delay_on')
-      ? () => store.cmdParam('delay_on', store.paramBool('delay_on') != true)
-      : null,
-);
 
 class _InputDelayControl extends StatelessWidget {
   final ChannelStore store;
@@ -1187,10 +1205,10 @@ class _InputDelayControl extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ConsoleSlider(
-          label: 'Delay',
+          label: 'Time',
+          semanticLabel: 'Delay time',
           headed: true,
           fillFromStart: true,
-          solidFill: true,
           value: snapshot?.value ?? 0,
           min: snapshot?.min ?? 0,
           max: snapshot?.max ?? 1,
@@ -1201,13 +1219,12 @@ class _InputDelayControl extends StatelessWidget {
             apply(value);
             focus();
           },
-          trailing: _delayOnButton(store),
         ),
         const SizedBox(height: AppDesign.spaceSm),
         _ParameterChoices(
           store: store,
           leaf: 'provider:delay_unit',
-          label: 'Delay unit',
+          label: 'Unit',
           fallback: '–',
           onChanged: (value) => store.cmdParam('provider:delay_unit', value),
         ),
@@ -1332,7 +1349,7 @@ class _InputPreampControl extends StatelessWidget {
       level: level,
       format: (v) => readout(increment?.snap(v) ?? v),
       color: headed ? null : palette.success,
-      fillFromStart: true,
+      fillFromStart: !headed || leaf == 'gain',
       solidFill: true,
       value: value != null && value.isFinite ? value : range?.min ?? 0,
       resetValue: range == null

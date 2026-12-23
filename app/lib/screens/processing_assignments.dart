@@ -141,11 +141,10 @@ class _InputAssignments extends StatelessWidget {
             minTileHeight: 44,
             dense: true,
             tilePadding: EdgeInsets.zero,
-            childrenPadding: const EdgeInsets.only(bottom: 4),
+            childrenPadding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
             shape: const Border(),
             title: Row(children: [
-              Text('Groups',
-                  style: consoleTextStyle(context, ConsoleTextRole.controlLabel).copyWith(fontWeight: FontWeight.w600)),
+              const ConsoleText('Groups', role: ConsoleTextRole.sectionTitle),
               const SizedBox(width: 8),
               Expanded(
                   child: Text(selected.join(' · '),
@@ -158,21 +157,40 @@ class _InputAssignments extends StatelessWidget {
               for (final row in rows)
                 Padding(padding: const EdgeInsets.only(top: 8), child: row),
             ]));
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (rows.isNotEmpty) assignments,
-      if (store.paramApplies('automix_group')) ...[
-        if (rows.isNotEmpty) const SizedBox(height: 12),
-        _AutomixGroups(store: store),
-      ],
-      if (store.paramApplies('automix_weight')) ...[
-        const SizedBox(height: 12),
+    final automix = [
+      if (store.paramApplies('automix_group')) _AutomixGroups(store: store),
+      if (store.paramApplies('automix_weight'))
         _AutomixWeight(store: store, onFocus: onFocus),
-      ],
-      if (store.paramApplies('provider:automix_gain')) ...[
-        const SizedBox(height: 12),
+      if (store.paramApplies('provider:automix_gain'))
         _AutomixGainMeter(store: store, onFocus: onFocus),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
+      children: [
+        if (rows.isNotEmpty)
+          ConsoleSections(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceMd,
+                  vertical: AppDesign.spaceXs,
+                ),
+                child: assignments,
+              ),
+            ],
+          ),
+        if (automix.isNotEmpty)
+          _InputSection(
+            title: 'Automix',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: AppDesign.spaceSm,
+              children: automix,
+            ),
+          ),
       ],
-    ]);
+    );
   }
 }
 
@@ -300,12 +318,9 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
         spacing: 5,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Text('Automix', style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: palette.mutedText)),
+          Text('Group', style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: palette.mutedText)),
           if (store.linkedEditContext(leaf)?.paired == true)
             const _LinkedEditIcon(),
-          if (settings.isNotEmpty)
-            Icon(Icons.tune,
-                size: 16, color: _expanded ? palette.accent : palette.mutedText),
         ]);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Wrap(
@@ -314,21 +329,7 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
           spacing: 6,
           runSpacing: 6,
           children: [
-            if (settings.isEmpty)
-              label
-            else
-              Semantics(
-                  button: true,
-                  expanded: _expanded,
-                  label: 'Automix settings',
-                  child: InkWell(
-                      onTap: () => setState(() => _expanded = !_expanded),
-                      borderRadius: AppDesign.radius,
-                      child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                              minHeight: AppDesign.touchTarget),
-                          child: Align(
-                              widthFactor: 1, heightFactor: 1, child: label)))),
+            label,
             Wrap(spacing: AppDesign.spaceSm, runSpacing: AppDesign.spaceSm, children: [
               for (final (index, choice) in choices.indexed)
                 if (choice != off) SizedBox(
@@ -352,6 +353,16 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
                                 : off == null
                                     ? () {}
                                     : () => choose(off))),
+              if (settings.isNotEmpty)
+                Semantics(
+                    expanded: _expanded,
+                    child: ConsoleKey(
+                        label: 'Settings',
+                        semanticLabel: 'Automix settings',
+                        toggle: true,
+                        on: _expanded,
+                        onPressed: () =>
+                            setState(() => _expanded = !_expanded))),
             ]),
           ]),
       if (_expanded && settings.isNotEmpty) ...[
@@ -543,12 +554,10 @@ List<double>? _sendLevelRange(ChannelStore store, int slot) {
 class _ProcessingSend extends StatefulWidget {
   final ChannelStore store;
   final ChannelSendVm send;
-  final bool wide;
   final ValueChanged<ChannelFocus> onFocus;
   const _ProcessingSend(
       {required this.store,
       required this.send,
-      required this.wide,
       required this.onFocus});
 
   @override
@@ -564,7 +573,6 @@ class _ProcessingSendState extends State<_ProcessingSend> {
   Widget build(BuildContext context) {
     final store = widget.store;
     final send = widget.send;
-    final wide = widget.wide;
     final onFocus = widget.onFocus;
     final epoch = store.connectionEpoch;
     final accessEpoch = store.controlAccessEpoch;
@@ -667,9 +675,9 @@ class _ProcessingSendState extends State<_ProcessingSend> {
     ];
     // Keep useful fader travel before placing selectors on the same row.
     final minInlineWidth = AppDesign.inlineLabelWidth + AppDesign.spaceSm +
-        AppDesign.touchTarget * 4 +
+        AppDesign.touchTarget * 6 +
         choices.length * (AppDesign.compactSelectMaxWidth + AppDesign.spaceSm);
-    // The keys at the end of the level row.
+    // The keys at the end of the row.
     Widget? ends(bool inlineSelectors) =>
         !inlineSelectors && position == null && mute == null && !linked
             ? null
@@ -754,8 +762,9 @@ class _ProcessingSendState extends State<_ProcessingSend> {
             return ConsoleSlider(
                 key: ValueKey((rowKey, levelField)),
                 label: send.destName,
-                compact: !wide,
-                inline: true,
+                semanticLabel: 'Send to ${send.destName}',
+                headed: true,
+                oneLine: true,
                 value: dbToPos(db),
                 resetEnabled: canResetLevelToUnity(db,
                     muted: send.muted, min: minDb, max: maxDb),
@@ -827,25 +836,23 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                         send.slot, v.clamp(live.first, live.last) / 100);
                   }));
 
-              return Padding(
-                  padding: EdgeInsets.only(top: wide ? AppDesign.spaceSm : 0),
-                  child: ConsoleSlider(
+              return ConsoleSlider(
                       key: ValueKey((rowKey, panField)),
-                      label: '${send.destName} pan',
+                      label: 'Pan',
+                      semanticLabel: '${send.destName} pan',
                       value: pan,
                       min: minPan / 100,
                       max: maxPan / 100,
                       text: panText(pan),
-                      pan: true,
-                      compact: !wide,
-                      inline: true,
+                      headed: true,
+                      oneLine: true,
                       trailing: endsRoom(inlineSelectors),
                       onFocus: focusPan,
                       onChanged: (v) {
                         if (!current()) return;
                         store.setSendPan(send.slot, v);
                         focusPan();
-                      }));
+                      });
             }),
       if (assignment != null && _sendLevelRange(store, send.slot) != null)
         Row(children: [
@@ -1054,7 +1061,7 @@ class _AutomixGainMeter extends StatelessWidget {
                     constraints:
                         const BoxConstraints(minHeight: AppDesign.touchTarget),
                     child: Row(children: [
-                      Text('Gain',
+                      Text('Gain now',
                           style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: palette.mutedText)),
                       const SizedBox(width: 12),
                       Expanded(
