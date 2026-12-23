@@ -494,6 +494,16 @@ class LayoutEdit {
     return reasons.contains(null) ? null : reasons.first;
   }
 
+  /// The layout of [kind] without the rows it can never have, for a picture.
+  StripLayout pictured(StripKind kind) =>
+      [
+        for (final row in StripElement.values)
+          if (row != StripElement.meter && _rowReason(row, kind) != null) row,
+      ].fold(
+        _mixer.stripLayout(kind),
+        (layout, row) => layout.withVisibility(row, false),
+      );
+
   String? previewUnavailable(StripPreview part) {
     final reasons = [for (final kind in _kinds) _previewReason(part, kind)];
     return reasons.contains(null) ? null : reasons.first;
@@ -553,9 +563,7 @@ class LayoutEdit {
         kind == StripKind.main
             ? 'Not on the main strip'
             : _reason(kind, (ch) => _offersRow(row, ch)),
-      // The main strip has the mix picker in this row.
-      StripElement.pan when kind == StripKind.main =>
-        store.busRows.length > 1 ? null : 'This mixer has one mix',
+      StripElement.pan when kind == StripKind.main => 'Not on the main strip',
       StripElement.pan => _reason(kind, (ch) => store.stripOffers(ch, 'pan')),
       StripElement.solo when kind == StripKind.main =>
         store.showMasterSolo ? null : 'This mix has no solo',

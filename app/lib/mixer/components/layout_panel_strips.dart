@@ -81,7 +81,7 @@ class _StripsTab extends StatelessWidget {
                               ? AppDesign.spaceLg
                               : AppDesign.spaceXl,
                           child: StripPicture(
-                            controller.stripLayout(shown),
+                            edit.pictured(shown),
                             color: color(shown),
                           ),
                         ),

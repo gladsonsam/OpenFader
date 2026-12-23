@@ -425,13 +425,11 @@ class EditRowSlot extends StatelessWidget {
     child: child,
     builder: (context, lift, child) {
       final held = lift?.kind == kind && lift?.row == row;
-      // A size follows the pointer at once; only a new order slides.
+      // Only what makes way for a held row slides.
       final still =
-          held ||
-          lift == null && gestures.dragging ||
-          MediaQuery.disableAnimationsOf(context);
+          held || lift == null || MediaQuery.disableAnimationsOf(context);
       return AnimatedPositioned(
-        duration: still ? Duration.zero : ConsoleMotion.page,
+        duration: still ? Duration.zero : ConsoleMotion.press,
         curve: Curves.easeOutCubic,
         left: rect.left,
         width: rect.width,
@@ -463,7 +461,7 @@ class _EditStripSlotState extends State<EditStripSlot>
     with SingleTickerProviderStateMixin {
   late final _slide = AnimationController(
     vsync: this,
-    duration: ConsoleMotion.page,
+    duration: ConsoleMotion.press,
     value: 1,
   );
   double _from = 0;
@@ -544,7 +542,7 @@ class LiftedCard extends StatelessWidget {
       tween: Tween(begin: 0, end: raised ? 1 : 0),
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
-          : ConsoleMotion.state,
+          : ConsoleMotion.press,
       builder: (context, lift, child) => Transform.translate(
         offset: Offset(0, -by * lift),
         child: Transform.scale(scale: 1 - .08 * lift, child: child),
@@ -583,7 +581,7 @@ class LayoutGhostLayer extends StatelessWidget {
             if (ghost != null)
               AnimatedPositioned.fromRect(
                 rect: ghost.rect,
-                duration: ghost.settling ? ConsoleMotion.page : Duration.zero,
+                duration: ghost.settling ? ConsoleMotion.press : Duration.zero,
                 curve: Curves.easeOutCubic,
                 onEnd: () {
                   if (gestures.ghost.value?.settling == true) {

@@ -134,6 +134,10 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   List<MixerBusRow> get busRows;
   bool get sendsOnFaders;
 
+  /// The channel of the output with the ID of a [MixerBusRow], which has its
+  /// color.
+  int? mixChannel(String id);
+
   /// Stable per-strip control notifiers, updated in place on the hot path
   /// (fader/mute/pan drags and taps) without a global notify. Strips listen
   /// to their own ch only.

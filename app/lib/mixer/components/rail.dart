@@ -219,22 +219,16 @@ class _MixerRailState extends State<MixerRail> {
               unavailableReason: controller.store.muteGroup(g).reason,
               semanticLabel: 'Mute group ${g + 1}');
 
-          Widget outputKey(MixerBusRow output) =>
-              key(output.name, () => pick == null
+          Widget outputKey(MixerBusRow output) => SizedBox(
+              height: rowHeight,
+              child: MixKey(
+                  controller: controller,
+                  row: output,
+                  semanticLabel: 'Output ${output.remembered ?? output.name}',
+                  onPressed: () => pick == null
                       ? controller.store.selectBus(output.id)
                       : pick(ButtonAction(
-                          ButtonKind.mix, output.id, output.name)),
-                  on: output.active,
-                  toggle: true,
-                  // A name from last time, until the mixer sends its own.
-                  glyph: output.remembered == null
-                      ? null
-                      : Opacity(
-                          opacity: AppDesign.lastKnownOpacity,
-                          child: keyLabel(output.remembered!)),
-                  semanticLabel: output.remembered == null
-                      ? 'Output ${output.name}'
-                      : 'Output ${output.remembered}, name from last time');
+                          ButtonKind.mix, output.id, output.name))));
 
           /// Keys that belong together, joined in one panel.
           Widget panel(List<Widget> keys, int cols) => Padding(

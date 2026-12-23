@@ -6,16 +6,15 @@ import '../../core/local_group.dart' show LocalGroupMenu;
 import '../../core/monitor_group.dart';
 import '../../core/send_tap_batch.dart';
 import '../../ui/console.dart';
-import '../../ui/controls/console_key_body.dart';
 import 'package:material_ui/material_ui.dart';
 import '../controller.dart';
-import 'fader.dart' show PanelSection;
 import 'gain_faders.dart';
 import 'mix_copy.dart';
 import 'mix_draft.dart';
 import 'local_group.dart';
 import 'monitor_group.dart';
 import 'monitor_presets.dart';
+import 'nameplate.dart' show PageMark, mixerMixColor;
 import 'send_tap_batch.dart';
 import '../store.dart';
 import 'toggle.dart';
@@ -70,9 +69,9 @@ bool _offersGain(MixerController controller) =>
     controller.store.gainFadersOffered &&
     controller.store.engine.clientPolicy?.allowsChannels != false;
 
-/// Whether the connected mixer has any of the tools for a mix.
-bool hasMixTools(MixerController controller) =>
-    _offersGain(controller) ||
+/// Whether the connected mixer has any of the tools for a mix, [gain] aside.
+bool hasMixTools(MixerController controller, {bool gain = true}) =>
+    gain && _offersGain(controller) ||
     const [
       'mix_copy',
       'monitor_presets',
@@ -251,93 +250,68 @@ Future<void> showMixerBuses(
   final wide = store.busRows.length > 5;
   Future<void> Function()? tool;
 
-  Widget mixGrid(BuildContext panel, Widget? _) {
+  void open(BuildContext panel, Future<void> Function() action) {
+    tool = action;
+    Navigator.pop(panel);
+  }
+
+  Widget mixes(BuildContext panel, Widget? _) {
     if (store.connectionEpoch != epoch || !controller.connected) {
       return const Padding(
-          padding: EdgeInsets.all(16), child: Text('Mix unavailable'));
+          padding: AppDesign.panelPadding,
+          child: ConsoleText('Mix unavailable'));
     }
     // Destinations can arrive separately after recovery. Keep taps attached
     // to their original destination if a row appears above the pointer.
     final rows = store.busRows;
     final palette = ConsolePalette.of(panel);
-    final gain = store.gainFadersAvailable;
-    return GridView.builder(
-        padding: const EdgeInsets.all(AppDesign.spaceSm),
-        shrinkWrap: true,
-        itemCount: rows.length + (gain ? 1 : 0),
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: wide ? 2 : 1,
-            mainAxisExtent: 48,
-            mainAxisSpacing: 4,
-            crossAxisSpacing: 4),
-        itemBuilder: (_, index) {
-          if (index == rows.length) {
-            return ConsoleButton(
-                key: const ValueKey('gain-faders'),
-                padding: ConsoleButtonPadding.tight,
-                leading: Icon(Icons.mic_none,
-                    size: AppDesign.removeIconSize, color: palette.phantom),
-                label: 'Gain',
-                onPressed: () {
-                  tool = () => showGainFaders(context, controller);
-                  Navigator.pop(panel);
-                });
-          }
-          final row = rows[index];
-          final color = row.active ? palette.accent : palette.text;
-          final button = Semantics(
-              key: ValueKey(row.id),
-              selected: row.active,
-              label: row.remembered == null
-                  ? row.sub
-                  : '${row.sub}, name from last time',
-              child: ConsoleButton(
-                  label: row.remembered ?? row.name,
-                  labelOpacity: row.remembered == null
-                      ? 1
-                      : AppDesign.lastKnownOpacity,
-                  selected: row.active,
-                  alignment: MainAxisAlignment.start,
-                  padding: ConsoleButtonPadding.tight,
-                  trailing: !row.insert && !row.muted && !row.active
-                      ? null
-                      : Row(
-                          mainAxisSize: MainAxisSize.min,
-                          spacing: AppDesign.spaceXs,
-                          children: [
-                              if (row.insert)
-                                Icon(Icons.swap_horiz,
-                                    color: palette.amber,
-                                    size: AppDesign.removeIconSize,
-                                    semanticLabel: 'Insert'),
-                              if (row.muted)
-                                Icon(Icons.volume_off_outlined,
-                                    color: palette.readable(palette.mute),
-                                    size: AppDesign.removeIconSize,
-                                    semanticLabel: 'Muted'),
-                              if (row.active)
-                                Icon(Icons.check,
-                                    size: AppDesign.removeIconSize,
-                                    color: color),
-                            ]),
-                  onPressed: () => Navigator.pop(panel, row.id)));
-          if (!row.active || !hasMixTools(controller)) return button;
-          // As tall as the other mixes.
-          return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Expanded(child: button),
-            ConsoleIconButton(
-                label: 'Mix tools',
-                onPressed: () {
-                  tool = () => showMixTools(context, controller);
-                  Navigator.pop(panel);
-                },
-                child: Icon(Icons.more_horiz, size: AppDesign.iconSize, color: color)),
-          ]);
-        });
+    Widget toolKey(String label, IconData icon, VoidCallback onPressed) =>
+        Expanded(
+            child: ConsoleKey(
+                key: ValueKey(label),
+                label: label,
+                icon: icon,
+                section: true,
+                height: AppDesign.controlHeight,
+                horizontalPadding: AppDesign.spaceSm,
+                foreground: palette.mutedText,
+                onPressed: onPressed));
+    final tools = [
+      if (store.gainFadersAvailable)
+        toolKey('Gain', Icons.mic_none,
+            () => open(panel, () => showGainFaders(context, controller))),
+      if (hasMixTools(controller, gain: false))
+        toolKey('Mix tools', Icons.more_horiz,
+            () => open(panel, () => showMixTools(context, controller))),
+    ];
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      Flexible(
+          child: SingleChildScrollView(
+              child: ConsoleSectionGrid(
+                  columns: wide ? 2 : 1,
+                  height: AppDesign.controlHeight,
+                  children: [
+            for (final row in rows)
+              MixKey(
+                  key: ValueKey(row.id),
+                  controller: controller,
+                  row: row,
+                  start: true,
+                  semanticLabel: '${row.remembered ?? row.name}, ${row.sub}',
+                  onPressed: () => Navigator.pop(panel, row.id)),
+          ]))),
+      // Not another mix.
+      if (tools.isNotEmpty) ...[
+        const ConsoleSectionLine(),
+        const SizedBox(height: AppDesign.spaceSm),
+        const ConsoleSectionLine(),
+        ConsoleSectionRow(height: AppDesign.controlHeight, children: tools),
+      ],
+    ]);
   }
 
   final selected = await showAnchoredPopover<String>(context,
-      (_) => ListenableBuilder(listenable: controller, builder: mixGrid),
+      (_) => ListenableBuilder(listenable: controller, builder: mixes),
       width: wide ? 332 : 222);
   if (tool case final action?) {
     if (context.mounted && store.connectionEpoch == epoch) await action();
@@ -352,61 +326,77 @@ Future<void> showMixerBuses(
   }
 }
 
-/// The fixed master has no pan control. Use that position to change the
-/// destination without leaving the faders, including on a narrow phone.
-class MixerMixPicker extends StatelessWidget {
+/// A mix to choose. The open one has its color at the left and the brighter
+/// name; no other key is filled for it.
+class MixKey extends StatelessWidget {
   final MixerController controller;
-  const MixerMixPicker({super.key, required this.controller});
+  final MixerBusRow row;
+  final VoidCallback onPressed;
 
-  /// Whether there is another mix, or its gains, to go to.
-  static bool canPick(MixerController controller) =>
-      controller.store.busRows.length > 1 ||
-      controller.store.gainFadersAvailable;
+  /// The name at the left with the state of the mix after it, as in a list.
+  final bool start;
+  final String semanticLabel;
+  const MixKey({
+    super.key,
+    required this.controller,
+    required this.row,
+    required this.onPressed,
+    this.start = false,
+    required this.semanticLabel,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final active = controller.store.sendsOnFaders;
-    void action() => showMixerBuses(context, controller);
-    return Semantics(
-        button: true,
-        excludeSemantics: true,
-        label: '${active ? 'Sends' : 'Mix'}, ${controller.store.masterName}',
-        onTap: action,
-        child: LayoutBuilder(builder: (context, box) {
-          final style = AppDesign.type(ConsoleButtonSize.compact.fontSize,
-              weight: FontWeight.w600);
-          final room = box.maxWidth - 2 * AppDesign.spaceSm;
-          bool fits(String word, [double beside = 0]) =>
-              consoleTextFits(context, word, style, room - beside);
-          const arrow = 18.0;
-          final word = active && fits('Sends') ? 'Sends' : 'Mix';
-          if (PanelSection.of(context)) {
-            final p = ConsolePalette.of(context);
-            final ink = active ? p.onAccent : p.mutedText;
-            return ConsoleKeyBody(
-                onPressed: action,
-                flat: BorderRadius.zero,
-                skin: RubberKeySkin(
-                    fill: active ? p.accentFill : p.sectionKey,
-                    text: ink),
-                height: box.maxHeight,
-                textStyle: style,
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Text(word),
-                  if (fits(word, arrow))
-                    Icon(Icons.expand_more, size: arrow, color: ink),
-                ]));
-          }
-          return ConsoleButton(
-              label: word,
-              selected: active,
-              padding: ConsoleButtonPadding.tight,
-              // The word says more than the arrow where only one of them fits.
-              trailing: fits(word, arrow + AppDesign.spaceSm)
-                  ? const Icon(Icons.expand_more, size: arrow)
-                  : null,
-              onPressed: action);
-        }));
+    final palette = ConsolePalette.of(context);
+    final name = ConsoleFitText([row.remembered ?? row.name],
+        leastSize: AppDesign.smallLabel,
+        textAlign: start ? TextAlign.start : TextAlign.center,
+        style:
+            AppDesign.type(AppDesign.controlLabel, weight: FontWeight.w600));
+    final key = ConsoleKey(
+        label: row.name,
+        semanticLabel: row.remembered == null
+            ? semanticLabel
+            : '$semanticLabel, name from last time',
+        section: true,
+        width: double.infinity,
+        height: start ? AppDesign.controlHeight : null,
+        horizontalPadding: start ? AppDesign.spaceMd : AppDesign.spaceSm,
+        foreground: row.active ? palette.text : palette.mutedText,
+        glyph: row.remembered == null
+            ? name
+            // Until the mixer sends its own.
+            : Opacity(opacity: AppDesign.lastKnownOpacity, child: name),
+        trailing: !start
+            ? null
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: AppDesign.spaceXs,
+                children: [
+                    if (row.insert)
+                      Icon(Icons.swap_horiz,
+                          color: palette.amber, size: AppDesign.removeIconSize),
+                    if (row.muted)
+                      Icon(Icons.volume_off_outlined,
+                          color: palette.readable(palette.mute),
+                          size: AppDesign.removeIconSize),
+                  ]),
+        onPressed: onPressed);
+    return MergeSemantics(
+        child: Semantics(
+            selected: row.active,
+            child: Stack(fit: StackFit.expand, children: [
+              key,
+              if (row.active)
+                Positioned(
+                    left: AppDesign.spaceXs / 2,
+                    top: 0,
+                    bottom: 0,
+                    child: IgnorePointer(
+                        child: Center(
+                            child: PageMark(mixerMixColor(
+                                palette, controller, row.id))))),
+            ])));
   }
 }
 
