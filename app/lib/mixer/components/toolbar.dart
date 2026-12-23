@@ -55,7 +55,9 @@ class MixerToolbar extends StatelessWidget {
   List<BarItem> _items(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     return BarItem.fit(
-      controller.surface.bar(rail: BarMetrics.hasSidebar(size)),
+      actions.shown(
+        controller.surface.bar(rail: BarMetrics.hasSidebar(size)),
+      ),
       BarMetrics.room(size),
     );
   }
@@ -199,10 +201,12 @@ class MixerToolbar extends StatelessWidget {
             controller: controller,
             compact: compact,
             side: side,
-            onSettings: () {
-              controller.choice.openSettings();
-              onNavigate(MixerDestination.channel);
-            },
+            onSettings: !actions.sharedSettings
+                ? null
+                : () {
+                    controller.choice.openSettings();
+                    onNavigate(MixerDestination.channel);
+                  },
           )
         : controller.edit.active
         ? LayoutEditBar(controller: controller, compact: compact, side: side)

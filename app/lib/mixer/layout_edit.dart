@@ -232,6 +232,25 @@ class LayoutEdit {
     held?.ended();
   }
 
+  /// Another window saved a layout. An edit without a change goes on from it,
+  /// so that saving a first change does not bring back a deleted page.
+  void _checkSaved() {
+    final start = _start;
+    if (!_active ||
+        start == null ||
+        holding ||
+        changed ||
+        _scope != _mixer.mixerScope) {
+      return;
+    }
+    final saved = PrefsService.instance.layoutOf(_mixer.mixerScope);
+    if (identical(saved, _setup) || saved.encode() == _setup.encode()) return;
+    final page = _mixer.selectionKey;
+    _states = [(setup: saved, from: page, page: page)];
+    _at = 0;
+    _start = (states: _states, at: 0, page: page);
+  }
+
   /// Another mixer has its own pages. Leave the edit instead of applying it.
   /// The same one can come back after a lost connection.
   void _checkMixer() {

@@ -164,15 +164,6 @@ class _PageWindowShellState extends State<PageWindowShell>
 
   void _navigate(MixerDestination destination) {
     if (destination != MixerDestination.channel) return _ask(destination.name);
-    if (_mixer.choice.settingsOpen) {
-      // The main window does not know which channels are chosen here.
-      _mixer.choice.closeSettings();
-      showConsoleFeedback(
-        context,
-        'Choose several channels in the main window.',
-      );
-      return;
-    }
     final store = widget.store;
     final strip = store.engine.strips
         .where((strip) => strip.ch == store.channelIndex)
@@ -206,8 +197,10 @@ class _PageWindowShellState extends State<PageWindowShell>
           BarItem.effects: 'This mixer has no effects.',
         if (known && engine.routingCaps['supported'] == false)
           BarItem.routing: 'This mixer has no routing to change.',
-        BarItem.talkback: 'Talk in the main window.',
       },
+      hidden: const {BarItem.talkback},
+      // The main window does not know which channels are chosen here.
+      sharedSettings: false,
     );
   }
 

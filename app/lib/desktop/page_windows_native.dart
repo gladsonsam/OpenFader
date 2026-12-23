@@ -7,9 +7,6 @@ import 'package:flutter/foundation.dart' show debugPrint, listEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show Size;
 import 'package:shared_preferences/shared_preferences.dart';
-// Comes with shared_preferences, which has no other way to say where the
-// values are.
-// ignore: depend_on_referenced_packages
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:window_manager/window_manager.dart';
 

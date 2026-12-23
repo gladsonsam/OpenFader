@@ -1205,6 +1205,7 @@ class MixerController extends ChangeNotifier {
 
   void _layersChanged() {
     if (_disposed) return;
+    edit._checkSaved();
     _sanitizeSelection();
     _followSolo(reset: true);
     _checkSpill();

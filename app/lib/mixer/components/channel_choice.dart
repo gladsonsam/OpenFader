@@ -94,7 +94,9 @@ class ChoiceOverlay extends StatelessWidget {
 class ChoiceBar extends StatelessWidget {
   final MixerController controller;
   final bool compact, side;
-  final VoidCallback onSettings;
+
+  /// Null where the page of a channel does not open.
+  final VoidCallback? onSettings;
   const ChoiceBar({
     super.key,
     required this.controller,
@@ -231,7 +233,8 @@ class ChoiceBar extends StatelessWidget {
         tone: ConsoleKeyTone.mute,
         reason: muteReason,
       ),
-      key('Settings', Icons.tune, (_) => onSettings(), reason: none),
+      if (onSettings case final open?)
+        key('Settings', Icons.tune, (_) => open(), reason: none),
       key('Undo', Icons.undo, (_) async {
         final error = await choice.undo();
         if (context.mounted) _say(context, error);

@@ -37,6 +37,12 @@ class BarActions {
 
   /// Why a key does nothing here. It keeps its place and says so.
   final Map<BarItem, String> unavailable;
+
+  /// Keys that this window does not have. The layout keeps them for others.
+  final Set<BarItem> hidden;
+
+  /// Whether the settings of several chosen channels can be opened from here.
+  final bool sharedSettings;
   const BarActions({
     required this.onNavigate,
     this.onHome,
@@ -49,7 +55,16 @@ class BarActions {
     this.activity,
     this.talkback,
     this.unavailable = const {},
+    this.hidden = const {},
+    this.sharedSettings = true,
   });
+
+  List<BarItem> shown(List<BarItem> items) => hidden.isEmpty
+      ? items
+      : [
+          for (final item in items)
+            if (!hidden.contains(item)) item,
+        ];
 }
 
 List<List<T>> pairs<T>(List<T> items) => [
@@ -66,11 +81,15 @@ abstract final class BarMetrics {
   static const _rowsOnSide = 3;
 
   /// The keys that are on the screen, in the toolbar or the sidebar.
-  static List<BarItem> keys(SurfaceLayout surface, Size size) {
+  static List<BarItem> keys(
+    SurfaceLayout surface,
+    BarActions actions,
+    Size size,
+  ) {
     final rail = hasSidebar(size);
     return [
-      ...BarItem.fit(surface.bar(rail: rail), room(size)),
-      if (rail) ...surface.sidebar,
+      ...BarItem.fit(actions.shown(surface.bar(rail: rail)), room(size)),
+      if (rail) ...actions.shown(surface.sidebar),
     ];
   }
 
@@ -247,6 +266,7 @@ class BarKey extends StatelessWidget {
         controller.hasSolo &&
         !BarMetrics.keys(
           controller.surface,
+          actions,
           MediaQuery.sizeOf(context),
         ).contains(BarItem.solo);
     final label = [

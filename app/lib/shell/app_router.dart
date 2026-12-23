@@ -2047,8 +2047,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final place = AppTab.values
         .where((tab) => tab.name == ask.place)
         .firstOrNull;
-    // A menu or a question that is open here is answered first.
-    if (place == null || ModalRoute.of(context)?.isCurrent == false) return;
+    // A menu or a question that is open here is answered first. Someone in a
+    // mix of their own keeps the mixer as it is.
+    if (place == null ||
+        _personalMix.active ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
     if (place == AppTab.channel) {
       final store = widget.store;
       final strip = store.engine.strips
