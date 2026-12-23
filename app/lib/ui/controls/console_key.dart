@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
 import '../../palette.dart';
+import '../layout/console_sections.dart';
 import '../motion.dart';
 import '../overlays/console_notice.dart';
 
@@ -39,21 +40,16 @@ enum ConsoleKeySize {
   const ConsoleKeySize(this.height);
 }
 
-/// Resolved colours of one rubber key state. [edge] null means no raised base
-/// edge (the off state); [border] null means no hairline outline.
+/// Resolved colours of one key state. [border] null means no hairline outline.
 @immutable
 class RubberKeySkin {
   final Color fill;
   final Color text;
-  final Color? edge;
   final Color? border;
-  final Color highlight;
   const RubberKeySkin({
     required this.fill,
     required this.text,
-    this.edge,
     this.border,
-    required this.highlight,
   });
 
   /// Matte off body.
@@ -65,10 +61,9 @@ class RubberKeySkin {
     fill: p.keyFill,
     text: text ?? p.text,
     border: border ?? p.keyBorder,
-    highlight: p.keyHighlight,
   );
 
-  /// Solid on body of any [fill]; the base edge is a darker shade of it.
+  /// Solid on body of any [fill].
   factory RubberKeySkin.filled(
     ConsolePalette p,
     Color fill,
@@ -76,8 +71,6 @@ class RubberKeySkin {
   ) => RubberKeySkin(
     fill: fill,
     text: text,
-    edge: Color.lerp(fill, p.keyEdgeShade, .4),
-    highlight: p.keyHighlight,
   );
 
   factory RubberKeySkin.resolve(
@@ -102,7 +95,6 @@ class RubberKeySkin {
           fill: p.background,
           text: p.disabledText,
           border: p.disabledText.withValues(alpha: .5),
-          highlight: p.keyHighlight,
         )
       : RubberKeySkin.off(p, text: p.disabledText);
 
@@ -111,25 +103,29 @@ class RubberKeySkin {
       other is RubberKeySkin &&
       other.fill == fill &&
       other.text == text &&
-      other.edge == edge &&
-      other.border == border &&
-      other.highlight == highlight;
+      other.border == border;
   @override
   int get hashCode => Object.hash(
     fill,
     text,
-    edge,
     border,
-    highlight,
   );
 }
 
-/// Paints the rubber body: smooth fill with hairline when off; a solid fill
-/// over a darker base-edge band with a light top highlight when on.
+/// Paints the flat key body: a smooth fill, with a hairline when off.
 class RubberKeyPainter extends CustomPainter {
   final RubberKeySkin skin;
   final BorderRadius radius;
   final bool pressed;
+
+  /// Lightens dark fills, where a darker shade would not show.
+  static Color pressedFill(Color fill) => Color.lerp(
+    fill,
+    fill.computeLuminance() < .05
+        ? const Color(0xffffffff)
+        : const Color(0xff000000),
+    .15,
+  )!;
   const RubberKeyPainter({
     required this.skin,
     this.radius = AppDesign.actionCorners,
@@ -140,28 +136,10 @@ class RubberKeyPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final body = radius.toRRect(Offset.zero & size);
-    final raised = skin.edge != null;
-    final band = math.min(AppDesign.keyEdgeBand, size.height / 4);
-    final face = raised
-        ? radius.toRRect(Rect.fromLTWH(0, 0, size.width, size.height - band))
-        : body;
-    var fill = skin.fill;
-    if (pressed) fill = Color.lerp(fill, const Color(0xff000000), .12)!;
-    canvas.save();
-    canvas.clipRRect(body);
-    if (raised) canvas.drawRRect(body, Paint()..color = skin.edge!);
-    canvas.drawRRect(face, Paint()..color = fill);
-    if (raised) {
-      final r = radius.topLeft.x;
-      canvas.drawLine(
-        Offset(r, AppDesign.keyHairline / 2),
-        Offset(size.width - r, AppDesign.keyHairline / 2),
-        Paint()
-          ..color = skin.highlight
-          ..strokeWidth = AppDesign.keyHairline,
-      );
-    }
-    canvas.restore();
+    canvas.drawRRect(
+      body,
+      Paint()..color = pressed ? pressedFill(skin.fill) : skin.fill,
+    );
     if (skin.border != null) {
       canvas.drawRRect(
         body.deflate(AppDesign.keyHairline / 2),
@@ -198,7 +176,7 @@ Widget Function(BuildContext, Set<WidgetState>, Widget?) rubberBackground(
     );
 
 /// Rubber key: a momentary or toggle action with a matte body. Off keys are
-/// neutral; when [on], the key fills with [tone] and shows a darker base edge.
+/// neutral; when [on], the key fills with [tone].
 /// Painted height is [size] (or [height]); the hit area is at least
 /// [AppDesign.touchTarget]. Labels are sentence case.
 class ConsoleKey extends StatelessWidget {
@@ -245,7 +223,11 @@ class ConsoleKey extends StatelessWidget {
   /// Widget after the label, such as a drop-down arrow. With [width] set the
   /// label and trailing widget are spread to the key's ends.
   final Widget? trailing;
+
+  /// Part of a [ConsoleSectionRow]: fills its place, without a body of its own.
+  final bool section;
   const ConsoleKey({
+    this.section = false,
     super.key,
     required this.label,
     required this.onPressed,
@@ -277,13 +259,20 @@ class ConsoleKey extends StatelessWidget {
           ? RubberKeySkin(
               fill: skin.fill,
               text: foreground!,
-              edge: skin.edge,
               border: skin.border,
-              highlight: skin.highlight,
             )
           : RubberKeySkin.off(p, text: foreground);
     }
-    final visual = height ?? size.height;
+    final visual = section
+        ? ConsoleSectionRow.heightOf(context)
+        : height ?? size.height;
+    if (section && !on) {
+      skin = RubberKeySkin(
+        fill: p.well,
+        text: toggle ? p.mutedText : skin.text,
+      );
+    }
+    final radius = section ? BorderRadius.zero : AppDesign.actionCorners;
     final name = semanticLabel ?? label;
     final reason = onPressed == null ? unavailableReason : null;
     return Semantics(
@@ -299,7 +288,7 @@ class ConsoleKey extends StatelessWidget {
         child: ConsoleReasonTap(
           reason: reason,
           child: ConsolePressFeedback(
-            enabled: onPressed != null,
+            enabled: onPressed != null && !section,
             child: SizedBox(
               width: width,
               height: math.max(AppDesign.touchTarget, visual),
@@ -313,7 +302,7 @@ class ConsoleKey extends StatelessWidget {
                         foregroundColor: skin.text,
                         disabledForegroundColor: p.disabledText,
                         minimumSize: Size(
-                          width ?? (expand ? double.infinity : 0),
+                          width ?? (expand || section ? double.infinity : 0),
                           visual,
                         ),
                         maximumSize: Size(width ?? double.infinity, visual),
@@ -321,9 +310,7 @@ class ConsoleKey extends StatelessWidget {
                           horizontal: horizontalPadding,
                         ),
                         tapTargetSize: MaterialTapTargetSize.padded,
-                        shape: const RoundedRectangleBorder(
-                          borderRadius: AppDesign.actionCorners,
-                        ),
+                        shape: RoundedRectangleBorder(borderRadius: radius),
                         textStyle: AppDesign.type(
                           size == ConsoleKeySize.hero
                               ? AppDesign.entryValue
@@ -336,7 +323,13 @@ class ConsoleKey extends StatelessWidget {
                             : ConsoleMotion.state,
                         backgroundBuilder: rubberBackground(
                           skin,
-                          disabledSkin: skin.disabled(p),
+                          disabledSkin: section
+                              ? RubberKeySkin(
+                                  fill: p.well,
+                                  text: p.disabledText,
+                                )
+                              : skin.disabled(p),
+                          radius: radius,
                         ),
                       ),
                   child: ExcludeSemantics(

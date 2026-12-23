@@ -320,8 +320,7 @@ class MixerToggle extends StatelessWidget {
           ? activeForeground
           : onPressed == null
           ? p.disabledText
-          : p.mutedText,
-      highlight: p.keyHighlight);
+          : p.mutedText);
 
   /// Marks sit on the upper corners, above the height of the word, so nothing
   /// moves or is covered when one appears.
