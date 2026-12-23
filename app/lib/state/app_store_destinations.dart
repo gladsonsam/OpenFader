@@ -70,6 +70,7 @@ mixin _AppStoreDestinations on _AppStoreContext {
       control.activeIn(engine.destinationControls) == true &&
       ((control.surface != 'global' &&
               control.surface != 'fx' &&
+              control.surface != 'fx_insert' &&
               control.surface != 'usb_interface' &&
               control.surface != 'safe_levels' &&
               control.surface != 'clock_rate' &&
@@ -105,6 +106,7 @@ mixin _AppStoreDestinations on _AppStoreContext {
     final guarded =
         control.surface == 'global' ||
         control.surface == 'fx' ||
+        control.surface == 'fx_insert' ||
         control.surface == 'routing' ||
         control.surface == 'input_insert' ||
         (control.surface == 'send' && control.id == 'tap') ||

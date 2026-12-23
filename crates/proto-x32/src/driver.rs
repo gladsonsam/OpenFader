@@ -541,7 +541,20 @@ impl MixerDriver for X32Driver {
         rows.extend(self.extra_control_rows());
         rows.extend(self.solo_control_rows());
         rows.extend(self.shared.controls());
+        rows.extend(self.inserts.controls());
         rows
+    }
+    async fn set_fx_control_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
+        self.write_effect_insert(target, control, value, expected, snapshot, context)
+            .await
     }
     async fn set_destination_control_guarded(
         &self,

@@ -6,6 +6,7 @@ mod codec;
 pub mod console_controls;
 mod discovery;
 mod driver;
+mod effect_inserts;
 pub mod fx;
 pub mod groups;
 mod inbound;
@@ -56,6 +57,7 @@ pub struct X32Driver {
     rta: openfader_core::analyzer::Analyzer,
     rta_loan: rta::SharedLoan,
     shared: Arc<openfader_core::shared_controls::SharedControls>,
+    inserts: Arc<openfader_core::effect_inserts::EffectInserts>,
     pub(crate) native: std::sync::Mutex<native::NativeState>,
     scene_names: Arc<Mutex<native::SceneNames>>,
 }
@@ -81,6 +83,7 @@ impl X32Driver {
             rta: Default::default(),
             rta_loan: rta::SharedLoan::default(),
             shared: Default::default(),
+            inserts: Default::default(),
             native: std::sync::Mutex::new(native::NativeState::default()),
             scene_names: Default::default(),
         }

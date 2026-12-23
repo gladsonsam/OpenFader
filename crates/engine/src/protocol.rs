@@ -1233,6 +1233,10 @@ pub struct FxTypeCaps {
     pub params: Vec<FxParamCaps>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tap_target: Option<String>,
+    /// Parameters that turn the whole effect on and off, one per side where
+    /// the sides have their own. Empty where the mixer has no such switch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub switches: Vec<String>,
 }
 
 /// `caps.fx` (R2): FX slot family of the active driver (`slots` = slot

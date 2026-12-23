@@ -29,6 +29,7 @@ impl Engine {
                 .map(|t| crate::protocol::FxTypeCaps {
                 number: None,
                     tap_target: None,
+                    switches: Vec::new(),
                     slots: Vec::new(),
                     id: t.id.to_string(),
                     label: t.label.to_string(),

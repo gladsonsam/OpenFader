@@ -1259,6 +1259,21 @@ pub fn param_count(code: &str) -> Option<usize> {
     })
 }
 
+/// The parameters that turn the whole effect on and off, one per side where
+/// each side has its own. None where the document does not name them all.
+pub fn switches(code: &str) -> Vec<u8> {
+    let Some(EffectParams::Table(rows)) = effect_by_code(code).map(|e| &e.params) else {
+        return Vec::new();
+    };
+    // A switch without a name could be the one of the other side.
+    let unnamed = |row: &FxParamDef| row.label.starts_with("Par ") && row.options.is_some();
+    if rows.iter().any(unnamed) {
+        return Vec::new();
+    }
+    let named = |row: &&FxParamDef| matches!(row.label, "Active" | "Active A" | "Active B");
+    rows.iter().filter(named).map(|row| row.par).collect()
+}
+
 /// Resolved parameter view: table rows borrow their static label, graphic-EQ
 /// bands generate the documented `Eq Level` / `Master Level` labels.
 #[derive(Clone, Debug)]
