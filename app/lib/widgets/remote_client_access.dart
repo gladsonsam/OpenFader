@@ -292,7 +292,10 @@ class _RoleEditorState extends State<_RoleEditor> {
                 !selected.containsAll(client.stripKeys));
     final valid =
         !musician ||
-        view.targets.any((t) => t.source && selected.contains(t.key));
+        view.targets.any((t) => t.source && selected.contains(t.key)) &&
+            (hasMix || !mixes);
+    final mixes = view.targets.any((t) => t.mix);
+    final hasMix = view.targets.any((t) => t.mix && selected.contains(t.key));
     return ConsoleDialog(
       title: client.device ?? 'Device ${client.name}',
       content: SizedBox(
@@ -310,7 +313,16 @@ class _RoleEditorState extends State<_RoleEditor> {
                       (choice, choice.label),
                   ],
                   isOn: (choice) => choice == role,
-                  onTap: (choice) => setState(() => role = choice),
+                  onTap: (choice) => setState(() {
+                    role = choice;
+                    // Only the mix is left to choose, as for a new device.
+                    if (choice == RemoteRole.musician && selected.isEmpty) {
+                      selected.addAll([
+                        for (final t in view.targets)
+                          if (t.source) t.key,
+                      ]);
+                    }
+                  }),
                 ),
               ],
             ),
@@ -325,11 +337,11 @@ class _RoleEditorState extends State<_RoleEditor> {
                   ConsoleGroup(
                     title: 'Main mix',
                     note: view.targets.any((t) => t.source)
-                        ? view.targets.any(
-                                (t) => t.mix && selected.contains(t.key),
-                              )
+                        ? hasMix
                               ? 'Controls its own mix. Channel settings stay locked.'
-                              : 'Allows mutes, processing and selected sends. The main mix stays locked.'
+                              : mixes
+                              ? 'Choose a mix under Sends.'
+                              : 'Allows mutes, gain, processing and selected sends. The main mix stays locked.'
                         : 'No inputs available for this mixer.',
                     children: [
                       ConsolePreferenceRow(
