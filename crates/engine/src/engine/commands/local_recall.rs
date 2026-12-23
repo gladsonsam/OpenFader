@@ -6,6 +6,10 @@ use crate::protocol::{LayerScene, LocalRecallCommand, LocalRecallStatus};
 use anyhow::{anyhow, ensure, Context, Result};
 use scene_recall::{Glide, RecallProgress, Recalled, SceneRecallAccess};
 
+const NO_ROUTING: &str =
+    "This scene has routing that this mixer does not have. Capture a new one here";
+const BUSY: &str = "The mixer is busy with another change. Try again in a moment";
+
 /// The end of a recall whose levels are still on their way.
 struct Glided {
     engine: Arc<Engine>,
@@ -28,11 +32,11 @@ impl Engine {
         self.ensure_library_writable(false)?;
         ensure!(
             target.revision == self.lib_revision.load(Ordering::Acquire),
-            "Scene library changed. Review again."
+            "The scenes changed. Choose the scene again"
         );
         ensure!(
             clean_name(&target.name, "scene")? == target.name,
-            "Invalid scene name"
+            "This scene was not found. Choose it again"
         );
         let saved = match (target.number, target.show.as_deref()) {
             (Some(number), None) => self
@@ -42,11 +46,11 @@ impl Engine {
                 .get(&validate_scene_n(number)?)
                 .filter(|s| s.number == number && s.name == target.name)
                 .cloned()
-                .ok_or_else(|| anyhow!("Snapshot changed. Review again."))?,
-            (None, Some(show)) if clean_name(show, "show")? == show => {
-                self.named_recall_scene(show, &target.name)?
-            }
-            _ => anyhow::bail!("Choose one snapshot or named scene"),
+                .ok_or_else(|| anyhow!("This snapshot changed. Choose it again"))?,
+            (None, Some(show)) if clean_name(show, "show")? == show => self
+                .named_recall_scene(show, &target.name)
+                .map_err(|_| anyhow!("This scene is no longer in the show"))?,
+            _ => anyhow::bail!("This scene was not found. Choose it again"),
         };
 
         // Full recall must not silently omit provider-owned blocks or
@@ -62,42 +66,44 @@ impl Engine {
         ];
         ensure!(
             providers.into_iter().flatten().all(|p| p == driver),
-            "Scene belongs to a different mixer profile"
+            "This scene was saved on another kind of mixer. Recall it there, or capture a new one here"
         );
         let topology = self.driver_topology(driver);
         let count = self.driver_strips(driver);
-        let resolve = |key: Option<&str>, position: u16| -> Result<usize> {
+        let resolve = |key: Option<&str>, position: u16| -> Option<usize> {
             let index = match key {
-                Some(key) => openfader_core::strip_index_for_key(&topology, key)
-                    .ok_or_else(|| anyhow!("Saved strip unavailable"))?,
+                Some(key) => openfader_core::strip_index_for_key(&topology, key)?,
                 None => usize::from(position),
             };
-            ensure!(index < count, "Saved strip out of range");
-            Ok(index)
+            (index < count).then_some(index)
         };
         let mut seen = HashSet::new();
+        let mut missing = 0;
         for strip in &saved.strips {
-            ensure!(
-                seen.insert(resolve(strip.key.as_deref(), strip.strip)?),
-                "Duplicate scene strip"
-            );
+            match resolve(strip.key.as_deref(), strip.strip) {
+                Some(index) => ensure!(
+                    seen.insert(index),
+                    "This scene is damaged. It has one channel twice"
+                ),
+                None => missing += 1,
+            }
         }
-        let planes = self.drv(driver).routing_planes();
         ensure!(
-            saved.routing.is_empty() || !planes.is_empty(),
-            "Scene routing unavailable"
+            missing == 0,
+            "This scene was saved on another mixer. This one does not have {missing} of its {} \
+             channels and mixes. Recall it there, or capture a new one here",
+            saved.strips.len()
         );
+        let planes = self.drv(driver).routing_planes();
+        ensure!(saved.routing.is_empty() || !planes.is_empty(), NO_ROUTING);
         for row in &saved.routing {
             if !planes
                 .iter()
                 .flat_map(|p| &p.destinations)
                 .any(|d| d.output && d.id == row.target)
             {
-                ensure!(
-                    !row.target.starts_with("output/"),
-                    "Saved output unavailable"
-                );
-                resolve(row.key.as_deref(), row.strip)?;
+                ensure!(!row.target.starts_with("output/"), NO_ROUTING);
+                ensure!(resolve(row.key.as_deref(), row.strip).is_some(), NO_ROUTING);
             }
         }
         if saved.main_fader.is_some() {
@@ -170,6 +176,18 @@ impl Engine {
             self.broadcast(Event::ParamInvalidated { ch, fields });
         }
         self.repair_dirty.store(true, Ordering::Release);
+    }
+
+    /// Why a recall stopped before its first change, in plain words.
+    fn plain_refusal(&self, access: &SceneRecallAccess<'_>, error: anyhow::Error) -> anyhow::Error {
+        openfader_core::diagnostic!("recall refused: {error}");
+        anyhow!(if self.check_scene_recall(access).is_err() {
+            "The mixer or your access changed. Nothing was changed. Try again"
+        } else if is_timeout_error(&error) {
+            "The mixer did not answer. Nothing was changed. Try again"
+        } else {
+            "This scene does not fit the mixer as it is set up now. Nothing was changed"
+        })
     }
 
     fn recall_result(
@@ -278,28 +296,22 @@ impl Engine {
         let result: Result<Recalled> = async {
             self.policy_of(writer).allow_recall()?;
             let fade_ms = req.fade_ms.unwrap_or(DEFAULT_FADE_MS);
-            ensure!(fade_ms <= 60_000, "Scene fade must not exceed 60000 ms");
+            ensure!(fade_ms <= 60_000, "The fade can take 60 seconds at most");
             self.check_scene_recall(&access)
-                .context("Mixer or access changed. Review again.")?;
+                .context("The mixer or your access changed. Try again")?;
             ensure!(
                 self.reserve_native_request(writer, req.epoch, &req.request_id),
-                "Duplicate or unavailable recall request. Check the mixer."
+                "This recall was already sent. Check the mixer"
             );
             ensure!(active(), "Recall stopped");
             // Same non-queuing order as selective recall. Decline while a
             // copy, soundcheck or library mutation owns a required lane.
-            let _native = self
-                .native_lane
-                .try_lock()
-                .map_err(|_| anyhow!("Mixer busy"))?;
+            let _native = self.native_lane.try_lock().map_err(|_| anyhow!(BUSY))?;
             let _routing = self
                 .routing_mutation
                 .try_lock()
-                .map_err(|_| anyhow!("Routing busy"))?;
-            let _library = self
-                .lib_lock
-                .try_lock()
-                .map_err(|_| anyhow!("Scene library busy"))?;
+                .map_err(|_| anyhow!(BUSY))?;
+            let _library = self.lib_lock.try_lock().map_err(|_| anyhow!(BUSY))?;
             revision = self.lib_revision.load(Ordering::Acquire);
             let (scene, strips) = self.reviewed_scene(&req.scene, &req.driver)?;
             let applied: Result<Recalled> = async {
@@ -339,7 +351,12 @@ impl Engine {
                     }
                 }
             }
-            let mut done = applied?;
+            let mut done = applied.map_err(|error| {
+                if progress.dispatch.load(Ordering::Acquire) || !active() {
+                    return error;
+                }
+                self.plain_refusal(&access, error)
+            })?;
             self.touch_holder_locks(writer);
             let glides = std::mem::take(&mut done.glides);
             if !glides.is_empty() {
