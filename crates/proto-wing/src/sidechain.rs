@@ -11,6 +11,8 @@ use std::sync::OnceLock;
 /// Whether the mixer plays what the gate or the compressor listens to.
 pub const GATE_LISTEN: &str = "wing:gate_listen";
 pub const COMP_LISTEN: &str = "wing:comp_listen";
+/// The text of a strip leaves these out, so a change has to be read.
+pub const KEY_LISTENS: [&str; 2] = [GATE_LISTEN, COMP_LISTEN];
 const TYPES: &[&str] = &["OFF", "LP12", "HP12", "BP", "NOTCH"];
 const TYPE_CHOICES: &[ParamChoice] = &[
     choice(0., "Off"),
