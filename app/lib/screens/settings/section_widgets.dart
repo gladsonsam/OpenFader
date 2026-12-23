@@ -4,13 +4,24 @@ part of '../settings.dart';
 class _Section extends StatelessWidget {
   final String title;
   final String? note;
+  final Widget? end;
   final List<Widget> children;
-  const _Section({required this.title, this.note, required this.children});
+  const _Section({
+    required this.title,
+    this.note,
+    this.end,
+    this.children = const [],
+  });
 
   @override
   Widget build(BuildContext context) => _Findable(
     label: title,
-    child: ConsoleGroup(title: title, note: note, children: children),
+    child: ConsoleGroup(
+      title: title,
+      note: note,
+      end: end,
+      children: children,
+    ),
   );
 }
 
