@@ -1,8 +1,6 @@
 // Shell adapter: debug responsibility. The shell owns polling.
 import 'dart:convert';
 
-import 'package:file_picker/file_picker.dart';
-
 import '../engine.dart';
 import '../core/file_dialog.dart';
 import '../core/mixer_check.dart';
@@ -44,15 +42,12 @@ class ShellDebugStore extends ShellStoreAdapter implements DebugStore {
   Future<bool> saveMixerCheck() async {
     final report = engine.mixerCheck?.report;
     if (report == null) return false;
-    final path = await saveDialog(
-      () => FilePicker.saveFile(
-        dialogTitle: 'Save result',
-        fileName: 'OpenFader mixer check.txt',
-        mimeType: 'text/plain',
-        bytes: utf8.encode(report),
-      ),
+    return saveFileAs(
+      title: 'Save result',
+      name: 'OpenFader mixer check.txt',
+      mimeType: 'text/plain',
+      bytes: utf8.encode(report),
     );
-    return path != null;
   }
 
   @override

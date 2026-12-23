@@ -186,8 +186,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
     final file = _nativeArchive;
     if (file == null || _nativeBusy || isDisposed) return;
     try {
-      await NativeArchiveFiles.share(file);
-      if (isDisposed) return;
+      if (!await NativeArchiveFiles.share(file) || isDisposed) return;
       _nativeStatus =
           'Original native ZIP exported. Exact restoration remains unverified.';
     } catch (error) {
