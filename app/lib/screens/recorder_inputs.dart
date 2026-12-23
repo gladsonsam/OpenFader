@@ -229,6 +229,7 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
         return ConsoleStatus(
           icon: Icons.usb_off,
           label: hasDevice ? 'No inputs' : 'No interface selected',
+          framed: false,
         );
       }
       final monitorReason = monitor.editReason;
@@ -802,9 +803,9 @@ class _InputTile extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(
-              AppDesign.spaceSm,
+              AppDesign.spaceMd,
               AppDesign.spaceXs,
-              AppDesign.spaceSm,
+              AppDesign.spaceXs,
               AppDesign.spaceXs + AppDesign.valueBarHeight,
             ),
             child: Column(

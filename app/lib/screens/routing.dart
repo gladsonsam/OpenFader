@@ -186,7 +186,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       (sheetContext) => SingleChildScrollView(
         primary: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          padding: AppDesign.panelPadding,
           child: ListenableBuilder(
             listenable: store,
             builder: (context, _) {
@@ -802,7 +802,12 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
+                        padding: const EdgeInsets.fromLTRB(
+                          AppDesign.spaceMd,
+                          AppDesign.spaceMd,
+                          AppDesign.spaceMd - AppDesign.keyAir,
+                          AppDesign.spaceMd,
+                        ),
                         child: Row(
                           children: [
                             Expanded(
@@ -839,42 +844,45 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                           ],
                         ),
                       ),
-                      if (store.canClear || store.routingControls.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          child: ConsoleActionGroup(
-                            children: [
-                              if (store.canClear)
-                                ConsoleButton(
-                                  variant: ConsoleButtonVariant.quiet,
-                                  onPressed: valid
-                                      ? () => Navigator.pop(
-                                          sheetContext,
-                                          _SourceAction.unpatch,
-                                        )
-                                      : null,
-                                  label: 'Unpatch',
-                                ),
-                              for (final control in store.routingControls)
-                                ConsoleButton(
-                                  variant: ConsoleButtonVariant.quiet,
-                                  label:
-                                      '${control.label}: ${control.valueLabel ?? 'Unavailable'}',
-                                  onPressed:
-                                      valid &&
-                                          control.value != null &&
-                                          store.routingControlIsCurrent(control)
-                                      ? () =>
-                                            Navigator.pop(sheetContext, control)
-                                      : null,
-                                ),
-                            ],
-                          ),
+                      if (store.canClear ||
+                          store.routingControls.isNotEmpty) ...[
+                        ColoredBox(
+                          color: p.line,
+                          child: const SizedBox(height: 1),
                         ),
-                      const SizedBox(height: AppDesign.spaceMd),
+                        ConsoleSectionGrid(
+                          columns: 2,
+                          height: ConsoleSectionRow.heightOf(context),
+                          children: [
+                            if (store.canClear)
+                              ConsoleKey(
+                                section: true,
+                                onPressed: valid
+                                    ? () => Navigator.pop(
+                                        sheetContext,
+                                        _SourceAction.unpatch,
+                                      )
+                                    : null,
+                                label: 'Unpatch',
+                              ),
+                            for (final control in store.routingControls)
+                              ConsoleKey(
+                                section: true,
+                                label:
+                                    '${control.label}: ${control.valueLabel ?? 'Unavailable'}',
+                                onPressed:
+                                    valid &&
+                                        control.value != null &&
+                                        store.routingControlIsCurrent(control)
+                                    ? () => Navigator.pop(sheetContext, control)
+                                    : null,
+                              ),
+                          ],
+                        ),
+                      ],
                       if (!valid)
                         const Padding(
-                          padding: EdgeInsets.all(16),
+                          padding: AppDesign.panelPadding,
                           child: Text(
                             'This destination is unavailable or routing has changed.',
                           ),
@@ -1324,7 +1332,10 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                       ? () => _destinationOptions(anchor, strip)
                       : null,
                   child: Padding(
-                    padding: const EdgeInsets.only(left: AppDesign.spaceMd),
+                    padding: const EdgeInsets.only(
+                      left: AppDesign.spaceMd,
+                      right: AppDesign.spaceXs,
+                    ),
                     child: Row(
                       children: [
                         Expanded(

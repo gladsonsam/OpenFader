@@ -854,7 +854,7 @@ class _NameEditorState extends State<_NameEditor> {
         onChanged: (_) => setState(() => _allIcons = false),
         decoration: InputDecoration(
           hintText: 'Search icons',
-          prefixIcon: const Icon(Icons.search),
+          prefixIcon: const ConsoleSearchIcon(),
           suffixIcon: _iconSearch.text.isEmpty
               ? null
               : ConsoleIconButton(

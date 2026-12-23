@@ -470,7 +470,10 @@ class _FxCard extends StatelessWidget {
       child: InkWell(
         onTap: onSelect,
         child: Ink(
-          padding: const EdgeInsets.all(AppDesign.spaceSm),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppDesign.spaceMd,
+            vertical: AppDesign.spaceSm,
+          ),
           decoration: BoxDecoration(
             color: selected ? palette.selected : null,
             border: Border(
@@ -674,26 +677,21 @@ class _FxSignalPath extends StatelessWidget {
     return Row(
       children: [
         for (final tap in taps.entries) ...[
-          if (tap.key != taps.keys.first) const SizedBox(width: 14),
+          if (tap.key != taps.keys.first)
+            const SizedBox(width: AppDesign.spaceMd),
           Expanded(
             child: Row(
               children: [
-                Flexible(
-                  flex: 2,
-                  child: Text(
-                    tap.key,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: consoleTextStyle(context, ConsoleTextRole.minor)
-                        .copyWith(
-                          color: palette.mutedText,
-                          fontWeight: FontWeight.w600,
-                        ),
-                  ),
+                Text(
+                  tap.key,
+                  style: consoleTextStyle(context, ConsoleTextRole.minor)
+                      .copyWith(
+                        color: palette.mutedText,
+                        fontWeight: FontWeight.w600,
+                      ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: AppDesign.spaceSm),
                 Expanded(
-                  flex: 3,
                   child: _FxMeter(
                     label: '${slot.name} ${tap.key}',
                     meter: tap.value,

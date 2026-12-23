@@ -97,6 +97,17 @@ Future<void> _runSettingsAction(
   }
 }
 
+/// Ends a row with one of the symbols below.
+class _EndIcon extends StatelessWidget {
+  final IconData icon;
+  final Color? color;
+  const _EndIcon(this.icon, {this.color});
+
+  @override
+  Widget build(BuildContext context) =>
+      ConsoleEndIcon(icon, child: _SettingsIcon(icon, color: color));
+}
+
 // Outline symbols match the handoff artwork instead of filled platform glyphs.
 class _SettingsIcon extends StatelessWidget {
   final IconData icon;

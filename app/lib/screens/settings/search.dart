@@ -164,7 +164,7 @@ class _SettingsSearchField extends StatelessWidget {
     onSubmitted: (_) => onOpen(),
     decoration: InputDecoration(
       hintText: 'Search settings',
-      prefixIcon: const Icon(Icons.search),
+      prefixIcon: const ConsoleSearchIcon(),
       suffixIcon: query.text.isEmpty
           ? null
           : ConsoleIconButton(

@@ -125,6 +125,8 @@ ThemeData u4Theme({
       labelStyle: TextStyle(color: p.mutedText),
       hintStyle: TextStyle(color: p.textSubtle),
       contentPadding: AppDesign.fieldPadding,
+      prefixIconConstraints:
+          const BoxConstraints(minHeight: AppDesign.touchTarget),
       border: OutlineInputBorder(
           borderRadius: AppDesign.radius, borderSide: BorderSide(color: p.lineCtl)),
       enabledBorder: OutlineInputBorder(

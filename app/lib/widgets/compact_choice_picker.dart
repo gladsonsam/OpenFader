@@ -94,7 +94,7 @@ class _CompactChoicePickerState<T> extends State<CompactChoicePicker<T>> {
               textAlignVertical: TextAlignVertical.center,
               decoration: const InputDecoration(
                 hintText: 'Search options',
-                prefixIcon: Icon(Icons.search),
+                prefixIcon: ConsoleSearchIcon(),
                 isDense: true,
                 filled: false,
                 border: InputBorder.none,

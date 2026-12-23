@@ -54,7 +54,8 @@ class _JoinHostPageState extends State<JoinHostPage> {
         builder: (context, _) => Column(
           children: [
             ConsoleControlBar(
-              horizontalPadding: AppDesign.spaceSm,
+              startAir: AppDesign.keyAir,
+              endAir: AppDesign.keyAir,
               verticalPadding: AppDesign.toolbarVerticalPadding,
               child: Row(
                 spacing: AppDesign.spaceSm,
@@ -89,7 +90,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
             Expanded(
               child: LayoutBuilder(
                 builder: (context, box) {
-                  const gap = AppDesign.spaceLg;
+                  const gap = AppDesign.spaceMd;
                   final beside = box.maxWidth > box.maxHeight;
                   final side = beside
                       ? (box.maxHeight - 2 * gap - _CodeLine.height)
@@ -703,7 +704,7 @@ class _DevicesPage extends StatelessWidget {
           builder: (context, _) => Column(
             children: [
               ConsoleControlBar(
-                horizontalPadding: AppDesign.spaceSm,
+                startAir: AppDesign.keyAir,
                 verticalPadding: AppDesign.toolbarVerticalPadding,
                 child: Row(
                   spacing: AppDesign.spaceSm,
@@ -726,7 +727,7 @@ class _DevicesPage extends StatelessWidget {
               ),
               Expanded(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(AppDesign.spaceLg),
+                  padding: const EdgeInsets.all(AppDesign.spaceMd),
                   child: Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(

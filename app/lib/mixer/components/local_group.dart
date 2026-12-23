@@ -327,7 +327,7 @@ class _InputGroupsState extends State<_InputGroups> {
           if (!popped) _stop();
         },
         child: Dialog(
-          insetPadding: const EdgeInsets.all(14),
+          insetPadding: AppDesign.panelPadding,
           shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
           clipBehavior: Clip.antiAlias,
           backgroundColor: colors.panel,

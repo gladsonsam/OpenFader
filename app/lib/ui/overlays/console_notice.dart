@@ -283,7 +283,17 @@ class _NoticeView extends StatelessWidget {
                   spacing: AppDesign.spaceSm,
                   children: [
                     icon,
-                    Expanded(child: text(3)),
+                    Expanded(
+                      child: text(
+                        // As many lines as the place has room for.
+                        (box.maxHeight /
+                                MediaQuery.textScalerOf(context).scale(
+                                  AppDesign.smallLabel * 1.2,
+                                ))
+                            .floor()
+                            .clamp(1, 3),
+                      ),
+                    ),
                     ?action,
                     close,
                   ],

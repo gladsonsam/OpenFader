@@ -26,6 +26,8 @@ class ConsoleSwitch extends StatelessWidget {
       child: Switch(
         value: value,
         onChanged: onChanged,
+        // Rows bring the space around it.
+        padding: EdgeInsets.zero,
         materialTapTargetSize: MaterialTapTargetSize.padded,
       ),
     ),

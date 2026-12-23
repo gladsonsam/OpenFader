@@ -223,54 +223,23 @@ class _U4MetersPageState extends State<U4MetersPage> {
     final store = widget.store;
     showConsoleDialog<void>(
       context,
-      builder: (context) => Dialog(
-        backgroundColor: ConsolePalette.of(context).panel,
-        insetPadding: AppDesign.pagePadding,
-        shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-        child: SizedBox(
-          width: 396,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 6, 4),
-                child: Row(
-                  children: [
-                    const Icon(Icons.headphones, size: 20),
-                    const SizedBox(width: AppDesign.spaceSm),
-                    Expanded(
-                      child: Text(
-                        'Monitor',
-                        style: AppDesign.type(
-                          AppDesign.sectionTitle,
-                          weight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    ConsoleIconButton(
-                      label: 'Close',
-                      onPressed: () => Navigator.pop(context),
-                      child: const Icon(Icons.close),
-                    ),
-                  ],
+      builder: (context) => ConsolePanelDialog(
+        title: 'Monitor',
+        maxWidth: 396,
+        sections: [
+          Flexible(
+            child: SingleChildScrollView(
+              child: InlineFeedbackScope(
+                controller: _feedback,
+                builder: (context) => ListenableBuilder(
+                  listenable: store,
+                  builder: (context, _) =>
+                      _MonitorControls(store: store, onEdit: _editMonitor),
                 ),
               ),
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-                  child: InlineFeedbackScope(
-                    controller: _feedback,
-                    builder: (context) => ListenableBuilder(
-                      listenable: store,
-                      builder: (context, _) =>
-                          _MonitorControls(store: store, onEdit: _editMonitor),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -980,12 +949,19 @@ class _MonitorControls extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final rows = store.monitorControls;
-    if (rows.isEmpty) return const Text('Monitor unavailable');
+    if (rows.isEmpty) {
+      return const Padding(
+        padding: AppDesign.panelPadding,
+        child: Text('Monitor unavailable'),
+      );
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final row in rows) ...[
-          Divider(height: 1, indent: 16, endIndent: 16, color: palette.divider),
+        for (final (index, row) in rows.indexed) ...[
+          if (index > 0)
+            ColoredBox(color: palette.line, child: const SizedBox(height: 1)),
           _setting(context, row),
         ],
       ],
@@ -998,7 +974,10 @@ class _MonitorControls extends StatelessWidget {
     final pending = row.authority == 'accepted';
     final content = Container(
       constraints: const BoxConstraints(minHeight: AppDesign.controlHeight),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppDesign.spaceMd,
+        vertical: AppDesign.spaceXs,
+      ),
       child: Row(
         children: [
           Expanded(
@@ -1020,17 +999,16 @@ class _MonitorControls extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: AppDesign.spaceXs),
+          const SizedBox(width: AppDesign.spaceSm),
           if (pending)
             const Tooltip(
               message: 'Unconfirmed',
-              child: Icon(Icons.schedule, size: 18),
+              child: ConsoleEndIcon(Icons.schedule),
             )
           else
-            Icon(
+            ConsoleEndIcon(
               row.numeric ? Icons.chevron_right : Icons.expand_more,
-              size: 18,
-              color: enabled ? palette.mutedText : palette.mutedText,
+              color: palette.mutedText,
             ),
         ],
       ),

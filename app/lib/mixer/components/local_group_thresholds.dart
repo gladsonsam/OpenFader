@@ -269,7 +269,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
     final before = shown?.before[index];
     final moved = delta != 0 && (!finished || verified);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -389,7 +389,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(0, 4, 10, 4),
+            padding: const EdgeInsets.fromLTRB(0, 4, 12, 4),
             child: Row(
               children: [
                 ConsoleIconButton(

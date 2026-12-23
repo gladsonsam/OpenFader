@@ -190,7 +190,7 @@ class _CopyState extends State<_CopyDialog> {
             shape: const RoundedRectangleBorder(
               borderRadius: AppDesign.radius,
             ),
-            insetPadding: const EdgeInsets.all(16),
+            insetPadding: AppDesign.panelPadding,
             clipBehavior: Clip.antiAlias,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 436, maxHeight: 570),
@@ -279,7 +279,7 @@ class _CopyState extends State<_CopyDialog> {
                   if (copied || warning != null)
                     Flexible(
                       child: ConsoleMoreBelow(child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(20),
+                        padding: const EdgeInsets.all(12),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -355,7 +355,7 @@ class _CopyState extends State<_CopyDialog> {
                     ),
                     if (saved == null || busy || changes > 0)
                       Padding(
-                        padding: const EdgeInsets.all(10),
+                        padding: const EdgeInsets.all(12),
                         child: SizedBox(
                           width: double.infinity,
                           child: ConsoleButton(label: stopping

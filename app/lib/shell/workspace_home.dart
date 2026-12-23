@@ -123,7 +123,12 @@ class WorkspaceHome extends StatelessWidget {
                           child: ConsoleButton(label: 'Server sign in',
                             variant: ConsoleButtonVariant.quiet,
                             onPressed: serverError.isEmpty ? null : onReloadServer)),
-                      Row(children: [
+                      // Begins and ends where the text of a panel does.
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                            horizontal: AppDesign.spaceMd -
+                                ConsoleButtonSize.compact.horizontalPadding),
+                        child: Row(children: [
                         Expanded(
                             child: Align(
                                 alignment: Alignment.centerLeft,
@@ -143,7 +148,7 @@ class WorkspaceHome extends StatelessWidget {
                               label: 'Quit OpenFader',
                               variant: ConsoleButtonVariant.quiet,
                               onPressed: onQuit),
-                      ]),
+                      ])),
                     ]))),
       );
   }

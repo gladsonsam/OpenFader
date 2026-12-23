@@ -66,6 +66,27 @@ abstract class RecorderStore extends ChangeNotifier {
   );
 }
 
+/// What went wrong with a recording and what to do, without the words of the
+/// recorder itself.
+String _captureProblem(String error) {
+  final low = error.toLowerCase();
+  final cause = low.contains('queue overflow')
+      ? 'Recording stopped: this computer could not keep up.'
+      : low.contains('channel layout')
+      ? 'Recording stopped: the audio interface changed its inputs.'
+      : low.contains('device failed')
+      ? 'Recording stopped: the audio interface was lost.'
+      : low.contains('interrupted')
+      ? 'The recording was interrupted.'
+      : low.contains('recover take')
+      ? 'Recording stopped: the take could not be saved in full.'
+      : null;
+  if (cause == null) return 'Recording problem: $error';
+  return low.contains('recover take')
+      ? '$cause Recover the take under Playback, Takes.'
+      : cause;
+}
+
 String? _inputWarning(Object? value) {
   if (value is! Map) return null;
   final threshold = value['below_dbfs'];
@@ -1973,7 +1994,7 @@ class _RecorderPageState extends State<RecorderPage> {
                     ? 'This interface has no capture inputs. Choose another in Recording setup.'
                     : null);
       Widget panel({required Widget child}) => Container(
-        padding: const EdgeInsets.all(16),
+        padding: AppDesign.panelPadding,
         color: p.panel,
         child: child,
       );
@@ -2143,7 +2164,11 @@ class _RecorderPageState extends State<RecorderPage> {
             ),
           ),
           if (!tight)
-            Expanded(child: playbackView ? const SizedBox.shrink() : title),
+            Expanded(
+              child: ConsoleNoticeSlot(
+                child: playbackView ? const SizedBox.expand() : title,
+              ),
+            ),
           tools,
         ],
       );
@@ -2213,12 +2238,15 @@ class _RecorderPageState extends State<RecorderPage> {
           sections: [
             keys,
             if (tight) ...[
-              ConsoleSectionRow(
-                height: AppDesign.readoutHeight,
-                children: [
-                  Expanded(child: title),
-                  ?disk,
-                ],
+              // Notices lie here, so that no key is ever covered.
+              ConsoleNoticeSlot(
+                child: ConsoleSectionRow(
+                  height: AppDesign.readoutHeight,
+                  children: [
+                    Expanded(child: title),
+                    ?disk,
+                  ],
+                ),
               ),
               clock,
               record,
@@ -2330,7 +2358,8 @@ class _RecorderPageState extends State<RecorderPage> {
             keys,
             if (tight) ...[
               ConsoleSectionRow(children: transportKeys),
-              ConsoleSectionRow(children: takeKeys),
+              // Leaves the pages and the transport free under a notice.
+              ConsoleNoticeSlot(child: ConsoleSectionRow(children: takeKeys)),
             ] else
               ConsoleSectionRow(children: [...transportKeys, ...takeKeys]),
           ],
@@ -2368,7 +2397,7 @@ class _RecorderPageState extends State<RecorderPage> {
               ),
               RecorderStatusBar(
                 device: device != null
-                    ? 'Input, ${device['name']}'
+                    ? '${device['name']}'
                     : 'No audio interface',
                 note: note,
                 dropouts: (s['xruns'] as num?)?.toInt() ?? 0,
@@ -2438,7 +2467,7 @@ class _RecorderPageState extends State<RecorderPage> {
             prepared &&
             (caps['seek'] != true || caps['loop'] != true))
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXl),
             child: ConsoleText(
               caps['seek'] != true && caps['loop'] != true
                   ? 'Seeking and looping are unavailable for this playback session.'
@@ -2451,7 +2480,7 @@ class _RecorderPageState extends State<RecorderPage> {
           ),
         if (playbackView && (s['xruns'] as num? ?? 0) > 0)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXl),
             child: ConsoleText(
               'Audio dropouts: ${s['xruns']}',
               role: ConsoleTextRole.caption,
@@ -2465,7 +2494,7 @@ class _RecorderPageState extends State<RecorderPage> {
                     (s['control_error'] != null
                         ? 'Recorder control unavailable. Audio may still be running: ${s['control_error']}'
                         : s['capture_error'] != null
-                        ? 'Recording problem: ${s['capture_error']}'
+                        ? _captureProblem('${s['capture_error']}')
                         : s['playback_error'] != null
                         ? 'Playback problem: ${s['playback_error']}'
                         : s['error'] != null
@@ -2585,7 +2614,7 @@ class _RecorderPageState extends State<RecorderPage> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ConsoleNoticeSlot(child: header),
+          header,
           InlineFeedbackView(controller: _problem),
           InlineFeedbackView(controller: _feedback),
           Expanded(
