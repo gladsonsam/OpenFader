@@ -129,14 +129,27 @@ class _FaderPiece extends StatelessWidget {
             child: ValueListenableBuilder<int>(
               valueListenable: controller.store.controlReadyNote(at),
               builder: (context, ready, _) => LayoutBuilder(
-                builder: (context, box) => MixerFaderCell(
-                  channel: channel,
-                  controller: controller,
-                  ready: ready,
-                  compact: box.maxWidth < AppDesign.touchTarget * 3,
-                  onControlFocus: (control) =>
-                      controller.focusReadout(channel, control),
-                ),
+                builder: (context, box) {
+                  final compact = box.maxWidth < AppDesign.touchTarget * 3;
+                  if (controller.gainOnFaders && !channel.master) {
+                    return GainFaderCell.applies(controller, channel)
+                        ? GainFaderCell(
+                            channel: channel,
+                            controller: controller,
+                            compact: compact,
+                            markPhantom: true,
+                          )
+                        : const SizedBox.expand();
+                  }
+                  return MixerFaderCell(
+                    channel: channel,
+                    controller: controller,
+                    ready: ready,
+                    compact: compact,
+                    onControlFocus: (control) =>
+                        controller.focusReadout(channel, control),
+                  );
+                },
               ),
             ),
           ),

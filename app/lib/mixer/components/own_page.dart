@@ -17,6 +17,7 @@ import '../surface_layout.dart';
 import 'channel_choice.dart';
 import 'custom_button.dart';
 import 'fader.dart';
+import 'gain_faders.dart';
 import 'group_piece.dart';
 import 'hold_to_edit.dart';
 import 'layout_gestures.dart';

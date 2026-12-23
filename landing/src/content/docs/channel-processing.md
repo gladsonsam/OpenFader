@@ -26,7 +26,7 @@ A page only appears if your mixer has that processing for this kind of channel. 
 - **Gain** sets the preamp gain. The bar under it is the level of the input.
 - **Trim** adjusts the level after the preamp. **Ø** flips polarity.
 - **48V** turns phantom power on or off. The app always asks you to confirm first. It is not there for an input without it.
-- **Keep level** changes the gain and moves the faders and sends the other way, so the mix stays as loud as it was. It asks you to check first.
+- **Keep level** changes the gain and moves the levels after it the other way, so the mixes stay as loud as they were. It asks you to check first.
 - **Delay** and **Insert** appear when your mixer has them.
 
 **Source** shows which input feeds the channel. Tap it to choose another one where the mixer allows it, or use [Routing](/docs/routing).

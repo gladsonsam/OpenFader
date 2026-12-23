@@ -225,10 +225,14 @@ class _MixerRailState extends State<MixerRail> {
                   controller: controller,
                   row: output,
                   semanticLabel: 'Output ${output.remembered ?? output.name}',
-                  onPressed: () => pick == null
-                      ? controller.store.selectBus(output.id)
-                      : pick(ButtonAction(
-                          ButtonKind.mix, output.id, output.name))));
+                  onPressed: () {
+                    if (pick != null) {
+                      return pick(ButtonAction(
+                          ButtonKind.mix, output.id, output.name));
+                    }
+                    controller.endGain();
+                    controller.store.selectBus(output.id);
+                  }));
 
           /// Keys that belong together, joined in one panel.
           Widget panel(List<Widget> keys, int cols) => Padding(

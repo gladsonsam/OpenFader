@@ -27,9 +27,7 @@ Iterable<(double, String)> parameterMarks(
   final gap = spacing * span / travel;
   // Twice the least distance, so that the numbers stay calm.
   final minimum = math.max(step.size, gap * 2);
-  final base = math
-      .pow(10, (math.log(minimum) / math.ln10).floor())
-      .toDouble();
+  final base = math.pow(10, (math.log(minimum) / math.ln10).floor()).toDouble();
   final interval =
       const [
         1,
