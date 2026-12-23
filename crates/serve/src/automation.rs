@@ -38,6 +38,8 @@ const ARRIVES: Duration = Duration::from_millis(300);
 /// How long a recall may take on top of its fade.
 const RECALL: Duration = Duration::from_secs(90);
 const LATE: &str = "The host was busy or away for too long; nothing was done";
+const REPLACED: &str =
+    "Presses came faster than they could be done; a later one of this control replaced it";
 
 fn receipt(id: &str, status: &str, result: Value, error: Option<String>) -> Value {
     let ok = matches!(status, "completed" | "confirmed" | "committed");
@@ -93,6 +95,9 @@ struct Requests {
     ended: VecDeque<(Instant, String)>,
     /// Those whose answers are gone. They are never run again.
     gone: Seen,
+    /// Those that came and were refused at once. The next one does not wait
+    /// for them.
+    refused: Seen,
     running_bytes: usize,
     ended_bytes: usize,
 }
@@ -102,6 +107,7 @@ impl Default for Requests {
             entries: Default::default(),
             ended: Default::default(),
             gone: Seen::new(1 << 18),
+            refused: Seen::new(1 << 10),
             running_bytes: 0,
             ended_bytes: 0,
         }
@@ -135,6 +141,9 @@ impl Requests {
             self.gone.insert(id.as_str());
         }
     }
+    fn arrived(&self, id: &str) -> bool {
+        self.entries.contains_key(id) || self.gone.contains(id) || self.refused.contains(id)
+    }
     fn running(&self) -> usize {
         self.entries.len() - self.ended.len()
     }
@@ -144,7 +153,7 @@ type Shared = Arc<Mutex<Requests>>;
 #[derive(Clone)]
 pub(crate) struct Automation {
     requests: Shared,
-    /// Rings when a request is admitted.
+    /// Rings when a request is admitted or refused.
     admitted: Arc<Notify>,
     jobs: mpsc::Sender<Job>,
     annotations: Option<crate::recording_annotations::AnnotationService>,
@@ -306,11 +315,8 @@ impl Automation {
                 let next = self.admitted.notified();
                 tokio::pin!(next);
                 next.as_mut().enable();
-                {
-                    let requests = self.requests.lock().unwrap();
-                    if requests.entries.contains_key(before) || requests.gone.contains(before) {
-                        return;
-                    }
+                if self.requests.lock().unwrap().arrived(before) {
+                    return;
                 }
                 next.await;
             }
@@ -390,12 +396,18 @@ impl Automation {
         // Not a part of the request: a repeat can come after another one.
         let before = request.as_object_mut().and_then(|r| r.remove("after"));
         if let Some(before) = before.as_ref().and_then(Value::as_str) {
-            self.arrival(before).await;
+            if !late(&request) {
+                self.arrival(before).await;
+            }
         }
         let patience = WAIT + fade(&request);
         let mut rx = match self.admit(&id, request) {
             Ok(rx) => rx,
-            Err(refusal) => return refusal,
+            Err(refusal) => {
+                self.requests.lock().unwrap().refused.insert(id.as_str());
+                self.admitted.notify_waiters();
+                return refusal;
+            }
         };
         let wait = async {
             loop {
@@ -436,7 +448,10 @@ pub(crate) async fn state(
         return denied;
     }
     let result = tokio::time::timeout(WAIT, async {
-        let mut client = app.engine.attach(Some("Automation status".into())).await;
+        let mut client = app
+            .engine
+            .attach_to_read(Some("Automation status".into()))
+            .await;
         let _ = client
             .send_json(r#"{"cmd":"hello","binary_meters":false}"#)
             .await;
@@ -732,7 +747,9 @@ async fn execute_inner(
     let action = text(request, "action")?;
     let args = &request["args"];
     let made = made(request).unwrap_or_else(Instant::now);
-    let mut client = engine.attach(Some("Local automation".into())).await;
+    let mut client = engine
+        .attach_to_command(Some("Local automation".into()))
+        .await;
     let initial = drain(&mut client);
     let caps =
         frame(&initial, "caps").ok_or_else(|| anyhow::anyhow!("Capabilities unavailable"))?;
@@ -1042,16 +1059,8 @@ async fn execute_inner(
             }
             // The engine rejects a missing output relationship witness. Expose
             // the current provider descriptor and pass its exact witness along.
-            if let Some(relationships) = frame(&initial, "destination_controls")
-                .and_then(|f| f["output_relationships"].as_array())
-            {
-                if let Some(relationship) = relationships.iter().find(|r| {
-                    r["members"]
-                        .as_array()
-                        .is_some_and(|members| members.iter().any(|member| member == target))
-                }) {
-                    command["output_relationship"] = relationship.clone();
-                }
+            if let Some(relationship) = engine.output_relationship(target) {
+                command["output_relationship"] = json!(relationship);
             }
             command
         }
