@@ -52,6 +52,13 @@ abstract class ScenesStore extends ChangeNotifier
   List<String> get shows;
   List<String> get showScenes;
   bool get showOrderSupported => false;
+
+  /// The scene of the open show that was recalled here last, and the ones
+  /// around it. Without one the show starts at its first scene. There is
+  /// nothing after the last scene and nothing before the first.
+  String? get lastScene => null;
+  String? get nextScene => null;
+  String? get previousScene => null;
   bool get canDeleteEmptyShow => false;
   bool get busy;
   String? get status;

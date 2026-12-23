@@ -184,7 +184,10 @@ class ShellLayoutFileStore implements LayoutFileStore {
               (target) =>
                   target.kind == action.kind && target.key == action.target,
             ),
-      ButtonKind.page || ButtonKind.scene || ButtonKind.snapshot => true,
+      ButtonKind.page ||
+      ButtonKind.scene ||
+      ButtonKind.sceneStep ||
+      ButtonKind.snapshot => true,
     };
     final strips = <String>{};
     var buttons = 0;

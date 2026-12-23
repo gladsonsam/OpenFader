@@ -24,6 +24,11 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   int _surfaceRevision = 0;
   LocalRecallNotice? _recallNotice;
   Object? _noticeOwner;
+
+  /// The last scene of each show that was recalled here, and its place, for
+  /// when it is no longer in the show. Another mixer starts again.
+  final _reached = <String, ({String name, int index})>{};
+  ({String driver, String address})? _reachedOn;
   Object? _pendingContext;
 
   /// From before the mixer was back.
@@ -153,6 +158,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
 
   void _settle() {
     if (!engine.connected) _pastError = app.visibleError;
+    _followShows();
     if (isDisposed || !_busy) return;
     if (!engine.connected || _pendingContext != _context) {
       app.cancelLocalLibraryOperations(this,
@@ -162,6 +168,44 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
           : 'Scene change unconfirmed · Check the library.');
     }
   }
+
+  void _followShows() {
+    if (_reached.isEmpty) return;
+    // A lost connection to the same mixer keeps its place in the show.
+    if (engine.connected &&
+        engine.driver.isNotEmpty &&
+        (engine.driver != _reachedOn?.driver ||
+            engine.linkIp.isNotEmpty && engine.linkIp != _reachedOn?.address)) {
+      _reached.clear();
+      return;
+    }
+    for (final show in [..._reached.keys]) {
+      final at = engine.shows[show]?.indexOf(_reached[show]!.name) ?? -1;
+      if (at >= 0) _reached[show] = (name: _reached[show]!.name, index: at);
+    }
+  }
+
+  /// The scene [by] places from the last one of the open show.
+  String? _step(int by) {
+    final scenes = showScenes, last = _reached[show];
+    if (last == null) return by > 0 ? scenes.firstOrNull : null;
+    final at = scenes.indexOf(last.name);
+    // The scene after a deleted one has taken its place.
+    final to = at < 0 && by > 0 ? last.index : (at < 0 ? last.index : at) + by;
+    return to < 0 || to >= scenes.length ? null : scenes[to];
+  }
+
+  @override
+  String? get lastScene {
+    final name = _reached[show]?.name;
+    return showScenes.contains(name) ? name : null;
+  }
+
+  @override
+  String? get nextScene => _step(1);
+
+  @override
+  String? get previousScene => _step(-1);
 
   Future<void> _mutate(LocalLibraryAction action, String pending) async {
     if (!_canRun) return;
@@ -216,7 +260,17 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
           LocalRecallStatus.unconfirmed => 'Recall unconfirmed · Check the mixer.',
         }, warning: result.status != LocalRecallStatus.success ||
             result.overrides > 0 || result.skipped.isNotEmpty);
-        if (result.status == LocalRecallStatus.success) return null;
+        if (result.status == LocalRecallStatus.success) {
+          if (show != null) {
+            _reachedOn = (driver: engine.driver, address: engine.linkIp);
+            _reached[show] = (
+              name: name,
+              index: engine.shows[show]?.indexOf(name) ?? 0,
+            );
+            notifyListeners();
+          }
+          return null;
+        }
       }
     } catch (_) {
       if (!isDisposed && run == _runId) {
@@ -434,14 +488,17 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
       ButtonKind kind,
       String key,
       String name,
-      Future<String?> Function() recall,
-    ) {
+      Future<String?> Function() recall, {
+      String? label,
+    }) {
       final captured = actionContext;
       Future<String?>? recalled;
       return ButtonTarget(
         kind,
         key,
-        name,
+        label ?? name,
+        label: label,
+        place: label == null ? null : name,
         reason: reason,
         result: () => recalled ?? Future.value('Mixer or scene changed'),
         review: (
@@ -455,7 +512,19 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
       );
     }
 
+    final open = show;
+    ButtonTarget step(String key, String label, String end, String? name) =>
+        open == null || name == null
+        ? ButtonTarget(ButtonKind.sceneStep, key, label,
+            label: label, place: end, reason: '$end of ${open ?? 'the show'}')
+        : target(ButtonKind.sceneStep, key, name, () => _recallFrom(open, name),
+            label: label);
+
     return [
+      if (showScenes.isNotEmpty) ...[
+        step(stepPrevious, 'Previous scene', 'Start', previousScene),
+        step(stepNext, 'Next scene', 'End', nextScene),
+      ],
       for (final entry in entries)
         target(
           ButtonKind.snapshot,
