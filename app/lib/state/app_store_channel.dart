@@ -772,10 +772,6 @@ mixin _AppStoreChannel on _AppStoreContext {
     return match == null ? label : 'DCA${match[1]}';
   }
 
-  @override
-  void setDcaAssigned(int group, bool on) =>
-      cmdParam('dca${group + 1}_assign', on);
-
   /// Whether this strip has [field] on the connected mixer, ready or not.
   bool stripOffers(int channel, String field) =>
       _stripParamApplies(channel, _providerLeaf(engine, field)) ||

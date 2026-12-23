@@ -170,8 +170,7 @@ abstract class ChannelStore extends ChangeNotifier
   bool? get preampGainAvailable => null;
   bool? get preampPhantomAvailable => null;
 
-  /// Provider text for an unavailable gain or 48V on the current source.
-  String? get preampGainReason => null;
+  /// Provider text for 48V that the current source does not have.
   String? get preampPhantomReason => null;
   List<double>? get preampGainRange => null;
   bool get hasDelay => false;
@@ -201,7 +200,6 @@ abstract class ChannelStore extends ChangeNotifier
   int get dcaCount;
   bool? dcaAssigned(int group);
   String dcaGroupLabel(int group) => 'VCA ${group + 1}';
-  void setDcaAssigned(int group, bool on);
 
   List<DestinationControlVm> get rtaSettings => const [];
   List<DestinationControlVm> get inputInserts => const [];

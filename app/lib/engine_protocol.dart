@@ -451,6 +451,5 @@ abstract interface class LocalSceneFileEngine implements EngineApi {}
 /// remote host receives port names, controller addresses or MIDI frames.
 abstract interface class LocalMidiEngine implements EngineApi {
   bool get midiSupported;
-  Object? get midiOwner;
   Future<String> surfaceMidi(String request);
 }

@@ -55,9 +55,6 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
   @override
   bool get midiSupported => true;
   @override
-  Object? get midiOwner =>
-      !_stopping && _socket?.readyState == WebSocket.open ? _socket : null;
-  @override
   Future<String> surfaceMidi(String request) async {
     final local = _midi ??= await FfiEngine.create();
     if (local == null) throw StateError('Native MIDI unavailable.');

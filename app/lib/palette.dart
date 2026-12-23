@@ -151,7 +151,6 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get onSolo => const Color(0xff272000);
   Color get bus => pair(0xff4aa8ff, 0xff0b3677, 0xff6bb8ff, 0xff0b3a80);
   Color get over => pair(0xff3d1006, 0xff7c140b);
-  Color get greenBack => pair(0xff1a2a00, 0xff1c1c1c);
   Color get slot => pair(0xff161616, 0xffc8c8c8, 0xff000000, 0xffffffff);
   Color get slotBorder => pair(0xff2a2a2a, 0xff5a5a5a, 0xff8c8c8c, 0xff2a2a2a);
   Color get cap => pair(0xff3a3a3a, 0xfff6f6f6, 0xff3a3a3a, 0xffffffff);

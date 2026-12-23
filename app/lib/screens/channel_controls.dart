@@ -43,7 +43,6 @@ Object _sourceContext(ChannelStore store, {bool editing = false}) {
     source.selected,
     source.usbReturn,
     source.srcName,
-    source.srcGroup,
     scope?.source,
     scope?.gainPair,
     scope?.gainMatch.isNotEmpty,

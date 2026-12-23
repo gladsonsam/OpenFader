@@ -25,8 +25,6 @@ class FfiEngine implements LocalSceneFileEngine, LocalMidiEngine {
   bool get midiSupported =>
       Platform.isIOS || Platform.isMacOS || Platform.isLinux || Platform.isWindows;
   @override
-  Object? get midiOwner => _clientId;
-  @override
   Future<String> surfaceMidi(String request) => frb.surfaceMidi(request: request);
 
   /// Last FFI init failure, so the caller can report why sim fallback won.

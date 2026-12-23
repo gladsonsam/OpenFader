@@ -1192,7 +1192,6 @@ class ChannelSourceVm {
   final int? selected; // DL32S: 0 = A, 1 = B.
   final int? usbReturn; // XR18 USB return channel; not an A/B selector.
   final String srcName;
-  final String srcGroup;
   final double levelDb;
 
   const ChannelSourceVm({
@@ -1201,7 +1200,6 @@ class ChannelSourceVm {
     this.selected,
     this.usbReturn,
     this.srcName = '-',
-    this.srcGroup = '',
     this.levelDb = -90,
   });
 }
