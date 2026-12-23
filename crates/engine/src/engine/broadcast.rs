@@ -55,7 +55,7 @@ impl Engine {
     ) {
         let clients = self.clients.read().unwrap();
         // Without the names nobody can tell which levels are hidden.
-        let short = |e: &ClientEntry| e.output_levels && !e.hides_strips();
+        let short = |e: &ClientEntry| e.output_levels && !e.sees_part();
         for (wanted, event) in [
             (true, Box::new(levels) as Box<dyn FnOnce() -> Event>),
             (false, Box::new(meters)),
@@ -74,7 +74,7 @@ impl Engine {
 
     /// Send the rows that `changed` to the clients that follow changes, and
     /// the `whole` view to the others. It is not made when nobody wants it.
-    /// A client that is not told about some strips gets the whole view: only
+    /// A client that is not told everything gets the whole view: only
     /// there can their rows be taken out.
     pub(super) fn broadcast_controls(&self, changed: Option<Event>, whole: impl Fn() -> Event) {
         let clients = self.clients.read().unwrap();
@@ -82,7 +82,7 @@ impl Engine {
         let mut all = None;
         for entry in clients.values() {
             let frame = match &changed {
-                Some(changed) if entry.destination_changes && !entry.hides_strips() => {
+                Some(changed) if entry.destination_changes && !entry.sees_part() => {
                     changed.clone()
                 }
                 _ => all.get_or_insert_with(|| SharedEvent::new(whole())).clone(),

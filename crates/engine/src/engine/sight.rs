@@ -125,61 +125,95 @@ impl Hidden {
     /// not listed answers about the whole mixer, so a new command has to be
     /// added here on purpose.
     fn refuses(&self, cmd: &Cmd) -> Option<&'static str> {
-        const WHOLE: &str = "Not available for a musician";
-        match cmd {
-            Cmd::OfflinePush { .. } | Cmd::OfflineDiscard => Some(WHOLE),
-            // The strip of each edit is checked by the policy.
-            edit if edit.live_edit() => None,
-            // A page may still name a channel that was just taken away. The
-            // answer is filtered.
-            Cmd::Hello { .. }
-            | Cmd::Focus { .. }
-            | Cmd::Shown { .. }
-            | Cmd::ReadFirst { .. }
-            | Cmd::Unlock { .. }
-            | Cmd::Info
-            | Cmd::ListShows
-            | Cmd::LocalLibraryStatus => None,
-            // Which mixer it is, with a gate of their own.
-            Cmd::Connect { .. }
-            | Cmd::ConnectDevice { .. }
-            | Cmd::Probe { .. }
-            | Cmd::Disconnect
-            | Cmd::Scan
-            | Cmd::RefreshDevices { .. }
-            | Cmd::DiscoverDevices { .. }
-            | Cmd::ForgetSavedMixers { .. } => None,
-            Cmd::Lock { .. }
+        // A page may still name a channel that was just taken away. The
+        // answer is filtered, and the policy checks the strip of an edit.
+        if for_everyone(cmd) {
+            None
+        } else if about_strips(cmd) {
+            serde_json::to_value(cmd)
+                .map_or(true, |cmd| self.named_in(&cmd))
+                .then_some("This channel is not shown to you")
+        } else {
+            Some("Not available for a musician")
+        }
+    }
+}
+
+/// What every joined device can send. Edits and what changes the connection
+/// have a gate of their own.
+fn for_everyone(cmd: &Cmd) -> bool {
+    match cmd {
+        Cmd::OfflinePush { .. } | Cmd::OfflineDiscard => false,
+        edit if edit.live_edit() => true,
+        Cmd::Hello { .. }
+        | Cmd::Focus { .. }
+        | Cmd::Shown { .. }
+        | Cmd::ReadFirst { .. }
+        | Cmd::Unlock { .. }
+        | Cmd::Info
+        | Cmd::ListShows
+        | Cmd::LocalLibraryStatus
+        | Cmd::Connect { .. }
+        | Cmd::ConnectDevice { .. }
+        | Cmd::Probe { .. }
+        | Cmd::Disconnect
+        | Cmd::Scan
+        | Cmd::RefreshDevices { .. }
+        | Cmd::DiscoverDevices { .. }
+        | Cmd::ForgetSavedMixers { .. } => true,
+        _ => false,
+    }
+}
+
+/// Requests that name the strips they are about.
+fn about_strips(cmd: &Cmd) -> bool {
+    matches!(
+        cmd,
+        Cmd::Lock { .. }
             | Cmd::SelectStrip { .. }
             | Cmd::SpectrumTarget { .. }
             | Cmd::InputProcessor { .. }
             | Cmd::DestinationParam { .. }
             | Cmd::ProcessorGroup(_)
             | Cmd::LocalGroup(_)
-            | Cmd::MonitorGroup(_) => serde_json::to_value(cmd)
-                .map_or(true, |cmd| self.named_in(&cmd))
-                .then_some("This channel is not shown to you"),
-            _ => Some(WHOLE),
-        }
-    }
+            | Cmd::MonitorGroup(_)
+    )
+}
+
+/// Why a client with read-only access cannot ask for this. It gets what the
+/// pages show, but no file or document of the mixer. As above, a new command
+/// has to be added on purpose.
+fn refuses_viewer(cmd: &Cmd) -> Option<&'static str> {
+    let open = for_everyone(cmd)
+        || about_strips(cmd)
+        || match cmd {
+            Cmd::ConsoleControls { .. } | Cmd::NativeLibraryCancel { .. } => true,
+            Cmd::NativeLibrary { action, .. } => {
+                matches!(
+                    action["op"].as_str(),
+                    Some("inspect" | "refresh" | "read_show")
+                )
+            }
+            _ => false,
+        };
+    (!open).then_some("Not available with read-only access")
 }
 
 impl ClientEntry {
     /// True when the client has not been told about something it may now see.
-    fn hide(&self, hidden: Option<Hidden>) -> bool {
+    /// A musician who is shown every strip still gets no more than strips.
+    fn hide(&self, next: Option<Hidden>) -> bool {
         let mut slots = self.rt.lock().unwrap();
-        let next = hidden.filter(|hidden| !hidden.strips.is_empty());
         let grew = slots.hidden.as_ref().is_some_and(|before| {
-            before
-                .strips
-                .iter()
-                .any(|ch| next.as_ref().is_none_or(|next| !next.strips.contains(ch)))
+            next.as_ref()
+                .is_none_or(|next| before.strips.iter().any(|ch| !next.strips.contains(ch)))
         });
         slots.hidden = next.map(Arc::new);
         grew
     }
 
-    pub(super) fn hides_strips(&self) -> bool {
+    /// Whether the host chose what this client is shown.
+    pub(super) fn sees_part(&self) -> bool {
         self.rt.lock().unwrap().hidden.is_some()
     }
 
@@ -195,14 +229,23 @@ impl ClientEntry {
 }
 
 impl Engine {
-    /// See [`Hidden::refuses`]. `None` for a client that sees everything.
+    /// See [`Hidden::refuses`] and [`refuses_viewer`]. `None` for a client
+    /// with full access.
     pub(super) fn out_of_sight(&self, id: &str, cmd: &Cmd) -> Option<&'static str> {
-        let hidden = {
+        let (hidden, limited) = {
             let clients = self.clients.read().unwrap();
-            let slots = clients.get(id)?.rt.lock().unwrap();
-            slots.hidden.clone()
+            let client = clients.get(id)?;
+            let hidden = client.rt.lock().unwrap().hidden.clone();
+            (
+                hidden,
+                client.grant.as_ref().is_some_and(|grant| !grant.is_full()),
+            )
         };
-        hidden?.refuses(cmd)
+        match hidden {
+            Some(hidden) => hidden.refuses(cmd),
+            None if limited => refuses_viewer(cmd),
+            None => None,
+        }
     }
 
     /// What a grant leaves out. The strips are found by their keys in the
@@ -258,14 +301,33 @@ impl Engine {
     /// What is known of every strip, for a client that may see more of them
     /// than before. It does not ask the mixer.
     pub(super) fn show_again(&self, id: &str) {
+        let whole = {
+            let clients = self.clients.read().unwrap();
+            clients
+                .get(id)
+                .filter(|client| !client.sees_part())
+                .map(|client| client.caps_full)
+        };
+        // Lists that a musician gets empty.
+        if let Some(full) = whole {
+            for event in [
+                self.caps_message_filtered(!full),
+                self.shows_message(),
+                self.scenes_message(),
+                self.native_snapshots_message(),
+            ] {
+                self.unicast(id, event);
+            }
+        }
         if !self.can_snapshot_desk() {
             return;
         }
-        let (_, _, masters) = self.known_desk();
+        let (_, routing, masters) = self.known_desk();
         let state = self.observed_state_message(None);
         let groups = self.group_mutes_message(self.connection_generation());
         for event in std::iter::once(state)
             .chain(masters)
+            .chain(routing)
             .chain(self.params_snapshot())
             .chain(groups)
         {

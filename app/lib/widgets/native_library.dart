@@ -829,7 +829,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
           ),
       if (view.supports('read_show'))
         (label: 'Check current show', run: direct('read_show')),
-      if (view.supports('export_file'))
+      if (store.nativeWritable && view.supports('export_file'))
         (
           label: 'Save show file',
           run: () => _confirm(
@@ -839,7 +839,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
             'The stored show is copied from the mixer to this device. Unsaved edits are not in it, and an exact restore is not confirmed.',
           ),
         ),
-      if (view.supports('inspect_file'))
+      if (store.nativeWritable && view.supports('inspect_file'))
         (label: 'Open show file', run: store.importNativeFile),
       if (store.hasNativeFile)
         (label: 'Save file copy', run: store.exportNativeFile),

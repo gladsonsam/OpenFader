@@ -1091,7 +1091,7 @@ mixin _AppStoreAccess on _AppStoreContext {
       if (cmd == 'native_library' && !engine.serverNativeWriteAllowed) {
         final action = command['action'];
         if (action is! Map ||
-            !const {'inspect', 'refresh', 'read_show', 'export_file', 'inspect_file'}
+            !const {'inspect', 'refresh', 'read_show'}
                 .contains(action['op'])) {
           return false;
         }
