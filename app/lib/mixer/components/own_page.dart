@@ -119,13 +119,15 @@ class OwnPageState extends State<OwnPage> {
   void _inspect() {
     final owner = controller.musicianTargetsContext;
     if (owner == _inspected) return;
-    _inspected = owner;
     if (owner == null ||
-        !layout.tiles.any(
-          (t) => t.control == MusicianControl.level && t.mix != 'main',
-        )) {
+        // An edit offers the mixes that a fader can stay in.
+        !editing &&
+            !layout.tiles.any(
+              (t) => t.control == MusicianControl.level && t.mix != 'main',
+            )) {
       return;
     }
+    _inspected = owner;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && controller.musicianTargetsContext == owner) {
         unawaited(controller.inspectMusicianTargets());

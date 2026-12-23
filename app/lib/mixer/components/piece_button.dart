@@ -5,12 +5,13 @@ import '../controller.dart';
 import '../musician_layout.dart';
 import 'layer_step_editor.dart';
 
-/// The mixes a fader for [strip] can always stay in, by key.
+/// The mixes a fader for [strip] can always stay in, by key. None where the
+/// mixer has no such control.
 Map<String, String> pieceMixes(MixerController controller, String strip) => {
   for (final MapEntry(key: mix, value: found)
       in controller.layoutCatalog([strip])?.mixes.entries ??
           const <MapEntry<String, LayoutMix>>[])
-    if (found.sources.contains(strip)) mix: found.name,
+    if (controller.offersTarget(strip, mix)) mix: found.name,
 };
 
 /// A button that opens a mix and sets levels and mutes. [tile] is the one to

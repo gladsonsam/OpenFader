@@ -147,6 +147,15 @@ final class _MusicianTargets {
         _owner == context;
   }
 
+  /// Whether a fader for [strip] can stay in [mix] while another one is open.
+  bool offers(String strip, String mix) {
+    final profile = mix == 'main' ? _main : _profile;
+    return profile != null &&
+        _owner == context &&
+        profile.sources.contains(strip) &&
+        profile.destinations.contains(mix);
+  }
+
   String? unavailable(MusicianTile tile) {
     if (tile.mix == 'main' &&
         store.engine.clientPolicy?.allowMainFaders == false) {

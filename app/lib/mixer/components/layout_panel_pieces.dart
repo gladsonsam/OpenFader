@@ -22,6 +22,26 @@ class _PiecesTabState extends State<_PiecesTab> {
   MixerController get controller => widget.controller;
   LayoutEdit get edit => controller.edit;
 
+  /// Whether this mixer can set levels and mutes from a button.
+  bool _setsLevels = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_inspect());
+  }
+
+  Future<void> _inspect() async {
+    final catalog = controller.layoutCatalog([
+      for (final option in controller.layerChannels) option.key,
+    ]);
+    if (catalog == null || catalog.mixes.isEmpty) return;
+    final menu = await catalog.inspectActions?.call();
+    if (mounted && menu?.unavailable == null && menu != null) {
+      setState(() => _setsLevels = true);
+    }
+  }
+
   static const _least = AppDesign.touchTarget + AppDesign.spaceLg;
 
   static MusicianTile _new(
@@ -179,7 +199,7 @@ class _PiecesTabState extends State<_PiecesTab> {
           ]),
         for (final group in groups)
           if (!mutes.contains(group)) ...keys(group),
-        if (controller.layoutCatalog(const [])?.mixes.isNotEmpty == true)
+        if (_setsLevels)
           ...section('Levels', [
             _Tile(
               label: 'Add a button that sets levels',

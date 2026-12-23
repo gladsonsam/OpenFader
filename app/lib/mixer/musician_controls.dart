@@ -208,6 +208,9 @@ extension MusicianControls on MixerController {
 
   Future<void> inspectMusicianTargets() => store.inspectMusicianTargets();
 
+  bool offersTarget(String strip, String mix) =>
+      !_disposed && store.offersMusicianTarget(strip, mix);
+
   bool isMusicianTarget(MusicianTile tile) =>
       !_disposed && store.isMusicianTarget(tile);
 

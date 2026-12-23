@@ -17,6 +17,8 @@ extension MusicianSurface on AppStore {
   void cancelMusicianTargets() => _musicianTargets.interrupt();
   bool isMusicianTarget(MusicianTile tile) => _musicianTargets.candidate(tile);
   bool hasMusicianTargetProfile(MusicianTile tile) => _musicianTargets.supports(tile);
+  bool offersMusicianTarget(String strip, String mix) =>
+      _musicianTargets.offers(strip, mix);
   bool musicianTargetSharesLevel(MusicianTile tile, MusicianTile active) {
     final proof = _musicianTargets.resolve(tile);
     return proof != null &&

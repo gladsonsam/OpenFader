@@ -436,7 +436,7 @@ extension OwnPageEdit on OwnPageState {
               (_) => edit.putPiece(tile, tile.withControl(kind)),
               selected: kind == now,
             ),
-          if (mixes.length > 1)
+          if (mixes.isNotEmpty)
             tool(
               'Which mix',
               const Icon(Icons.call_split),
