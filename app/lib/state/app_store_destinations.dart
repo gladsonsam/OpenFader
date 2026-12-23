@@ -8,6 +8,13 @@ abstract interface class _AppStoreDestinationsContract {
   bool _destinationHasPending(String target);
   double? _destinationAwaited(DestinationControlVm control);
   bool get _soloChangePending;
+  bool _soloPendingFor(DestinationControlVm row);
+  Future<String?> _sendInTurn(
+    DestinationControlVm control,
+    double value, {
+    bool wide = false,
+    void Function(DestinationControlVm)? onApplied,
+  });
   Future<String?> _sendDestinationControl(
     DestinationControlVm control,
     double value, {
@@ -117,12 +124,13 @@ mixin _AppStoreDestinations on _AppStoreContext {
         : _sendDestinationControl(control, value);
   }
 
-  /// The change of the same target that this one has to wait for.
-  _DestinationEdit? _editBefore(DestinationControlVm control) =>
+  /// The change that this one has to wait for. With [wide] any change of the
+  /// same kind, because the mixer handles them as one bank.
+  _DestinationEdit? _editBefore(DestinationControlVm control, bool wide) =>
       _destinationEdits.values
           .where(
             (edit) =>
-                edit.target.target == control.target &&
+                (wide || edit.target.target == control.target) &&
                 edit.target.surface == control.surface,
           )
           .firstOrNull;
@@ -130,12 +138,18 @@ mixin _AppStoreDestinations on _AppStoreContext {
   /// A change is checked against everything its target shows. So a quick second
   /// one waits for the first and starts from what that one left. Of several
   /// values for one control only the newest is sent.
-  Future<String?> _sendInTurn(DestinationControlVm control, double value) async {
+  @override
+  Future<String?> _sendInTurn(
+    DestinationControlVm control,
+    double value, {
+    bool wide = false,
+    void Function(DestinationControlVm)? onApplied,
+  }) async {
     const changed = 'Connection or setting changed. Reopen this control.';
     final key = (control.target, control.surface, control.id);
     final turn = _destinationTurns[key] = _DestinationTurn(value);
     var current = control;
-    var before = _editBefore(control);
+    var before = _editBefore(control, wide);
     if (before != null) {
       final seen = {control.value};
       while (before != null) {
@@ -146,13 +160,14 @@ mixin _AppStoreDestinations on _AppStoreContext {
         if (error == null && before.target.id == control.id) {
           seen.add(before.recalledValue);
         }
-        before = _editBefore(control);
+        before = _editBefore(control, wide);
       }
       final now = engine.destinationControls
           .where((row) => row.sameSetting(control))
           .singleOrNull;
       if (now == null ||
           !seen.contains(now.value) ||
+          !listEquals(now.members, control.members) ||
           !destinationControlIsCurrent(now)) {
         _destinationTurns.remove(key);
         return changed;
@@ -169,6 +184,7 @@ mixin _AppStoreDestinations on _AppStoreContext {
                 row.target == control.target && row.surface == control.surface,
           )
           .toList(growable: false),
+      onApplied: onApplied,
     );
   }
 
@@ -223,6 +239,19 @@ mixin _AppStoreDestinations on _AppStoreContext {
   bool get _soloChangePending =>
       _destinationEdits.values.any(
           (edit) => edit.target.exclusiveSolo || edit.target.guardedSolo);
+
+  /// Whether a solo on its way concerns the strips of [row]. Solos of other
+  /// strips can follow each other.
+  @override
+  bool _soloPendingFor(DestinationControlVm row) =>
+      _destinationEdits.values.any(
+        (edit) =>
+            edit.target.exclusiveSolo ||
+            edit.target.guardedSolo &&
+                (edit.target.surface == 'solo_clear' ||
+                    row.surface == 'solo_clear' ||
+                    edit.target.members.any(row.members.contains)),
+      );
 
   @override
   Future<String?> _sendDestinationControl(

@@ -4,6 +4,10 @@ part of 'app_store.dart';
 extension _ManualSolo on _AppStoreContext {
   bool get _guardedSolo => engine.clearSoloScope == 'guarded';
 
+  /// Every solo has to wait, not only those of the same strips.
+  bool get _allSolosWait =>
+      _soloChangePending && (exclusiveSoloEnabled || !_guardedSolo);
+
   DestinationControlVm? _manualSoloRow(int ch) {
     if (!_guardedSolo) return null;
     final key = ch < 0
@@ -27,7 +31,7 @@ extension _ManualSolo on _AppStoreContext {
   bool _manualReady(DestinationControlVm row) =>
       _guardedSolo &&
       !exclusiveSoloEnabled &&
-      !_soloChangePending &&
+      !_soloPendingFor(row) &&
       row.guardedSolo &&
       row.authority == 'verified' &&
       (row.value == 0 || row.value == 1) &&
@@ -46,7 +50,7 @@ extension _ManualSolo on _AppStoreContext {
   }
 
   DestinationControlVm? _manualAction(int? ch) {
-    if (!_guardedSolo || exclusiveSoloEnabled || _soloChangePending) {
+    if (!_guardedSolo || exclusiveSoloEnabled) {
       return null;
     }
     if (ch == null) {
