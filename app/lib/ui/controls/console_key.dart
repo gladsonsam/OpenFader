@@ -47,10 +47,14 @@ class RubberKeySkin {
   final Color fill;
   final Color text;
   final Color? border;
+
+  /// Of the [border], where it is more than a hairline.
+  final double borderWidth;
   const RubberKeySkin({
     required this.fill,
     required this.text,
     this.border,
+    this.borderWidth = AppDesign.keyHairline,
   });
 
   /// Matte off body.
@@ -62,6 +66,14 @@ class RubberKeySkin {
     fill: p.keyFill,
     text: text ?? p.text,
     border: border ?? p.keyBorder,
+  );
+
+  /// The body of an off key in the line of a selected thing.
+  factory RubberKeySkin.outlined(ConsolePalette p) => RubberKeySkin(
+    fill: p.keyFill,
+    text: p.text,
+    border: p.selectedLine,
+    borderWidth: p.selectedWidth,
   );
 
   /// Solid on body of any [fill].
@@ -105,12 +117,14 @@ class RubberKeySkin {
       other is RubberKeySkin &&
       other.fill == fill &&
       other.text == text &&
-      other.border == border;
+      other.border == border &&
+      other.borderWidth == borderWidth;
   @override
   int get hashCode => Object.hash(
     fill,
     text,
     border,
+    borderWidth,
   );
 }
 
@@ -144,10 +158,10 @@ class RubberKeyPainter extends CustomPainter {
     );
     if (skin.border != null) {
       canvas.drawRRect(
-        body.deflate(AppDesign.keyHairline / 2),
+        body.deflate(skin.borderWidth / 2),
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = AppDesign.keyHairline
+          ..strokeWidth = skin.borderWidth
           ..color = skin.border!,
       );
     }
@@ -209,6 +223,10 @@ class ConsoleKey extends StatelessWidget {
   /// derived from it. Off keys stay the neutral matte body.
   final Color? onColor;
 
+  /// One of a few choices: [on] is an outline instead of a fill. A fill is for
+  /// what can be heard, such as a mute.
+  final bool outlined;
+
   /// Painted in place of the text label. [label] stays the spoken name.
   final Widget? glyph;
 
@@ -243,6 +261,7 @@ class ConsoleKey extends StatelessWidget {
     this.semanticLabel,
     this.horizontalPadding = AppDesign.spaceMd,
     this.onColor,
+    this.outlined = false,
     this.glyph,
     this.expand = false,
     this.width,
@@ -253,7 +272,9 @@ class ConsoleKey extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    var skin = on && onColor != null
+    var skin = on && outlined
+        ? RubberKeySkin.outlined(p)
+        : on && onColor != null
         ? RubberKeySkin.filled(p, onColor!, p.inkOn(onColor!))
         : RubberKeySkin.resolve(p, tone: tone, on: on);
     if (foreground != null) {
@@ -331,6 +352,14 @@ class ConsoleKey extends StatelessWidget {
                               ? RubberKeySkin(
                                   fill: p.rowSurface,
                                   text: p.disabledText,
+                                )
+                              : on && outlined
+                              // What was chosen stays to be seen.
+                              ? RubberKeySkin(
+                                  fill: p.keyFill,
+                                  text: p.disabledText,
+                                  border: p.disabledText,
+                                  borderWidth: p.selectedWidth,
                                 )
                               : skin.disabled(p),
                           radius: radius,
