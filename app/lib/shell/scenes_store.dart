@@ -307,6 +307,9 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   }
 
   @override
+  bool get selectiveRecallOffered => engine.offers('layer_actions');
+
+  @override
   Future<SceneRecallMenu> sceneControls(String name, Object captured, {int? number}) {
     bool current() => _canRun && canRecall && captured == actionContext &&
         (number == null

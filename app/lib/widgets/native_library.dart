@@ -278,7 +278,10 @@ mixin _SlotActions {
 class NativeLibrarySection extends StatelessWidget with _SlotActions {
   @override
   final ScenesStore store;
-  const NativeLibrarySection({super.key, required this.store});
+
+  /// Opens the next and previous snapshot, where the mixer has them.
+  final VoidCallback? steps;
+  const NativeLibrarySection({super.key, required this.store, this.steps});
 
   Future<void> _confirm(
     BuildContext context,
@@ -706,8 +709,11 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
     return view.capacity == 1 ? '1 slot' : '${view.capacity} slots';
   }
 
-  Widget _header(BuildContext context, NativeLibraryVm? view) {
-    final palette = ConsolePalette.of(context);
+  @override
+  Widget build(BuildContext context) => InlineFeedbackScope(builder: _build);
+
+  Widget _build(BuildContext context) {
+    final view = store.nativeLibrary;
     final busy = store.nativeBusy;
     final hasSlots = view?.displaySlots.isNotEmpty == true;
     final hasBanks = view?.banks.isNotEmpty == true;
@@ -716,85 +722,65 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
     final summary = issue
         ? store.nativeNotice ?? 'Check details'
         : _summary(view);
-    return Row(children: [
-      Expanded(
-          child: Semantics(
-            button: true,
-            enabled: !busy,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: busy ? null : () => hasBanks
-                  ? _openBanks(context)
-                  : hasSlots
-                  ? _browse(context, view!)
-                  : _load(context, browse: true),
-              child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 48),
-                  child: Row(children: [
-                    const SizedBox(width: 4),
-                    Icon(Icons.storage_rounded,
-                        color: issue ? palette.amber : palette.accent, size: 21),
-                    const SizedBox(width: 12),
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                          Text(view?.label ?? 'Mixer snapshots',
-                              maxLines: 1, overflow: TextOverflow.ellipsis,
-                              style: AppDesign.text(color: palette.text,
-                                  weight: FontWeight.w600)),
-                          if (summary != null)
-                            Text(summary, maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: consoleTextStyle(
-                                        context, ConsoleTextRole.caption)
-                                    .copyWith(
-                                        color: issue ? palette.amber : palette.mutedText)),
-                        ])),
-                    if (hasSlots || hasBanks)
-                      Icon(Icons.chevron_right, color: palette.mutedText, size: 20),
-                  ]))))),
-      if (view != null || issue)
-        ConsoleIconButton(label: 'Snapshot details', onPressed: () => _details(context), child: Icon(issue ? Icons.warning_amber_rounded : Icons.info_outline,
-                size: 20, color: issue ? palette.amber : palette.mutedText)),
-      if (view != null && _actions(context, view).isNotEmpty)
-        Builder(
-          builder: (anchor) => ConsoleIconButton(
-            label: 'Snapshot actions',
-            onPressed: busy ? null : () => _more(anchor, view),
-            child: const Icon(Icons.more_horiz, size: 22),
-          ),
+    return ConsoleGroup(
+      title: view?.label ?? 'Mixer snapshots',
+      children: [
+        ConsoleBusyBar(busy: busy),
+        ConsoleNavigationTile(
+          label: summary ?? 'Show snapshots',
+          leading: issue
+              ? Icon(Icons.warning_amber_rounded,
+                  color: ConsolePalette.of(context).amber)
+              : null,
+          onTap: busy
+              ? null
+              : () => hasBanks
+                    ? _openBanks(context)
+                    : hasSlots
+                    ? _browse(context, view!)
+                    : _load(context, browse: true),
         ),
-      ConsoleIconButton(label: busy ? 'Cancel waiting' : 'Refresh snapshots', onPressed: busy ? store.cancelNativeAction : () => _load(context), child: Icon(busy ? Icons.close : Icons.refresh, size: 22)),
-    ]);
-  }
-
-  @override
-  Widget build(BuildContext context) => InlineFeedbackScope(builder: _build);
-
-  Widget _build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    final view = store.nativeLibrary;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: palette.well,
-        border: Border.all(color: palette.railBorder),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _header(context, view),
-          ConsoleBusyBar(busy: store.nativeBusy),
-        ],
-      ),
+        ConsoleKeys(
+          children: [
+            ConsoleKey(
+              label: busy ? 'Cancel' : 'Refresh',
+              semanticLabel: busy ? 'Cancel waiting' : 'Refresh snapshots',
+              icon: busy ? Icons.close : Icons.refresh,
+              expand: true,
+              onPressed: busy ? store.cancelNativeAction : () => _load(context),
+            ),
+            if (view != null || issue)
+              ConsoleKey(
+                label: 'Details',
+                semanticLabel: 'Snapshot details',
+                icon: Icons.info_outline,
+                expand: true,
+                onPressed: () => _details(context),
+              ),
+            if (view != null && _actions(context, view).isNotEmpty)
+              Builder(
+                builder: (anchor) => ConsoleKey(
+                  label: 'More',
+                  semanticLabel: 'Snapshot actions',
+                  icon: Icons.more_horiz,
+                  expand: true,
+                  onPressed: busy ? null : () => _more(anchor, view),
+                ),
+              ),
+            if (steps case final steps?)
+              ConsoleKey(
+                label: 'Snapshot steps',
+                icon: Icons.view_carousel_outlined,
+                expand: true,
+                onPressed: steps,
+              ),
+          ],
+        ),
+      ],
     );
   }
 
-  /// What this mixer offers beside its list. The card keeps its height, so
-  /// the shows under it stay in place when the mixer answers.
+  /// What this mixer offers beside its list.
   List<({String label, VoidCallback? run})> _actions(
     BuildContext context,
     NativeLibraryVm view,
@@ -803,10 +789,12 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
     VoidCallback direct(String op) =>
         () => store.nativeAction({'op': op}, store.nativeContext);
     return [
-      if (view.supports('store'))
+      if (writable && view.supports('store'))
         (
-          label: 'Save snapshot',
-          run: writable && view.slots.length < view.capacity
+          label: view.slots.length < view.capacity
+              ? 'Save snapshot'
+              : 'Save snapshot · no free place',
+          run: view.slots.length < view.capacity
               ? () => _confirm(
                   context,
                   {'op': 'store'},
@@ -815,27 +803,22 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                 )
               : null,
         ),
-      if (view.supports('capture'))
-        (
-          label: 'Save snapshot',
-          run: writable ? () => _capture(context) : null,
-        ),
-      if (view.banks.isEmpty)
+      if (writable && view.supports('capture'))
+        (label: 'Save snapshot', run: () => _capture(context)),
+      if (writable && view.supports('recall') && view.banks.isEmpty)
         if (view.guard['default_slot'] case final Object slot)
           (
             label: 'Recall Default',
-            run: writable && view.supports('recall')
-                ? () => _confirm(
-                    context,
-                    {'op': 'recall', 'slot': slot},
-                    'Recall Default?',
-                    'This resets the mixer to its default snapshot. Levels, routing and processing can change, also on channels in safe.',
-                  )
-                : null,
+            run: () => _confirm(
+              context,
+              {'op': 'recall', 'slot': slot},
+              'Recall Default?',
+              'This resets the mixer to its default snapshot. Levels, routing and processing can change, also on channels in safe.',
+            ),
           ),
       if (view.supports('read_show'))
         (label: 'Check current show', run: direct('read_show')),
-      if (view.supports('export_file'))
+      if (store.nativeWritable && view.supports('export_file'))
         (
           label: 'Save show file',
           run: () => _confirm(
@@ -845,7 +828,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
             'The stored show is copied from the mixer to this device. Unsaved edits are not in it, and an exact restore is not confirmed.',
           ),
         ),
-      if (view.supports('inspect_file'))
+      if (store.nativeWritable && view.supports('inspect_file'))
         (label: 'Open show file', run: store.importNativeFile),
       if (store.hasNativeFile)
         (label: 'Save file copy', run: store.exportNativeFile),
@@ -901,6 +884,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                       : SingleChildScrollView(
                           child: _DescriptorBanks(
                             view: view,
+                            writable: store.nativeWritable,
                             enabled: !store.nativeBusy,
                             onAction: (action) => store.nativeAction(
                               action,
@@ -1027,6 +1011,21 @@ class _SlotBrowserState extends State<_SlotBrowser> {
     });
   }
 
+  /// What can be done with the slot in [row], by operation.
+  Map<String, String> _entries(NativeLibraryVm view, Map<String, dynamic> row) =>
+      {
+        if (view.supports('recall')) 'recall': 'Recall',
+        if (view.supports('replace') && view.replaceUnavailable == null)
+          'replace': widget.policy.replaceLabel,
+        if (view.supports('set_scope') && view.hasScope(row))
+          'set_scope': 'Recall scope',
+        if (view.supports('rename')) 'rename': 'Rename',
+        if (view.supports('delete')) 'delete': 'Delete',
+      };
+
+  bool _acts(NativeLibraryVm view, Map<String, dynamic> row) =>
+      row['needs_review'] == true || _entries(view, row).isNotEmpty;
+
   Future<void> _choose(BuildContext anchor, Map<String, dynamic> row) async {
     final view = _view;
     if (_busy) return;
@@ -1043,14 +1042,8 @@ class _SlotBrowserState extends State<_SlotBrowser> {
       return;
     }
     final number = row['slot'];
-    final entries = <String, String>{
-      if (view.supports('recall')) 'recall': 'Recall',
-      if (view.supports('replace') || view.replaceUnavailable != null)
-        'replace': view.replaceUnavailable ?? widget.policy.replaceLabel,
-      if (view.supports('set_scope')) 'set_scope': 'Recall scope',
-      if (view.supports('rename')) 'rename': 'Rename',
-      if (view.supports('delete')) 'delete': 'Delete',
-    };
+    final entries = _entries(view, row);
+    if (!_acts(view, row)) return;
     final action = row['needs_review'] == true
         ? 'review_slot'
         : await showAnchoredMenu<String>(anchor, [
@@ -1062,14 +1055,9 @@ class _SlotBrowserState extends State<_SlotBrowser> {
             for (final entry in entries.entries)
               PopupMenuItem(
                   value: entry.key,
-                  enabled: switch (entry.key) {
-                    'set_scope' => view.hasScope(row),
-                    'replace' => view.replaceUnavailable == null,
-                    _ => true,
-                  },
                   child: Text(entry.value,
                       style: entry.key == 'delete'
-                          ? TextStyle(color: ConsolePalette.of(anchor).mute)
+                          ? TextStyle(color: ConsolePalette.of(anchor).readable(ConsolePalette.of(anchor).mute))
                           : null)),
           ]);
     if (!mounted || action == null || number == null) return;
@@ -1115,13 +1103,14 @@ class _SlotBrowserState extends State<_SlotBrowser> {
             final row = rows[index];
             final number = row['slot'];
             final preview = !writable && _view.connected && _view.hasScope(row);
-            final enabled = !_busy && (writable || preview);
+            final acts = writable && _acts(_view, row);
+            final enabled = !_busy && (acts || preview);
             return Semantics(
               button: true,
               enabled: enabled,
               label: 'Unnamed slot $number',
               child: InkWell(
-                onTap: !enabled ? null : writable
+                onTap: !enabled ? null : acts
                     ? () => _choose(anchor, row)
                     : () => widget.preview(row),
                 child: Center(
@@ -1145,36 +1134,42 @@ class _SlotBrowserState extends State<_SlotBrowser> {
     final palette = ConsolePalette.of(context);
     final rows = _displayRows();
     return Dialog(
-        insetPadding: const EdgeInsets.all(20),
+        insetPadding: const EdgeInsets.all(AppDesign.spaceLg),
         child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 460, maxHeight: 600),
             child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 8, 12),
+                // The icons at the right end bring space of their own.
+                padding: const EdgeInsets.fromLTRB(
+                    AppDesign.spaceMd,
+                    AppDesign.spaceXs,
+                    AppDesign.spaceMd - AppDesign.keyAir,
+                    AppDesign.spaceMd),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Row(children: [
                     Expanded(child: Semantics(
                         liveRegion: _notice != null,
-                        child: Text(_notice ?? view.label, maxLines: 1,
+                        child: ConsoleShrink(child: Text(_notice ?? view.label, maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleMedium))),
+                            style: Theme.of(context).textTheme.titleMedium)))),
                     if (view.readOnlyRefresh)
                       ConsoleIconButton(label: 'Refresh snapshots', onPressed: _busy ? null : _refresh, child: const Icon(Icons.refresh)),
                     ConsoleIconButton(label: 'Close', onPressed: () => Navigator.pop(context), child: const Icon(Icons.close)),
                   ]),
                   if (view.displaySlots.length > 8)
                     Padding(
-                        padding: const EdgeInsets.only(right: 8, bottom: 8),
+                        padding: const EdgeInsets.only(
+                            right: AppDesign.keyAir,
+                            bottom: AppDesign.spaceSm),
                         child: TextField(
                           onChanged: (value) => setState(
                               () => _query = value.trim().toLowerCase()),
                           decoration: const InputDecoration(
-                              prefixIcon: Icon(Icons.search),
+                              prefixIcon: ConsoleSearchIcon(),
                               hintText: 'Name or slot',
                               isDense: true),
                         )),
                   SizedBox(height: 2, child: _busy
                       ? const LinearProgressIndicator(minHeight: 2) : null),
-                  if (!writable) const Text('Read only'),
                   if (rows.isEmpty)
                     Padding(padding: const EdgeInsets.all(16),
                         child: Text(_query.isNotEmpty ? 'No matches'
@@ -1193,6 +1188,7 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                             final protected = row['write_warning'] != null;
                             final preview = view.connected && !writable &&
                                 !protected && view.hasScope(row);
+                            final acts = writable && _acts(view, row);
                             final name = row['name'] as String?;
                             final last = (view.guard['current'] ??
                                 view.guard['last_slot']) == number;
@@ -1203,7 +1199,7 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                                     ? 'Unnamed' : name;
                             return InkWell(
                                 onTap: _busy ? null
-                                    : writable ? () => _choose(anchor, row)
+                                    : acts ? () => _choose(anchor, row)
                                     : preview ? () => widget.preview(row) : null,
                                 child: SizedBox(
                                     height: 48,
@@ -1212,23 +1208,23 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                                           width: 42,
                                           child: Text('$number'.padLeft(2, '0'),
                                               style: TextStyle(color: palette.mutedText))),
-                                      Expanded(child: Text(title, maxLines: 1,
+                                      Expanded(child: ConsoleShrink(child: Text(title, maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
                                               color: protected ? palette.amber :
                                                   name?.isNotEmpty == true
-                                                      ? palette.text : palette.mutedText))),
+                                                      ? palette.text : palette.mutedText)))),
                                       if (last)
                                         Icon(Icons.check, color: palette.accent,
-                                            semanticLabel: 'Last loaded or saved', size: 20),
-                                      if (protected)
-                                        Icon(Icons.lock_outline, size: 18, color: palette.amber,
-                                            semanticLabel: 'Restricted'),
-                                      if (writable || preview)
-                                        Padding(padding: const EdgeInsets.symmetric(horizontal: 10),
+                                            semanticLabel: 'Last loaded or saved',
+                                            size: AppDesign.iconSize),
+                                      if (acts || preview)
+                                        Padding(padding: const EdgeInsets.symmetric(
+                                                horizontal: AppDesign.keyAir),
                                             child: Icon(preview ? Icons.chevron_right : Icons.more_horiz,
                                                 semanticLabel: preview ? 'View scope' : 'Actions',
-                                                color: palette.mutedText, size: 20)),
+                                                color: palette.mutedText,
+                                                size: AppDesign.iconSize)),
                                     ])));
                           })))),
                 ]))));
@@ -1288,7 +1284,10 @@ class _SlotNumbersState extends State<_SlotNumbers> {
 /// are local JSON copies, never desk USB images.
 class _DescriptorBanks extends StatelessWidget {
   final NativeLibraryVm view;
-  final bool enabled;
+
+  /// Whether this device may change the banks. [enabled] says whether it can
+  /// at the moment.
+  final bool writable, enabled;
   final Future<void> Function(Map<String, dynamic> action) onAction;
   final Future<void> Function(
     Map<String, dynamic> action,
@@ -1304,6 +1303,7 @@ class _DescriptorBanks extends StatelessWidget {
 
   const _DescriptorBanks({
     required this.view,
+    required this.writable,
     required this.enabled,
     required this.onAction,
     required this.onConfirm,
@@ -1366,7 +1366,7 @@ class _DescriptorBanks extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    bool writable = enabled && view.connected && view.complete;
+    final ready = enabled && view.connected && view.complete;
     TextStyle head = AppDesign.text(
       color: palette.text,
       weight: FontWeight.w700,
@@ -1387,7 +1387,7 @@ class _DescriptorBanks extends StatelessWidget {
     );
     ConsoleButton btn(String label, VoidCallback? onPressed) =>
         ConsoleButton(label: label, onPressed: onPressed);
-    VoidCallback? guard(VoidCallback fn) => writable ? fn : null;
+    VoidCallback? guard(VoidCallback fn) => ready ? fn : null;
 
     String rowLabel(NativeBankDescriptor bank, Map<String, dynamic> row) {
       final name = (row['name'] as String).isEmpty ? '(unnamed)' : row['name'];
@@ -1426,11 +1426,11 @@ class _DescriptorBanks extends StatelessWidget {
       final rename = bank.rename;
       final delete = bank.delete;
       return [
-        if (recall != null && view.supports(recall.op))
+        if (writable && recall != null && view.supports(recall.op))
           confirmed('Recall', recall),
-        if (rename != null && view.supports(rename.op))
+        if (writable && rename != null && view.supports(rename.op))
           btn('Rename', guard(() => _rename(context, bank, rename, row))),
-        if (delete != null && view.supports(delete.op))
+        if (writable && delete != null && view.supports(delete.op))
           confirmed('Delete', delete),
       ];
     }
@@ -1442,8 +1442,9 @@ class _DescriptorBanks extends StatelessWidget {
         if (view.banksNote != null) Text(view.banksNote!, style: sub),
         for (final bank in view.banks) ...[
           bankTitle(bank.title, '${bank.rows.length}'),
-          if ((bank.save != null && view.supports(bank.save!.op)) ||
-              (bank.add != null && view.supports(bank.add!.op)))
+          if (writable &&
+              ((bank.save != null && view.supports(bank.save!.op)) ||
+                  (bank.add != null && view.supports(bank.add!.op))))
             Padding(
               padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceSm),
               child: ConsoleActionGroup(
@@ -1479,7 +1480,8 @@ class _DescriptorBanks extends StatelessWidget {
               bankRow(rowLabel(bank, row), rowButtons(bank, row)),
           ],
         ],
-        if (view.copyForms.any((form) => view.supports(form.op)))
+        if (writable &&
+            view.copyForms.any((form) => view.supports(form.op)))
           ConsoleActionGroup(
             children: [
               for (final form in view.copyForms)
@@ -1533,7 +1535,7 @@ class _DescriptorBanks extends StatelessWidget {
                     await onAction({'op': archive.inspectOp, 'archive': doc});
                   }),
                 ),
-              if (view.supports(archive.importOp))
+              if (writable && view.supports(archive.importOp))
                 btn(
                   'Import a file',
                   guard(() async {

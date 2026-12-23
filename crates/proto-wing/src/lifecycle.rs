@@ -1,12 +1,12 @@
-//! Session lifecycle, correlated reads, discovery identity validation and meters.
-use crate::{
-    mapping::{mapping, root, Mapping, STRIPS, TOPOLOGY},
-    models,
-    WingDriver,
-};
+//! Connecting, identity, and reads that belong to one connection.
+use crate::{mapping::Mapping, models, WingDriver};
 use anyhow::{ensure, Context};
-use openfader_core::{MixerInfo, ParamUpdate, ParamValue, StripId};
-use openfader_transport::{discovery::parse_info_reply, OscSession};
+use openfader_core::{MixerInfo, ParamUpdate, ParamValue};
+use openfader_transport::{
+    discovery::parse_info_reply,
+    read_only::{Access, Traffic},
+    OscSession,
+};
 use rosc::OscType;
 use std::{
     sync::Arc,
@@ -18,25 +18,20 @@ pub(crate) struct Link {
     pub(crate) info: MixerInfo,
     pub(crate) facts: &'static models::ModelFacts,
     pub(crate) updates: JoinHandle<()>,
+    pub(crate) shared: Option<JoinHandle<()>>,
     pub(crate) meters: Option<openfader_transport::wing::WingMeterSession>,
+    pub(crate) gate_scales: crate::gain_reduction::GateScales,
 }
 impl Drop for Link {
     fn drop(&mut self) {
         self.updates.abort();
+        if let Some(shared) = &self.shared {
+            shared.abort();
+        }
     }
 }
 
 impl WingDriver {
-    pub fn meter_sample(&self) -> Option<openfader_transport::wing::WingMeterSample> {
-        self.link
-            .read()
-            .unwrap()
-            .as_ref()?
-            .meters
-            .as_ref()?
-            .latest()
-            .filter(|s| s.received.elapsed() < Duration::from_secs(1))
-    }
     pub(crate) fn session(&self) -> anyhow::Result<Arc<OscSession>> {
         self.link
             .read()
@@ -54,53 +49,9 @@ impl WingDriver {
     }
     pub(crate) async fn read(&self, m: &Mapping) -> anyhow::Result<ParamValue> {
         let session = self.session()?;
-        let generation = self.generation.load(std::sync::atomic::Ordering::Acquire);
-        let native_revision = self
-            .native_revision
-            .load(std::sync::atomic::Ordering::Acquire);
         let msg = self.shared_reads.read(&session, &m.path).await?;
         self.ensure_current(&session)?;
-        let value = if m.path.ends_with("/col")
-            && matches!(m.kind, crate::mapping::WireKind::Int(..))
-        {
-            let cached = self.color_domains.lock().unwrap().get(&m.path).copied();
-            let (min, max) = match cached {
-                Some(domain) => domain,
-                None => {
-                    let def = self.parameter_definition(&m.path).await?;
-                    let crate::native::Kind::Integer { min, max } = def.kind else {
-                        anyhow::bail!("WING: color definition is not integer");
-                    };
-                    self.ensure_current(&session)?;
-                    let mut domains = self.color_domains.lock().unwrap();
-                    ensure!(
-                        self.generation.load(std::sync::atomic::Ordering::Acquire) == generation
-                            && self
-                                .native_revision
-                                .load(std::sync::atomic::Ordering::Acquire)
-                                == native_revision,
-                        "WING: session or native state changed during color definition read"
-                    );
-                    domains.insert(m.path.clone(), (min, max));
-                    (min, max)
-                }
-            };
-            let value = Mapping {
-                path: m.path.clone(),
-                kind: crate::mapping::WireKind::Int(min, max),
-                model: None,
-            }
-            .decode(&msg)?;
-            if let ParamValue::Float(v) = value {
-                ensure!(
-                    (1.0..=12.0).contains(&v),
-                    "WING: color {v} is outside the curated palette; use native console controls"
-                );
-            }
-            value
-        } else {
-            m.decode(&msg)?
-        };
+        let value = m.decode(&msg)?;
         *self.last_control.lock().unwrap() = Some(Instant::now());
         Ok(value)
     }
@@ -156,16 +107,27 @@ impl WingDriver {
     fn drop_link(&self) {
         self.generation
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        self.color_domains.lock().unwrap().clear();
         self.link.write().unwrap().take();
+        self.key_listen.reset();
+        self.shared.end();
         *self.last_control.lock().unwrap() = None;
     }
-    pub(crate) async fn connect_session(&self, addr: &str) -> anyhow::Result<()> {
+    /// Connect over a session that refuses everything but reads.
+    pub async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<Traffic>> {
+        self.connect_session(addr, Access::ReadOnly).await
+    }
+
+    pub(crate) async fn connect_session(
+        &self,
+        addr: &str,
+        access: Access,
+    ) -> anyhow::Result<Arc<Traffic>> {
         let _guard = self.lifecycle.lock().await;
         let peer = openfader_transport::resolve_peer(addr, 2223)?;
         // WING allows ONE global OSC event subscriber, so use query polling
         // by default: connecting must not steal another client's subscription.
-        let session = Arc::new(OscSession::connect(peer, None).await?);
+        let session = Arc::new(OscSession::connect_as(peer, None, access).await?);
+        let traffic = session.traffic();
         session.retry_reads();
         let response = session
             .query_timeout("/?", Duration::from_secs(2))
@@ -183,6 +145,8 @@ impl WingDriver {
         let facts = models::facts(&model)
             .with_context(|| openfader_core::unsupported_model("WING", &model))?;
         // A refused mixer must not end the session that is in use.
+        self.rta.stop().await;
+        self.stop_signals().await;
         self.drop_link();
         let fields: Vec<_> = raw.split(',').collect();
         let info = MixerInfo {
@@ -194,108 +158,67 @@ impl WingDriver {
         let mut received = session.subscribe_received_updates();
         let tx = self.updates.clone();
         let last_control = self.last_control.clone();
-        let offered = crate::catalogue::capabilities_for(&info.firmware);
+        let firmware = info.firmware.clone();
+        let gate_scales = crate::gain_reduction::GateScales::default();
+        let reported_gates = gate_scales.clone();
+        let note_shared = self.note_shared();
         let updates = tokio::spawn(async move {
+            let told = crate::told::told_by_address(&firmware);
             loop {
                 let (at, msg) = match received.recv().await {
                     Ok(v) => v,
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(_) => break,
                 };
-                // The foreground query path performs model checks. Only
-                // unambiguous, model-independent events enter the push plane.
-                for strip in 0..STRIPS as u16 {
-                    let Ok((r, _)) = root(StripId(strip)) else {
-                        continue;
-                    };
-                    if !msg.addr.starts_with(&format!("{r}/")) {
-                        continue;
+                reported_gates.note(&msg);
+                note_shared(at, &msg);
+                for (strip, id, m) in told.get(&msg.addr).into_iter().flatten() {
+                    if let Ok(value) = m.decode(&msg) {
+                        *last_control.lock().unwrap() = Some(at);
+                        let _ = tx.send(ParamUpdate {
+                            received_at: at,
+                            strip: *strip,
+                            param: (*id).into(),
+                            value,
+                        });
                     }
-                    for &id in offered {
-                        if let Ok(m) = mapping(StripId(strip), id) {
-                            if m.model.is_none() && m.path == msg.addr {
-                                if let Ok(value) = m.decode(&msg) {
-                                    *last_control.lock().unwrap() = Some(at);
-                                    let _ = tx.send(ParamUpdate {
-                                        received_at: at,
-                                        strip: StripId(strip),
-                                        param: id.into(),
-                                        value,
-                                    });
-                                }
-                            }
-                        }
-                    }
-                    break;
                 }
             }
         });
-        let meters = match openfader_transport::wing::WingMeterSession::connect(
-            std::net::SocketAddr::new(peer.ip(), 2222),
-            meter_specs(),
-        )
-        .await
-        {
+        let meters = match crate::meters::connect(peer, &session).await {
             Ok(meters) => Some(meters),
             Err(error) => {
                 openfader_core::diagnostic!("WING: native meters unavailable: {error}");
                 None
             }
         };
+        let generation = self
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        self.shared.begin(generation, &info.addr);
+        // A connection that only reads offers nothing to change.
+        let shared = (access == Access::Full).then(|| {
+            let desk = crate::shared::SharedDesk::new(session.clone(), self.shared_defs.clone());
+            tokio::spawn(self.shared.clone().follow(desk, generation))
+        });
+        self.start_rta(session.clone(), peer, generation);
         *self.link.write().unwrap() = Some(Link {
             session,
             info,
             facts,
             updates,
+            shared,
             meters,
+            gate_scales,
         });
         *self.last_control.lock().unwrap() = Some(Instant::now());
-        Ok(())
-    }
-    pub(crate) async fn refresh_meter_streams(&self) -> anyhow::Result<()> {
-        let _guard = self.lifecycle.lock().await;
-        let addr = {
-            let mut link = self.link.write().unwrap();
-            let link = link.as_mut().context("WING: not connected")?;
-            link.meters.take();
-            openfader_transport::resolve_peer(&link.info.addr, 2223)?
-        };
-        let meters = openfader_transport::wing::WingMeterSession::connect(
-            std::net::SocketAddr::new(addr.ip(), 2222),
-            meter_specs(),
-        )
-        .await?;
-        self.link
-            .write()
-            .unwrap()
-            .as_mut()
-            .context("WING: not connected")?
-            .meters = Some(meters);
-        Ok(())
+        Ok(traffic)
     }
     pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
+        self.rta.stop().await;
+        self.stop_signals().await;
         self.drop_link();
         Ok(())
     }
-}
-
-fn meter_specs() -> Vec<openfader_transport::wing::WingMeterSpec> {
-    TOPOLOGY
-        .iter()
-        .enumerate()
-        .flat_map(|(family, f)| {
-            // The published native meter table exposes DCA 1–8 only,
-            // although all 16 DCA strips remain controllable.
-            let count = if f.key == "dca" {
-                f.count.min(8)
-            } else {
-                f.count
-            };
-            (0..count).map(move |index| openfader_transport::wing::WingMeterSpec {
-                token: 0xa0 + family as u8,
-                index: index as u8,
-            })
-        })
-        .collect()
 }

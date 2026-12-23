@@ -96,7 +96,6 @@ mixin _AppStoreMeters on _AppStoreContext {
       _setMeterLevel(_meters[i], lv);
       final ch = engine.strips[i].ch;
       final tap = _taps.putIfAbsent(ch, () => BridgeTap());
-      final db = _linToDb(lv);
       if (lv.isNaN) {
         _setMeterLevel(tap.db, double.nan);
         _setMeterLevel(tap.peakDb, double.nan);
@@ -104,6 +103,11 @@ mixin _AppStoreMeters on _AppStoreContext {
         _peakAtMs.remove(ch);
         continue;
       }
+      // Below the scale every level looks the same, so noise there must not
+      // paint the ladders again.
+      final db = lv > 0
+          ? math.max(bridgeFloorDb, _linToDb(lv))
+          : double.negativeInfinity;
       _setMeterLevel(tap.db, db);
       final prevPeak = tap.peakDb.value;
       if (!prevPeak.isFinite || db > prevPeak) {
@@ -111,7 +115,8 @@ mixin _AppStoreMeters on _AppStoreContext {
         _peakAtMs[ch] = nowMs;
       } else if (nowMs - (_peakAtMs[ch] ?? nowMs) > 1200) {
         // ~12 dB/s peak fall after a 1.2 s hold.
-        tap.peakDb.value = prevPeak - 1.0;
+        tap.peakDb.value =
+            math.max(prevPeak - 1.0, math.max(db, bridgeFloorDb));
       }
       tap.clip.value = db.isFinite && db >= -0.5;
     }
@@ -140,7 +145,10 @@ mixin _AppStoreMeters on _AppStoreContext {
   void _syncSelectedChannelMeters() {
     final ci = engine.strips.indexWhere((s) => s.ch == _channel);
     final lv = ci >= 0 && ci < _meters.length ? _meters[ci].value : double.nan;
-    _setMeterLevel(_levelDb, _linToDb(lv));
+    // The dynamics graphs end at or above this level. Noise below it would
+    // build them again with the same picture.
+    _setMeterLevel(
+        _levelDb, lv.isNaN ? double.nan : math.max(-90.0, _linToDb(lv)));
     _automixGain.value = engine.freshAutomixGain(_channel);
     for (final entry in _stripAutomixGains.entries) {
       entry.value.value = engine.freshAutomixGain(entry.key);
@@ -231,25 +239,6 @@ mixin _AppStoreMeters on _AppStoreContext {
   ValueNotifier<double> get masterMeter => _masterMeter;
 
   // ------------------------------------------------------------------
-  @override
-  List<DestinationControlVm> get monitorControls => List.unmodifiable(
-    engine.destinationControls.where((row) => row.surface == 'output_monitor'),
-  );
-
-  @override
-  bool monitorControlIsCurrent(DestinationControlVm control) =>
-      control.surface == 'output_monitor' &&
-      control.authority == 'verified' &&
-      !_destinationHasPending(control.target) &&
-      destinationControlIsCurrent(control);
-
-  @override
-  Future<String?> setMonitorControl(
-          DestinationControlVm control, double value) =>
-      monitorControlIsCurrent(control)
-          ? setDestinationControl(control, value)
-          : Future.value('Monitor settings changed.');
-
   // MetersStore
   // ------------------------------------------------------------------
   @override
@@ -258,28 +247,8 @@ mixin _AppStoreMeters on _AppStoreContext {
   @override
   bool get demo => _demo;
 
-  int _measuredStrips = 0;
-
-  /// Some mixers send no level for a DCA, which has no signal of its own.
-  bool _measured(int index, Strip strip) =>
-      index < _measuredStrips ||
-      _measuredStrips == 0 ||
-      engine.outputMeterTargets.contains(strip.key) ||
-      !engine.topology.any(
-        (family) =>
-            family['kind'] == 'dca' &&
-            strip.ch >= (family['first'] as num) &&
-            strip.ch < (family['first'] as num) + (family['count'] as num),
-      );
-
   @override
   List<BridgeGroup> get groups {
-    final measured = engine.meters.length;
-    // Without a stream for a moment the page stays as it is.
-    if (measured != 0 && measured != _measuredStrips) {
-      _measuredStrips = measured;
-      _groupsCache = null;
-    }
     final cached = _groupsCache;
     if (cached != null) return cached;
     BridgeLadder ladder(Strip strip) {
@@ -293,26 +262,39 @@ mixin _AppStoreMeters on _AppStoreContext {
           sub: named ? tag : '');
     }
     final built = (!_online || engine.strips.isEmpty)
-        ? const [
-            BridgeGroup(
-              key: 'in',
-              title: 'Channels',
-              ladders: [],
-              collapsedReason: 'offline',
-            ),
-          ]
-        : List<BridgeGroup>.unmodifiable([
-            BridgeGroup(
-              key: 'in',
-              title: 'Channels',
-              ladders: [
-                for (final (i, s) in engine.strips.indexed)
-                  if (engine.hasConnector(s.ch) && _measured(i, s)) ladder(s),
-              ],
-            ),
-          ]);
+        ? const <BridgeGroup>[]
+        : _bridgeGroups(ladder);
     _groupsCache = built;
     return built;
+  }
+
+  /// A bank for each kind of strip, in the order of the mixer.
+  List<BridgeGroup> _bridgeGroups(BridgeLadder Function(Strip) ladder) {
+    final banks = <String, List<BridgeLadder>>{};
+    for (final strip in engine.strips) {
+      if (!engine.hasConnector(strip.ch) || !engine.hasMeter(strip.ch)) {
+        continue;
+      }
+      final family = engine.topology.where((family) {
+        final first = (family['first'] as num?)?.toInt() ?? 0;
+        final count = (family['count'] as num?)?.toInt() ?? 0;
+        return strip.ch >= first && strip.ch < first + count;
+      }).firstOrNull;
+      final title = switch (family?['kind']) {
+        'in' || null => 'Channels',
+        'bus' => 'Buses',
+        'mtx' => 'Matrices',
+        'main' => 'Main',
+        // Without its numbers, which stand under the meters.
+        _ => '${family?['label'] ?? 'Channels'}'
+            .replaceFirst(RegExp(r'\s+\d+\s*-\s*\d+$'), ''),
+      };
+      banks.putIfAbsent(title, () => []).add(ladder(strip));
+    }
+    return List.unmodifiable([
+      for (final MapEntry(key: title, value: ladders) in banks.entries)
+        BridgeGroup(key: title, title: title, ladders: ladders),
+    ]);
   }
 
   @override
@@ -436,7 +418,10 @@ mixin _AppStoreMeters on _AppStoreContext {
       return false;
     }
     final settings = rtaSettings;
-    return settings.isNotEmpty && settings.every(_accessDestinationAllowed);
+    // A provider without shared settings still lets a client pick the source.
+    return settings.isEmpty
+        ? accessFamilyAllowed(AccessFamily.masterDsp)
+        : settings.every(_accessDestinationAllowed);
   }
 
   @override
@@ -710,6 +695,10 @@ mixin _AppStoreMeters on _AppStoreContext {
 
   @override
   ValueNotifier<double> get levelDb => _levelDb;
+
+  @override
+  ValueListenable<double>? get inputLevelDb =>
+      engine.metersInput(_channel) ? _levelDb : null;
 
   @override
   ValueNotifier<List<double>> get spectrum => _spectrum;

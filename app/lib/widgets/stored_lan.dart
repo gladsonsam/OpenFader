@@ -165,7 +165,7 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
                   else
                     ..._confirmation(snapshot, review, palette),
                   if (!snapshot.editable)
-                    const Text('Read only. Guarded changes are unavailable.')
+                    const Text('Read only')
                   else if (error != null)
                     Text(
                       error,
@@ -201,7 +201,7 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
                   onPressed: error != null || (!changed && !snapshot.canApply)
                       ? null
                       : () {
-                          FocusScope.of(context).unfocus();
+                          dropFieldFocus(context);
                           setState(() => _review = values);
                         },
                 )
@@ -332,7 +332,7 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
           ],
         ),
       ] else
-        const Text('Store only. Apply is unavailable.'),
+        const Text('Stores the settings. They are not applied from here.'),
     ];
   }
 }

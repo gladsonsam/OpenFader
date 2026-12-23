@@ -13,11 +13,13 @@ class MixerIdentityRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final name = store.currentMixerName;
     final model = store.currentMixerModel;
-    final reason = store.mixerNameUnavailable;
+    final offered = store.mixerNameOffered;
+    final reason = offered ? store.mixerNameUnavailable : null;
     return ConsolePreferenceRow(
       label: name.isEmpty ? 'Mixer name' : name,
       description: reason ?? (model.isEmpty || model == name ? null : model),
-      trailing: ConsoleIconButton(
+      endAir: offered ? AppDesign.keyAir : 0,
+      trailing: !offered ? const SizedBox.shrink() : ConsoleIconButton(
         label: 'Rename mixer',
         onPressed: reason != null
             ? null

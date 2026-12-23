@@ -8,18 +8,22 @@ import 'package:flutter/services.dart';
 
 import 'boot/boot_controller.dart';
 import 'boot/browser_connection_gate.dart';
+import 'boot/browser_session.dart';
 import 'engine_protocol.dart';
 import 'boot/launch_screen.dart';
 import 'boot/host_transport.dart';
 import 'core/join_link.dart';
 import 'core/timings.dart';
 import 'desktop/desktop_integration.dart';
+import 'desktop/page_windows.dart';
 import 'settings/prefs.dart';
 import 'settings/recents.dart';
 import 'shell/app_router.dart';
 import 'shell/connection_store.dart';
 import 'shell/last_view.dart';
 import 'shell/last_view_screen.dart';
+import 'mixer/components/bar_status.dart';
+import 'shell/page_window_shell.dart';
 import 'theme.dart';
 import 'ui/console.dart';
 
@@ -27,12 +31,19 @@ Future<void> main(List<String> arguments) async {
   Timings.mark('main');
   WidgetsFlutterBinding.ensureInitialized();
   Timings.watchFrames();
+  if (PageWindowLink.asked(arguments)) {
+    final link = await PageWindowLink.join(arguments);
+    await _readSettings();
+    return runApp(OpenfaderApp(home: PageWindowGate(link: link)));
+  }
   if (!kIsWeb) {
     WidgetsBinding.instance.addObserver(_joinLinks);
     _joinLinks.take(
       WidgetsBinding.instance.platformDispatcher.defaultRouteName,
     );
   }
+  // Before the app writes its own page into the address.
+  final joinSecret = kIsWeb ? takeBrowserJoinSecret() : null;
   final settings = _readSettings();
   // The engine starts while the first page is drawn.
   final boot = kIsWeb ? null : BootController(settings: settings);
@@ -44,7 +55,14 @@ Future<void> main(List<String> arguments) async {
   Timings.mark('settings-read');
   final lastView = kIsWeb ? null : await LastView.openLast();
   Timings.markFrame('first-frame');
-  runApp(OpenfaderApp(desktop: desktop, boot: boot, lastView: lastView));
+  runApp(
+    OpenfaderApp(
+      desktop: desktop,
+      boot: boot,
+      lastView: lastView,
+      joinSecret: joinSecret,
+    ),
+  );
   if (desktop != null) {
     // Restore visibility after native window restoration and the first Flutter
     // frame, so a previously hidden or minimized window cannot strand startup.
@@ -84,7 +102,20 @@ class OpenfaderApp extends StatelessWidget {
   final DesktopIntegration? desktop;
   final BootController? boot;
   final LastView? lastView;
-  const OpenfaderApp({super.key, this.desktop, this.boot, this.lastView});
+
+  /// Of the code that opened this page in a browser.
+  final String? joinSecret;
+
+  /// In place of the whole app, in a window for one page.
+  final Widget? home;
+  const OpenfaderApp({
+    super.key,
+    this.desktop,
+    this.boot,
+    this.lastView,
+    this.joinSecret,
+    this.home,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -93,10 +124,13 @@ class OpenfaderApp extends StatelessWidget {
       builder: (context, _) {
         final density = switch (PrefsService.instance.interfaceSize) {
           'compact' => VisualDensity.compact,
-          'large' => VisualDensity.comfortable,
+          'large' || 'larger' || 'largest' => VisualDensity.comfortable,
           _ => VisualDensity.standard,
         };
-        ThemeData theme(Brightness brightness, {bool contrast = false}) =>
+        final brightness = PrefsService.instance.appearance == 'light'
+            ? Brightness.light
+            : Brightness.dark;
+        ThemeData theme({bool contrast = false}) =>
             u4Theme(
               brightness: brightness,
               accent: PrefsService.instance.accent,
@@ -107,20 +141,14 @@ class OpenfaderApp extends StatelessWidget {
           navigatorKey: desktop?.navigatorKey,
           title: 'OpenFader',
           debugShowCheckedModeBanner: false,
-          theme: theme(Brightness.light),
-          darkTheme: theme(Brightness.dark),
+          theme: theme(),
           // Asked for by the device.
-          highContrastTheme: theme(Brightness.light, contrast: true),
-          highContrastDarkTheme: theme(Brightness.dark, contrast: true),
-          themeMode: switch (PrefsService.instance.appearance) {
-            'light' => ThemeMode.light,
-            'system' => ThemeMode.system,
-            _ => ThemeMode.dark,
-          },
+          highContrastTheme: theme(contrast: true),
           themeAnimationDuration: Duration.zero,
           builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-            value: Theme.of(context).brightness == Brightness.light
+            value: brightness == Brightness.light
                 ? SystemUiOverlayStyle.dark.copyWith(
+                    systemNavigationBarIconBrightness: Brightness.dark,
                     systemNavigationBarColor: Theme.of(context)
                         .scaffoldBackgroundColor,
                   )
@@ -130,7 +158,11 @@ class OpenfaderApp extends StatelessWidget {
                   ),
             child: MediaQuery(
               data: MediaQuery.of(context).copyWith(
-                textScaler: TextScaler.linear(PrefsService.instance.textScale),
+                textScaler: TextScaler.linear(
+                  PrefsService.instance.textScaleWith(
+                    MediaQuery.textScalerOf(context).scale(16) / 16,
+                  ),
+                ),
               ),
               child: CallbackShortcuts(
                 bindings: {
@@ -153,9 +185,14 @@ class OpenfaderApp extends StatelessWidget {
               ),
             ),
           ),
-          home: kIsWeb
-              ? BrowserConnectionGate(connected: (host) => BootGate(api: host))
-              : BootGate(desktop: desktop, boot: boot, lastView: lastView),
+          home:
+              home ??
+              (kIsWeb
+                  ? BrowserConnectionGate(
+                      joinSecret: joinSecret,
+                      connected: (host) => BootGate(api: host),
+                    )
+                  : BootGate(desktop: desktop, boot: boot, lastView: lastView)),
         );
       },
     );
@@ -186,14 +223,17 @@ class _BootGateState extends State<BootGate> {
   /// The app once it has started. It stays in this place, so that a page from
   /// memory above it is drawn once.
   Widget? _shell;
-  late final _note = ValueNotifier<LastViewNote?>(
+  late final _status = BarStatusSource(
     widget.lastView == null
         ? null
-        : LastViewNote.connecting(
-            RecentMixers.nameOf(PrefsService.instance.lastMixerAddr),
+        : BarStatus(
+            name: RecentMixers.nameOf(PrefsService.instance.lastMixerAddr),
           ),
   );
-  final _opened = Stopwatch()..start();
+
+  /// The page from memory stays as it is for a mixer that answers in this
+  /// time. On a slow device the shell takes time from the connection.
+  static const _calm = Duration(milliseconds: 1500);
 
   /// The app did not start. The launch screen says why, also over a saved view.
   late bool _failed = _boot.error != null;
@@ -201,7 +241,7 @@ class _BootGateState extends State<BootGate> {
   /// One widget for as long as it is shown, so that it is built once.
   late final _view = widget.lastView == null
       ? null
-      : LastViewScreen(view: widget.lastView!, note: _note);
+      : LastViewScreen(view: widget.lastView!, status: _status);
 
   @override
   void initState() {
@@ -237,21 +277,27 @@ class _BootGateState extends State<BootGate> {
     if (_boot.done && !_navigated && api != null && store != null) {
       _navigated = true;
       // The mixer answers while the app builds its first page.
-      final views = LastViewRecorder(store);
-      final connection = await ShellConnectionStore.openLast(api, store);
+      final opened = _boot.takeOpened();
+      final views = opened?.views ?? LastViewRecorder(store);
+      final connection = opened == null
+          ? await ShellConnectionStore.openLast(api, store)
+          : opened.connection;
       final view = widget.lastView;
-      if (view != null) {
-        // The page from memory stays as it is, for a mixer that answers soon.
-        await connection?.opened(LastViewNote.calm);
+      if (view != null && connection != null) {
+        // What is in sight is read before the rest.
+        store.showStrips(view.store.stripsOnScreen);
+        void follow() => _status.advance(connection.opening.value);
+        follow();
+        connection.opening.addListener(follow);
+        await connection.opened(_calm);
+        if (mounted) connection.opening.removeListener(follow);
       }
       if (!mounted) {
         connection?.dispose();
         return views.dispose();
       }
-      final arrived = connection?.arrived == true;
       widget.desktop?.detach(this);
       setState(() {
-        if (arrived) _note.value = null;
         _shell = AppShell(
           desktop: widget.desktop,
           api: api,
@@ -260,20 +306,18 @@ class _BootGateState extends State<BootGate> {
           isRealEngine: _boot.isRealEngine,
           connection: connection,
           views: views,
-          lastView: arrived ? null : view,
-          lastViewNote: view == null || arrived ? null : _note,
+          // The shell knows when all of the page has been read.
+          lastView: view,
+          viewStatus: view == null ? null : _status,
         );
       });
-      if (arrived) unawaited(view?.disposeLater());
-    } else if (_shell == null && _opened.elapsed > LastViewNote.calm) {
-      _note.value = _note.value?.at(_boot.status, _boot.progress);
     }
   }
 
   @override
   void dispose() {
     if (_shell == null) widget.desktop?.detach(this);
-    _note.dispose();
+    _status.dispose();
     _boot.removeListener(_onBoot);
     _boot.dispose();
     super.dispose();
@@ -297,13 +341,13 @@ class _BootGateState extends State<BootGate> {
           ),
         if (_view != null && !_failed)
           ValueListenableBuilder(
-            valueListenable: _note,
-            builder: (context, note, view) =>
-                note == null ? const SizedBox.shrink() : view!,
+            valueListenable: _status.at,
+            builder: (context, status, view) =>
+                status == null ? const SizedBox.shrink() : view!,
             child: _view,
           ),
-        // It would lie over the toolbar of a page from memory.
-        if (widget.desktop != null && _shell == null && (_view == null || _failed))
+        // While the app starts it could not quit yet.
+        if (widget.desktop != null && _shell == null && _failed)
           Positioned(
             top: 8,
             right: 8,

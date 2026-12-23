@@ -38,7 +38,7 @@ class _HoldToEditState extends State<HoldToEdit> {
   Widget build(BuildContext context) => !widget.controller.canHoldToEdit
       ? widget.child
       : Semantics(
-          onLongPressHint: 'Edit layout',
+          onLongPressHint: 'Edit mixer',
           onLongPress: widget.onEdit,
           child: Listener(
             onPointerDown: (event) => _pointer = event.pointer,

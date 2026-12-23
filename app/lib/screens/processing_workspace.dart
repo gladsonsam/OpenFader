@@ -5,6 +5,9 @@ class _ProcessingButton extends StatelessWidget {
   final String? detail, semanticsLabel;
   final bool active;
   final bool? enabled;
+
+  /// Paints the key as wide as its place, so that keys in a row end in line.
+  final bool fill;
   final double fontSize;
   final VoidCallback? onTap;
   const _ProcessingButton(
@@ -13,6 +16,7 @@ class _ProcessingButton extends StatelessWidget {
       this.semanticsLabel,
       this.active = false,
       this.enabled,
+      this.fill = false,
       this.fontSize = AppDesign.body,
       this.onTap});
   @override
@@ -26,10 +30,11 @@ class _ProcessingButton extends StatelessWidget {
           toggle: active,
           on: active,
           tone: ConsoleKeyTone.accent,
+          expand: fill,
           onPressed: usable ? onTap : null);
     }
     final skin = active
-        ? RubberKeySkin.filled(p, p.accent, p.onAccent)
+        ? RubberKeySkin.filled(p, p.accentFill, p.onAccent)
         : RubberKeySkin.off(p);
     final text = active
         ? p.onAccent
@@ -67,143 +72,212 @@ class _ProcessingButton extends StatelessWidget {
   }
 }
 
+/// A name and its control on one line, in the columns of the sliders.
+class _ValueRow extends StatelessWidget {
+  final String label;
+  final Widget child;
+  const _ValueRow({required this.label, required this.child});
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        SizedBox(
+            width: AppDesign.inlineLabelWidth,
+            child: ExcludeSemantics(
+                child: ConsoleText(label,
+                    role: ConsoleTextRole.body,
+                    tone: ConsoleTextTone.muted,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis))),
+        const SizedBox(width: AppDesign.spaceSm),
+        Expanded(child: child),
+      ]);
+}
+
+/// The value of a choice. A tap opens the others.
+class _ValueKey extends StatelessWidget {
+  final String label, value;
+  final bool linked;
+  final VoidCallback? onTap;
+  const _ValueKey(
+      {required this.label,
+      required this.value,
+      required this.onTap,
+      this.linked = false});
+
+  @override
+  Widget build(BuildContext context) => ConsoleKey(
+      expand: true,
+      label: value,
+      semanticLabel: '$label, $value',
+      horizontalPadding: AppDesign.spaceSm,
+      glyph: Row(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(
+            child: ConsoleShrink(child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis))),
+        if (linked) const _LinkedEditIcon(),
+        const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
+      ]),
+      onPressed: onTap);
+}
+
 // Focus-aware sliders hand typed entry to the page's topbar.
 
 /// EQ, Gate and Compressor share this frame, so switching between them moves
 /// nothing. The graph is sized from the page alone, never from what is below.
 class _ProcessorFrame extends StatelessWidget {
-  final Widget graph, controls;
+  final Widget graph;
+  final String title;
+  final bool on;
 
-  /// The on key, and a key at the far end of the row under the graph.
-  final Widget power;
+  /// Null where the mixer has no switch for it.
+  final VoidCallback? onToggle;
+
+  /// A key after the presets.
   final Widget? end;
   final ProcessorPresetKind presets;
   final ChannelStore store;
 
+  /// Under the graph, or beside it on a phone on its side. Each is a surface of
+  /// its own.
+  final List<Widget> panels;
+
   /// What the graph cannot show, below everything else.
   final String? note;
-  final bool dimmed;
   const _ProcessorFrame({
     required this.store,
     required this.graph,
-    required this.power,
+    required this.title,
+    required this.on,
+    required this.onToggle,
     this.end,
     required this.presets,
-    required this.controls,
+    this.panels = const [],
     this.note,
-    this.dimmed = false,
   });
 
-  static const footerHeight = AppDesign.touchTarget + AppDesign.spaceSm + 1;
+  /// Half of the page, so the controls below stay in reach.
+  static double graphHeight(double page) =>
+      math.max(AppDesign.touchTarget * 4, page * .5 - AppDesign.controlBarMinHeight);
 
-  /// Just over half of the page, so the controls below stay in reach.
-  static double cardHeight(double page) =>
-      math.max(AppDesign.touchTarget * 4 + footerHeight, page * .54);
+  static double _headHeight(BuildContext context) =>
+      math.max(AppDesign.controlHeight, ConsoleSectionRow.heightOf(context));
+
+  /// The switch and name of the processor over its graph.
+  Widget _head(BuildContext context) => SizedBox(
+    height: _headHeight(context),
+    child: Padding(
+      // In line with the panels below. The icons bring room of their own.
+      padding: const EdgeInsets.only(
+        left: AppDesign.spaceMd,
+        right: AppDesign.spaceXs,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onTap: onToggle,
+              child: Row(
+                spacing: AppDesign.spaceSm,
+                children: [
+                  if (onToggle case final toggle?)
+                    ConsoleSwitch(
+                      label: title,
+                      value: on,
+                      onChanged: (_) => toggle(),
+                    ),
+                  Expanded(
+                    child: ConsoleText(
+                      title,
+                      role: ConsoleTextRole.sectionTitle,
+                      maxLines: 1,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Builder(
+            builder: (context) => ConsoleIconButton(
+              label: 'Presets',
+              onPressed: () => showProcessorPresetLibrary(
+                context,
+                store,
+                presets,
+                store.capturePresetTarget(presets),
+              ),
+              child: const Icon(
+                Icons.folder_outlined,
+                size: AppDesign.iconSize,
+              ),
+            ),
+          ),
+          ?end,
+        ],
+      ),
+    ),
+  );
+
+  Widget _graphPanel(BuildContext context, double height) => ConsoleSections(
+    children: [
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _head(context),
+          SizedBox(
+            height: height,
+            child: Opacity(
+              opacity: on ? 1 : ConsolePalette.of(context).dimmed(.55),
+              child: graph,
+            ),
+          ),
+        ],
+      ),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
-      final p = ConsolePalette.of(context);
-      final size = ConsoleDensity.of(context).largeTargets
-          ? ConsoleKeySize.regular
-          : ConsoleKeySize.compact;
-      const keyWidth = AppDesign.touchTarget * 2;
-      final short =
-          bounds.maxWidth < keyWidth * 4 + AppDesign.spaceMd * 2;
+      final page = bounds.minHeight;
+      final sideways = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
+      final gap = sideways ? AppDesign.spaceSm : AppDesign.spaceMd;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: gap,
         children: [
-          SizedBox(
-            height: cardHeight(bounds.minHeight),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: p.panel,
-                borderRadius: AppDesign.radius,
-                border: Border.all(color: p.linePanel),
-              ),
-              child: ClipRRect(
-                borderRadius: AppDesign.radius,
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: Opacity(
-                        opacity: dimmed && !p.isLight ? .55 : 1,
-                        child: graph,
-                      ),
+          if (sideways)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: gap,
+              children: [
+                Expanded(
+                  child: _graphPanel(
+                    context,
+                    math.max(
+                      AppDesign.touchTarget * 3,
+                      page - _headHeight(context),
                     ),
-                    Container(
-                      height: footerHeight,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppDesign.spaceMd,
-                      ),
-                      decoration: BoxDecoration(
-                        border: Border(top: BorderSide(color: p.linePanel)),
-                      ),
-                      child: Row(
-                        spacing: AppDesign.spaceSm,
-                        children: [
-                          SizedBox(width: keyWidth, child: power),
-                          SizedBox(
-                            width: short
-                                ? AppDesign.touchTarget
-                                : AppDesign.touchTarget * 3,
-                            child: ConsoleKey(
-                              expand: true,
-                              label: 'Presets',
-                              size: size,
-                              glyph: short
-                                  ? const Icon(
-                                      Icons.folder_outlined,
-                                      size: AppDesign.iconSize,
-                                    )
-                                  : const Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            'Presets',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                        Icon(
-                                          Icons.arrow_drop_down,
-                                          size: AppDesign.iconSize,
-                                        ),
-                                      ],
-                                    ),
-                              onPressed: () => showProcessorPresetLibrary(
-                                context,
-                                store,
-                                presets,
-                                store.capturePresetTarget(presets),
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: end,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-            ),
-          ),
-          const SizedBox(height: AppDesign.spaceSm),
-          controls,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: gap,
+                    children: panels,
+                  ),
+                ),
+              ],
+            )
+          else ...[
+            _graphPanel(context, graphHeight(page)),
+            ...panels,
+          ],
           if (note case final note?)
-            Padding(
-              padding: const EdgeInsets.only(top: AppDesign.spaceSm),
-              child: ConsoleText(
-                note,
-                role: ConsoleTextRole.caption,
-                tone: ConsoleTextTone.muted,
-              ),
+            ConsoleText(
+              note,
+              role: ConsoleTextRole.caption,
+              tone: ConsoleTextTone.muted,
             ),
         ],
       );

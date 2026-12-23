@@ -213,7 +213,9 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                                   onPressed: enabled ? _copy : null,
                                   icon: Icons.copy,
                                   label: 'Copy processor'),
-                              Tooltip(
+                              if (target != null &&
+                                  clipboard.inputProcessorCopied(target))
+                                Tooltip(
                                   message: pasteError ??
                                       'Paste copied processor',
                                   child: ConsoleButton(

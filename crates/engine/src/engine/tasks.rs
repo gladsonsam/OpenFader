@@ -63,6 +63,7 @@ impl Engine {
         if self.tasks_started.swap(true, Ordering::SeqCst) {
             return;
         }
+        let _ = self.me.set(Arc::downgrade(self));
         // R2 desk-broadcast ingest: drivers that publish desk-originated
         // mix-surface updates (another client's moves, echoed to every
         // subscriber) get one task each, apply them to the param cache
@@ -243,6 +244,7 @@ impl Engine {
                         last_gr_sample = None;
                         continue;
                     }
+                    drv.rest_meters(engine.all_quiet());
                     let stamps = drv.telemetry_timestamps();
                     let level_updated =
                         stamps.is_none_or(|(at, _)| at.is_some() && at != last_level_sample);
@@ -459,7 +461,7 @@ impl Engine {
                             frames: Vec::new(),
                         });
                         output_source_generation = snapshot.generation;
-                        let clients = engine.next_client.load(Ordering::Relaxed);
+                        let clients = engine.meter_audience();
                         let joined = std::mem::replace(&mut output_clients, clients) != clients;
                         outputs_live = !snapshot.frames.is_empty();
                         let row = |m: &openfader_core::OutputMeterFrame| {
@@ -505,7 +507,7 @@ impl Engine {
                         })).collect() });
                     }
                     // A new client needs every current value.
-                    let joined = engine.next_client.load(Ordering::Relaxed);
+                    let joined = engine.meter_audience();
                     let refresh = joined != meter_clients;
                     meter_clients = joined;
                     if gr_count > 0 {
@@ -698,6 +700,10 @@ impl Engine {
                         break;
                     };
                     engine.watch_silence();
+                    if engine.signals_due() {
+                        // A mixer that does not answer must not hold up the rest.
+                        tokio::spawn(async move { engine.finish_due_signals().await });
+                    }
                 }
             });
         }

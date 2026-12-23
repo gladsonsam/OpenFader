@@ -19,6 +19,7 @@ abstract interface class _AppStoreOutputRelationshipsContract {
   String? _canonicalOutput(String target, String family);
   bool _outputScopesOverlap(String a, String b);
   _OutputEditContext? _captureOutputEdit(String target, String family);
+  bool _outputOpen(String target, String family);
   bool _outputEditCurrent(_OutputEditContext context);
   String? _destinationOutputFamily(DestinationControlVm control);
   _OutputEditContext? _paramOutputContext(int ch, String field);
@@ -46,9 +47,12 @@ mixin _AppStoreOutputRelationships on _AppStoreContext {
     return row == null ? target : row.canonicalTarget(target, family);
   }
 
+  /// [target] and what moves with it.
   Set<String> _outputScope(String target) {
     final row = _outputRelationship(target);
-    return row == null ? {target} : row.members.toSet();
+    return row == null || row.state == OutputRelationshipState.unlinked
+        ? {target}
+        : row.members.toSet();
   }
 
   @override
@@ -57,20 +61,24 @@ mixin _AppStoreOutputRelationships on _AppStoreContext {
           .intersection(_outputRelationship(b)?.members.toSet() ?? {b})
           .isNotEmpty;
 
+  /// Whether this device may change [family] of [target], also while its link
+  /// is not known.
   @override
-  _OutputEditContext? _captureOutputEdit(String target, String family) {
-    final canonical = _canonicalOutput(target, family);
+  bool _outputOpen(String target, String family) {
     final permission = switch (family) {
       'processing' => AccessFamily.masterDsp,
       'pan' => AccessFamily.pan,
       'identity' => AccessFamily.channelId,
       _ => null,
     };
-    if (canonical == null ||
-        (permission != null && !accessFamilyAllowed(permission)) ||
-        !_outputScope(target).every(accessTargetAllowed)) {
-      return null;
-    }
+    return (permission == null || accessFamilyAllowed(permission)) &&
+        _outputScope(target).every(accessTargetAllowed);
+  }
+
+  @override
+  _OutputEditContext? _captureOutputEdit(String target, String family) {
+    final canonical = _canonicalOutput(target, family);
+    if (canonical == null || !_outputOpen(target, family)) return null;
     return _OutputEditContext(
       engine.session,
       canonical,

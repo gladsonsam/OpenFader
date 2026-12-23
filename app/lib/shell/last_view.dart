@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart' show WidgetsBinding;
 import '../core/timings.dart';
 import '../engine.dart';
 import '../mixer/controller.dart';
+import '../mixer/surface_layout.dart' show BarItem;
 import '../settings/last_views.dart';
 import '../settings/prefs.dart';
 import '../state/app_store.dart';
@@ -56,6 +57,9 @@ class LastViewRecorder {
   /// Whether a host decides what this device may do. Without its answer there
   /// is no view.
   final bool joined;
+
+  /// The keys that the bar leaves out on this device and for this mixer.
+  Set<BarItem> Function()? absentKeys;
 
   static const _once = {
     'sync_epoch', 'link', 'info', 'caps', 'state', 'main', 'fx',
@@ -107,6 +111,22 @@ class LastViewRecorder {
     if (type == 'link' && e['state'] != 'connected') return;
     if (type == 'destination_controls') {
       _frames[type] = _keepKnown(_frames[type], e);
+    } else if (type == 'destination_changes') {
+      final whole = _frames['destination_controls'];
+      final before = whole?['controls'];
+      if (whole != null &&
+          before is List &&
+          before.length == e['count'] &&
+          whole['epoch'] == e['epoch']) {
+        final controls = before.toList();
+        for (final row in e['rows'] as List) {
+          if (row case [final int at, final Map data]) controls[at] = data;
+        }
+        _frames['destination_controls'] = _keepKnown(whole, {
+          ...whole,
+          'controls': controls,
+        });
+      }
     } else if (_once.contains(type) || _rights.contains(type)) {
       _frames[type] = type == 'link' ? (Map.of(e)..remove('silent')) : e;
     } else if (_numbered.contains(type)) {
@@ -192,6 +212,14 @@ class LastViewRecorder {
         'layout': _layout(engine.topology),
         'bank': app.bank,
         'mix': app.selectedMixId,
+        'console': engine.consoleName,
+        'absent': [
+          for (final item in absentKeys?.call() ?? const <BarItem>{}) item.name,
+        ],
+        'names': {
+          for (final strip in engine.strips)
+            if (engine.valueKnown(strip.ch, 'name')) strip.key: strip.name,
+        },
       }),
       for (final type in first)
         if (frames[type] case final frame?) jsonEncode(frame),
@@ -210,13 +238,22 @@ class LastViewRecorder {
 
 /// A saved view with stores of its own, ready to be drawn.
 class LastView {
-  LastView._(this.store, this._driver, this._model, this._layoutKey)
+  LastView._(
+    this.store,
+    this._driver,
+    this._model,
+    this._layoutKey,
+    this.absent,
+  )
     : mixer = MixerController(store),
       personal = ShellPersonalMixStore(store);
 
   final AppStore store;
   final MixerController mixer;
   final ShellPersonalMixStore personal;
+
+  /// The keys that the bar left out.
+  final Set<BarItem> absent;
   final String _driver;
   final String _model;
   final String _layoutKey;
@@ -233,9 +270,26 @@ class LastView {
     if (role.isEmpty) return null;
     final text = await LastViews.read(addr);
     if (text == null) return null;
-    final view = await open(text, role: role);
+    final view = await open(text, role: role, keepSelection: true);
     Timings.mark('last-view-ready');
     return view;
+  }
+
+  /// The names in a saved view, without opening it.
+  static KnownNames? names(String text) {
+    try {
+      final end = text.indexOf('\n');
+      final head = jsonDecode(end < 0 ? text : text.substring(0, end));
+      return (
+        addr: head['addr'] as String,
+        driver: head['driver'] as String,
+        model: head['model'] as String,
+        console: head['console'] as String,
+        names: Map<String, String>.from(head['names'] as Map),
+      );
+    } catch (_) {
+      return null; // Written by another version, or damaged.
+    }
   }
 
   static Future<LastView?> open(
@@ -263,6 +317,13 @@ class LastView {
         head['driver'] as String,
         head['model'] as String,
         head['layout'] as String,
+        switch (head['absent']) {
+          final List names => {
+            for (final item in BarItem.values)
+              if (names.contains(item.name)) item,
+          },
+          _ => const {BarItem.talkback, BarItem.monitor, BarItem.recorder},
+        },
       );
       if (role == 'front') return view;
       final choice = view.personal.choices

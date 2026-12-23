@@ -8,6 +8,7 @@ abstract interface class _AppStoreOutputsContract {
   int get _outputContextRevision;
   int get _outputRelationshipRevision;
   void _observeOutputProcessingContext();
+  OutputEqSelector? _outputEqFor(String target);
 }
 
 mixin _AppStoreOutputs on _AppStoreContext {
@@ -104,6 +105,15 @@ mixin _AppStoreOutputs on _AppStoreContext {
       '';
 
   @override
+  int? mixChannel(String id) {
+    final target = _canonicalOutput(
+      _processingTargetForAccessBus(id),
+      'processing',
+    );
+    return engine.strips.where((s) => s.key == target).firstOrNull?.ch;
+  }
+
+  @override
   String get _primaryMainTarget {
     for (final family in engine.topology) {
       if (family['kind'] != 'main' ||
@@ -128,6 +138,7 @@ mixin _AppStoreOutputs on _AppStoreContext {
 
   // Only opt into strip editors for a matching output and topology. A
   // destination ID alone must never fall back to the previous input strip.
+  @override
   OutputEqSelector? _outputEqFor(String target) {
     final policy = mixerProviderPolicy(engine.driver);
     if (!policy.masterChannelProcessing ||
@@ -162,6 +173,7 @@ mixin _AppStoreOutputs on _AppStoreContext {
         !outputTargets.containsKey(target)) {
       return;
     }
+    _forgetReviewed(settled: true);
     final strip = engine.strips.where((s) => s.key == target).singleOrNull;
     final needsStrip = strip != null &&
         _stripParamApplies(strip.ch, 'eq_on') &&

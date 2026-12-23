@@ -1,6 +1,6 @@
 part of '../settings.dart';
 
-/// Dark, light or as the device, each shown as the mixer in small.
+/// Dark or light, each shown as the mixer in small.
 class _LookRow extends StatelessWidget {
   final PrefsService prefs;
   const _LookRow(this.prefs);
@@ -14,7 +14,7 @@ class _LookRow extends StatelessWidget {
         color: palette.background,
         child: Padding(
           padding: const EdgeInsets.all(AppDesign.spaceXs),
-          child: PagePicture(palette.tapes, main: palette.accent),
+          child: PagePicture(palette.tapes, main: palette.accentFill),
         ),
       ),
     );
@@ -25,14 +25,13 @@ class _LookRow extends StatelessWidget {
     return _Findable(
       label: 'Appearance',
       child: Padding(
-        padding: const EdgeInsets.all(AppDesign.spaceLg),
+        padding: const EdgeInsets.only(bottom: AppDesign.spaceXs),
         child: Row(
           spacing: AppDesign.spaceSm,
           children: [
             for (final (value, label) in const [
               ('dark', 'Dark'),
               ('light', 'Light'),
-              ('system', 'System'),
             ])
               Flexible(
                 child: ConstrainedBox(
@@ -48,18 +47,12 @@ class _LookRow extends StatelessWidget {
                       children: [
                         SizedBox(
                           height: AppDesign.touchTarget * 1.5,
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (value != 'light')
-                                Expanded(
-                                  child: _picture(context, Brightness.dark),
-                                ),
-                              if (value != 'dark')
-                                Expanded(
-                                  child: _picture(context, Brightness.light),
-                                ),
-                            ],
+                          width: double.infinity,
+                          child: _picture(
+                            context,
+                            value == 'light'
+                                ? Brightness.light
+                                : Brightness.dark,
                           ),
                         ),
                         Padding(
@@ -99,7 +92,7 @@ class _AccentRow extends StatelessWidget {
             padding: const EdgeInsets.all(AppDesign.spaceXs),
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: icon == Icons.add ? null : look.accent,
+                color: icon == Icons.add ? p.chip : look.accentFill,
                 borderRadius: AppDesign.radius,
               ),
               child: icon == null && !on
@@ -107,7 +100,9 @@ class _AccentRow extends StatelessWidget {
                   : Icon(
                       icon ?? Icons.check,
                       size: AppDesign.iconSize,
-                      color: icon == Icons.add ? p.text : look.onAccent,
+                      color: icon == Icons.add
+                          ? p.text
+                          : p.inkOn(look.accentFill),
                     ),
             ),
           ),

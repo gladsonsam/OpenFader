@@ -37,6 +37,13 @@ class BarActions {
 
   /// Why a key does nothing here. It keeps its place and says so.
   final Map<BarItem, String> unavailable;
+
+  /// Keys that this mixer or this window does not have. They are not shown; the
+  /// layout keeps them for others.
+  final Set<BarItem> absent;
+
+  /// Whether the settings of several chosen channels can be opened from here.
+  final bool sharedSettings;
   const BarActions({
     required this.onNavigate,
     this.onHome,
@@ -49,7 +56,16 @@ class BarActions {
     this.activity,
     this.talkback,
     this.unavailable = const {},
+    this.absent = const {},
+    this.sharedSettings = true,
   });
+
+  List<BarItem> shown(List<BarItem> items) => absent.isEmpty
+      ? items
+      : [
+          for (final item in items)
+            if (!absent.contains(item)) item,
+        ];
 }
 
 List<List<T>> pairs<T>(List<T> items) => [
@@ -66,22 +82,27 @@ abstract final class BarMetrics {
   static const _rowsOnSide = 3;
 
   /// The keys that are on the screen, in the toolbar or the sidebar.
-  static List<BarItem> keys(SurfaceLayout surface, Size size) {
+  static List<BarItem> keys(
+    SurfaceLayout surface,
+    BarActions actions,
+    Size size,
+  ) {
     final rail = hasSidebar(size);
     return [
-      ...BarItem.fit(surface.bar(rail: rail), room(size)),
-      if (rail) ...surface.sidebar,
+      ...BarItem.fit(actions.shown(surface.bar(rail: rail)), room(size)),
+      if (rail) ...actions.shown(surface.sidebar),
     ];
   }
 
   /// How many keys the toolbar has room for beside a readable readout.
-  static int room(Size size) {
+  static int room(Size size, {double below = 0}) {
     if (AppDesign.landscapePhone(size)) {
       final rows =
-          (size.height / (AppDesign.touchTarget + AppDesign.spaceXs)).floor() -
-          _rowsOnSide;
+          ((size.height - below) / (AppDesign.touchTarget + AppDesign.spaceXs))
+              .floor() -
+          (below == 0 ? _rowsOnSide : _rowsOnSide - 1);
       // Two in a row, and the first place goes to the way back.
-      return (rows * 2 - 1).clamp(3, BarItem.values.length);
+      return (rows * 2 - 1).clamp(below == 0 ? 3 : 1, BarItem.values.length);
     }
     final compact = size.width < AppDesign.compactToolbarBreakpoint;
     final gap = compact ? AppDesign.spaceXs : AppDesign.spaceSm;
@@ -117,6 +138,7 @@ class BarItemIcon extends StatelessWidget {
         BarItem.effects || BarItem.tools => Icons.apps,
         BarItem.settings => Icons.settings_outlined,
         BarItem.meters => Icons.bar_chart,
+        BarItem.monitor => Icons.headphones,
         BarItem.scenes => Icons.bookmarks_outlined,
         BarItem.routing => Icons.alt_route,
         BarItem.recorder => Icons.fiber_manual_record,
@@ -219,6 +241,7 @@ class BarKey extends StatelessWidget {
             BarItem.settings => go(MixerDestination.settings),
             BarItem.tools => actions.onOpenTools,
             BarItem.meters => go(MixerDestination.meters),
+            BarItem.monitor => go(MixerDestination.monitor),
             BarItem.scenes => go(MixerDestination.scenes),
             BarItem.routing => go(MixerDestination.routing),
             BarItem.recorder => actions.onRecorder,
@@ -242,13 +265,9 @@ class BarKey extends StatelessWidget {
         : item.label;
     final marked = badge && item == BarItem.tools;
     final activity = marked ? actions.activity : null;
+    // Where it can be cleared, the toolbar has a key for it.
     final hiddenSolo =
-        marked &&
-        controller.hasSolo &&
-        !BarMetrics.keys(
-          controller.surface,
-          MediaQuery.sizeOf(context),
-        ).contains(BarItem.solo);
+        marked && controller.hasSolo && actions.absent.contains(BarItem.solo);
     final label = [
       name,
       if (hiddenSolo) 'a channel is soloed',
@@ -269,15 +288,7 @@ class BarKey extends StatelessWidget {
       return ConsoleTile(
         label: name,
         reason: reason,
-        icon: BarItemIcon(
-          item,
-          on: on,
-          color: soloed
-              ? p.solo
-              : on
-              ? p.mute
-              : p.text,
-        ),
+        icon: BarItemIcon(item, on: on, color: on ? p.accent : null),
         onTap: tap,
       );
     }
@@ -288,11 +299,7 @@ class BarKey extends StatelessWidget {
         onPressed: tap,
         unavailableReason: reason,
         on: soloed || open || on,
-        tone: solo
-            ? ConsoleKeyTone.solo
-            : on
-            ? ConsoleKeyTone.mute
-            : ConsoleKeyTone.accent,
+        tone: solo ? ConsoleKeyTone.solo : ConsoleKeyTone.accent,
         foreground: reason != null && !solo ? p.mutedText : null,
         size: ConsoleDensity.of(context).largeTargets
             ? ConsoleKeySize.regular
@@ -305,9 +312,9 @@ class BarKey extends StatelessWidget {
       context,
       item,
       soloed
-          ? p.solo
+          ? p.soloInk
           : on
-          ? p.mute
+          ? p.accent
           : null,
       on,
     );
@@ -321,7 +328,7 @@ class BarKey extends StatelessWidget {
       child: activity == null && !hiddenSolo
           ? icon
           : Badge(
-              backgroundColor: hiddenSolo ? p.solo : activity!.color,
+              backgroundColor: hiddenSolo ? p.soloMark : activity!.color,
               smallSize: AppDesign.spaceSm,
               child: icon,
             ),

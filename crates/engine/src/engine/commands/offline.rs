@@ -25,8 +25,8 @@ impl Engine {
                     editor.retains_offline_edits() && !editor.is_hardware(),
                     "Offline editor unavailable"
                 );
-                let mut lease = self.key_listen.lock().await;
-                self.finish_key_listen(&mut lease, None).await;
+                let lane = self.signal_lane().await;
+                self.finish_signals(&lane).await;
                 let handoff = self.live_edits.handoff().await;
                 let routes = self
                     .routing_mutation
@@ -45,7 +45,7 @@ impl Engine {
                 };
                 drop(routes);
                 drop(handoff);
-                drop(lease);
+                drop(lane);
                 self.health_strikes.store(0, Ordering::Release);
                 self.post_switch(writer, out, true).await?;
                 Ok(None)

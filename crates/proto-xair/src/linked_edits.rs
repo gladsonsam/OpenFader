@@ -1,6 +1,6 @@
 //! Verified interactive edits on the mixer. A strip pair can share its
 //! detector filter even when each side is keyed from a different source.
-//! A gesture sends one leaf or one fully verified PEQ band.
+//! A gesture moves one setting, or several of one fully verified PEQ band.
 mod identity;
 mod peq;
 use super::*;
@@ -379,38 +379,58 @@ impl XAirDriver {
                 && read(false).await? == before,
             "Processor changed before dispatch"
         );
-        let check_wire = |_: &[StripId]| {
-            authorize()?;
-            self.check_linked_observations(&observations, strip, field, *link, &before, None)
-        };
         let mut after = before.clone();
         for row in after.values_mut() {
             *row.get_mut(field).unwrap() = desired.clone();
             row.extend(extra.clone());
         }
+        let check_wire = |sent: bool| {
+            authorize()?;
+            let after = sent.then_some(&after);
+            self.check_linked_observations(&observations, strip, field, *link, &before, after)
+        };
         if before == after {
-            return check_wire(&members);
+            return check_wire(false);
         }
-        if extra.is_empty() {
-            self.dispatch_param(strip, field, desired, Some(&check_wire), None)
-                .await?;
-        } else {
-            let (address, args) = peq::body(strip, field, &after[&strip.0])?;
-            session
-                .send_checked(&address, args, &|| check_wire(&members))
-                .await?;
+        let mut moved = after[&strip.0].clone();
+        moved.retain(|id, value| before[&strip.0][*id] != *value);
+        let unconfirmed =
+            |e: anyhow::Error| anyhow::anyhow!("Edit sent but not confirmed. Check the mixer. {e}");
+        // Every setting goes to its own address. Not every firmware takes a
+        // write to the address of the whole band.
+        for (n, (&id, value)) in moved.iter().enumerate() {
+            let check = |_: &[StripId]| check_wire(n > 0);
+            self.dispatch_param(strip, id, value.clone(), Some(&check), None)
+                .await
+                .map_err(|e| if n > 0 { unconfirmed(e) } else { e })?;
         }
         let confirmed = async {
+            let ours = |rows: &Snapshot| {
+                rows.iter().all(|(ch, row)| {
+                    row.iter()
+                        .all(|(id, value)| *value == before[ch][*id] || *value == after[ch][*id])
+                })
+            };
             let first = read(true).await?;
             if first != after {
-                anyhow::ensure!(
-                    first
-                        .iter()
-                        .all(|(ch, row)| row == &before[ch] || row == &after[ch]),
-                    "Concurrent processor edit"
-                );
+                anyhow::ensure!(ours(&first), "Concurrent processor edit");
                 tokio::time::sleep(Duration::from_millis(35)).await;
-                anyhow::ensure!(read(true).await? == after, "Processor edit did not settle");
+                let second = read(true).await?;
+                if second != after {
+                    anyhow::ensure!(ours(&second), "Concurrent processor edit");
+                    // What still has its old value got lost on the way.
+                    for (&id, value) in &moved {
+                        if second[&strip.0][id] == *value {
+                            continue;
+                        }
+                        let check = |_: &[StripId]| check_wire(true);
+                        let again =
+                            self.dispatch_param(strip, id, value.clone(), Some(&check), None);
+                        Box::pin(again).await?;
+                    }
+                    tokio::time::sleep(Duration::from_millis(35)).await;
+                    anyhow::ensure!(read(true).await? == after, "Processor edit did not settle");
+                }
             }
             anyhow::ensure!(
                 self.linked_edit_members(&session, strip, field, *link)
@@ -443,6 +463,6 @@ impl XAirDriver {
             Ok::<_, anyhow::Error>(())
         }
         .await;
-        confirmed.map_err(|e| anyhow::anyhow!("Edit sent but not confirmed. Check the mixer. {e}"))
+        confirmed.map_err(unconfirmed)
     }
 }

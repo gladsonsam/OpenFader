@@ -29,7 +29,8 @@ const features = matrix.features.filter(f => f.scope === 'provider' && models.so
       </tbody></table>
     </div>
     <p id="empty" hidden></p>
-    <p class="setup-link"><a class="btn btn-quiet" href="/docs/mixers">Mixer setup guide</a></p>
+    <p class="setup-link">Have a mixer marked "Testing needed"? OpenFader can check it without changing anything.</p>
+    <p class="setup-link"><a class="btn btn-quiet" href="/docs/mixers#check-your-mixer">Check your mixer</a> <a class="btn btn-quiet" href="/docs/mixers">Mixer setup guide</a></p>
   </section>
   <dialog id="cell-detail" aria-labelledby="detail-title"><button id="close-detail" class="close" aria-label="Close details">Close</button><p id="detail-model"></p><h2 id="detail-title"></h2><p id="detail-state"></p><p id="detail-description"></p></dialog>
   <script id="compatibility-data" type="application/json" set:html={JSON.stringify(matrix).replaceAll('<', '\\u003c')} />

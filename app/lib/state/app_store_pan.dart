@@ -20,7 +20,7 @@ class _StripPanMotion {
   _LinkedEdit capture;
   bool held = false, observed = false, verified = false;
   double? sent, desired;
-  double lastMove = 0, sentAt = 0;
+  double sentAt = 0;
 
   bool get active => identical(store._panMotions[ch], this);
   _LinkedEdit? read() =>
@@ -50,7 +50,6 @@ class _StripPanMotion {
   void move(double position) {
     if (!active || !held || !position.isFinite) return;
     desired = scale.value(position);
-    lastMove = store._nowMs();
     if (sent == null) dispatch();
     if (active) store.panNoteOf(ch).value = scale.position(desired!);
   }
@@ -94,6 +93,7 @@ class _StripPanMotion {
     if (type == 'locks' ||
         type == 'link' ||
         type == 'destination_controls' ||
+        type == 'destination_changes' ||
         type == 'param_invalidated' ||
         type == 'param' && event['field'] == 'link' ||
         type == 'params' &&
@@ -140,7 +140,7 @@ class _StripPanMotion {
       return;
     }
     final now = store._nowMs();
-    if (now - sentAt >= ps.confirmTimeoutMs) {
+    if (now - sentAt >= _LinkedMotion._answerMs) {
       stop('Pan unconfirmed. Check the mixer.');
       return;
     }
@@ -152,10 +152,7 @@ class _StripPanMotion {
     capture = current;
     observed = verified = false;
     sent = null;
-    if (now - lastMove > 320 && desired != current.observed) {
-      stop('Pan response delayed. Adjust again.');
-      return;
-    }
+    // The position where the finger let go is sent, however late.
     dispatch();
   }
 }

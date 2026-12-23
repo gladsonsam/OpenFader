@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Effects read at the same time, by drivers that read one as a whole.
+const FX_SLOTS_AT_ONCE: usize = 2;
+
 impl Engine {
     // ================= R2: FX =================
 
@@ -34,6 +37,7 @@ impl Engine {
                             max: p.max,
                             default: p.default,
                             scale: p.scale.to_string(),
+                            whole: false,
                         })
                         .collect(),
                 })
@@ -98,73 +102,13 @@ impl Engine {
         if self.active_drv().fx_flavor() == FxFlavor::Numbered {
             let generation = self.connection_gen.load(Ordering::Acquire);
             let drv = self.active_drv();
-            for slot in 1..=drv.fx_slot_count() as u8 {
-                if self.connection_gen.load(Ordering::Acquire) != generation {
+            if drv.reads_fx_together() {
+                return self.refresh_fx_together(drv.as_ref(), generation).await;
+            }
+            let mut left: Vec<u8> = (1..=drv.fx_slot_count() as u8).collect();
+            while let Some(slot) = self.next_fx(&mut left, |slot| *slot) {
+                if !self.read_numbered_fx(drv.as_ref(), generation, slot).await {
                     return;
-                }
-                if self.writes_in_flight.load(Ordering::Relaxed) == 0
-                    && drv.repair_fx_slot(slot).await
-                {
-                    continue;
-                }
-                let started = Instant::now();
-                let Some(effect) = drv.fx_type_index(slot).await else {
-                    continue;
-                };
-                if self.connection_gen.load(Ordering::Acquire) != generation {
-                    return;
-                }
-                self.apply_received(
-                    slot as u16,
-                    "_fx_type",
-                    &ParamValue::Float(effect as f32),
-                    Instant::now(),
-                    Some(started),
-                );
-                let param_count = drv.fx_type_param_count_for_slot(slot, effect).unwrap_or(0);
-                for index in 0..param_count {
-                    if self
-                        .fx_cache
-                        .read()
-                        .unwrap()
-                        .iter()
-                        .find(|r| r.slot == slot)
-                        .is_some_and(|r| r.params.contains_key(&format!("par{:02}", index + 1)))
-                    {
-                        continue;
-                    }
-                    if self.writes_in_flight.load(Ordering::Relaxed) != 0 {
-                        self.fx_refill_requested.store(true, Ordering::Release);
-                        return;
-                    }
-                    let started = Instant::now();
-                    let result = drv
-                        .get_fx_param_with_type(slot, index as u8, Some(effect))
-                        .await;
-                    if self.connection_gen.load(Ordering::Acquire) != generation {
-                        return;
-                    }
-                    if !self
-                        .fx_cache
-                        .read()
-                        .unwrap()
-                        .iter()
-                        .find(|r| r.slot == slot)
-                        .is_some_and(|r| {
-                            drv.fx_type_index_for_slot(slot, &r.fx_type) == Some(effect)
-                        })
-                    {
-                        break;
-                    }
-                    if let Ok(value) = result {
-                        self.apply_received(
-                            slot as u16,
-                            &format!("_fx_par{:02}", index + 1),
-                            &ParamValue::Float(value),
-                            Instant::now(),
-                            Some(started),
-                        );
-                    }
                 }
             }
             return;
@@ -176,6 +120,180 @@ impl Engine {
         if generation == self.connection_gen.load(Ordering::Acquire) && started >= sync.epoch {
             *self.fx_cache.write().unwrap() = rows;
         }
+    }
+
+    /// The effect to read next: the open one, then the others in order.
+    fn next_fx<T>(&self, left: &mut Vec<T>, slot: impl Fn(&T) -> u8) -> Option<T> {
+        let open = self.open_fx.load(Ordering::Acquire);
+        let at = left.iter().position(|one| slot(one) == open).unwrap_or(0);
+        (at < left.len()).then(|| left.remove(at))
+    }
+
+    /// The open effect, when the mixer has it and its values come from there.
+    pub(super) fn open_numbered_fx(&self, drv: &dyn DynDriver) -> Option<u8> {
+        let slot = self.open_fx.load(Ordering::Acquire);
+        (drv.fx_flavor() == FxFlavor::Numbered
+            && (1..=drv.fx_slot_count()).contains(&usize::from(slot)))
+        .then_some(slot)
+    }
+
+    /// Read one effect ahead of the rest. The later pass over the rack does
+    /// not read its values again.
+    pub(super) async fn read_open_fx(&self, drv: &dyn DynDriver, generation: u64, slot: u8) {
+        if !drv.reads_fx_together() {
+            self.read_numbered_fx(drv, generation, slot).await;
+            return;
+        }
+        let started = Instant::now();
+        let Some(effect) = drv.fx_type_index(slot).await else {
+            return;
+        };
+        if self.connection_gen.load(Ordering::Acquire) != generation {
+            return;
+        }
+        let shown = vec![(slot, "_fx_type".to_string(), f32::from(effect))];
+        self.apply_fx_received(shown, started);
+        self.read_fx_together(drv, generation, slot, effect).await;
+    }
+
+    /// Read one effect value by value. False when the rest has to wait: the
+    /// connection changed, or a write goes first.
+    async fn read_numbered_fx(&self, drv: &dyn DynDriver, generation: u64, slot: u8) -> bool {
+        if self.connection_gen.load(Ordering::Acquire) != generation {
+            return false;
+        }
+        if self.writes_in_flight.load(Ordering::Relaxed) == 0 && drv.repair_fx_slot(slot).await {
+            return true;
+        }
+        let started = Instant::now();
+        let Some(effect) = drv.fx_type_index(slot).await else {
+            return true;
+        };
+        if self.connection_gen.load(Ordering::Acquire) != generation {
+            return false;
+        }
+        self.apply_received(
+            slot as u16,
+            "_fx_type",
+            &ParamValue::Float(effect as f32),
+            Instant::now(),
+            Some(started),
+        );
+        let param_count = drv.fx_type_param_count_for_slot(slot, effect).unwrap_or(0);
+        for index in 0..param_count {
+            if self
+                .fx_cache
+                .read()
+                .unwrap()
+                .iter()
+                .find(|r| r.slot == slot)
+                .is_some_and(|r| r.params.contains_key(&format!("par{:02}", index + 1)))
+            {
+                continue;
+            }
+            if self.writes_in_flight.load(Ordering::Relaxed) != 0 {
+                self.fx_refill_requested.store(true, Ordering::Release);
+                return false;
+            }
+            let started = Instant::now();
+            let result = drv
+                .get_fx_param_with_type(slot, index as u8, Some(effect))
+                .await;
+            if self.connection_gen.load(Ordering::Acquire) != generation {
+                return false;
+            }
+            if !self
+                .fx_cache
+                .read()
+                .unwrap()
+                .iter()
+                .find(|r| r.slot == slot)
+                .is_some_and(|r| drv.fx_type_index_for_slot(slot, &r.fx_type) == Some(effect))
+            {
+                break;
+            }
+            if let Ok(value) = result {
+                self.apply_received(
+                    slot as u16,
+                    &format!("_fx_par{:02}", index + 1),
+                    &ParamValue::Float(value),
+                    Instant::now(),
+                    Some(started),
+                );
+            }
+        }
+        true
+    }
+
+    /// First the types of the whole rack, then the values of each effect. The
+    /// FX poll reads what gets lost.
+    async fn refresh_fx_together(&self, drv: &dyn DynDriver, generation: u64) {
+        use futures::StreamExt;
+        if self.writes_in_flight.load(Ordering::Relaxed) != 0 {
+            self.fx_refill_requested.store(true, Ordering::Release);
+            return;
+        }
+        let slots = 1..=drv.fx_slot_count() as u8;
+        let started = Instant::now();
+        let mut types = Vec::new();
+        for slot in slots.clone() {
+            types.push(drv.fx_type_index(slot));
+        }
+        let types = futures::future::join_all(types).await;
+        if self.connection_gen.load(Ordering::Acquire) != generation {
+            return;
+        }
+        let mut left: Vec<(u8, u8)> = slots
+            .zip(types)
+            .filter_map(|(slot, effect)| Some((slot, effect?)))
+            .collect();
+        let shown = left
+            .iter()
+            .map(|(slot, effect)| (*slot, "_fx_type".to_string(), f32::from(*effect)))
+            .collect();
+        self.apply_fx_received(shown, started);
+        // Chosen when there is room for it, so an effect that opens meanwhile
+        // is next.
+        let reads = std::iter::from_fn(|| {
+            let (slot, effect) = self.next_fx(&mut left, |(slot, _)| *slot)?;
+            Some(self.read_fx_together(drv, generation, slot, effect))
+        });
+        futures::stream::iter(reads)
+            .buffer_unordered(FX_SLOTS_AT_ONCE)
+            .collect::<Vec<()>>()
+            .await;
+    }
+
+    async fn read_fx_together(&self, drv: &dyn DynDriver, generation: u64, slot: u8, effect: u8) {
+        // Whether the slot still holds this effect, and all of its values.
+        let row = || {
+            let cache = self.fx_cache.read().unwrap();
+            let row = cache.iter().find(|r| r.slot == slot)?;
+            (drv.fx_type_index_for_slot(slot, &row.fx_type) == Some(effect)).then(|| {
+                let count = drv.fx_type_param_count_for_slot(slot, effect).unwrap_or(0);
+                (1..=count).all(|n| row.params.contains_key(&format!("par{n:02}")))
+            })
+        };
+        if self.connection_gen.load(Ordering::Acquire) != generation || row() != Some(false) {
+            return;
+        }
+        // A write goes first. The rest of the rack follows it.
+        if self.writes_in_flight.load(Ordering::Relaxed) != 0 {
+            self.fx_refill_requested.store(true, Ordering::Release);
+            return;
+        }
+        let started = Instant::now();
+        let Ok(values) = drv.read_fx_slot(slot, effect).await else {
+            return;
+        };
+        if self.connection_gen.load(Ordering::Acquire) != generation || row().is_none() {
+            return;
+        }
+        let values = values
+            .into_iter()
+            .map(|(index, value)| (slot, format!("_fx_par{:02}", index + 1), value))
+            .collect();
+        self.apply_fx_received(values, started);
     }
 
     /// Connect-time FX seed: in-memory Design rows, honest placeholders

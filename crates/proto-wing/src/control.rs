@@ -4,11 +4,13 @@ use crate::{
     groups::{self, group_assignment, tag_mapping},
     mapping::{self, mapping, root, Mapping, WireKind, STRIPS},
     routing::ROUTING_GROUPS,
+    shared_reads::RENEW,
     source, WingDriver,
 };
 use anyhow::{ensure, Context};
 use openfader_core::{MixerDriver, ParamValue, StripId};
 use rosc::OscType;
+use std::time::Duration;
 pub(crate) fn number(v: ParamValue) -> anyhow::Result<f32> {
     if let ParamValue::Float(v) = v {
         Ok(v)
@@ -34,14 +36,51 @@ fn self_send(strip: StripId, param: &str) -> anyhow::Result<bool> {
             .is_some_and(|slot| slot <= 16 && strip.0 - 48 + 1 == slot))
 }
 
+fn model_mapping(strip: StripId, block: &str) -> anyhow::Result<Mapping> {
+    Ok(Mapping {
+        path: format!("{}/{block}/mdl", root(strip)?.0),
+        kind: WireKind::Text(32),
+        model: None,
+    })
+}
+fn ensure_model(current: &ParamValue, model: &str) -> anyhow::Result<()> {
+    ensure!(
+        *current == ParamValue::Text(model.into()),
+        "WING: this control requires the {model} model; the loaded model has different parameters"
+    );
+    Ok(())
+}
+
 impl WingDriver {
     async fn loaded_model(&self, strip: StripId, block: &str) -> anyhow::Result<ParamValue> {
-        self.read(&Mapping {
-            path: format!("{}/{block}/mdl", root(strip)?.0),
-            kind: WireKind::Text(32),
-            model: None,
-        })
-        .await
+        self.read(&model_mapping(strip, block)?).await
+    }
+    /// How long ago the same gesture found this model, if that still counts.
+    pub(crate) fn model_age(
+        &self,
+        session: &std::sync::Arc<openfader_transport::OscSession>,
+        strip: StripId,
+        m: &Mapping,
+    ) -> anyhow::Result<Option<Duration>> {
+        let Some((block, model)) = m.model else {
+            return Ok(None);
+        };
+        if openfader_transport::edit::made().is_none() {
+            return Ok(None);
+        }
+        let mapping = model_mapping(strip, block)?;
+        let seen = self.shared_reads.recent(session, &mapping.path);
+        Ok(seen
+            .filter(|(_, reply)| mapping.decode(reply).ok() == Some(ParamValue::Text(model.into())))
+            .map(|(age, _)| age))
+    }
+    /// Whether an input strip shows the name and color of its source.
+    pub(crate) async fn follows_source(&self, strip: StripId) -> anyhow::Result<bool> {
+        let Ok(link) = mapping(strip, source::LINK) else {
+            return Ok(false);
+        };
+        Ok(self.read(&link).await? == ParamValue::Bool(true)
+            && !self.selected_source(strip).await?.starts_with("OFF"))
     }
     /// The route feeding the strip's selected main/alternate input.
     pub(crate) async fn selected_source(&self, strip: StripId) -> anyhow::Result<String> {
@@ -59,7 +98,7 @@ impl WingDriver {
     pub(crate) async fn check_model(&self, strip: StripId, m: &Mapping) -> anyhow::Result<()> {
         if let Some((block, model)) = m.model {
             let current = self.loaded_model(strip, block).await?;
-            ensure!(current == ParamValue::Text(model.into()), "WING: this control requires the {model} model; the loaded model has different parameters");
+            ensure_model(&current, model)?;
         }
         Ok(())
     }
@@ -104,6 +143,13 @@ impl WingDriver {
         // not writable leaves (notably band six on 8-band outputs).
         if matches!(m.kind, WireKind::Fixed(_)) {
             return Ok(false);
+        }
+        // A color that comes from the source is not one of the strip.
+        if param == "color" && self.follows_source(strip).await? {
+            return Ok(false);
+        }
+        if let Some(block) = crate::sidechain::filter_block(param) {
+            return Ok(self.loaded_model(strip, block).await? != ParamValue::Text("CMB".into()));
         }
         if let Some((block, model)) = m.model {
             return Ok(self.loaded_model(strip, block).await? == ParamValue::Text(model.into()));
@@ -170,9 +216,13 @@ impl WingDriver {
             return self.set_delay_switch(strip, param, value).await;
         }
         ensure!(param != delay::STATE, "WING: delay state is read-only");
+        ensure!(
+            crate::sidechain::listen(param).is_none(),
+            "WING: use the key listen button"
+        );
         let session = self.session()?;
-        let _shared = self.writes.read().await;
-        let _strip = self
+        let shared = self.writes.read().await;
+        let strip_turn = self
             .strip_writes
             .get(usize::from(strip.0))
             .context("WING: strip out of range")?
@@ -250,6 +300,13 @@ impl WingDriver {
             !self_send(strip, param)?,
             "WING: a bus cannot send to itself"
         );
+        if matches!(param, "name" | "color") && self.follows_source(strip).await? {
+            // A recall restores the source and the link, which decide this.
+            if self.write_rounds(&session) > 1 {
+                return Ok(());
+            }
+            return self.stop_following(&session, strip, param, &value).await;
+        }
         let arg = m.encode(value.clone())?;
         for (id, wanted) in expected {
             ensure!(
@@ -263,28 +320,97 @@ impl WingDriver {
                 "Input source changed; reopen the control."
             );
         }
-        self.check_model(strip, &m).await?;
+        let rounds = self.write_rounds(&session);
+        let seen = match rounds {
+            1 => self.model_age(&session, strip, &m)?,
+            _ => None,
+        };
+        if seen.is_none() {
+            self.check_model(strip, &m).await?;
+        }
         // The physical address was pinned before checking context. A later
         // desk-side route change cannot redirect this command to another preamp.
         self.ensure_current(&session)?;
-        let rounds = self.write_rounds(&session);
         // The recall reads levels and mutes back itself: a fade sends many.
-        if rounds == 1 || matches!(param, "fader" | "mute") {
-            return session.send(&m.path, vec![arg]).await;
+        let done = if rounds == 1 || matches!(param, "fader" | "mute") {
+            session.send(&m.path, vec![arg]).await
+        } else {
+            self.write_confirmed(&session, &m, &value, rounds).await
+        };
+        if m.path.ends_with("/mdl") {
+            self.shared_reads.forget_recent();
         }
-        let before = self.read(&m).await?;
-        if same_step(&before, &value) {
+        done?;
+        if let (true, Some((block, model))) = (seen.is_some_and(|age| age > RENEW), m.model) {
+            // This move did not wait for the model, so it looks afterwards. The
+            // next moves go by this reading and need not wait either.
+            drop(strip_turn);
+            drop(shared);
+            if let Ok(current) = self.loaded_model(strip, block).await {
+                ensure_model(&current, model)?;
+            }
+        }
+        Ok(())
+    }
+    /// Send a value until a read shows that it arrived.
+    async fn write_confirmed(
+        &self,
+        session: &openfader_transport::OscSession,
+        m: &Mapping,
+        value: &ParamValue,
+        rounds: usize,
+    ) -> anyhow::Result<()> {
+        let arg = m.encode(value.clone())?;
+        let before = self.read(m).await?;
+        if same_step(&before, value) {
             return Ok(());
         }
         for _ in 0..rounds {
             session.send(&m.path, vec![arg.clone()]).await?;
             // The mixer rounds to its own steps, so any other value than the
             // one before the write shows that it arrived.
-            if self.read(&m).await? != before {
+            if self.read(m).await? != before {
                 return Ok(());
             }
         }
         anyhow::bail!("the mixer did not take this setting")
+    }
+    /// Give a strip that follows its source a name or color of its own. It
+    /// keeps the rest of what it shows, and the source stays as it is. The
+    /// link goes off last, so nothing changes until all of it has arrived.
+    async fn stop_following(
+        &self,
+        session: &openfader_transport::OscSession,
+        strip: StripId,
+        param: &str,
+        value: &ParamValue,
+    ) -> anyhow::Result<()> {
+        const ROUNDS: usize = 3;
+        let other = if param == "name" { "color" } else { "name" };
+        let shown = mapping::shown(strip, other).context("WING: no shown name")?;
+        let icon = |leaf: &str| -> anyhow::Result<Mapping> {
+            Ok(Mapping {
+                path: format!("{}/{leaf}", root(strip)?.0),
+                kind: WireKind::Int(0, 999),
+                model: None,
+            })
+        };
+        let shown_icon = icon("$icon")?;
+        let (look, picture) = futures::join!(self.read(&shown), self.read(&shown_icon));
+        self.write_confirmed(session, &mapping(strip, param)?, value, ROUNDS)
+            .await?;
+        // What cannot be read must not keep the strip from getting its name.
+        if let Ok(look) = look {
+            self.write_confirmed(session, &mapping(strip, other)?, &look, ROUNDS)
+                .await?;
+        }
+        if let Ok(picture) = picture {
+            self.write_confirmed(session, &icon("icon")?, &picture, ROUNDS)
+                .await?;
+        }
+        let link = mapping(strip, source::LINK)?;
+        self.write_confirmed(session, &link, &ParamValue::Bool(false), ROUNDS)
+            .await
     }
     /// How often a write may go out. Only a recall confirms and repeats them:
     /// a hand on a control sends the next value anyway.
@@ -313,6 +439,12 @@ impl WingDriver {
     /// Reads that may be under way at the same time on this network.
     pub fn read_window(&self) -> usize {
         self.session().map_or(12, |session| session.read_window())
+    }
+    /// Values the load asks for at the same time. Many take several requests one
+    /// after the other, and the session limits how many of those are under way.
+    pub fn load_window(&self) -> usize {
+        self.session()
+            .map_or(12, |session| session.load_window() * 3)
     }
     /// Strips or processors that are read or set at the same time. A long round
     /// trip allows more of them, for the same number of packets per second.

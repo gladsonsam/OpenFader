@@ -63,6 +63,13 @@ impl HostGrant {
         &self.selection
     }
 
+    /// The driver and the strips the host chose from, or `None` for a grant
+    /// that shows the whole mixer.
+    pub(super) fn choice(&self) -> Option<(&str, &[String])> {
+        let scope = self.scope.as_ref().filter(|_| !self.full)?;
+        Some((&scope.driver, &self.selection))
+    }
+
     /// Whether this grant may move the main mix faders of its strips.
     pub fn main_faders(&self) -> bool {
         self.main_faders
@@ -132,8 +139,9 @@ pub struct ControlTarget {
     pub key: String,
     pub label: String,
     pub kind: &'static str,
+    /// `None` for a mix or an effect that has no strip on this mixer.
     #[serde(skip)]
-    index: u16,
+    index: Option<u16>,
 }
 
 #[derive(Serialize)]
@@ -194,9 +202,10 @@ impl Engine {
                         format!("{} {}", family.name_prefix, i - family.first + 1)
                     },
                     kind: family.kind.as_str(),
-                    index,
+                    index: Some(index),
                 });
             }
+            targets.extend(self.bare_destinations(&driver, &topology));
         }
         let mixer = self
             .lock_scope
@@ -219,6 +228,56 @@ impl Engine {
         }
     }
 
+    /// Mixes and effects that the provider describes only as a destination of
+    /// sends. Where it has strips for a kind, those are all there are.
+    fn bare_destinations(
+        &self,
+        driver: &str,
+        topology: &[openfader_core::StripFamily],
+    ) -> Vec<ControlTarget> {
+        let drv = self.drv(driver);
+        let slots: std::collections::BTreeSet<u16> = drv
+            .capabilities()
+            .iter()
+            .filter_map(|id| openfader_core::access::send_field(id))
+            .filter(|(family, _, leaf)| *family == "send" && *leaf == "level")
+            .map(|(_, slot, _)| slot)
+            .collect();
+        let mut targets: Vec<ControlTarget> = Vec::new();
+        for slot in slots {
+            let Some(destination) = drv.send_destination(slot) else {
+                continue;
+            };
+            let Some((family, number)) = destination.key.split_once('/') else {
+                continue;
+            };
+            let kind = match family {
+                // Its level is set by number.
+                "bus"
+                    if number
+                        .parse()
+                        .is_ok_and(|n: u8| (1..=drv.bus_count()).contains(&n)) =>
+                {
+                    StripKind::Bus
+                }
+                "fx" => StripKind::FxSnd,
+                _ => continue,
+            };
+            if topology.iter().any(|family| family.kind == kind)
+                || targets.iter().any(|target| target.key == destination.key)
+            {
+                continue;
+            }
+            targets.push(ControlTarget {
+                key: destination.key,
+                label: destination.label,
+                kind: kind.as_str(),
+                index: None,
+            });
+        }
+        targets
+    }
+
     /// `main_faders` also lets the client move the selected strips' faders in
     /// the main mix, up to the role's limit.
     pub fn personal_grant(
@@ -237,7 +296,10 @@ impl Engine {
             !keys.is_empty() && keys.len() <= catalogue.targets.len(),
             "Select input strips for this mixer."
         );
-        let mut indices = HashSet::new();
+        anyhow::ensure!(
+            keys.iter().collect::<HashSet<_>>().len() == keys.len(),
+            "Duplicate strip selection."
+        );
         let mut source = false;
         for key in &keys {
             let target = catalogue
@@ -245,7 +307,6 @@ impl Engine {
                 .iter()
                 .find(|t| &t.key == key)
                 .ok_or_else(|| anyhow::anyhow!("Strip unavailable. Reopen client access."))?;
-            anyhow::ensure!(indices.insert(target.index), "Duplicate strip selection.");
             source |= matches!(target.kind, "in" | "ret");
         }
         anyhow::ensure!(source, "Select an input or return.");
@@ -265,12 +326,40 @@ impl Engine {
     /// inbound task starts. The grant stays with the client, so that access
     /// can return with its mixer.
     pub fn set_host_grant(&self, id: &str, grant: &HostGrant) -> bool {
-        let _sync = self.sync_state.lock().unwrap();
+        let mut sync = self.sync_state.lock().unwrap();
         let policy = self.grant_policy(grant);
-        if let Some(client) = self.clients.write().unwrap().get_mut(id) {
-            client.grant = Some(grant.clone());
+        let before = match self.clients.write().unwrap().get_mut(id) {
+            // A new client has not been sent anything yet.
+            Some(client) => client
+                .grant
+                .replace(grant.clone())
+                .map(|_| client.sight()),
+            None => None,
+        };
+        let more = self.apply_sight(id, Some(grant));
+        let known =
+            self.replace_client_policy(id, policy.unwrap_or_else(|| Policy::musician([])));
+        if more {
+            self.show_again(id);
         }
-        self.replace_client_policy(id, policy.unwrap_or_else(|| Policy::musician([])))
+        let now = self.clients.read().unwrap().get(id).map(|c| c.sight());
+        if more || before.is_some() && before != now {
+            // It drops what it may no longer see, and gets what it now may.
+            for event in [
+                self.caps_message(),
+                self.shows_message(),
+                self.scenes_message(),
+                self.native_snapshots_message(),
+            ] {
+                self.unicast(id, event);
+            }
+            self.publish_destination_controls(
+                &mut sync,
+                self.active_drv().destination_controls(),
+                Some((id, &self.clients.read().unwrap())),
+            );
+        }
+        known
     }
 
     /// What a grant allows now. Strip numbers always come from the keys and
@@ -291,11 +380,13 @@ impl Engine {
             .iter()
             .map(|key| targets.iter().find(|t| t.key == *key))
             .collect::<Option<Vec<_>>>()?;
-        let mixes = strips.iter().filter(|t| t.kind == "bus").map(|t| t.index);
+        let own = |target: &ControlTarget| target.kind == StripKind::Bus.as_str();
+        let bare = strips.iter().filter(|t| t.index.is_none());
         Some(
-            Policy::musician(strips.iter().map(|t| t.index))
+            Policy::musician(strips.iter().filter_map(|t| t.index))
                 .with_main_faders(grant.main_faders)
-                .with_own_mixes(mixes),
+                .with_own_mixes(strips.iter().filter(|t| own(t)).filter_map(|t| t.index))
+                .with_destinations(bare.map(|t| (t.key.clone(), own(t)))),
         )
     }
 
@@ -342,7 +433,11 @@ impl Engine {
             .collect();
         for (id, grant) in held {
             if let Some(policy) = self.grant_policy(&grant) {
+                let more = self.apply_sight(&id, Some(&grant));
                 self.replace_client_policy(&id, policy);
+                if more {
+                    self.show_again(&id);
+                }
             }
         }
     }
@@ -358,8 +453,9 @@ impl Engine {
         *self.active.write().unwrap() = name.to_owned();
         for (id, client) in self.clients.write().unwrap().iter_mut() {
             let policy = self.with_level_limit(client.policy.clone());
-            if policy.max_fader != client.policy.max_fader {
-                client.policy = policy;
+            let limited = policy.max_fader != client.policy.max_fader;
+            client.policy = policy;
+            if self.refresh_sight(client) | limited {
                 self.queue_client_policy(id, client);
             }
         }

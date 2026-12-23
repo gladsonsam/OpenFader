@@ -114,6 +114,10 @@ mixin _AppStorePresets on _AppStoreContext {
           {bool paste = false}) =>
       _channelProcessingError(target, paste: paste);
   @override
+  bool channelProcessingCopied(ChannelProcessingTarget target) =>
+      _channelClipboard?.driver == target.blocks.first.driver &&
+      _channelClipboard?.family == target.blocks.first.family;
+  @override
   Future<String?> copyChannelProcessing(ChannelProcessingTarget target) =>
       _copyChannelProcessing(target);
   @override
@@ -256,6 +260,12 @@ mixin _AppStorePresets on _AppStoreContext {
               ? strip.key.replaceAll('/', '').toUpperCase()
               : strip.name,
           kind: kind);
+      if (engine.clientPolicy?.waiting != true &&
+          _presetFields(target)
+              .any((field) =>
+                  !_accessParamAllowed(channel, field, lasting: true))) {
+        return null;
+      }
       _presetTargets[target] = _presetGeneration;
       if (pair != null) _presetPairs[target] = pair;
       _observeInputPresetCatalogue();
@@ -342,7 +352,7 @@ mixin _AppStorePresets on _AppStoreContext {
       switch (kind) {
         ProcessorPresetKind.eq => field == 'eq_on' ||
             field == 'hpf_on' ||
-            RegExp(r'^eq[1-8]_on$').hasMatch(field),
+            RegExp(r'^eq[1-9]\d*_on$').hasMatch(field),
         ProcessorPresetKind.gate =>
           field == 'gate_on' || field == 'gate_filter_on',
         ProcessorPresetKind.compressor =>
@@ -561,6 +571,10 @@ mixin _AppStorePresets on _AppStoreContext {
           : _inputClipboardDomain != _inputFieldDomain(target)
               ? 'The copied processor has different field domains. Copy it again.'
               : null);
+
+  @override
+  bool inputProcessorCopied(ProcessorPresetTarget target) =>
+      _inputClipboard != null && _presetCompatible(target, _inputClipboard!);
 
   @override
   String? copyInputProcessor(ProcessorPresetTarget target) {

@@ -36,6 +36,9 @@ mixin _AppStoreLan on _AppStoreContext {
   int _lanSequence = 0;
 
   @override
+  bool get lanOffered => engine.offers('stored_lan');
+
+  @override
   String? get lanUnavailable {
     if (!engine.connected ||
         engine.linkState != 'connected' ||
@@ -46,10 +49,12 @@ mixin _AppStoreLan on _AppStoreContext {
     final prefs = PrefsService.instance;
     if (!prefs.loaded || prefs.accessSaving || blockedAccess.isNotEmpty ||
         !engine.serverSetupAllowed) {
-      return 'Full mixer access is required.';
+      return blockedAccess.isNotEmpty
+          ? 'Off while access limits are on.'
+          : 'Not ready yet.';
     }
     if (engine.locks.values.any((owner) => owner != engine.clientId)) {
-      return 'Another operator holds a strip lock.';
+      return 'Another device holds a channel lock.';
     }
     return null;
   }

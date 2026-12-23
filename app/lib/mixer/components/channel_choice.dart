@@ -6,6 +6,8 @@ import '../../core/haptics.dart';
 import '../../ui/console.dart';
 import '../../widgets/channel_name_editor.dart' show ChannelColorChip;
 import '../controller.dart';
+import '../page_layout.dart' show PieceKind;
+import 'layout_pictures.dart' show PiecePicture;
 
 /// A strip while channels are chosen: a tap anywhere on it chooses it, and
 /// nothing on it can be moved by mistake.
@@ -24,6 +26,14 @@ class ChoiceOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final choice = controller.choice;
+    if (!choice.canChoose(channel)) {
+      return ExcludeFocus(
+        // It has no circle, and still tells which channel it is.
+        child: IgnorePointer(
+          child: Opacity(opacity: p.isLight ? .5 : .25, child: child),
+        ),
+      );
+    }
     return ListenableBuilder(
       listenable: choice,
       child: ExcludeFocus(child: IgnorePointer(child: child)),
@@ -46,7 +56,7 @@ class ChoiceOverlay extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Opacity(opacity: on ? 1 : .5, child: child),
+                Opacity(opacity: on ? 1 : p.dimmed(.5), child: child),
                 Container(
                   margin: const EdgeInsets.only(right: 1),
                   decoration: BoxDecoration(
@@ -60,7 +70,7 @@ class ChoiceOverlay extends StatelessWidget {
                     height: AppDesign.space2xl,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: on ? p.accent : p.panel,
+                      color: on ? p.accentFill : p.panel,
                       border: Border.all(
                         color: on ? p.accent : p.mutedText,
                         width: 2,
@@ -89,9 +99,13 @@ class ChoiceOverlay extends StatelessWidget {
 class ChoiceBar extends StatelessWidget {
   final MixerController controller;
   final bool compact, side;
+
+  /// Null where the page of a channel does not open.
+  final VoidCallback? onSettings;
   const ChoiceBar({
     super.key,
     required this.controller,
+    required this.onSettings,
     required this.compact,
     this.side = false,
   });
@@ -115,17 +129,20 @@ class ChoiceBar extends StatelessWidget {
       IconData icon,
       void Function(BuildContext anchor) onTap, {
       String? reason,
+      String? short,
       bool on = false,
       ConsoleKeyTone tone = ConsoleKeyTone.accent,
     }) => Expanded(
       child: Builder(
         builder: (anchor) {
-          final key = _PictureKey(
+          return _PictureKey(
             label: label,
+            short: short,
             picture: Icon(icon, size: AppDesign.iconSize),
             on: on,
             tone: tone,
             reason: reason,
+            dim: reason != null || busy,
             onPressed: busy
                 ? null
                 : reason == null
@@ -135,21 +152,18 @@ class ChoiceBar extends StatelessWidget {
                     ConsoleNotice(reason, icon: Icons.block, problem: true),
                   ),
           );
-          return reason == null && !busy ? key : ConsoleDimmed(child: key);
         },
       ),
     );
 
-    final colors = choice.colors, groups = choice.groups;
-    final muted = choice.allMuted;
-    final muteReason = none ?? choice.muteReason;
-    final keys = [
+    final chosen = [
       Expanded(
         child: Semantics(
           liveRegion: true,
           child: Builder(
             builder: (anchor) => _PictureKey(
               label: busy ? 'Changing' : 'Chosen',
+              short: busy ? 'Busy' : null,
               spoken: busy
                   ? 'Changing ${progress.done + 1} of ${progress.all}'
                   : '$count chosen',
@@ -163,30 +177,60 @@ class ChoiceBar extends StatelessWidget {
           ),
         ),
       ),
-      key(
-        'Color',
-        Icons.palette_outlined,
-        (anchor) => showAnchoredPopover<void>(
-          anchor,
-          (_) => _ColorPicker(controller, onDone: (e) => _say(context, e)),
+    ];
+    if (choice.asked) {
+      final all = choice.allAsked;
+      return _keys(p, [
+        ...chosen,
+        key(
+          all ? 'None' : 'All',
+          all ? Icons.deselect : Icons.select_all,
+          (_) => choice.chooseAsked(!all),
         ),
-        reason:
-            none ??
-            (colors.isEmpty ? 'No color that all of them can have' : null),
+        key('Cancel', Icons.close, (_) => choice.stop()),
+        key(
+          'Done',
+          Icons.check,
+          (_) => choice.giveAnswer(),
+          reason: count == 0 ? 'Choose channels first' : null,
+        ),
+      ]);
+    }
+
+    final colors = choice.colors, groups = choice.groups;
+    final muted = choice.allMuted;
+    // What the chosen channels do not have leaves its place empty, so no other
+    // key moves.
+    Widget has(bool offered, Widget key) =>
+        offered || count == 0 ? key : const Expanded(child: SizedBox.shrink());
+    final keys = [
+      ...chosen,
+      has(
+        colors.isNotEmpty,
+        key(
+          'Color',
+          Icons.palette_outlined,
+          (anchor) => showAnchoredPopover<void>(
+            anchor,
+            (_) => _ColorPicker(controller, onDone: (e) => _say(context, e)),
+          ),
+          reason: none,
+        ),
+      ),
+      has(
+        groups.isNotEmpty || choice.newGroup != null,
+        key(
+          'Groups',
+          Icons.groups_outlined,
+          (anchor) => showAnchoredPopover<void>(
+            anchor,
+            (_) => _GroupPicker(controller, onDone: (e) => _say(context, e)),
+          ),
+          reason: none,
+        ),
       ),
       key(
-        'Groups',
-        Icons.groups_outlined,
-        (anchor) => showAnchoredPopover<void>(
-          anchor,
-          (_) => _GroupPicker(controller, onDone: (e) => _say(context, e)),
-        ),
-        reason:
-            none ??
-            (groups.isEmpty ? 'No group that all of them can be in' : null),
-      ),
-      key(
-        'Level',
+        'Fader',
         Icons.height,
         (anchor) => showAnchoredPopover<void>(
           anchor,
@@ -194,26 +238,46 @@ class ChoiceBar extends StatelessWidget {
         ),
         reason: none ?? (choice.hasLevels ? null : 'All of them are down'),
       ),
-      key(
-        muted ? 'Unmute' : 'Mute',
-        Icons.volume_off_outlined,
-        (_) => _say(context, choice.setMuted(!muted)),
-        on: muted,
-        tone: ConsoleKeyTone.mute,
-        reason: muteReason,
+      has(
+        choice.muteReason == null,
+        key(
+          muted ? 'Unmute' : 'Mute',
+          Icons.volume_off_outlined,
+          (_) => _say(context, choice.setMuted(!muted)),
+          on: muted,
+          tone: ConsoleKeyTone.mute,
+          reason: none,
+        ),
       ),
+      if (onSettings case final open?)
+        has(
+          choice.settingsChannels.isNotEmpty,
+          key(
+            'Settings',
+            short: 'Edit',
+            Icons.tune,
+            (_) => open(),
+            reason: none,
+          ),
+        ),
       key('Undo', Icons.undo, (_) async {
         final error = await choice.undo();
         if (context.mounted) _say(context, error);
       }, reason: choice.undoReason),
       key('Done', Icons.check, (_) => choice.stop()),
     ];
+    return _keys(p, keys);
+  }
+
+  Widget _keys(ConsolePalette p, List<Widget> keys) {
     if (side) {
       return Container(
         color: p.panel,
-        padding: const EdgeInsets.all(AppDesign.spaceXs),
+        // Four rows of keys fill the height of the toolbar below.
+        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
           spacing: AppDesign.spaceXs,
           children: [
             for (var i = 0; i < keys.length; i += 2)
@@ -230,7 +294,6 @@ class ChoiceBar extends StatelessWidget {
       minHeight: compact
           ? AppDesign.toolbarCompactHeight
           : AppDesign.toolbarHeight,
-      horizontalPadding: AppDesign.spaceSm,
       decoration: BoxDecoration(
         color: p.panel,
         border: Border(bottom: BorderSide(color: p.accent)),
@@ -272,45 +335,164 @@ class ChoiceBar extends StatelessWidget {
   }
 }
 
+/// Above the page of one channel whose settings go to all chosen ones.
+class SharedSettingsBar extends StatefulWidget {
+  final MixerController controller;
+  final VoidCallback onDone;
+  const SharedSettingsBar({
+    super.key,
+    required this.controller,
+    required this.onDone,
+  });
+
+  @override
+  State<SharedSettingsBar> createState() => _SharedSettingsBarState();
+}
+
+class _SharedSettingsBarState extends State<SharedSettingsBar> {
+  ChannelChoice get choice => widget.controller.choice;
+
+  @override
+  void initState() {
+    super.initState();
+    choice.problem.addListener(_tell);
+  }
+
+  @override
+  void dispose() {
+    choice.problem.removeListener(_tell);
+    super.dispose();
+  }
+
+  void _tell() => _say(choice.problem.value);
+  void _say(String? problem) {
+    if (problem == null || !mounted) return;
+    showConsoleNotice(
+      context,
+      ConsoleNotice(problem, icon: Icons.block, problem: true),
+    );
+  }
+
+  Future<void> _pick(BuildContext anchor) async {
+    final open = choice.settingsChannel?.key;
+    final channel = await showAnchoredMenu<MixerChannel>(anchor, [
+      for (final channel in choice.settingsChannels)
+        CheckedPopupMenuItem(
+          checked: channel.key == open,
+          value: channel,
+          child: Text(
+            channel.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+    ]);
+    if (channel != null && choice.settingsOpen) {
+      widget.controller.select(channel);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([widget.controller, choice]),
+    builder: (context, _) {
+      final p = ConsolePalette.of(context);
+      final progress = choice.progress;
+      final others = choice.settingsChannels.length - 1;
+      return Container(
+        color: p.selectionFill,
+        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+        child: Row(
+          spacing: AppDesign.spaceXs,
+          children: [
+            Expanded(
+              child: Builder(
+                builder: (anchor) => ConsoleButton(
+                  label: progress == null
+                      ? others == 0
+                            ? 'This channel only'
+                            : 'Also on $others more'
+                      : 'Changing ${progress.done + 1} of ${progress.all}',
+                  variant: ConsoleButtonVariant.quiet,
+                  accent: p.accent,
+                  icon: Icons.checklist,
+                  alignment: MainAxisAlignment.start,
+                  onPressed: () => unawaited(_pick(anchor)),
+                ),
+              ),
+            ),
+            ConsoleIconButton(
+              label: choice.undoReason ?? 'Undo',
+              onPressed: choice.canUndo
+                  ? () async => _say(await choice.undo())
+                  : null,
+              child: const Icon(Icons.undo),
+            ),
+            ConsoleButton(label: 'Done', onPressed: widget.onDone),
+          ],
+        ),
+      );
+    },
+  );
+}
+
 /// A key with a picture and its name below.
 class _PictureKey extends StatelessWidget {
   final String label;
   final String? spoken, reason;
+
+  /// Where [label] does not fit.
+  final String? short;
   final Widget picture;
   final bool on;
+
+  /// Does nothing now. It can still say why.
+  final bool dim;
   final ConsoleKeyTone tone;
   final VoidCallback? onPressed;
   const _PictureKey({
     required this.label,
     this.spoken,
     this.reason,
+    this.short,
     required this.picture,
     this.on = false,
+    this.dim = false,
     this.tone = ConsoleKeyTone.accent,
     required this.onPressed,
   });
 
   @override
-  Widget build(BuildContext context) => ConsoleKey(
-    label: label,
-    semanticLabel: [spoken ?? label, ?reason].join('. '),
-    on: on,
-    tone: tone,
-    expand: true,
-    horizontalPadding: 0,
-    height: AppDesign.touchTarget,
-    onPressed: onPressed,
-    glyph: Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        SizedBox(
-          height: AppDesign.space2xl - AppDesign.spaceXs,
-          child: Center(child: picture),
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return Opacity(
+      opacity: dim ? p.dimmed(.4) : 1,
+      child: ConsoleKey(
+        label: label,
+        semanticLabel: [spoken ?? label, ?reason].join('. '),
+        on: on,
+        tone: tone,
+        foreground: dim && p.isLight ? p.disabledText : null,
+        expand: true,
+        horizontalPadding: 0,
+        height: AppDesign.touchTarget,
+        onPressed: onPressed,
+        glyph: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            SizedBox(
+              height: AppDesign.space2xl - AppDesign.spaceXs,
+              child: Center(child: picture),
+            ),
+            ConsoleFitText([
+              label,
+              ?short,
+            ], style: AppDesign.type(AppDesign.minorText)),
+          ],
         ),
-        ConsoleFitText([label], style: AppDesign.type(AppDesign.minorText)),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 class _ColorPicker extends StatelessWidget {
@@ -350,7 +532,7 @@ class _ColorPicker extends StatelessWidget {
                       borderRadius: AppDesign.radius,
                       border: Border.all(
                         width: 2,
-                        color: color.value == now ? p.text : p.panel,
+                        color: color.value == now ? p.text : Colors.transparent,
                       ),
                     ),
                     child: ChannelColorChip(color, size: AppDesign.space2xl),
@@ -381,7 +563,24 @@ class _GroupPicker extends StatelessWidget {
           padding: const EdgeInsets.all(AppDesign.spaceMd),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceXs,
             children: [
+              if (choice.newGroup != null)
+                ConsoleKey(
+                  label: 'Group fader',
+                  semanticLabel: 'Group fader for $count channels',
+                  expand: true,
+                  trailing: const SizedBox.square(
+                    dimension: AppDesign.space2xl,
+                    child: PiecePicture(PieceKind.group),
+                  ),
+                  onPressed: choice.progress != null
+                      ? null
+                      : () {
+                          Navigator.pop(context);
+                          choice.makeGroup();
+                        },
+                ),
               for (final group in choice.groups)
                 ConsoleKey(
                   label: group.label,

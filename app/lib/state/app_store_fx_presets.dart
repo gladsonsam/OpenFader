@@ -24,21 +24,28 @@ mixin _AppStoreFxPresets on _AppStoreContext {
   /// A numbered slot has no rows of its own for the effect and its values.
   FxPresetSlot? _fxNumbered(String target) {
     final slot = engine.fx
-        .where((s) => s.controlTarget == target)
+        .where((s) => s.target == target)
         .singleOrNull;
-    final algorithm = slot?.algorithm;
-    final effect = engine.fxTypes
+    final type = engine.fxTypes
         .where((t) => t['id'] == slot?.type)
-        .singleOrNull?['number'];
-    if (slot == null || algorithm == null || effect is! int) return null;
-    final fields = (slot.guard as Map)['preset_fields'];
+        .singleOrNull;
+    final effect = type?['number'];
+    if (slot == null || effect is! int) return null;
+    final epoch = slot.guarded ? slot.algorithm?.epoch : engine.syncEpoch;
+    if (epoch == null) return null;
+    final Object? fields = slot.guarded
+        ? (slot.guard as Map)['preset_fields']
+        : [
+            for (final param in type?['params'] as List? ?? const [])
+              (param as Map)['id'] as String,
+          ];
     return (
       target: target,
-      epoch: algorithm.epoch,
+      epoch: epoch,
       slot: slot.slot,
       algorithm: slot.type,
       effect: effect,
-      guard: slot.guard!,
+      guard: slot.guard,
       params: Map.unmodifiable(slot.params),
       fields: fields is List ? List.unmodifiable(fields.cast<String>()) : const [],
     );
@@ -47,10 +54,10 @@ mixin _AppStoreFxPresets on _AppStoreContext {
   @override
   FxPresetTarget? captureFxPresetTarget(String target) {
     final rows = _fxRows(target);
-    if (rows.isEmpty) return null;
     final slot = rows.any((r) => r.id == 'algorithm')
         ? null
         : _fxNumbered(target);
+    if (rows.isEmpty && slot == null) return null;
     final captured = slot != null
         ? FxPresetTarget.numbered(
             engine.driver,
@@ -87,10 +94,12 @@ mixin _AppStoreFxPresets on _AppStoreContext {
       final now = engine.fx.where((s) => s.slot == slot.slot).singleOrNull;
       return now == null ||
               now.type != slot.algorithm ||
-              now.controlTarget != slot.target ||
+              now.target != slot.target ||
               jsonEncode(now.guard) != jsonEncode(slot.guard) ||
               !mapEquals(now.params, slot.params) ||
-              !fxTypeEditable(now)
+              (now.guarded
+                  ? !fxTypeEditable(now)
+                  : engine.clientPolicy?.allowRecall == false)
           ? 'FX settings changed. Reopen presets.'
           : null;
     }
@@ -140,7 +149,11 @@ mixin _AppStoreFxPresets on _AppStoreContext {
   String? resetFxError(FxPresetTarget target) {
     final error = fxPresetTargetError(target);
     if (error != null) return error;
-    if (target.slot != null) return fxPresetCaptureError(target);
+    if (target.slot case final slot?) {
+      return slot.guard == null
+          ? 'The default values of this effect are not known.'
+          : fxPresetCaptureError(target);
+    }
     if (!engine.fxResetTargets.contains(target.target)) {
       return 'Verified reset values are unavailable for this FX algorithm.';
     }

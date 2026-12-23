@@ -18,7 +18,12 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
     fn session_identity(&self) -> Option<openfader_core::MixerIdentity> { Self::session_identity(self) }
     async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> { Self::read_identity(self).await }
+    fn can_be_checked(&self) -> bool { true }
+    async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<openfader_transport::read_only::Traffic>> {
+        Self::connect_read_only(self, addr).await
+    }
     fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
+    fn rest_meters(&self, rest: bool) { Self::rest_meters(self, rest); }
     fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }
     async fn reported_sample_rate(&self) -> Option<u32> { self.observed_sample_rate().await.ok() }
     fn is_hardware(&self) -> bool { true }
@@ -43,7 +48,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn needs_hydration(&self) -> bool { true }
     /// Every value is a read of its own here, so a slow network needs more
     /// of them under way. Not confirmed on a real mixer.
-    fn load_inflight(&self) -> usize { self.read_window() }
+    fn load_inflight(&self) -> usize { self.load_window() }
     fn param_section(&self, strip: StripId, param: &str) -> Option<String> {
         openfader_proto_x32::X32Driver::param_section(self, strip, param)
     }
@@ -165,6 +170,9 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn group_assign_caps(&self) -> (bool, bool) { (true, false) }
 
     // ---- Solo and monitoring ----
+    fn monitor_page(&self) -> openfader_core::shared_controls::MonitorPage {
+        openfader_proto_x32::console_controls::monitor_page()
+    }
     async fn solo_bank(&self, channels: usize) -> anyhow::Result<Vec<bool>> {
         self.solo_bank_states(channels).await
     }
@@ -179,6 +187,9 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
             .map(|(key, label, count)| RoutingGroup { key, label, count: *count })
             .collect()
     }
+    fn source_sockets(&self) -> BTreeMap<String, Vec<String>> {
+        openfader_proto_x32::X32Driver::source_sockets(self)
+    }
     fn routing_control(&self, _target: &str) -> &str { "source" }
     fn output_destination_ids(&self) -> Vec<String> {
         openfader_proto_x32::routing::all_route_ids(self.model_facts())
@@ -192,7 +203,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                 key: g.key.into(),
                 label: g.label.into(),
                 count: g.count,
-                options: Vec::new(),
+                options: x32_routing::input_source_names(g.key, g.count),
                 mode: false,
                 unavailable: Vec::new(),
             })
@@ -220,7 +231,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                 source_groups: groups.clone(),
             });
         }
-        let mut planes = vec![RoutingPlaneCaps {
+        let mut planes = vec![RoutingPlaneCaps { shared_sources: false, source_groups: Vec::new(),
             key: "input".into(),
             label: "Input source".into(),
             destinations,
@@ -232,7 +243,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         // (`INS`, `MIX1..16`, `M/C`) ride the caps `options` list so the
         // shared `{Group} {index}` capture/recall path parses them
         // without a model branch.
-        planes.push(RoutingPlaneCaps {
+        planes.push(RoutingPlaneCaps { shared_sources: false, source_groups: Vec::new(),
             key: "fx/source".into(),
             label: "FX source".into(),
             unavailable: None,
@@ -272,7 +283,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                 .collect(),
         });
         for bank in openfader_proto_x32::routing::BANK_PLANES {
-            planes.push(RoutingPlaneCaps {
+            planes.push(RoutingPlaneCaps { shared_sources: false, source_groups: Vec::new(),
                 key: bank.key.into(),
                 label: bank.label.into(),
                 unavailable: None,
@@ -362,6 +373,18 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
     fn fx_flavor(&self) -> FxFlavor { FxFlavor::Numbered }
     fn fx_slot_count(&self) -> usize { 8 }
+    fn fx_control_target(&self, slot: u8) -> Option<String> {
+        openfader_proto_x32::fx_target(slot)
+    }
+    fn fx_return_meters(&self) -> BTreeMap<u8, FxReturnMeter> {
+        self.fx_return_levels()
+            .into_iter()
+            .filter_map(|(slot, level)| {
+                let key = format!("{}/output", self.fx_control_target(slot)?);
+                Some((slot, FxReturnMeter { key, label: format!("FX {slot} out"), level }))
+            })
+            .collect()
+    }
     fn fx_insert_supported(&self) -> bool { false }
     async fn fx_set_type(&self, slot: u8, fx_type: &str) -> anyhow::Result<()> {
         let index = openfader_proto_x32::fx::fx_type_index(slot, fx_type)
@@ -462,12 +485,11 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         use openfader_proto_x32::fx as xfx;
         let mut out = Vec::new();
         for (slot, table) in [(1u8, xfx::FX_TYPES_1_4), (5u8, xfx::FX_TYPES_5_8)] {
-            for name in table {
+            for (position, name) in table.iter().enumerate() {
                 // Full documented catalogue: actual counts, names, wire
                 // types, ranges and options from the Effects Parameters
-                // tables (no raw-`parNN`-only rows). Units are absent from
-                // the doc, so none are advertised; tap targets are not
-                // documented either. Defaults are neutral UI midpoints
+                // tables (no raw-`parNN`-only rows). A unit is empty where
+                // it is not known; tap targets are not documented. Defaults are neutral UI midpoints
                 // (0.5 continuous, first option), never desk defaults.
                 let effect = xfx::catalogue::effect_by_code(name);
                 let count = effect
@@ -501,7 +523,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                         position: None,
                         id: format!("par{par:02}"),
                         label: info.label,
-                        unit: String::new(),
+                        unit: info.unit.into(),
                         min: info.min,
                         max: info.max,
                         default: if is_enum { 0.0 } else { 0.5 },
@@ -512,10 +534,12 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                         } else {
                             "lin".to_string()
                         },
+                        whole: false,
                     });
                 }
                 out.push(crate::protocol::FxTypeCaps {
-                number: None,
+                    // An effect that is in both tables has the number of the first.
+                    number: Some(position as u32 + if slot == 1 { 0 } else { 100 }),
                     tap_target: None,
                     slots: ((slot)..(slot + 4)).collect(),
                     id: (*name).to_string(),
@@ -621,6 +645,17 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
 
     // ---- Meters and spectrum ----
+    async fn select_spectrum(
+        &self,
+        owner: &str,
+        strip: Option<StripId>,
+        action: openfader_core::rta::SpectrumAction,
+        authorize: openfader_core::rta::SpectrumAuthorization,
+    ) -> anyhow::Result<Option<openfader_core::rta::SpectrumSelection>> {
+        Self::select_spectrum(self, owner, strip, action, authorize).await
+    }
+    /// The search for feedback has not been tried on this analyzer.
+    fn feedback_spectrum_eligible(&self, _frame: &openfader_core::AudioSpectrum) -> bool { false }
     fn dyn_gr(&self) -> bool { true }
     fn wants_meter_subscribe(&self) -> bool { true }
 });

@@ -71,7 +71,7 @@ impl Engine {
             }
             for member in members {
                 if input {
-                    policy.allow_direct_edit(*member, || self.driver_topology(driver))?;
+                    policy.allow_source(*member, || self.driver_topology(driver))?;
                 }
                 match (&value, field) {
                     (ParamValue::Float(v), "fader") => policy.allow_fader(*member, *v)?,
@@ -226,7 +226,9 @@ impl Engine {
             if let Some(r) = relationship {
                 // Linked native sends may affect both destinations. Legacy personal
                 // mixes retain their existing strip policy when no relationship exists.
-                self.check_target_control_scope(&r.members, writer)?;
+                if !self.policy_of(writer).feeds(&r.moved_with(target)) {
+                    self.check_target_control_scope(&r.members, writer)?;
+                }
             }
         }
         Ok(())
@@ -253,7 +255,7 @@ impl Engine {
         let driver = self.active_driver();
         let epoch = self.connection_gen.load(Ordering::Acquire);
         let allow = |strip: StripId| {
-            policy.allow_direct_edit(strip, || self.driver_topology(&driver))?;
+            policy.allow_source(strip, || self.driver_topology(&driver))?;
             match value {
                 ParamValue::Float(v) => policy.allow_fader(strip, v),
                 _ => policy.allow_mute(strip),
@@ -477,6 +479,7 @@ impl Engine {
                 );
                 let ch = self.resolve_strip(ch, key.as_deref())?;
                 policy.allow_strip(StripId(ch))?;
+                policy.allow_channel()?;
                 if let Some(locked) = self.foreign_lock(ch, writer) {
                     return Ok(Some(locked));
                 }
@@ -634,7 +637,13 @@ impl Engine {
                 let level = fader_level(&field, &pv)?;
                 let authorize = |policy: &Policy, member: StripId| {
                     if !send || member.0 == ch {
-                        policy.allow_direct_edit(member, || self.driver_topology(&driver))?;
+                        policy.allow_source(member, || self.driver_topology(&driver))?;
+                        if !send && field != "fader" {
+                            policy.allow_channel()?;
+                        }
+                        if chooses_input(&field) {
+                            policy.allow_patch()?;
+                        }
                     } else if send_topology.as_ref().is_some_and(|topology| {
                         topology.iter().any(|family| {
                             family.kind == openfader_core::StripKind::Main
@@ -819,6 +828,17 @@ impl Engine {
                     !guarded_send || !send_members.is_empty() || stable_send,
                     "send destination unavailable"
                 );
+                // A destination without a strip is only open to who was given
+                // it. One in a relationship was checked with its scope.
+                if send
+                    && send_members.is_empty()
+                    && !stable_send
+                    && !send_scope
+                        .as_ref()
+                        .is_some_and(|(key, ..)| policy.feeds(std::slice::from_ref(key)))
+                {
+                    policy.allow_master()?;
+                }
                 anyhow::ensure!(
                     self.session_live(&driver, generation),
                     "mixer session changed"

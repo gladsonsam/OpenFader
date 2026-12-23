@@ -178,8 +178,7 @@ class _PluginPresetsState extends State<_PluginPresets> {
         ConsoleKey(
           label: 'Save preset',
           icon: Icons.add,
-          tone: ConsoleKeyTone.accent,
-          on: widget.canSave?.call() != false,
+          expand: true,
           onPressed: _saving || widget.canSave?.call() == false ? null : _save,
           unavailableReason: _saving
               ? 'The preset is being saved.'
@@ -218,40 +217,42 @@ class _PluginPresetsState extends State<_PluginPresets> {
         framed: false,
       );
     }
-    return ListView.builder(
-      itemCount: presets.length,
-      itemBuilder: (context, index) {
-        final preset = presets[index];
-        final free = _busy == null;
-        return PluginRow(
-          key: ValueKey(preset.id),
-          child: Row(
-            spacing: AppDesign.spaceSm,
-            children: [
-              Expanded(
-                child: PluginTitle(
-                  title: preset.name,
-                  role: ConsoleTextRole.controlLabel,
-                  detail: widget.kind == PluginPresetKind.chain
-                      ? preset.plugins.join(', ')
-                      : null,
+    return PluginSurface(
+      child: PluginList(
+        count: presets.length,
+        row: (context, index) {
+          final preset = presets[index];
+          final free = _busy == null;
+          return PluginRow(
+            key: ValueKey(preset.id),
+            child: Row(
+              spacing: AppDesign.spaceSm,
+              children: [
+                Expanded(
+                  child: PluginTitle(
+                    title: preset.name,
+                    role: ConsoleTextRole.controlLabel,
+                    detail: widget.kind == PluginPresetKind.chain
+                        ? preset.plugins.join(', ')
+                        : null,
+                  ),
                 ),
-              ),
-              ConsoleKey(
-                label: 'Load',
-                semanticLabel: 'Load ${preset.name}',
-                onPressed: free ? () => _load(preset) : null,
-                unavailableReason: 'Another preset is being changed.',
-              ),
-              ConsoleIconButton(
-                label: 'Delete ${preset.name}',
-                onPressed: free ? () => _delete(preset) : null,
-                child: const Icon(Icons.delete_outline),
-              ),
-            ],
-          ),
-        );
-      },
+                ConsoleKey(
+                  label: 'Load',
+                  semanticLabel: 'Load ${preset.name}',
+                  onPressed: free ? () => _load(preset) : null,
+                  unavailableReason: 'Another preset is being changed.',
+                ),
+                ConsoleIconButton(
+                  label: 'Delete ${preset.name}',
+                  onPressed: free ? () => _delete(preset) : null,
+                  child: const Icon(Icons.delete_outline),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }

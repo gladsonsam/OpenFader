@@ -6,453 +6,875 @@ class MidiPort {
   const MidiPort._(this.id, this.name);
   const MidiPort.virtual() : this._(null, 'Virtual port');
 
-  Map<String, Object?> toJson() =>
-      id == null ? {'kind': 'virtual'} : {'kind': 'existing', 'id': id, 'name': name};
+  static MidiPort? _decode(Object? data) => switch (data) {
+    {'kind': 'virtual'} => const MidiPort.virtual(),
+    {'kind': 'existing', 'id': final String id, 'name': final String name} =>
+      MidiPort._(id, name),
+    _ => null,
+  };
+
+  Map<String, Object?> toJson() => id == null
+      ? {'kind': 'virtual'}
+      : {'kind': 'existing', 'id': id, 'name': name};
+
+  /// This one in [ports]. A device that was plugged in again can have another
+  /// ID, but then its name has to be the only one.
+  MidiPort? _among(List<MidiPort> ports) {
+    if (ports.contains(this)) return this;
+    final same = ports.where((port) => port.id != null && port.name == name);
+    return id != null && same.length == 1 ? same.single : null;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is MidiPort && other.id == id && other.name == name;
+  @override
+  int get hashCode => Object.hash(id, name);
 }
 
-typedef MidiAddress = ({int channel, int cc});
-typedef MidiCapture = ({MidiAddress address, MidiPort port, Object revision});
-typedef MidiRoute = ({
-  MusicianTile tile,
-  MidiAddress input,
-  MidiAddress? feedback,
-  MidiCapture? learned,
-});
-typedef MidiPickup = ({MidiAddress address, int target, bool captured});
-typedef _MidiLearn = ({
-  MidiPort input,
-  List<MidiAddress> reserved,
-  bool Function() current,
-  ValueChanged<MidiCapture> receive,
-});
-typedef _MidiPoint = ({double display, double confirmed});
-typedef _MidiFrame = ({Map<String, Object?> json, Map<String, _MidiPoint> positions});
+/// What a knob, fader or key of a control surface sends.
+enum MidiKind { control, note, bend }
 
-class _MidiError implements Exception {
-  final String message;
-  const _MidiError(this.message);
+typedef MidiAddress = ({MidiKind kind, int channel, int number});
+
+String midiAddressLabel(MidiAddress address) => [
+  switch (address.kind) {
+    MidiKind.control => 'CC ${address.number}',
+    MidiKind.note => 'Note ${address.number}',
+    MidiKind.bend => 'Pitch',
+  },
+  if (address.channel != 1 || address.kind == MidiKind.bend)
+    '${address.channel}',
+].join(' · ');
+
+/// What a control changes on a strip, or [action] for a button.
+enum MidiPart {
+  level('Fader'),
+  mute('Mute'),
+  solo('Solo'),
+  select('Select'),
+  action('Button');
+
+  final String label;
+  const MidiPart(this.label);
 }
 
-class _MidiBinding {
-  final LocalMidiEngine api;
-  final Object owner;
-  final _MidiLearn? learn;
-  final String layer;
-  final List<MusicianHandle> handles;
-  final Stopwatch heartbeat = Stopwatch();
-  int? token;
+/// What a control of the surface stands for: a strip by its place on the
+/// screen, a certain strip, the main strip, a group fader or a button.
+@immutable
+class MidiTarget {
+  final MidiPart part;
+  final int? place;
+  final String? strip;
+  final List<String> group;
+  final ButtonAction? action;
 
-  _MidiBinding(this.api, this.owner, this.layer, this.handles, this.learn);
+  const MidiTarget.place(this.part, int this.place)
+    : strip = null,
+      group = const [],
+      action = null;
+  const MidiTarget.strip(this.part, String this.strip)
+    : place = null,
+      group = const [],
+      action = null;
+  const MidiTarget.main(this.part)
+    : place = null,
+      strip = null,
+      group = const [],
+      action = null;
+  const MidiTarget.group(this.part, this.group)
+    : place = null,
+      strip = null,
+      action = null;
+  const MidiTarget.action(ButtonAction this.action)
+    : part = MidiPart.action,
+      place = null,
+      strip = null,
+      group = const [];
+
+  Map<String, Object> toJson() => {
+    'part': part.name,
+    'place': ?place,
+    'strip': ?strip,
+    if (group.isNotEmpty) 'group': group,
+    'action': ?action?.toJson(),
+  };
+
+  static MidiTarget? _decode(Map<Object?, Object?> data) {
+    final part = MidiPart.values
+        .where((part) => part.name == data['part'])
+        .firstOrNull;
+    if (part == null) return null;
+    if (part == MidiPart.action) {
+      final action = ButtonAction.decode(data['action']);
+      return action == null ? null : MidiTarget.action(action);
+    }
+    return switch (data) {
+      {'place': final int place} when place >= 0 => MidiTarget.place(
+        part,
+        place,
+      ),
+      {'strip': final String strip} => MidiTarget.strip(part, strip),
+      {'group': final List<Object?> group} => MidiTarget.group(
+        part,
+        List.unmodifiable(group.whereType<String>()),
+      ),
+      _ => MidiTarget.main(part),
+    };
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is MidiTarget &&
+      other.part == part &&
+      other.place == place &&
+      other.strip == strip &&
+      other.action?.kind == action?.kind &&
+      other.action?.target == action?.target &&
+      listEquals(other.group, group);
+  @override
+  int get hashCode =>
+      Object.hash(part, place, strip, action?.target, Object.hashAll(group));
 }
 
-/// One explicit, foreground-only lease. No endpoint is discovered, opened,
-/// remembered or reconnected on startup. The shell is the only poller.
+/// A strip on the screen: its key, or the channels of a group fader.
+typedef MidiPlace = ({String? strip, PagePiece? group});
+
+/// Where a level is that a control moves.
+typedef _MidiLevel = ({Object id, String name, double now});
+
+/// A fader or knob of the surface.
+class _MidiHand {
+  Object? level;
+
+  /// Where it is, as far as is known.
+  double? at;
+
+  /// It moves the level. Until it was where the level is, it does not.
+  bool holds = false;
+  final idle = Stopwatch();
+
+  /// Where its motor was sent, and since when.
+  double? sent;
+  final travel = Stopwatch();
+}
+
+enum MidiStatus { off, searching, on }
+
+/// A control surface on this device. It uses the same guarded controls as a
+/// finger on the screen. The shell is the only poller.
 class MidiControls extends ChangeNotifier {
-  MidiControls._(this._mixer);
+  MidiControls._(this._mixer) {
+    _mixer.addListener(_strips.clear);
+  }
   final MixerController _mixer;
   LocalMidiEngine? get _api => _mixer.store.localMidi;
   bool get supported => _api != null;
   bool _disposed = false;
+
+  /// Runs a button, and tells whether it is on. The screens know how.
+  void Function(ButtonAction action)? onAction;
+  bool? Function(ButtonAction action)? actionState;
+
+  /// The strips in view, in the order they are on the screen.
+  List<MidiPlace> places = const [];
+
+  // --- saved ------------------------------------------------------------------
+  bool _loaded = false;
+  bool _on = false;
+  bool _motor = false;
+  MidiPort? _input, _output;
+
+  /// No device was chosen on purpose, so none is taken by itself.
+  bool _declined = false;
+  final _targets = <MidiAddress, MidiTarget>{};
+
+  bool get on => _on;
+
+  /// The faders of the surface follow the mixer by themselves.
+  bool get motor => _motor;
+  MidiPort? get input => _input;
+  MidiPort? get output => _output;
+  MidiAddress? addressOf(MidiTarget target) =>
+      _targets.entries.where((entry) => entry.value == target).firstOrNull?.key;
+
+  void _load() {
+    if (_loaded) return;
+    final saved = PrefsService.instance.midiSetup;
+    if (saved == null) return;
+    _loaded = true;
+    try {
+      if (jsonDecode(saved) case final Map data) {
+        _on = data['on'] == true;
+        _motor = data['motor'] == true;
+        _input = MidiPort._decode(data['input']);
+        _declined = data['input'] == 'none';
+        _output = MidiPort._decode(data['output']);
+        for (final row in data['controls'] as List? ?? const []) {
+          if (row case {
+            'kind': final String name,
+            'channel': final int channel,
+            'number': final int number,
+            'target': final Map target,
+          }) {
+            final kind = MidiKind.values
+                .where((kind) => kind.name == name)
+                .firstOrNull;
+            final found = MidiTarget._decode(target);
+            if (kind != null && found != null) {
+              _targets[(kind: kind, channel: channel, number: number)] = found;
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // What was read before the error stays.
+    }
+  }
+
+  void _save() => unawaited(
+    PrefsService.instance
+        .setMidiSetup(
+          jsonEncode({
+            'on': _on,
+            'motor': _motor,
+            'input': ?_declined ? 'none' : _input?.toJson(),
+            'output': ?_output?.toJson(),
+            'controls': [
+              for (final MapEntry(key: at, value: target) in _targets.entries)
+                {
+                  'kind': at.kind.name,
+                  'channel': at.channel,
+                  'number': at.number,
+                  'target': target.toJson(),
+                },
+            ],
+          }),
+        )
+        .catchError((_) {}),
+  );
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  // --- ports ------------------------------------------------------------------
+  int? _token;
   bool _busy = false;
-  bool _ticking = false;
-  _MidiBinding? _binding;
-  bool get busy => _busy;
-  bool get learning => _binding?.learn != null;
-  bool get armed => !learning && _binding?.token != null;
-  String? _error;
-  String? get error => _error;
-  MidiPickup? _pickup;
-  MidiPickup? get pickup => _pickup;
   List<MidiPort> _inputs = const [], _outputs = const [];
   List<MidiPort> get inputs => _inputs;
   List<MidiPort> get outputs => _outputs;
-  List<MidiRoute> _routes = const [];
-  List<MidiRoute> get routes => _routes;
-  MidiPort? _input, _output;
-  MidiPort? get input => _input;
-  MidiPort? get output => _output;
+  String? _problem;
 
-  static const _changed = 'Mix or access changed. Reopen MIDI.';
-  static const _unavailable = 'MIDI unavailable on this device.';
+  /// Why the surface does not work now, or null.
+  String? get problem => _problem;
+  MidiStatus get status => !_on || _input == null
+      ? MidiStatus.off
+      : _token == null
+      ? MidiStatus.searching
+      : MidiStatus.on;
 
-  List<MusicianTile> get faders => [
-    for (final tile in _mixer.musicianLayout?.tiles ?? const <MusicianTile>[])
-      if (tile.control == MusicianControl.level && tile.mix == _mixer.musicianMix) tile,
-  ];
+  /// Since the last look for a device that is not there.
+  final _looked = Stopwatch();
+  static const _lookAgain = Duration(seconds: 3);
 
-  bool available(MusicianTile tile) {
-    final handle = _mixer.musicianHandle(tile, midi: true);
-    return handle != null &&
-        tile.control == MusicianControl.level &&
-        _mixer.store.musicianReadback(handle._binding)?.pending == false;
-  }
-
-  Future<Map<String, dynamic>> _request(
-    Map<String, Object?> request, {
-    LocalMidiEngine? original,
-  }) async {
-    final api = original ?? _api;
-    if (api == null) throw const _MidiError(_unavailable);
-    final raw = await api.surfaceMidi(jsonEncode(request));
-    final reply = jsonDecode(raw);
-    if (reply is! Map<String, dynamic>) throw const _MidiError(_unavailable);
-    if (reply['error'] case final String error) throw _MidiError(error);
+  Future<Map<String, dynamic>> _request(Map<String, Object?> request) async {
+    final api = _api;
+    if (api == null) throw const FormatException('MIDI unavailable');
+    final reply = jsonDecode(await api.surfaceMidi(jsonEncode(request)));
+    if (reply is! Map<String, dynamic>) {
+      throw const FormatException('MIDI unavailable');
+    }
+    if (reply['error'] case final String error) throw FormatException(error);
     return reply;
   }
 
-  void _report(Object error) {
-    _error = error is _MidiError ? error.message : _unavailable;
+  Future<void> _readPorts() async {
+    final reply = await _request({'op': 'ports'});
+    List<MidiPort> ports(String key) => List.unmodifiable([
+      for (final row in reply[key] as List? ?? const []) ?MidiPort._decode(row),
+      if (reply['virtual_ports'] == true) const MidiPort.virtual(),
+    ]);
+    _inputs = ports('inputs');
+    _outputs = ports('outputs');
   }
 
-  Future<void> refreshPorts() async {
-    if (_disposed || _busy || _binding != null) return;
+  /// Reads which devices there are. The only one is chosen by itself, until
+  /// "No device" was chosen.
+  Future<void> look() async {
+    _load();
+    // Not between a question to the device and its answer.
+    while (_busy && !_disposed) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    if (_disposed || !supported) return;
     _busy = true;
-    _error = null;
-    _inputs = _outputs = const [];
-    notifyListeners();
     try {
-      final reply = await _request({'op': 'ports'});
-      List<MidiPort> ports(String key) => List.unmodifiable([
-        for (final row in reply[key] as List)
-          if (row case {'kind': 'existing', 'id': String id, 'name': String name})
-            MidiPort._(id, name),
-        if (reply['virtual_ports'] == true) const MidiPort.virtual(),
-      ]);
-      _inputs = ports('inputs');
-      _outputs = ports('outputs');
-      if (_inputs.isEmpty) _error = 'No MIDI input found.';
+      await _readPorts();
+      if (_input == null && !_declined) {
+        // Linux has a port that only passes on what other programs send.
+        final devices = _inputs
+            .where(
+              (port) =>
+                  port.id != null && !port.name.startsWith('Midi Through'),
+            )
+            .toList();
+        if (devices.length == 1) {
+          _busy = false;
+          choose(input: devices.single);
+        }
+      }
+      if (_token == null) _problem = null;
     } catch (error) {
       _report(error);
     } finally {
       _busy = false;
-      if (!_disposed) notifyListeners();
+      _changed();
     }
   }
 
-  bool _current(_MidiBinding binding) =>
-      !_disposed &&
-      identical(_binding, binding) &&
-      identical(_api, binding.api) &&
-      binding.api.midiOwner == binding.owner &&
-      _mixer.activeLayer.id == binding.layer &&
-      binding.handles.every((handle) => handle._current) &&
-      (binding.learn?.current() ?? true);
+  void _report(Object error) =>
+      _problem = error is FormatException ? error.message : 'MIDI unavailable';
 
-  void _checkBinding() {
-    final binding = _binding;
-    if (binding != null && !_current(binding)) disarm(_changed);
+  void choose({required MidiPort? input}) {
+    _input = input;
+    _declined = input == null;
+    _on = input != null;
+    if (!_on) stopLearning();
+    // Most devices have an output with the same name for their lights.
+    final same = _outputs.where(
+      (port) => input?.id != null && port.name == input!.name,
+    );
+    _output =
+        same.where((port) => port.id == input!.id).firstOrNull ??
+        same.firstOrNull;
+    _reopen();
   }
 
-  void _pauseForTarget(MusicianTile tile) {
-    if (_binding?.handles.any((h) =>
-        _mixer.store.musicianTargetSharesLevel(tile, h.tile)) == true) {
-      disarm('MIDI paused. Re-arm to continue.');
+  void chooseOutput(MidiPort? output) {
+    _output = output;
+    _reopen();
+  }
+
+  void setMotor(bool motor) {
+    _motor = motor;
+    _reopen();
+  }
+
+  void setOn(bool on) {
+    _on = on;
+    if (!on) stopLearning();
+    _reopen();
+  }
+
+  void _reopen() {
+    _save();
+    _looked.reset();
+    _looked.stop();
+    _problem = null;
+    _close();
+    _changed();
+  }
+
+  void _close() {
+    final token = _token;
+    _token = null;
+    _hands.clear();
+    _down.clear();
+    _sent.clear();
+    if (token != null) {
+      unawaited(
+        _request({'op': 'close', 'token': token})
+            .then<void>((_) {}, onError: (_) {}),
+      );
     }
   }
 
-  _MidiFrame _snapshot(_MidiBinding binding, {bool opening = false}) {
-    final store = _mixer.store;
-    if (!_current(binding)) throw const _MidiError(_changed);
-    final positions = <String, _MidiPoint>{};
-    final levels = <String, Object?>{};
-    for (final (index, handle) in binding.handles.indexed) {
-      final raw = store.musicianReadback(handle._binding);
-      if (raw == null || opening && raw.pending) {
-        throw const _MidiError('Waiting for verified faders.');
-      }
-      final strip = handle.tile.strip!;
-      final position = raw.pending ? null : MixerFaderScale.fromEngine(raw.position);
-      if (position != null) {
-        positions[strip] = (display: position, confirmed: raw.position);
-      }
-      levels[strip] = position == null ? null : {'revision': index, 'position': position};
+  /// Closes the ports, for the end of the app.
+  void end() => _close();
+
+  Future<void> _open() async {
+    if (_looked.isRunning && _looked.elapsed < _lookAgain) return;
+    _looked
+      ..reset()
+      ..start();
+    await _readPorts();
+    final input = _input?._among(_inputs);
+    if (input == null) {
+      _problem = '${_input?.name} is not connected';
+      return;
     }
-    final engine = store.engine;
-    return (
-      json: {
-        'scope': {
-          'endpoint': store.musicianEndpoint,
-          'writer': engine.clientId,
-          'layer': binding.layer,
-          'mix': _mixer.musicianMix,
-          'session': engine.session,
-          'sync_epoch': engine.syncEpoch,
-          'access_epoch': store.controlAccessEpoch,
-        },
-        'levels': levels,
-      },
-      positions: positions,
+    final output = _output?._among(_outputs);
+    final asked = (_input, _output);
+    final reply = await _request({
+      'op': 'open',
+      'input': input.toJson(),
+      'output': output?.toJson(),
+    });
+    final token = reply['token'] as int;
+    if (_disposed || !_on || asked != (_input, _output)) {
+      _token = token;
+      _close();
+      return;
+    }
+    _token = token;
+    _problem = null;
+    _looked.stop();
+  }
+
+  // --- learn ------------------------------------------------------------------
+  MidiTarget? _learning;
+
+  /// The target that takes the next control that is moved.
+  MidiTarget? get learning => _learning;
+
+  /// Controls that were just learned. They can still be moving.
+  final _learned = <MidiAddress>{};
+
+  /// What to learn next after a target.
+  MidiTarget? Function(MidiTarget target)? _next;
+
+  void learn(
+    MidiTarget target, {
+    MidiTarget? Function(MidiTarget target)? next,
+  }) {
+    _learning = target;
+    _next = next;
+    _learned.clear();
+    _changed();
+  }
+
+  void stopLearning() {
+    if (_learning == null) return;
+    _learning = null;
+    _next = null;
+    _learned.clear();
+    _changed();
+  }
+
+  void forget(MidiTarget target) {
+    _targets.removeWhere((_, other) => other == target);
+    _sent.clear();
+    _save();
+    _changed();
+  }
+
+  void forgetAll() {
+    stopLearning();
+    _targets.clear();
+    _sent.clear();
+    _save();
+    _changed();
+  }
+
+  void _learn(MidiAddress address, double value) {
+    final target = _learning!;
+    final fits = target.part == MidiPart.level
+        ? address.kind != MidiKind.note
+        : address.kind != MidiKind.bend && value >= .5;
+    if (!fits || _learned.contains(address)) return;
+    _targets
+      ..removeWhere((_, other) => other == target)
+      ..[address] = target;
+    _learned.add(address);
+    _hands.remove(address);
+    _sent.clear();
+    _save();
+    _learning = _next?.call(target);
+    if (_learning == null) _learned.clear();
+    hapticTick();
+  }
+
+  // --- strips -----------------------------------------------------------------
+  /// Worked out once until the mixer page changes.
+  final _strips = <String, MixerChannel?>{};
+
+  MixerChannel? _stripOf(MidiTarget target) {
+    if (target.group.isNotEmpty) return null;
+    final key = target.place == null
+        ? target.strip
+        : places.elementAtOrNull(target.place!)?.strip;
+    if (key == null) {
+      return target.place == null && target.strip == null
+          ? _strips[''] ??= _mixer.master
+          : null;
+    }
+    return _strips.putIfAbsent(
+      key,
+      () => isSpace(key) ? null : _mixer.pieceStrip(key),
     );
   }
 
-  Future<bool> arm({required MidiPort input, MidiPort? output, required List<MidiRoute> routes}) =>
-      _open(
-        input,
-        [for (final route in routes) route.tile],
-        output: output,
-        routes: List.unmodifiable(routes),
-      );
-
-  /// Listen on one selected input. A result only fills the draft address.
-  /// The operator must separately arm, then pick up the fader.
-  Future<bool> learn({
-    required MidiPort input,
-    required MusicianTile tile,
-    required Iterable<MusicianTile> others,
-    required List<MidiAddress> reserved,
-    required bool Function() current,
-    required ValueChanged<MidiCapture> receive,
-  }) => _open(
-    input,
-    [tile, ...others],
-    learn: (
-      input: input,
-      reserved: List.unmodifiable(reserved),
-      current: current,
-      receive: receive,
-    ),
-  );
-
-  Future<bool> _open(
-    MidiPort input,
-    Iterable<MusicianTile> tiles, {
-    MidiPort? output,
-    List<MidiRoute> routes = const [],
-    _MidiLearn? learn,
-  }) async {
-    if (_disposed || _busy || _binding != null) return false;
-    _busy = true;
-    _error = null;
-    notifyListeners();
-    try {
-      final api = _api;
-      final owner = api?.midiOwner;
-      if (api == null ||
-          owner == null ||
-          !_inputs.contains(input) ||
-          output != null && !_outputs.contains(output)) {
-        throw const _MidiError('Select the current MIDI ports.');
-      }
-      final handles = <MusicianHandle>[];
-      final seen = <int>{};
-      for (final tile in tiles) {
-        final handle = _mixer.musicianHandle(tile, midi: true);
-        final source = handle?._binding.channel;
-        if (handle == null ||
-            source == null ||
-            tile.control != MusicianControl.level ||
-            !seen.add(_mixer._linkedPair(source)?.first ?? source)) {
-          throw const _MidiError('Select distinct, available faders.');
-        }
-        // Check all selected targets for duplicate linked members, but
-        // only the first fader belongs to a Learn lease.
-        if (learn == null || handles.isEmpty) handles.add(handle);
-      }
-      if (handles.isEmpty) throw const _MidiError('Choose a fader.');
-      for (final (index, route) in routes.indexed) {
-        final learned = route.learned;
-        if (learned != null &&
-            (learned.port != input ||
-                learned.address != route.input ||
-                learned.revision != handles[index].revision)) {
-          throw const _MidiError('Binding changed. Learn again.');
-        }
-      }
-      final binding = _MidiBinding(api, owner, _mixer.activeLayer.id, handles, learn);
-      _binding = binding;
-      _mixer.addListener(_checkBinding);
-      if (learn != null) notifyListeners();
-      Map<String, int> address(MidiAddress a) => {'channel': a.channel, 'cc': a.cc};
-      final reply = await _request({
-        'input': input,
-        'snapshot': _snapshot(binding, opening: true).json,
-        if (learn != null) ...{
-          'op': 'learn',
-          'reserved': learn.reserved.map(address).toList(),
-        } else ...{
-          'op': 'arm',
-          'output': output,
-          'mappings': [
-            for (final route in routes)
-              {
-                'strip': route.tile.strip,
-                'input': address(route.input),
-                if (route.feedback != null) 'feedback': address(route.feedback!),
-              },
-          ],
-        },
-      });
-      final token = reply['token'] as int;
-      if (!_current(binding)) {
-        await _close(binding.api, token);
-        if (identical(_binding, binding)) disarm(_changed);
-        return false;
-      }
-      binding.token = token;
-      binding.heartbeat.start();
-      if (learn == null) {
-        _input = input;
-        _output = output;
-        _routes = routes;
-      }
-      return true;
-    } catch (error) {
-      _report(error);
-      disarm(_error);
-      return false;
-    } finally {
-      _busy = false;
-      if (!_disposed) notifyListeners();
-    }
+  GroupFader? _groupOf(MidiTarget target) {
+    final members = target.group.isNotEmpty
+        ? target.group
+        : target.place == null
+        ? null
+        : places.elementAtOrNull(target.place!)?.group?.members;
+    return members == null ? null : _mixer.groupFaderOf(members);
   }
 
-  bool _dispatch(
-    _MidiBinding binding,
-    _MidiFrame frame,
-    Map proposal,
-    int remainingMs,
-    Stopwatch elapsed,
-  ) {
-    final index = proposal['expected']['revision'] as int;
-    final handle = binding.handles[index];
-    final expected = frame.positions[handle.tile.strip];
-    final position = (proposal['position'] as num).toDouble();
-    if (expected == null ||
-        proposal['strip'] != handle.tile.strip ||
-        !position.isFinite ||
-        position < 0 ||
-        position > 1 ||
-        ((proposal['expected']['position'] as num) - expected.display).abs() > 0.000001) {
-      return false;
-    }
-    bool guard() {
-      if (!_current(binding) || elapsed.elapsedMilliseconds >= remainingMs) return false;
-      final raw = _mixer.store.musicianReadback(handle._binding, dispatch: true);
-      return raw != null && raw.position == expected.confirmed;
-    }
+  bool get _offline =>
+      mixerProviderPolicy(_mixer.store.engine.driver).offlineValues;
 
-    return _mixer.store.musicianReadback(handle._binding)?.pending == false &&
-        handle.move(position, guard: guard);
+  /// The faders and mutes of this connection were read. Before that they are
+  /// empty or those of the last one, so nothing is sent to the surface and
+  /// nothing on it can find its level.
+  bool get _levelsRead =>
+      _offline || _mixer.store.engine.loadProgress?.levelsReady == true;
+
+  /// This one was read too, as a reply can be missing.
+  bool _isRead(MixerChannel strip, String field) {
+    final store = _mixer.store, channel = strip.channel;
+    if (_offline) return true;
+    if (strip.master || channel == null) return store.masterControlKnown(field);
+    return field == 'fader'
+        ? store.mixerFaderKnown(channel)
+        : store.engine.valueKnown(channel, field);
   }
 
-  Future<void> _listen(_MidiBinding binding, _MidiLearn learn) async {
-    final elapsed = Stopwatch()..start();
-    final reply = await _request({
-      'op': 'listen',
-      'token': binding.token,
-      'input': learn.input,
-      'snapshot': _snapshot(binding, opening: true).json,
-    });
-    if (!identical(_binding, binding)) return;
-    if (!_current(binding) ||
-        elapsed.elapsedMilliseconds >= 250 ||
-        !available(binding.handles.single.tile)) {
-      throw const _MidiError('MIDI Learn stopped.');
+  /// Null when there is none, or when it is not read yet. The ID is another
+  /// one after the mixer was connected again, so a control has to find the
+  /// level again before it moves it.
+  _MidiLevel? _levelOf(MidiTarget target) {
+    if (!_levelsRead) return null;
+    final session = _mixer.store.connectionEpoch;
+    if (_groupOf(target) case final group?) {
+      return !group.canMove
+          ? null
+          : (
+              id: (session, group.key),
+              name: 'Group',
+              now: MixerFaderScale.fromEngine(group.level.value),
+            );
     }
-    if (reply.length != 1 || !reply.containsKey('learned')) {
-      throw const _MidiError(_unavailable);
+    final strip = _stripOf(target);
+    if (strip == null ||
+        _mixer.faderScope(strip) == null ||
+        !_isRead(strip, 'fader')) {
+      return null;
     }
-    final learned = reply['learned'];
-    if (learned == null) return;
-    if (learned case {'channel': int channel, 'cc': int cc}
-        when channel >= 1 && channel <= 16 && cc >= 0 && cc < 120) {
-      final address = (channel: channel, cc: cc);
-      if (learn.reserved.contains(address)) throw const _MidiError('CC already in use.');
-      // Native Learn has already dropped the input and consumed this token.
-      binding.token = null;
-      learn.receive((
-        address: address,
-        port: learn.input,
-        revision: binding.handles.single.revision,
-      ));
-      disarm();
+    final level = _mixer.faderNoteOf(strip.channel, strip.master).value;
+    return !level.isFinite
+        ? null
+        : (
+            id: (session, strip.key, _mixer.store.mixerFaderDestination),
+            name: strip.name,
+            now: MixerFaderScale.fromEngine(level),
+          );
+  }
+
+  // --- in ---------------------------------------------------------------------
+  final _hands = <MidiAddress, _MidiHand>{};
+
+  /// Keys that are held down.
+  final _down = <MidiAddress>{};
+  final _movedGroups = <GroupFader>{};
+
+  /// A control that has to go to its level first, and which way.
+  ({String name, bool up})? get pickup => _pickup;
+  ({String name, bool up})? _pickup;
+  final _pickupShown = Stopwatch();
+
+  static const _near = .03;
+  static const _settled = Duration(seconds: 1);
+
+  /// How long a motor can take. What the surface sends meanwhile is its own
+  /// movement and not a finger.
+  static const _travels = Duration(milliseconds: 400);
+
+  /// Moves a level to the last of [values], the places a control was at since
+  /// the last time. This is the only way from a control to a level. It writes
+  /// nothing until the control was at the level or passed it, and that starts
+  /// again with every device, connection, page and mix.
+  void _move(MidiAddress address, MidiTarget target, List<double> values) {
+    final level = _levelOf(target);
+    if (level == null) {
+      _sent.remove(address);
       return;
     }
-    throw const _MidiError(_unavailable);
-  }
-
-  /// Called only after the shell has drained mixer control frames.
-  Future<void> tick() async {
-    final binding = _binding;
-    if (_disposed || binding == null || binding.token == null || _busy || _ticking) return;
-    if (!_mixer.store.musicianDrainComplete) return;
-    _ticking = true;
-    final elapsed = Stopwatch()..start();
-    try {
-      if (binding.heartbeat.elapsedMilliseconds > 550) {
-        throw _MidiError(learning ? 'MIDI Learn stopped.' : 'MIDI paused. Re-arm to continue.');
-      }
-      binding.heartbeat.reset();
-      if (binding.learn case final learn?) {
-        await _listen(binding, learn);
+    final hand = _hands[address] ??= _MidiHand();
+    if (hand.level != level.id) {
+      hand
+        ..level = level.id
+        ..holds = false;
+    }
+    final value = values.last;
+    if (hand.sent case final sent?) {
+      final travels = hand.travel.elapsed < _travels;
+      if (travels || values.every((value) => value == sent)) {
+        hand.at = value;
         return;
       }
-      final frame = _snapshot(binding);
-      final reply = await _request({'op': 'tick', 'token': binding.token, 'snapshot': frame.json});
-      if (!identical(_binding, binding)) return;
-      if (!_current(binding)) throw const _MidiError(_changed);
-      MidiPickup? next = _pickup;
-      if (reply['pickup'] case final Map pickup) {
-        next = (
-          address: (
-            channel: pickup['control']['channel'] as int,
-            cc: pickup['control']['cc'] as int,
-          ),
-          target: pickup['target'] as int,
-          captured: pickup['captured'] as bool,
-        );
+      hand.sent = null;
+    }
+    _sent.remove(address);
+    // Moved by someone else since.
+    if (hand.holds &&
+        hand.idle.elapsed > _settled &&
+        hand.at != null &&
+        (hand.at! - level.now).abs() > _near) {
+      hand.holds = false;
+    }
+    for (final value in values) {
+      final before = hand.at;
+      hand
+        ..holds =
+            hand.holds ||
+            (value - level.now).abs() <= _near ||
+            before != null && (before - level.now) * (value - level.now) < 0
+        ..at = value;
+    }
+    hand.idle
+      ..reset()
+      ..start();
+    if (!hand.holds) {
+      _pickup = (name: level.name, up: value < level.now);
+      _pickupShown
+        ..reset()
+        ..start();
+      return;
+    }
+    _pickup = null;
+    if (_groupOf(target) case final group?) {
+      group.beginPosition()(value);
+      _movedGroups.add(group);
+    } else if (_stripOf(target) case final strip?) {
+      _mixer.beginPositionEdit(strip)(value);
+    }
+  }
+
+  void _press(MidiTarget target) {
+    if (target.action case final action?) return onAction?.call(action);
+    if (_groupOf(target) case final group?) {
+      if (target.part == MidiPart.mute) group.toggleMute();
+      return;
+    }
+    final strip = _stripOf(target);
+    if (strip == null) return;
+    switch (target.part) {
+      case MidiPart.mute:
+        _mixer.toggleMute(strip);
+      case MidiPart.solo:
+        _mixer.toggleSolo(strip);
+      case MidiPart.select:
+        _mixer.select(strip);
+      case MidiPart.level || MidiPart.action:
+        break;
+    }
+  }
+
+  static (MidiAddress, double)? _read(Object? message) {
+    if (message case [final int status, final int first, final int second]) {
+      final channel = 1 + (status & 0x0f);
+      return switch (status & 0xf0) {
+        0x80 => ((kind: MidiKind.note, channel: channel, number: first), 0),
+        0x90 => (
+          (kind: MidiKind.note, channel: channel, number: first),
+          second == 0 ? 0 : 1,
+        ),
+        0xb0 => (
+          (kind: MidiKind.control, channel: channel, number: first),
+          second / 127,
+        ),
+        0xe0 => (
+          (kind: MidiKind.bend, channel: channel, number: 0),
+          (second << 7 | first) / 16383,
+        ),
+        _ => null,
+      };
+    }
+    return null;
+  }
+
+  void _receive(List<Object?> events) {
+    final moves = <MidiAddress, List<double>>{};
+    for (final event in events) {
+      final read = _read(event);
+      if (read == null) continue;
+      final (address, value) = read;
+      if (_learning != null) {
+        _learn(address, value);
+        continue;
       }
-      if (reply['proposal'] case final Map proposal) {
-        if (!_dispatch(binding, frame, proposal, reply['remaining_ms'] as int, elapsed)) {
-          throw const _MidiError(_changed);
+      final target = _targets[address];
+      if (target == null) continue;
+      if (target.part == MidiPart.level) {
+        (moves[address] ??= []).add(value);
+        continue;
+      }
+      // The device can have changed its light by itself.
+      _sent.remove(address);
+      if (value < .5) {
+        _down.remove(address);
+      } else if (_down.add(address) && _live) {
+        _press(target);
+      }
+    }
+    if (_live) {
+      for (final MapEntry(key: address, value: values) in moves.entries) {
+        _move(address, _targets[address]!, values);
+      }
+    } else {
+      // A motor goes back to its level later.
+      moves.keys.forEach(_sent.remove);
+    }
+    if (moves.isEmpty) {
+      for (final group in _movedGroups) {
+        group.settle();
+      }
+      _movedGroups.clear();
+    }
+  }
+
+  bool get _live => _mixer.connected && !_mixer.edit.active;
+
+  // --- out --------------------------------------------------------------------
+  /// What the device shows now.
+  final _sent = <MidiAddress, int>{};
+  static const _mostSent = 128;
+
+  bool _lit(MidiTarget target) {
+    if (target.action case final action?) {
+      return actionState?.call(action) ?? false;
+    }
+    if (_groupOf(target) case final group?) {
+      return target.part == MidiPart.mute && group.muted;
+    }
+    final strip = _stripOf(target);
+    if (strip == null) return false;
+    return switch (target.part) {
+      MidiPart.mute => _mixer.muteNoteOf(strip.channel, strip.master).value,
+      MidiPart.solo =>
+        _mixer.soloNoteOf(strip.master ? -1 : strip.channel ?? -1).value,
+      MidiPart.select => _mixer._selectedKey == strip.key,
+      MidiPart.level || MidiPart.action => false,
+    };
+  }
+
+  /// Whether there is something here whose level or light is not known. That
+  /// is left as it is on the device. Only an empty place goes dark.
+  bool _unknown(MidiTarget target) {
+    if (target.part == MidiPart.action) return false;
+    if (_groupOf(target) case final group?) {
+      return group.waiting ||
+          target.part == MidiPart.level &&
+              group.channels.isNotEmpty &&
+              !group.canMove;
+    }
+    final strip = _stripOf(target);
+    return strip != null &&
+        switch (target.part) {
+          MidiPart.level => _levelOf(target) == null,
+          MidiPart.mute => !_isRead(strip, 'mute'),
+          _ => false,
+        };
+  }
+
+  /// What has to change on the device. Lights and motor faders get nothing
+  /// until the levels of the mixer are read, also after it was connected again.
+  List<List<int>> _feedback() {
+    if (_output == null || _learning != null || !_live || !_levelsRead) {
+      return const [];
+    }
+    final messages = <List<int>>[];
+    for (final MapEntry(key: address, value: target) in _targets.entries) {
+      if (messages.length >= _mostSent) break;
+      if (_unknown(target)) continue;
+      final channel = address.channel - 1;
+      final int value;
+      if (target.part == MidiPart.level) {
+        final hand = _hands[address];
+        // A finger is on it.
+        if (hand != null &&
+            hand.idle.isRunning &&
+            hand.idle.elapsed < _settled) {
+          continue;
+        }
+        final level = _levelOf(target);
+        final now = level?.now ?? 0.0;
+        final steps = address.kind == MidiKind.bend ? 16383 : 127;
+        value = (now * steps).round();
+        if (_sent[address] == value) continue;
+        if (_motor && level != null) {
+          // It is at the level now, but only as far as is known. A finger
+          // still has to move it from there.
+          final moved = _hands[address] ??= _MidiHand();
+          moved
+            ..level = level.id
+            ..at = value / steps
+            ..sent = value / steps
+            ..holds = false
+            ..travel.reset()
+            ..travel.start();
+        }
+      } else {
+        value = _lit(target) ? 127 : 0;
+        if (_sent[address] == value) continue;
+      }
+      _sent[address] = value;
+      messages.add(switch (address.kind) {
+        MidiKind.control => [0xb0 | channel, address.number, value],
+        MidiKind.note => [0x90 | channel, address.number, value],
+        MidiKind.bend => [0xe0 | channel, value & 127, value >> 7],
+      });
+    }
+    return messages;
+  }
+
+  // --- tick -------------------------------------------------------------------
+  /// Called by the shell after it has read the mixer.
+  Future<void> tick() async {
+    if (_disposed || _busy || !supported) return;
+    _load();
+    if (!_on || _input == null) return;
+    final before = (_token, _problem, _learning, _pickup);
+    _busy = true;
+    try {
+      final token = _token;
+      if (token == null) {
+        await _open();
+      } else {
+        final reply = await _request({
+          'op': 'poll',
+          'token': token,
+          'send': _feedback(),
+        });
+        if (!_disposed && _token == token) {
+          _receive(reply['events'] as List? ?? const []);
         }
       }
-      if (next != _pickup && _current(binding)) {
-        _pickup = next;
-        notifyListeners();
-      }
     } catch (error) {
-      if (identical(_binding, binding)) {
+      if (!_disposed) {
         _report(error);
-        disarm(_error);
+        _close();
       }
     } finally {
-      _ticking = false;
+      _busy = false;
     }
+    if (_pickupShown.elapsed > const Duration(seconds: 2)) {
+      _pickup = null;
+      _pickupShown
+        ..stop()
+        ..reset();
+    }
+    if (before != (_token, _problem, _learning, _pickup)) _changed();
   }
 
-  Future<void> _close(LocalMidiEngine api, int token) async {
-    try {
-      await _request({'op': 'close', 'token': token}, original: api);
-    } catch (error) {
-      _report(error);
+  /// A finger, a scene or another page took over. Every control has to find
+  /// its level again.
+  void release() {
+    for (final hand in _hands.values) {
+      hand.holds = false;
     }
-  }
-
-  void disarm([String? reason]) {
-    final binding = _binding;
-    if (binding == null) return;
-    _binding = null;
-    _mixer.removeListener(_checkBinding);
-    _pickup = null;
-    _error = reason;
-    final token = binding.token;
-    if (token != null) {
-      _busy = true;
-      unawaited(
-        _close(binding.api, token).whenComplete(() {
-          _busy = false;
-          if (!_disposed) notifyListeners();
-        }),
-      );
-    }
-    if (!_disposed) notifyListeners();
+    if (_motor) _sent.clear();
   }
 
   @override
   void dispose() {
     _disposed = true;
-    disarm();
+    _mixer.removeListener(_strips.clear);
+    _close();
     super.dispose();
   }
 }

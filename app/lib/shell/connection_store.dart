@@ -8,12 +8,14 @@ import '../core/plain_error.dart';
 import '../core/timings.dart';
 import '../core/wifi_net.dart';
 import '../connection/recovery.dart';
+import '../settings/last_views.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
 import '../boot/remote_host.dart';
 import '../engine.dart';
 import '../state/app_store.dart';
 import '../screens/connection.dart';
+import 'last_view.dart';
 import 'store_adapter.dart';
 
 typedef _ConnectionView = ({
@@ -220,6 +222,7 @@ class ShellConnectionStore extends ShellStoreAdapter
       _view ??= _viewOf(app, target);
     }
     app.clearErrors();
+    unawaited(_readNames(_lastProbe));
     await app.sendCommand(Cmds.connect(target.driver, target.host));
     return !isDisposed &&
         run == _connectionRun &&
@@ -245,14 +248,49 @@ class ShellConnectionStore extends ShellStoreAdapter
   bool _opening = false;
   Completer<void>? _progressed;
 
-  @override
   final ValueNotifier<LoadProgress?> loadProgress = ValueNotifier(null);
+
+  /// How much of the page that opens has been read, and whether that is all.
+  /// The shell knows the page. Until then the levels have to do.
+  ({bool read, double part}) Function()? page;
+
+  @override
+  final ValueNotifier<double> opening = ValueNotifier(0);
+
+  /// A mixer answers. Until then the engine describes its offline one.
+  bool get reached => engine.connected && engine.driver != 'sim';
+
+  /// How far a mixer is: found, open, and then as much as [page] says.
+  double partOf(({bool read, double part})? page) => !reached
+      ? engine.loadProgress?.stage == 'opening'
+            ? .12
+            : .05
+      : .2 + .8 * (page?.part ?? (engine.loadProgress?.fraction ?? 0) * .4);
+
+  void _advance() {
+    if (!_probing || isDisposed) return;
+    final part = partOf(reached ? page?.call() : null);
+    if (part > opening.value) opening.value = part;
+  }
 
   void _onLoadProgress() {
     loadProgress.value = engine.loadProgress;
     if (engine.loadProgress case final load?) Timings.mark('load-${load.stage}');
     if (engine.loadProgress?.finished == true && engine.linkIp.isNotEmpty) Timings.mark('all-read');
+    if (engine.loadProgress?.finished == true) app.rememberNames(null);
+    _advance();
     _progress();
+  }
+
+  /// Shown until the mixer has sent its own.
+  Future<void> _readNames(String addr) async {
+    app.rememberNames(null);
+    final run = _connectionRun, before = engine.loadProgress;
+    final view = await LastViews.read(addr);
+    if (view == null || isDisposed || run != _connectionRun) return;
+    final load = engine.loadProgress;
+    if (load?.finished == true && !identical(load, before)) return;
+    app.rememberNames(LastView.names(view));
   }
 
   String _targetName = '';
@@ -266,27 +304,16 @@ class ShellConnectionStore extends ShellStoreAdapter
   @override
   String get progressHint => _progressHint;
 
-  bool _loadShown = false;
-  @override
-  bool get loadShown => _loadShown;
-  final _loadWait = Stopwatch();
-
   /// Runs on the shell's loop, so waiting needs no timer of its own.
   void _watchProgress() {
     final at = engine.loadProgress;
-    final loading = engine.connected && at != null && !at.finished;
-    if (!probing && !loading) {
-      if (_progressHint.isEmpty && !_loadShown) return;
+    if (!probing) {
+      if (_progressHint.isEmpty) return;
       _stepSeen = null;
       _progressHint = '';
-      _loadShown = false;
-      _loadWait
-        ..stop()
-        ..reset();
       notifyListeners();
       return;
     }
-    if (loading) _loadWait.start();
     final seen = (at?.stage ?? '', at?.done ?? 0);
     if (seen != _stepSeen) {
       _stepSeen = seen;
@@ -307,11 +334,8 @@ class ShellConnectionStore extends ShellStoreAdapter
               'The mixer stopped answering. Check the Wi-Fi signal. Reading '
                   'goes on by itself when it answers.',
           };
-    // A load that is over in a moment shows no bar in the mixer.
-    final shown = loading && _loadWait.elapsed > const Duration(milliseconds: 400);
-    if (hint == _progressHint && shown == _loadShown) return;
+    if (hint == _progressHint) return;
     _progressHint = hint;
-    _loadShown = shown;
     notifyListeners();
   }
 
@@ -347,6 +371,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     app.removeListener(_progress);
     engine.onLoadProgress = null;
     loadProgress.dispose();
+    opening.dispose();
     _scanTimer?.cancel();
     super.dispose();
   }
@@ -415,16 +440,17 @@ class ShellConnectionStore extends ShellStoreAdapter
       return 'No mixer connected';
     }
     final name = engine.linkName.isEmpty ? engine.model : engine.linkName;
-    return name.isEmpty ? 'Connected' : 'Connected to $name';
+    return name.isEmpty ? 'Mixer' : name;
   }
 
   @override
   String get sub {
     if (_probing) return _connectionProgress;
     if (_recovery.status.isNotEmpty) return _recovery.status;
-    if (!isConnected) return 'Find a mixer or enter its address.';
+    if (!isConnected) return '';
     if (_isSim) return 'Nothing is sent to a mixer.';
     return [
+      'Connected',
       if (engine.model != engine.linkName) engine.model,
       engine.linkIp,
     ].where((s) => s.isNotEmpty).join(', ');
@@ -494,10 +520,6 @@ class ShellConnectionStore extends ShellStoreAdapter
         state: 'available',
       ),
   ];
-
-  @override
-  String? get emptyText =>
-      devices.isEmpty ? 'No mixers found yet.' : null;
 
   @override
   String hostOf(String id) {
@@ -736,12 +758,15 @@ class ShellConnectionStore extends ShellStoreAdapter
     _probing = true;
     _stepSeen = null;
     engine.loadProgress = null;
+    opening.value = 0;
+    _advance();
     _operationError = null;
     _connectError = null;
     _connectionProgress = _lastMixerType == MixerType.automatic
         ? 'Connecting to $_lastProbe…'
         : 'Connecting to ${_lastMixerType.label} at $_lastProbe…';
     app.clearErrors();
+    unawaited(_readNames(_lastProbe));
     notifyListeners();
     try {
       if (cancelled()) return;
@@ -790,17 +815,21 @@ class ShellConnectionStore extends ShellStoreAdapter
         while (!cancelled() && waited.elapsed < const Duration(seconds: 90)) {
           if (app.visibleError.isNotEmpty) break;
           if (connected()) {
-            // Open the mixer with its faders and mutes in place. One that
+            // Open the mixer with all that its page shows in place. One that
             // reads too slowly opens anyway, and fills in from there.
             engine.mixerSilent ? linked.stop() : linked.start();
+            _advance();
             final at = engine.loadProgress;
             if (at == null ||
-                at.levelsReady ||
+                at.levelsReady && page?.call().read != false ||
                 linked.elapsed > levelsLimit) {
               break;
             }
           }
-          await _nextProgress(const Duration(milliseconds: 500));
+          // The last values of a page come after the levels.
+          await _nextProgress(
+            Duration(milliseconds: linked.isRunning ? 50 : 500),
+          );
         }
         if (cancelled() || connected() || app.visibleError.isNotEmpty) break;
       }
@@ -932,6 +961,12 @@ class ShellConnectionStore extends ShellStoreAdapter
     unawaited(WifiNet.unbindWifi());
     send(Cmds.disconnect());
     notifyListeners();
+  }
+
+  /// Another attempt at the same mixer takes the place of this one, which
+  /// keeps its connection until then.
+  void leaveAttempt() {
+    if (_probing) _cancelConnection();
   }
 
   String? _connectError;

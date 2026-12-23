@@ -14,8 +14,9 @@ class _DynTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final d = kind == DynKind.gate ? store.gate : store.comp;
-    final compact =
-        MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
+    final size = MediaQuery.sizeOf(context);
+    final sideways = AppDesign.landscapePhone(size);
+    final compact = sideways || size.width < AppDesign.phoneBreakpoint;
     final title = kind == DynKind.gate ? 'Gate' : 'Compressor';
     final listen = store.keyListenFor(store.stripKey, gate: kind == DynKind.gate);
     final presetKind = kind == DynKind.gate
@@ -43,7 +44,7 @@ class _DynTab extends StatelessWidget {
         (ratioSteps.length > 1 && parameterStepIndex(ratioSteps, d.ratio) >= 0);
     final ratioText = kind == DynKind.comp && store.supports('comp_ratio')
         ? _dynLiveText(store, kind, 'ratio')
-        : 'Unavailable';
+        : '–';
     final kneeRange = d.ranges['knee'];
     final knee = kind == DynKind.comp &&
             store.supports('comp_knee') &&
@@ -119,19 +120,18 @@ class _DynTab extends StatelessWidget {
           steps.length >= 2 &&
           d.ranges[k.prop] != null &&
           index >= 0;
-      final picker = _ParameterChoices(
-          valueOnly: stepped,
-          store: store,
-          leaf: '${kind.name}_${k.prop}',
-          label: k.label,
-          fallback: isStepControl
-              ? _dynLiveText(store, kind, k.prop)
-              : controlText(k),
-          compact: compact,
-          enabled: !isStepControl || d.ranges[k.prop] != null,
-          onOpened: isStepControl ? () => focus(k) : null,
-          onChanged: (v) => apply(k, v));
-      if (!stepped) return picker;
+      if (!stepped) {
+        return _ParameterChoices(
+            store: store,
+            leaf: '${kind.name}_${k.prop}',
+            label: k.label,
+            fallback: isStepControl
+                ? _dynLiveText(store, kind, k.prop)
+                : controlText(k),
+            enabled: !isStepControl || d.ranges[k.prop] != null,
+            onOpened: isStepControl ? () => focus(k) : null,
+            onChanged: (v) => apply(k, v));
+      }
       final reset = knobMetadata[k.prop]?['default'];
       final resetIndex =
           parameterStepIndex(steps, reset is num ? reset.toDouble() : null);
@@ -142,29 +142,23 @@ class _DynTab extends StatelessWidget {
       }
 
       final release = edits[k.prop] != null;
-      // One row like its neighbours; the listed values open at its end.
-      return Row(children: [
-        Expanded(child: ConsoleSlider(
-            key: ValueKey((target, Object.hashAll(steps), edits[k.prop])),
-            label: k.label,
-            text: steps[index].label,
-            showValue: false,
-            value: index.toDouble(),
-            min: 0,
-            max: (steps.length - 1).toDouble(),
-            compact: true,
-            inline: true,
-            fontSize: AppDesign.body,
-            resetEnabled: resetIndex >= 0,
-            resetValue: resetIndex >= 0 ? resetIndex.toDouble() : null,
-            color: sliderColor(),
-            solidFill: true,
-            onFocus: () => focus(k),
-            onChanged: release ? (_) {} : choose,
-            onChangeEnd: release ? choose : null)),
-        const SizedBox(width: AppDesign.spaceXs),
-        picker,
-      ]);
+      return ConsoleSlider(
+          key: ValueKey((target, Object.hashAll(steps), edits[k.prop])),
+          label: k.label,
+          text: steps[index].label,
+          format: (v) =>
+              steps[v.round().clamp(0, steps.length - 1)].label,
+          value: index.toDouble(),
+          min: 0,
+          max: (steps.length - 1).toDouble(),
+          headed: true,
+          oneLine: sideways,
+          resetEnabled: resetIndex >= 0,
+          resetValue: resetIndex >= 0 ? resetIndex.toDouble() : null,
+          color: sliderColor(),
+          onFocus: () => focus(k),
+          onChanged: release ? (_) {} : choose,
+          onChangeEnd: release ? choose : null);
     }
 
     Widget control(_KnobDef k) {
@@ -172,7 +166,7 @@ class _DynTab extends StatelessWidget {
         return _InputReadout(
             label: k.label,
             value: store.localAccessMessage('${kind.name}_${k.prop}') ??
-                'Unavailable');
+                '–');
       }
       final steps = parameterChoices(knobMetadata[k.prop]);
       if (steps.isNotEmpty) return choiceControl(k, steps);
@@ -189,11 +183,9 @@ class _DynTab extends StatelessWidget {
               nativeDefault: knobMetadata[k.prop]?['default']),
           min: k.min,
           max: k.max,
-          compact: true,
-          inline: true,
-          fontSize: AppDesign.body,
+          headed: true,
+          oneLine: sideways,
           color: sliderColor(),
-          solidFill: true,
           enabled: d.ranges[k.prop] != null,
           trailing: edit?.paired == true ? const _LinkedEditIcon() : null,
           onFocus: () => focus(k),
@@ -202,10 +194,6 @@ class _DynTab extends StatelessWidget {
     }
 
     return LayoutBuilder(builder: (context, bounds) {
-      final p = ConsolePalette.of(context);
-      final keySize = ConsoleDensity.of(context).largeTargets
-          ? ConsoleKeySize.regular
-          : ConsoleKeySize.compact;
       final kneeMeta = store.paramMetadata('comp_knee');
       final hasKnee = kind == DynKind.comp &&
           kneeMeta?['hidden'] != true &&
@@ -215,32 +203,16 @@ class _DynTab extends StatelessWidget {
       final controlKnobs = [
         ...visibleKnobs,
         if (!kneeChoices && (knee != null || awaiting('knee')))
-          knee ?? _KnobDef('Knee', 'knee', 0, 0, 1, 'Unavailable'),
+          knee ?? _KnobDef('Knee', 'knee', 0, 0, 1, '–'),
       ];
-      final power = ConsoleKey(
-          expand: true,
-          label: kind == DynKind.gate ? 'Gate' : 'Comp',
-          semanticLabel:
-              '$title ${d.on ? 'on' : 'bypassed'}, activate to ${d.on ? 'bypass' : 'enable'}',
-          toggle: true,
-          on: d.on,
-          tone: ConsoleKeyTone.accent,
-          size: keySize,
-          onPressed: store.supports('${kind.name}_on')
-              ? () {
-                  if (current() &&
-                      stillCurrent('on') &&
-                      store.paramBool('${kind.name}_on') == d.on) {
-                    store.setDynOn(kind, !d.on);
-                  }
-                }
-              : null);
       final plot = AnimatedBuilder(
-              animation: Listenable.merge([
-                store.levelDb,
-                store.dynamicsMeters,
-                store.reductionChanges,
-              ]),
+              // Only what the graph shows below.
+              animation: store.hasDynamicsMeters
+                  ? store.dynamicsMeters
+                  : Listenable.merge([
+                      store.levelDb,
+                      store.reductionChanges,
+                    ]),
               builder: (context, _) {
                 final meters = store.dynamicsMeters.value;
                 final gate = kind == DynKind.gate;
@@ -277,34 +249,43 @@ class _DynTab extends StatelessWidget {
               });
       return _ProcessorFrame(
           store: store,
-          power: power,
+          title: title,
+          on: d.on,
+          onToggle: store.supports('${kind.name}_on')
+              ? () {
+                  if (current() &&
+                      stillCurrent('on') &&
+                      store.paramBool('${kind.name}_on') == d.on) {
+                    store.setDynOn(kind, !d.on);
+                  }
+                }
+              : null,
           presets: presetKind,
           end: listen == null
               ? null
               : KeyListenButton(store: store, control: listen),
           note: store.dynamicsMetersUnavailableReason,
-          dimmed: !d.on,
           graph: plot,
-          controls:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (controlKnobs.isNotEmpty)
-              Container(
-                  decoration: BoxDecoration(
-                      color: p.processingPanel,
-                      borderRadius: AppDesign.radius),
-                  padding: AppDesign.panelPadding,
-                  // Inline rows (name, track) flow into as many columns as keep
+          panels: [
+            if (controlKnobs.isNotEmpty || kneeChoices)
+              ConsoleSections(children: [Padding(
+                  padding: sideways
+                      ? const EdgeInsets.symmetric(
+                          horizontal: AppDesign.spaceMd,
+                          vertical: AppDesign.spaceXs)
+                      : AppDesign.panelPadding,
+                  // The value rows flow into as many columns as keep
                   // a usable track; the count follows the provider's own list.
                   child: LayoutBuilder(builder: (context, grid) {
-                    const gap = AppDesign.spaceMd;
+                    const gap = AppDesign.spaceXl;
                     const minColumn = AppDesign.inlineLabelWidth +
-                        AppDesign.spaceSm +
                         AppDesign.inlineTrackMin;
                     final columns = ((grid.maxWidth + gap) / (minColumn + gap))
                         .floor()
-                        .clamp(1, math.min(3, controlKnobs.length));
+                        .clamp(1, math.min(
+                                3, controlKnobs.length + (kneeChoices ? 1 : 0)));
                     final width = (grid.maxWidth - gap * (columns - 1)) / columns;
-                    return Wrap(spacing: gap, runSpacing: AppDesign.spaceXs, children: [
+                    return Wrap(spacing: gap, runSpacing: sideways ? 0 : AppDesign.spaceXs, children: [
                       for (final knob in controlKnobs)
                         SizedBox(
                             width: width,
@@ -312,22 +293,20 @@ class _DynTab extends StatelessWidget {
                                 constraints: const BoxConstraints(
                                     minHeight: AppDesign.touchTarget),
                                 child: control(knob))),
-                    ]);
-                  })),
-            if (kneeChoices)
-              Padding(
-                padding: const EdgeInsets.only(top: AppDesign.spaceSm),
-                child: Row(children: [
-                  Expanded(
-                    child: ConsoleText('Knee', role: ConsoleTextRole.body),
+                      if (kneeChoices)
+                        SizedBox(width: width, child: Row(children: [
+                  const SizedBox(
+                    width: AppDesign.inlineLabelWidth,
+                    child: ConsoleText('Knee',
+                        role: ConsoleTextRole.body,
+                        tone: ConsoleTextTone.muted),
                   ),
-                  SizedBox(
-                    width: AppDesign.touchTarget * 3,
+                  const SizedBox(width: AppDesign.spaceSm),
+                  Expanded(
                     child: _ChoiceKey(
                         store: store,
                         leaf: 'comp_knee',
                         label: 'Knee',
-                        size: keySize,
                         onChanged: (value) {
                           if (current() &&
                               stillCurrent('knee') &&
@@ -336,11 +315,12 @@ class _DynTab extends StatelessWidget {
                           }
                         }),
                   ),
-                ]),
-              ),
+                ])),
+                    ]);
+                  }))]),
             _AdvancedDynamics(
                 store: store, kind: kind, compact: compact, onFocus: onFocus),
-          ]));
+          ]);
     });
   }
 }
@@ -368,6 +348,7 @@ class _AdvancedDynamics extends StatelessWidget {
         ('env', 'Envelope'),
       ],
       ('key_src', 'Key source'),
+      ('key_tap', 'Key tap'),
       ('filter_type', 'Key filter type'),
     ];
     final numbers = <(String, String, String)>[
@@ -376,6 +357,7 @@ class _AdvancedDynamics extends StatelessWidget {
         ('mix', 'Mix', '%'),
       ],
       ('filter_freq', 'Key frequency', 'Hz'),
+      ('filter_q', 'Key Q', ''),
     ];
     final toggles = <(String, String)>[
       if (kind == DynKind.comp) ('auto', 'Auto time'),
@@ -395,7 +377,7 @@ class _AdvancedDynamics extends StatelessWidget {
       if (store.paramApplies(leaf) && metadata?['hidden'] != true &&
           _requiresLinkedEdit(metadata)) {
         controls.add(_InputReadout(
-            label: label, value: store.localAccessMessage(leaf) ?? 'Unavailable'));
+            label: label, value: store.localAccessMessage(leaf) ?? '–'));
       }
     }
     for (final (prop, label) in enums) {
@@ -407,7 +389,6 @@ class _AdvancedDynamics extends StatelessWidget {
             leaf: leaf,
             label: label,
             fallback: '-',
-            compact: compact,
             onChanged: (value) => store.cmdParam(leaf, value)));
       } else {
         unavailable(leaf, label);
@@ -428,20 +409,18 @@ class _AdvancedDynamics extends StatelessWidget {
         }
       }
 
-      controls.add(Container(
+      controls.add(KeyedSubtree(
           key: ValueKey(current),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-              color: palette.processingPanel, borderRadius: AppDesign.radius),
           child: Row(children: [
             Expanded(
-                child: Text(label,
-                    style: consoleTextStyle(context, ConsoleTextRole.body))),
+                child: ConsoleText(label,
+                    role: ConsoleTextRole.body,
+                    tone: ConsoleTextTone.muted)),
             if (paired) const _LinkedEditIcon(),
-            ConsoleToggle(
+            ConsoleSwitch(
                 label: paired ? '$label, linked pair' : label,
                 value: value ?? false,
-                onChanged: value == null ? null : update),
+                onChanged: value == null ? null : (_) => update(!value)),
           ])));
     }
     for (final (prop, label, unit) in numbers) {
@@ -458,14 +437,17 @@ class _AdvancedDynamics extends StatelessWidget {
       final current = target(leaf);
       final edit = store.linkedEditContext(leaf);
       String format(double live) {
-        final amount = prop == 'hold'
-            ? _timeAmount(live)
-            : live.toStringAsFixed(prop == 'filter_freq' && live < 1000 ? 1 : 0);
-        return '$amount $unit';
+        final amount = switch (prop) {
+          'hold' => _timeAmount(live),
+          'filter_q' => live.toStringAsFixed(2),
+          'filter_freq' when live < 1000 => live.toStringAsFixed(1),
+          _ => live.toStringAsFixed(0),
+        };
+        return unit.isEmpty ? amount : '$amount $unit';
       }
 
       String readout() {
-        final live = store.paramNum(leaf);
+        final live = store.sentParam(leaf)?.value ?? store.paramNum(leaf);
         return live == null || !live.isFinite ? '–' : format(live);
       }
 
@@ -481,29 +463,26 @@ class _AdvancedDynamics extends StatelessWidget {
         store.cmdParam(leaf, grid?.snap(v) ?? v);
         focus();
       }
-      controls.add(Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-              color: palette.processingPanel, borderRadius: AppDesign.radius),
-          child: ConsoleSlider(
+      controls.add(ConsoleSlider(
               key: ValueKey(current),
               label: label,
               text: readout(),
               trailing: edit?.paired == true ? const _LinkedEditIcon() : null,
-              value: value,
+              value: store.sentParam(leaf)?.value ?? value,
+              sent: store.sentParam(leaf) != null,
               resetValue: numericResetValue(range.first, range.last,
                   nativeDefault: metadata?['default']),
               min: range.first,
               max: range.last,
-              compact: true,
-              inline: true,
+              headed: true,
+              oneLine: AppDesign.landscapePhone(MediaQuery.sizeOf(context)),
               color: kind == DynKind.gate
                   ? palette.processingBlue
                   : palette.processingPurple,
               onFocus: focus,
               // A linked edit commits once on release to every reviewed input.
               onChanged: edit == null ? commit : (_) {},
-              onChangeEnd: edit == null ? null : commit)));
+              onChangeEnd: edit == null ? null : commit));
     }
     if (controls.isEmpty) return const SizedBox.shrink();
     final summary = [
@@ -516,14 +495,12 @@ class _AdvancedDynamics extends StatelessWidget {
           store.paramBool('comp_auto') == true)
         'Auto',
     ].where((text) => text.isNotEmpty).join(' · ');
-    return Padding(
-        padding: const EdgeInsets.only(top: 12),
-        child: ExpansionTile(
+    return ConsoleSections(children: [ExpansionTile(
+            shape: const Border(),
             key: PageStorageKey(('advanced-dynamics', store.stripKey, kind)),
             title: Row(children: [
-              Text('Advanced',
-                  style: consoleTextStyle(context, ConsoleTextRole.body,
-                      tone: ConsoleTextTone.muted)),
+              const ConsoleText('Advanced',
+                  role: ConsoleTextRole.sectionTitle),
               if (summary.isNotEmpty) ...[
                 const SizedBox(width: AppDesign.spaceSm),
                 Expanded(
@@ -533,8 +510,10 @@ class _AdvancedDynamics extends StatelessWidget {
                             context, ConsoleTextRole.body))),
               ],
             ]),
-            tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-            childrenPadding: const EdgeInsets.all(8),
+            tilePadding:
+                const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+            childrenPadding: const EdgeInsets.fromLTRB(
+                AppDesign.spaceMd, 0, AppDesign.spaceMd, AppDesign.spaceMd),
             children: [
               LayoutBuilder(builder: (context, bounds) {
                 final columns = compact
@@ -542,14 +521,14 @@ class _AdvancedDynamics extends StatelessWidget {
                     : bounds.maxWidth >= AppDesign.settingsSidebarBreakpoint
                         ? 3
                         : 2;
-                const gap = 8.0;
+                const gap = AppDesign.spaceMd;
                 final width = (bounds.maxWidth - gap * (columns - 1)) / columns;
                 return Wrap(spacing: gap, runSpacing: gap, children: [
                   for (final control in controls)
                     SizedBox(width: width, child: control),
                 ]);
               }),
-            ]));
+            ])]);
   }
 }
 
@@ -576,13 +555,11 @@ bool Function(double) _choiceStillValid(ChannelStore store, String leaf) {
 class _ChoiceKey extends StatelessWidget {
   final ChannelStore store;
   final String leaf, label;
-  final ConsoleKeySize size;
   final ValueChanged<double> onChanged;
   const _ChoiceKey(
       {required this.store,
       required this.leaf,
       required this.label,
-      required this.size,
       required this.onChanged});
 
   @override
@@ -595,12 +572,11 @@ class _ChoiceKey extends StatelessWidget {
             expand: true,
             label: label,
             semanticLabel: '$label, $shown',
-            size: size,
             unavailableReason: '$label is not available now',
             glyph: Row(mainAxisSize: MainAxisSize.min, children: [
               Flexible(
                   child:
-                      Text(shown, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      ConsoleShrink(child: Text(shown, maxLines: 1, overflow: TextOverflow.ellipsis))),
               const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
             ]),
             onPressed: !enabled
@@ -635,7 +611,7 @@ class _ChoiceKey extends StatelessWidget {
 class _ParameterChoices extends StatelessWidget {
   final ChannelStore store;
   final String leaf, label, fallback;
-  final bool compact, valueOnly;
+  final bool valueOnly;
   final bool enabled;
   final VoidCallback? onOpened;
   final ValueChanged<double> onChanged;
@@ -644,7 +620,6 @@ class _ParameterChoices extends StatelessWidget {
       required this.leaf,
       required this.label,
       required this.fallback,
-      required this.compact,
       this.valueOnly = false,
       this.enabled = true,
       this.onOpened,
@@ -736,32 +711,17 @@ class _ParameterChoices extends StatelessWidget {
                     ),
                   ),
                 )
-              : Container(
-                  constraints: BoxConstraints(minHeight: !compact ? 64 : 44),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                      color: palette.processingPanel, borderRadius: AppDesign.radius),
-                  child: Row(children: [
-                    Expanded(
-                        child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                          Text(label,
-                              style: AppDesign.type(compact ? 12 : 14,
-                                  color: palette.mutedText)),
-                          Text(_choiceText(store, leaf, fallback),
-                              style: AppDesign.type(compact ? 15 : 18,
-                                  color: palette.text)),
-                        ])),
-                    if (edit?.paired == true) const _LinkedEditIcon(),
-                    Icon(Icons.arrow_drop_down, color: palette.mutedText),
-                  ])),
+              // Painted only: the menu around it takes the tap.
+              : IgnorePointer(
+                  child: _ValueKey(
+                      label: label,
+                      value: _choiceText(store, leaf, fallback),
+                      linked: edit?.paired == true,
+                      onTap: enabled ? () {} : null)),
         ));
     // Expose the menu action and its current choice as one focusable control.
     // The visible caption and the long-press hint must not read twice.
-    return Tooltip(
+    final control = Tooltip(
         message: label,
         excludeFromSemantics: true,
         child: MergeSemantics(
@@ -771,6 +731,7 @@ class _ParameterChoices extends StatelessWidget {
                 button: true,
                 enabled: enabled,
                 child: button)));
+    return valueOnly ? control : _ValueRow(label: label, child: control);
   }
 }
 
@@ -921,14 +882,15 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
         return Stack(clipBehavior: Clip.none, children: [
               Positioned.fill(
                   child: CustomPaint(
-                      painter: _DynamicsPainter(
+                      painter: _DisplayPainter(ConsolePalette.of(context)),
+                      foregroundPainter: _DynamicsPainter(
                           shown,
                           widget.level,
                           widget.reduction,
                           widget.output,
                           widget.measured,
                           widget.compact,
-                          ConsolePalette.of(context),
+                          ConsolePalette.of(context).display,
                           _held,
                           _focused))),
               for (final prop in geom.handles(widget.dyn))
@@ -1022,6 +984,19 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                                 child: const SizedBox.expand()))),
             ]);
       });
+}
+
+/// The display a graph lies on.
+class _DisplayPainter extends CustomPainter {
+  final ConsolePalette palette;
+  const _DisplayPainter(this.palette);
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawRRect(
+      AppDesign.radius
+          .toRRect((Offset.zero & size).inflate(AppDesign.spaceXs)),
+      Paint()..color = palette.displayGround);
+  @override
+  bool shouldRepaint(_DisplayPainter old) => old.palette != palette;
 }
 
 class _DynamicsPainter extends CustomPainter {

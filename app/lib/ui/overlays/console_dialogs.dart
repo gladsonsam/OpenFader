@@ -1,9 +1,14 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
 import '../../palette.dart';
 import '../controls/console_button.dart';
+import '../controls/console_icon_button.dart';
 import '../layout/console_more_below.dart';
+import '../layout/console_sections.dart';
+import '../layout/console_status_line.dart';
 import '../motion.dart';
 import '../text/console_text.dart';
 
@@ -84,6 +89,269 @@ class ConsoleDialog extends StatelessWidget {
       buttonPadding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
     );
   }
+}
+
+/// The first row of a panel that is a dialog: its title, then its keys.
+class ConsolePanelTitle extends StatelessWidget {
+  final String title;
+
+  /// In place of [title].
+  final Widget? child;
+
+  /// A key before the title, such as one that goes back.
+  final Widget? leading;
+
+  /// Keys before the last one.
+  final List<Widget> actions;
+
+  /// The last key. Closes the dialog when null.
+  final Widget? end;
+
+  /// Empty space that [end] has at its right side.
+  final double endAir;
+
+  /// Something is read or sent. The line for it lies over the edge of the row,
+  /// so nothing moves.
+  final bool busy;
+  const ConsolePanelTitle(
+    this.title, {
+    super.key,
+    this.child,
+    this.leading,
+    this.actions = const [],
+    this.end,
+    this.endAir = AppDesign.keyAir,
+    this.busy = false,
+  });
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      Padding(
+        padding: EdgeInsets.fromLTRB(
+          AppDesign.spaceMd - (leading == null ? 0 : AppDesign.keyAir),
+          AppDesign.spaceXs,
+          AppDesign.spaceMd - endAir,
+          AppDesign.spaceXs,
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
+          child: Row(
+            children: [
+              ?leading,
+              Expanded(
+                child:
+                    child ??
+                    ConsoleText(
+                      title,
+                      role: ConsoleTextRole.sectionTitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+              ),
+              ...actions,
+              end ??
+                  ConsoleIconButton(
+                    label: 'Close',
+                    onPressed: () => Navigator.pop(context),
+                    child: const Icon(Icons.close),
+                  ),
+            ],
+          ),
+        ),
+      ),
+      Positioned(
+        left: 0,
+        right: 0,
+        bottom: 0,
+        child: ConsoleBusyBar(busy: busy),
+      ),
+    ],
+  );
+}
+
+/// One short text in a panel, such as what went wrong.
+class ConsolePanelNote extends StatelessWidget {
+  final String text;
+  final ConsoleTextTone tone;
+  final IconData? icon;
+
+  /// A key behind it.
+  final Widget? end;
+  const ConsolePanelNote(
+    this.text, {
+    super.key,
+    this.tone = ConsoleTextTone.muted,
+    this.icon,
+    this.end,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+    constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
+    padding: EdgeInsets.fromLTRB(
+      AppDesign.spaceMd,
+      end == null ? AppDesign.spaceMd : AppDesign.spaceXs,
+      AppDesign.spaceMd - (end == null ? 0 : AppDesign.keyAir),
+      end == null ? AppDesign.spaceMd : AppDesign.spaceXs,
+    ),
+    child: Row(
+      spacing: AppDesign.spaceSm,
+      children: [
+        if (icon case final icon?)
+          Icon(
+            icon,
+            size: AppDesign.iconSize,
+            color: consoleTextColor(context, tone),
+          ),
+        Expanded(
+          child: Semantics(
+            liveRegion: true,
+            child: ConsoleText(text, tone: tone),
+          ),
+        ),
+        ?end,
+      ],
+    ),
+  );
+}
+
+/// A panel whose parts stand on surfaces of their own under one [title]. One
+/// of the [children] is [Expanded] and gives way where the panel is lower.
+class ConsolePanelBody extends StatelessWidget {
+  final Widget title;
+  final List<Widget> children;
+  const ConsolePanelBody({
+    super.key,
+    required this.title,
+    required this.children,
+  });
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      title,
+      Expanded(
+        child: Padding(
+          padding: AppDesign.panelPadding.copyWith(top: 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceMd,
+            children: children,
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+/// A long list on its surface in a [ConsolePanelBody], with an arrow while
+/// there is more of it.
+class ConsolePanelList extends StatelessWidget {
+  final int itemCount;
+  final IndexedWidgetBuilder itemBuilder;
+  const ConsolePanelList({
+    super.key,
+    required this.itemCount,
+    required this.itemBuilder,
+  });
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+    child: ConsoleSections(
+      children: [
+        Expanded(
+          child: ConsoleMoreBelow(
+            surface: ConsolePalette.of(context).well,
+            child: ListView.separated(
+              padding: EdgeInsets.zero,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              itemCount: itemCount,
+              separatorBuilder: (_, _) => const ConsoleSectionLine(),
+              itemBuilder: itemBuilder,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// A dialog that is one flat panel, for lists: the title with a key to close
+/// it, then [sections] from edge to edge. A list among them is [Flexible].
+class ConsolePanelDialog extends StatelessWidget {
+  final String title;
+
+  /// In place of the plain title.
+  final Widget? header;
+  final List<Widget> sections;
+  final double maxWidth;
+  const ConsolePanelDialog({
+    super.key,
+    required this.title,
+    this.header,
+    required this.sections,
+    this.maxWidth = AppDesign.dialogMaxWidth,
+  });
+
+  @override
+  Widget build(BuildContext context) => ConsolePanelFrame(
+    title: title,
+    maxWidth: maxWidth,
+    child: ConsoleSections(
+      children: [header ?? ConsolePanelTitle(title), ...sections],
+    ),
+  );
+}
+
+/// The place of a dialog whose [child] is a panel with its own title.
+class ConsolePanelFrame extends StatelessWidget {
+  final String title;
+  final double maxWidth;
+
+  /// Kept while the content changes. Less where the screen is lower, down to
+  /// where it scrolls. Null for as high as the content.
+  final double? height;
+
+  /// Below this the panel scrolls. For one with more than a list and a key.
+  final double leastHeight;
+  final Widget child;
+  const ConsolePanelFrame({
+    super.key,
+    required this.title,
+    this.maxWidth = AppDesign.dialogMaxWidth,
+    this.height,
+    this.leastHeight = AppDesign.touchTarget * 6,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) => Dialog(
+    backgroundColor: ConsolePalette.of(context).panel,
+    shape: const RoundedRectangleBorder(borderRadius: ConsoleSections.corners),
+    insetPadding: const EdgeInsets.all(AppDesign.spaceLg),
+    constraints: BoxConstraints(maxWidth: maxWidth),
+    child: Semantics(
+      scopesRoute: true,
+      namesRoute: true,
+      explicitChildNodes: true,
+      label: title,
+      child: switch (height) {
+        null => child,
+        final height => LayoutBuilder(
+          builder: (context, bounds) => SingleChildScrollView(
+            child: SizedBox(
+              height: bounds.maxHeight
+                  .clamp(leastHeight, math.max(leastHeight, height))
+                  .toDouble(),
+              child: child,
+            ),
+          ),
+        ),
+      },
+    ),
+  );
 }
 
 /// Standard Cancel + primary action pair for a [ConsoleDialog]. Cancel pops

@@ -91,20 +91,30 @@ class ConsoleNotice {
 /// and never cover a fader. The last one shown wins.
 class ConsoleNoticeSlot extends StatefulWidget {
   final Widget child;
-  const ConsoleNoticeSlot({super.key, required this.child});
+
+  /// Of the notice, where the place has round corners.
+  final BorderRadius corners;
+  const ConsoleNoticeSlot({
+    super.key,
+    this.corners = BorderRadius.zero,
+    required this.child,
+  });
 
   static final _slots = <_ConsoleNoticeSlotState>[];
   static final _moved = ValueNotifier(0);
 
   /// Where notices go in [overlay], or null without a toolbar on screen.
-  static Rect? _place(RenderBox overlay) {
+  static (Rect, BorderRadius)? _place(RenderBox overlay) {
     for (final slot in _slots.reversed) {
       final box = slot.mounted ? slot.context.findRenderObject() : null;
       if (box is RenderBox &&
           box.attached &&
           box.hasSize &&
           slot._route?.isActive != false) {
-        return box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+        return (
+          box.localToGlobal(Offset.zero, ancestor: overlay) & box.size,
+          slot.widget.corners,
+        );
       }
     }
     return null;
@@ -174,14 +184,21 @@ VoidCallback showConsoleNotice(BuildContext context, ConsoleNotice notice) {
         final area = overlay.context.findRenderObject();
         final safe = MediaQuery.viewPaddingOf(context);
         final width = MediaQuery.sizeOf(context).width;
-        final place =
+        final (place, corners) =
             (area is RenderBox && area.hasSize
                 ? ConsoleNoticeSlot._place(area)
                 : null) ??
-            Rect.fromLTWH(0, safe.top, width, AppDesign.toolbarCompactHeight);
+            (
+              Rect.fromLTWH(0, safe.top, width, AppDesign.toolbarCompactHeight),
+              BorderRadius.zero,
+            );
         return Positioned.fromRect(
           rect: place,
-          child: _NoticeView(notice: notice, dismiss: dismiss),
+          child: _NoticeView(
+            notice: notice,
+            corners: corners,
+            dismiss: dismiss,
+          ),
         );
       },
     ),
@@ -196,7 +213,11 @@ VoidCallback showConsoleNotice(BuildContext context, ConsoleNotice notice) {
 class ConsoleReasonTap extends StatelessWidget {
   final String? reason;
   final Widget child;
-  const ConsoleReasonTap({super.key, required this.reason, required this.child});
+  const ConsoleReasonTap({
+    super.key,
+    required this.reason,
+    required this.child,
+  });
 
   @override
   Widget build(BuildContext context) => GestureDetector(
@@ -214,8 +235,13 @@ class ConsoleReasonTap extends StatelessWidget {
 
 class _NoticeView extends StatelessWidget {
   final ConsoleNotice notice;
+  final BorderRadius corners;
   final VoidCallback dismiss;
-  const _NoticeView({required this.notice, required this.dismiss});
+  const _NoticeView({
+    required this.notice,
+    required this.corners,
+    required this.dismiss,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -262,8 +288,13 @@ class _NoticeView extends StatelessWidget {
       child: Icon(Icons.close, size: AppDesign.iconSize, color: ink),
     );
     return Material(
-      color: notice.problem ? p.errorContainer : p.panel,
-      shape: Border(bottom: BorderSide(color: p.line)),
+      color: notice.problem ? p.errorContainer : p.notice,
+      shape: corners == BorderRadius.zero
+          ? Border(bottom: BorderSide(color: p.line))
+          : RoundedRectangleBorder(
+              borderRadius: corners,
+              side: BorderSide(color: p.line),
+            ),
       child: LayoutBuilder(
         builder: (context, box) => box.maxWidth < AppDesign.touchTarget * 6
             ? Padding(
@@ -283,7 +314,16 @@ class _NoticeView extends StatelessWidget {
                   spacing: AppDesign.spaceSm,
                   children: [
                     icon,
-                    Expanded(child: text(3)),
+                    Expanded(
+                      child: text(
+                        // As many lines as the place has room for.
+                        (box.maxHeight /
+                                MediaQuery.textScalerOf(context)
+                                    .scale(AppDesign.smallLabel * 1.2))
+                            .floor()
+                            .clamp(1, 3),
+                      ),
+                    ),
                     ?action,
                     close,
                   ],

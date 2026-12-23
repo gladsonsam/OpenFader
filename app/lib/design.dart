@@ -27,11 +27,13 @@ abstract final class AppDesign {
   static const touchTarget = 44.0;
   static const controlHeight = 48.0;
 
+  /// Empty space a key of one [touchTarget] has around its icon.
+  static const keyAir = (touchTarget - iconSize) / 2;
+
   /// Page navigation accepts a deliberate drag or a shorter, quick flick.
   static const pageSwipeDistance = touchTarget;
   static const pageFlingDistance = spaceXl;
   static const pageFlingVelocity = 450.0;
-  static const pageDragFeedback = .25;
 
   /// Draggable graph node (EQ band, gate/compressor handle). One size for every
   /// graph; held is the base radius times [graphNodeHeldScale].
@@ -54,6 +56,9 @@ abstract final class AppDesign {
   static const actionRegularHeight = 34.0;
   static const actionLargeHeight = 38.0;
   static const actionHeroHeight = controlHeight;
+
+  /// Mute and Solo as a section of the fader panel. Taps count around it too.
+  static const sectionKeyHeight = 36.0;
   static const actionRadius = 8.0;
 
   /// Rubber key: visual heights, base-edge band and hairline.
@@ -140,14 +145,26 @@ abstract final class AppDesign {
   static const compactSelectMaxWidth = 174.0;
   static const feedbackDuration = Duration(milliseconds: 40);
 
-  /// The usual text of the app: our font on a 1.15 line.
+  /// Puts the capitals of our font in the middle of their line, so a label
+  /// stands level with the icon beside it.
+  static const lineHeight = 1.05;
+
+  /// The whole height of our font, for one line with accents or in another
+  /// script. A text that is cut off is also cut at its [lineHeight].
+  static const fullHeight = 1.2;
+
+  /// For text that runs over more lines.
+  static const textHeight = 1.15;
+
+  /// The usual text of the app: our font on one line.
   static TextStyle type(
     double size, {
     Color? color,
     FontWeight weight = FontWeight.w400,
+    double height = lineHeight,
   }) => text(
     family: font,
-    height: 1.15,
+    height: height,
     size: size,
     color: color,
     weight: weight,

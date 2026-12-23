@@ -4,10 +4,10 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
-import 'package:path_provider/path_provider.dart';
 
 import 'bridge/generated/api.dart' as frb;
 import 'bridge/generated/frb_generated.dart';
+import 'core/support_folder.dart';
 import 'engine.dart';
 
 class FfiEngine implements LocalSceneFileEngine, LocalMidiEngine {
@@ -83,16 +83,16 @@ class FfiEngine implements LocalSceneFileEngine, LocalMidiEngine {
   }
 
   Future<String> _bootNative() async {
-    final Directory support;
+    final String support;
     try {
-      support = await getApplicationSupportDirectory();
+      support = await supportFolder();
     } catch (e) {
       throw FileSystemException(
           'Could not locate OpenFader application support storage. '
           'Check app storage access and retry. $e');
     }
     final directory =
-        Directory('${support.path}${Platform.pathSeparator}openfader_engine');
+        Directory('$support${Platform.pathSeparator}openfader_engine');
     try {
       await directory.create(recursive: true);
     } catch (e) {
@@ -140,7 +140,7 @@ class FfiEngine implements LocalSceneFileEngine, LocalMidiEngine {
       // second state/FX/routing/master/parameter snapshot before first paint.
       // Consume this shortcut before awaiting so retries use a full refresh.
       _initialSnapshotPending = false;
-      await frb.cmd(clientId: clientId, json: Cmds.hello(false));
+      await frb.cmd(clientId: clientId, json: Cmds.hello(false, null, true, true));
       return;
     }
     await frb.resync(clientId: clientId);

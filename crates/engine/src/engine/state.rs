@@ -194,12 +194,29 @@ impl Engine {
             .is_some_and(|e| e.binary_meters)
     }
 
+    /// Whether this client reads output levels as binary frames.
+    pub fn client_binary_outputs(&self, id: &str) -> bool {
+        self.clients
+            .read()
+            .unwrap()
+            .get(id)
+            .is_some_and(|e| e.binary_outputs)
+    }
+
+    /// Whether this client reads several `params` events from one message.
+    pub fn client_joined_params(&self, id: &str) -> bool {
+        self.clients
+            .read()
+            .unwrap()
+            .get(id)
+            .is_some_and(|e| e.joined_params)
+    }
+
     /// Detach a client by id (adapter path: the inbound or sender task owns
     /// no [`ClientHandle`]). Idempotent, like [`ClientHandle::detach`].
     pub async fn detach_client(&self, id: &str) {
-        let mut lease = self.key_listen.lock().await;
-        self.finish_key_listen(&mut lease, Some(id)).await;
         self.remove_client(id);
+        self.finish_due_signals().await;
     }
 }
 

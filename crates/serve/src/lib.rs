@@ -45,7 +45,7 @@ use std::{
     collections::{HashMap, VecDeque},
     path::{Path as StdPath, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -67,6 +67,9 @@ use hyper_util::{
 use tokio::sync::{mpsc, Mutex, Notify};
 
 pub use openfader_engine::{LOCK_TTL, PARAM_POLL_INTERVAL};
+
+/// How often a client that holds a signal is asked for an answer.
+const PROBE: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug)]
 pub struct ServeOptions {
@@ -164,6 +167,16 @@ enum StreamKind {
     Control,
 }
 
+/// Values that follow a message with values this soon wait, so the next
+/// message holds all of them. The first one always goes at once.
+const JOIN_PARAMS: Duration = Duration::from_millis(10);
+/// About the largest message with several values.
+const JOINED_BYTES: usize = 64 * 1024;
+
+fn is_params(frame: &openfader_engine::SharedEvent) -> bool {
+    matches!(&*frame.event, openfader_engine::Event::Params { .. })
+}
+
 /// Per-connection latest-only outbox (MR1).
 ///
 /// Meter-class events land in bounded slots of 1 (`meters`, per-tap
@@ -178,6 +191,13 @@ struct Outbox {
     /// R2 taps preference (`hello {"taps":true}`): taps frames encode as
     /// WS BINARY type 3 when set, JSON text otherwise.
     taps_binary: bool,
+    /// Output levels without names go as binary frames.
+    outputs_binary: bool,
+    /// One message may hold several `params` events, one per line.
+    join_params: bool,
+    params_sent: Option<Instant>,
+    /// Until when the queued values wait for more. Set by `take_next`.
+    held_until: Option<Instant>,
     seq: u32,
     meters: Option<openfader_engine::SharedEvent>,
     meters_sent: u64,
@@ -300,19 +320,33 @@ impl Outbox {
     /// clients and count into the meters stream (the `stats` shape is
     /// pinned, so taps fold into `meters_sent`/`meters_dropped`).
     fn take_next(&mut self, engine: &openfader_engine::Engine) -> Option<(Message, StreamKind)> {
-        if let Some(frame) = self.control.pop_front() {
-            return Some((
-                Message::Text(frame.json.to_string().into()),
-                StreamKind::Control,
-            ));
-        }
-        if let Some(frame) = self.outputs.take() {
-            return Some((
-                Message::Text(frame.json.to_string().into()),
-                StreamKind::Meters,
-            ));
+        self.held_until = self.hold_params();
+        if self.held_until.is_none() {
+            if let Some(text) = self.take_params() {
+                return Some((Message::Text(text.into()), StreamKind::Control));
+            }
+            if let Some(frame) = self.control.pop_front() {
+                return Some((
+                    Message::Text(frame.json.to_string().into()),
+                    StreamKind::Control,
+                ));
+            }
         }
         let t_ms = engine.now_ms();
+        if let Some(frame) = self.outputs.take() {
+            let binary = self
+                .outputs_binary
+                .then(|| frame.event.levels_to_binary(self.seq, t_ms))
+                .flatten();
+            let message = match binary {
+                Some(bytes) => {
+                    self.seq = self.seq.wrapping_add(1);
+                    Message::Binary(bytes.into())
+                }
+                None => Message::Text(frame.json.to_string().into()),
+            };
+            return Some((message, StreamKind::Meters));
+        }
         if let Some(event) = self.meters.take() {
             return Some((
                 encode_stream(event, &mut self.seq, t_ms, self.binary),
@@ -330,6 +364,36 @@ impl Outbox {
             (pop_any(&mut self.automix)?, false, StreamKind::Gr)
         };
         Some((encode_stream(event, &mut self.seq, t_ms, binary), kind))
+    }
+
+    /// When the values that wait may go, or `None` for now. Anything else in
+    /// the queue goes at once, and what is before it.
+    fn hold_params(&self) -> Option<Instant> {
+        if !self.join_params || self.pump_closed || self.control.is_empty() {
+            return None;
+        }
+        let until = self.params_sent? + JOIN_PARAMS;
+        (Instant::now() < until && self.control.iter().all(is_params)).then_some(until)
+    }
+
+    /// The `params` events at the front of the queue, one per line.
+    fn take_params(&mut self) -> Option<String> {
+        if !self.join_params || !self.control.front().is_some_and(is_params) {
+            return None;
+        }
+        let mut text = String::new();
+        while let Some(frame) = self.control.front().filter(|frame| is_params(frame)) {
+            if !text.is_empty() {
+                if text.len() + frame.json.len() > JOINED_BYTES {
+                    break;
+                }
+                text.push('\n');
+            }
+            text.push_str(&frame.json);
+            self.control.pop_front();
+        }
+        self.params_sent = Some(Instant::now());
+        Some(text)
     }
 
     fn mark_sent(&mut self, kind: StreamKind) {
@@ -526,6 +590,8 @@ async fn handle_socket(
                     let mut outbox = outbox.lock().await;
                     outbox.binary = engine.client_binary_meters(&id);
                     outbox.taps_binary = engine.client_taps(&id);
+                    outbox.outputs_binary = engine.client_binary_outputs(&id);
+                    outbox.join_params = engine.client_joined_params(&id);
                 }
             }
             engine.detach_client(&id).await;
@@ -561,6 +627,7 @@ async fn handle_socket(
         let mut job_rx = job_rx;
         tokio::spawn(async move {
             let mut tx = ws_tx;
+            let mut probed: Option<Instant> = None;
             // Runs until the socket fails or everything is drained.
             let sent = async {
                 loop {
@@ -568,7 +635,11 @@ async fn handle_socket(
                         let text = stats_json(&outbox.lock().await.snapshot());
                         tx.send(Message::Text(text.into())).await?;
                     }
-                    let next = outbox.lock().await.take_next(&engine);
+                    let (next, held) = {
+                        let mut outbox = outbox.lock().await;
+                        let next = outbox.take_next(&engine);
+                        (next, outbox.held_until)
+                    };
                     if let Some((msg, kind)) = next {
                         // Frames that wait go out together. Over TLS each
                         // write is a record of its own, which costs a phone
@@ -589,12 +660,37 @@ async fn handle_socket(
                     // received here must be answered, not dropped (the
                     // top-of-loop drain only sees jobs queued while a
                     // frame was ready).
+                    // Values that are held go when their time is up.
+                    let due = async {
+                        match held {
+                            Some(at) => tokio::time::sleep_until(at.into()).await,
+                            None => std::future::pending().await,
+                        }
+                    };
+                    // Who holds talkback or the oscillator has to answer.
+                    let holds = engine.probe_signal(&id);
+                    if holds && probed.is_none_or(|at| at.elapsed() >= PROBE) {
+                        probed = Some(Instant::now());
+                        tx.send(Message::Ping(Default::default())).await?;
+                    }
+                    let probe = async {
+                        match probed.filter(|_| holds) {
+                            Some(at) => tokio::time::sleep_until((at + PROBE).into()).await,
+                            None => std::future::pending().await,
+                        }
+                    };
                     let job = if job_rx.is_closed() {
-                        notify.notified().await;
+                        tokio::select! {
+                            _ = notify.notified() => {}
+                            _ = due => {}
+                            _ = probe => {}
+                        }
                         None
                     } else {
                         tokio::select! {
                             _ = notify.notified() => None,
+                            _ = due => None,
+                            _ = probe => None,
                             res = job_rx.recv() => res,
                         }
                     };
@@ -700,7 +796,11 @@ async fn recorder_request(
     if !recorder_authorized(&app, &headers) {
         return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
-    // Everybody who may see the recorder may make the live inserts silent.
+    let part = sees_part(&app, &headers);
+    if part && request["op"] != "state" {
+        return part_reply();
+    }
+    // Everybody who may see all of the recorder may make the live inserts silent.
     let inserts_off = request["command"]["action"] == "inserts_off";
     let automatic_permit = if app.remote_audience && request["op"] == "command" && !inserts_off {
         let Some(permit) =
@@ -816,7 +916,33 @@ async fn recorder_request(
             }
         }
     }
+    if part {
+        // Whether it records, without the channels it records.
+        if let Some(fields) = value.as_object_mut() {
+            fields.retain(|name, _| {
+                matches!(
+                    name.as_str(),
+                    "ok" | "error" | "transport" | "input_mode" | "soundcheck_pending"
+                )
+            });
+            // The text can name a channel or a file.
+            if let Some(error) = fields.get_mut("error").filter(|error| !error.is_null()) {
+                *error = serde_json::json!("The recorder reports a problem");
+            }
+        }
+    }
     (StatusCode::OK, Json(value))
+}
+/// See [`remote_access::RemoteAccess::sees_part`].
+fn sees_part(app: &AppState, headers: &axum::http::HeaderMap) -> bool {
+    app.remote_audience
+        && remote_token(app, headers).is_some_and(|token| app.remote.access.sees_part(token))
+}
+fn part_reply() -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({"ok":false,"error":"Not available for a musician"})),
+    )
 }
 async fn desktop_host(
     AxumState(app): AxumState<AppState>,
@@ -905,6 +1031,9 @@ async fn recorder_waveform(
     if !recorder_authorized(&app, &headers) {
         return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
+    if sees_part(&app, &headers) {
+        return part_reply();
+    }
     let Some(root) = recorder::data_dir() else {
         return error_reply(StatusCode::SERVICE_UNAVAILABLE, "recorder unavailable");
     };
@@ -970,6 +1099,9 @@ async fn recorder_inspect(
 ) -> (StatusCode, Json<serde_json::Value>) {
     if !recorder_authorized(&app, &headers) {
         return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
+    }
+    if sees_part(&app, &headers) {
+        return part_reply();
     }
     let (Some(root), Some(id)) = (recorder::data_dir(), request["take_id"].as_str()) else {
         return error_reply(StatusCode::BAD_REQUEST, "invalid inspection request");
@@ -1303,9 +1435,10 @@ async fn remote_admin(
                 },
                 None => None,
             };
-            let Some((addr, _, _)) = listener.as_ref() else {
+            let addr = listener.as_ref().map(|(addr, _, _)| *addr);
+            if addr.is_none() && app.remote.web_listener.lock().await.is_none() {
                 return error_reply(StatusCode::CONFLICT, "remote access disabled");
-            };
+            }
             let Ok(secret) = app
                 .remote
                 .access
@@ -1313,16 +1446,19 @@ async fn remote_admin(
             else {
                 return error_reply(StatusCode::CONFLICT, "remote access disabled");
             };
-            let hosts: Vec<String> = if addr.ip().is_unspecified() {
-                openfader_transport::discovery::local_ipv4_interfaces()
-                    .into_iter()
-                    .filter(|i| !i.ip.is_loopback())
-                    .map(|i| i.ip.to_string())
-                    .collect()
-            } else {
-                vec![addr.ip().to_string()]
+            // None while only browsers may join.
+            let hosts: Vec<String> = match addr {
+                None => vec![],
+                Some(addr) if addr.ip().is_unspecified() => {
+                    openfader_transport::discovery::local_ipv4_interfaces()
+                        .into_iter()
+                        .filter(|i| !i.ip.is_loopback())
+                        .map(|i| i.ip.to_string())
+                        .collect()
+                }
+                Some(addr) => vec![addr.ip().to_string()],
             };
-            serde_json::json!({"secret":secret,"expires_in":120,"fingerprint":app.remote.access.fingerprint(),"port":addr.port(),"hosts":hosts,"paired":app.remote.access.paired()})
+            serde_json::json!({"secret":secret,"expires_in":120,"fingerprint":app.remote.access.fingerprint(),"port":addr.map_or(0, |addr| addr.port()),"hosts":hosts,"paired":app.remote.access.paired()})
         }
         ("POST", "/api/remote/v1/pairing_end") => {
             app.remote.access.end_pairing();
@@ -1677,22 +1813,23 @@ pub async fn run_with_full(
             )
         })
         .transpose()?;
+    let access = {
+        if let Some(root) = remote_settings_dir.as_ref() {
+            remote_access::RemoteAccess::new(&remote_access::FileIdentity(
+                root.join("remote-identity.json"),
+            ))?
+            .with_password_file(root.join("remote-password.json"))?
+            .with_access_marker(root.join("new-clients-read-only"))?
+            .with_devices_file(root.join("remote-devices.json"))?
+        } else {
+            remote_access::RemoteAccess::new(&MemoryIdentity::default())?
+        }
+    };
     let remote = Arc::new(RemoteHost {
-        access: {
-            if let Some(root) = remote_settings_dir.as_ref() {
-                remote_access::RemoteAccess::new(&remote_access::FileIdentity(
-                    root.join("remote-identity.json"),
-                ))?
-                .with_password_file(root.join("remote-password.json"))?
-                .with_access_marker(root.join("new-clients-read-only"))?
-                .with_devices_file(root.join("remote-devices.json"))?
-            } else {
-                remote_access::RemoteAccess::new(&MemoryIdentity::default())?
-            }
-        },
+        web_clients: std::sync::Mutex::new(access.browsers()),
+        access,
         listener: tokio::sync::Mutex::new(None),
         web_listener: tokio::sync::Mutex::new(None),
-        web_clients: std::sync::Mutex::new(Default::default()),
         web_dir: web_host::resolve_dir(opts.web_dir.clone()),
         web_preferences: remote_settings_dir
             .as_ref()

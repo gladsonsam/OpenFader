@@ -222,7 +222,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
               ],
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: AppDesign.spaceSm),
           Text(
             row.action.target.label,
             style: mixerType(
@@ -250,7 +250,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
           title: Column(
             children: [
               detail(group.first),
-              if (group.length > 1) ...[const SizedBox(height: 6), detail(group.last)],
+              if (group.length > 1) ...[const SizedBox(height: AppDesign.spaceSm), detail(group.last)],
             ],
           ),
           onChanged: !checked && selected.length + group.length > options.limit
@@ -315,7 +315,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
               isUnknown ? Icons.warning_amber_rounded : Icons.check,
               semanticLabel: checked ? status : null,
               color: color,
-              size: 19,
+              size: AppDesign.removeIconSize,
             )
           : Text('${index + 1}', style: mixerType(context, 14, color: color)),
     );
@@ -332,7 +332,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
     final key = row.action.strip;
     final name = row.name.trim();
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceSm),
       child: Row(
         children: [
           marker,
@@ -343,8 +343,8 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                 Row(
                   children: [
                     if (row.shared) ...[
-                      Icon(Icons.link, size: 16, color: p.bus, semanticLabel: 'Shared control'),
-                      const SizedBox(width: 4),
+                      Icon(Icons.link, size: AppDesign.removeIconSize, color: p.bus, semanticLabel: 'Shared control'),
+                      const SizedBox(width: AppDesign.spaceXs),
                     ],
                     if (row.action.field == LayerField.fader && row.companion != null) ...[
                       Icon(
@@ -352,10 +352,10 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                         semanticLabel: row.companion!.value == true
                             ? '${widget.main} strip fader, muted'
                             : '${widget.main} strip fader, unmuted',
-                        size: 16,
+                        size: AppDesign.removeIconSize,
                         color: p.bus,
                       ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: AppDesign.spaceXs),
                     ],
                     Expanded(child: Text(name.isEmpty ? key : name, style: mixerType(context, 15))),
                   ],
@@ -367,7 +367,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
               ],
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: AppDesign.spaceSm),
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
@@ -444,14 +444,14 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
       },
       child: Dialog(
         backgroundColor: p.panel,
-        insetPadding: const EdgeInsets.all(14),
+        insetPadding: AppDesign.panelPadding,
         shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
         child: LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
             child: Container(
               width: 424,
               constraints: BoxConstraints(maxHeight: math.max(340, constraints.maxHeight)),
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              padding: AppDesign.panelPadding,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -480,7 +480,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                         ),
                       ),
                       if (options?.loadRemap != null && !readingRemap)
-                        ConsoleIconButton(label: mapped == null ? 'Remap inputs' : 'Back to inputs', onPressed: mapped == null ? _openRemap : _backToInputs, child: Icon(mapped == null ? Icons.alt_route : Icons.arrow_back, size: 21)),
+                        ConsoleIconButton(label: mapped == null ? 'Remap inputs' : 'Back to inputs', onPressed: mapped == null ? _openRemap : _backToInputs, child: Icon(mapped == null ? Icons.alt_route : Icons.arrow_back, size: AppDesign.iconSize)),
                     ],
                   ),
                   if (!readingRemap && notice != null)
@@ -497,7 +497,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                   ConsoleStatusLine(shown.message),
                   if (stopped && shown.completed > 0)
                     Text('Completed steps stay in place.', style: mixerType(context, 13)),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: AppDesign.spaceSm),
                   if (choosing) ...[
                     _fields(choices),
                     if (mapped == null) ...[
@@ -551,14 +551,14 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                         separatorBuilder: (_, _) => Divider(color: p.line, height: 1),
                       )),
                     ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: AppDesign.spaceSm),
                   Align(
                     alignment: Alignment.centerRight,
                     child: Wrap(
                       alignment: WrapAlignment.end,
                       children: [
                         if (running)
-                          ConsoleButton(label: 'Stop', variant: ConsoleButtonVariant.primary, onPressed: handle?.cancelActions, leading: const Icon(Icons.stop, size: 18))
+                          ConsoleButton(label: 'Stop', variant: ConsoleButtonVariant.primary, onPressed: handle?.cancelActions, leading: const Icon(Icons.stop, size: AppDesign.iconSize))
                         else
                           ConsoleButton(label: ready || shown.stage == LayerStage.checking ? 'Cancel' : 'Done', variant: ConsoleButtonVariant.quiet, onPressed: _close),
                         if (choosing)

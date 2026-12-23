@@ -13,210 +13,208 @@ class _AppearanceDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final prefs = store.prefs;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return _Sections(
       children: [
         if (desktop != null) _DesktopBehavior(desktop: desktop!),
-        _DisplayPreferences(store: store, prefs: prefs, first: desktop == null),
+        _DisplayPreferences(store: store, prefs: prefs),
       ],
     );
   }
 }
 
 class _DisplayPreferences extends StatelessWidget {
-  const _DisplayPreferences({
-    required this.store,
-    required this.prefs,
-    required this.first,
-  });
+  const _DisplayPreferences({required this.store, required this.prefs});
   final SettingsStore store;
   final PrefsService prefs;
-  final bool first;
 
   @override
   Widget build(BuildContext context) {
     final soloScope = store.exclusiveSoloScope;
-    return Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _Section(
-        first: first,
-        title: 'Display',
-        children: [
-          _LookRow(prefs),
-          _PrefRow(
-            label: 'High contrast',
-            trailing: _Toggle(
-              label: 'High contrast',
-              value: prefs.highContrast,
-              onChanged: prefs.setHighContrast,
-            ),
-          ),
-          _AccentRow(prefs),
-          _PrefRow(
-            label: 'Interface size',
-            desc: 'Button spacing',
-            trailing: _Select(
-              label: 'Interface size',
-              value: prefs.interfaceSize,
-              options: const [
-                ('comfortable', 'Comfortable'),
-                ('compact', 'Compact'),
-                ('large', 'Large'),
-              ],
-              onChanged: (v) async {
-                await prefs.setInterfaceSize(v);
-              },
-            ),
-          ),
-          _PrefRow(
-            label: 'Keep screen awake',
-            trailing: _Toggle(
-              label: 'Keep screen awake',
-              value: prefs.keepAwake,
-              onChanged: (v) async {
-                await prefs.setKeepAwake(v);
-              },
-            ),
-          ),
-        ],
-      ),
-      _Section(
-        title: 'Meters',
-        children: [
-          _PrefRow(
-            label: 'Refresh rate',
-            desc: 'Lower saves battery',
-            trailing: _Select(
-              label: 'Refresh rate',
-              value: '${prefs.meterRate}',
-              options: const [('30', '30 fps'), ('60', '60 fps')],
-              onChanged: (v) async {
-                await prefs.setMeterRate(int.parse(v));
-              },
-            ),
-          ),
-          _PrefRow(
-            label: 'Peak hold',
-            desc: 'How long peaks stay',
-            trailing: _Select(
-              label: 'Peak hold',
-              value: '${prefs.peakHold}',
-              options: const [
-                ('1', '1 second'),
-                ('3', '3 seconds'),
-                ('5', '5 seconds'),
-              ],
-              onChanged: (v) async {
-                await prefs.setPeakHold(int.parse(v));
-              },
-            ),
-          ),
-          _PrefRow(
-            label: 'Hold clip indicators',
-            desc: 'Stay lit as long as the peak',
-            trailing: _Toggle(
-              label: 'Hold clip indicators',
-              value: prefs.holdClips,
-              onChanged: (v) async {
-                await prefs.setHoldClips(v);
-              },
-            ),
-          ),
-        ],
-      ),
-      _Section(
-        title: 'Touching a channel name',
-        children: [
-          for (final (label, value, unused, set) in [
-            ('Tap', prefs.nameGestures.tap, NameAction.none, prefs.setNameTap),
-            (
-              'Double tap',
-              prefs.nameGestures.doubleTap,
-              NameAction.select,
-              prefs.setNameDoubleTap,
-            ),
-            (
-              'Hold',
-              prefs.nameGestures.hold,
-              NameAction.select,
-              prefs.setNameHold,
-            ),
-          ])
+    return _Sections(
+      children: [
+        _Section(
+          title: 'Display',
+          children: [
+            _LookRow(prefs),
             _PrefRow(
-              label: label,
-              trailing: _Select(
-                label: '$label on a channel name',
-                value: value.name,
-                options: [
-                  for (final action in NameAction.values)
-                    if (action != unused) (action.name, action.label),
-                ],
-                onChanged: set,
+              label: 'High contrast',
+              trailing: _Toggle(
+                label: 'High contrast',
+                value: prefs.highContrast,
+                onChanged: prefs.setHighContrast,
               ),
             ),
-        ],
-      ),
-      _Section(
-        title: 'Interaction',
-        children: [
-          _PrefRow(
-            label: 'Larger fader touch targets',
-            desc: 'Also larger keys on the mixer',
-            trailing: _Toggle(
-              label: 'Larger fader touch targets',
-              value: prefs.largeTargets,
-              onChanged: (v) async {
-                await prefs.setLargeTargets(v);
-              },
-            ),
-          ),
-          _PrefRow(
-            label: 'Select on fader touch',
-            desc: 'Selects the channel you move',
-            trailing: _Toggle(
-              label: 'Select on fader touch',
-              value: prefs.selectOnFaderTouch,
-              onChanged: prefs.setSelectOnFaderTouch,
-            ),
-          ),
-          _PrefRow(
-            label: 'Follow last solo',
-            desc: 'Selects the channel you solo',
-            trailing: _Toggle(
-              label: 'Follow last solo',
-              value: prefs.followLastSolo,
-              onChanged: prefs.setFollowLastSolo,
-            ),
-          ),
-          _PrefRow(
-            label: 'Same channel on devices',
-            desc: 'Where this is also on',
-            trailing: _Toggle(
-              label: 'Same channel on devices',
-              value: prefs.followSelection,
-              onChanged: prefs.setFollowSelection,
-            ),
-          ),
-          if (soloScope != null)
+            _AccentRow(prefs),
             _PrefRow(
-              label: 'Exclusive solo',
-              desc: 'Unlinked inputs and returns',
-              trailing: _Toggle(
-                label: 'Exclusive solo',
-                value: prefs.exclusiveSolo(soloScope),
+              label: 'Interface size',
+              trailing: _Select(
+                label: 'Interface size',
+                value: prefs.interfaceSize,
+                options: const [
+                  ('comfortable', 'Comfortable'),
+                  ('compact', 'Compact'),
+                  ('large', 'Large'),
+                  ('larger', 'Larger'),
+                  ('largest', 'Largest'),
+                ],
                 onChanged: (v) async {
-                  if (store.exclusiveSoloScope != soloScope) {
-                    throw StateError('Mixer changed. Reopen this setting.');
-                  }
-                  await prefs.setExclusiveSolo(soloScope, v);
+                  await prefs.setInterfaceSize(v);
                 },
               ),
             ),
-        ],
-      ),
-    ],
-  );
+            _PrefRow(
+              label: 'Keep screen awake',
+              trailing: _Toggle(
+                label: 'Keep screen awake',
+                value: prefs.keepAwake,
+                onChanged: (v) async {
+                  await prefs.setKeepAwake(v);
+                },
+              ),
+            ),
+          ],
+        ),
+        _Section(
+          title: 'Meters',
+          children: [
+            _PrefRow(
+              label: 'Refresh rate',
+              desc: 'Lower saves battery',
+              trailing: _Select(
+                label: 'Refresh rate',
+                value: '${prefs.meterRate}',
+                options: const [('30', '30 fps'), ('60', '60 fps')],
+                onChanged: (v) async {
+                  await prefs.setMeterRate(int.parse(v));
+                },
+              ),
+            ),
+            _PrefRow(
+              label: 'Peak hold',
+              desc: 'How long peaks stay',
+              trailing: _Select(
+                label: 'Peak hold',
+                value: '${prefs.peakHold}',
+                options: const [
+                  ('1', '1 second'),
+                  ('3', '3 seconds'),
+                  ('5', '5 seconds'),
+                ],
+                onChanged: (v) async {
+                  await prefs.setPeakHold(int.parse(v));
+                },
+              ),
+            ),
+            _PrefRow(
+              label: 'Hold clip indicators',
+              desc: 'Stay lit as long as the peak',
+              trailing: _Toggle(
+                label: 'Hold clip indicators',
+                value: prefs.holdClips,
+                onChanged: (v) async {
+                  await prefs.setHoldClips(v);
+                },
+              ),
+            ),
+          ],
+        ),
+        _Section(
+          title: 'Touching a channel name',
+          children: [
+            for (final (label, value, unused, set) in [
+              (
+                'Tap',
+                prefs.nameGestures.tap,
+                NameAction.none,
+                prefs.setNameTap,
+              ),
+              (
+                'Double tap',
+                prefs.nameGestures.doubleTap,
+                NameAction.select,
+                prefs.setNameDoubleTap,
+              ),
+              (
+                'Hold',
+                prefs.nameGestures.hold,
+                NameAction.select,
+                prefs.setNameHold,
+              ),
+            ])
+              _PrefRow(
+                label: label,
+                trailing: _Select(
+                  label: '$label on a channel name',
+                  value: value.name,
+                  options: [
+                    for (final action in NameAction.values)
+                      if (action != unused) (action.name, action.label),
+                  ],
+                  onChanged: set,
+                ),
+              ),
+          ],
+        ),
+        _Section(
+          title: 'Interaction',
+          children: [
+            _PrefRow(
+              label: 'Larger fader touch targets',
+              desc: 'Also larger keys on the mixer',
+              trailing: _Toggle(
+                label: 'Larger fader touch targets',
+                value: prefs.largeTargets,
+                onChanged: (v) async {
+                  await prefs.setLargeTargets(v);
+                },
+              ),
+            ),
+            _PrefRow(
+              label: 'Select on fader touch',
+              desc: 'Selects the channel you move',
+              trailing: _Toggle(
+                label: 'Select on fader touch',
+                value: prefs.selectOnFaderTouch,
+                onChanged: prefs.setSelectOnFaderTouch,
+              ),
+            ),
+            _PrefRow(
+              label: 'Follow last solo',
+              desc: 'Selects the channel you solo',
+              trailing: _Toggle(
+                label: 'Follow last solo',
+                value: prefs.followLastSolo,
+                onChanged: prefs.setFollowLastSolo,
+              ),
+            ),
+            _PrefRow(
+              label: 'Same channel on devices',
+              desc: 'Where this is also on',
+              trailing: _Toggle(
+                label: 'Same channel on devices',
+                value: prefs.followSelection,
+                onChanged: prefs.setFollowSelection,
+              ),
+            ),
+            if (soloScope != null)
+              _PrefRow(
+                label: 'Exclusive solo',
+                desc: 'Unlinked inputs and returns',
+                trailing: _Toggle(
+                  label: 'Exclusive solo',
+                  value: prefs.exclusiveSolo(soloScope),
+                  onChanged: (v) async {
+                    if (store.exclusiveSoloScope != soloScope) {
+                      throw StateError('Mixer changed. Reopen this setting.');
+                    }
+                    await prefs.setExclusiveSolo(soloScope, v);
+                  },
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
   }
 }
 
@@ -233,7 +231,6 @@ class _DesktopBehaviorState extends State<_DesktopBehavior> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _Section(
-        first: true,
         title: 'Desktop behavior',
         children: [
           _PrefRow(

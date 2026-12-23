@@ -13,7 +13,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
   static final _group = RegExp(r'^(subgroup|mute_group):([0-9]+)$');
 
   String _assignmentLabel(String id) {
-    if (id == 'lr_assign') return 'Main LR';
+    if (id == 'lr_assign') return _mainMixName(_primaryMainTarget);
     final member = _membership.firstMatch(id)!;
     final prefix = engine.topology
         .where((family) => family['kind'] == 'dca')
@@ -59,6 +59,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
     return [
       for (final id in fields)
         if (_assignmentParamApplies(target, id) &&
+            (includeUnknown || _accessParamAllowed(target.channel, id)) &&
             (includeUnknown || assignmentForChannel(target, id) != null))
           ChannelAssignmentChoice(
             id,
@@ -67,10 +68,12 @@ mixin _AppStoreAssignments on _AppStoreContext {
       // Group capability counts alone do not imply this strip is assignable:
       // require its membership snapshot, including false, from the backend.
       for (var g = 0; g < engine.subgroupCount; g++)
-        if (engine.subgroupAssign.containsKey('${target.channel}:$g'))
+        if (engine.subgroupAssign.containsKey('${target.channel}:$g') &&
+            (includeUnknown || _groupOpen(target, 'subgroup', g)))
           ChannelAssignmentChoice('subgroup:$g', 'Subgroup ${g + 1}'),
       for (var g = 0; g < engine.muteGroupCount; g++)
-        if (engine.muteGroupAssign.containsKey('${target.channel}:$g'))
+        if (engine.muteGroupAssign.containsKey('${target.channel}:$g') &&
+            (includeUnknown || _groupOpen(target, 'mgroup', g)))
           ChannelAssignmentChoice('mute_group:$g', engine.muteGroupLabel(g)),
     ];
   }
@@ -98,6 +101,11 @@ mixin _AppStoreAssignments on _AppStoreContext {
     return value is bool ? value : null;
   }
 
+  bool _groupOpen(ChannelNameTarget target, String family, int group) =>
+      engine.clientPolicy?.allowMain != false &&
+      accessTargetAllowed(target.key) &&
+      accessTargetAllowed('$family/${'${group + 1}'.padLeft(2, '0')}');
+
   String? _assignmentUnavailable(ChannelNameTarget target, String id,
       {bool settling = false}) {
     if (target.accessEpoch != controlAccessEpoch) {
@@ -117,10 +125,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
     final group = _group.firstMatch(id);
     if (group != null) {
       final family = group[1] == 'subgroup' ? 'subgroup' : 'mgroup';
-      final n = (int.parse(group[2]!) + 1).toString().padLeft(2, '0');
-      if (engine.clientPolicy?.allowMain == false ||
-          !accessTargetAllowed(target.key) ||
-          !accessTargetAllowed('$family/$n')) {
+      if (!_groupOpen(target, family, int.parse(group[2]!))) {
         return 'Group access limited';
       }
     }

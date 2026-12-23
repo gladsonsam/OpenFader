@@ -6,98 +6,81 @@ import '../../design.dart';
 import '../../palette.dart';
 import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
-import '../musician_layout.dart';
+import '../page_layout.dart';
 import 'fader.dart';
+import 'hold_to_edit.dart';
 import 'layer_action_review.dart';
-import 'musician_grid.dart';
-import 'musician_target_fader.dart';
+import 'piece_label.dart';
+import 'send_piece.dart';
 import 'toggle.dart';
 
-/// Render saved positions even when the mix has changed. A different strip
-/// must never fill an unavailable slot.
-class MusicianSurfaceView extends StatefulWidget {
-  final MixerController controller;
-  final MusicianLayout layout;
-  const MusicianSurfaceView({super.key, required this.controller, required this.layout});
-
-  @override
-  State<MusicianSurfaceView> createState() => _MusicianSurfaceState();
+/// Shared by the pieces of a page: one is changed at a time, and none while a
+/// review is open.
+class MixPieceGuard {
+  final pointers = <int, PagePiece>{};
+  bool reviewing = false;
 }
 
-class _MusicianSurfaceState extends State<MusicianSurfaceView> {
-  final _pointers = <int, int>{};
-  bool _reviewing = false;
-  Object? _inspected;
+/// A piece that belongs to one mix. A different strip must never fill the place
+/// of one that is unavailable.
+class MixPiece extends StatelessWidget {
+  final MixerController controller;
+  final PagePiece tile;
+  final MixPieceGuard guard;
+  const MixPiece({
+    super.key,
+    required this.controller,
+    required this.tile,
+    required this.guard,
+  });
 
-  @override
-  void initState() {
-    super.initState();
-    _inspect();
-  }
-
-  @override
-  void didUpdateWidget(MusicianSurfaceView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _inspect();
-  }
-
-  void _inspect() {
-    final owner = widget.controller.musicianTargetsContext;
-    if (owner == _inspected) return;
-    _inspected = owner;
-    if (owner == null || !widget.layout.tiles.any((t) =>
-        t.control == MusicianControl.level && t.mix != 'main')) {
+  Future<void> _review(
+    BuildContext context,
+    PieceHandle handle,
+    String focus,
+  ) async {
+    if (guard.reviewing ||
+        guard.pointers.length > 1 ||
+        guard.pointers.values.any((held) => held != tile)) {
       return;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.controller.musicianTargetsContext == owner) {
-        unawaited(widget.controller.inspectMusicianTargets());
-      }
-    });
-  }
-
-  Future<void> _review(int index, MusicianHandle handle, String focus) async {
-    if (_reviewing || _pointers.length > 1 || _pointers.values.any((i) => i != index)) return;
-    _reviewing = true;
+    guard.reviewing = true;
     try {
       await showLayerActionReview(
         context,
         handle,
-        widget.controller.musicianMixName('main'),
+        controller.musicianMixName('main'),
         focus,
-        () => mounted && widget.layout.tiles.contains(handle.tile),
+        () =>
+            context.mounted &&
+            controller.pageLayout?.tiles.contains(tile) == true,
       );
     } finally {
-      _reviewing = false;
+      guard.reviewing = false;
     }
   }
 
   @override
-  Widget build(BuildContext context) => InlineFeedbackScope(
-    expand: true,
-    builder: (context) => MusicianGrid(
-      layout: widget.layout,
-      builder: (index, _) {
-        final tile = widget.layout.tiles[index];
-        final controller = widget.controller;
+  Widget build(BuildContext context) => Builder(
+      builder: (context) {
         Widget track(Object identity, Widget child) => Listener(
           key: ValueKey(identity),
-          onPointerDown: (e) => _pointers[e.pointer] = index,
-          onPointerUp: (e) => _pointers.remove(e.pointer),
-          onPointerCancel: (e) => _pointers.remove(e.pointer),
+          onPointerDown: (e) => guard.pointers[e.pointer] = tile,
+          onPointerUp: (e) => guard.pointers.remove(e.pointer),
+          onPointerCancel: (e) => guard.pointers.remove(e.pointer),
           child: child,
         );
         if (controller.isMusicianTarget(tile)) {
           return track(
             (controller.activeLayer.id, controller.musicianTargetsContext, tile),
-            MusicianTargetFader(
+            SendPiece(
               controller: controller,
               tile: tile,
-              available: () => mounted && !_reviewing,
+              available: () => context.mounted && !guard.reviewing,
             ),
           );
         }
-        final handle = controller.musicianHandle(tile);
+        final handle = controller.pieceHandle(tile);
         final channel = handle?.channel;
         final mix = controller.musicianMixName(tile.mix);
         final p = ConsolePalette.of(context);
@@ -109,16 +92,18 @@ class _MusicianSurfaceState extends State<MusicianSurfaceView> {
         final focus = tile.strip == null ? mix : '$mix · $name';
         final blocked = handle == null;
         final hint = blocked
-            ? active
-                  ? 'Unavailable'
-                  : mix
-            : tile.control == MusicianControl.mute
+            ? mix
+            : tile.control == PieceKind.mute
             ? 'CH MUTE'
             : steps > 0
             ? tile.actionCaption(main)
             : focus;
         void run(bool Function() action) {
-          if (_reviewing || _pointers.isNotEmpty && _pointers.values.first != index) return;
+          if (guard.reviewing ||
+              guard.pointers.isNotEmpty &&
+                  guard.pointers.values.first != tile) {
+            return;
+          }
           if (!action()) InlineFeedbackScope.show(context, 'Control changed. Check the mix.');
         }
 
@@ -149,21 +134,30 @@ class _MusicianSurfaceState extends State<MusicianSurfaceView> {
                   ? null
                   : onTap ??
                         (steps > 0
-                            ? () => _review(index, handle, focus)
+                            ? () => _review(context, handle, focus)
                             : () => run(handle.press)),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
+                padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
                 child: ExcludeSemantics(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      if (tile.singleLevel && !blocked)
-                        MusicianLabel(main, secondary: true, color: ink)
-                      else
-                        Icon(icon, size: 21, color: ink),
-                      MusicianLabel(title, color: ink),
-                      MusicianLabel(hint, secondary: true, color: ink),
-                    ],
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      // A low one keeps the two lines that matter most: whether
+                      // a channel is muted, or what a button does.
+                      final low = box.maxHeight < AppDesign.touchTarget + AppDesign.spaceLg;
+                      final mutes = tile.control == PieceKind.mute && !blocked;
+                      return Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (!low && tile.singleLevel && !blocked)
+                            PieceLabel(main, secondary: true, color: ink)
+                          else if (!low || mutes)
+                            Icon(icon, size: low ? AppDesign.removeIconSize : AppDesign.iconSize, color: ink),
+                          PieceLabel(title, color: ink),
+                          if (!low || !mutes)
+                            PieceLabel(hint, secondary: true, color: ink),
+                        ],
+                      );
+                    },
                   ),
                 ),
               ),
@@ -172,10 +166,29 @@ class _MusicianSurfaceState extends State<MusicianSurfaceView> {
         );
 
         Widget content() {
-          if (handle == null) {
-            return card(icon: Icons.lock_outline, ink: p.mutedText, surface: p.panel);
+          if (handle == null && controller.loadsLevel(tile)) {
+            return DecoratedBox(
+              decoration: BoxDecoration(
+                color: p.panel,
+                borderRadius: AppDesign.radius,
+                border: Border.all(color: p.panelLine),
+              ),
+              child: const LevelLoading(),
+            );
           }
-          if (tile.control == MusicianControl.shortcut) {
+          if (handle == null) {
+            // Its mix is not there at this moment.
+            return card(
+              icon: tile.control == PieceKind.mute
+                  ? Icons.volume_up_outlined
+                  : steps > 0
+                  ? Icons.playlist_play
+                  : Icons.call_made,
+              ink: p.disabledText,
+              surface: p.panel,
+            );
+          }
+          if (tile.control == PieceKind.shortcut) {
             final selected = steps == 0 && active && (channel == null || channel.selected);
             return card(
               icon: steps > 0 ? Icons.playlist_play : Icons.call_made,
@@ -185,7 +198,7 @@ class _MusicianSurfaceState extends State<MusicianSurfaceView> {
             );
           }
           final ch = channel!.channel!;
-          if (tile.control == MusicianControl.mute) {
+          if (tile.control == PieceKind.mute) {
             final locked = controller.muteLocked(channel);
             return ValueListenableBuilder<bool>(
               valueListenable: controller.muteNoteOf(ch, false),
@@ -209,20 +222,32 @@ class _MusicianSurfaceState extends State<MusicianSurfaceView> {
             builder: (_, value, _) {
               final live = handle.channel;
               if (live == null || !value.isFinite) {
-                return Center(child: Icon(Icons.lock_outline, color: p.mutedText));
+                return const LevelLoading();
               }
               return DecoratedBox(
                 decoration: BoxDecoration(
                   color: p.panel,
                   borderRadius: AppDesign.radius,
-                  border: Border.all(color: live.selected ? p.accent : p.line),
+                  border: Border.all(
+                    color: live.selected ? p.selectedLine : p.panelLine,
+                    width: live.selected ? p.selectedWidth : 1,
+                  ),
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: Column(
+                  padding: const EdgeInsets.all(AppDesign.spaceXs),
+                  child: LayoutBuilder(builder: (context, box) => Column(
                     children: [
-                      MusicianLabel(name, color: live.selected ? p.accent : p.text),
-                      MusicianLabel(mix, secondary: true),
+                      HoldToEdit(
+                        controller: controller,
+                        onEdit: () => controller.edit.beginAtPiece(tile),
+                        child: ColoredBox(
+                          color: p.panel,
+                          child: Column(children: [
+                            PieceName(name, color: live.selected ? p.accent : p.text),
+                            PieceLabel(mix, secondary: true),
+                          ]),
+                        ),
+                      ),
                       Expanded(
                         child: Center(
                           child: ConstrainedBox(
@@ -237,9 +262,11 @@ class _MusicianSurfaceState extends State<MusicianSurfaceView> {
                           ),
                         ),
                       ),
-                      MusicianLabel(live.levelLabel, secondary: true, color: p.text),
+                      // The travel comes first.
+                      if (box.maxHeight >= AppDesign.touchTarget * 4)
+                        PieceLabel(live.levelLabel, secondary: true, color: p.text),
                     ],
-                  ),
+                  )),
                 ),
               );
             },
@@ -248,6 +275,5 @@ class _MusicianSurfaceState extends State<MusicianSurfaceView> {
 
         return track(handle?.revision ?? tile, content());
       },
-    ),
   );
 }

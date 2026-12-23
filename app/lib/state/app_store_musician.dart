@@ -1,6 +1,6 @@
 part of 'app_store.dart';
 
-typedef MusicianBinding = ({
+typedef PieceBinding = ({
   Object owner,
   String bus,
   int? channel,
@@ -15,99 +15,23 @@ extension MusicianSurface on AppStore {
   Object? get musicianTargetsContext => _musicianTargets.context;
   Future<void> inspectMusicianTargets() => _musicianTargets.inspect();
   void cancelMusicianTargets() => _musicianTargets.interrupt();
-  bool isMusicianTarget(MusicianTile tile) => _musicianTargets.candidate(tile);
-  bool hasMusicianTargetProfile(MusicianTile tile) => _musicianTargets.supports(tile);
-  bool musicianTargetSharesLevel(MusicianTile tile, MusicianTile active) {
-    final proof = _musicianTargets.resolve(tile);
-    return proof != null &&
-        proof.strips.contains(active.strip) &&
-        proof.outputs.contains(active.mix);
-  }
-  String? musicianTargetUnavailable(MusicianTile tile) =>
+  bool isMusicianTarget(PagePiece tile) => _musicianTargets.candidate(tile);
+  bool hasMusicianTargetProfile(PagePiece tile) => _musicianTargets.supports(tile);
+  bool offersMusicianTarget(String strip, String mix) =>
+      _musicianTargets.offers(strip, mix);
+  bool loadsMusicianTarget(PagePiece tile) => _musicianTargets.loading(tile);
+  String? musicianTargetUnavailable(PagePiece tile) =>
       _musicianTargets.unavailable(tile);
-  ValueListenable<MusicianTargetLevel?> musicianTargetNote(MusicianTile tile) =>
+  ValueListenable<MusicianTargetLevel?> musicianTargetNote(PagePiece tile) =>
       _musicianTargets.note(tile);
   MusicianTargetGesture? beginMusicianTarget(
-    MusicianTile tile,
+    PagePiece tile,
     bool Function() current,
   ) => _musicianTargets.begin(tile, current);
 
   LocalMidiEngine? get localMidi {
     final api = _api;
     return api is LocalMidiEngine && api.midiSupported ? api : null;
-  }
-
-  bool get musicianDrainComplete => !_polling;
-
-  /// MIDI must never pick up from an optimistic fader or reflect an
-  /// accepted-only command as verified readback. Keep pending separate so
-  /// the bridge can suspend a route while a confirmed write is in flight.
-  ({double position, bool pending})? musicianReadback(
-    MusicianBinding binding, {
-    bool dispatch = false,
-  }) {
-    final channel = binding.channel;
-    final field = binding.field;
-    if (binding.target != null ||
-        channel == null ||
-        field == null ||
-        transportError.isNotEmpty ||
-        !_hasFaderLaw ||
-        !canEditMixerFader(channel) ||
-        field != (sendsOnFaders ? _mixerSendLevel(channel) : 'fader')) {
-      return null;
-    }
-    final offline = mixerProviderPolicy(engine.driver).offlineValues;
-    var pending = false;
-    final value = _maps.confirmed[channel]?[field];
-    if (value is! num || !value.isFinite) return null;
-    final linked = engine.stereoPairs
-        .where((p) => p.contains(channel))
-        .firstOrNull;
-    if (linked != null && !offline) {
-      final link = engine.params[linked.first]?['link'];
-      if (link is! bool ||
-          _presetVerifiedFields[linked.first]?.contains('link') != true ||
-          linked.any((ch) =>
-              ps.isPending(_maps, ch, 'link') ||
-              engine.valueKnown(ch, 'link') &&
-                  engine.params[ch]?['link'] != link)) {
-        return null;
-      }
-    }
-    final scope = _inputScope(channel, field);
-    if (scope == null ||
-        !scope.members.contains(channel) ||
-        !scope.fields.contains(field)) {
-      return null;
-    }
-    // A paired send can move two source strips and two bus levels at once.
-    // Acknowledge each cell independently, including the unselected bus.
-    var aligned = true;
-    for (final ch in scope.members) {
-      if (!canEditMixerFader(ch)) return null;
-      for (final id in scope.fields) {
-        final confirmed = _maps.confirmed[ch]?[id];
-        if (confirmed is! num ||
-            !confirmed.isFinite ||
-            !offline &&
-                (!engine.valueKnown(ch, id) ||
-                    _presetVerifiedFields[ch]?.contains(id) != true ||
-                    engine.params[ch]?[id] != confirmed)) {
-          return null;
-        }
-        pending |= ps.isPending(_maps, ch, id);
-        aligned &= confirmed == value;
-      }
-    }
-    // Pause feedback while echoes arrive separately. A queued move must
-    // still find every confirmed starting value intact at dispatch.
-    if (!aligned && (!pending || dispatch)) return null;
-    final position = sendsOnFaders
-        ? dbToPos(value.toDouble())
-        : _protocolFaderToUi(value.toDouble());
-    if (!position.isFinite || position < 0 || position > 1) return null;
-    return (position: position, pending: pending);
   }
 
   String? get musicianEndpoint {
@@ -218,7 +142,7 @@ extension MusicianSurface on AppStore {
         _layerInputAvailable(strip, field);
   }
 
-  MusicianCatalog? musicianCatalog(Iterable<String> keys) {
+  PieceCatalog? pieceCatalog(Iterable<String> keys) {
     final owner = _musicianOwner;
     if (owner == null) return null;
     final selected = keys.toSet();
@@ -235,12 +159,12 @@ extension MusicianSurface on AppStore {
       };
       mixes[key] = (name: row.name, sources: sources);
     }
-    return MusicianCatalog(
+    return PieceCatalog(
       endpoint: musicianEndpoint!,
       owner: owner,
       activeMix: _mixScope?.source,
       mixes: mixes,
-      inspectActions: () async {
+      inspectActions: !engine.offers('layer_actions') ? null : () async {
         if (owner != _musicianOwner || _musicianBus('main') == null) {
           return const LayerActionMenu.disabled();
         }
@@ -258,14 +182,58 @@ extension MusicianSurface on AppStore {
     );
   }
 
-  MusicianBinding? musicianBinding(MusicianTile tile, {bool midi = false}) {
+  bool hasMusicianMix(String key) =>
+      busRows.any((row) => _musicianTarget(row) == key);
+
+  /// Why a piece of one mix is not on the mixer here, or null. What is only
+  /// not read yet, or in use by someone else, is there.
+  String? musicianMissing(PagePiece tile) {
+    const absent = 'Not on this mixer', limited = 'Limited for you';
+    if (!hasMusicianMix(tile.mix)) return absent;
+    if (!accessTargetAllowed(tile.mix)) return limited;
+    for (final step in tile.actions) {
+      if (!engine.strips.any((s) => s.key == step.strip)) return absent;
+      if (!accessTargetAllowed(step.strip) ||
+          step.field == LayerField.fader &&
+              engine.clientPolicy?.allowsFader(step.target.value) == false) {
+        return limited;
+      }
+    }
+    if (tile.control == PieceKind.shortcut) return null;
+    final level = tile.control == PieceKind.level;
+    if (level &&
+        tile.mix == 'main' &&
+        engine.clientPolicy?.allowMainFaders == false) {
+      return limited;
+    }
+    if (isMusicianTarget(tile)) {
+      return _musicianTargets.missing(tile) ? absent : null;
+    }
+    return busRows.any(
+          (row) => row.id == _busId && _musicianTarget(row) == tile.mix,
+        )
+        ? null
+        : 'Only while its mix is open';
+  }
+
+  /// Whether the level of a piece in the open mix is still to be read.
+  bool musicianLevelLoading(PagePiece tile) {
+    final strip = engine.strips.where((s) => s.key == tile.strip).firstOrNull;
+    final field = tile.control == PieceKind.mute
+        ? 'mute'
+        : tile.mix == 'main'
+        ? 'fader'
+        : _routes[tile.mix]?.level;
+    return strip != null && field != null && !engine.valueKnown(strip.ch, field);
+  }
+
+  PieceBinding? pieceBinding(PagePiece tile) {
     final owner = _musicianOwner;
     if (owner == null || !tile.valid) return null;
-    // MIDI still follows the selected mix and its verified pickup path.
     // Targeted touch gestures use a separate reviewed send, never _setLevel.
-    if (!midi && isMusicianTarget(tile)) return null;
+    if (isMusicianTarget(tile)) return null;
     final row = _musicianBus(tile.mix);
-    final shortcut = tile.control == MusicianControl.shortcut;
+    final shortcut = tile.control == PieceKind.shortcut;
     if (row == null || !shortcut && row.id != _busId) return null;
     if (tile.actions.isNotEmpty) {
       if (_musicianBus('main') == null) return null;
@@ -275,7 +243,7 @@ extension MusicianSurface on AppStore {
       }
     }
     final strip = engine.strips.where((s) => s.key == tile.strip).firstOrNull;
-    final mute = tile.control == MusicianControl.mute;
+    final mute = tile.control == PieceKind.mute;
     final field = mute ? 'mute' : tile.mix == 'main' ? 'fader' : _routes[tile.mix]?.level;
     _InputScope? scope;
     if (tile.strip != null) {

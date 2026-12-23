@@ -1,6 +1,7 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
-import '../engine_protocol.dart';
+import '../engine.dart';
 
 /// An injected host connection. Credentials remain owned by the transport.
 abstract interface class HostTransport implements SessionEngineApi {
@@ -29,14 +30,36 @@ mixin HostMailbox implements SessionEngineApi {
   int _session = 0;
   int _drained = 0;
   bool _ready = false;
+  bool _binary = true;
 
   void resetMailbox() {
     _session++;
     _ready = false;
+    _binary = true;
     _frames.clear();
   }
 
-  void receiveHostFrame(Object frame) => _frames.add(frame);
+  /// One message of the live socket: a text frame, or a meter frame as bytes.
+  /// It keeps its position relative to sync_epoch and disconnect. [send]
+  /// answers on the same socket.
+  void receiveHostData(Object? data, void Function(String json) send) {
+    if (data is String) {
+      // One message can hold several events, one per line.
+      _frames.addAll(data.split('\n'));
+    } else if (data is List<int>) {
+      // A message is a single frame, without the native batch prefix.
+      final frame = parseBinary(
+        data is Uint8List ? data : Uint8List.fromList(data),
+      );
+      if (frame != null) {
+        _frames.add(frame);
+      } else if (_binary) {
+        // The host may use a different wire version.
+        _binary = false;
+        send(Cmds.hello(false, null, true, false));
+      }
+    }
+  }
 
   List<Object> drainHostFrames(int cap) {
     _drained = _session;

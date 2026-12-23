@@ -308,10 +308,8 @@ impl XAirDriver {
         self.confirm_key_listen(&session, generation, after)
             .await
             .map_err(|e| anyhow::anyhow!("Key listen result uncertain. {e}"))?;
-        anyhow::ensure!(
-            valid(),
-            "Key listen access or session changed. Result uncertain."
-        );
+        // The mixer has it now. A client that just lost its access still owns it,
+        // so that the engine can end it.
         let mut c = self.key_listen.lock().unwrap();
         anyhow::ensure!(
             c.generation == generation

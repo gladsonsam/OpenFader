@@ -7,6 +7,8 @@ import 'dart:typed_data';
 
 import 'core/client_policy.dart';
 import 'core/master_updates.dart';
+import 'core/mixer_check.dart';
+import 'core/monitor_page.dart';
 import 'core/provider_diagnostics.dart';
 
 import 'core/output_meters.dart';
@@ -328,18 +330,22 @@ class Strip {
 const int binTypeMeters = 1;
 const int binTypeGr = 2;
 const int binTypeTaps = 3;
+const int binTypeOutputs = 4;
 const int binVersion = 1;
 const int binHeaderLen = 12;
 
 /// Decoded WS BINARY frame. `levels` for meters is linear 0..1; GR tap
 /// levels are dB (24 dB full-scale); reduction rows are dB.
 class BinaryFrame {
-  final String kind; // 'meters' | 'gr' | 'taps'
+  final String kind; // 'meters' | 'gr' | 'taps' | 'outputs'
   final int seq;
   final int tMs;
   final String tap;
   final List<double> levels;
   final List<(int ch, double gate, double comp)> reductions;
+
+  /// The same as an `output_levels` message without names.
+  final Map<String, dynamic> outputs;
 
   const BinaryFrame._({
     required this.kind,
@@ -348,6 +354,7 @@ class BinaryFrame {
     this.tap = '',
     this.levels = const [],
     this.reductions = const [],
+    this.outputs = const {},
   });
 
   factory BinaryFrame.meters(int seq, int tMs, List<double> levels) =>
@@ -359,6 +366,8 @@ class BinaryFrame {
   ) => BinaryFrame._(kind: 'gr', seq: seq, tMs: tMs, reductions: reductions);
   factory BinaryFrame.taps(int seq, int tMs, String tap, List<double> levels) =>
       BinaryFrame._(kind: 'taps', seq: seq, tMs: tMs, tap: tap, levels: levels);
+  factory BinaryFrame.outputs(int seq, int tMs, Map<String, dynamic> outputs) =>
+      BinaryFrame._(kind: 'outputs', seq: seq, tMs: tMs, outputs: outputs);
 }
 
 const List<String> _tapNames = ['in', 'post', 'gr_gate', 'gr_comp'];
@@ -397,6 +406,37 @@ BinaryFrame? parseBinary(Uint8List bytes) {
             65535 *
             (gr ? 24 : 1),
     ]);
+  }
+  if (type == binTypeOutputs) {
+    var at = binHeaderLen + 24;
+    if (bytes.length < at) return null;
+    final levels = <List<double>>[];
+    final reductions = <List<Object>>[];
+    List<double> read(int count, double scale) => [
+      for (var i = 0; i < count; i++, at += 2)
+        view.getUint16(at, Endian.little) / scale,
+    ];
+    for (var row = 0; row < n; row++) {
+      if (bytes.length <= at) return null;
+      final counts = bytes[at++];
+      final size = (counts & 15) + (counts >> 4);
+      if (bytes.length < at + size * 2) return null;
+      levels.add(read(counts & 15, 65535));
+      if (counts >> 4 > 0) reductions.add([row, read(counts >> 4, 100)]);
+    }
+    int number(int offset) =>
+        view.getUint32(binHeaderLen + offset, Endian.little);
+    // Browsers have no getUint64. Every number fits in 53 bits.
+    int wide(int offset) => number(offset) + number(offset + 4) * 0x100000000;
+    return BinaryFrame.outputs(seq, tMs, {
+      'type': 'output_levels',
+      'epoch': wide(0),
+      'source_generation': wide(8),
+      'age_ms': number(16),
+      'layout': number(20),
+      'levels': levels,
+      'reduction_db': reductions,
+    });
   }
   return null;
 }
@@ -513,6 +553,10 @@ class FxSlot {
   final Map<String, double> params;
   final Object? guard;
   bool get guarded => guard != null;
+
+  /// How access rules and presets name this slot.
+  String get target =>
+      controlTarget ?? 'fx/${slot.toString().padLeft(2, '0')}';
 
   FxAlgorithm? get algorithm {
     if (guard case {
@@ -746,17 +790,57 @@ class EngineState {
   }
 
   String driver = 'sim';
-  List<Strip> strips = [];
+  List<Strip> _strips = [];
+
+  /// Without those the host does not show to this device.
+  List<Strip> get strips => _strips;
+  set strips(List<Strip> next) {
+    _laidOut = next;
+    _strips = _hidden.isEmpty
+        ? next
+        : [
+            for (final strip in next)
+              if (!_hidden.contains(strip.ch)) strip,
+          ];
+  }
+
+  Set<int> _hidden = const {};
+
+  /// Also the hidden ones, to check what the host says about all strips.
+  List<Strip> _laidOut = [];
+
+  /// True when it changed. The host sends what comes into view again.
+  bool _hide(Object? channels) {
+    final next = {if (channels is List) ...channels.whereType<int>()};
+    if (next.length == _hidden.length && next.containsAll(_hidden)) return false;
+    _hidden = next;
+    next.forEach(params.remove);
+    next.forEach(knownValues.remove);
+    if (topology.isEmpty) {
+      strips = _strips;
+    } else {
+      _layOut();
+    }
+    return true;
+  }
+
   List<GuardedProcessorTargets>? guardedProcessorTargets;
   List<double> meters = [];
-  List<String> outputMeterTargets = const [];
+  List<String> get outputMeterTargets => _outputMeterTargets;
+  List<String> _outputMeterTargets = const [];
+  Set<String> _outputMeterTargetSet = const {};
+  set outputMeterTargets(List<String> targets) {
+    _outputMeterTargets = targets;
+    _outputMeterTargetSet = targets.toSet();
+  }
+
   final _outputTelemetry = OutputMeterTelemetry();
 
   /// Scalar strip levels for one shell poll, in the current topology order.
   /// Resolve membership once and use the known flat-meter indices rather than
   /// scanning the topology and allocating a mono OutputMeterVm for every strip.
   List<double> stripMeterPeaks() {
-    final targets = outputMeterTargets.toSet();
+    final targets = _outputMeterTargetSet;
     final now = connected && targets.isNotEmpty ? DateTime.now() : null;
     final peaks = List<double>.filled(strips.length, double.nan);
     for (var i = 0; i < strips.length; i++) {
@@ -769,16 +853,15 @@ class EngineState {
       }
       // Preserve the strip display's existing flat fallback, including when
       // target telemetry is stale or unavailable. Missing levels stay NaN.
-      if (i < meters.length && meters[i].isFinite) {
-        peaks[i] = meters[i].clamp(0.0, 1.0);
-      }
+      final level = _flatLevel(strips[i], i);
+      if (level != null) peaks[i] = level;
     }
     return peaks;
   }
 
   OutputMeterVm outputMeter(String target) {
     if (!connected) return const OutputMeterVm();
-    if (outputMeterTargets.contains(target)) {
+    if (_outputMeterTargetSet.contains(target)) {
       final sample = _outputTelemetry.samples[target];
       return sample != null && sample.isFresh
           ? sample.meter
@@ -786,13 +869,49 @@ class EngineState {
     }
     // Existing flat topology meters remain the fallback for other providers.
     final index = strips.indexWhere((strip) => strip.key == target);
-    if (index < 0 || index >= meters.length || !meters[index].isFinite) {
-      return const OutputMeterVm();
-    }
-    return OutputMeterVm(levels: [meters[index].clamp(0.0, 1.0)]);
+    final level = index < 0 ? null : _flatLevel(strips[index], index);
+    return level == null
+        ? const OutputMeterVm()
+        : OutputMeterVm(levels: [level]);
+  }
+
+  /// The levels go by the places of all strips, also those not shown here.
+  double? _flatLevel(Strip strip, int place) {
+    final index = _hidden.isEmpty ? place : strip.ch;
+    return index < meters.length && meters[index].isFinite
+        ? meters[index].clamp(0.0, 1.0)
+        : null;
   }
 
   List<Map<String, dynamic>> topology = [];
+
+  /// The strips of the [topology], with what is known of each.
+  void _layOut() {
+    final previous = {for (final strip in strips) strip.key: strip};
+    strips = [
+      for (final f in topology)
+        for (var i = 0; i < ((f['count'] as num?)?.toInt() ?? 0); i++)
+          (() {
+            final ch = ((f['first'] as num?)?.toInt() ?? 0) + i;
+            final keys = f['strip_keys'] as List?;
+            final key = keys != null && i < keys.length
+                ? keys[i] as String
+                : '${f['key']}/${(i + 1).toString().padLeft(2, '0')}';
+            return previous[key] ??
+                Strip(
+                  ch: ch,
+                  key: key,
+                  name:
+                      '${f['name_prefix'] ?? f['label'] ?? 'CH'}${i + 1}',
+                  fader: 0,
+                  muted: false,
+                );
+          })(),
+    ];
+    for (final entry in params.entries.toList()) {
+      _applyStripValues(entry.key, entry.value);
+    }
+  }
 
   /// Strips of [family] this model has a connector for, counted from the
   /// first. Every strip when the provider reports no limit.
@@ -810,6 +929,26 @@ class EngineState {
     }
     return true;
   }
+
+  /// False for a strip that the mixer reports no level for.
+  bool hasMeter(int ch) {
+    for (final family in topology) {
+      final first = (family['first'] as num?)?.toInt() ?? 0;
+      final count = (family['count'] as num?)?.toInt() ?? 0;
+      if (ch >= first && ch < first + count) {
+        return ch < first + ((family['metered'] as num?)?.toInt() ?? count);
+      }
+    }
+    return true;
+  }
+
+  /// Whether the level of a strip is read after its preamp and before its
+  /// fader. False where the mixer does not say so.
+  bool metersInput(int ch) => topology.any((family) {
+    final first = (family['first'] as num?)?.toInt() ?? 0;
+    final count = (family['count'] as num?)?.toInt() ?? 0;
+    return family['input_level'] == true && ch >= first && ch < first + count;
+  });
 
   List<List<int>> stereoPairs = const [];
   bool inputLinkPreview = false;
@@ -863,6 +1002,9 @@ class EngineState {
 
   /// The mixer has controls of its own to browse.
   bool consoleControls = false;
+
+  /// What a page for monitor, talkback and oscillator shows.
+  MonitorPageCaps monitorPage = MonitorPageCaps.none;
   Set<int>? dynamicsMeterChannels;
   Map<int, Map<String, double>> dynamicsMeters = {};
   Map<int, double> grGate = {};
@@ -977,6 +1119,15 @@ class EngineState {
 
   List<FxSlot> fx = [];
   List<Map<String, dynamic>> routing = [];
+  Map<String, List<String>> _sourceSockets = const {};
+
+  /// The name of an input source, with the socket that feeds it if known.
+  String withSocket(String name, String group, int index) {
+    final sockets = _sourceSockets[group] ?? const [];
+    final socket = index > 0 && index <= sockets.length ? sockets[index - 1] : '';
+    return socket.isEmpty ? name : '$name · $socket';
+  }
+
   List<Map<String, dynamic>> factoryProcessorPresets = const [];
   List<DeviceEntry> devices = [];
   List<ServerEntry> servers = [];
@@ -994,6 +1145,7 @@ class EngineState {
   /// request_id; unrelated or old operations cannot complete their spinner.
   Map<String, dynamic>? deviceOperationComplete;
   ProviderDiagnostics? providerDiagnostics;
+  MixerCheck? mixerCheck;
   final Map<String, Map<String, dynamic>> consoleControlNodes = {};
   final Map<String, Map<String, dynamic>> consoleControlResults = {};
 
@@ -1005,6 +1157,15 @@ class EngineState {
   int nativeProofRevision = 0;
   bool inputProcessorGuard = false;
   bool channelProcessingGuard = false;
+
+  /// The optional functions of the mixer. Null when the host does not say.
+  Set<String>? functions;
+
+  /// How many effect slots the mixer has.
+  int fxSlotCount = 0;
+
+  /// Whether the mixer has this optional function. What it lacks is not shown.
+  bool offers(String function) => functions?.contains(function) ?? true;
   final Map<int, Set<String>> knownValues = {};
 
   bool valueKnown(int ch, String field) =>
@@ -1027,6 +1188,20 @@ class EngineState {
   List<FxPreset> factoryFxPresets = const [];
   Set<String> fxResetTargets = const {};
   List<DestinationControlVm> destinationControls = const [];
+
+  /// Whether [destinationControls] is the list that changes build on.
+  bool _destinationsWhole = false;
+  bool _destinationsAsked = false;
+
+  /// Set when the whole list is needed again. Only one request goes out until
+  /// a list was accepted.
+  bool destinationsWanted = false;
+
+  void _wantDestinations() {
+    if (_destinationsAsked) return;
+    _destinationsAsked = destinationsWanted = true;
+  }
+
   List<OutputRelationship> outputRelationships = const [];
   bool outputRelationshipsValid = true;
 
@@ -1043,6 +1218,7 @@ class EngineState {
       // next identical snapshot will be suppressed by the engine.
       final keep = _waitingForEpochDriver;
       final controls = destinationControls;
+      final whole = _destinationsWhole;
       final relationships = outputRelationships;
       final relationshipsValid = outputRelationshipsValid;
       final factories = factoryFxPresets;
@@ -1050,6 +1226,7 @@ class EngineState {
       _resetDesk();
       if (keep) {
         destinationControls = controls;
+        _destinationsWhole = whole;
         outputRelationships = relationships;
         outputRelationshipsValid = relationshipsValid;
         factoryFxPresets = factories;
@@ -1066,6 +1243,7 @@ class EngineState {
     _nativeSnapshots = null;
     _nativeSnapshotsCaps = null;
     providerDiagnostics = null;
+    mixerCheck = null;
     consoleControlNodes.clear();
     consoleControlResults.clear();
     knownValues.clear();
@@ -1073,10 +1251,13 @@ class EngineState {
     inputProcessorGuard = false;
     guardedProcessorTargets = null;
     channelProcessingGuard = false;
+    functions = null;
+    fxSlotCount = 0;
     supportedParams.clear();
     parameterMetadata = {};
     factoryProcessorPresets = const [];
     destinationControls = const [];
+    _destinationsWhole = _destinationsAsked = destinationsWanted = false;
     outputRelationships = const [];
     outputRelationshipsValid = true;
     factoryFxPresets = const [];
@@ -1101,6 +1282,7 @@ class EngineState {
     shownFirst = false;
     shownStrips = null;
     consoleControls = false;
+    monitorPage = MonitorPageCaps.none;
     dynamicsMeterChannels = null;
     automixGain.clear();
     _automixGainAt.clear();
@@ -1118,6 +1300,7 @@ class EngineState {
     locks.clear();
     fx = [];
     routing = [];
+    _sourceSockets = const {};
     linkState = '';
     mixerSilent = false;
     linkName = '';
@@ -1177,6 +1360,99 @@ class EngineState {
     }
   }
 
+  /// Take over a whole list. One that cannot be read leaves
+  /// [_destinationsWhole] unset.
+  bool _applyDestinations(Map<String, dynamic> e) {
+    final epoch = e['epoch'];
+    final rows = e['controls'];
+    if (epoch is! int || epoch != _syncEpoch) return false;
+    _destinationsWhole = false;
+    final List<OutputRelationship> relationships;
+    try {
+      relationships = OutputRelationship.parseList(
+        epoch,
+        e.containsKey('output_relationships')
+            ? e['output_relationships']
+            : const [],
+      );
+    } on FormatException {
+      final changed =
+          outputRelationshipsValid ||
+          outputRelationships.isNotEmpty ||
+          destinationControls.isNotEmpty;
+      outputRelationships = const [];
+      outputRelationshipsValid = false;
+      destinationControls = const [];
+      return changed;
+    }
+    final relationshipsChanged =
+        !outputRelationshipsValid ||
+        relationships.length != outputRelationships.length ||
+        !Iterable.generate(relationships.length)
+            .every((i) => relationships[i] == outputRelationships[i]);
+    outputRelationships = relationships;
+    outputRelationshipsValid = true;
+    if (rows is! List) return relationshipsChanged;
+    final rawResetTargets = e['fx_reset_targets'] ?? const [];
+    if (rawResetTargets is! List ||
+        rawResetTargets.any((v) => v is! String || v.isEmpty)) {
+      return relationshipsChanged;
+    }
+    final resetTargets = rawResetTargets.cast<String>().toSet();
+    if (resetTargets.length != rawResetTargets.length) {
+      return relationshipsChanged;
+    }
+    final factories = <FxPreset>[];
+    final rawFactories = e['factory_fx_presets'] ?? const [];
+    if (rawFactories is! List) return relationshipsChanged;
+    try {
+      for (final row in rawFactories) {
+        if (row is! Map<String, dynamic>) return relationshipsChanged;
+        factories.add(
+          FxPreset.fromJson(row, factory: true, provider: driver),
+        );
+      }
+    } on FormatException {
+      return relationshipsChanged;
+    }
+    final controls = <DestinationControlVm>[];
+    final seen = <(String, String)>{};
+    var changed = rows.length != destinationControls.length;
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      if (row is! Map) return relationshipsChanged;
+      final prior = i < destinationControls.length
+          ? destinationControls[i]
+          : null;
+      final control = prior != null && prior.matchesDescriptor(epoch, row)
+          ? prior
+          : DestinationControlVm.fromJson(epoch, row);
+      if (control == null || !seen.add((control.target, control.id))) {
+        return relationshipsChanged;
+      }
+      if (!identical(prior, control)) changed = true;
+      controls.add(control);
+    }
+    if (resetTargets.any(
+      (target) => !controls.any(
+        (c) =>
+            c.target == target && c.surface == 'fx' && c.id == 'algorithm',
+      ),
+    )) {
+      return relationshipsChanged;
+    }
+    final resetChanged =
+        fxResetTargets.length != resetTargets.length ||
+        !fxResetTargets.containsAll(resetTargets);
+    fxResetTargets = Set.unmodifiable(resetTargets);
+    factoryFxPresets = List.unmodifiable(factories);
+    _destinationsWhole = true;
+    _destinationsAsked = destinationsWanted = false;
+    if (!relationshipsChanged && !resetChanged && !changed) return false;
+    destinationControls = List.unmodifiable(controls);
+    return true;
+  }
+
   /// Apply one decoded Event frame. Returns true when the UI should rebuild.
   bool applyFrame(Map<String, dynamic> e) {
     switch (e['type']) {
@@ -1203,11 +1479,13 @@ class EngineState {
         params.clear();
         consoleControlNodes.clear();
         destinationControls = const [];
+        _destinationsWhole = _destinationsAsked = destinationsWanted = false;
         outputRelationships = const [];
         outputRelationshipsValid = true;
         factoryFxPresets = const [];
         fxResetTargets = const {};
         routing = [];
+        _sourceSockets = const {};
         fx = [];
         mainFader = null;
         mainMuted = null;
@@ -1265,97 +1543,51 @@ class EngineState {
         if (clientId.isEmpty || e['id'] != clientId) return false;
         _policyAware = true;
         canLeadSelection = e['allow_select'] == true;
+        final hidden = _hide(e['hidden_strips']);
         final next = ClientPolicy.read(e);
         if (identical(_clientPolicy, next) || _clientPolicy?.sameAs(next) == true) {
-          return false;
+          return hidden;
         }
         _clientPolicy = next;
         return true;
       case 'destination_controls':
-        final epoch = e['epoch'];
-        final rows = e['controls'];
-        if (epoch is! int || epoch != _syncEpoch) return false;
-        final List<OutputRelationship> relationships;
-        try {
-          relationships = OutputRelationship.parseList(
-            epoch,
-            e.containsKey('output_relationships')
-                ? e['output_relationships']
-                : const [],
-          );
-        } on FormatException {
-          final changed =
-              outputRelationshipsValid ||
-              outputRelationships.isNotEmpty ||
-              destinationControls.isNotEmpty;
-          outputRelationships = const [];
-          outputRelationshipsValid = false;
-          destinationControls = const [];
-          return changed;
+        final changed = _applyDestinations(e);
+        if (_syncEpoch != null &&
+            e['epoch'] == _syncEpoch &&
+            !_destinationsWhole) {
+          _wantDestinations();
         }
-        final relationshipsChanged =
-            !outputRelationshipsValid ||
-            relationships.length != outputRelationships.length ||
-            !Iterable.generate(relationships.length)
-                .every((i) => relationships[i] == outputRelationships[i]);
-        outputRelationships = relationships;
-        outputRelationshipsValid = true;
-        if (rows is! List) return relationshipsChanged;
-        final rawResetTargets = e['fx_reset_targets'] ?? const [];
-        if (rawResetTargets is! List ||
-            rawResetTargets.any((v) => v is! String || v.isEmpty)) {
-          return relationshipsChanged;
+        return changed;
+      case 'destination_changes':
+        final rows = e['rows'];
+        if (e['epoch'] is! int || e['epoch'] != _syncEpoch || rows is! List) {
+          return false;
         }
-        final resetTargets = rawResetTargets.cast<String>().toSet();
-        if (resetTargets.length != rawResetTargets.length) {
-          return relationshipsChanged;
-        }
-        final factories = <FxPreset>[];
-        final rawFactories = e['factory_fx_presets'] ?? const [];
-        if (rawFactories is! List) return relationshipsChanged;
-        try {
-          for (final row in rawFactories) {
-            if (row is! Map<String, dynamic>) return relationshipsChanged;
-            factories.add(
-              FxPreset.fromJson(row, factory: true, provider: driver),
-            );
+        final next = destinationControls.toList();
+        var fits = _destinationsWhole && e['count'] == next.length;
+        for (final row in rows) {
+          if (!fits) break;
+          fits = false;
+          if (row case [final int at, final Map data]
+              when at >= 0 && at < next.length) {
+            final control = DestinationControlVm.fromJson(_syncEpoch!, data);
+            if (control != null &&
+                control.target == next[at].target &&
+                control.id == next[at].id) {
+              next[at] = control;
+              fits = true;
+            }
           }
-        } on FormatException {
-          return relationshipsChanged;
         }
-        final controls = <DestinationControlVm>[];
-        final seen = <(String, String)>{};
-        var changed = rows.length != destinationControls.length;
-        for (var i = 0; i < rows.length; i++) {
-          final row = rows[i];
-          if (row is! Map) return relationshipsChanged;
-          final prior = i < destinationControls.length
-              ? destinationControls[i]
-              : null;
-          final control = prior != null && prior.matchesDescriptor(epoch, row)
-              ? prior
-              : DestinationControlVm.fromJson(epoch, row);
-          if (control == null || !seen.add((control.target, control.id))) {
-            return relationshipsChanged;
-          }
-          if (!identical(prior, control)) changed = true;
-          controls.add(control);
+        if (fits) {
+          destinationControls = List.unmodifiable(next);
+          return true;
         }
-        if (resetTargets.any(
-          (target) => !controls.any(
-            (c) =>
-                c.target == target && c.surface == 'fx' && c.id == 'algorithm',
-          ),
-        )) {
-          return relationshipsChanged;
-        }
-        final resetChanged =
-            fxResetTargets.length != resetTargets.length ||
-            !fxResetTargets.containsAll(resetTargets);
-        fxResetTargets = Set.unmodifiable(resetTargets);
-        factoryFxPresets = List.unmodifiable(factories);
-        if (!relationshipsChanged && !resetChanged && !changed) return false;
-        destinationControls = List.unmodifiable(controls);
+        // Never show a value that may be an old one.
+        _destinationsWhole = false;
+        _wantDestinations();
+        if (destinationControls.isEmpty) return false;
+        destinationControls = const [];
         return true;
       case 'state':
         final nextDriver = e['driver'] as String? ?? driver;
@@ -1445,6 +1677,11 @@ class EngineState {
         if (diagnostics == null) return false;
         providerDiagnostics = diagnostics;
         return true;
+      case 'mixer_check':
+        final check = MixerCheck.fromFrame(e);
+        if (check == null) return false;
+        mixerCheck = check;
+        return true;
       case 'device_operation_complete':
         deviceOperationComplete = Map<String, dynamic>.unmodifiable(e);
         return true;
@@ -1462,6 +1699,11 @@ class EngineState {
             : const [];
         inputProcessorGuard = e['input_processor_guard'] == true;
         channelProcessingGuard = e['channel_processing_guard'] == true;
+        final offered = e['functions'];
+        // Left out while the mixer is away. What was known then stays.
+        if (offered is List) {
+          functions = Set.unmodifiable(offered.whereType<String>());
+        }
         final nativeCaps = NativeSnapshotsVm.fromCaps(
           driver,
           e['native_snapshots'],
@@ -1472,6 +1714,7 @@ class EngineState {
         shownFirst = e['shown_first'] == true;
         // An older host does not say.
         consoleControls = e['console_controls'] != false;
+        monitorPage = MonitorPageCaps.fromCaps(e['monitor_page']);
         final dynamicsChannels = e['dynamics_meter_channels'];
         dynamicsMeterChannels = dynamicsChannels is List
             ? dynamicsChannels.whereType<int>().where((ch) => ch >= 0).toSet()
@@ -1490,7 +1733,17 @@ class EngineState {
         routingCaps = e['routing'] is Map<String, dynamic>
             ? e['routing'] as Map<String, dynamic>
             : {};
+        // A plane names the sources once that all its destinations share.
+        for (final plane in routingCaps['planes'] as List? ?? const []) {
+          final shared = plane is Map ? plane['source_groups'] : null;
+          if (shared is! List || shared.isEmpty) continue;
+          for (final destination in plane['destinations'] as List? ?? const []) {
+            if (destination is Map) destination['source_groups'] = shared;
+          }
+        }
         final types = e['fx'] is Map ? (e['fx'] as Map)['types'] : null;
+        final slots = e['fx'] is Map ? (e['fx'] as Map)['slots'] : null;
+        fxSlotCount = slots is num ? slots.toInt() : 0;
         fxStateControls =
             e['fx'] is Map && (e['fx'] as Map)['state_controls'] == true;
         fxTypes = [
@@ -1499,34 +1752,11 @@ class EngineState {
         ];
         final families = e['topology'];
         if (families is List) {
-          final previous = {for (final strip in strips) strip.key: strip};
           topology = [
             for (final f in families)
               if (f is Map<String, dynamic>) f,
           ];
-          strips = [
-            for (final f in topology)
-              for (var i = 0; i < ((f['count'] as num?)?.toInt() ?? 0); i++)
-                (() {
-                  final ch = ((f['first'] as num?)?.toInt() ?? 0) + i;
-                  final keys = f['strip_keys'] as List?;
-                  final key = keys != null && i < keys.length
-                      ? keys[i] as String
-                      : '${f['key']}/${(i + 1).toString().padLeft(2, '0')}';
-                  return previous[key] ??
-                      Strip(
-                        ch: ch,
-                        key: key,
-                        name:
-                            '${f['name_prefix'] ?? f['label'] ?? 'CH'}${i + 1}',
-                        fader: 0,
-                        muted: false,
-                      );
-                })(),
-          ];
-          for (final entry in params.entries.toList()) {
-            _applyStripValues(entry.key, entry.value);
-          }
+          _layOut();
         }
         // Absent means a legacy provider. A malformed advertised descriptor
         // denies every target, rather than falling back to legacy assumptions.
@@ -1534,7 +1764,7 @@ class EngineState {
           guardedProcessorTargets = null;
         } else {
           final raw = e['guarded_processor_targets'];
-          final known = strips.map((strip) => strip.key).toSet();
+          final known = _laidOut.map((strip) => strip.key).toSet();
           final seen = <String>{};
           final parsed = <GuardedProcessorTargets>[];
           var valid = raw is List;
@@ -1580,7 +1810,7 @@ class EngineState {
                 pair.any((v) => v is! int || v < 0) ||
                 pair[0] == pair[1] ||
                 pair.any(
-                  (v) => used.contains(v) || !strips.any((s) => s.ch == v),
+                  (v) => used.contains(v) || !_laidOut.any((s) => s.ch == v),
                 )) {
               validPairs = false;
               break;
@@ -1923,6 +2153,12 @@ class EngineState {
             if (p is Map)
               {for (final kv in p.entries) kv.key.toString(): kv.value},
         ];
+        final sockets = e['sockets'];
+        _sourceSockets = {
+          if (sockets is Map)
+            for (final MapEntry(:key, :value) in sockets.entries)
+              if (value is List) '$key': [for (final name in value) '$name'],
+        };
         return true;
       case 'servers':
         if (e['request_id'] != serverDiscoveryRequest) return false;
@@ -1953,6 +2189,11 @@ class EngineState {
         ];
         return true;
       case 'info':
+        // A mixer that knows its model at once sends it before its first
+        // state, which would clear it again.
+        if (e['driver'] case final String next when _waitingForEpochDriver) {
+          _acceptDriver(next);
+        }
         model = e['model'] as String? ?? model;
         // A later read that found no name does not make this another mixer.
         if (e['console_name'] case final String name when name.isNotEmpty) {
@@ -2025,6 +2266,10 @@ class EngineState {
 
   /// Apply one decoded BINARY frame (meters/GR/taps). Never rebuilds.
   void applyBinary(BinaryFrame f) {
+    if (f.kind == 'outputs') {
+      applyFrame(f.outputs);
+      return;
+    }
     if (!connected && (f.kind == 'gr' || f.levels.isNotEmpty)) return;
     switch (f.kind) {
       case 'meters':

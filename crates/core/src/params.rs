@@ -100,6 +100,20 @@ pub enum ParamCondition {
     },
 }
 
+impl ParamCondition {
+    /// The controls whose values decide this.
+    pub fn collect_ids(&self, found: &mut std::collections::HashSet<&'static str>) {
+        match self {
+            Self::Equals { id, .. } | Self::Range { id, .. } => {
+                found.insert(id);
+            }
+            Self::All { all: parts } | Self::Any { any: parts } => {
+                parts.iter().for_each(|part| part.collect_ids(found));
+            }
+        }
+    }
+}
+
 /// Provider-owned engineering range for one strip kind. Unlisted kinds use
 /// the parameter's global range.
 #[derive(Clone, Copy, Debug)]

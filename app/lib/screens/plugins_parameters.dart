@@ -69,7 +69,7 @@ class _PluginParametersState extends State<PluginParameters> {
       return PluginDialog(
         title: widget.slot.plugin.name,
         detail: '${widget.place}, ${widget.slot.plugin.detail}',
-        actions: [PluginHistoryKeys(store: widget.store)],
+        actions: PluginHistoryKey.both(widget.store),
         inserts: widget.store.inserts,
         child: slot == null
             ? const ConsoleStatus(
@@ -81,7 +81,7 @@ class _PluginParametersState extends State<PluginParameters> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _head(context, slot),
-                  const SizedBox(height: AppDesign.spaceSm),
+                  const SizedBox(height: AppDesign.spaceMd),
                   Expanded(child: _body(slot)),
                 ],
               ),
@@ -91,55 +91,58 @@ class _PluginParametersState extends State<PluginParameters> {
 
   Widget _head(BuildContext context, PluginSlot slot) {
     final store = widget.store;
-    final keys = Wrap(
-      spacing: AppDesign.spaceSm,
-      runSpacing: AppDesign.spaceXs,
+    final searched = (_params.list?.length ?? 0) > _searchFrom;
+    return ConsoleSections(
       children: [
-        ConsoleToggle(
-          label: 'Use ${slot.plugin.name}',
-          value: !slot.bypassed,
-          onChanged: (on) =>
-              changePlugins(context, () => store.setBypass(slot.id, !on)),
-        ),
-        ConsoleKey(
-          label: 'Presets',
-          onPressed: slot.missing
-              ? null
-              : () => showPluginPresets(context, store, slot),
-          unavailableReason: 'This plugin is not installed.',
-        ),
-        if (slot.hasWindow && store.local)
-          ConsoleKey(
-            label: 'Window',
-            icon: Icons.open_in_new,
-            toggle: true,
-            on: slot.windowOpen,
-            onPressed: () => changePlugins(
-              context,
-              () => store.setWindow(slot.id, !slot.windowOpen),
-            ),
+        Padding(
+          padding: AppDesign.panelPadding,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceSm,
+            children: [
+              ConsoleKeys(
+                children: [
+                  ConsoleSwitchRow(
+                    label: 'In use',
+                    semanticLabel: 'Use ${slot.plugin.name}',
+                    value: !slot.bypassed,
+                    onChanged: (on) => changePlugins(
+                      context,
+                      () => store.setBypass(slot.id, !on),
+                    ),
+                  ),
+                  ConsoleKey(
+                    label: 'Presets',
+                    expand: true,
+                    onPressed: slot.missing
+                        ? null
+                        : () => showPluginPresets(context, store, slot),
+                    unavailableReason: 'This plugin is not installed.',
+                  ),
+                  if (slot.hasWindow && store.local)
+                    ConsoleKey(
+                      label: 'Window',
+                      icon: Icons.open_in_new,
+                      expand: true,
+                      toggle: true,
+                      outlined: true,
+                      on: slot.windowOpen,
+                      onPressed: () => changePlugins(
+                        context,
+                        () => store.setWindow(slot.id, !slot.windowOpen),
+                      ),
+                    ),
+                ],
+              ),
+              if (searched)
+                PluginSearch(
+                  label: 'Search parameters',
+                  onChanged: (query) => setState(() => _query = query),
+                ),
+            ],
           ),
+        ),
       ],
-    );
-    if ((_params.list?.length ?? 0) <= _searchFrom) return keys;
-    final search = PluginSearch(
-      label: 'Search parameters',
-      onChanged: (query) => setState(() => _query = query),
-    );
-    return LayoutBuilder(
-      builder: (context, box) => box.maxWidth < AppDesign.narrowBreakpoint
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: AppDesign.spaceSm,
-              children: [keys, search],
-            )
-          : Row(
-              spacing: AppDesign.spaceMd,
-              children: [
-                keys,
-                Expanded(child: search),
-              ],
-            ),
     );
   }
 
@@ -195,73 +198,51 @@ class _PluginParametersState extends State<PluginParameters> {
     return LayoutBuilder(
       builder: (context, box) {
         final lanes = box.maxWidth < AppDesign.narrowBreakpoint ? 1 : 2;
-        final rows = _rows(shown, lanes);
+        final groups = <String, List<PluginParam>>{};
+        for (final param in shown) {
+          (groups[param.group] ??= []).add(param);
+        }
         // Only the rows in sight are built; there can be hundreds.
-        return ListView.builder(
-          itemCount: rows.length,
-          itemBuilder: (context, index) => switch (rows[index]) {
-            (final String group, _) => Padding(
-              padding: const EdgeInsets.only(
-                top: AppDesign.spaceMd,
-                bottom: AppDesign.spaceXs,
-              ),
-              child: Semantics(
-                header: true,
-                child: ConsoleText(
-                  group,
-                  weight: FontWeight.w600,
-                  tone: ConsoleTextTone.muted,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+        return ConsoleMoreBelow(
+          child: CustomScrollView(
+            slivers: [
+              for (final (index, MapEntry(key: group, value: params))
+                  in groups.entries.indexed) ...[
+                if (index > 0)
+                  const SliverToBoxAdapter(
+                    child: SizedBox(height: AppDesign.spaceMd),
+                  ),
+                ConsoleGroupSliver(
+                  title: group.isEmpty ? 'Parameters' : group,
+                  sliver: SliverList.builder(
+                    itemCount: (params.length / lanes).ceil(),
+                    itemBuilder: (context, row) => _row(params, row, lanes),
+                  ),
                 ),
-              ),
-            ),
-            (_, final params) => Padding(
-              padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: AppDesign.spaceLg,
-                children: [
-                  for (var lane = 0; lane < lanes; lane++)
-                    Expanded(
-                      child: lane < params.length
-                          ? _ParameterControl(
-                              key: ValueKey(params[lane].id),
-                              param: params[lane],
-                              params: _params,
-                            )
-                          : const SizedBox.shrink(),
-                    ),
-                ],
-              ),
-            ),
-          },
+              ],
+            ],
+          ),
         );
       },
     );
   }
 
-  /// Headings, and the parameters under them side by side.
-  static List<(String?, List<PluginParam>)> _rows(
-    List<PluginParam> params,
-    int lanes,
-  ) {
-    final rows = <(String?, List<PluginParam>)>[];
-    var group = '';
-    for (final param in params) {
-      final last = rows.lastOrNull;
-      if (param.group != group) {
-        group = param.group;
-        if (group.isNotEmpty) rows.add((group, const []));
-        rows.add((null, [param]));
-      } else if (last == null || last.$2.length == lanes) {
-        rows.add((null, [param]));
-      } else {
-        last.$2.add(param);
-      }
-    }
-    return rows;
-  }
+  Widget _row(List<PluginParam> params, int row, int lanes) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    spacing: AppDesign.spaceLg,
+    children: [
+      for (var i = row * lanes; i < (row + 1) * lanes; i++)
+        Expanded(
+          child: i < params.length
+              ? _ParameterControl(
+                  key: ValueKey(params[i].id),
+                  param: params[i],
+                  params: _params,
+                )
+              : const SizedBox.shrink(),
+        ),
+    ],
+  );
 }
 
 class _ParameterControl extends StatelessWidget {
@@ -281,49 +262,18 @@ class _ParameterControl extends StatelessWidget {
       final text = param.text.value.isEmpty
           ? '${(value * 100).round()}%'
           : param.text.value;
-      Widget row(Widget end) => ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: AppDesign.controlHeight),
-        child: Row(
-          spacing: AppDesign.spaceMd,
-          children: [
-            Expanded(
-              child: ConsoleText(
-                param.name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            end,
-          ],
-        ),
-      );
       if (param.readOnly) {
-        return MergeSemantics(
-          child: Semantics(
-            readOnly: true,
-            child: row(
-              Flexible(
-                child: ConsoleText(
-                  text,
-                  tone: ConsoleTextTone.muted,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-          ),
-        );
+        return ConsoleReadoutRow(label: param.name, value: text);
       }
       if (param.isSwitch) {
-        return row(
-          ConsoleToggle(
-            label: param.name,
-            value: value >= .5,
-            onChanged: (on) => params.move(param, on ? 1 : 0, done: true),
-          ),
+        return ConsoleSwitchRow(
+          label: param.name,
+          value: value >= .5,
+          onChanged: (on) => params.move(param, on ? 1 : 0, done: true),
         );
       }
       return ConsoleSlider(
+        headed: true,
         label: param.name,
         text: text,
         value: value,

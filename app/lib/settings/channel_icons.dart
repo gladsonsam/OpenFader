@@ -6,10 +6,10 @@ import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as path;
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/channel_icon.dart';
+import '../core/support_folder.dart';
 
 /// Device-local default workspace and provider-layout bindings, not physical
 /// desk identities or show IDs. A binding survives IP/name/session changes.
@@ -60,8 +60,7 @@ class ChannelIconRepository {
 
   Future<void> initialize() async {
     try {
-      _directory = path.join(
-          (await getApplicationSupportDirectory()).path, 'channel-icons-v1');
+      _directory = path.join(await supportFolder(), 'channel-icons-v1');
     } catch (_) {
       // Catalog selections remain usable if image storage is unavailable.
     }

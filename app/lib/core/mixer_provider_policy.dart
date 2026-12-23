@@ -45,6 +45,11 @@ abstract class MixerProviderPolicy {
   const MixerProviderPolicy();
 
   String? commonModeLabel(String group, int index) => null;
+  /// The mode of [group] that a mixer starts with. A page shows it quietly,
+  /// so that the others stand out.
+  int? normalRouteMode(String group) => null;
+  /// The type of an effect slot with nothing in it.
+  String? get emptyFxType => null;
   // Direct commands are opt-in. A missing guarded descriptor must never
   // turn a group switch into an unchecked master write.
   bool get directMuteGroupSwitches => false;
@@ -219,6 +224,9 @@ class XairProviderPolicy extends MixerProviderPolicy {
   String? commonModeLabel(String group, int index) =>
       group == 'ReturnBank' && index == 1 ? 'Local' : null;
   @override
+  int? normalRouteMode(String group) =>
+      group == 'Bank' || group == 'ReturnBank' ? 1 : null;
+  @override
   bool get requiresRoutedPreamp => true;
   @override
   String parameterLeaf(String leaf) => switch (leaf) {
@@ -330,6 +338,8 @@ class XairProviderPolicy extends MixerProviderPolicy {
 class X32ProviderPolicy extends MixerProviderPolicy {
   const X32ProviderPolicy();
   @override
+  bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => true;
+  @override
   bool get directMuteGroupSwitches => true;
   @override
   AutomixGainState automixGainState(
@@ -419,13 +429,15 @@ class Dl32sProviderPolicy extends MixerProviderPolicy {
 class WingProviderPolicy extends MixerProviderPolicy {
   const WingProviderPolicy();
   @override
+  bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => true;
+  @override
+  String? get emptyFxType => 'NONE';
+  @override
   bool get masterChannelProcessing => true;
   @override
   bool get directMuteGroupSwitches => true;
   @override
   bool get meterSpectrumTarget => true;
-  @override
-  int get legacyAuxCount => 16;
   @override
   bool get hpfInResponse => false;
   static const _sourceCodes = ['M', 'ST', 'M/S'];

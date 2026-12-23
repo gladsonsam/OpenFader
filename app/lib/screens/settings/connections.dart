@@ -15,11 +15,9 @@ class _ConnectionsDetail extends StatelessWidget {
   Widget build(BuildContext context) {
     final prefs = store.prefs;
     final recents = store.recents.items;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return _Sections(
       children: [
         _Section(
-          first: true,
           title: 'Connection behaviour',
           children: [
             _PrefRow(
@@ -52,37 +50,43 @@ class _ConnectionsDetail extends StatelessWidget {
             ),
           ],
         ),
-        _Section(
-          title: 'Saved mixers',
-          children: [
-            if (recents.isEmpty)
-              const _PrefRow(
-                label: 'No saved mixers',
-                trailing: SizedBox.shrink(),
+        if (recents.isNotEmpty)
+          _Section(
+            title: 'Saved mixers',
+            children: [
+              ConsoleSectionColumn(
+                children: [
+                  for (final r in recents)
+                    _SavedMixerRow(
+                      name: r.name.isEmpty ? r.addr : r.name,
+                      addr: r.addr,
+                      onForget: () => confirm(
+                        title: 'Forget ${r.name.isEmpty ? r.addr : r.name}?',
+                        body: 'Remove this saved address from this device. Your mixes will stay.',
+                        action: 'Forget mixer',
+                        onConfirm: () async {
+                          await store.recents.forget(r.addr);
+                          toast('Mixer forgotten');
+                        },
+                      ),
+                    ),
+                ],
               ),
-            for (final r in recents)
-              _SavedMixerRow(
-                name: r.name.isEmpty ? r.addr : r.name,
-                addr: r.addr,
-                onForget: () => confirm(
-                  title: 'Forget ${r.name.isEmpty ? r.addr : r.name}?',
-                  body:
-                      'Remove this saved address from this device. Your mixes will stay.',
-                  action: 'Forget mixer',
-                  onConfirm: () async {
-                    await store.recents.forget(r.addr);
-                    toast('Mixer forgotten');
-                  },
-                ),
-              ),
-          ],
-        ),
+            ],
+          ),
         _Section(
           title: 'Available mixer types',
           children: [
-            for (final type in MixerType.values)
-              if (type != MixerType.automatic)
-                _PrefRow(label: type.label, trailing: const SizedBox.shrink()),
+            ConsoleSectionColumn(
+              children: [
+                for (final type in MixerType.values)
+                  if (type != MixerType.automatic)
+                    _PrefRow(
+                      label: type.label,
+                      trailing: const SizedBox.shrink(),
+                    ),
+              ],
+            ),
           ],
         ),
       ],
@@ -102,53 +106,11 @@ class _SavedMixerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    final wide =
-        MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
-    return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: 16,
-        vertical: 12,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppDesign.text(
-                    family: AppDesign.font,
-                    size: AppDesign.rowLabel,
-                    height: wide ? 1.25 : 24 / 18,
-                    weight: FontWeight.w500,
-                    color: palette.text,
-                  ),
-                ),
-                if (name != addr) ...[
-                  SizedBox(height: wide ? 7 : 4),
-                  Text(
-                    addr,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppDesign.text(
-                      family: AppDesign.font,
-                      size: AppDesign.body,
-                      height: wide ? 1.4 : 1.5,
-                      color: palette.mutedText,
-                      features: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          _IconBtnInline(tooltip: 'Forget $name', onTap: onForget),
-        ],
-      ),
+    return ConsolePreferenceRow(
+      label: name,
+      description: name == addr ? null : addr,
+      inset: 0,
+      trailing: _IconBtnInline(tooltip: 'Forget $name', onTap: onForget),
     );
   }
 }

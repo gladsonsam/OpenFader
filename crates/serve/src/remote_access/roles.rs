@@ -100,6 +100,17 @@ impl RemoteAccess {
         })
     }
 
+    /// Whether the host chose which channels this client is shown. Recordings
+    /// name every channel, so it gets none of them.
+    pub(crate) fn sees_part(&self, token: &str) -> bool {
+        let state = self.state.lock().unwrap();
+        state.clients.values().any(|client| {
+            client.has_token(token)
+                && !client.grant.is_full()
+                && !client.grant.selection().is_empty()
+        })
+    }
+
     pub(crate) fn client_access(&self, engine: &Engine) -> Value {
         let state = self.state.lock().unwrap();
         let mut ids = state.clients.keys().collect::<Vec<_>>();

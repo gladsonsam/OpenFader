@@ -92,6 +92,29 @@ mixin _AppStoreAppearance on _AppStoreContext {
   }
 
   @override
+  bool canChange(ChannelNameTarget target, String field) {
+    if (!engine.connected ||
+        !engine.capsReady ||
+        engine.clientPolicy?.waiting == true) {
+      return true;
+    }
+    // Mute on the strip can be the one of the open mix.
+    if (field == 'mute') return !controlLocked(target.channel, field);
+    if (!_accessParamAllowed(target.channel, field, lasting: true)) {
+      return false;
+    }
+    return switch (field) {
+      // An icon can be kept in the app alone.
+      'icon' => PrefsService.instance.channelIcons != null,
+      'link' =>
+        linkPartnerForChannel(target) != null &&
+            _stripParamApplies(target.channel, field) &&
+            engine.parameterMetadata[field]?['kind'] == 'bool',
+      _ => _stripParamApplies(target.channel, field),
+    };
+  }
+
+  @override
   String? nameEditError(ChannelNameTarget target) {
     if (!engine.connected || engine.session != target.session) {
       return 'Connection changed or lost. Reopen this editor.';
@@ -349,6 +372,40 @@ mixin _AppStoreAppearance on _AppStoreContext {
     if (edit == null) return;
     _maps.pending.remove(key);
     edit.done.complete(error);
+  }
+
+  @override
+  bool? followsSourceName(ChannelNameTarget target) {
+    final leaf = _providerLeaf(engine, 'provider:source_link');
+    if (!engine.connected ||
+        engine.session != target.session ||
+        !engine.strips
+            .any((s) => s.ch == target.channel && s.key == target.key) ||
+        !_stripParamApplies(target.channel, leaf)) {
+      return null;
+    }
+    final value = ps.optimisticValue(_maps, target.channel, leaf);
+    return value is bool ? value : null;
+  }
+
+  @override
+  bool canFollowSourceName(ChannelNameTarget target) {
+    final holder = engine.locks[target.channel];
+    return followsSourceName(target) != null &&
+        (target.accessEpoch == null ||
+            target.accessEpoch == controlAccessEpoch) &&
+        (holder == null || holder == engine.clientId) &&
+        _accessParamAllowed(target.channel,
+            _providerLeaf(engine, 'provider:source_link'));
+  }
+
+  @override
+  void followSourceName(ChannelNameTarget target, bool follow) {
+    if (!canFollowSourceName(target)) return;
+    final leaf = _providerLeaf(engine, 'provider:source_link');
+    ps.noteOptimistic(_maps, target.channel, leaf, follow, _nowMs());
+    _send(Cmds.param(target.channel, leaf, follow));
+    notifyListeners();
   }
 
   @override

@@ -267,8 +267,8 @@ impl_dyn_driver!(openfader_sim::SimDriver {
                 .map(|t| TapLevels {
                     input: t.input,
                     post: t.post,
-                    gr_gate_db: t.gr_gate_db,
-                    gr_comp_db: t.gr_comp_db,
+                    gr_gate_db: Some(t.gr_gate_db),
+                    gr_comp_db: Some(t.gr_comp_db),
                 })
                 .collect(),
         )

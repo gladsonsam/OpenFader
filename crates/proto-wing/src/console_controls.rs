@@ -25,16 +25,9 @@ impl WingDriver {
         session: &Arc<OscSession>,
         path: &str,
     ) -> anyhow::Result<Vec<Definition>> {
-        let msg = session
-            .read_with_args_timeout(path, vec![OscType::Blob(vec![0xdd])], QUERY_TIMEOUT, |m| {
-                matches!(m.args.as_slice(), [OscType::Blob(_)])
-            })
-            .await?;
+        let definitions = native::read_definitions(session, path).await?;
         self.ensure_current(session)?;
-        let [OscType::Blob(data)] = msg.args.as_slice() else {
-            unreachable!()
-        };
-        native::addressed_definitions(data)
+        Ok(definitions)
     }
     async fn current_model(
         &self,
@@ -306,6 +299,7 @@ impl WingDriver {
             // earlier in-flight definition reads cannot restore old proof.
             self.invalidate_native();
             session.send(&req.path, vec![arg]).await?;
+            self.shared_reads.forget_recent();
             let after = self
                 .observed_control(&session, generation, &req.path, def)
                 .await?;

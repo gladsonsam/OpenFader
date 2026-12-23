@@ -1,11 +1,5 @@
 part of 'local_group.dart';
 
-String _thresholdLabel(String? why) => switch (why) {
-  null => 'Thresholds',
-  'Thresholds unavailable' => why,
-  _ => 'Thresholds · $why',
-};
-
 class _GroupThresholds extends StatefulWidget {
   final LocalGroupStore store;
   final LocalGroupMenu menu;
@@ -119,33 +113,27 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
     widget.back();
   }
 
-  Widget _selector() {
+  /// The processor, where the group has more than one.
+  Widget? _selector() {
     final fields = options?.fields;
-    final enabled = live && !busy && !finished && !dragging && fields != null;
-    return Builder(
-      builder: (anchor) => ConsoleButton(
-        label: kind == DynKind.comp ? 'Comp' : kind?.thresholdLabel ?? 'Processor',
-        icon: Icons.expand_more,
-        onPressed: !enabled
-            ? null
-            : () async {
-                final selected = await showAnchoredMenu<DynKind>(anchor, [
-                  for (final option in [DynKind.comp, DynKind.gate])
-                    PopupMenuItem(
-                      value: option,
-                      enabled: fields.containsKey(option),
-                      child: Text(
-                        fields.containsKey(option)
-                            ? option.thresholdLabel
-                            : '${option.thresholdLabel} unavailable',
-                      ),
-                    ),
-                ]);
-                if (mounted && selected != null && selected != kind && fields.containsKey(selected)) {
-                  _read(selected);
-                }
-              },
-      ),
+    if (fields == null || fields.length < 2) return null;
+    final enabled = live && !busy && !finished && !dragging;
+    return ConsoleSections(
+      children: [
+        Padding(
+          padding: AppDesign.panelPadding,
+          child: ConsoleChoicesRow<DynKind>(
+            label: 'Processor',
+            options: [
+              for (final option in [DynKind.comp, DynKind.gate])
+                if (fields.containsKey(option))
+                  (option, option == DynKind.comp ? 'Comp' : 'Gate'),
+            ],
+            selected: kind,
+            onSelected: enabled ? (selected) => _read(selected) : null,
+          ),
+        ),
+      ],
     );
   }
 
@@ -165,51 +153,68 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
     final enabled = change != 0 && !dragging && store.current(shown);
     Widget nudge(int by) {
       final to = position + by;
-      return ConsoleIconButton(
-        label: by > 0 ? 'Raise one step' : 'Lower one step',
+      return ConsoleKey(
+        expand: true,
+        label: by > 0 ? 'Raise' : 'Lower',
+        semanticLabel: by > 0 ? 'Raise one step' : 'Lower one step',
         onPressed: dragging || to < 0 || to >= steps.length
             ? null
             : () {
                 if (!dragging) adjust(to: position + by);
               },
-        child: Icon(by > 0 ? Icons.add : Icons.remove, size: 19),
       );
     }
 
     return Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
       children: [
-        Row(
-          children: [
-            nudge(-1),
-            Expanded(
-              child: Semantics(
-                label: 'Threshold change',
-                child: Slider(
-                  key: ObjectKey(shown),
-                  max: (steps.length - 1).toDouble(),
-                  value: position.toDouble(),
-                  label: _change(change),
-                  semanticFormatterCallback: (v) => _change(values[v.round()]),
-                  activeColor: colors.accent,
-                  inactiveColor: colors.control,
-                  onChangeStart: (_) => adjust(touching: true),
-                  onChanged: (v) => adjust(to: v.round()),
-                  onChangeEnd: (_) => adjust(touching: false),
+        if (values.length > 1)
+          ConsoleSections(
+            children: [
+              Padding(
+                padding: AppDesign.panelPadding,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: AppDesign.spaceSm,
+                  children: [
+                    ConsoleSlider(
+                      key: ObjectKey(shown),
+                      headed: true,
+                      label: 'Change',
+                      semanticLabel: 'Threshold change',
+                      text: _change(change),
+                      format: (v) => _change(values[v.round()]),
+                      value: position.toDouble(),
+                      min: 0,
+                      max: (values.length - 1).toDouble(),
+                      increment: 1 / (values.length - 1),
+                      fillFromStart: true,
+                      resetValue: values.indexOf(0).toDouble(),
+                      onChanged: (v) => adjust(touching: true, to: v.round()),
+                      onChangeEnd: (_) => adjust(touching: false),
+                    ),
+                    Row(
+                      spacing: AppDesign.spaceSm,
+                      children: [
+                        Expanded(child: nudge(-1)),
+                        Expanded(child: nudge(1)),
+                      ],
+                    ),
+                  ],
                 ),
               ),
-            ),
-            nudge(1),
-          ],
-        ),
-        SizedBox(
-          width: double.infinity,
-          child: ConsoleButton(
-            key: ValueKey((shown, change)),
-            label: change == 0 ? 'Adjust threshold' : 'Apply ${_change(change)}',
-            variant: enabled ? ConsoleButtonVariant.primary : ConsoleButtonVariant.secondary,
-            onPressed: enabled ? () => _apply(shown, change) : null,
+            ],
           ),
+        ConsoleKey(
+          key: ValueKey((shown, change)),
+          label: change == 0 ? 'No change' : 'Apply ${_change(change)}',
+          expand: true,
+          on: enabled,
+          tone: ConsoleKeyTone.accent,
+          onPressed: enabled ? () => _apply(shown, change) : null,
         ),
       ],
     );
@@ -269,7 +274,10 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
     final before = shown?.before[index];
     final moved = delta != 0 && (!finished || verified);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppDesign.spaceMd,
+        vertical: AppDesign.spaceSm,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -284,7 +292,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
                   style: mixerType(context, 14),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: AppDesign.spaceSm),
               if (before != null)
                 Flexible(
                   flex: 3,
@@ -305,11 +313,11 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
                           ),
                           if (moved) ...[
                             Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
                               child: Icon(
                                 Icons.arrow_forward,
                                 color: colors.mutedText,
-                                size: 15,
+                                size: AppDesign.removeIconSize,
                                 semanticLabel: 'to',
                               ),
                             ),
@@ -321,7 +329,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
                           Text(' dB', style: mixerType(context, 12, color: colors.mutedText)),
                           if (finished)
                             Padding(
-                              padding: const EdgeInsets.only(left: 6),
+                              padding: const EdgeInsets.only(left: AppDesign.spaceXs),
                               child: Icon(
                                 verified
                                     ? Icons.check_circle_outline
@@ -329,7 +337,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
                                     ? Icons.help_outline
                                     : Icons.remove,
                                 color: unchanged ? colors.mutedText : accent,
-                                size: 17,
+                                size: AppDesign.removeIconSize,
                                 semanticLabel: verified
                                     ? 'Verified'
                                     : uncertain
@@ -345,7 +353,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
             ],
           ),
           if (shown != null && before != null && !uncertain && !unchanged) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: AppDesign.spaceSm),
             _track(shown.options.fields[shown.kind]!, before, before + delta, accent, colors),
           ],
         ],
@@ -355,15 +363,29 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
 
   Widget _footer(ProcessorGroupCapture? shown, ConsolePalette colors) {
     if (writing) {
-      return ConsoleButton(
+      return ConsoleKey(
         label: stopping ? 'Stopping' : 'Stop',
         icon: Icons.stop,
-        variant: ConsoleButtonVariant.destructive,
+        expand: true,
+        foreground: colors.readable(colors.mute),
         onPressed: stopping ? null : _back,
       );
     }
-    if (finished || !live) return ConsoleButton(label: 'Done', onPressed: _back);
-    if (shown == null) return ConsoleButton(label: 'Read again', icon: Icons.refresh, onPressed: _read);
+    if (finished || !live) {
+      return ConsoleKey(
+        label: 'Done',
+        expand: true,
+        onPressed: _back,
+      );
+    }
+    if (shown == null) {
+      return ConsoleKey(
+        label: 'Read again',
+        icon: Icons.refresh,
+        expand: true,
+        onPressed: _read,
+      );
+    }
     return _adjust(shown, colors);
   }
 
@@ -386,57 +408,32 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
       onPopInvokedWithResult: (popped, _) {
         if (!popped) _back();
       },
-      child: Column(
+      child: ConsoleToolPanelBody(
+        title: 'Thresholds',
+        busy: busy,
+        leading: ConsoleIconButton(
+          label: 'Back to groups',
+          onPressed: writing ? null : _back,
+          child: const Icon(Icons.arrow_back),
+        ),
+        end: const SizedBox.shrink(),
+        endAir: 0,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, 4, 10, 4),
-            child: Row(
-              children: [
-                ConsoleIconButton(
-                  label: 'Back to groups',
-                  onPressed: writing ? null : _back,
-                  child: const Icon(Icons.arrow_back, size: 21),
-                ),
-                Expanded(
-                  child: Text(
-                    'Thresholds',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: mixerType(context, 16, weight: FontWeight.w600),
-                  ),
-                ),
-                Flexible(child: _selector()),
-              ],
+          ?_selector(),
+          _GroupList(
+            count: widget.inputs.length,
+            row: (context, i) => _member(i, colors),
+          ),
+          if (status != null)
+            _GroupNote(
+              status,
+              tone: live && result?.outcome == ProcessorGroupOutcome.verified
+                  ? ConsoleTextTone.accent
+                  : ConsoleTextTone.warning,
             ),
-          ),
-          SizedBox(
-            height: 2,
-            child: busy
-                ? LinearProgressIndicator(color: colors.accent)
-                : Divider(height: 1, color: colors.line),
-          ),
-          ConsoleStatusLine(
-            status,
-            tone: live && result?.outcome == ProcessorGroupOutcome.verified
-                ? ConsoleTextTone.accent
-                : ConsoleTextTone.warning,
-            padding: const EdgeInsets.fromLTRB(
-              AppDesign.spaceMd, AppDesign.spaceXs, AppDesign.spaceMd, 0,
-            ),
-          ),
-          Expanded(
-            child: ConsoleMoreBelow(child: ListView.builder(
-              padding: const EdgeInsets.symmetric(vertical: 5),
-              itemCount: widget.inputs.length,
-              itemBuilder: (context, i) => _member(i, colors),
-            )),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-            child: Visibility.maintain(
-              visible: !reading,
-              child: SizedBox(width: double.infinity, child: _footer(review, colors)),
-            ),
+          Visibility.maintain(
+            visible: !reading,
+            child: _footer(review, colors),
           ),
         ],
       ),

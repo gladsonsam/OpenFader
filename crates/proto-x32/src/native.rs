@@ -7,9 +7,11 @@ mod tables;
 
 mod archive;
 mod inventory;
+mod scene_names;
 mod showdump;
 
 pub use archive::validate_archive;
+pub(crate) use scene_names::{follow_scene_names, scene_slot_of, SceneNames};
 
 use openfader_core::native_library::Check;
 use openfader_transport::OscSession;
@@ -38,9 +40,10 @@ pub const ARCHIVE_SCHEMA: &str = "openfader-x32-native/1";
 const FANOUT: usize = 8;
 /// Per-leaf timeout inside bulk reads.
 const LEAF_TIMEOUT: Duration = Duration::from_millis(700);
-/// `/showdump` collection window. The emulator answers one line; a real
-/// desk bursts the whole dump here.
+/// `/showdump` answers with many messages. They are collected for this long at most.
 const SHOWDUMP_WINDOW: Duration = Duration::from_millis(1200);
+/// The dump is over when nothing more came for this long. What it lacks is read alone.
+const SHOWDUMP_QUIET: Duration = Duration::from_millis(300);
 
 // ---------------------------------------------------------------------------
 // state
@@ -154,42 +157,16 @@ impl NativeState {
                "flags": s.flags, "hasdata": s.hasdata})
     }
 
-    /// Lock-local inventory descriptor for the generic Flutter native
-    /// state/preset views. `session` must be the live session (`None`
-    /// when disconnected).
+    /// What the library pages show and offer: `banks` with their rows, ranges and
+    /// actions, `copy_forms`, `archive`, `headers` and an optional `banks_note`. The
+    /// pages know no mixer, so labels, questions and limits all come from here.
     ///
-    /// `connected` tracks the live link (a session exists), while the banks
-    /// and mutating operations additionally require ownership: a cache filled
-    /// under an older (reconnected) session reports `connected:true` with
-    /// empty banks and read-only operations until a fresh refresh re-pins
-    /// the owner, rather than laundering stale slots.
+    /// Rows belong to the connection they were read on. After a reconnect the banks
+    /// are empty and nothing can be changed until they are read again. An empty bank
+    /// does not say that the mixer has none.
     ///
-    /// Generic compatibility: `generation` (mirrors `revision`), `capacity`
-    /// (scene slots, the primary snapshot bank behind `native_snapshots`)
-    /// and `slots` (observed scenes as `{slot,name}`, same filter as
-    /// `native_snapshots_with`) satisfy the shared `NativeLibraryVm` guard
-    /// shape next to the detail banks below. Nothing is invented for
-    /// unobserved slots: `slots` only carries desk-observed scenes, and an
-    /// empty bank never proves the desk empty.
-    ///
-    /// Provider-owned UI contract: `banks` carries every range, label,
-    /// operation id and argument contract the generic renderer needs, so a
-    /// new mixer with the same capability schema only needs its own provider
-    /// integration. Each bank is
-    /// `{id,title,row_key,slot_min,slot_max[,bank],rows,save,recall,rename,
-    /// delete,add}` where `row_key` is `"slot"` (rows `{slot,name}`) or
-    /// `"position"` (cue rows `{position,number,name}`), `slot_min/max`
-    /// bound the slot/number prompt (for `position` rows the `number` must
-    /// lie inside the domain), and each action is `{op[,prompt_title,
-    /// confirm_title,confirm_message]}` with `{slot}`/`{name}`/`{bank}`/
-    /// `{number}` placeholders. `copy_forms` carries `{id,op,title,
-    /// submit_label,fields:[{key,label,min,max}]}` integer forms,
-    /// `archive` carries `{export_op,inspect_op,import_op,
-    /// import_confirm_title,import_confirm_message,kinds:[{id,label[,
-    /// slot_min,slot_max]}]}`, `headers` carries provider-owned header
-    /// lines, and `banks_note` an optional one-line availability note.
-    /// Descriptors are only emitted while their operations are advertised;
-    /// anything else is a malformed guard the generic side rejects.
+    /// `generation`, `capacity` and `slots` are the fields that every mixer with
+    /// scenes of its own has.
     pub fn inventory_json(&self, session: Option<&Arc<OscSession>>) -> Value {
         let connected = session.is_some();
         let owned = session.is_some_and(|s| self.is_owner(s));
@@ -399,17 +376,9 @@ impl NativeState {
     }
 }
 
-// Native-operation verification limits: an empty name or hasdata=0 does
-// not prove a slot empty on every firmware. Recall status acknowledges
-// dispatch, not the resulting audio state. Scene/snippet copy and cue
-// recall/delete have no supported OSC form here. OSC cannot transfer desk
-// USB files (*.scn/*.snp/*.chn/*.efx/*.rou, CustomBootState.scn); archives
-// serialize observed node text. Library operations require /-libs replies;
-// the independent emulator is silent there. Its scene/snippet hasdata is
-// stuck at zero even after save, so our emulator checks use independent
-// names/readback and report uncertain receipts for unverified contents.
-// Protocol and emulator evidence belongs in implementation notes and
-// verification reports; product copy explains the user-visible boundary.
+// An empty name does not prove that a slot is empty, and the answer to a recall
+// only says that it began. The protocol cannot copy scenes or snippets, recall
+// or delete cues, or move files on the USB drive of the mixer.
 const LIMITATIONS: &str = "These entries are stored on the mixer, not in the OpenFader library. Files saved here are OpenFader files, not mixer USB files. Refresh before you change an entry.";
 
 // ---------------------------------------------------------------------------
@@ -602,41 +571,13 @@ impl X32Driver {
         }
     }
 
-    /// Read-only desk snapshot slots for `MixerDriver::native_snapshots`:
-    /// X32 scenes with mixer data, in desk slot order. Names come from the
-    /// desk inventory; nothing is invented for unobserved slots. A live
-    /// session without an owned cache reads `connected:true` with no slots
-    /// (engine `loading`); only a missing session reads disconnected.
-    pub fn native_snapshots_with(&self, state: &NativeState) -> openfader_core::NativeSnapshots {
-        let session = self.session().ok();
-        if session.is_none() {
+    /// Stored scenes for `MixerDriver::native_snapshots`, in the order of their
+    /// slots. They are read after connecting and do not wait for the library.
+    pub fn native_snapshots(&self) -> openfader_core::NativeSnapshots {
+        let Ok(session) = self.session() else {
             return openfader_core::NativeSnapshots::default();
-        }
-        let owned = session.as_ref().is_some_and(|s| state.is_owner(s));
-        if !owned {
-            return openfader_core::NativeSnapshots {
-                connected: true,
-                ..openfader_core::NativeSnapshots::default()
-            };
-        }
-        let mut slots: Vec<openfader_core::NativeSnapshotSlot> = state
-            .scenes
-            .iter()
-            .filter(|s| s.hasdata || !s.name.is_empty())
-            .map(|s| openfader_core::NativeSnapshotSlot {
-                slot: u32::from(s.slot),
-                name: s.name.clone(),
-            })
-            .collect();
-        slots.sort_by_key(|s| s.slot);
-        openfader_core::NativeSnapshots {
-            complete: state.complete,
-            error: state.error.clone(),
-            received: !slots.is_empty() || state.complete,
-            connected: true,
-            current: None,
-            slots,
-        }
+        };
+        self.scene_names.lock().unwrap().view(&session)
     }
 
     /// Guarded native operation dispatch. `expected` must equal the current
@@ -823,6 +764,11 @@ impl X32Driver {
         // instead of trusting our dispatch. Pre-dispatch rejections leave
         // the cache untouched.
         if dispatched {
+            // The mixer may not report what was asked for from here.
+            let slot = action["slot"].as_u64().and_then(|slot| u8::try_from(slot).ok());
+            if let Some(slot) = slot.filter(|_| op.starts_with("scene_")) {
+                self.scene_names.lock().unwrap().read_again([slot]);
+            }
             if let Ok(mut cache) = state.lock() {
                 cache.revision += 1;
                 cache.generation = cache.revision;
@@ -896,8 +842,7 @@ impl X32Driver {
             check,
         )
         .await?;
-        // Readback: name must match what we saved (the emulator stores it;
-        // hasdata stays 0 there, so names are authoritative).
+        // The name is what tells. `hasdata` is not reliable on every firmware.
         match read_string(session, &format!("/-show/showfile/scene/{slot:03}/name")).await {
             Ok(actual) if actual == name => Ok((
                 "uncertain",
@@ -985,8 +930,6 @@ impl X32Driver {
         validate_name(new_name)?;
         let leaf = Self::ensure_live_name(session, dataset, key, slot, expected, check).await?;
         *dispatched = true;
-        // The independent emulator does not implement /rename (silent);
-        // a real desk answers /rename with correlated status.
         let reply = session
             .query_with_args_timeout(
                 "/rename",

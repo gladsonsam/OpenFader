@@ -8,6 +8,11 @@ abstract interface class _AppStoreChannelContract {
   void _selectProcessorStrip(int ch);
   set _focusCh(int? value);
   bool get locked;
+
+  /// Whether an answer of the mixer ended the wait for a sent value.
+  bool _observeSent(Map<String, dynamic> frame);
+  bool _pollSent(double now);
+  void _forgetSent();
 }
 
 mixin _AppStoreChannel on _AppStoreContext {
@@ -29,20 +34,24 @@ mixin _AppStoreChannel on _AppStoreContext {
   @override
   List<DestinationControlVm> get inputInserts => List.unmodifiable(engine
       .destinationControls
-      .where((row) => row.surface == 'input_insert' && row.target == stripKey));
+      .where((row) =>
+          row.surface == 'input_insert' &&
+          row.target == stripKey &&
+          _destinationOpen(row)));
 
   @override
   List<DestinationControlVm> get automixSettings =>
-      paramApplies('automix_group')
+      _leafApplies('automix_group')
           ? List.unmodifiable(engine.destinationControls
-              .where((row) => row.surface == 'automix_settings'))
+              .where((row) =>
+                  row.surface == 'automix_settings' && _destinationOpen(row)))
           : const [];
 
   @override
   AutomixGainState get automixGainState {
     final group = paramNum('automix_group');
     final choices = automixGroupChoices(paramMetadata('automix_group'));
-    if (!paramApplies('automix_group') ||
+    if (!_leafApplies('automix_group') ||
         ps.isPending(_maps, _channel, 'automix_group') ||
         group == null ||
         parameterStepIndex(choices, group) < 0) {
@@ -59,6 +68,7 @@ mixin _AppStoreChannel on _AppStoreContext {
   // Select the open channel on shell navigation.
 
   void openChannel(int ch) {
+    _forgetReviewed(settled: true);
     final wasOutput = outputProcessingTarget != null;
     _outputProcessingTarget = null;
     if (!wasOutput && _channel == ch) return;
@@ -69,7 +79,7 @@ mixin _AppStoreChannel on _AppStoreContext {
   @override
   void _selectProcessorStrip(int ch) {
     if (_channel == ch) return;
-    _cancelEqGesture();
+    _releaseLinkedMotions();
     _channel = ch;
     _syncSelectedChannelMeters();
     _observeGain();
@@ -127,7 +137,8 @@ mixin _AppStoreChannel on _AppStoreContext {
     ];
   }
 
-  Object? _paramValue(String leaf) {
+  /// The strip and field that hold a parameter of the open channel.
+  (int, String)? _paramSlot(String leaf) {
     var field = _providerLeaf(engine, leaf);
     final ch = _canonicalParamChannel(_channel, field);
     if (ch == null) return null;
@@ -137,8 +148,63 @@ mixin _AppStoreChannel on _AppStoreContext {
       if (canonical == null) return null;
       field = canonical;
     }
-    return ps.optimisticValue(_maps, ch, field);
+    return (ch, field);
   }
+
+  Object? _paramValue(String leaf) {
+    final slot = _paramSlot(leaf);
+    if (slot == null) return null;
+    final (ch, field) = slot;
+    return _linkedMotionValue(ch, field) ??
+        ps.optimisticValue(_maps, ch, field);
+  }
+
+  // Guarded values are sent once and never count as the value of the mixer
+  // before it says so. Only the control that was moved shows them.
+  final _sentValues =
+      <(int, String), ({SentParam sent, Object? before, double at})>{};
+
+  @override
+  SentParam? sentParam(String leaf) => _sentValues[_paramSlot(leaf)]?.sent;
+
+  void _noteSent(int ch, String field, Object value) {
+    if (value is! num) return;
+    _sentValues[(ch, field)] = (
+      sent: (value: value.toDouble(), metadata: paramMetadata(field)),
+      before: _maps.confirmed[ch]?[field],
+      at: _nowMs(),
+    );
+    notifyListeners();
+  }
+
+  @override
+  bool _observeSent(Map<String, dynamic> frame) {
+    if (_sentValues.isEmpty) return false;
+    final ch = frame['ch'];
+    final waiting = _sentValues.length;
+    switch (frame['type']) {
+      case 'error':
+        _sentValues.removeWhere((slot, _) => ch == null || slot.$1 == ch);
+      case 'param' || 'params':
+        // An older reading can still arrive first.
+        _sentValues.removeWhere((slot, wait) {
+          final now = _maps.confirmed[slot.$1]?[slot.$2];
+          return slot.$1 == ch && now != null && now != wait.before;
+        });
+    }
+    return _sentValues.length != waiting;
+  }
+
+  @override
+  bool _pollSent(double now) {
+    if (_sentValues.isEmpty) return false;
+    final waiting = _sentValues.length;
+    _sentValues.removeWhere((_, wait) => now - wait.at >= ps.confirmTimeoutMs);
+    return _sentValues.length != waiting;
+  }
+
+  @override
+  void _forgetSent() => _sentValues.clear();
 
   @override
   double? paramNum(String leaf) {
@@ -194,7 +260,17 @@ mixin _AppStoreChannel on _AppStoreContext {
 
   @override
   bool paramApplies(String leaf) =>
-      _stripParamApplies(_channel, _providerLeaf(engine, leaf));
+      _leafApplies(leaf) &&
+      (engine.clientPolicy?.waiting == true ||
+          _accessParamAllowed(_channel, _providerLeaf(engine, leaf),
+              lasting: true));
+
+  /// Whether the mixer has it here, also where this device may not change it.
+  bool _leafApplies(String leaf) {
+    final field = _providerLeaf(engine, leaf);
+    return _stripParamApplies(_channel, field) &&
+        (engine.clientPolicy?.allowsPatching != false || !_choosesInput(field));
+  }
 
   /// Keep a drag across its own level echoes. Text entries and menus also
   /// compare the exact reviewed values through linkedEditContext.
@@ -219,7 +295,16 @@ mixin _AppStoreChannel on _AppStoreContext {
     if (field.startsWith('send')) return _sendEditContext(_channel, field);
     final fields = _linkedEditFields(field);
     if (fields == null) return null;
-    return _linkedEdit(_channel, field, fields)?.identity;
+    final edit = _linkedEdit(_channel, field, fields,
+        settling: _linkedMotion(_channel, fields) != null);
+    if (edit == null) return null;
+    // An own edit that arrives does not close the control that is in use.
+    final rows = _reviewedRows(edit.rows);
+    if (identical(rows, edit.rows)) return edit.identity;
+    return (
+      context: (edit.scope, jsonEncode(rows)),
+      paired: edit.identity.paired,
+    );
   }
 
   @override
@@ -235,13 +320,16 @@ mixin _AppStoreChannel on _AppStoreContext {
   @override
   bool supports(String leaf) {
     final desk = _providerLeaf(engine, leaf);
-    if (!paramApplies(leaf)) return false;
+    if (!_leafApplies(leaf)) return false;
     final stage = _inputStageLeaf(desk);
     if (stage != null && _inputStage(_channel, desk, stage) == null) {
       return false;
     }
     final fields = _linkedEditFields(desk);
-    if (fields != null && _linkedEdit(_channel, desk, fields) == null) {
+    if (fields != null &&
+        _linkedEdit(_channel, desk, fields,
+                settling: _linkedMotion(_channel, fields) != null) ==
+            null) {
       return false;
     }
     if (outputProcessingTarget != null && desk.startsWith('eq')) {
@@ -284,13 +372,13 @@ mixin _AppStoreChannel on _AppStoreContext {
             paramMetadata('send${sendPan[1]}_level')?['destination'])) {
       return false;
     }
-    final cutControl = RegExp(r'^eq([1-6])_(gain|q)$').firstMatch(desk);
+    final cutControl = RegExp(r'^eq([1-9]\d*)_(gain|q)$').firstMatch(desk);
     if (cutControl != null && _eqFixedCut(int.parse(cutControl[1]!))) {
       return false;
     }
     // Fixed-slope shelves retain the bell Q but cannot edit it, including
     // through pinch or a previously focused numeric readout.
-    final eqQ = RegExp(r'^eq([1-6])_q$').firstMatch(desk);
+    final eqQ = RegExp(r'^eq([1-9]\d*)_q$').firstMatch(desk);
     if (eqQ != null) {
       final band = int.parse(eqQ[1]!);
       final shape = EqFilterShape.fromValue(_eqPresentationType(band));
@@ -382,7 +470,7 @@ mixin _AppStoreChannel on _AppStoreContext {
     final isDspRange =
         desk == 'hpf_freq' ||
         mixerProviderPolicy(engine.driver).isProviderDspRange(desk) ||
-        RegExp(r'^eq[1-8]_(freq|gain|q)$').hasMatch(desk) ||
+        RegExp(r'^eq[1-9]\d*_(freq|gain|q)$').hasMatch(desk) ||
         RegExp(
           r'^(gate|comp)_(thr|range|att|hold|rel|ratio|knee|makeup|filter_freq|mix)$',
         ).hasMatch(desk);
@@ -438,14 +526,21 @@ mixin _AppStoreChannel on _AppStoreContext {
       if (scope == null || coerced == scope.observed) return;
       _send(Cmds.paramGuarded(
           ch, desk, coerced, {stage: scope.guard, desk: scope.observed}));
+      _noteSent(ch, desk, coerced);
       return;
     }
     final fields = _linkedEditFields(desk);
     if (fields != null) {
-      if (desk.startsWith('eq')) _cancelEqGesture();
+      // The value where a control was left must arrive, also when an earlier
+      // edit of its group is still on its way.
+      if (isDspRange || _linkedMotion(ch, fields) != null) {
+        _queueLinkedEdit(ch, desk, coerced, fields);
+        return;
+      }
       final edit = _linkedEdit(ch, desk, fields);
       if (edit == null || coerced == edit.observed) return;
       _send(Cmds.paramGuarded(ch, desk, coerced, edit.expected));
+      _noteSent(ch, desk, coerced);
       return;
     }
     final expected = desk == 'gain' || desk == 'phantom'
@@ -459,10 +554,11 @@ mixin _AppStoreChannel on _AppStoreContext {
         // One intentional release or confirmation. Never light 48 V or
         // move another strip's gain based on an optimistic local echo.
         _send(Cmds.paramGuarded(ch, desk, coerced, {...expected, desk: observed}));
+        _noteSent(ch, desk, coerced);
         return;
       }
     }
-    if (automix && paramApplies('automix_group')) {
+    if (automix && _leafApplies('automix_group')) {
       final group = paramNum('automix_group');
       final options = automixGroupChoices(paramMetadata('automix_group'));
       if (group == null ||
@@ -538,6 +634,15 @@ mixin _AppStoreChannel on _AppStoreContext {
   @override
   void cmdFocus() {
     _focusCh = _channel;
+    _sendFocus();
+  }
+
+  /// Read this effect before the others. Null when none is open.
+  void focusEffect(int? slot) {
+    if (_api is! LastKnownEngine) _sendFocus(fx: slot ?? 0);
+  }
+
+  void _sendFocus({int? fx}) {
     // Processing readiness requires independent link readback for both
     // members, even while unlinked. Use provider identities (Return pairs
     // need not start at an even strip ID), and keep the open channel first.
@@ -546,7 +651,9 @@ mixin _AppStoreChannel on _AppStoreContext {
     _send(Cmds.focus([
       _channel,
       if (pair != null) ...pair.where((ch) => ch != _channel),
-    ]));
+      for (final ch in _settingChannels)
+        if (ch != _channel && pair?.contains(ch) != true) ch,
+    ], fx: fx));
   }
 
   @override
@@ -578,7 +685,7 @@ mixin _AppStoreChannel on _AppStoreContext {
     return engine.supportedParams
         .map((id) => int.tryParse(pattern.firstMatch(id)?.group(1) ?? ''))
         .whereType<int>()
-        .where((n) => paramApplies('$family${n}_assign'))
+        .where((n) => _leafApplies('$family${n}_assign'))
         .fold(0, math.max);
   }
 
@@ -758,7 +865,7 @@ mixin _AppStoreChannel on _AppStoreContext {
 
   String? get _eqResponseNote {
     final notes = [
-      if (paramApplies('provider:filter_model'))
+      if (_leafApplies('provider:filter_model'))
         'EQ curve excludes input filters.',
       if (List.generate(_eqBandCount, (i) => _eqPresentationType(i + 1)).any(
           (type) =>
@@ -779,7 +886,7 @@ mixin _AppStoreChannel on _AppStoreContext {
       mixerProviderPolicy(engine.driver).eqBandCountLeaf == null
           ? null
           : paramNum(mixerProviderPolicy(engine.driver).eqBandCountLeaf!),
-      paramApplies('eq6_gain'));
+      _leafApplies('eq6_gain'));
 
   @override
   ValueListenable<int> get eqChanges => eqChangesOf(_channel);
@@ -837,7 +944,7 @@ mixin _AppStoreChannel on _AppStoreContext {
               shelfModel: mixerProviderPolicy(engine.driver).shelfModel,
               shelfUsesQ: mixerProviderPolicy(engine.driver).shelfUsesQ &&
                   paramMetadata('eq${b}_type')?['curve'] != 'fixed_shelf',
-              on: paramApplies('eq${b}_on')
+              on: _leafApplies('eq${b}_on')
                   ? paramBool('eq${b}_on') ?? true
                   : true,
               type: _eqPresentationType(b),
@@ -906,7 +1013,7 @@ mixin _AppStoreChannel on _AppStoreContext {
     for (final id in engine.supportedParams) {
       final match = RegExp(r'^send([1-9][0-9]*)_level$').firstMatch(id);
       if (match == null) continue;
-      if (!paramApplies(id)) continue;
+      if (!_leafApplies(id)) continue;
       final destination = paramMetadata(id)?['destination'];
       if (destination is Map &&
           destination['allow_self'] == false &&
@@ -934,8 +1041,8 @@ mixin _AppStoreChannel on _AppStoreContext {
         final other = scope.fields.singleWhere((id) => id != field);
         final peer = int.tryParse(_MixSend.levelPattern.firstMatch(other)?[1] ?? '');
         if (peer != null && remaining.contains(peer) &&
-            !paramApplies('send${peer}_pan') &&
-            !paramApplies('send${peer}_on') &&
+            !_leafApplies('send${peer}_pan') &&
+            !_leafApplies('send${peer}_on') &&
             !engine.destinationControls.any((row) => row.sendSlot == peer)) {
           remaining.remove(peer);
           final next = _sendName(peer);
@@ -956,7 +1063,8 @@ mixin _AppStoreChannel on _AppStoreContext {
         ChannelSendVm(
           destinationControls: List.unmodifiable(
             engine.destinationControls.where(
-              (control) => control.sendSlot == slot,
+              (control) =>
+                  control.sendSlot == slot && _destinationOpen(control),
             ),
           ),
           slot: slot,
@@ -971,7 +1079,7 @@ mixin _AppStoreChannel on _AppStoreContext {
           canMute: supports('send${slot}_on') || supports(_sendMuteLeaf(slot)),
           pan: sendPan(slot),
           tap: paramNum('send${slot}_tap')?.toInt(),
-          tapOptions: paramApplies('send${slot}_tap')
+          tapOptions: _leafApplies('send${slot}_tap')
               ? parameterChoices(paramMetadata('send${slot}_tap'))
               : const [],
           grpon: _sendMembership(slot),
@@ -988,7 +1096,7 @@ mixin _AppStoreChannel on _AppStoreContext {
     final field = 'send${slot}_grpon';
     if (supports(field)) return paramBool(field);
     if (_sendProfile(_channel, field) == null ||
-        !paramApplies(field) ||
+        !_leafApplies(field) ||
         _presetVerifiedFields[_channel]?.contains(field) != true) {
       return null;
     }

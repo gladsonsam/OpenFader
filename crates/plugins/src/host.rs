@@ -107,7 +107,14 @@ pub fn crash_silently() {
 
 /// End now, without the plugins' own exit code, which often fails.
 pub fn end(code: i32) -> ! {
-    shm::remove_own();
+    // Two threads can come here at the same time. The second one must not end
+    // the process while the first one still cleans up.
+    static ENDING: AtomicBool = AtomicBool::new(false);
+    if ENDING.swap(true, Relaxed) {
+        std::thread::sleep(Duration::from_secs(1));
+    } else {
+        shm::remove_own();
+    }
     #[cfg(unix)]
     // SAFETY: ends the process.
     unsafe {

@@ -117,65 +117,48 @@ class _LiveInsertPanelState extends State<LiveInsertPanel> {
           : null;
       final may = widget.store.mayChange;
       return Padding(
-        padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        padding: const EdgeInsets.only(bottom: AppDesign.spaceMd),
+        child: ConsoleGroup(
+          title: 'Live insert',
+          end: !may || on.isEmpty && known.isNotEmpty
+              ? null
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: AppDesign.spaceSm,
+                  children: [
+                    if (on.isNotEmpty)
+                      ConsoleKey(
+                        label: 'Turn off',
+                        semanticLabel: 'Turn off the live insert',
+                        onPressed: () =>
+                            _turnOff([for (final insert in on) insert.input]),
+                      ),
+                    if (off.isNotEmpty && known.length == on.length)
+                      ConsoleKey(
+                        label: 'Turn on',
+                        semanticLabel: 'Turn on the live insert',
+                        onPressed: reason == null ? () => _turnOn(off) : null,
+                        unavailableReason: reason,
+                      ),
+                  ],
+                ),
           children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(
-                minHeight: AppDesign.touchTarget,
-              ),
-              child: Row(
-                spacing: AppDesign.spaceSm,
-                children: [
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const ConsoleText(
-                          'Live insert',
-                          role: ConsoleTextRole.controlLabel,
-                          weight: FontWeight.w600,
-                          maxLines: 1,
-                        ),
-                        Semantics(
-                          liveRegion: true,
-                          child: ConsoleText(
-                            starting
-                                ? 'Turning on. This can take half a minute.'
-                                : on.isNotEmpty
-                                ? off.isEmpty
-                                      ? 'On'
-                                      : 'Only one of the two is on'
-                                : reason ??
-                                      'Off. Sends the input through its '
-                                          'plugins to an output.',
-                            role: ConsoleTextRole.smallLabel,
-                            tone: ConsoleTextTone.muted,
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (may && on.isNotEmpty)
-                    ConsoleKey(
-                      label: 'Turn off',
-                      semanticLabel: 'Turn off the live insert',
-                      onPressed: () =>
-                          _turnOff([for (final insert in on) insert.input]),
-                    ),
-                  if (may && off.isNotEmpty && known.length == on.length)
-                    ConsoleKey(
-                      label: 'Turn on',
-                      semanticLabel: 'Turn on the live insert',
-                      onPressed: reason == null ? () => _turnOn(off) : null,
-                      unavailableReason: reason,
-                    ),
-                ],
+            Semantics(
+              liveRegion: true,
+              child: ConsoleText(
+                starting
+                    ? 'Turning on. This can take half a minute.'
+                    : on.isNotEmpty
+                    ? off.isEmpty
+                          ? 'On'
+                          : 'Only one of the two is on'
+                    : reason ??
+                          'Off. Sends the input through its plugins to an '
+                              'output.',
+                role: ConsoleTextRole.smallLabel,
+                tone: ConsoleTextTone.muted,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
             for (final insert in on)
@@ -189,7 +172,7 @@ class _LiveInsertPanelState extends State<LiveInsertPanel> {
               ),
             for (final insert in known)
               if (!insert.on)
-                PluginNote(
+                PluginWarning(
                   title: '${widget.target.nameOf(insert.input)} is off',
                   text: insert.muted ?? 'Its live insert ended.',
                   action: !may
@@ -248,7 +231,7 @@ class _InsertLevel extends StatelessWidget {
           value: level,
           min: LiveInserts.lowest,
           max: 0,
-          inline: true,
+          headed: true,
           fillFromStart: true,
           // A double tap must not make it louder.
           resetEnabled: false,
@@ -399,40 +382,17 @@ class _InsertSetupState extends State<_InsertSetup> {
       final ready = widget.inputs.every(
         (input) => _free(input).contains(_outputs[input]),
       );
-      return ConsoleDialog(
+      return ConsoleToolPanel(
         title: 'Choose an output',
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: AppDesign.spaceMd,
-          children: [
-            LiveInsertBar(inserts: widget.inserts),
-            if (widget.device.name.isNotEmpty)
-              ConsoleText(
-                widget.device.name,
-                tone: ConsoleTextTone.muted,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-            for (final input in widget.inputs) _route(input),
-            ConsoleSlider(
-              label: 'Start level',
-              text: _decibels(_level),
-              value: _level,
-              min: LiveInserts.lowest,
-              max: 0,
-              fillFromStart: true,
-              resetValue: LiveInserts.startLevel,
-              onChanged: (level) => setState(() => _level = level),
-            ),
-          ],
-        ),
-        actions: [
-          ConsoleKey(label: 'Cancel', onPressed: () => Navigator.pop(context)),
+        keys: [
+          ConsoleKey(
+            label: 'Cancel',
+            expand: true,
+            onPressed: () => Navigator.pop(context),
+          ),
           ConsoleKey(
             label: 'Continue',
-            tone: ConsoleKeyTone.accent,
-            on: ready,
+            expand: true,
             onPressed: ready
                 ? () => Navigator.pop<_Setup>(context, (
                     {
@@ -443,6 +403,38 @@ class _InsertSetupState extends State<_InsertSetup> {
                   ))
                 : null,
             unavailableReason: 'Choose a free output first.',
+          ),
+        ],
+        children: [
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  LiveInsertBar(inserts: widget.inserts),
+                  ConsoleGroup(
+                    title: widget.device.name.isEmpty
+                        ? 'Audio interface'
+                        : widget.device.name,
+                    children: [
+                      for (final input in widget.inputs) _route(input),
+                      ConsoleSlider(
+                        label: 'Start level',
+                        headed: true,
+                        text: _decibels(_level),
+                        value: _level,
+                        min: LiveInserts.lowest,
+                        max: 0,
+                        fillFromStart: true,
+                        resetValue: LiveInserts.startLevel,
+                        onChanged: (level) => setState(() => _level = level),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       );

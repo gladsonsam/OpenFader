@@ -20,13 +20,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
   }
 
   String _value(ConsoleControlItem item) {
-    if (item.kind == ConsoleControlKind.action) {
-      final labels = [for (final choice in item.choices) choice.label];
-      final named =
-          labels.isNotEmpty && labels.length <= 4 && labels.first != item.label;
-      return named ? labels.join(', ') : 'Action';
-    }
-    if (!item.valueKnown) return 'Waiting for readback';
+    if (!item.valueKnown || item.value == null) return '–';
     if (item.kind == ConsoleControlKind.bitset && item.value is int) {
       final value = item.value! as int;
       final labels = item.choices
@@ -46,7 +40,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
       for (final choice in item.choices) {
         if (choice.value == item.value) return choice.label;
       }
-      return 'Unknown value';
+      return '–';
     }
     if (item.value is bool) return item.value == true ? 'On' : 'Off';
     final value = item.value;
@@ -104,7 +98,17 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
     return null;
   }
 
-  Future<void> _edit(ConsoleControlItem item) async {
+  /// What the mixer names but cannot do from here. It has no state to wait
+  /// for.
+  static bool _missing(ConsoleControlItem item) =>
+      (item.kind == ConsoleControlKind.branch ||
+          item.kind == ConsoleControlKind.action) &&
+      item.unavailableReason != null &&
+      item.revision == null &&
+      !item.valueKnown &&
+      item.choices.isEmpty;
+
+  Future<void> _edit(BuildContext anchor, ConsoleControlItem item) async {
     if (_reason(item) != null) return;
     Object? next;
     var selectedNullAction = false;
@@ -115,17 +119,13 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
         builder: (context) => StatefulBuilder(
           builder: (context, setState) => ConsoleDialog(
             title: item.label,
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
+            content: ConsoleSections(
               children: [
                 for (final choice in item.choices)
-                  CheckboxListTile(
-                    title: Text(choice.label),
-                    value: (draft & (choice.value as int)) != 0,
-                    onChanged: (selected) => setState(() {
-                      final mask = choice.value as int;
-                      draft = selected == true ? draft | mask : draft & ~mask;
-                    }),
+                  ConsoleCheckRow(
+                    label: choice.label,
+                    checked: (draft & (choice.value as int)) != 0,
+                    onTap: () => setState(() => draft ^= choice.value as int),
                   ),
               ],
             ),
@@ -151,29 +151,16 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
       next = !(item.value! as bool);
     } else if (item.kind == ConsoleControlKind.enumeration ||
         item.kind == ConsoleControlKind.action) {
-      final selected = await showConsoleDialog<ConsoleControlChoice>(
-        context,
-        builder: (context) => ConsoleDialog(
-          title: item.label,
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final choice in item.choices)
-                ListTile(
-                  title: Text(choice.label),
-                  selected: choice.value == item.value,
-                  onTap: () => Navigator.pop(context, choice),
-                ),
-            ],
+      final selected = await showAnchoredMenu<ConsoleControlChoice>(anchor, [
+        for (final choice in item.choices)
+          CheckedPopupMenuItem(
+            value: choice,
+            checked:
+                item.kind != ConsoleControlKind.action &&
+                choice.value == item.value,
+            child: Text(choice.label),
           ),
-          actions: [
-            ConsoleButton(
-              label: 'Cancel',
-              onPressed: () => Navigator.pop(context),
-            ),
-          ],
-        ),
-      );
+      ]);
       if (selected == null) return;
       next = selected.value;
       selectedNullAction =
@@ -233,6 +220,112 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
     }
   }
 
+  static final _groups = <(String, bool Function(ConsoleControlKind))>[
+    ('Pages', (kind) => kind == ConsoleControlKind.branch),
+    ('Actions', (kind) => kind == ConsoleControlKind.action),
+    (
+      'Values',
+      (kind) =>
+          kind != ConsoleControlKind.branch &&
+          kind != ConsoleControlKind.action,
+    ),
+  ];
+
+  /// One surface with as many columns as leave room for a name and its value.
+  /// Rows are built as they come into view, for there can be hundreds.
+  Widget _group(String title, List<ConsoleControlItem> items, double width) {
+    final keys =
+        items.first.kind == ConsoleControlKind.branch ||
+        items.first.kind == ConsoleControlKind.action;
+    final columns = (width / (AppDesign.touchTarget * (keys ? 5 : 8)))
+        .floor()
+        .clamp(1, keys ? 4 : 3);
+    return SliverPadding(
+      padding: AppDesign.panelPadding.copyWith(bottom: 0),
+      sliver: ConsoleGroupSliver(
+        title: title,
+        sliver: SliverList.separated(
+          itemCount: (items.length / columns).ceil(),
+          separatorBuilder: (_, _) => const SizedBox(height: AppDesign.spaceSm),
+          itemBuilder: (context, row) => Row(
+            spacing: keys ? AppDesign.spaceSm : AppDesign.spaceXl,
+            children: [
+              for (var i = row * columns; i < (row + 1) * columns; i++)
+                Expanded(
+                  child: i < items.length
+                      ? _item(items[i])
+                      : const SizedBox.shrink(),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _item(ConsoleControlItem item) => Builder(
+    key: ValueKey(item.path),
+    builder: (context) {
+      final branch = item.kind == ConsoleControlKind.branch;
+      if (branch || item.kind == ConsoleControlKind.action) {
+        final reason = branch ? item.unavailableReason : _reason(item);
+        return ConsoleKey(
+          label: item.label,
+          // The name at the left, what a tap does at the right.
+          width: double.infinity,
+          trailing: Icon(
+            branch
+                ? Icons.chevron_right
+                : item.choices.length > 1
+                ? Icons.arrow_drop_down
+                : Icons.play_arrow,
+            size: AppDesign.iconSize,
+          ),
+          unavailableReason: reason,
+          onPressed: reason != null
+              ? null
+              : branch
+              ? () => widget.store.open(item.path)
+              : () => _edit(context, item),
+        );
+      }
+      if (_reason(item) != null) {
+        return ConsoleReadoutRow(label: item.label, value: _value(item));
+      }
+      if (item.kind == ConsoleControlKind.boolean) {
+        return ConsoleSwitchRow(
+          label: item.label,
+          value: item.value == true,
+          onChanged: (_) => _edit(context, item),
+        );
+      }
+      return Row(
+        spacing: AppDesign.spaceSm,
+        children: [
+          Expanded(
+            child: ConsoleText(
+              item.label,
+              tone: ConsoleTextTone.muted,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          Expanded(
+            child: Builder(
+              builder: (anchor) => ConsoleKey(
+                label: _value(item),
+                semanticLabel: '${item.label}, ${_value(item)}',
+                expand: true,
+                horizontalPadding: AppDesign.spaceSm,
+                onPressed: () => _edit(anchor, item),
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -240,13 +333,19 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
       builder: (context, _) {
         final palette = ConsolePalette.of(context);
         final store = widget.store;
+        final items = [
+          for (final item in store.items)
+            if (!_missing(item)) item,
+        ];
         return ColoredBox(
           color: palette.page,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: AppDesign.pagePadding,
+                padding: AppDesign.panelPadding.copyWith(
+                  bottom: AppDesign.spaceXs,
+                ),
                 child: Row(
                   children: [
                     Expanded(
@@ -264,6 +363,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                     ),
                     ConsoleIconButton(
                       label: 'Refresh controls',
+                      filled: true,
                       onPressed: store.loading ? null : store.refresh,
                       child: const Icon(Icons.refresh),
                     ),
@@ -275,12 +375,12 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                 store.receipt ?? store.unavailableReason,
                 tone: ConsoleTextTone.muted,
                 padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceLg,
+                  horizontal: AppDesign.spaceMd,
                 ),
               ),
               Expanded(
                 child:
-                    store.items.isEmpty &&
+                    items.isEmpty &&
                         !store.loading &&
                         store.unavailableReason == null
                     ? Center(
@@ -292,56 +392,21 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                           ),
                         ),
                       )
-                    : ListView.separated(
-                        padding: AppDesign.pagePadding,
-                        itemCount: store.items.length,
-                        separatorBuilder: (_, _) =>
-                            Divider(color: palette.linePanel, height: 1),
-                        itemBuilder: (context, index) {
-                          final item = store.items[index];
-                          final branch = item.kind == ConsoleControlKind.branch;
-                          final reason = branch
-                              ? item.unavailableReason
-                              : _reason(item);
-                          return ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: AppDesign.spaceSm,
+                    : LayoutBuilder(
+                        builder: (context, box) => CustomScrollView(
+                          slivers: [
+                            for (final (title, kinds) in _groups)
+                              if ([
+                                    for (final item in items)
+                                      if (kinds(item.kind)) item,
+                                  ]
+                                  case final shown when shown.isNotEmpty)
+                                _group(title, shown, box.maxWidth),
+                            const SliverToBoxAdapter(
+                              child: SizedBox(height: AppDesign.spaceMd),
                             ),
-                            title: Text(
-                              item.label,
-                              style: AppDesign.type(
-                                AppDesign.rowLabel,
-                                color: palette.text,
-                              ),
-                            ),
-                            subtitle: branch
-                                ? (reason == null ? null : Text(reason))
-                                : Text(
-                                    reason == null
-                                        ? _value(item)
-                                        : '${_value(item)}, $reason',
-                                    style: AppDesign.type(
-                                      AppDesign.body,
-                                      color: palette.mutedText,
-                                    ),
-                                  ),
-                            trailing: Icon(
-                              branch
-                                  ? Icons.chevron_right
-                                  : reason != null
-                                  ? Icons.lock_outline
-                                  : item.kind == ConsoleControlKind.action
-                                  ? Icons.play_arrow
-                                  : Icons.edit_outlined,
-                              color: palette.mutedText,
-                            ),
-                            onTap: reason != null
-                                ? null
-                                : branch
-                                ? () => store.open(item.path)
-                                : () => _edit(item),
-                          );
-                        },
+                          ],
+                        ),
                       ),
               ),
             ],

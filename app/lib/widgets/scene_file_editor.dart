@@ -395,7 +395,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
+              ConsoleShrink(child: Text(
                 _source?.name ?? 'Scenes & presets',
                 style: AppDesign.type(
                   AppDesign.sectionTitle,
@@ -403,16 +403,16 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
                 ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-              ),
+              )),
               if (_source case final file?)
-                Text(
+                ConsoleShrink(child: Text(
                   _capturing != null
                       ? 'Reading $_capturing…'
                       : 'Offline · ${report?.processorLabel ?? file.format.label}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppDesign.type(AppDesign.caption, color: p.mutedText),
-                ),
+                )),
             ],
           ),
           actions: [
@@ -642,11 +642,11 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
                     selected: _strip == key,
                     selectedColor: p.accent,
                     selectedTileColor: p.selectionFill,
-                    title: Text(
+                    title: ConsoleShrink(child: Text(
                       label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                    ),
+                    )),
                     onTap: () => setState(() => _strip = key),
                   );
                 },
@@ -685,7 +685,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
               isDense: true,
-              prefixIcon: const Icon(Icons.search),
+              prefixIcon: const ConsoleSearchIcon(),
               hintText: switch (_view) {
                 _View.preserved => 'Search preserved',
                 _View.changes => 'Search edits',
@@ -727,7 +727,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
             vertical: AppDesign.spaceSm,
           ),
           color: p.chip,
-          child: Text(
+          child: ConsoleShrink(child: Text(
             _strips[row['key']]!,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -736,7 +736,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
               color: p.textSecondary,
               weight: FontWeight.w600,
             ),
-          ),
+          )),
         ),
         control,
       ],
@@ -758,7 +758,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
         onTap: () => setState(() {
           _view = tab;
           _search.clear();
-          FocusScope.of(context).unfocus();
+          dropFieldFocus(context);
         }),
         child: Container(
           constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
@@ -768,7 +768,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
               bottom: BorderSide(color: selected ? p.accent : p.line, width: 2),
             ),
           ),
-          child: Text(
+          child: ConsoleShrink(child: Text(
             title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -777,7 +777,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
               color: selected ? p.accent : p.mutedText,
               weight: FontWeight.w600,
             ),
-          ),
+          )),
         ),
       ),
     );
@@ -885,7 +885,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
         onChanged: _busy ? null : change,
       ),
       _ => Expanded(
-        child: Text(
+        child: ConsoleShrink(child: Text(
           _value(field, value),
           textAlign: TextAlign.right,
           maxLines: 1,
@@ -895,7 +895,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
             weight: FontWeight.w600,
             color: changed ? p.accent : p.text,
           ),
-        ),
+        )),
       ),
     };
     final editable = field['kind'] == 'text' || field['kind'] == 'number';
@@ -1069,12 +1069,12 @@ class _FieldDialogState extends State<_FieldDialog> {
       titleWidget: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
+          ConsoleShrink(child: Text(
             widget.strip,
             style: AppDesign.type(AppDesign.caption, color: p.mutedText),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-          ),
+          )),
           Text(
             field['label'] as String,
             style: AppDesign.type(

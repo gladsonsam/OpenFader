@@ -1,13 +1,6 @@
-//! Generic-send destinations: 16 mix buses plus 6 matrices on distinct
-//! canonical slots.
-//!
-//! The engine builds its `SendDestination` rows from
-//! [`send_destination`]; this crate stays dependency-free of the engine.
-//! Slots are 1-based, matching canonical `sendN` ids. Because one global
-//! slot identity cannot mean bus and matrix depending on the source,
-//! matrix destinations live on slots 17..22 (`send17` → matrix 1, …):
-//! input strips serve 1..16 (buses) while bus/main strips serve 17..22
-//! (matrices); anything else is `None` (honestly unavailable).
+//! Where a send goes. Sends 1 to 16 of an input are the buses. Sends 17 to 22 of
+//! a bus or a main mix are matrices 1 to 6, so that one number always means the
+//! same destination.
 
 /// Send slot → `(key, label)`. Slots 1..=16 address bus 1..16, slots
 /// 17..=22 address matrix 1..6; anything else is `None`.

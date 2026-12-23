@@ -14,7 +14,7 @@ use std::sync::{
     Arc, Mutex,
 };
 use std::time::{Duration, Instant};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 /// Exact reply addresses owned by this decoder, including slashless desk
 /// variants. Shared transport never interprets meter IDs or wire layouts.
@@ -33,6 +33,7 @@ const SUBSCRIBED: &[&str] = &[
     "/meters/1",
     "/meters/2",
     "/meters/4",
+    "/meters/9",
     "/meters/16",
 ];
 /// `/meters/5` stream id plus its documented params (doc p. 18):
@@ -91,6 +92,8 @@ struct State {
     inout: Option<Sample>,
     /// `/meters/5`: 27 floats (DCA 1..8 in slots 16..23 under grp 0).
     page5: Option<Sample>,
+    /// `/meters/9`: 32 floats (two sends and two returns of each effect).
+    effects: Option<Sample>,
     /// `/meters/16`: automix dB for ch 1..8.
     automix: Option<(Instant, [f32; 8])>,
 }
@@ -102,6 +105,8 @@ pub(crate) struct Telemetry {
     /// Generation the subscribe tasks were spawned for (`u64::MAX` =
     /// none); makes repeat `subscribe_meters` calls share one task pair.
     tasks_for: AtomicU64,
+    /// Nobody looks at the meters, so their streams are not renewed.
+    resting: watch::Sender<bool>,
 }
 
 impl Default for Telemetry {
@@ -111,13 +116,19 @@ impl Default for Telemetry {
             state: Mutex::new(State::default()),
             hub: broadcast::channel(64).0,
             tasks_for: AtomicU64::new(u64::MAX),
+            resting: watch::channel(false).0,
         }
     }
 }
 
 impl Telemetry {
-    fn current(&self) -> u64 {
+    pub(crate) fn current(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
+    }
+
+    /// Tells when nobody looks at the meters, and when somebody does again.
+    pub(crate) fn resting(&self) -> watch::Receiver<bool> {
+        self.resting.subscribe()
     }
 
     /// Whether this `/meters` stream sent nothing lately.
@@ -130,6 +141,7 @@ impl Telemetry {
             "/meters/2" => level(&state.mixbus),
             "/meters/4" => level(&state.inout),
             "/meters/5" => level(&state.page5),
+            "/meters/9" => level(&state.effects),
             "/meters/16" => state.automix.as_ref().map(|(at, _)| *at),
             _ => return false,
         };
@@ -159,9 +171,20 @@ impl Telemetry {
             state.mixbus = None;
             state.inout = None;
             state.page5 = None;
+            state.effects = None;
             state.automix = None;
         }
     }
+}
+
+/// Effect slots, each with a stereo input and a stereo output meter.
+const FX_SLOTS: u8 = 8;
+
+/// The name of an effect, which its meters start with.
+pub fn fx_target(slot: u8) -> Option<String> {
+    (1..=FX_SLOTS)
+        .contains(&slot)
+        .then(|| format!("fx/{slot:02}"))
 }
 
 /// Stable provider output identities behind `poll_output_meters`.
@@ -169,7 +192,7 @@ impl Telemetry {
 /// (documented strip order, direct mapping) then the physical outputs
 /// from `/meters/4` (structural order, correlation pending → inferred).
 pub(crate) fn output_targets(model: &crate::models::ModelFacts) -> Vec<String> {
-    let mut out = Vec::with_capacity(60);
+    let mut out = Vec::with_capacity(76);
     for n in 1..=16 {
         out.push(format!("bus/{n:02}"));
     }
@@ -192,18 +215,16 @@ pub(crate) fn output_targets(model: &crate::models::ModelFacts) -> Vec<String> {
     for n in 1..=2 {
         out.push(format!("monitor/{n:02}"));
     }
+    for key in (1..=FX_SLOTS).filter_map(fx_target) {
+        out.push(format!("{key}/input"));
+        out.push(format!("{key}/output"));
+    }
     out
 }
 
-/// Validate one level blob: exact content length (`4 + 4*expected`),
-/// LE count-word agreement, then all-LE-f32 samples that are finite and
-/// within [0, 8.0] (documented linear range plus headroom). Wire note:
-/// the doc's BE length word is the OSC blob framing itself (consumed by
-/// the OSC decoder — a `/meters/0` reply is 304 bytes on the wire per
-/// the emulator baseline); the delivered blob content is the LE count
-/// followed by the floats, verified here against `Xprepmeter` shapes
-/// (commit unrecorded). Levels clip to 1.0 for strip frames. Anything else
-/// → `None` (drop the sample, keep the old cache).
+/// Levels from one message: a count and as many floats, all little-endian. A
+/// wrong length or a value outside 0 to 8 drops the message, and what came before
+/// stays. Levels above 1 are cut there.
 pub(crate) fn decode_level_blob(blob: &[u8], expected: usize) -> Option<Vec<f32>> {
     if blob.len() != 4 + expected.checked_mul(4)? {
         return None;
@@ -222,10 +243,8 @@ pub(crate) fn decode_level_blob(blob: &[u8], expected: usize) -> Option<Vec<f32>
     Some(out)
 }
 
-/// Validate a `/meters/16` blob (LE count 48 + 48 words) and extract
-/// the 8 automix gains for ch 1..8 as dB. The 88 linear-gain shorts must
-/// be non-negative (they duplicate m1/m2 GR coverage and are validation
-/// only); the last 8 shorts decode via `log2(gain)*256`.
+/// Automix gains of channels 1 to 8 in dB. They are the last 8 of 96 numbers;
+/// the others repeat the gain reductions and only have to be positive.
 pub(crate) fn decode_m16_automix(blob: &[u8]) -> Option<[f32; 8]> {
     if blob.len() != 4 + 48 * 4 {
         return None;
@@ -248,24 +267,13 @@ pub(crate) fn decode_m16_automix(blob: &[u8]) -> Option<[f32; 8]> {
     Some(db)
 }
 
-/// Meter gains are linear (protocol reference v4.09-02 p.16, unity in the
-/// worked /meters/6 packet; p.19 explicitly confirms the same convention
-/// for packed dynamics gains). Convert attenuation to positive dB.
-/// Zero gain is complete attenuation: use the smallest normal f32 as a
-/// finite logarithm floor. Gains above unity carry no reduction.
+/// Gain reduction in dB from a linear gain (protocol reference v4.09-02 p.16 and
+/// 19). A gain above 1 is no reduction.
 fn gr_db(raw: f32) -> f32 {
     (-20.0 * raw.max(f32::MIN_POSITIVE).log10()).max(0.0)
 }
 
-/// Project the 80-strip frame from validated fresh samples.
-/// `None` when no stream is fresh (unavailable, never fabricated).
-/// Ch inputs prefer `/meters/1` (fall back to `/meters/0`); aux and
-/// fxrtn ride `/meters/0` as eight independent mono strips each (no
-/// stereo folding — the topology is eight separate mono faders per
-/// family); bus/mtx prefer `/meters/2` (fall back to `/meters/0`);
-/// mains ride `/meters/2` (LR folds with max); DCA 1..8 ride
-/// `/meters/5` slots 16..23 (grp 0) and read 0.0 in an otherwise fresh
-/// frame without a fresh m5 (no DCA evidence, never measured).
+/// The values of a message, if it has this many and is new enough.
 fn fresh_sample(sample: &Option<Sample>, len: usize, now: Instant) -> Option<&[f32]> {
     let s = sample.as_ref()?;
     if s.values.len() != len || now.duration_since(s.at) > METER_STALE_AFTER {
@@ -274,15 +282,10 @@ fn fresh_sample(sample: &Option<Sample>, len: usize, now: Instant) -> Option<&[f
     Some(&s.values)
 }
 
-/// Project the 80-strip frame from validated fresh samples.
-/// `None` when no stream is fresh (unavailable, never fabricated).
-/// Ch inputs prefer `/meters/1` (fall back to `/meters/0`); aux and
-/// fxrtn ride `/meters/0` as eight independent mono strips each (no
-/// stereo folding — the topology is eight separate mono faders per
-/// family); bus/mtx prefer `/meters/2` (fall back to `/meters/0`);
-/// mains ride `/meters/2` (LR folds with max); DCA 1..8 ride
-/// `/meters/5` slots 16..23 (grp 0) and read 0.0 in an otherwise fresh
-/// frame without a fresh m5 (no DCA evidence, never measured).
+/// One level for each strip from the newest messages, or `None` if all are old.
+/// Channels, buses and matrices have a message of their own, and the overview in
+/// `/meters/0` steps in for it. The louder side counts for the main mix. A DCA
+/// reads 0 while its message is missing.
 fn project_frame(state: &State, now: Instant) -> Option<MeterFrame> {
     let page0 = fresh_sample(&state.page0, 70, now);
     let chan = fresh_sample(&state.chan, 96, now);
@@ -352,10 +355,15 @@ impl X32Driver {
         )
     }
 
-    /// Subscribe to the meter broadcast, arming the documented `/meters` streams (bare ids plus `/meters/5`
-    /// chn 0 / grp 0 for DCA) plus the 8 s renewal and the strict drain task.
-    /// Idempotent per connection: repeat calls share the task pair.
-    /// Fails when not connected (never a phantom subscription).
+    /// Nobody looks at the meters now, or somebody does again.
+    pub fn rest_meters(&self, rest: bool) {
+        self.telemetry
+            .resting
+            .send_if_modified(|now| std::mem::replace(now, rest) != rest);
+    }
+
+    /// Ask the mixer for its meters and receive them. All callers on one
+    /// connection share the tasks that renew and read the streams.
     pub(crate) async fn telemetry_subscribe(
         &self,
     ) -> anyhow::Result<broadcast::Receiver<MeterFrame>> {
@@ -508,7 +516,8 @@ impl X32Driver {
     /// empty frames mean supported-but-unavailable, never fake levels.
     /// Bus/mtx/main frames carry `/meters/2` levels plus output GR;
     /// physical-out/P16/AES/monitor frames carry `/meters/4` levels
-    /// (structural order, correlation pending → inferred, no GR).
+    /// (structural order, correlation pending → inferred, no GR). The effects
+    /// have `/meters/9`: what goes in and what comes back, left and right.
     pub(crate) fn telemetry_output_snapshot(&self) -> OutputMeterSnapshot {
         let model = self.model_facts();
         let gen = self.telemetry.current();
@@ -600,7 +609,38 @@ impl X32Driver {
                 push(&mut snap, format!("monitor/{:02}", i + 1), v[80 + i]);
             }
         }
+        if let Some(v) = fresh_sample(&state.effects, 32, now) {
+            if let Some(s) = &state.effects {
+                snap.age_ms = snap.age_ms.max(now.duration_since(s.at).as_millis() as u64);
+            }
+            for (slot, levels) in (1..=FX_SLOTS).zip(v.as_chunks::<4>().0) {
+                let Some(key) = fx_target(slot) else { continue };
+                for (tap, pair) in [("input", &levels[..2]), ("output", &levels[2..])] {
+                    snap.frames.push(OutputMeterFrame {
+                        target: format!("{key}/{tap}"),
+                        levels: pair.to_vec(),
+                        inferred: false,
+                        compressor_gr: None,
+                    });
+                }
+            }
+        }
         snap
+    }
+
+    /// The louder side of what each effect sends back, by slot. `None` while the
+    /// mixer sends no level for it.
+    pub fn fx_return_levels(&self) -> Vec<(u8, Option<f32>)> {
+        let state = self.telemetry.state.lock().unwrap();
+        let sample = (state.generation == self.telemetry.current())
+            .then(|| fresh_sample(&state.effects, 32, Instant::now()))
+            .flatten();
+        (1..=FX_SLOTS)
+            .map(|slot| {
+                let at = usize::from(slot - 1) * 4;
+                (slot, sample.map(|v| v[at + 2].max(v[at + 3])))
+            })
+            .collect()
     }
 }
 
@@ -632,12 +672,13 @@ fn ingest_meter_message(
         2 => state.mixbus = decode_level_blob(blob, 49).map(|v| Sample { at, values: v }),
         4 => state.inout = decode_level_blob(blob, 82).map(|v| Sample { at, values: v }),
         5 => state.page5 = decode_level_blob(blob, 27).map(|v| Sample { at, values: v }),
+        9 => state.effects = decode_level_blob(blob, 32).map(|v| Sample { at, values: v }),
         16 => {
             state.automix = decode_m16_automix(blob).map(|db| (at, db));
         }
         // Subscribed nothing else; an unexpected id is ignored, never
-        // guessed at (m6 selected-channel taps and m15 RTA stay
-        // unavailable: no documented strip/selector map).
+        // guessed at (the m6 selected-channel taps have no
+        // documented strip map; `rta` reads m15).
         _ => return None,
     }
     drop(state);
@@ -687,17 +728,25 @@ async fn meter_renewal_task(session: Arc<OscSession>, tele: Arc<Telemetry>, gen:
     for args in subscribe_requests() {
         let _ = session.send(METER_REQUEST, args).await;
     }
+    let mut resting = tele.resting.subscribe();
     let mut renewed = Instant::now();
     let mut ticker = keepalive_ticker(METER_ASK_AGAIN);
     // The ticker fires immediately; consume it so the first look
     // lands one full interval after the initial subscribe.
     ticker.tick().await;
     loop {
-        ticker.tick().await;
+        // Somebody looks again, and the meters come back at once.
+        let turned = tokio::select! {
+            _ = ticker.tick() => false,
+            Ok(()) = resting.changed() => true,
+        };
         if tele.generation.load(Ordering::Acquire) != gen {
             break;
         }
-        let due = renewed.elapsed() >= METER_RENEW_INTERVAL;
+        if *resting.borrow() {
+            continue;
+        }
+        let due = turned || renewed.elapsed() >= METER_RENEW_INTERVAL;
         if due {
             renewed = Instant::now();
         }

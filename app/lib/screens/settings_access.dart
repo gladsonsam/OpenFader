@@ -51,111 +51,85 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
         color: palette.text);
     final detailStyle = AppDesign.text(
         family: AppDesign.font, size: AppDesign.body, color: palette.mutedText, height: 1.4);
+    Widget key(String label, VoidCallback? onPressed) => ConsoleKey(
+        label: label, expand: true, onPressed: _saving ? null : onPressed);
     return DefaultTextStyle(
       style: AppDesign.text(family: AppDesign.font, color: palette.text, size: AppDesign.controlLabel),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (widget.store.serverAccessSummary case final summary?) ...[
+      child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: AppDesign.spaceMd,
+          children: [
+        if (widget.store.serverAccessSummary case final summary?)
           Text(summary, style: detailStyle.copyWith(color: palette.text)),
-          const SizedBox(height: 16),
-        ],
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-              color: palette.panel,
-              border: Border.all(color: palette.line),
-              borderRadius: BorderRadius.circular(10)),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Icon(locked ? Icons.lock_outline : Icons.lock_open_outlined,
-                  size: 20, color: palette.mutedText),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: Text(locked ? 'Limits locked' : 'Limits unlocked',
-                      style: titleStyle)),
-              ConsoleButton(
-                label: locked ? 'Unlock' : 'Lock',
-                onPressed: _saving
-                    ? null
-                    : () {
-                        if (locked) {
-                          _passcode(AccessPasscodeAction.unlock);
-                        } else if (widget.store.accessHasPasscode) {
-                          _run(widget.store.lockAccess);
-                        } else {
-                          _passcode(AccessPasscodeAction.set);
-                        }
-                      },
-              ),
-            ]),
-            if (!locked && widget.store.accessHasPasscode) ...[
-              const SizedBox(height: 8),
-              ConsoleActionGroup(children: [
-                ConsoleButton(
-                    label: 'Change passcode',
-                    variant: ConsoleButtonVariant.quiet,
-                    onPressed: _saving
-                        ? null
-                        : () => _passcode(AccessPasscodeAction.change)),
-                ConsoleButton(
-                    label: 'Remove passcode',
-                    variant: ConsoleButtonVariant.quiet,
-                    onPressed: _saving
-                        ? null
-                        : () => _passcode(AccessPasscodeAction.remove)),
-              ]),
-            ],
-          ]),
-        ),
-        const SizedBox(height: 28),
-        Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              Text('Restrict controls', style: titleStyle),
-              ConsoleActionGroup(children: [
-                ConsoleButton(
-                    label: 'Restrict all',
-                    onPressed: _saving || locked
-                        ? null
-                        : () =>
-                            _run(() => widget.store.setAllAccessBlocked(true))),
-                ConsoleButton(
-                    label: 'Clear all',
-                    onPressed: _saving || locked
-                        ? null
-                        : () =>
-                            _run(() => widget.store.setAllAccessBlocked(false))),
-              ]),
-            ]),
-        ConsoleFeedback(message: _error),
-        const SizedBox(height: 12),
-        for (final option in options) ...[
-          Tooltip(
-            message: option.coverage,
-            child: ConsolePreferenceRow(
-              label: option.label,
-              description: option.available ? null : 'Not currently available',
-              trailing: ConsoleSwitch(
-                label: option.label,
-                value: blocked.contains(option.key),
-                onChanged: _saving ||
-                        locked ||
-                        (!option.available && !blocked.contains(option.key))
-                    ? null
-                    : (value) => _run(
-                        () => widget.store.setAccessBlocked(option.key, value)),
-              ),
-            ),
+        ConsoleGroup(
+          title: locked ? 'Limits locked' : 'Limits unlocked',
+          end: ConsoleKey(
+            label: locked ? 'Unlock' : 'Lock',
+            icon: locked ? Icons.lock_open_outlined : Icons.lock_outline,
+            onPressed: _saving
+                ? null
+                : () {
+                    if (locked) {
+                      _passcode(AccessPasscodeAction.unlock);
+                    } else if (widget.store.accessHasPasscode) {
+                      _run(widget.store.lockAccess);
+                    } else {
+                      _passcode(AccessPasscodeAction.set);
+                    }
+                  },
           ),
-          Divider(height: 1, color: palette.line),
-        ],
-        const SizedBox(height: 20),
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          childrenPadding: const EdgeInsets.only(bottom: 16),
+          children: [
+            if (!locked && widget.store.accessHasPasscode)
+              ConsoleKeys(children: [
+                key('Change passcode',
+                    () => _passcode(AccessPasscodeAction.change)),
+                key('Remove passcode',
+                    () => _passcode(AccessPasscodeAction.remove)),
+              ]),
+          ],
+        ),
+        ConsoleGroup(title: 'Restrict controls', children: [
+          if (_error != null) ConsoleFeedback(message: _error),
+          ConsoleKeys(children: [
+            key(
+                'Restrict all',
+                locked
+                    ? null
+                    : () => _run(() => widget.store.setAllAccessBlocked(true))),
+            key(
+                'Clear all',
+                locked
+                    ? null
+                    : () => _run(() => widget.store.setAllAccessBlocked(false))),
+          ]),
+          ConsoleSectionColumn(children: [
+            for (final option in options)
+              Tooltip(
+                message: option.coverage,
+                child: ConsolePreferenceRow(
+                  inset: 0,
+                  label: option.label,
+                  description:
+                      option.available ? null : 'Not currently available',
+                  trailing: ConsoleSwitch(
+                    label: option.label,
+                    value: blocked.contains(option.key),
+                    onChanged: _saving ||
+                            locked ||
+                            (!option.available && !blocked.contains(option.key))
+                        ? null
+                        : (value) => _run(() =>
+                            widget.store.setAccessBlocked(option.key, value)),
+                  ),
+                ),
+              ),
+          ]),
+        ]),
+        ConsoleSections(children: [ExpansionTile(
+          tilePadding:
+              const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+          childrenPadding: const EdgeInsets.fromLTRB(AppDesign.spaceMd, 0,
+              AppDesign.spaceMd, AppDesign.spaceMd),
           title: Text('About access limits', style: titleStyle),
           children: [
             Text(
@@ -165,7 +139,7 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
                 'Limits do not cover master routing beyond advertised output patches, oscillator, presets or shows as separate families, mute/view groups, group assignment, Masters, Overview, Devices, Settings or I/O Patchbay. Input routing covers advertised patches and source controls. Mic preamps cover input gain and 48V; trim and polarity are separate. Output patching covers advertised physical and USB send patches. Destination limits include advertised patch endpoints; individual limits require identified destinations. Stereo pairing follows the mixer’s reported pairs and link state. Input faders and group actions can still affect limited outputs; this is not mix isolation.',
                 style: detailStyle),
           ],
-        ),
+        )]),
       ]),
     );
   }

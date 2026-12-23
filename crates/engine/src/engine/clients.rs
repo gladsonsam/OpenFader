@@ -144,6 +144,10 @@ impl Engine {
                         meter_batches: false,
                         strip_params: false,
                         output_levels: false,
+                        destination_changes: false,
+                        binary_outputs: false,
+                        joined_params: false,
+                        quiet: false,
                         caps_full: false,
                     },
                 );
@@ -198,6 +202,9 @@ impl Engine {
                     if let Some(event) = self.known_load() {
                         Self::push_to(entry, SharedEvent::new(event));
                     }
+                } else {
+                    // The newcomer has no controls that a change could name.
+                    sync.destination_extras = None;
                 }
                 // Remember the emitted native view so the ticker stays quiet until it
                 // changes. A push landing between the sample above and
@@ -262,14 +269,14 @@ impl Engine {
             // ordinary push delivery. Hydrate within the existing 5s budget;
             // unknowns remain absent if that budget is spent.
             let epoch = self.connection_gen.load(Ordering::Acquire);
-            let mut lease = self.key_listen.lock().await;
+            let lane = self.signal_lane().await;
             if epoch != self.connection_gen.load(Ordering::Acquire)
                 || !self.can_snapshot_desk()
                 || !self.has_client(client_id)
             {
                 return;
             }
-            self.finish_key_listen(&mut lease, None).await;
+            self.finish_key_listen(&lane).await;
             let handoff = self.live_edits.handoff().await;
             let generation = self.invalidate_connection();
             drop(handoff);
@@ -281,7 +288,7 @@ impl Engine {
                 row.params.clear();
             }
             self.hydrating.store(generation, Ordering::Release);
-            drop(lease);
+            drop(lane);
             if let Err(error) = self.active_drv().refresh_streams().await {
                 openfader_core::diagnostic!("engine: resume stream renewal failed: {error}");
             }
@@ -360,6 +367,8 @@ impl Engine {
             if let Some(frame) = self.group_mutes_message(generation) {
                 self.unicast(client_id, frame);
             }
+        } else {
+            sync.destination_extras = None;
         }
         drop(sync);
         self.record_native_view();
@@ -400,6 +409,12 @@ impl Engine {
                 allow_select: policy.allow_shared_change().is_ok(),
                 max_fader: policy.max_fader.unwrap_or(0.0),
                 own_mixes: policy.own_mixes.iter().copied().collect(),
+                destinations: policy
+                    .allowed_strips
+                    .as_ref()
+                    .map(|_| policy.destinations.iter().cloned().collect()),
+                own_destinations: policy.own_destinations.iter().cloned().collect(),
+                hidden_strips: entry.hidden_strips(),
             }),
         );
         self.notify.notify_one();
@@ -422,10 +437,14 @@ impl Engine {
         if let Some(client) = self.clients.write().unwrap().get_mut(id) {
             client.grant = None;
         }
+        if self.apply_sight(id, None) {
+            self.show_again(id);
+        }
         self.replace_client_policy(id, policy)
     }
 
     pub(super) fn replace_client_policy(&self, id: &str, policy: Policy) -> bool {
+        let may_signal = policy.allow_master().is_ok();
         let released = {
             let mut clients = self.clients.write().unwrap();
             let Some(entry) = clients.get_mut(id) else {
@@ -459,6 +478,9 @@ impl Engine {
             });
             before != locks.len()
         };
+        if !may_signal {
+            self.revoke_signals(id);
+        }
         if released {
             self.broadcast(self.locks_message_inner());
         }

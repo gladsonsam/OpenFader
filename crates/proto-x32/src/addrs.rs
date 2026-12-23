@@ -39,10 +39,10 @@ pub const X32_TOPOLOGY: [StripFamily; 8] = [
     StripFamily {
         key: "fxrtn",
         kind: StripKind::Ret,
-        label: "FxRtn 1-8",
+        label: "FX returns 1-8",
         first: 40,
         count: 8,
-        name_prefix: "FxRtn",
+        name_prefix: "FX",
         color_default: 6,
     },
     StripFamily {

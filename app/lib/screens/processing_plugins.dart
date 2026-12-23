@@ -8,7 +8,8 @@ class _PluginEntry extends StatelessWidget {
   final bool narrow;
   const _PluginEntry({required this.onTap, this.narrow = false});
 
-  static const height = AppDesign.controlHeight + AppDesign.spaceSm;
+  static double heightOf(BuildContext context) =>
+      ConsoleSectionRow.heightOf(context);
 
   @override
   Widget build(BuildContext context) {
@@ -18,11 +19,10 @@ class _PluginEntry extends StatelessWidget {
       size: AppDesign.iconSize,
       color: palette.mutedText,
     );
-    final name = ConsoleText(
+    const name = ConsoleText(
       'Plugins',
-      role: narrow ? ConsoleTextRole.body : ConsoleTextRole.sectionTitle,
+      role: ConsoleTextRole.controlLabel,
       weight: FontWeight.w600,
-      tone: ConsoleTextTone.muted,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     );
@@ -31,40 +31,41 @@ class _PluginEntry extends StatelessWidget {
       excludeSemantics: true,
       label: 'Plugins of this channel',
       onTap: onTap,
-      child: SizedBox(
-        height: narrow ? null : height,
-        child: Material(
-          color: narrow ? palette.navigationTile : palette.tileBg,
-          shape: narrow
-              ? null
-              : RoundedRectangleBorder(
-                  borderRadius: AppDesign.radius,
-                  side: BorderSide(color: palette.tileBorder),
+      child: narrow
+          ? Material(
+              color: palette.navigationTile,
+              child: InkWell(
+                onTap: onTap,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  spacing: AppDesign.spaceSm,
+                  children: [name, icon],
                 ),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: narrow ? null : AppDesign.radius,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppDesign.spaceSm,
               ),
-              child: narrow
-                  ? Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      spacing: AppDesign.spaceSm,
-                      children: [name, icon],
-                    )
-                  : Row(
-                      spacing: AppDesign.spaceSm,
-                      children: [
-                        icon,
-                        Expanded(child: name),
-                      ],
+            )
+          // Not a part of the mixer, so on a surface of its own.
+          : ConsoleSections(
+              children: [
+                SizedBox(
+                  height: heightOf(context),
+                  child: InkWell(
+                    onTap: onTap,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppDesign.spaceMd,
+                      ),
+                      child: Row(
+                        spacing: AppDesign.spaceSm,
+                        children: [
+                          Expanded(child: name),
+                          icon,
+                        ],
+                      ),
                     ),
+                  ),
+                ),
+              ],
             ),
-          ),
-        ),
-      ),
     );
   }
 }

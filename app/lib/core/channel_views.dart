@@ -870,6 +870,20 @@ class ChannelDynamicsMetersVm {
       this.compIn,
       this.compReduction,
       this.compOut});
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChannelDynamicsMetersVm &&
+      gateIn == other.gateIn &&
+      gateReduction == other.gateReduction &&
+      gateOut == other.gateOut &&
+      compIn == other.compIn &&
+      compReduction == other.compReduction &&
+      compOut == other.compOut;
+
+  @override
+  int get hashCode => Object.hash(
+      gateIn, gateReduction, gateOut, compIn, compReduction, compOut);
 }
 
 /// Dynamics snapshot for one gate or comp section.

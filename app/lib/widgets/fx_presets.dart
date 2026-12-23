@@ -9,7 +9,11 @@ import 'inline_feedback.dart';
 class FxPresetActions extends StatelessWidget {
   final FxPresetStore store;
   final String target;
-  const FxPresetActions({super.key, required this.store, required this.target});
+  const FxPresetActions({
+    super.key,
+    required this.store,
+    required this.target,
+  });
 
   Future<void> _open(BuildContext anchor) async {
     final captured = store.captureFxPresetTarget(target);
@@ -20,37 +24,46 @@ class FxPresetActions extends StatelessWidget {
       );
       return;
     }
+    // An effect without values has nothing to keep.
+    final keeps = captured.slot?.fields.isEmpty != true;
+    // Not every algorithm has a known start.
+    final resets =
+        captured.canReset &&
+        (captured.slot != null ? keeps : store.resetFxError(captured) == null);
     final action = await showAnchoredMenu<String>(anchor, [
-      PopupMenuItem(
-        value: 'store',
-        enabled: store.fxPresetCaptureError(captured) == null,
-        child: Tooltip(
-          message: store.fxPresetCaptureError(captured) ?? '',
-          child: const Text('Store'),
+      if (keeps)
+        PopupMenuItem(
+          value: 'store',
+          enabled: store.fxPresetCaptureError(captured) == null,
+          child: Tooltip(
+            message: store.fxPresetCaptureError(captured) ?? '',
+            child: const Text('Store'),
+          ),
         ),
-      ),
       const PopupMenuItem(value: 'library', child: Text('Recall / Manage')),
-      PopupMenuItem(
-        value: 'copy',
-        enabled: store.fxPresetCaptureError(captured) == null,
-        child: Tooltip(
-          message: store.fxPresetCaptureError(captured) ?? '',
-          child: const Text('Copy'),
+      if (keeps)
+        PopupMenuItem(
+          value: 'copy',
+          enabled: store.fxPresetCaptureError(captured) == null,
+          child: Tooltip(
+            message: store.fxPresetCaptureError(captured) ?? '',
+            child: const Text('Copy'),
+          ),
         ),
-      ),
       PopupMenuItem(
         value: 'paste',
         enabled: store.canPasteFxPreset(captured),
         child: const Text('Paste'),
       ),
-      PopupMenuItem<String>(
-        value: 'reset',
-        enabled: store.resetFxError(captured) == null,
-        child: Tooltip(
-          message: store.resetFxError(captured) ?? 'Reset this FX slot.',
-          child: const Text('Reset'),
+      if (resets)
+        PopupMenuItem<String>(
+          value: 'reset',
+          enabled: store.resetFxError(captured) == null,
+          child: Tooltip(
+            message: store.resetFxError(captured) ?? 'Reset this FX slot.',
+            child: const Text('Reset'),
+          ),
         ),
-      ),
     ]);
     if (!anchor.mounted || action == null) return;
     final changed = store.fxPresetTargetError(captured);
@@ -143,9 +156,11 @@ class FxPresetActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Builder(
-    builder: (anchor) => ConsoleButton(
+    builder: (anchor) => ConsoleKey(
       label: 'Presets',
       icon: Icons.folder_open,
+      expand: true,
+      horizontalPadding: AppDesign.spaceSm,
       onPressed: () => _open(anchor),
     ),
   );

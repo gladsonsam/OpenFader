@@ -64,6 +64,9 @@ typedef SpectrumSourceView = ({
 });
 typedef SpectrumSourceOption = ({int ch, String key, String label, String name});
 
+/// A value on its way to the mixer, with the range it was set in.
+typedef SentParam = ({double value, Map<String, dynamic>? metadata});
+
 // Implemented by the shell over the engine or a fixture sim.
 abstract class ChannelStore extends ChangeNotifier
     implements ChannelNameStore, ProcessorPresetStore, KeyListenStore {
@@ -91,6 +94,9 @@ abstract class ChannelStore extends ChangeNotifier
   // --- param plane (echo-confirmed reads, caps gating) ---
   double? paramNum(String leaf);
   bool? paramBool(String leaf);
+
+  /// What was sent once, until the mixer answers or does not in time.
+  SentParam? sentParam(String leaf) => null;
   bool supports(String leaf);
   String? localAccessMessage(String leaf) => null;
 
@@ -107,6 +113,10 @@ abstract class ChannelStore extends ChangeNotifier
 
   // --- live feeds (80 ms loop target) ---
   ValueNotifier<double> get levelDb;
+
+  /// [levelDb] where the mixer reads it after the preamp and before the fader,
+  /// so that it answers to the gain. Else null.
+  ValueListenable<double>? get inputLevelDb => null;
   ValueNotifier<List<double>> get spectrum;
   ValueListenable<AudioSpectrumFrame?> get audioSpectrum =>
       const AlwaysStoppedAnimation<AudioSpectrumFrame?>(null);
@@ -248,7 +258,10 @@ abstract class ChannelStore extends ChangeNotifier
 class ChannelFocus {
   final String title;
   final String label;
-  final String? compactLabel;
+
+  /// What the bar calls the control, and the same for a narrow place. Without
+  /// them it is the title with the label, or the label alone.
+  final String? fullLabel, compactLabel;
   /// False when the control no longer describes the selected signal path.
   final bool Function()? matchesTarget;
   final String Function() text;
@@ -276,6 +289,7 @@ class ChannelFocus {
   ChannelFocus get forTyping => ChannelFocus(
     title: title,
     label: label,
+    fullLabel: fullLabel,
     compactLabel: compactLabel,
     matchesTarget: matchesTarget,
     text: text,
@@ -295,6 +309,7 @@ class ChannelFocus {
     this.typing = false,
     required this.title,
     required this.label,
+    this.fullLabel,
     this.compactLabel,
     this.matchesTarget,
     required this.text,
@@ -319,6 +334,10 @@ class ChannelPage extends StatefulWidget {
   final Widget? mixerControls;
   final ValueNotifier<ChannelFocus?>? controlFocus;
 
+  /// The page has its own menu and [mixerControls] a sidebar. Without them a
+  /// [ChannelTabMenu] stands beside the page.
+  final bool rail;
+
   /// Positive steps select the next channel in the shell's bank/layer order.
   final ValueChanged<int>? onChannelStep;
 
@@ -330,6 +349,7 @@ class ChannelPage extends StatefulWidget {
     required this.stripKey,
     required this.store,
     this.mixerControls,
+    this.rail = true,
     this.controlFocus,
     this.onChannelStep,
     this.onPlugins,
@@ -340,20 +360,25 @@ class ChannelPage extends StatefulWidget {
 }
 
 class _ChannelPageState extends State<ChannelPage> {
-  double _motionDirection = 1;
-  Axis _motionAxis = Axis.vertical;
   final _swipePointers = <int>{};
   bool _swipeMultiTouch = false;
   double _swipeDistance = 0;
   ChannelTab? _swipeTab;
   String? _swipeStripKey;
   int? _swipeEpoch;
+  String? _stepStripKey;
+  int? _stepEpoch;
   VelocityTracker? _swipeVelocity;
   Offset _swipeOrigin = Offset.zero;
   bool _scrollGesture = false;
   int _swipeSequence = 0;
-  final _swipeFeedback = ValueNotifier<Offset>(Offset.zero);
   final _contentScroll = ScrollController();
+
+  /// Counts the processors opened by a swipe. Each of them starts at its top.
+  int _swipedPages = 0;
+
+  /// This drag has already opened the next channel.
+  bool _stepped = false;
   double _edgeSwipeDistance = 0;
   bool _scrollStartedAtTop = false, _scrollStartedAtBottom = false;
 
@@ -372,7 +397,6 @@ class _ChannelPageState extends State<ChannelPage> {
       if (_swipeTab != null) {
         _swipeTab = null;
         _swipeMultiTouch = true;
-        _swipeFeedback.value = Offset.zero;
       }
       _focus.value = null;
       widget.store.cmdFocus();
@@ -381,7 +405,6 @@ class _ChannelPageState extends State<ChannelPage> {
 
   @override
   void dispose() {
-    _swipeFeedback.dispose();
     _contentScroll.dispose();
     if (widget.controlFocus == null) _focus.dispose();
     super.dispose();
@@ -390,13 +413,7 @@ class _ChannelPageState extends State<ChannelPage> {
   void _switchTab(ChannelStore store, ChannelTab tab) {
     if (tab == store.tab) return;
     _stopContentScroll();
-    _motionAxis = Axis.vertical;
-    // Advancing brings the next processor in from below on an up swipe.
-    _motionDirection = tab.index >= store.tab.index ? 1 : -1;
-    store.setTab(tab);
-    _focus.value = tab == ChannelTab.eq
-        ? eqFreqFocus(store, store.eq.selectedBand)
-        : null;
+    _openTab(store, _focus, tab);
   }
 
   ChannelTab _navigationTab(ChannelStore store) =>
@@ -409,58 +426,68 @@ class _ChannelPageState extends State<ChannelPage> {
     }
   }
 
-  void _finishSwipe(
-    ChannelStore store,
-    Axis axis,
-    double distance,
-    double velocity, {
-    bool flickOnly = false,
-  }) {
+  static bool _flick(double distance, double velocity) =>
+      distance.abs() >= AppDesign.pageFlingDistance &&
+      velocity.abs() >= AppDesign.pageFlingVelocity &&
+      velocity.sign == distance.sign;
+
+  /// Swipe up at the end of a page for the next processor, down at its start
+  /// for the one before. The first and the last do not wrap.
+  void _finishSwipe(ChannelStore store, double distance, double velocity) {
     if (!mounted) return;
     final start = _swipeTab;
     _swipeTab = null;
     _edgeSwipeDistance = 0;
-    _swipeFeedback.value = Offset.zero;
     if (_swipeMultiTouch ||
         start == null ||
         _navigationTab(store) != start ||
         store.stripKey != _swipeStripKey ||
-        store.connectionEpoch != _swipeEpoch) {
-      return;
-    }
-    final flick =
-        distance.abs() >= AppDesign.pageFlingDistance &&
-        velocity.abs() >= AppDesign.pageFlingVelocity &&
-        velocity.sign == distance.sign;
-    if (!flick && (flickOnly || distance.abs() < AppDesign.pageSwipeDistance)) {
-      return;
-    }
-    if (axis == Axis.horizontal) {
-      _stopContentScroll();
-      _motionAxis = Axis.horizontal;
-      _motionDirection = distance < 0 ? 1 : -1;
-      widget.onChannelStep?.call(distance < 0 ? 1 : -1);
+        store.connectionEpoch != _swipeEpoch ||
+        distance.abs() < AppDesign.pageSwipeDistance &&
+            !_flick(distance, velocity)) {
       return;
     }
     final tabs = _availableTabs(store);
     final index = tabs.indexOf(start);
     if (index < 0) return;
-    // Swipe up to advance through processors, down to return to the previous
-    // processor. Boundaries stop rather than wrapping.
     final next = index + (distance < 0 ? 1 : -1);
-    if (next >= 0 && next < tabs.length) _switchTab(store, tabs[next]);
+    if (next < 0 || next >= tabs.length) return;
+    _swipedPages++;
+    _switchTab(store, tabs[next]);
   }
 
-  void _previewSwipe(Axis axis, double distance) {
-    if (!mounted || _swipeMultiTouch || _swipeTab == null) return;
-    final shift = (distance * AppDesign.pageDragFeedback).clamp(
-      -AppDesign.pageSwipeDistance,
-      AppDesign.pageSwipeDistance,
-    );
-    _swipeFeedback.value = axis == Axis.horizontal
-        ? Offset(shift, 0)
-        : Offset(0, shift);
+  void _startStep(ChannelStore store) {
+    _swipeDistance = 0;
+    _stepped = false;
+    _stepStripKey = store.stripKey;
+    _stepEpoch = store.connectionEpoch;
   }
+
+  /// The next channel opens as soon as the finger has gone far enough, once in
+  /// a drag.
+  void _dragStep(ChannelStore store, double delta) {
+    _swipeDistance += delta;
+    if (_swipeDistance.abs() >= AppDesign.pageSwipeDistance) _step(store);
+  }
+
+  void _endStep(ChannelStore store, double velocity) {
+    if (_flick(_swipeDistance, velocity)) _step(store);
+  }
+
+  void _step(ChannelStore store) {
+    if (_stepped ||
+        _swipePointers.length > 1 ||
+        store.stripKey != _stepStripKey ||
+        store.connectionEpoch != _stepEpoch) {
+      return;
+    }
+    _stepped = true;
+    _stopContentScroll();
+    widget.onChannelStep?.call(_swipeDistance < 0 ? 1 : -1);
+  }
+
+  /// A page that is longer by no more than its margin has nothing to scroll to.
+  static const _scrollRest = AppDesign.spaceMd;
 
   bool _trackScrollEdge(ScrollNotification notification) {
     if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
@@ -468,8 +495,8 @@ class _ChannelPageState extends State<ChannelPage> {
     }
     if (notification is ScrollStartNotification &&
         notification.dragDetails != null) {
-      _scrollStartedAtTop = notification.metrics.extentBefore <= .5;
-      _scrollStartedAtBottom = notification.metrics.extentAfter <= .5;
+      _scrollStartedAtTop = notification.metrics.extentBefore <= _scrollRest;
+      _scrollStartedAtBottom = notification.metrics.extentAfter <= _scrollRest;
       _edgeSwipeDistance = 0;
     }
     final details = switch (notification) {
@@ -480,17 +507,16 @@ class _ChannelPageState extends State<ChannelPage> {
     if (details == null || _swipeMultiTouch || _swipeTab == null) return false;
     _scrollGesture = true;
     final delta = details.delta.dy;
-    // A deliberate outward drag at a boundary can navigate at any speed.
-    // Within a long page only a fast flick navigates; slow drags still scroll.
+    // Only a drag that starts where there is nothing more to scroll turns the
+    // page. One that ends there has only scrolled.
     final outward =
         (_scrollStartedAtTop &&
-            notification.metrics.extentBefore <= .5 &&
+            notification.metrics.extentBefore <= _scrollRest &&
             delta > 0) ||
         (_scrollStartedAtBottom &&
-            notification.metrics.extentAfter <= .5 &&
+            notification.metrics.extentAfter <= _scrollRest &&
             delta < 0);
     _edgeSwipeDistance = outward ? _edgeSwipeDistance + delta : 0;
-    if (outward) _previewSwipe(Axis.vertical, _edgeSwipeDistance);
     return false;
   }
 
@@ -501,7 +527,6 @@ class _ChannelPageState extends State<ChannelPage> {
       _swipeSequence++;
       _swipeOrigin = event.position;
       _scrollGesture = false;
-      _swipeFeedback.value = Offset.zero;
       _swipeTab = _navigationTab(store);
       _swipeStripKey = store.stripKey;
       _swipeEpoch = store.connectionEpoch;
@@ -514,7 +539,6 @@ class _ChannelPageState extends State<ChannelPage> {
     _swipePointers.add(event.pointer);
     if (_swipePointers.length > 1) {
       _swipeMultiTouch = true;
-      _swipeFeedback.value = Offset.zero;
     }
   }
 
@@ -527,11 +551,10 @@ class _ChannelPageState extends State<ChannelPage> {
       _swipeVelocity?.addPosition(event.timeStamp, event.position);
     }
     final travel = event.position - _swipeOrigin;
-    final distance = _edgeSwipeDistance != 0 ? _edgeSwipeDistance : travel.dy;
+    final distance = _edgeSwipeDistance;
     final velocity = _swipeVelocity?.getVelocity().pixelsPerSecond.dy ?? 0;
     final sequence = _swipeSequence;
     final scroll = _scrollGesture && travel.dy.abs() > travel.dx.abs();
-    final flickOnly = _edgeSwipeDistance == 0;
     _swipePointers.remove(event.pointer);
     // Let child recognizers finish their edit or scroll before replacing a
     // page. Never complete an old gesture after a newer pointer has started.
@@ -540,16 +563,9 @@ class _ChannelPageState extends State<ChannelPage> {
         return;
       }
       if (scroll) {
-        _finishSwipe(
-          store,
-          Axis.vertical,
-          distance,
-          velocity,
-          flickOnly: flickOnly,
-        );
+        _finishSwipe(store, distance, velocity);
       } else {
         _swipeTab = null;
-        _swipeFeedback.value = Offset.zero;
       }
     });
   }
@@ -559,13 +575,6 @@ class _ChannelPageState extends State<ChannelPage> {
   Widget _stripSwipe(ChannelStore store) {
     final step = widget.onChannelStep;
     if (step == null) return widget.mixerControls ?? const SizedBox.shrink();
-    void shift(double by) => _swipeFeedback.value = Offset(
-      (by * AppDesign.pageDragFeedback).clamp(
-        -AppDesign.pageSwipeDistance,
-        AppDesign.pageSwipeDistance,
-      ),
-      0,
-    );
     return Semantics(
       container: true,
       customSemanticsActions: {
@@ -574,34 +583,11 @@ class _ChannelPageState extends State<ChannelPage> {
       },
       child: GestureDetector(
         dragStartBehavior: DragStartBehavior.down,
-        onHorizontalDragStart: (_) {
-          _swipeDistance = 0;
-          _swipeStripKey = store.stripKey;
-          _swipeEpoch = store.connectionEpoch;
-        },
-        onHorizontalDragUpdate: (details) {
-          _swipeDistance += details.delta.dx;
-          shift(_swipeDistance);
-        },
-        onHorizontalDragCancel: () => shift(0),
-        onHorizontalDragEnd: (_) {
-          shift(0);
-          if (_swipeDistance.abs() < AppDesign.pageFlingDistance ||
-              store.stripKey != _swipeStripKey ||
-              store.connectionEpoch != _swipeEpoch) {
-            return;
-          }
-          final by = _swipeDistance < 0 ? 1 : -1;
-          _motionAxis = Axis.horizontal;
-          _motionDirection = by.toDouble();
-          step(by);
-        },
-        child: ValueListenableBuilder(
-          valueListenable: _swipeFeedback,
-          child: widget.mixerControls,
-          builder: (context, offset, child) =>
-              Transform.translate(offset: Offset(offset.dx, 0), child: child),
-        ),
+        onHorizontalDragStart: (_) => _startStep(store),
+        onHorizontalDragUpdate: (details) => _dragStep(store, details.delta.dx),
+        onHorizontalDragEnd: (details) =>
+            _endStep(store, details.primaryVelocity ?? 0),
+        child: widget.mixerControls,
       ),
     );
   }
@@ -624,7 +610,6 @@ class _ChannelPageState extends State<ChannelPage> {
         _swipePointers.remove(event.pointer);
         _swipeMultiTouch = true;
         _swipeTab = null;
-        _swipeFeedback.value = Offset.zero;
       },
       child: NotificationListener<ScrollNotification>(
         onNotification: _trackScrollEdge,
@@ -633,25 +618,15 @@ class _ChannelPageState extends State<ChannelPage> {
           dragStartBehavior: DragStartBehavior.down,
           // Graph/slider recognizers retain their edits. Scroll views consume
           // vertical drags while they have content in that direction.
-          onHorizontalDragStart: (_) => _swipeDistance = 0,
-          onHorizontalDragUpdate: (details) {
-            _swipeDistance += details.delta.dx;
-            _previewSwipe(Axis.horizontal, _swipeDistance);
-          },
-          onHorizontalDragEnd: (details) => _finishSwipe(
-            store,
-            Axis.horizontal,
-            _swipeDistance,
-            details.primaryVelocity ?? 0,
-          ),
+          onHorizontalDragStart: (_) => _startStep(store),
+          onHorizontalDragUpdate: (details) =>
+              _dragStep(store, details.delta.dx),
+          onHorizontalDragEnd: (details) =>
+              _endStep(store, details.primaryVelocity ?? 0),
           onVerticalDragStart: (_) => _swipeDistance = 0,
-          onVerticalDragUpdate: (details) {
-            _swipeDistance += details.delta.dy;
-            _previewSwipe(Axis.vertical, _swipeDistance);
-          },
+          onVerticalDragUpdate: (details) => _swipeDistance += details.delta.dy,
           onVerticalDragEnd: (details) => _finishSwipe(
             store,
-            Axis.vertical,
             _swipeDistance,
             details.primaryVelocity ?? 0,
           ),
@@ -671,21 +646,28 @@ class _ChannelPageState extends State<ChannelPage> {
           listenable: Listenable.merge([widget.store, PrefsService.instance]),
           builder: (context, _) {
             final store = widget.store;
+            final size = MediaQuery.sizeOf(context);
             final wide =
-                MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
+                size.width >= AppDesign.phoneBreakpoint ||
+                AppDesign.landscapePhone(size);
             final selectedTab = _navigationTab(store);
+            final tabbed = _availableTabs(store).length > 1;
             final content = ValueEntry(
               type: () => _focus.value = _focus.value?.forTyping,
               child: StripProcessorPanel(
+                besideStrip: true,
                 store: store,
                 selectedTab: selectedTab,
                 scrollController: _contentScroll,
+                scrollPage: _swipedPages,
                 onFocus: (focus) => _focus.value = focus,
               ),
             );
             return LayoutBuilder(
               builder: (context, bounds) {
-                final stripWidth = wide
+                final stripWidth = !widget.rail
+                    ? MixerGeometry.stripWidth(bounds.maxWidth, false, 8, 0)
+                    : wide
                     ? MixerGeometry.stripWidth(bounds.maxWidth, false) +
                           MixerGeometry.mixerRailWidth(bounds.maxWidth)
                     : bounds.maxWidth * 104 / 466;
@@ -698,13 +680,13 @@ class _ChannelPageState extends State<ChannelPage> {
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (wide)
+                            if (wide && tabbed && widget.rail)
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(
-                                  8,
-                                  12,
-                                  8,
-                                  12,
+                                  AppDesign.spaceMd,
+                                  AppDesign.spaceMd,
+                                  0,
+                                  AppDesign.spaceMd,
                                 ),
                                 child: SizedBox(
                                   width: (bounds.maxWidth * 178 / 1823).clamp(
@@ -723,19 +705,9 @@ class _ChannelPageState extends State<ChannelPage> {
                               child: Column(
                                 children: [
                                   Expanded(
-                                    child: _ChannelContentMotion(
-                                      identity: (
-                                        store.connectionEpoch,
-                                        store.stripKey,
-                                        selectedTab,
-                                      ),
-                                      direction: _motionDirection,
-                                      axis: _motionAxis,
-                                      dragOffset: _swipeFeedback,
-                                      child: content,
-                                    ),
+                                    child: content,
                                   ),
-                                  if (!wide)
+                                  if (!wide && tabbed)
                                     _BottomNav(
                                       store: store,
                                       tab: selectedTab,
@@ -769,17 +741,27 @@ class StripProcessorPanel extends StatelessWidget {
   final ValueChanged<ChannelFocus> onFocus;
   final ScrollController? scrollController;
 
+  /// Another number starts at the top again.
+  final int scrollPage;
+  final bool besideStrip;
+
   const StripProcessorPanel({
     super.key,
+    this.besideStrip = false,
     required this.store,
     required this.selectedTab,
     required this.onFocus,
     this.scrollController,
+    this.scrollPage = 0,
   });
 
   @override
-  Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
+  Widget build(BuildContext context) => besideStrip
+      ? _page(onFocus)
+      // The page of a channel offers typing itself.
+      : _TypedValues(onFocus: onFocus, builder: _page);
+
+  Widget _page(ValueChanged<ChannelFocus> onFocus) {
     final tabContent = switch (selectedTab) {
       ChannelTab.input => _InputTab(store: store, onFocus: onFocus),
       ChannelTab.eq => _EqTab(store: store, onFocus: onFocus),
@@ -792,22 +774,25 @@ class StripProcessorPanel extends StatelessWidget {
       builder: (context, viewport) => SingleChildScrollView(
         controller: scrollController,
         // The processors share their frame and scroll position.
-        key: PageStorageKey(
+        key: PageStorageKey((
           selectedTab == ChannelTab.input
               ? 'processing-input'
               : 'processing-frame',
-        ),
+          scrollPage,
+        )),
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: viewport.maxHeight),
           child: KeyedSubtree(
             key: ValueKey((store.connectionEpoch, store.stripKey, selectedTab)),
             child: Padding(
-              padding: wide
-                  ? const EdgeInsets.all(12)
-                  : const EdgeInsets.symmetric(
-                      horizontal: AppDesign.spaceSm,
-                      vertical: AppDesign.spaceMd,
-                    ),
+              padding: EdgeInsets.fromLTRB(
+                AppDesign.spaceMd,
+                // Under the surface that chooses the output, which has the gap.
+                besideStrip ? AppDesign.spaceMd : 0,
+                // A strip has the rest of the space in its own lane.
+                AppDesign.spaceMd - (besideStrip ? AppDesign.spaceXs : 0),
+                AppDesign.spaceMd,
+              ),
               child: tabContent,
             ),
           ),
@@ -817,89 +802,25 @@ class StripProcessorPanel extends StatelessWidget {
   }
 }
 
-/// Only navigation starts this animation; live meter/parameter rebuilds keep
-/// the current progress and all gesture ownership stays with the active page.
-class _ChannelContentMotion extends StatefulWidget {
-  final Object identity;
-  final double direction;
-  final Axis axis;
-  final ValueListenable<Offset> dragOffset;
-  final Widget child;
-  const _ChannelContentMotion({
-    required this.identity,
-    required this.direction,
-    required this.axis,
-    required this.dragOffset,
-    required this.child,
-  });
+/// Opens the value touched last for typing.
+class _TypedValues extends StatefulWidget {
+  final ValueChanged<ChannelFocus> onFocus;
+  final Widget Function(ValueChanged<ChannelFocus> onFocus) builder;
+  const _TypedValues({required this.onFocus, required this.builder});
 
   @override
-  State<_ChannelContentMotion> createState() => _ChannelContentMotionState();
+  State<_TypedValues> createState() => _TypedValuesState();
 }
 
-class _ChannelContentMotionState extends State<_ChannelContentMotion>
-    with SingleTickerProviderStateMixin {
-  late final _animation = AnimationController(
-    vsync: this,
-    duration: ConsoleMotion.page,
-    value: 1,
-  );
-  double _direction = 1;
-  Axis _axis = Axis.vertical;
+class _TypedValuesState extends State<_TypedValues> {
+  ChannelFocus? _last;
 
   @override
-  void didUpdateWidget(covariant _ChannelContentMotion oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.identity != widget.identity) {
-      _direction = widget.direction;
-      _axis = widget.axis;
-      if (MediaQuery.disableAnimationsOf(context)) {
-        _animation.value = 1;
-      } else {
-        _animation.forward(from: 0);
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _animation.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => ClipRect(
-    child: ValueListenableBuilder<Offset>(
-      valueListenable: widget.dragOffset,
-      builder: (context, offset, child) => TweenAnimationBuilder<Offset>(
-        tween: Tween(end: offset),
-        duration:
-            offset == Offset.zero && !MediaQuery.disableAnimationsOf(context)
-            ? ConsoleMotion.state
-            : Duration.zero,
-        curve: Curves.easeOutCubic,
-        child: child,
-        builder: (context, shift, child) => Transform.translate(
-          offset: MediaQuery.disableAnimationsOf(context) ? Offset.zero : shift,
-          child: child,
-        ),
-      ),
-      child: AnimatedBuilder(
-        animation: _animation,
-        child: widget.child,
-        builder: (context, child) {
-          final progress = MediaQuery.disableAnimationsOf(context)
-              ? 1.0
-              : Curves.easeOutCubic.transform(_animation.value);
-          return FractionalTranslation(
-            translation: _axis == Axis.vertical
-                ? Offset(0, (1 - progress) * .12 * _direction)
-                : Offset((1 - progress) * .12 * _direction, 0),
-            child: Opacity(opacity: .65 + .35 * progress, child: child),
-          );
-        },
-      ),
-    ),
+  Widget build(BuildContext context) => ValueEntry(
+    type: () {
+      if (_last case final focus?) widget.onFocus(focus.forTyping);
+    },
+    child: widget.builder((focus) => widget.onFocus(_last = focus)),
   );
 }
 
@@ -935,6 +856,68 @@ bool _tabOff(ChannelStore store, ChannelTab tab) => switch (tab) {
   ChannelTab.eq => !store.eq.on,
 };
 
+void _openTab(
+  ChannelStore store,
+  ValueNotifier<ChannelFocus?> focus,
+  ChannelTab tab,
+) {
+  store.setTab(tab);
+  focus.value = tab == ChannelTab.eq
+      ? eqFreqFocus(store, store.eq.selectedBand)
+      : null;
+}
+
+/// The parts of a channel under the toolbar of a phone on its side.
+class ChannelTabMenu extends StatelessWidget {
+  final ChannelStore store;
+  final ValueNotifier<ChannelFocus?> focus;
+  const ChannelTabMenu({super.key, required this.store, required this.focus});
+
+  /// What the menu needs under the toolbar.
+  static double heightOf(BuildContext context, ChannelStore store) {
+    final tabs = _availableTabs(store).length;
+    return tabs < 2
+        ? 0
+        : tabs * (ConsoleSectionRow.heightOf(context) + 1) + AppDesign.spaceXs;
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: store,
+    builder: (context, _) {
+      final tabs = _availableTabs(store);
+      if (tabs.length < 2) return const SizedBox.shrink();
+      final open = tabs.contains(store.tab) ? store.tab : ChannelTab.input;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppDesign.spaceXs,
+          0,
+          AppDesign.spaceXs,
+          AppDesign.spaceXs,
+        ),
+        child: ConsoleSections(
+          children: [
+            for (final tab in tabs)
+              SizedBox(
+                height: ConsoleSectionRow.heightOf(context),
+                child: _MenuRow(
+                  store: store,
+                  tab: tab,
+                  active: tab == open,
+                  beside: true,
+                  tight: true,
+                  onTap: () {
+                    if (tab != store.tab) _openTab(store, focus, tab);
+                  },
+                ),
+              ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
 class _SideMenu extends StatelessWidget {
   final ChannelStore store;
   final ChannelTab tab;
@@ -948,36 +931,40 @@ class _SideMenu extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    return Container(
-      width: 178,
-      padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        color: palette.panel,
-        borderRadius: BorderRadius.all(Radius.circular(18)),
-        border: Border.fromBorderSide(BorderSide(color: palette.lineHeader)),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final tabs = _availableTabs(store);
-          final textScaler = MediaQuery.textScalerOf(context);
-          final minimumHeight =
-              textScaler.scale(24) * 1.2 +
-              textScaler.scale(13) * 1.2 +
-              22 +
-              8 +
-              48;
-          final height = math.max(
-            minimumHeight,
-            ((constraints.maxHeight -
-                        (onPlugins == null ? 0 : _PluginEntry.height)) /
-                    tabs.length)
-                .clamp(110.0, 190.0),
-          );
-          return SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final tabs = _availableTabs(store);
+      final text = MediaQuery.textScalerOf(context);
+      // Every tab stays in sight where the page is short.
+      final least = math.max(
+        AppDesign.touchTarget,
+        text.scale(AppDesign.controlLabel + AppDesign.smallLabel) * 1.3 +
+            AppDesign.spaceSm * 2,
+      );
+      final stacked =
+          text.scale(AppDesign.entryValue + AppDesign.smallLabel) * 1.3 +
+          AppDesign.spaceMd * 2 +
+          AppDesign.spaceSm +
+          AppDesign.touchTarget;
+      final height = math.max(
+        least,
+        math.min(
+          190.0,
+          (box.maxHeight -
+                      (onPlugins == null
+                          ? 0
+                          : _PluginEntry.heightOf(context) +
+                                AppDesign.spaceMd)) /
+                  tabs.length -
+              1,
+        ),
+      );
+      return SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: AppDesign.spaceMd,
+          children: [
+            ConsoleSections(
               children: [
                 for (final t in tabs)
                   SizedBox(
@@ -986,28 +973,37 @@ class _SideMenu extends StatelessWidget {
                       store: store,
                       tab: t,
                       active: t == tab,
+                      beside: height < stacked,
                       onTap: () => onTab(t),
                     ),
                   ),
-                if (onPlugins case final open?) _PluginEntry(onTap: open),
               ],
             ),
-          );
-        },
-      ),
-    );
-  }
+            if (onPlugins case final open?) _PluginEntry(onTap: open),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _MenuRow extends StatelessWidget {
   final ChannelStore store;
   final ChannelTab tab;
   final bool active;
+
+  /// The picture stands beside the name instead of below it.
+  final bool beside;
+
+  /// As low as a key, without On and Off in words.
+  final bool tight;
   final VoidCallback onTap;
   const _MenuRow({
+    this.tight = false,
     required this.store,
     required this.tab,
     required this.active,
+    required this.beside,
     required this.onTap,
   });
 
@@ -1016,72 +1012,88 @@ class _MenuRow extends StatelessWidget {
     final palette = ConsolePalette.of(context);
     final off = _tabOff(store, tab);
     final status = _tabStatus(store, tab);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Semantics(
-        button: true,
-        excludeSemantics: true,
-        selected: active,
-        label: '${_tabLabels[tab]} processing',
-        value: status == null ? null : status ? 'On' : 'Off',
+    final name = FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Text(
+        _tabLabels[tab]!,
+        maxLines: 1,
+        style: AppDesign.type(
+          beside ? AppDesign.controlLabel : AppDesign.entryValue,
+          weight: FontWeight.w600,
+          color: active
+              ? palette.accent
+              : off
+              ? palette.mutedText
+              : palette.textSecondary,
+        ),
+      ),
+    );
+    // Known a moment after the page opens.
+    final state = Text(
+      status == null ? '' : status ? 'On' : 'Off',
+      style: AppDesign.type(
+        AppDesign.smallLabel,
+        weight: FontWeight.w600,
+        color: palette.mutedText,
+      ),
+    );
+    final picture = Opacity(
+      opacity: off ? palette.dimmed(.35) : 1,
+      child: _NavPreview(store: store, tab: tab),
+    );
+    return Semantics(
+      button: true,
+      excludeSemantics: true,
+      selected: active,
+      label: '${_tabLabels[tab]} processing',
+      value: status == null ? null : status ? 'On' : 'Off',
+      onTap: onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: GestureDetector(
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-            decoration: BoxDecoration(
-              color: active ? palette.selectionFill : palette.tileBg,
-              borderRadius: AppDesign.radius,
-              border: Border.all(
-                color: active
-                    ? palette.accent.withValues(alpha: 0.27)
-                    : palette.tileBorder,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _tabLabels[tab]!,
-                    maxLines: 1,
-                    style: AppDesign.text(
-                      family: AppDesign.font,
-                      size: AppDesign.entryValue,
-                      weight: FontWeight.w600,
-                      color: active
-                          ? palette.accent
-                          : off
-                          ? palette.mutedText
-                          : palette.textSecondary,
-                    ),
-                  ),
-                ),
-                // Known a moment after the page opens.
-                Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      status == null ? '' : status ? 'On' : 'Off',
-                      style: AppDesign.text(
-                        family: AppDesign.font,
-                        size: AppDesign.smallLabel,
-                        weight: FontWeight.w600,
-                        color: palette.mutedText,
+        child: Container(
+          color: active ? palette.selectionFill : null,
+          padding: tight
+              ? const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceSm,
+                  vertical: AppDesign.spaceXs,
+                )
+              : beside
+              ? const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceMd,
+                  vertical: AppDesign.spaceSm,
+                )
+              : const EdgeInsets.all(AppDesign.spaceMd),
+          child: beside
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: AppDesign.spaceXs,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [name, if (status != null && !tight) state],
                       ),
                     ),
-                  ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: Opacity(
-                    opacity: off && !palette.isLight ? 0.35 : 1,
-                    child: _NavPreview(store: store, tab: tab),
-                  ),
+                    SizedBox(
+                      width: tight
+                          ? AppDesign.controlLabel * 2
+                          : AppDesign.touchTarget,
+                      child: picture,
+                    ),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    name,
+                    state,
+                    const SizedBox(height: AppDesign.spaceSm),
+                    Expanded(child: picture),
+                  ],
                 ),
-              ],
-            ),
-          ),
         ),
       ),
     );
@@ -1185,10 +1197,12 @@ class _NavPreview extends StatelessWidget {
         final kind = tab == ChannelTab.gate ? DynKind.gate : DynKind.comp;
         final dyn = kind == DynKind.gate ? store.gate : store.comp;
         final color = kind == DynKind.gate
-            ? palette.accent
+            ? palette.display.accent
             : palette.processingPurple;
         return ListenableBuilder(
-          listenable: Listenable.merge([store.levelDb, store.dynamicsMeters]),
+          listenable: store.hasDynamicsMeters
+              ? store.dynamicsMeters
+              : store.levelDb,
           builder: (context, _) {
             final meters = store.dynamicsMeters.value;
             final db = store.hasDynamicsMeters
@@ -1213,7 +1227,7 @@ class _NavPreview extends StatelessWidget {
           child: ListenableBuilder(
             listenable: store.eqChanges,
             builder: (context, _) =>
-                CustomPaint(painter: _EqPreviewPainter(store.eq, palette)),
+                CustomPaint(painter: _EqPreviewPainter(store.eq, palette.display)),
           ),
         );
     }
@@ -1296,8 +1310,16 @@ class _BottomCell extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         child: Container(
-          color: active ? palette.processingSelected : palette.navigationTile,
-          padding: const EdgeInsets.fromLTRB(7, 9, 7, 5),
+          color: active ? palette.navigationSelected : palette.navigationTile,
+          foregroundDecoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(
+                color: active ? palette.navigationMark : Colors.transparent,
+                width: AppDesign.spaceXs,
+              ),
+            ),
+          ),
+          padding: const EdgeInsets.all(AppDesign.spaceSm),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -1312,10 +1334,10 @@ class _BottomCell extends StatelessWidget {
                   color: active ? palette.accent : palette.mutedText,
                 ),
               ),
-              const SizedBox(height: 7),
+              const SizedBox(height: AppDesign.spaceXs),
               Expanded(
                 child: Opacity(
-                  opacity: off && !palette.isLight ? 0.35 : 1,
+                  opacity: off ? palette.dimmed(.35) : 1,
                   child: _PhoneNavPreview(
                     store: store,
                     tab: tab,

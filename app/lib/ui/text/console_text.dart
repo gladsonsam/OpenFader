@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
 import '../../palette.dart';
+import 'console_shrink.dart';
 
 /// Semantic text size and weight. Screens pick a role, never a number.
 enum ConsoleTextRole {
@@ -49,7 +50,7 @@ Color consoleTextColor(BuildContext context, ConsoleTextTone tone) {
     ConsoleTextTone.muted => p.mutedText,
     ConsoleTextTone.subtle => p.textSubtle,
     ConsoleTextTone.accent => p.accent,
-    ConsoleTextTone.danger => p.mute,
+    ConsoleTextTone.danger => p.readable(p.mute),
     ConsoleTextTone.warning => p.amber,
     ConsoleTextTone.success => p.success,
     ConsoleTextTone.onAccent => p.onAccent,
@@ -65,12 +66,15 @@ TextStyle consoleTextStyle(
   final style = AppDesign.type(
     role.size,
     color: consoleTextColor(context, tone),
-    weight: weight ?? role.weight,
+    weight: ConsolePalette.of(context).weight(weight ?? role.weight),
   );
   return role.tabular
       ? style.copyWith(fontFeatures: const [FontFeature.tabularFigures()])
       : style;
 }
+
+/// A letter outside plain Latin, not a dash, an arrow or another sign.
+bool _tall(int unit) => unit > 0xBF && (unit < 0x2000 || unit > 0x2BFF);
 
 class ConsoleText extends StatelessWidget {
   final String text;
@@ -92,11 +96,23 @@ class ConsoleText extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => Text(
-    text,
-    style: consoleTextStyle(context, role, tone: tone, weight: weight),
-    maxLines: maxLines,
-    overflow: overflow,
-    textAlign: textAlign,
-  );
+  Widget build(BuildContext context) {
+    final line = Text(
+      text,
+      style: consoleTextStyle(context, role, tone: tone, weight: weight)
+          .copyWith(
+            height: maxLines != 1
+                ? AppDesign.textHeight
+                : text.codeUnits.any(_tall)
+                ? AppDesign.fullHeight
+                : null,
+          ),
+      maxLines: maxLines,
+      overflow: overflow,
+      textAlign: textAlign,
+    );
+    return maxLines == 1 && overflow == TextOverflow.ellipsis
+        ? ConsoleShrink(child: line)
+        : line;
+  }
 }

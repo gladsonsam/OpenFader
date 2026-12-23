@@ -149,14 +149,16 @@ class _U4DynGraphState extends State<U4DynGraph> {
         onMove: (event) => _move(event, size),
         onUp: (event) => _pointers.remove(event.pointer),
         onCancel: (_) => _pointers.clear(),
-        child: CustomPaint(
+        child: ColoredBox(
+          color: ConsolePalette.of(context).displayGround,
+          child: CustomPaint(
           size: size,
           painter: DynCurvePainter(
-              palette: ConsolePalette.of(context),
+              palette: ConsolePalette.of(context).display,
               dyn: widget.dyn,
               levelDb: widget.levelDb,
               color: widget.color),
-        ),
+        )),
       );
     });
   }

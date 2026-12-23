@@ -5,7 +5,9 @@ use crate::{
     delay,
     groups::{self, group_assignment, tag_mapping},
     mapping::{self, mapping, root, Mapping, WireKind, STRIPS, TOPOLOGY},
-    presentation, source, WingDriver,
+    presentation,
+    shared_reads::RENEW,
+    source, WingDriver,
 };
 use anyhow::{ensure, Context};
 use openfader_core::{
@@ -120,6 +122,32 @@ impl MixerDriver for WingDriver {
     fn strip_count(&self) -> usize {
         STRIPS
     }
+    fn poll_spectrum(&self) -> Vec<openfader_core::AudioSpectrum> {
+        self.rta.frames()
+    }
+    async fn set_spectrum_target(&self, owner: &str, strip: Option<StripId>) -> anyhow::Result<()> {
+        let follow = openfader_core::rta::SpectrumAction::Follow;
+        self.select_spectrum(owner, strip, follow, Box::new(|| true))
+            .await
+            .map(drop)
+    }
+    fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
+        let mut rows = self.key_listen_controls();
+        rows.extend(self.shared.controls());
+        rows
+    }
+    async fn set_destination_control_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+    ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
+        self.write_shared(target, control, value, expected, snapshot)
+            .await
+            .map(Some)
+    }
     fn topology(&self) -> Vec<StripFamily> {
         TOPOLOGY.to_vec()
     }
@@ -177,7 +205,15 @@ impl MixerDriver for WingDriver {
         })
     }
     fn meter_taps(&self) -> &'static [&'static str] {
-        &["in", "post"]
+        &["in", "post", "gr_gate", "gr_comp"]
+    }
+    fn metered_strips(&self, family: &StripFamily) -> usize {
+        crate::meters::metered_strips(family)
+    }
+    /// The first two words of a channel are its input, see `WingLevel::input`.
+    fn input_level(&self, family: &StripFamily) -> bool {
+        use openfader_core::StripKind;
+        matches!(family.kind, StripKind::In | StripKind::Ret)
     }
     fn poll_meters(&self) -> MeterFrame {
         self.meter_sample()
@@ -190,11 +226,13 @@ impl MixerDriver for WingDriver {
         Some(self.updates.subscribe())
     }
     fn telemetry_timestamps(&self) -> Option<(Option<Instant>, Option<Instant>)> {
-        // This stream carries input/post levels, not gain reduction.
-        Some((self.meter_sample().map(|s| s.received), None))
+        let at = self.meter_sample().map(|s| s.received);
+        Some((at, at))
     }
     async fn connect(&self, addr: &str) -> anyhow::Result<()> {
-        self.connect_session(addr).await
+        self.connect_session(addr, openfader_transport::read_only::Access::Full)
+            .await
+            .map(drop)
     }
     async fn refresh_streams(&self) -> anyhow::Result<()> {
         self.refresh_meter_streams().await
@@ -222,6 +260,12 @@ impl MixerDriver for WingDriver {
             }));
         }
 
+        if let Some(gate) = crate::sidechain::listen(param) {
+            return self
+                .read_key_listen(strip, gate)
+                .await
+                .map(ParamValue::Bool);
+        }
         if param == "wing:eq_bands" {
             self.session()?;
             let (_, kind) = root(strip)?;
@@ -264,9 +308,23 @@ impl MixerDriver for WingDriver {
         }
         let m = if matches!(param, "gain" | "phantom") {
             self.preamp_mapping(strip, param).await?
+        } else if let Some(shown) = mapping::shown(strip, param) {
+            shown
         } else {
             mapping(strip, param)?
         };
+        if let Some(age) = self.model_age(&self.session()?, strip, &m)? {
+            // An edit reads back what it wrote, and the next move of the
+            // control waits for that. The model was just read, so the value is
+            // enough, or it leaves together with the next look at the model. The
+            // read after the gesture looks at the model before and after.
+            if age <= RENEW {
+                return self.read(&m).await;
+            }
+            let (value, model) = futures::join!(self.read(&m), self.check_model(strip, &m));
+            model?;
+            return value;
+        }
         self.check_model(strip, &m).await?;
         let value = self.read(&m).await?;
         self.check_model(strip, &m).await?;
@@ -362,6 +420,20 @@ impl MixerDriver for WingDriver {
         )
         .await
     }
+    async fn get_mute_group_name(&self, group: u8) -> anyhow::Result<String> {
+        ensure!(group < 8, "mute group out of range");
+        let name = self
+            .read(&Mapping {
+                path: format!("/mgrp/{}/name", group + 1),
+                kind: WireKind::Text(16),
+                model: None,
+            })
+            .await?;
+        let ParamValue::Text(name) = name else {
+            unreachable!()
+        };
+        Ok(name)
+    }
     async fn set_mute_group(&self, group: u8, v: bool) -> anyhow::Result<()> {
         ensure!(group < 8, "mute group out of range");
         self.session()?
@@ -426,7 +498,9 @@ impl MixerDriver for WingDriver {
             }
         }
         for row in &snapshot.strips {
-            self.set_name(row.id, &row.name).await?;
+            if !self.follows_source(row.id).await? {
+                self.set_name(row.id, &row.name).await?;
+            }
             self.set_fader(row.id, row.fader).await?;
             self.set_mute(row.id, row.mute).await?;
             if row.id.0 < 76 {

@@ -9,14 +9,18 @@ class ConsoleControlBar extends StatelessWidget {
     super.key,
     required this.child,
     this.minHeight = AppDesign.controlBarMinHeight,
-    this.horizontalPadding = AppDesign.spaceSm,
+    this.startAir = 0,
+    this.endAir = 0,
     this.verticalPadding = AppDesign.spaceSm,
     this.decoration,
   }) : assert(verticalPadding >= 0);
 
   final Widget child;
   final double minHeight;
-  final double horizontalPadding;
+
+  /// Empty space the first and last key bring themselves. The rest makes up
+  /// the edge that the bar shares with the panels below it.
+  final double startAir, endAir;
   final double verticalPadding;
   final Decoration? decoration;
 
@@ -27,9 +31,11 @@ class ConsoleControlBar extends StatelessWidget {
           ? AppDesign.touchTarget + 2 * verticalPadding
           : minHeight,
     ),
-    padding: EdgeInsets.symmetric(
-      horizontal: horizontalPadding,
-      vertical: verticalPadding,
+    padding: EdgeInsets.fromLTRB(
+      AppDesign.spaceMd - startAir,
+      verticalPadding,
+      AppDesign.spaceMd - endAir,
+      verticalPadding,
     ),
     decoration: decoration,
     child: child,

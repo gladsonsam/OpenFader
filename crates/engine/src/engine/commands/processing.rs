@@ -124,6 +124,111 @@ impl Engine {
         Ok(())
     }
 
+    /// A stored preset for a numbered slot without revisions. The driver
+    /// confirms every value, as it does when a scene is recalled.
+    pub(super) async fn load_plain_fx_slot(
+        &self,
+        writer: &str,
+        request_id: &str,
+        epoch: u64,
+        seen: &openfader_core::fx::edit::PlainSlot,
+        values: Option<&openfader_core::fx::FxPresetValues>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !request_id.is_empty() && request_id.len() <= 128,
+            "Invalid FX request ID."
+        );
+        let (driver_id, driver) = self.fx_slot_driver(seen.slot)?;
+        let policy_revision = self.client_policy_revision(writer)
+            .ok_or_else(|| anyhow::anyhow!("FX client disconnected."))?;
+        let check = || -> anyhow::Result<()> {
+            self.policy_of(writer).allow_recall()?;
+            anyhow::ensure!(
+                self.client_policy_revision(writer) == Some(policy_revision)
+                    && self.session_live(&driver_id, epoch)
+                    && !self.offline.read().unwrap().active,
+                "FX connection changed."
+            );
+            Ok(())
+        };
+        check()?;
+        anyhow::ensure!(
+            !driver.guarded_fx_parameters(),
+            "FX presets require a current slot guard."
+        );
+        let values = values.ok_or_else(|| {
+            anyhow::anyhow!("The default values of this effect are not known.")
+        })?;
+        let effect = driver
+            .fx_type_caps()
+            .into_iter()
+            .find(|effect| effect.number == Some(values.algorithm))
+            .ok_or_else(|| anyhow::anyhow!("This mixer does not have the stored effect."))?;
+        anyhow::ensure!(
+            effect.slots.is_empty() || effect.slots.contains(&seen.slot),
+            "{} is not available in FX slot {}.",
+            effect.label,
+            seen.slot
+        );
+        anyhow::ensure!(
+            !effect.params.is_empty()
+                && effect.params.len() == values.parameters.len()
+                && effect.params.iter().all(|param| {
+                    values
+                        .parameters
+                        .get(&param.id)
+                        .is_some_and(|value| (0.0..=1.0).contains(value))
+                }),
+            "Preset does not match this effect."
+        );
+        let index = driver
+            .fx_type_index_for_slot(seen.slot, &effect.id)
+            .ok_or_else(|| anyhow::anyhow!("This mixer does not have the stored effect."))?;
+        let seen_now = self.fx_cache.read().unwrap().iter().any(|row| {
+            row.slot == seen.slot && row.fx_type == seen.algorithm && row.params == seen.expected
+        });
+        let loaded = driver.fx_type_index(seen.slot).await;
+        anyhow::ensure!(
+            seen_now
+                && loaded.and_then(|index| driver.fx_type_name_for_slot(seen.slot, index))
+                    == Some(seen.algorithm.as_str()),
+            "FX slot changed. Reopen presets."
+        );
+        check()?;
+        let result = driver
+            .fx_apply_row(seen.slot, &effect.id, true, false, &values.parameters)
+            .await;
+        check()?;
+        if let Err(error) = result {
+            // Part of it may have arrived, so read the slot again.
+            if let Some(row) = self
+                .fx_cache
+                .write()
+                .unwrap()
+                .iter_mut()
+                .find(|row| row.slot == seen.slot)
+            {
+                row.params.clear();
+            }
+            self.fx_refill_requested.store(true, Ordering::Release);
+            return Err(error);
+        }
+        let now = std::time::Instant::now();
+        let row = u16::from(seen.slot);
+        self.apply_received(row, "_fx_type", &ParamValue::Float(f32::from(index)), now, None);
+        for (id, value) in &values.parameters {
+            self.apply_received(
+                row,
+                &format!("_fx_{id}"),
+                &ParamValue::Float(*value),
+                std::time::Instant::now(),
+                None,
+            );
+        }
+        self.note_writer_activity(writer);
+        Ok(())
+    }
+
     pub(super) async fn apply_processing(
         &self,
         cmd: Cmd,
@@ -256,7 +361,21 @@ impl Engine {
                         .await;
                     self.refresh_fx_cache().await;
                 } else {
+                    let generation = self.connection_gen.load(Ordering::Acquire);
                     drv.fx_set_param(slot, &id, value).await?;
+                    // The driver has read it back. The poll takes a while to
+                    // come around, and until then the old value would show.
+                    let shown = self.fx_cache.read().unwrap().iter()
+                        .any(|row| row.slot == slot && row.params.contains_key(&id));
+                    if shown && self.connection_gen.load(Ordering::Acquire) == generation {
+                        self.apply_received(
+                            u16::from(slot),
+                            &format!("_fx_{id}"),
+                            &ParamValue::Float(value),
+                            std::time::Instant::now(),
+                            None,
+                        );
+                    }
                 }
                 self.finish_fx_write(writer, out).await
             }
@@ -313,6 +432,7 @@ impl Engine {
             } => {
                 let strip = self.resolve_strip(strip, key.as_deref())?;
                 policy.allow_strip(StripId(strip))?;
+                policy.allow_patch()?;
                 if let Some(locked) = self.foreign_lock(strip, writer) {
                     return Ok(Some(locked));
                 }
@@ -347,6 +467,7 @@ impl Engine {
             Cmd::PatchClear { strip, key, target } => {
                 let strip = self.resolve_strip(strip, key.as_deref())?;
                 policy.allow_strip(StripId(strip))?;
+                policy.allow_patch()?;
                 if let Some(locked) = self.foreign_lock(strip, writer) {
                     return Ok(Some(locked));
                 }

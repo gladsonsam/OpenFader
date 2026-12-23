@@ -1,5 +1,6 @@
 //! Destinations operations.
 
+use super::models::DestinationExtras;
 use super::*;
 
 /// How often the view goes out while a mixer is being read.
@@ -31,7 +32,10 @@ impl Engine {
         let supported = planes.iter().any(|p| !p.destinations.is_empty());
         let per_strip = !groups.is_empty();
         crate::protocol::RoutingCaps {
-            planes,
+            planes: planes
+                .into_iter()
+                .map(crate::protocol::RoutingPlaneCaps::without_repeats)
+                .collect(),
             epoch: Some(self.connection_gen.load(Ordering::Acquire)),
             targets: self
                 .drv(driver)
@@ -175,19 +179,19 @@ impl Engine {
         if !changed && (replay.is_none() || (controls.is_empty() && extras_empty)) {
             return;
         }
-        let (output_relationships, fx_reset_targets, factory_fx_presets) = extras.clone();
-        let event = Event::DestinationControls {
-            output_relationships,
-            fx_reset_targets,
-            factory_fx_presets,
-            epoch: self.connection_gen.load(Ordering::Acquire),
-            controls: Self::destination_rows(&controls),
-        };
-        sync.destination_controls = controls;
-        sync.destination_extras = Some(extras);
-        sync.destination_sent = Some(Instant::now());
+        let epoch = self.connection_gen.load(Ordering::Acquire);
+        // The same rows in the same order: the values alone say it all.
+        let moved = (sync.destination_extras.as_ref() == Some(&extras))
+            .then(|| Self::moved_rows(&sync.destination_controls, &controls))
+            .flatten()
+            .map(|rows| Event::DestinationChanges {
+                epoch,
+                count: controls.len(),
+                rows,
+            });
+        let whole = || Self::whole_view(epoch, &controls, &extras);
         if let Some((requester, clients)) = replay {
-            let shared = SharedEvent::new(event);
+            let shared = SharedEvent::new(whole());
             for (id, entry) in clients {
                 if changed || id == requester {
                     Self::push_to(entry, shared.clone());
@@ -195,8 +199,66 @@ impl Engine {
             }
             self.notify.notify_one();
         } else {
-            self.broadcast(event);
+            self.broadcast_controls(moved, whole);
         }
+        sync.destination_controls = controls;
+        sync.destination_extras = Some(extras);
+        sync.destination_sent = Some(Instant::now());
+    }
+
+    fn whole_view(
+        epoch: u64,
+        controls: &[openfader_core::destinations::DestinationControl],
+        extras: &DestinationExtras,
+    ) -> Event {
+        let (output_relationships, fx_reset_targets, factory_fx_presets) = extras.clone();
+        Event::DestinationControls {
+            output_relationships,
+            fx_reset_targets,
+            factory_fx_presets,
+            epoch,
+            controls: Self::destination_rows(controls),
+        }
+    }
+
+    /// The view that the changes build on, again for one client. When nobody
+    /// holds a view, the next publication is a whole one for everybody.
+    pub(super) fn repeat_destination_controls(&self, client: &str) {
+        let sync = self.sync_state.lock().unwrap();
+        if let Some(extras) = &sync.destination_extras {
+            let epoch = self.connection_gen.load(Ordering::Acquire);
+            self.unicast(client, Self::whole_view(epoch, &sync.destination_controls, extras));
+        }
+    }
+
+    /// The changed rows with their places. None when the view has other rows
+    /// than before, or when most of them changed.
+    fn moved_rows(
+        before: &[openfader_core::destinations::DestinationControl],
+        now: &[openfader_core::destinations::DestinationControl],
+    ) -> Option<Vec<(usize, Value)>> {
+        let same = before.len() == now.len()
+            && before
+                .iter()
+                .zip(now)
+                .all(|(a, b)| a.target == b.target && a.id == b.id);
+        if !same {
+            return None;
+        }
+        let moved: Vec<usize> = (0..now.len()).filter(|&i| before[i] != now[i]).collect();
+        if moved.len() * 2 > now.len() {
+            return None;
+        }
+        Some(
+            moved
+                .into_iter()
+                .flat_map(|i| {
+                    Self::destination_rows(&now[i..=i])
+                        .into_iter()
+                        .map(move |row| (i, row))
+                })
+                .collect(),
+        )
     }
 
     /// Current native slot view, with the engine epoch sampled first.
@@ -372,12 +434,15 @@ impl Engine {
                 out.push(m);
             }
         }
-        for group in 0..mute_groups {
-            if let Ok(name) = drv.get_mute_group_name(group).await {
+        let reads = (0..mute_groups).map(|group| {
+            futures::future::join(drv.get_mute_group_name(group), drv.get_mute_group(group))
+        });
+        let groups = futures::future::join_all(reads).await;
+        for (group, (name, muted)) in (0..mute_groups).zip(groups) {
+            if let Ok(name) = name {
                 out.push(Event::MuteGroupName { group, name });
             }
-            let muted = drv.get_mute_group(group).await.ok();
-            if let Some(muted) = muted {
+            if let Ok(muted) = muted {
                 out.push(Event::MuteGroup {
                     group,
                     muted,

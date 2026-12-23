@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import '../widgets/inline_feedback.dart';
 import '../core/control_reset.dart';
 import '../ui/console.dart';
@@ -6,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/destination_controls.dart';
 import '../core/output_processing.dart';
+import '../core/store.dart' show confirmTimeoutMs;
 import '../core/output_geq.dart';
 import '../widgets/destination_control_editor.dart';
 import '../widgets/output_processor_presets.dart';
@@ -22,16 +24,12 @@ class OutputProcessingPage extends StatefulWidget {
   final OutputProcessingStore store;
   final ChannelStore? stripStore;
   final ValueNotifier<ChannelFocus?>? controlFocus;
-  final VoidCallback onClose;
-  final bool embedded;
   final String? initialSurface;
   const OutputProcessingPage({
     super.key,
     required this.store,
     this.stripStore,
     this.controlFocus,
-    required this.onClose,
-    this.embedded = false,
     this.initialSurface,
   });
 
@@ -47,7 +45,6 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
   void _selectSurface(String value) {
     widget.controlFocus?.value = null;
     setState(() {
-      _clearFocus();
       _surface = value;
     });
   }
@@ -68,10 +65,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
     }
     final settled = InlineFeedbackScope.clearOnSuccess(context);
     widget.controlFocus?.value = null;
-    setState(() {
-      _clearFocus();
-      _modePending = true;
-    });
+    setState(() => _modePending = true);
     try {
       final error = await edit(value);
       if (context.mounted && store.outputProcessingTarget == captured.target) {
@@ -86,92 +80,102 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
     }
   }
 
+  /// Which equalizer this output has.
   Widget _modePicker(BuildContext context, OutputEqSelector selector) {
     final mode = selector.control;
     final store = widget.store;
     final access = store.controlAccessEpoch;
-    final palette = ConsolePalette.of(context);
     final linked = mode.members.length > 1;
-    return PopupMenuButton<double>(
-      tooltip: linked
-          ? mode.members.map((m) => store.outputTargets[m] ?? m).join(' + ')
-          : mode.label,
-      enabled: !_modePending &&
-          selector.active != null &&
-          store.destinationControlIsCurrent(mode),
-      initialValue: mode.value,
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      onOpened: () => _modeEdit = store.captureOutputEqEdit(mode),
-      onCanceled: () => _modeEdit = null,
-      onSelected: (value) => _setMode(context, mode, value, access),
-      itemBuilder: (_) => [
-        for (final choice in mode.choices)
-          CheckedPopupMenuItem(
-              checked: choice.value == mode.value,
-              value: choice.value,
-              child: Text(choice.label))
-      ],
-      child: Container(
-        constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
-        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-        decoration: BoxDecoration(
-            color: palette.selectionFill, borderRadius: AppDesign.radius),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (linked) ...[
-            Icon(Icons.link, size: 16, color: palette.accent),
-            const SizedBox(width: AppDesign.spaceXs),
-          ],
-          Text(mode.valueLabel ?? 'EQ',
-              style: AppDesign.type(AppDesign.body,
-                  color: palette.accent, weight: FontWeight.w600)),
-          const SizedBox(width: AppDesign.spaceXs),
-          if (_modePending)
-            const SizedBox.square(
-                dimension: 18,
-                child: Padding(
-                    padding: EdgeInsets.all(1),
-                    child: CircularProgressIndicator(strokeWidth: 2)))
-          else
-            Icon(Icons.arrow_drop_down, size: 18, color: palette.accent)
-        ]),
+    return Builder(
+      builder: (anchor) => ConsoleChoiceRow(
+        label: 'EQ type',
+        semanticLabel: linked
+            ? 'EQ type of ${mode.members.map((m) => store.outputTargets[m] ?? m).join(' and ')}'
+            : mode.label,
+        value: _modePending ? 'Changing…' : mode.valueLabel ?? '–',
+        onTap: _modePending ||
+                selector.active == null ||
+                !store.destinationControlIsCurrent(mode)
+            ? null
+            : () async {
+                _modeEdit = store.captureOutputEqEdit(mode);
+                final value = await showAnchoredMenu<double>(anchor, [
+                  for (final choice in mode.choices)
+                    CheckedPopupMenuItem(
+                        checked: choice.value == mode.value,
+                        value: choice.value,
+                        child: Text(choice.label))
+                ]);
+                if (!context.mounted || value == null) {
+                  _modeEdit = null;
+                  return;
+                }
+                await _setMode(context, mode, value, access);
+              },
       ),
     );
   }
 
-  String? _focusTarget, _focusSurface, _focusId;
-  double? _focusDraft;
-  DestinationControlVm? _focusCaptured;
-  bool _focusPending = false;
-  void _focus(DestinationControlVm control, double? draft, bool pending) {
-    setState(() {
-      _focusTarget = control.target;
-      _focusSurface = control.surface;
-      _focusId = control.id;
-      _focusDraft = draft;
-      _focusCaptured = control;
-      _focusPending = pending;
-    });
-  }
-
-  bool _isFocused(DestinationControlVm control) =>
-      _focusTarget == control.target &&
-      _focusSurface == control.surface &&
-      _focusId == control.id;
-
-  void _complete(DestinationControlVm control) {
-    if (_isFocused(control)) {
-      setState(() {
-        _focusPending = false;
-        _focusDraft = null;
-      });
-    }
-  }
-
-  void _clearFocus() {
-    _focusTarget = _focusSurface = _focusId = null;
-    _focusDraft = null;
-    _focusCaptured = null;
-    _focusPending = false;
+  /// The output, its processors and its level.
+  Widget _head(
+    BuildContext context, {
+    required List<Widget> pages,
+    required Widget? type,
+    required Widget? meter,
+  }) {
+    final store = widget.store;
+    final targets = store.outputTargets;
+    final target = store.outputProcessingTarget;
+    final output = Builder(
+      builder: (anchor) => ConsoleChoiceRow(
+        label: 'Output',
+        value: targets[target] ?? 'Choose',
+        onTap: _modePending
+            ? null
+            : () async {
+                final value = await showAnchoredMenu<String>(anchor, [
+                  for (final entry in targets.entries)
+                    CheckedPopupMenuItem(
+                        checked: entry.key == target,
+                        value: entry.key,
+                        child: Text(entry.value,
+                            maxLines: 1, overflow: TextOverflow.ellipsis)),
+                ]);
+                if (!mounted ||
+                    value == null ||
+                    _modePending ||
+                    value == store.outputProcessingTarget) {
+                  return;
+                }
+                widget.controlFocus?.value = null;
+                store.openOutputProcessing(value);
+              },
+      ),
+    );
+    final keys = pages.length < 2
+        ? null
+        : ConsoleKeys(leastWidth: AppDesign.touchTarget * 1.5, children: pages);
+    return ConsoleSections(children: [
+      Padding(
+        padding: AppDesign.panelPadding,
+        child: LayoutBuilder(
+          builder: (context, box) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceSm,
+            children: [
+              if (box.maxWidth >= AppDesign.narrowBreakpoint)
+                Row(spacing: AppDesign.spaceLg, children: [
+                  Expanded(child: output),
+                  if (keys != null) Expanded(child: keys),
+                  if (type != null) Expanded(child: type),
+                ])
+              else ...[output, ?keys, ?type],
+              ?meter,
+            ],
+          ),
+        ),
+      ),
+    ]);
   }
 
   @override
@@ -179,9 +183,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
         listenable: widget.store,
         builder: (context, _) {
           final store = widget.store;
-          final palette = ConsolePalette.of(context);
           final controls = store.outputProcessingControls;
-          final targets = store.outputTargets;
           final target = store.outputProcessingTarget;
           final selected =
               controls.where((control) => control.target == target).toList();
@@ -218,8 +220,6 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                   control != eq?.control &&
                   control.activeIn(selected) != false)
               .toList();
-          final showDestination =
-              tab == null && (eq == null || eq.active == OutputEqKind.graphic);
           final bands = eq?.active == OutputEqKind.graphic
               ? outputGeqBands(processor)
               : const <DestinationControlVm>[];
@@ -231,18 +231,6 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                   band.revision != null &&
                   band.generation != null &&
                   band.preset);
-          if (!showDestination ||
-              _focusTarget != target ||
-              _focusSurface != surface ||
-              !processor.any((c) => c.id == _focusId)) {
-            _clearFocus();
-          }
-          if (_focusDraft != null &&
-              _focusCaptured != null &&
-              !store.destinationControlIsCurrent(_focusCaptured!)) {
-            _focusDraft = null;
-          }
-          final focused = processor.where((c) => c.id == _focusId).firstOrNull;
           bool isGain(DestinationControlVm c) =>
               RegExp(r'^geq\d+_gain$').hasMatch(c.id);
           Widget tile(DestinationControlVm control, {bool vertical = false}) =>
@@ -250,248 +238,207 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                 key: ValueKey((control.target, control.id)),
                 store: store,
                 control: control,
-                onFocus: _focus,
-                onComplete: _complete,
                 vertical: vertical,
               );
+          final title = eq?.active == OutputEqKind.graphic
+              ? 'Graphic EQ'
+              : labels[surface] ?? 'Output';
+          final power = eq?.active == OutputEqKind.graphic &&
+                  strip != null &&
+                  strip.supports('eq_on')
+              ? strip.paramBool('eq_on')
+              : null;
+          final gains = [
+            for (final control in processor)
+              if (surface == 'output_geq' && isGain(control)) control
+          ];
+          final values = [
+            for (final control in processor)
+              if (!gains.contains(control)) control
+          ];
+          // The processor by name, its switch and what applies to all of it.
+          Widget name() => LayoutBuilder(builder: (context, box) {
+                final switchKey = power == null
+                    ? null
+                    : ConsoleSwitch(
+                        label: title,
+                        value: power,
+                        onChanged:
+                            _modePending ? null : (on) => strip!.setEqOn(on),
+                      );
+                final actions = surface == null || surface == 'output_controls'
+                    ? null
+                    : OutputProcessorPresetActions(
+                        store: store,
+                        surface: surface,
+                        more: [
+                          if (surface == 'output_geq' &&
+                              outputGeqBands(processor).isNotEmpty)
+                            OutputGeqDraftActions(store: store),
+                        ]);
+                if (box.maxWidth < AppDesign.narrowBreakpoint) {
+                  return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: AppDesign.spaceSm,
+                      children: [
+                        ConsoleGroupTitle(title, end: switchKey),
+                        ?actions,
+                      ]);
+                }
+                return Row(spacing: AppDesign.spaceLg, children: [
+                  Expanded(child: ConsoleGroupTitle(title, end: switchKey)),
+                  if (actions != null) Expanded(child: actions),
+                ]);
+              });
+          Widget body() {
+            if (eq != null && eq.active == null) {
+              return const Center(child: Text('Waiting for EQ mode'));
+            }
+            if (graphic) {
+              return ConsoleSections(children: [
+                Padding(padding: AppDesign.panelPadding, child: name()),
+                Expanded(
+                  child: IgnorePointer(
+                    ignoring: _modePending,
+                    child: OutputGeqBank(
+                      key: ValueKey((
+                        target,
+                        eq!.control.epoch,
+                        eq.control.generation,
+                        eq.control.revision,
+                      )),
+                      store: store,
+                      bands: bands,
+                    ),
+                  ),
+                ),
+              ]);
+            }
+            if (processor.isEmpty) {
+              return const Center(
+                child: Text('Output processing is unavailable.'),
+              );
+            }
+            return SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: AppDesign.spaceMd,
+                children: [
+                  if (surface != 'output_controls')
+                    ConsoleSections(children: [
+                      Padding(
+                        padding: AppDesign.panelPadding,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: AppDesign.spaceSm,
+                          children: [
+                            name(),
+                            if (OutputProcessingGraph.draws(
+                                processor, surface!))
+                              OutputProcessingGraph(
+                                controls: processor,
+                                surface: surface,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ]),
+                  if (values.isNotEmpty)
+                    ConsoleGroup(
+                      title: surface == 'output_controls' ? title : 'Settings',
+                      children: [for (final control in values) tile(control)],
+                    ),
+                  if (gains.isNotEmpty)
+                    ConsoleGroup(title: 'Bands', children: [
+                      SizedBox(
+                        height: 310,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          children: [
+                            for (final control in gains)
+                              SizedBox(
+                                width: 74,
+                                child: tile(control, vertical: true),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ]),
+                ],
+              ),
+            );
+          }
+
           return InlineFeedbackScope(
-              key: ValueKey((target, surface)),
-              expand: true,
-              builder: (context) => Scaffold(
-                    backgroundColor: palette.page,
-                    appBar: widget.embedded && focused == null
-                        ? null
-                        : AppBar(
-                            toolbarHeight: widget.embedded ? 48 : null,
-                            automaticallyImplyLeading: false,
-                            backgroundColor: palette.panel,
-                            leading: widget.embedded
-                                ? null
-                                : ConsoleIconButton(
-                                    onPressed: widget.onClose,
-                                    label: 'Mixer',
-                                    child: const Icon(Icons.arrow_back),
-                                  ),
-                            title: focused == null
-                                ? const Text('Output processing')
-                                : ConsoleButton(
-                                    variant: ConsoleButtonVariant.quiet,
-                                    onPressed: !_focusPending &&
-                                            focused.activeIn(selected) == true &&
-                                            store.destinationControlIsCurrent(
-                                                focused)
-                                        ? () {
-                                            final captured = focused;
-                                            showConsoleDialog<void>(
-                                                context,
-                                                builder: (_) =>
-                                                    DestinationControlEditor(
-                                                      accessEpoch: () => store
-                                                          .controlAccessEpoch,
-                                                      control: captured,
-                                                      changes: store,
-                                                      isCurrent: (control) =>
-                                                          mounted &&
-                                                          _isFocused(control) &&
-                                                          store.outputProcessingTarget ==
-                                                              control.target &&
-                                                          store
-                                                              .destinationControlIsCurrent(
-                                                                  control),
-                                                      apply: store
-                                                          .setDestinationControl,
-                                                    ));
-                                          }
-                                        : null,
-                                    label:
-                                        '${focused.label}: ${_focusPending ? 'Sending…' : _focusDraft != null ? '${_focusDraft!.toStringAsFixed(focused.decimals)} ${focused.unit}' : focused.id == 'comp_ratio' && focused.value == 101 ? '∞:1' : focused.valueLabel ?? 'Unavailable'}${!_focusPending && _focusDraft == null && focused.authority == 'accepted' ? ' (unconfirmed)' : ''}',
-                                  ),
-                          ),
-                    body: SafeArea(
-                      top: false,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: AppDesign.spaceMd,
-                                vertical: AppDesign.spaceXs),
-                            child: Row(children: [
-                              Flexible(
-                                flex: 2,
-                                child: DropdownButtonHideUnderline(
-                                  child: DropdownButton<String>(
-                                    isExpanded: true,
-                                    itemHeight: null,
-                                    value: targets.containsKey(target)
-                                        ? target
-                                        : null,
-                                    hint: const Text('Output'),
-                                    items: [
-                                      for (final entry in targets.entries)
-                                        DropdownMenuItem(
-                                          value: entry.key,
-                                          child: Text(entry.value,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis),
-                                        ),
-                                    ],
-                                    onChanged: _modePending
-                                        ? null
-                                        : (value) {
-                                            if (value == null ||
-                                                target == value) {
-                                              return;
-                                            }
-                                            widget.controlFocus?.value = null;
-                                            setState(_clearFocus);
-                                            store.openOutputProcessing(value);
-                                          },
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: AppDesign.spaceMd),
-                              Flexible(
-                                flex: 3,
-                                child: SingleChildScrollView(
-                                  scrollDirection: Axis.horizontal,
-                                  child: Row(children: [
-                                    for (final item in surfaces)
-                                      if (item == surface && eq != null)
-                                        _modePicker(context, eq)
-                                      else
-                                        ConsoleButton(
-                                          label: labels[item] ?? item,
-                                          variant: ConsoleButtonVariant.quiet,
-                                          selected: item == surface,
-                                          onPressed: () => _selectSurface(item),
-                                        ),
-                                  ]),
-                                ),
-                              ),
-                            ]),
-                          ),
-                          if (target != null)
-                            OutputLevelMeter(
-                              meter: store.outputMeterFor(target),
-                              compact: selector != null,
-                              showCompressorGr:
-                                  surface == 'output_comp' && !stripCompressor,
+            key: ValueKey((target, surface)),
+            expand: true,
+            builder: (context) => Scaffold(
+              backgroundColor: ConsolePalette.of(context).page,
+              body: SafeArea(
+                top: false,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(AppDesign.spaceMd),
+                      child: _head(
+                        context,
+                        pages: [
+                          for (final item in surfaces)
+                            ConsoleKey(
+                              expand: true,
+                              toggle: true,
+                              on: item == surface,
+                              tone: ConsoleKeyTone.accent,
+                              horizontalPadding: AppDesign.spaceXs,
+                              label: labels[item] ?? item,
+                              onPressed: () {
+                                if (item != surface) _selectSurface(item);
+                              },
                             ),
-                          if (showDestination &&
-                              surface != null &&
-                              surface != 'output_controls')
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                              child: ConsoleActionGroup(children: [
-                                if (eq?.active == OutputEqKind.graphic &&
-                                    strip != null)
-                                  ConsoleIconButton(label: strip.paramBool('eq_on') == true
-                                        ? 'Bypass EQ'
-                                        : 'Enable EQ', onPressed: !_modePending &&
-                                            strip.supports('eq_on') &&
-                                            strip.paramBool('eq_on') != null
-                                        ? () => strip.setEqOn(
-                                            strip.paramBool('eq_on') != true)
-                                        : null, child: IconTheme.merge(data: IconThemeData(color: strip.paramBool('eq_on') == true
-                                        ? palette.accent
-                                        : palette.mutedText), child: const Icon(Icons.power_settings_new))),
-                                OutputProcessorPresetActions(
-                                    store: store, surface: surface),
-                                if (surface == 'output_geq' &&
-                                    outputGeqBands(processor).isNotEmpty)
-                                  OutputGeqDraftActions(store: store),
-                              ]),
-                            ),
-                          Expanded(
-                            child: eq != null && eq.active == null
-                                ? const Center(
-                                    child: Text('Waiting for EQ mode'))
-                                : graphic
-                                    ? IgnorePointer(
-                                        ignoring: _modePending,
-                                        child: OutputGeqBank(
-                                          key: ValueKey((
-                                            target,
-                                            eq!.control.epoch,
-                                            eq.control.generation,
-                                            eq.control.revision,
-                                          )),
-                                          store: store,
-                                          bands: bands,
-                                        ),
-                                      )
-                                : tab != null
-                                    ? IgnorePointer(
-                                        ignoring: _modePending,
-                                        child: StripProcessorPanel(
-                                          key: ValueKey((
-                                            strip!.connectionEpoch,
-                                            target,
-                                            tab,
-                                            eq?.control.revision
-                                          )),
-                                          store: strip,
-                                          selectedTab: tab,
-                                          onFocus: (focus) => widget
-                                              .controlFocus?.value = focus,
-                                        ))
-                                    : processor.isEmpty
-                                        ? const Center(
-                                            child: Text(
-                                                'Output processing is unavailable.'),
-                                          )
-                                        : ListView(
-                                            padding: const EdgeInsets.all(
-                                                AppDesign.spaceMd),
-                                            children: [
-                                              if (surface == 'output_peq' ||
-                                                  surface == 'output_geq' ||
-                                                  surface == 'output_comp')
-                                                OutputProcessingGraph(
-                                                  controls: processor,
-                                                  surface: surface!,
-                                                ),
-                                              const SizedBox(
-                                                  height: AppDesign.spaceMd),
-                                              if (surface == 'output_geq') ...[
-                                                for (final control in processor
-                                                    .where((c) => !isGain(c)))
-                                                  tile(control),
-                                                const SizedBox(
-                                                    height: AppDesign.spaceMd),
-                                                SizedBox(
-                                                  height: 310,
-                                                  child: SingleChildScrollView(
-                                                    scrollDirection:
-                                                        Axis.horizontal,
-                                                    child: Row(
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
-                                                              .stretch,
-                                                      children: [
-                                                        for (final control
-                                                            in processor
-                                                                .where(isGain))
-                                                          SizedBox(
-                                                            width: 74,
-                                                            child: tile(control,
-                                                                vertical: true),
-                                                          ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                ),
-                                              ] else
-                                                for (final control in processor)
-                                                  tile(control),
-                                            ],
-                                          ),
-                          ),
                         ],
+                        type: eq == null ? null : _modePicker(context, eq),
+                        meter: target == null
+                            ? null
+                            : OutputLevelMeter(
+                                meter: store.outputMeterFor(target),
+                                compact: selector != null,
+                                showCompressorGr:
+                                    surface == 'output_comp' &&
+                                    !stripCompressor,
+                              ),
                       ),
                     ),
-                  ));
+                    Expanded(
+                      child: tab != null && !(eq != null && eq.active == null)
+                          ? IgnorePointer(
+                              ignoring: _modePending,
+                              child: StripProcessorPanel(
+                                key: ValueKey((
+                                  strip!.connectionEpoch,
+                                  target,
+                                  tab,
+                                  eq?.control.revision
+                                )),
+                                store: strip,
+                                selectedTab: tab,
+                                onFocus: (focus) =>
+                                    widget.controlFocus?.value = focus,
+                              ))
+                          : Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                  AppDesign.spaceMd,
+                                  0,
+                                  AppDesign.spaceMd,
+                                  AppDesign.spaceMd),
+                              child: body(),
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
         },
       );
 }
@@ -503,14 +450,10 @@ class _ControlTile extends StatefulWidget {
   final OutputProcessingStore store;
   final DestinationControlVm control;
   final bool vertical;
-  final void Function(DestinationControlVm) onComplete;
-  final void Function(DestinationControlVm, double?, bool) onFocus;
   const _ControlTile({
     super.key,
     required this.store,
     required this.control,
-    required this.onFocus,
-    required this.onComplete,
     this.vertical = false,
   });
   @override
@@ -522,6 +465,7 @@ class _ControlTileState extends State<_ControlTile> {
   int? _dragAccessEpoch;
   double? _draft;
   bool _pending = false;
+  Future<String?>? _answer;
 
   @override
   void didUpdateWidget(covariant _ControlTile oldWidget) {
@@ -542,22 +486,63 @@ class _ControlTileState extends State<_ControlTile> {
         _draft = null;
         _dragControl = null;
       });
-      widget.onComplete(control);
       return;
     }
+    // The cap stays where it was left until the mixer answers.
     setState(() {
       _pending = true;
-      _draft = null;
+      _draft = control.numeric ? value : null;
       _dragControl = null;
     });
-    widget.onFocus(control, null, true);
-    final error = await widget.store.setDestinationControl(control, value);
+    final answer = widget.store.setDestinationControl(control, value);
+    unawaited(Future<void>.delayed(
+      const Duration(milliseconds: confirmTimeoutMs),
+      () {
+        // No answer in time, so the known value shows again.
+        if (mounted && _pending && identical(answer, _answer)) {
+          setState(() => _draft = null);
+        }
+      },
+    ));
+    _answer = answer;
+    final error = await answer;
     if (!mounted) return;
-    setState(() => _pending = false);
-    widget.onComplete(control);
+    setState(() {
+      _pending = false;
+      _draft = null;
+    });
     if (error != null) {
       InlineFeedbackScope.show(context, error);
     }
+  }
+
+  /// Types a number, or shows the choices.
+  void _edit({bool choice = false}) {
+    final store = widget.store;
+    showConsoleDialog<void>(
+      context,
+      builder: (_) => DestinationControlEditor(
+        quickChoice: choice,
+        changes: store,
+        control: widget.control,
+        accessEpoch: () => store.controlAccessEpoch,
+        isCurrent: (row) =>
+            mounted &&
+            widget.store == store &&
+            widget.control == row &&
+            store.outputProcessingTarget == row.target &&
+            store.destinationControlIsCurrent(row),
+        apply: store.setDestinationControl,
+      ),
+    );
+  }
+
+  String _text(DestinationControlVm control, double value) {
+    if (control.id == 'comp_ratio' && value == 101) return '∞:1';
+    for (final position in control.positions) {
+      if (position.value == value) return position.label;
+    }
+    return '${value.toStringAsFixed(control.decimals)} ${control.unit}'.trim();
   }
 
   @override
@@ -568,31 +553,41 @@ class _ControlTileState extends State<_ControlTile> {
         !_pending &&
         control.activeIn(widget.store.outputProcessingControls) == true &&
         widget.store.destinationControlIsCurrent(control);
-    if (control.insertSource && control.choices.isNotEmpty) {
-      final store = widget.store;
-      return ConsoleButton(
-        label: control.label,
-        variant: ConsoleButtonVariant.quiet,
-        alignment: MainAxisAlignment.start,
-        subtitle: control.valueLabel ?? 'Unavailable',
-        trailing: const Icon(Icons.expand_more),
-        onPressed: enabled
-            ? () => showConsoleDialog<void>(context,
-                builder: (_) => DestinationControlEditor(
-                    quickChoice: true,
-                    changes: store,
-                    control: control,
-                    accessEpoch: () => store.controlAccessEpoch,
-                    isCurrent: (row) =>
-                        mounted &&
-                        widget.store == store &&
-                        widget.control == row &&
-                        store.destinationControlIsCurrent(row),
-                    apply: store.setDestinationControl))
-            : null,
+    final name =
+        '${control.label}'
+        '${!_pending && control.authority == 'accepted' ? ' (unconfirmed)' : ''}';
+    final spoken = '${control.destinationName}, ${control.label}';
+    if (!control.numeric) {
+      if (control.insertSource || control.choices.length > 3) {
+        return ConsoleChoiceRow(
+          label: name,
+          semanticLabel: spoken,
+          value: control.valueLabel ?? '–',
+          onTap: enabled && control.value != null
+              ? () => _edit(choice: true)
+              : null,
+        );
+      }
+      if (control.isOffOn) {
+        return ConsoleSwitchRow(
+          label: name,
+          semanticLabel: spoken,
+          value: control.available && control.value == 1,
+          onChanged: enabled ? (on) => _commit(control, on ? 1 : 0) : null,
+        );
+      }
+      return ConsoleChoicesRow<double>(
+        label: name,
+        semanticLabel: spoken,
+        options: [
+          for (final choice in control.choices) (choice.value, choice.label),
+        ],
+        selected: control.available ? control.value : null,
+        onSelected: enabled ? (value) => _commit(control, value) : null,
       );
     }
     final value = _draft ?? control.value;
+    if (value == null) return ConsoleReadoutRow(label: name, value: '–');
     final logarithmic = control.unit == 'Hz' && (control.min ?? 0) > 0;
     double position(double v) => logarithmic
         ? math.log(v / control.min!) / math.log(control.max! / control.min!)
@@ -600,121 +595,91 @@ class _ControlTileState extends State<_ControlTile> {
     double engineering(double v) => logarithmic
         ? control.min! * math.pow(control.max! / control.min!, v)
         : v;
-    final reset = control.numeric
-        ? numericResetValue(control.min!, control.max!,
-            nativeDefault: control.descriptor['default'])
-        : null;
-    final slider = control.numeric && value != null
-        ? Semantics(
-            label: '${control.destinationName}, ${control.label}',
-            hint: enabled && reset != null
-                ? 'Double-tap to reset to $reset ${control.unit}'
-                : null,
-            child: GestureDetector(
-              onDoubleTap: enabled && reset != null
-                  ? () => _commit(control, reset)
-                  : null,
-              child: Slider(
-                min: logarithmic ? 0 : control.min!,
-                max: logarithmic ? 1 : control.max!,
-                value: position(value.clamp(control.min!, control.max!)),
-                label:
-                    '${value.toStringAsFixed(control.decimals)} ${control.unit}',
-                semanticFormatterCallback: (positionValue) =>
-                    '${engineering(positionValue).toStringAsFixed(control.decimals)} ${control.unit}'
-                    '${control.authority == 'accepted' ? ' (unconfirmed)' : ''}',
-                onChangeStart: enabled
-                    ? (_) {
-                        widget.onFocus(control, value, false);
-                        _dragControl = control;
-                        _dragAccessEpoch = widget.store.controlAccessEpoch;
-                      }
-                    : null,
-                onChanged: enabled
-                    ? (v) {
-                        setState(() => _draft = engineering(v));
-                        widget.onFocus(control, engineering(v), false);
-                      }
-                    : null,
-                onChangeEnd: enabled
-                    ? (v) {
-                        final captured = _dragControl;
-                        if (captured != null) {
-                          _commit(captured, engineering(v));
-                        }
-                      }
-                    : null,
-              ),
-            ),
-          )
-        : null;
+    final reset = numericResetValue(control.min!, control.max!,
+        nativeDefault: control.descriptor['default']);
+    void begin() {
+      if (_dragControl != null) return;
+      _dragControl = control;
+      _dragAccessEpoch = widget.store.controlAccessEpoch;
+    }
+
+    void finish(double v) {
+      final captured = _dragControl;
+      if (captured != null) _commit(captured, engineering(v));
+    }
+
     if (widget.vertical) {
       return DecoratedBox(
         decoration: BoxDecoration(
-          color: palette.well,
-          border: Border.all(color: palette.line),
+          border: Border(right: BorderSide(color: palette.line)),
         ),
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: ConsoleButton(
-                  variant: ConsoleButtonVariant.quiet,
-                  onPressed: () => widget.onFocus(control, null, _pending),
-                  label: control.label),
+            ConsoleButton(
+              variant: ConsoleButtonVariant.quiet,
+              onPressed: enabled ? _edit : null,
+              label: _text(control, value),
             ),
             Expanded(
-              child: RotatedBox(
-                quarterTurns: 3,
-                child: slider ?? const SizedBox.shrink(),
+              child: Semantics(
+                label: spoken,
+                hint: enabled && reset != null
+                    ? 'Double-tap to reset to $reset ${control.unit}'
+                    : null,
+                child: GestureDetector(
+                  onDoubleTap: enabled && reset != null
+                      ? () => _commit(control, reset)
+                      : null,
+                  child: RotatedBox(
+                    quarterTurns: 3,
+                    child: Slider(
+                      min: logarithmic ? 0 : control.min!,
+                      max: logarithmic ? 1 : control.max!,
+                      value: position(value.clamp(control.min!, control.max!)),
+                      semanticFormatterCallback: (v) =>
+                          _text(control, engineering(v)),
+                      onChangeStart: enabled ? (_) => begin() : null,
+                      onChanged: enabled
+                          ? (v) => setState(() => _draft = engineering(v))
+                          : null,
+                      onChangeEnd: enabled ? finish : null,
+                    ),
+                  ),
+                ),
               ),
+            ),
+            ConsoleText(
+              name,
+              role: ConsoleTextRole.smallLabel,
+              tone: ConsoleTextTone.muted,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ],
         ),
       );
     }
-    final label = ConsoleButton(
-        variant: ConsoleButtonVariant.quiet,
-        alignment: MainAxisAlignment.start,
-        onPressed: () => widget.onFocus(control, null, _pending),
-        label: control.label);
-    return Card(
-      color: palette.panel,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (slider != null)
-              Row(
-                children: [
-                  SizedBox(width: AppDesign.inlineLabelWidth, child: label),
-                  Expanded(child: slider),
-                ],
-              )
-            else
-              Row(children: [Expanded(child: label)]),
-            if (!control.numeric)
-              ConsoleActionGroup(
-                children: [
-                  for (final choice in control.choices)
-                    ChoiceChip(
-                      label: Text('${choice.label}'
-                          '${choice.value == control.value && control.authority == 'accepted' ? ' (unconfirmed)' : ''}'),
-                      selected:
-                          control.available && choice.value == control.value,
-                      onSelected: enabled
-                          ? (_) => _commit(control, choice.value)
-                          : null,
-                    ),
-                ],
-              ),
-            ConsoleStatusLine(
-              control.available ? null : 'Waiting for the mixer.',
-              tone: ConsoleTextTone.muted,
-            ),
-          ],
-        ),
+    return ValueEntry(
+      type: _edit,
+      child: ConsoleSlider(
+        headed: true,
+        label: name,
+        semanticLabel: spoken,
+        text: _text(control, value),
+        format: (v) => _text(control, engineering(v)),
+        value: position(value.clamp(control.min!, control.max!)),
+        min: logarithmic ? 0 : control.min!,
+        max: logarithmic ? 1 : control.max!,
+        resetEnabled: reset != null,
+        resetValue: reset == null ? null : position(reset),
+        sent: _pending,
+        enabled: enabled || _pending,
+        onFocus: () {},
+        onChanged: (v) {
+          begin();
+          setState(() => _draft = engineering(v));
+        },
+        onChangeEnd: finish,
       ),
     );
   }

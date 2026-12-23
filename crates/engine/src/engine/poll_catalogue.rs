@@ -152,6 +152,7 @@ impl Engine {
         let reg = self.registry(&driver);
         let provider = self.drv(&driver);
         let family_of = |ch: u16| topo.iter().find(|family| family.contains(usize::from(ch)));
+        let cache = self.param_cache.read().unwrap();
         let mut q = self.focus_queue.write().unwrap();
         q.retain(|(d, c, _, _)| d != &driver || !chs.contains(c));
         // Core-first drain order (three push waves; each wave pushes its
@@ -164,7 +165,7 @@ impl Engine {
             let Some(fam) = family_of(ch) else {
                 continue;
             };
-            let scoped: Vec<&String> = ids
+            let mut scoped: Vec<&String> = ids
                 .iter()
                 .filter(|id| {
                     !is_core_id(id, true)
@@ -175,6 +176,9 @@ impl Engine {
                             .unwrap_or(true)
                 })
                 .collect();
+            // What the page does not have yet comes before a second look.
+            let known = cache.get(&ch);
+            scoped.sort_by_key(|id| known.is_some_and(|values| values.contains_key(*id)));
             for id in scoped.iter().rev() {
                 q.push_front((driver.clone(), ch, (*id).clone(), writer.to_string()));
             }
@@ -202,6 +206,7 @@ impl Engine {
             q.pop_back();
         }
         drop(q);
+        drop(cache);
         // R2 visible set: most-recent focused strips first, capped at 16.
         // Re-arms the one-shot visible boost (one full sweep of the new
         // set's EQ/dyn/sends, then the background owns the wire again).

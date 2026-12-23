@@ -1,8 +1,7 @@
-// Meter bridge: read-only ladders and provider-owned monitor controls.
+// Meter bridge: read-only ladders.
 // Unavailable ladders render dark because levels come only from the live engine.
 // Freshness comes from the single shell-owned 80 ms loop; this page sends
 // spectrum_target for the visible strip while visible and clears it on dispose.
-import '../widgets/inline_feedback.dart';
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -12,7 +11,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/output_meters.dart';
 import '../ui/console.dart';
-import '../core/destination_controls.dart';
 
 const bridgeTopDb = 0.0;
 const bridgeFloorDb = -72.0;
@@ -38,13 +36,11 @@ class BridgeGroup {
   final String key;
   final String title;
   final List<BridgeLadder> ladders;
-  final String? collapsedReason;
 
   const BridgeGroup({
     required this.key,
     required this.title,
     required this.ladders,
-    this.collapsedReason,
   });
 }
 
@@ -82,21 +78,13 @@ class BridgeTap {
   }
 }
 
-// Implemented by the shell over the live engine; offline groups collapse.
+// Implemented by the shell over the live engine; without groups while offline.
 abstract class MetersStore extends ChangeNotifier {
   bool get online;
   bool get demo;
-  int get controlAccessEpoch;
-  int get connectionEpoch;
   List<BridgeGroup> get groups;
   BridgeTap tapOf(int ch);
   List<BridgeOutputGroup> get physicalOutputGroups => const [];
-  List<DestinationControlVm> get monitorControls => const [];
-  bool monitorControlIsCurrent(DestinationControlVm control) => false;
-  Future<String?> setMonitorControl(
-    DestinationControlVm control,
-    double value,
-  ) async => 'Monitor control unavailable.';
   ValueListenable<OutputMeterVm> outputMeterFor(String target);
 
   Future<void> pollMeters();
@@ -123,58 +111,7 @@ class U4MetersPage extends StatefulWidget {
 }
 
 class _U4MetersPageState extends State<U4MetersPage> {
-  final _feedback = InlineFeedbackController();
   int? _target;
-
-  Future<void> _editMonitor(
-    BuildContext anchor,
-    DestinationControlVm row,
-  ) async {
-    // The menu and its result belong to the revision the user opened.
-    // A rebuild must never substitute the newest row in a pending callback.
-    final store = widget.store;
-    final session = store.connectionEpoch;
-    final access = store.controlAccessEpoch;
-    bool current() =>
-        mounted &&
-        identical(widget.store, store) &&
-        store.connectionEpoch == session &&
-        store.controlAccessEpoch == access &&
-        store.monitorControlIsCurrent(row);
-    if (row.value == null || !current()) return;
-    final settled = InlineFeedbackScope.clearOnSuccess(anchor);
-    final selected = row.numeric
-        ? await showConsoleDialog<double>(
-            anchor,
-            builder: (_) =>
-                _MonitorPosition(store: store, row: row, current: current),
-          )
-        : await showAnchoredMenu<double>(anchor, [
-            for (final choice in row.choices)
-              CheckedPopupMenuItem<double>(
-                value: choice.value,
-                checked: choice.value == row.value,
-                child: Text(choice.label),
-              ),
-          ]);
-    if (!mounted ||
-        !anchor.mounted ||
-        selected == null ||
-        selected == row.value) {
-      return;
-    }
-    if (!current() || !row.allowsValue(selected)) {
-      _feedback.show('Monitor settings changed.');
-      return;
-    }
-    final error = await store.setMonitorControl(row, selected);
-    if (!mounted) return;
-    if (error == null) {
-      settled();
-    } else {
-      _feedback.show(error);
-    }
-  }
 
   @override
   void didUpdateWidget(covariant U4MetersPage oldWidget) {
@@ -215,164 +152,124 @@ class _U4MetersPageState extends State<U4MetersPage> {
   void dispose() {
     widget.store.removeListener(_retarget);
     widget.store.setSpectrumTarget(null);
-    _feedback.dispose();
     super.dispose();
-  }
-
-  void _openMonitor() {
-    final store = widget.store;
-    showConsoleDialog<void>(
-      context,
-      builder: (context) => Dialog(
-        backgroundColor: ConsolePalette.of(context).panel,
-        insetPadding: AppDesign.pagePadding,
-        shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-        child: SizedBox(
-          width: 396,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 6, 6, 4),
-                child: Row(
-                  children: [
-                    const Icon(Icons.headphones, size: 20),
-                    const SizedBox(width: AppDesign.spaceSm),
-                    Expanded(
-                      child: Text(
-                        'Monitor',
-                        style: AppDesign.type(
-                          AppDesign.sectionTitle,
-                          weight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    ConsoleIconButton(
-                      label: 'Close',
-                      onPressed: () => Navigator.pop(context),
-                      child: const Icon(Icons.close),
-                    ),
-                  ],
-                ),
-              ),
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-                  child: InlineFeedbackScope(
-                    controller: _feedback,
-                    builder: (context) => ListenableBuilder(
-                      listenable: store,
-                      builder: (context, _) =>
-                          _MonitorControls(store: store, onEdit: _editMonitor),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    return InlineFeedbackScope(
-      expand: true,
-      controller: _feedback,
-      builder: (context) => Scaffold(
-        backgroundColor: palette.page,
-        body: SafeArea(
-          child: ListenableBuilder(
-            listenable: widget.store,
-            builder: (context, _) {
-              final store = widget.store;
-              final groups = store.groups;
-              final monitor = store.monitorControls.isEmpty
-                  ? null
-                  : ConsoleButton(
-                      variant: ConsoleButtonVariant.quiet,
-                      icon: Icons.headphones,
-                      label: 'Monitor',
-                      onPressed: _openMonitor,
-                    );
-              return LayoutBuilder(
-                builder: (context, view) {
-                  final outputs = _packPorts(
-                    store.physicalOutputGroups,
-                    view.maxWidth - 2 * AppDesign.spaceMd,
-                  );
-                  final height = _ladderHeight(context, view, groups, outputs);
-                  return SingleChildScrollView(
-                    padding: const EdgeInsets.all(AppDesign.spaceMd),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: AppDesign.spaceMd,
-                      children: [
-                        if (monitor != null &&
-                            (groups.isEmpty || groups.first.ladders.isEmpty))
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: monitor,
-                          ),
-                        for (final group in groups)
-                          if (group.ladders.isNotEmpty)
-                            _LadderGroup(
-                              group: group,
-                              action: identical(group, groups.first)
-                                  ? monitor
-                                  : null,
-                              online: store.online,
-                              tapOf: store.tapOf,
-                              openChannel: widget.openChannel,
-                              height: height,
-                            )
-                          else
-                            _CollapsedGroup(group: group),
-                        if (groups.isEmpty && !store.online)
-                          const Text('Offline · No meter data'),
-                        if (outputs.isNotEmpty)
-                          _PortBanks(
-                            store: store,
-                            rows: outputs,
-                            height: height,
-                          ),
-                      ],
-                    ),
-                  );
-                },
-              );
-            },
-          ),
+    return Scaffold(
+      backgroundColor: palette.page,
+      body: SafeArea(
+        child: ListenableBuilder(
+          listenable: widget.store,
+          builder: (context, _) {
+            final store = widget.store;
+            final offline = store.online ? '' : ' · Offline';
+            return LayoutBuilder(
+              builder: (context, view) {
+                final width = view.maxWidth - 2 * AppDesign.spaceMd;
+                final banks = [
+                  for (final group in store.groups)
+                    if (group.ladders.isNotEmpty)
+                      _Bank(
+                        '${group.title}$offline',
+                        group.ladders.length,
+                        (height) => _LadderGroup(
+                          group: group,
+                          tapOf: store.tapOf,
+                          openChannel: widget.openChannel,
+                          height: height,
+                        ),
+                      ),
+                  for (final group in store.physicalOutputGroups)
+                    if (group.meters.isNotEmpty)
+                      _Bank(
+                        group.title,
+                        _lanesOf(group),
+                        (height) => _PhysicalOutputs(
+                          group: group,
+                          meterOf: store.outputMeterFor,
+                          height: height,
+                        ),
+                      ),
+                ];
+                if (banks.isEmpty) {
+                  return store.online
+                      ? const SizedBox.shrink()
+                      : const ConsoleStatus(
+                          label: 'No meters while offline',
+                          icon: Icons.bar_chart,
+                        );
+                }
+                final rows = _packBanks(banks, width);
+                final height = _ladderHeight(context, view, rows);
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.all(AppDesign.spaceMd),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: AppDesign.spaceMd,
+                    children: [
+                      for (final row in rows)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: AppDesign.spaceMd,
+                          children: [
+                            for (final bank in row)
+                              Expanded(
+                                flex: bank.width,
+                                child: ConsoleGroup(
+                                  title: bank.title,
+                                  children: [bank.build(height)],
+                                ),
+                              ),
+                          ],
+                        ),
+                    ],
+                  ),
+                );
+              },
+            );
+          },
         ),
       ),
     );
   }
 }
 
-typedef _PortRow = List<({int width, BridgeOutputGroup group})>;
+/// Meters that belong together, on a surface of their own.
+class _Bank {
+  final String title;
 
-// Pack consecutive short banks into the same row when they both fit.
-// Count lanes, not ports. Unknown stereo widths keep room for both sides.
-List<_PortRow> _packPorts(List<BridgeOutputGroup> groups, double available) {
-  const gap = AppDesign.spaceMd;
-  const gutter = 2 * AppDesign.spaceMd + _MeterRow.scaleWidth;
-  final rows = <_PortRow>[];
+  /// Lanes, not ports: a stereo port takes two.
+  final int lanes;
+  final Widget Function(double height) build;
+  const _Bank(this.title, this.lanes, this.build);
+
+  static const _gutter = 2 * AppDesign.spaceMd + _MeterRow.scaleWidth;
+
+  /// With all lanes in one row.
+  int get width =>
+      math.max(162, (_gutter + lanes * _MeterRow.minWidth).ceil());
+}
+
+/// Unknown stereo widths keep room for both sides.
+int _lanesOf(BridgeOutputGroup group) => group.meters.fold<int>(
+  0,
+  (total, meter) => total + (meter.stereo == false ? 1 : 2),
+);
+
+/// Short banks that follow each other share a row where they both fit.
+List<List<_Bank>> _packBanks(List<_Bank> banks, double available) {
+  final rows = <List<_Bank>>[];
   var used = 0.0;
-  for (final group in groups) {
-    if (group.meters.isEmpty) continue;
-    final lanes = group.meters.fold<int>(
-      0,
-      (total, meter) => total + (meter.stereo == false ? 1 : 2),
-    );
-    final width = math.max(162, (gutter + lanes * _MeterRow.minWidth).ceil());
-    if (rows.isEmpty || used + width > available) {
+  for (final bank in banks) {
+    if (rows.isEmpty || used + bank.width > available) {
       rows.add([]);
       used = 0;
     }
-    rows.last.add((width: width, group: group));
-    used += width + gap;
+    rows.last.add(bank);
+    used += bank.width + AppDesign.spaceMd;
   }
   return rows;
 }
@@ -382,8 +279,7 @@ List<_PortRow> _packPorts(List<BridgeOutputGroup> groups, double available) {
 double _ladderHeight(
   BuildContext context,
   BoxConstraints view,
-  List<BridgeGroup> groups,
-  List<_PortRow> outputs,
+  List<List<_Bank>> banks,
 ) {
   final scale = MediaQuery.textScalerOf(context);
   final width =
@@ -391,70 +287,29 @@ double _ladderHeight(
       2 * AppDesign.spaceMd -
       AppDesign.panelPadding.horizontal -
       _MeterRow.scaleWidth;
-  final cards = [
-    for (final group in groups)
-      if (group.ladders.isNotEmpty)
-        _MeterRow.rowsOf(group.ladders.length, width),
-    for (final _ in outputs) 1,
-  ];
-  if (cards.isEmpty) return _leastLadder;
-  final rows = cards.reduce((a, b) => a + b);
+  final rows = banks.fold<int>(
+    0,
+    (total, row) =>
+        total +
+        (row.length == 1 ? _MeterRow.rowsOf(row.single.lanes, width) : 1),
+  );
   final names =
       AppDesign.spaceMd +
       scale.scale(AppDesign.caption + AppDesign.minorText) * 1.3;
   final around =
-      AppDesign.spaceMd * (cards.length + 1) +
-      cards.length *
+      AppDesign.spaceMd * 2 +
+      banks.length *
           (AppDesign.panelPadding.vertical +
-              scale.scale(AppDesign.smallLabel) * 1.3 +
+              scale.scale(AppDesign.sectionTitle) * 1.3 +
               AppDesign.spaceSm) +
-      // The button beside the first title.
-      AppDesign.touchTarget -
-      scale.scale(AppDesign.smallLabel) +
+      (banks.length - 1) * AppDesign.spaceMd +
       rows * names +
-      (rows - cards.length) * AppDesign.spaceSm;
+      (rows - banks.length) * AppDesign.spaceSm;
   return ((view.maxHeight - around) / rows).clamp(_leastLadder, _mostLadder);
 }
 
 const _leastLadder = 84.0;
 const _mostLadder = 340.0;
-
-class _PortBanks extends StatelessWidget {
-  final MetersStore store;
-  final List<_PortRow> rows;
-  final double height;
-  const _PortBanks({
-    required this.store,
-    required this.rows,
-    required this.height,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    const gap = AppDesign.spaceMd;
-    return Column(
-      spacing: gap,
-      children: [
-        for (final row in rows)
-          Row(
-            spacing: gap,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final bank in row)
-                Expanded(
-                  flex: bank.width,
-                  child: _PhysicalOutputs(
-                    group: bank.group,
-                    meterOf: store.outputMeterFor,
-                    height: height,
-                  ),
-                ),
-            ],
-          ),
-      ],
-    );
-  }
-}
 
 class _PhysicalOutputs extends StatelessWidget {
   final BridgeOutputGroup group;
@@ -467,27 +322,20 @@ class _PhysicalOutputs extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final lanes = group.meters.fold<int>(
-      0,
-      (total, meter) => total + (meter.stereo == false ? 1 : 2),
-    );
-    return _MeterRow(
-      title: group.title,
-      lanes: lanes,
-      height: height,
-      buildLadders: (width, height) => [
-        for (final meter in group.meters)
-          _PhysicalLadder(
-            key: ValueKey(meter.target),
-            width: width,
-            height: height,
-            port: meter,
-            meter: meterOf(meter.target),
-          ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => _MeterRow(
+    lanes: _lanesOf(group),
+    height: height,
+    buildLadders: (width, height) => [
+      for (final meter in group.meters)
+        _PhysicalLadder(
+          key: ValueKey(meter.target),
+          width: width,
+          height: height,
+          port: meter,
+          meter: meterOf(meter.target),
+        ),
+    ],
+  );
 }
 
 // Adapt provider telemetry to the same visual scale as channel meters.
@@ -527,7 +375,8 @@ class _PhysicalLadderState extends State<_PhysicalLadder> {
       _taps[i].db.value = !level.isFinite
           ? double.nan
           : level > 0
-          ? 20 * math.log(level) / math.ln10
+          // Noise below the scale must not paint the ladder again.
+          ? math.max(bridgeFloorDb, 20 * math.log(level) / math.ln10)
           : double.negativeInfinity;
       _taps[i].clip.value = level.isFinite && level >= 1;
     }
@@ -600,8 +449,6 @@ class _PhysicalLadderState extends State<_PhysicalLadder> {
 
 class _LadderGroup extends StatelessWidget {
   final BridgeGroup group;
-  final bool online;
-  final Widget? action;
   final BridgeTap Function(int ch) tapOf;
   final VoidCallback? Function(int ch)? openChannel;
   final double height;
@@ -609,16 +456,12 @@ class _LadderGroup extends StatelessWidget {
   const _LadderGroup({
     required this.height,
     required this.group,
-    required this.online,
     required this.tapOf,
     this.openChannel,
-    this.action,
   });
 
   @override
   Widget build(BuildContext context) => _MeterRow(
-    title: online ? group.title : '${group.title} · Offline',
-    action: action,
     lanes: group.ladders.length,
     height: height,
     stacks: true,
@@ -663,8 +506,6 @@ class _MeterRow extends StatelessWidget {
   // input, output and stereo lanes so the ticks read across the whole bank.
   static const scaleWidth = 24.0;
   static const minWidth = 40.0;
-  final String title;
-  final Widget? action;
   final int lanes;
   final double height;
   final List<Widget> Function(double width, double height) buildLadders;
@@ -672,12 +513,10 @@ class _MeterRow extends StatelessWidget {
   /// Puts what does not fit in one row below it. One lane for each ladder.
   final bool stacks;
   const _MeterRow({
-    required this.title,
     required this.lanes,
     required this.height,
     required this.buildLadders,
     this.stacks = false,
-    this.action,
   });
 
   static int rowsOf(int lanes, double width) =>
@@ -710,117 +549,41 @@ class _MeterRow extends StatelessWidget {
         ),
       ),
     );
-    return ConsolePanel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: AppDesign.type(
-                    AppDesign.smallLabel,
-                    color: palette.text,
-                    weight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              ?action,
-            ],
-          ),
-          const SizedBox(height: AppDesign.spaceSm),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final room = constraints.maxWidth - scaleWidth;
-              final rows = stacks ? rowsOf(lanes, room) : 1;
-              final across = (lanes / rows).ceil();
-              final visible = (room / minWidth).floor().clamp(1, across);
-              final ladders = buildLadders(
-                (room / visible).clamp(minWidth, 76.0),
-                height,
-              );
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: AppDesign.spaceSm,
-                children: [
-                  for (var row = 0; row < rows; row++)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        scale,
-                        Expanded(
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: rows == 1
-                                  ? ladders
-                                  : ladders
-                                        .skip(row * across)
-                                        .take(across)
-                                        .toList(),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                ],
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CollapsedGroup extends StatelessWidget {
-  final BridgeGroup group;
-  const _CollapsedGroup({required this.group});
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    final reason = group.collapsedReason == 'offline'
-        ? 'no data (offline)'
-        : (group.collapsedReason ?? '');
-    return Opacity(
-      opacity: 0.75,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: palette.panel,
-          border: Border.all(color: palette.selected),
-          borderRadius: const BorderRadius.all(Radius.circular(10)),
-        ),
-        child: Row(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final room = constraints.maxWidth - scaleWidth;
+        final rows = stacks ? rowsOf(lanes, room) : 1;
+        final across = (lanes / rows).ceil();
+        final visible = (room / minWidth).floor().clamp(1, across);
+        final ladders = buildLadders(
+          (room / visible).clamp(minWidth, 76.0),
+          height,
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: AppDesign.spaceSm,
           children: [
-            Text(
-              group.title,
-              style: AppDesign.text(
-                family: AppDesign.font,
-                size: AppDesign.caption,
-                weight: FontWeight.w600,
-                color: palette.mutedText,
+            for (var row = 0; row < rows; row++)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  scale,
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: rows == 1
+                            ? ladders
+                            : ladders.skip(row * across).take(across).toList(),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                reason,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppDesign.text(
-                  family: AppDesign.font,
-                  size: AppDesign.minorText,
-                  color: palette.textSubtle,
-                ),
-              ),
-            ),
           ],
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -861,7 +624,7 @@ class _Ladder extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppDesign.spaceMd),
-          Text(
+          ConsoleShrink(child: Text(
             name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -871,8 +634,8 @@ class _Ladder extends StatelessWidget {
               size: width < 49 ? AppDesign.minorText : AppDesign.caption,
               color: palette.text,
             ),
-          ),
-          Text(
+          )),
+          ConsoleShrink(child: Text(
             number.isEmpty ? " " : number,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -882,7 +645,7 @@ class _Ladder extends StatelessWidget {
               size: AppDesign.minorText,
               color: palette.mutedText,
             ),
-          ),
+          )),
         ],
       ),
     );
@@ -915,7 +678,7 @@ class _LadderPainter extends CustomPainter {
 
     canvas.drawRect(
       Rect.fromLTWH(colL, colTop, colW, h),
-      Paint()..color = palette.well,
+      Paint()..color = palette.groove(palette.chip),
     );
 
     if (db.isNaN) {
@@ -923,7 +686,7 @@ class _LadderPainter extends CustomPainter {
         Offset(colL, colTop + h / 2),
         Offset(colL + colW, colTop + h / 2),
         Paint()
-          ..color = palette.scaleTick
+          ..color = palette.display.scaleTick
           ..strokeWidth = 2,
       );
     }
@@ -967,7 +730,7 @@ class _LadderPainter extends CustomPainter {
       ).clamp(colTop, colTop + h - 2);
       canvas.drawRect(
         Rect.fromLTWH(colL, py, colW, 2),
-        Paint()..color = palette.peakLine,
+        Paint()..color = palette.display.peakLine,
       );
     }
 
@@ -980,197 +743,4 @@ class _LadderPainter extends CustomPainter {
   @override
   bool shouldRepaint(_LadderPainter old) =>
       old.tap != tap || old.palette != palette;
-}
-
-class _MonitorControls extends StatelessWidget {
-  final MetersStore store;
-  final void Function(BuildContext, DestinationControlVm) onEdit;
-  const _MonitorControls({required this.store, required this.onEdit});
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    final rows = store.monitorControls;
-    if (rows.isEmpty) return const Text('Monitor unavailable');
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final row in rows) ...[
-          Divider(height: 1, indent: 16, endIndent: 16, color: palette.divider),
-          _setting(context, row),
-        ],
-      ],
-    );
-  }
-
-  Widget _setting(BuildContext context, DestinationControlVm row) {
-    final palette = ConsolePalette.of(context);
-    final enabled = row.available && store.monitorControlIsCurrent(row);
-    final pending = row.authority == 'accepted';
-    final content = Container(
-      constraints: const BoxConstraints(minHeight: AppDesign.controlHeight),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              row.label,
-              style: AppDesign.type(AppDesign.body, color: palette.text),
-            ),
-          ),
-          const SizedBox(width: AppDesign.spaceSm),
-          Flexible(
-            fit: FlexFit.tight,
-            child: Text(
-              row.valueLabel ?? 'Unavailable',
-              textAlign: TextAlign.end,
-              style: AppDesign.type(
-                AppDesign.body,
-                weight: FontWeight.w600,
-                color: enabled ? palette.accent : palette.mutedText,
-              ),
-            ),
-          ),
-          const SizedBox(width: AppDesign.spaceXs),
-          if (pending)
-            const Tooltip(
-              message: 'Unconfirmed',
-              child: Icon(Icons.schedule, size: 18),
-            )
-          else
-            Icon(
-              row.numeric ? Icons.chevron_right : Icons.expand_more,
-              size: 18,
-              color: enabled ? palette.mutedText : palette.mutedText,
-            ),
-        ],
-      ),
-    );
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      child: Tooltip(
-        message: row.description,
-        child: Builder(
-          builder: (anchor) => InkWell(
-            onTap: enabled ? () => onEdit(anchor, row) : null,
-            child: content,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MonitorPosition extends StatefulWidget {
-  final MetersStore store;
-  final DestinationControlVm row;
-  final bool Function() current;
-  const _MonitorPosition({
-    required this.store,
-    required this.row,
-    required this.current,
-  });
-
-  @override
-  State<_MonitorPosition> createState() => _MonitorPositionState();
-}
-
-class _MonitorPositionState extends State<_MonitorPosition> {
-  late double _value = widget.row.value!;
-
-  @override
-  Widget build(BuildContext context) {
-    final row = widget.row;
-    final positions = row.positions;
-    final discrete = positions.isNotEmpty;
-    final index = positions.indexWhere((stop) => stop.value == _value);
-    final min = discrete ? 0.0 : row.min!;
-    final max = discrete ? (positions.length - 1).toDouble() : row.max!;
-    final position = discrete ? index.toDouble() : _value;
-    final step = discrete ? 1.0 : row.step;
-    String label(double value) => discrete
-        ? positions[value.round()].label
-        : '${value.toStringAsFixed(row.decimals)} ${row.unit}'.trim();
-    void change(double next) {
-      final value = discrete
-          ? positions[next.round()].value
-          : row.wireValue(next);
-      if (value != null && value != _value) setState(() => _value = value);
-    }
-
-    return ConsoleDialog(
-      title: row.label,
-      scrollable: false,
-      content: SizedBox(
-        width: 340,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (step != null)
-                  ConsoleIconButton(
-                    label: 'Decrease ${row.label}',
-                    onPressed: position > min
-                        ? () => change((position - step).clamp(min, max))
-                        : null,
-                    child: const Icon(Icons.remove),
-                  ),
-                Expanded(
-                  child: Text(
-                    label(position),
-                    textAlign: TextAlign.center,
-                    style: consoleTextStyle(
-                      context,
-                      ConsoleTextRole.sheetTitle,
-                    ).copyWith(fontWeight: FontWeight.w600),
-                  ),
-                ),
-                if (step != null)
-                  ConsoleIconButton(
-                    label: 'Increase ${row.label}',
-                    onPressed: position < max
-                        ? () => change((position + step).clamp(min, max))
-                        : null,
-                    child: const Icon(Icons.add),
-                  ),
-              ],
-            ),
-            Slider(
-              min: min,
-              max: max,
-              divisions: discrete ? positions.length - 1 : null,
-              value: position.clamp(min, max),
-              semanticFormatterCallback: label,
-              onChanged: change,
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        ConsoleButton(
-          variant: ConsoleButtonVariant.quiet,
-          size: ConsoleButtonSize.regular,
-          onPressed: () => Navigator.pop(context),
-          label: 'Cancel',
-        ),
-        ListenableBuilder(
-          listenable: widget.store,
-          builder: (context, _) {
-            final current = widget.current();
-            return ConsoleButton(
-              variant: ConsoleButtonVariant.primary,
-              size: ConsoleButtonSize.regular,
-              onPressed: current && _value != row.value
-                  ? () => Navigator.pop(context, _value)
-                  : null,
-              label: current ? 'Apply' : 'Changed',
-            );
-          },
-        ),
-      ],
-    );
-  }
 }

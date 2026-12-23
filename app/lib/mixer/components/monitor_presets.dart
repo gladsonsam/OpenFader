@@ -4,7 +4,6 @@ import '../../core/mix_copy.dart';
 import '../../core/monitor_preset.dart';
 import '../../core/monitor_preset_store.dart';
 import '../../ui/console.dart';
-import '../design.dart';
 import 'mix_copy.dart';
 
 Future<void> showMonitorPresets(
@@ -155,6 +154,66 @@ class _PresetsState extends State<_Presets> {
     }
   }
 
+  Widget _row(SavedMonitorPreset item, bool enabled) => Row(
+    key: ValueKey(item.id),
+    children: [
+      Expanded(
+        child: Semantics(
+          button: true,
+          child: InkWell(
+            onTap: enabled ? () => _review(item) : null,
+            child: Padding(
+              padding: AppDesign.panelPadding,
+              child: Row(
+                spacing: AppDesign.spaceMd,
+                children: [
+                  SizedBox(
+                    width: AppDesign.touchTarget * 1.5,
+                    height: AppDesign.spaceXl,
+                    child: CustomPaint(
+                      painter: _Levels(
+                        menu,
+                        item.preset,
+                        ConsolePalette.of(context),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: ConsoleText(
+                      item.name,
+                      role: ConsoleTextRole.controlLabel,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.only(right: AppDesign.spaceSm),
+        child: Builder(
+          builder: (anchor) => ConsoleKey(
+            label: 'More',
+            semanticLabel: 'More for ${item.name}',
+            onPressed: enabled ? () => _more(anchor, item) : null,
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Future<void> _more(BuildContext anchor, SavedMonitorPreset item) async {
+    final action = await showAnchoredMenu<_Action>(anchor, [
+      const PopupMenuItem(value: _Action.export, child: Text('Export…')),
+      const PopupMenuItem(value: _Action.rename, child: Text('Rename')),
+      const PopupMenuItem(value: _Action.delete, child: Text('Delete')),
+    ]);
+    if (mounted && action != null) await _edit(item, action);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_reviewing) return const SizedBox.shrink();
@@ -168,142 +227,61 @@ class _PresetsState extends State<_Presets> {
         final notice = current ? warning : 'Mix changed. Reopen presets.';
         return PopScope(
           canPop: !busy,
-          child: Dialog(
-            backgroundColor: p.panel,
-            insetPadding: const EdgeInsets.all(16),
-            shape: const RoundedRectangleBorder(
-              borderRadius: AppDesign.radius,
+          child: ConsoleToolPanel(
+            title: 'Presets · ${menu.shortTitle(outputs)}',
+            maxWidth: 396,
+            busy: busy,
+            end: ConsoleIconButton(
+              label: 'Close',
+              onPressed: busy ? null : () => Navigator.pop(context),
+              child: const Icon(Icons.close),
             ),
-            clipBehavior: Clip.antiAlias,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 396, maxHeight: 520),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(left: 14, right: 4),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Presets · ${menu.shortTitle(outputs)}',
-                            semanticsLabel: 'Presets · ${menu.title(outputs)}',
-                            style: mixerType(
-                              context,
-                              16,
-                              weight: FontWeight.w600,
-                            ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
+            keys: [
+              if (current) ...[
+                ConsoleKey(
+                  expand: true,
+                  label: 'Save mix',
+                  on: true,
+                  tone: ConsoleKeyTone.accent,
+                  onPressed: enabled ? () => _name() : null,
+                ),
+                ConsoleKey(
+                  expand: true,
+                  label: 'Import',
+                  semanticLabel: 'Import preset',
+                  onPressed: enabled ? _importFile : null,
+                ),
+              ],
+            ],
+            children: [
+              if (current && items.isNotEmpty)
+                Flexible(
+                  child: ConsoleSections(
+                    children: [
+                      Flexible(
+                        child: ConsoleMoreBelow(
+                          surface: p.well,
+                          child: ListView.separated(
+                            shrinkWrap: true,
+                            padding: EdgeInsets.zero,
+                            itemCount: items.length,
+                            separatorBuilder: (_, _) =>
+                                const ConsoleSectionLine(),
+                            itemBuilder: (context, index) =>
+                                _row(items[index], enabled),
                           ),
                         ),
-                        ConsoleIconButton(label: 'Import preset', onPressed: enabled ? _importFile : null, child: const Icon(Icons.file_open_outlined, size: 20)),
-                        ConsoleIconButton(label: 'Close', onPressed: busy ? null : () => Navigator.pop(context), child: const Icon(Icons.close)),
-                      ],
-                    ),
-                  ),
-                  ConsoleBusyBar(busy: busy, divider: true),
-                  ConsoleStatusLine(
-                    notice,
-                    padding: const EdgeInsets.fromLTRB(
-                      AppDesign.spaceMd, AppDesign.spaceXs, AppDesign.spaceMd, 0,
-                    ),
-                  ),
-                  if (current && items.isNotEmpty)
-                    Flexible(
-                      child: ConsoleMoreBelow(child: ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: items.length,
-                        itemBuilder: (context, index) {
-                          final item = items[index];
-                          return Row(
-                            key: ValueKey(item.id),
-                            children: [
-                              Expanded(
-                                child: Semantics(
-                                  button: true,
-                                  child: InkWell(
-                                    onTap: enabled ? () => _review(item) : null,
-                                    child: Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        14,
-                                        14,
-                                        6,
-                                        14,
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          SizedBox(
-                                            width: 76,
-                                            height: 24,
-                                            child: CustomPaint(
-                                              painter: _Levels(
-                                                menu,
-                                                item.preset,
-                                                p,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 14),
-                                          Expanded(
-                                            child: Text(
-                                              item.name,
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: mixerType(context, 15),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              PopupMenuButton<_Action>(
-                                key: ObjectKey(item),
-                                tooltip: 'Edit ${item.name}',
-                                enabled: enabled,
-                                icon: const Icon(Icons.more_horiz),
-                                color: p.panel,
-                                onSelected: (action) => _edit(item, action),
-                                itemBuilder: (_) => [
-                                  const PopupMenuItem(
-                                    value: _Action.export,
-                                    child: Text('Export…'),
-                                  ),
-                                  const PopupMenuItem(
-                                    value: _Action.rename,
-                                    child: Text('Rename'),
-                                  ),
-                                  PopupMenuItem(
-                                    value: _Action.delete,
-                                    child: Text(
-                                      'Delete',
-                                      style: mixerType(
-                                        context,
-                                        15,
-                                        color: p.mute,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          );
-                        },
-                      )),
-                    ),
-                  if (current)
-                    Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: ConsoleButton(label: 'Save current mix', variant: ConsoleButtonVariant.primary, onPressed: enabled ? () => _name() : null, leading: const Icon(Icons.add, size: 18)),
                       ),
-                    ),
-                ],
-              ),
-            ),
+                    ],
+                  ),
+                ),
+              if (notice != null)
+                ConsoleSections(
+                  children: [
+                    ConsolePanelNote(notice, tone: ConsoleTextTone.warning),
+                  ],
+                ),
+            ],
           ),
         );
       },

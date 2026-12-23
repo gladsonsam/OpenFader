@@ -12,19 +12,25 @@ import '../../state/app_store.dart' show StripParts;
 import '../controller.dart';
 import '../custom_buttons.dart';
 import '../mixer_layers.dart';
+import '../page_layout.dart';
 import '../strip_layout.dart';
 import '../surface_layout.dart';
-import 'arrange_musician.dart';
+import 'banks.dart' show showMixerGroupMembership, showMixerMuteGroups;
 import 'bar_keys.dart';
 import 'custom_button.dart';
 import 'layout_gestures.dart';
 import 'layout_pictures.dart';
 import 'nameplate.dart';
+import 'own_page.dart' show channelPieces;
+import 'piece_button.dart';
 
 part 'layout_panel_strips.dart';
 part 'layout_panel_bars.dart';
 part 'layout_panel_buttons.dart';
+part 'layout_panel_channels.dart';
+part 'layout_panel_monitor.dart';
 part 'layout_panel_pages.dart';
+part 'layout_panel_pieces.dart';
 
 /// Leaves the edit without saving, and asks first if that loses something.
 Future<void> cancelLayoutEdit(
@@ -59,7 +65,14 @@ abstract final class LayoutPanelMetrics {
   static const coverage = .48;
 }
 
-IconData _tabIcon(EditTab tab) => switch (tab) {
+/// On a page built from pieces this adds them.
+String _tabLabel(EditTab tab, MixerController controller) =>
+    tab == EditTab.channels && controller.pageLayout != null
+    ? 'Add'
+    : tab.label;
+
+IconData _tabIcon(EditTab tab, MixerController controller) => switch (tab) {
+  EditTab.channels when controller.pageLayout != null => Icons.add_box_outlined,
   EditTab.strips => Icons.tune,
   EditTab.channels => Icons.apps,
   EditTab.pages => Icons.layers_outlined,
@@ -141,15 +154,13 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
     );
     final open = edit.tab != null;
     // Opens the panel where it was.
-    final layout = ConsoleKey(
+    final layout = _OpenKey(
       label: 'Layout',
       semanticLabel: open ? 'Close the layout panel' : 'Open the layout panel',
       icon: open && !widget.side
           ? Icons.expand_more
           : Icons.dashboard_customize_outlined,
-      toggle: true,
-      on: open,
-      expand: true,
+      open: open,
       onPressed: () => edit.open(open ? null : edit.lastTab),
     );
     // The next tap says what a button does.
@@ -184,9 +195,11 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
       return ConsoleNoticeSlot(
         child: Container(
           color: palette.panel,
-          padding: const EdgeInsets.all(AppDesign.spaceXs),
+          // Three rows of keys fill the height of the toolbar below.
+          padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: AppDesign.spaceXs,
             children: pointing
@@ -202,7 +215,7 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
         minHeight: widget.compact
             ? AppDesign.toolbarCompactHeight
             : AppDesign.toolbarHeight,
-        horizontalPadding: AppDesign.spaceSm,
+        startAir: AppDesign.keyAir,
         decoration: BoxDecoration(
           color: palette.panel,
           border: Border(bottom: BorderSide(color: palette.accent)),
@@ -218,13 +231,10 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
                   else
                     for (final tab in EditTab.values)
                       Expanded(
-                        child: ConsoleKey(
-                          label: tab.label,
-                          icon: _tabIcon(tab),
-                          toggle: true,
-                          on: tab == edit.tab,
-                          tone: ConsoleKeyTone.accent,
-                          expand: true,
+                        child: _OpenKey(
+                          label: _tabLabel(tab, widget.controller),
+                          icon: _tabIcon(tab, widget.controller),
+                          open: tab == edit.tab,
                           onPressed: () =>
                               edit.open(tab == edit.tab ? null : tab),
                         ),
@@ -247,6 +257,7 @@ class LayoutPanel extends StatelessWidget {
 
   /// Begins to carry a channel from the panel to the strips.
   final LayoutDrag? Function(MixerChannel channel, Offset at) onCarry;
+  final PieceDrop pieces;
   final bool overlay;
   final double? height;
 
@@ -259,17 +270,26 @@ class LayoutPanel extends StatelessWidget {
   /// Why a key of the bars does nothing here.
   final Map<BarItem, String> unavailable;
 
+  /// Keys this mixer has no use for. They keep their place in the layout.
+  final Set<BarItem> absent;
+
+  /// Opens the names of all channels.
+  final VoidCallback onNames;
+
   const LayoutPanel({
     super.key,
     required this.controller,
     required this.gestures,
     required this.onCarry,
+    required this.pieces,
     this.overlay = false,
     this.height,
     this.toolbar,
     this.toolbarWidth = 0,
     this.toolbarLeft = false,
     this.unavailable = const {},
+    this.absent = const {},
+    required this.onNames,
   });
 
   @override
@@ -279,12 +299,12 @@ class LayoutPanel extends StatelessWidget {
     final tab = edit.tab ?? edit.lastTab;
     Widget choice(EditTab option) => Expanded(
       child: _Tile(
-        label: option.label,
+        label: _tabLabel(option, controller),
         height: AppDesign.controlHeight,
-        caption: option.label,
+        caption: _tabLabel(option, controller),
         selected: option == tab,
         onTap: () => edit.open(option),
-        child: Icon(_tabIcon(option), size: AppDesign.iconSize),
+        child: Icon(_tabIcon(option, controller), size: AppDesign.iconSize),
       ),
     );
     final body = InlineFeedbackScope(
@@ -293,17 +313,22 @@ class LayoutPanel extends StatelessWidget {
         key: PageStorageKey(('layout-panel', tab)),
         primary: false,
         padding: EdgeInsets.fromLTRB(
-          AppDesign.spaceMd,
-          // Nothing is above it beside the edit bar.
-          toolbar == null ? AppDesign.spaceXs : AppDesign.spaceMd,
-          AppDesign.spaceMd,
+          AppDesign.spaceSm,
+          // The tabs over it have a gap of their own.
+          overlay ? AppDesign.spaceXs : AppDesign.spaceSm,
+          AppDesign.spaceSm,
           AppDesign.spaceLg,
         ),
         child: switch (tab) {
           EditTab.strips => _StripsTab(controller),
+          EditTab.channels when controller.pageLayout != null => _PiecesTab(
+            controller,
+            gestures,
+            pieces,
+          ),
           EditTab.channels => _ChannelsTab(controller, gestures, onCarry),
-          EditTab.pages => _PagesTab(controller, gestures),
-          EditTab.bars => _BarsTab(controller, gestures, unavailable),
+          EditTab.pages => _PagesTab(controller, gestures, absent, onNames),
+          EditTab.bars => _BarsTab(controller, gestures, unavailable, absent),
           EditTab.buttons => _ButtonsTab(controller, gestures),
         },
       ),
@@ -325,13 +350,10 @@ class LayoutPanel extends StatelessWidget {
                   spacing: AppDesign.spaceXs,
                   children: [
                     for (final option in EditTab.values)
-                      ConsoleKey(
-                        label: option.label,
-                        icon: _tabIcon(option),
-                        toggle: true,
-                        on: option == tab,
-                        expand: true,
-                        horizontalPadding: AppDesign.spaceXs,
+                      _OpenKey(
+                        label: _tabLabel(option, controller),
+                        icon: _tabIcon(option, controller),
+                        open: option == tab,
                         onPressed: () => edit.open(option),
                       ),
                   ],
@@ -377,7 +399,65 @@ class LayoutPanel extends StatelessWidget {
   }
 }
 
-/// A picture to tap. The accent marks the one choice of a group that is
+/// Opens a part of the panel. The open one has an outline, as nothing is
+/// switched on by it.
+class _OpenKey extends StatelessWidget {
+  final String label;
+  final String? semanticLabel;
+  final IconData icon;
+  final bool open;
+  final VoidCallback onPressed;
+  const _OpenKey({
+    required this.label,
+    this.semanticLabel,
+    required this.icon,
+    required this.open,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return MergeSemantics(
+      child: Semantics(
+        selected: open,
+        child: Stack(
+          children: [
+            ConsoleKey(
+              label: label,
+              semanticLabel: semanticLabel,
+              icon: icon,
+              foreground: open ? p.text : p.mutedText,
+              expand: true,
+              horizontalPadding: AppDesign.spaceXs,
+              onPressed: onPressed,
+            ),
+            if (open)
+              Positioned.fill(
+                // Of the painted key, which is lower than its touch target.
+                top: (AppDesign.touchTarget - AppDesign.keyRegularHeight) / 2,
+                bottom:
+                    (AppDesign.touchTarget - AppDesign.keyRegularHeight) / 2,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: AppDesign.actionCorners,
+                      border: Border.all(
+                        color: p.selectedLine,
+                        width: p.selectedWidth,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A picture to tap. An outline marks the one choice of a group that is
 /// [selected]. A part that can be [on] or off is plain while on; off, it is
 /// dimmed and struck through. [label] is spoken, and shown on hold.
 class _Tile extends StatelessWidget {
@@ -396,6 +476,7 @@ class _Tile extends StatelessWidget {
   final double height;
   final Color? foot;
   final EdgeInsets padding;
+
   final VoidCallback? onTap;
   const _Tile({
     required this.label,
@@ -418,7 +499,8 @@ class _Tile extends StatelessWidget {
     final enabled = onTap != null && reason == null;
     final name = [label, ?note, ?reason].join('. ');
     final off = on == false;
-    final color = selected ? p.accent : p.text;
+    final faded = !enabled || off || dim;
+    final color = faded && p.isLight ? p.disabledText : p.text;
     return Semantics(
       button: true,
       excludeSemantics: true,
@@ -431,7 +513,7 @@ class _Tile extends StatelessWidget {
         message: name,
         child: Material(
           color: selected
-              ? p.processingSelected
+              ? p.keyFill
               : off || !enabled
               ? Colors.transparent
               : p.keyFill,
@@ -439,8 +521,8 @@ class _Tile extends StatelessWidget {
           shape: RoundedRectangleBorder(
             borderRadius: AppDesign.actionCorners,
             side: BorderSide(
-              color: selected ? p.accent : p.keyBorder,
-              width: selected ? 1.5 : 1,
+              color: selected ? p.selectedLine : p.keyBorder,
+              width: selected ? p.selectedWidth : 1,
             ),
           ),
           child: InkWell(
@@ -451,7 +533,7 @@ class _Tile extends StatelessWidget {
                 children: [
                   Positioned.fill(
                     child: Opacity(
-                      opacity: !enabled || off || dim ? .4 : 1,
+                      opacity: faded ? p.dimmed(.4) : 1,
                       child: _face(p, color),
                     ),
                   ),
@@ -489,10 +571,10 @@ class _Tile extends StatelessWidget {
         Container(
           width: double.infinity,
           color: foot,
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
+            padding.left,
             AppDesign.spaceXs / 2,
-            1,
-            AppDesign.spaceXs / 2,
+            padding.right,
             AppDesign.spaceXs,
           ),
           child: ConsoleFitText(
@@ -510,6 +592,9 @@ class _Tile extends StatelessWidget {
 }
 
 const _tileGap = AppDesign.spaceSm;
+
+/// A tile with a picture and a name.
+const _tallTile = AppDesign.controlHeight + AppDesign.spaceLg;
 
 /// How many tiles of at least [least] points fit in a row, and their width.
 (int, double) _columns(double width, double least) {
@@ -636,13 +721,14 @@ class _SortTilesState extends State<_SortTiles> {
       _width = width;
       final count = widget.keys.length + (widget.last == null ? 0 : 1);
       final rows = (count / _across).ceil();
-      final still = MediaQuery.disableAnimationsOf(context);
+      // Only what makes way for a held one slides.
+      final still = _held == null || MediaQuery.disableAnimationsOf(context);
       Widget slot(int index, String key) {
         final held = key == _held;
         final at = held ? _at : _place(index);
         return AnimatedPositioned(
           key: ValueKey(key),
-          duration: held || still ? Duration.zero : ConsoleMotion.page,
+          duration: held || still ? Duration.zero : ConsoleMotion.press,
           curve: Curves.easeOutCubic,
           left: at.dx,
           top: at.dy,
@@ -660,10 +746,7 @@ class _SortTilesState extends State<_SortTiles> {
               patient: true,
             ),
             child: held
-                ? LiftedCard(
-                    by: widget.gestures.raise,
-                    child: widget.tile(key),
-                  )
+                ? LiftedCard(by: widget.gestures.raise, child: widget.tile(key))
                 : widget.tile(key),
           ),
         );
@@ -711,16 +794,14 @@ class CarriedTile extends StatelessWidget {
   const CarriedTile(this.channel, {super.key, this.icon});
 
   @override
-  Widget build(BuildContext context) => _ChannelTile(
-    channel,
-    icon: icon,
-    onTap: () {},
-  );
+  Widget build(BuildContext context) =>
+      _ChannelTile(channel, icon: icon, onTap: () {});
 }
 
 class _ChannelTile extends StatelessWidget {
   final MixerChannel channel;
   final bool? on;
+  final bool selected;
   final IconData? icon;
   final String? label;
   final VoidCallback onTap;
@@ -728,6 +809,7 @@ class _ChannelTile extends StatelessWidget {
     this.channel, {
     required this.onTap,
     this.on,
+    this.selected = false,
     this.icon,
     this.label,
   });
@@ -735,8 +817,9 @@ class _ChannelTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _Tile(
     label: label ?? channel.name,
-    height: AppDesign.controlHeight + AppDesign.spaceLg,
+    height: _tallTile,
     on: on,
+    selected: selected,
     caption: channel.name,
     foot: mixerTapeColor(ConsolePalette.of(context), channel),
     onTap: onTap,
@@ -754,6 +837,67 @@ class _ChannelTile extends StatelessWidget {
               weight: FontWeight.w600,
             ),
           ),
+  );
+}
+
+/// Parts of the panel under each other.
+class _Groups extends StatelessWidget {
+  final List<Widget> children;
+  const _Groups(this.children);
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: AppDesign.spaceMd,
+    children: children,
+  );
+}
+
+/// The surface of what belongs together.
+class _GroupSurface extends StatelessWidget {
+  final Widget? child;
+  const _GroupSurface({this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    // Not clipped, as a tile is carried out of it.
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.well,
+        borderRadius: ConsoleSections.corners,
+        border: Border.all(color: p.panelLine),
+      ),
+      child: child,
+    );
+  }
+}
+
+/// What belongs together, on a surface of its own under its name.
+class _Group extends StatelessWidget {
+  final String label;
+  final List<Widget> actions;
+  final List<Widget> children;
+  const _Group(this.label, {this.actions = const [], required this.children});
+
+  static const inset = AppDesign.spaceSm;
+
+  @override
+  Widget build(BuildContext context) => _GroupSurface(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(inset, 0, inset, inset),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Heading(label, actions: actions),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: _tileGap,
+            children: children,
+          ),
+        ],
+      ),
+    ),
   );
 }
 
@@ -783,30 +927,9 @@ class _Heading extends StatelessWidget {
   );
 }
 
-/// Buttons that belong together, joined in one frame.
-class _Bar extends StatelessWidget {
-  final List<Widget> children;
-  const _Bar({required this.children});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: p.keyFill,
-        borderRadius: AppDesign.actionCorners,
-        border: Border.all(color: p.keyBorder),
-      ),
-      child: Row(children: children),
-    );
-  }
-}
-
 Widget _action(String label, IconData icon, VoidCallback? onTap) =>
     ConsoleIconButton(
       label: label,
       onPressed: onTap,
       child: Icon(icon, size: AppDesign.iconSize),
     );
-
-const _gap = SizedBox(height: AppDesign.spaceMd);

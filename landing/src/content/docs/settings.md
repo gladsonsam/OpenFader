@@ -1,28 +1,40 @@
 ---
 title: Settings
 group: App
-order: 10
+order: 13
 description: App settings and access limits.
 ---
 
-Open Settings with the gear button in the top bar, or **Tools**, then **Settings**. On a tablet or computer the sections are listed down the left. On a phone, tap a section to open it.
+Open Settings with the gear button in the top bar, or **Tools**, then **Settings**. On a tablet or computer the sections are listed down the left. On a phone, tap a section to open it. **Search settings** finds a setting by name.
 
 ![Settings, Connections section](/screenshots/ipad-2026-11-07/settings-framed.png)
 
-## Connections
+**Connections**, **Edit mixer**, **MIDI** and **Diagnostics** open from here too.
+
+## Startup & saved mixers
 
 - **Find mixers automatically:** scan for mixers when the Connections screen opens.
 - **Reconnect to the last mixer:** reconnect at launch.
-- **Remember recent mixers:** keep a list of mixers you have connected to.
 - **Start on:** open on the **Connections** screen or straight on the **Last mixer**.
 
 **Saved mixers** lists the mixers on this device. Tap the forget button on one to remove it.
 
+## Layouts
+
+The layouts are in **Mixes & backups**. The keys there save and bring back whole layouts.
+
+- **Setups:** keep several layouts by name, for example one per person or venue.
+- **Save to a file**, **Share** and **Open a file:** take a layout to another device.
+- **Starting layouts:** begin again from a ready-made layout.
+- **Go back to previous layout** and **Earlier layouts:** undo a change you do not like.
+
+To change the layout itself, see [Edit mixer](/docs/mixing#edit-mixer).
+
 ## Mixer setup
 
-Settings that live on the connected mixer, such as clock rate, USB audio channels and power-on safe levels. What appears here depends on the mixer. Nothing shows until you are connected.
+Settings that live on the connected mixer, such as clock rate, USB audio channels and power-on safe levels. What appears here depends on the mixer. It is empty until you are connected.
 
-Changes here affect the mixer itself. Changing the clock rate needs the main LR muted first.
+Changes here affect the mixer itself. Mute the main output before you change the sample rate.
 
 ## Mixes & backups
 
@@ -39,7 +51,7 @@ Access limits stop this device from changing certain controls. Use them to hand 
 ![Access limits](/screenshots/ipad-2026-11-07/settings-access-framed.png)
 
 1. Turn on the limits you want under **Restrict controls**, for example **Input routing**, **Mic preamps**, **Channel mute** or **Pan**. **Restrict all** turns them all on.
-2. Tap **Lock** and set a four-character passcode.
+2. Tap **Lock**, type a passcode of four characters twice and tap **Set passcode and lock**.
 
 While locked, the limits cannot be changed until someone taps **Unlock** and enters the passcode.
 
@@ -53,23 +65,28 @@ Things to know:
 
 ## App data
 
-- **Clear cache** removes temporary files. Mixes, scenes, saved mixers and preferences stay.
+- **Clear cache** removes temporary files.
 - **Forget saved mixers** removes saved mixer names and addresses.
-- **Reset preferences** puts display, meter and connection settings back to their defaults.
+- **Reset preferences** puts display, meter and connection settings back to their defaults. Pages and layouts stay.
+- **Delete layouts** removes every page, setup and saved layout for every mixer.
+- **Delete local mixes** removes the mix files and their backups.
 - **Reset all app data** removes local mixes, scenes, shows, presets and preferences. Access limits stay, so unlock them first.
 
 None of these change anything on the mixer.
 
 ## Appearance & controls
 
-- **Appearance:** Dark, Light or System.
-- **Accent color:** Lime, Ocean, Violet or Amber.
+- **Appearance:** Dark or Light. Dark is the default. **High contrast** makes text and lines stronger in both.
+- **Accent color:** **Lime**, **Ocean**, **Violet** or **Your own color**.
 - **Interface size:** Comfortable, Compact or Large.
 - **Keep screen awake:** stop the device sleeping while OpenFader is open. On by default.
-- **Meters:** refresh rate, peak hold time, and whether clip lights stay on.
-- **Larger fader touch targets:** makes fader caps easier to grab. On by default.
+- **Meters:** **Refresh rate**, **Peak hold** and **Hold clip indicators**.
+- **Touching a channel name:** what tap, double tap and hold do.
+- **Larger fader touch targets:** makes fader caps and keys easier to hit. On by default.
+- **Select on fader touch**, **Follow last solo** and **Same channel on devices:** choose what selects a channel.
+- **Exclusive solo:** a new solo turns the last one off.
 
-This section also holds the **Channel strips** and **Layers** settings. See [Mixing](/docs/mixing#changing-how-strips-look).
+On a computer, **Close to tray** keeps OpenFader running when you close the window.
 
 ## About & Support
 

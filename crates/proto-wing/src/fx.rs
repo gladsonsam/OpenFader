@@ -111,6 +111,24 @@ impl FxParameter {
         anyhow::ensure!(unit.is_finite(), "invalid WING FX range");
         Ok(unit.clamp(0., 1.))
     }
+    /// The unit as it is written behind a value.
+    pub fn unit_symbol(self) -> &'static str {
+        match self.unit {
+            "seconds" => "s",
+            "meters" => "m",
+            unit => unit,
+        }
+    }
+    pub fn is_whole(self) -> bool {
+        matches!(self.kind, FxKind::Int)
+    }
+    /// What there is to choose from. A whole number from 0 to 1 is a switch.
+    pub fn choice_labels(self) -> Vec<&'static str> {
+        if self.is_whole() && self.min == 0.0 && self.max == 1.0 {
+            return vec!["Off", "On"];
+        }
+        self.choices.iter().map(|(_, label)| *label).collect()
+    }
     pub fn scale(self) -> &'static str {
         match self.kind {
             FxKind::Log => "log",
@@ -122,6 +140,14 @@ impl FxParameter {
 
 use crate::{WingDriver, QUERY_TIMEOUT};
 use anyhow::{ensure, Context};
+use openfader_transport::OscSession;
+
+async fn read_value(session: &OscSession, slot: u8, def: &FxParameter) -> anyhow::Result<f32> {
+    let reply = session
+        .query_timeout(&format!("/fx/{slot}/{}", def.name), QUERY_TIMEOUT)
+        .await?;
+    def.decode(&reply)
+}
 
 impl WingDriver {
     pub async fn fx_model(&self, slot: u8) -> anyhow::Result<u8> {
@@ -181,16 +207,43 @@ impl WingDriver {
             .get(param as usize)
             .context("WING: FX parameter out of range")?;
         self.ensure_current(&session)?;
-        let reply = session
-            .query_timeout(&format!("/fx/{slot}/{}", def.name), QUERY_TIMEOUT)
-            .await?;
-        let value = def.decode(&reply)?;
+        let value = read_value(&session, slot, def).await?;
         ensure!(
             self.fx_model(slot).await? == actual,
             "WING: FX model changed during read"
         );
         self.ensure_current(&session)?;
         Ok(value)
+    }
+    /// Every value of an effect, with the model read once before and once after
+    /// all of them. Uses a quarter of the reads that a load may have under way.
+    pub async fn read_fx_slot(&self, slot: u8, effect: u8) -> anyhow::Result<Vec<(u8, f32)>> {
+        use futures::StreamExt;
+        let session = self.session()?;
+        let model = MODELS
+            .get(usize::from(effect))
+            .context("WING: unknown FX model")?;
+        ensure!(
+            self.fx_model(slot).await? == effect,
+            "WING: FX model changed"
+        );
+        let mut reads = Vec::new();
+        for def in model.params {
+            reads.push(read_value(&session, slot, def));
+        }
+        let values: Vec<_> = futures::stream::iter(reads)
+            .buffered((session.load_window() / 4).max(1))
+            .collect()
+            .await;
+        ensure!(
+            self.fx_model(slot).await? == effect,
+            "WING: FX model changed during read"
+        );
+        self.ensure_current(&session)?;
+        Ok((0u8..)
+            .zip(values)
+            .filter_map(|(index, value)| Some((index, value.ok()?)))
+            .collect())
     }
     /// Set a whole effect, by position in the model's parameter list. Only
     /// values that differ are sent, and lost ones are sent again.

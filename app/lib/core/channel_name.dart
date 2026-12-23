@@ -131,10 +131,16 @@ abstract class ChannelNameStore implements Listenable {
       ChannelNameTarget target, String id, bool value,
       {required bool expected});
   ChannelNameTarget? captureNameTarget([int? channel]);
+
   ({Object context, bool paired})? channelEditContext(
       ChannelNameTarget target, String field);
   String? nameEditError(ChannelNameTarget target);
   int? get nameByteLimit;
+
+  /// Whether the mixer has [field] on this strip and this device may change it:
+  /// name, color, icon, link or mute. Also true while that is not known yet, and
+  /// under a lock of another device.
+  bool canChange(ChannelNameTarget target, String field);
 
   /// Null after a matching accepted/verified receipt. Readback authority stays separate.
   Future<String?> renameChannel(ChannelNameTarget target, String name);
@@ -145,6 +151,13 @@ abstract class ChannelNameStore implements Listenable {
 
   /// Null after the backend accepts the write; this does not claim readback.
   Future<String?> colorChannel(ChannelNameTarget target, double value);
+
+  /// Whether the mixer shows the name and color of the source on this strip.
+  /// Null where it cannot, or as long as this is not known. An own name or
+  /// color ends it.
+  bool? followsSourceName(ChannelNameTarget target);
+  bool canFollowSourceName(ChannelNameTarget target);
+  void followSourceName(ChannelNameTarget target, bool follow);
   ChannelIconSelection iconForChannel(ChannelNameTarget target);
   ResolvedChannelIcon resolveChannelIcon(ChannelNameTarget target,
       [ChannelIconSelection? selection]);

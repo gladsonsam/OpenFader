@@ -279,9 +279,14 @@ mod system {
     /// For an exit that skips the destructors.
     #[cfg(feature = "host")]
     pub fn remove_own() {
-        // A thread that hangs may hold the lock; the next start cleans then.
-        if let Ok(own) = OWN.try_lock() {
-            own.iter().for_each(|path| remove(path));
+        // Others hold the lock only for a moment. A thread that hangs may keep
+        // it; the next start cleans then.
+        for _ in 0..50 {
+            if let Ok(own) = OWN.try_lock() {
+                own.iter().for_each(|path| remove(path));
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
 }

@@ -10,6 +10,7 @@ import '../design.dart';
 import '../icons.dart';
 import '../../widgets/channel_symbol.dart';
 import '../../core/channel_icon.dart';
+import '../../core/channel_name.dart' show ChannelColorChoice;
 import '../../core/name_action.dart';
 import '../mixer_layers.dart' show MixerLayer;
 
@@ -23,10 +24,26 @@ Color mixerTapeColor(ConsolePalette palette, MixerChannel channel) =>
         : channel.master && channel.colorChoice == null
         ? palette.bus
         : channel.colorChoice != null
-            ? channel.colorChoice!.rgb == null
-                ? palette.panel
-                : Color(0xff000000 | channel.colorChoice!.rgb!)
+            ? _nativeColor(channel.colorChoice!) ?? palette.panel
             : palette.tapes[(channel.channel ?? 0) % palette.tapes.length];
+
+Color? _nativeColor(ChannelColorChoice choice) =>
+    choice.rgb == null ? null : Color(0xff000000 | choice.rgb!);
+
+/// The colour of the output [id], as the main strip has it in that mix. Muted
+/// where it has none, or while it is read.
+Color mixerMixColor(
+    ConsolePalette palette, MixerController controller, String id) {
+  final store = controller.store;
+  final at = store.mixChannel(id);
+  final choice = at == null ? null : store.channelColorChoice(at);
+  if (choice == null && (at == null || !store.identityPending(at, 'color'))) {
+    return palette.bus;
+  }
+  return choice == null
+      ? palette.mutedText
+      : _nativeColor(choice) ?? palette.mutedText;
+}
 
 /// The colour chosen for a page.
 Color? mixerPageColor(ConsolePalette palette, MixerLayer page) =>
@@ -37,14 +54,17 @@ Color? mixerPageColor(ConsolePalette palette, MixerLayer page) =>
 /// A page's colour beside its name.
 class PageMark extends StatelessWidget {
   final Color color;
-  const PageMark(this.color, {super.key});
+  final double height;
+  const PageMark(this.color, {super.key, this.height = AppDesign.space2xl});
 
   @override
   Widget build(BuildContext context) => Container(
         width: AppDesign.spaceXs,
-        height: AppDesign.space2xl,
+        height: height,
         decoration:
-            BoxDecoration(color: color, borderRadius: AppDesign.radius),
+            BoxDecoration(
+                color: ConsolePalette.of(context).readable(color),
+                borderRadius: AppDesign.radius),
       );
 }
 
@@ -65,6 +85,9 @@ class MixerNameplate extends StatelessWidget {
   final List<MixerMember> members;
   final double iconHeight, nameHeight, nameOffset, fontSize;
   final double artworkLift;
+
+  /// Between the name and the sides.
+  final double nameInset;
   final bool compact;
   final bool readOnly;
   final bool showArtwork;
@@ -72,6 +95,9 @@ class MixerNameplate extends StatelessWidget {
   final VoidCallback onSelect, onOpen;
   final void Function(BuildContext, Rect, {required bool icons})? onRename;
   final ValueChanged<BuildContext>? onOpenAt;
+
+  /// What a tap does, where that is not to open the channel.
+  final String? opens;
 
   /// Which action a gesture starts, and what mute and solo do.
   final NameGestures gestures;
@@ -89,10 +115,12 @@ class MixerNameplate extends StatelessWidget {
       this.nameHeight = 36,
       this.nameOffset = 86,
       this.fontSize = 17,
+      this.nameInset = AppDesign.spaceXs,
       required this.onSelect,
       required this.onOpen,
       this.onRename,
       this.onOpenAt,
+      this.opens,
       this.gestures = standardNameGestures,
       this.onMute,
       this.onSolo,
@@ -111,7 +139,8 @@ class MixerNameplate extends StatelessWidget {
               const CustomSemanticsAction(label: 'Change icon'): () =>
                   _rename(context, icons: true),
             },
-      label: '${channel.name}, channel ${members.where((m) => m.active).singleOrNull?.number ?? channel.number}',
+      onTapHint: readOnly ? null : opens,
+      label: '${channel.shownName}${channel.rememberedName == null ? '' : ', name from last time'}, channel ${members.where((m) => m.active).singleOrNull?.number ?? channel.number}',
       child: GestureDetector(
           onTap: readOnly ? null : () {
             onSelect();
@@ -153,33 +182,56 @@ class MixerNameplate extends StatelessWidget {
             final artworkSize = math.min((compact ? 48 : 86) * sx, math.min(
                 paired ? middle : double.infinity,
                 math.max(0.0, identityHeight - AppDesign.spaceXs * 2)));
-            const nameInset = AppDesign.spaceXs / 2;
             final nameStyle = mixerType(context, fontSize,
                 color: ink, weight: FontWeight.w600);
             final names =
-                StripNames.of(context) ?? ConsoleSharedFit({channel.name});
+                StripNames.of(context) ?? ConsoleSharedFit({channel.shownName});
             final nameSize = names.size(
                 context, nameStyle, box.maxWidth - 2 * nameInset);
+            final numbered = showNumber &&
+                !channel.master &&
+                members.isEmpty &&
+                channel.showsNumber;
+            final numberStyle = mixerType(context, AppDesign.minorText,
+                color: palette.mutedText, weight: FontWeight.w600);
+            final numberInset = (compact ? 10 : 12) * sx;
+            final numberWidth = numbered
+                ? consoleTextWidth(context, channel.number, numberStyle)
+                : 0.0;
+            // A label such as "BUS 1" would lie over the icon. It stands
+            // beside a chosen icon, and in place of the general one.
+            final labelled = numbered &&
+                showArtwork &&
+                numberInset + numberWidth > (box.maxWidth - artworkSize) / 2;
+            final drawn = showArtwork &&
+                (!labelled ||
+                    channel.icon.selection.kind !=
+                        ChannelIconKind.followProvider);
             return Stack(clipBehavior: Clip.none, children: [
-              if (showNumber && !channel.master && members.isEmpty)
+              if (numbered)
                 Positioned(
-                    left: (compact ? 10 : 12) * sx,
-                    right: (compact ? 10 : 12) * sx,
-                    top: 0,
-                    height: numberHeight,
+                    left: numberInset,
+                    right: numberInset,
+                    top: labelled ? AppDesign.spaceXs - artworkLift : 0,
+                    height: labelled
+                        ? math.max(0, identityHeight - AppDesign.spaceXs * 2)
+                        : numberHeight,
                     child: Align(
-                        alignment: Alignment.topLeft,
-                        child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(channel.number,
-                                maxLines: 1,
-                                style: mixerType(context, AppDesign.minorText,
-                                    color: ConsolePalette.of(context).mutedText,
-                                    weight: FontWeight.w600))))),
-              if (showArtwork)
+                        alignment: labelled
+                            ? drawn
+                                ? Alignment.centerLeft
+                                : Alignment.center
+                            : Alignment.topLeft,
+                        child: Text(channel.number,
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                            style: numberStyle))),
+              if (drawn)
                 Positioned(
-                    left: 0,
+                    left: labelled
+                        ? numberInset + numberWidth + AppDesign.spaceXs
+                        : 0,
                     right: 0,
                     top: AppDesign.spaceXs - artworkLift,
                     height: math.max(0, identityHeight - AppDesign.spaceXs * 2),
@@ -207,15 +259,19 @@ class MixerNameplate extends StatelessWidget {
                   child: ColoredBox(
                       color: tape,
                       child: Padding(
-                          padding: const EdgeInsets.symmetric(
+                          padding: EdgeInsets.symmetric(
                               horizontal: nameInset),
                           child: Center(
-                              child: Text(channel.name,
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: nameStyle.copyWith(
-                                      fontSize: nameSize)))))),
+                              child: Opacity(
+                                  opacity: channel.rememberedName == null
+                                      ? 1
+                                      : AppDesign.lastKnownOpacity,
+                                  child: Text(channel.shownName,
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: nameStyle.copyWith(
+                                          fontSize: nameSize))))))),
               if (showNumber && channel.master)
                 Positioned(
                     right: 0,

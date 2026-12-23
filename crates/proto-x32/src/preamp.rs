@@ -1,13 +1,8 @@
-//! Source-aware preamp path: gain/phantom follow the routed
-//! shared headamp, never the channel index.
-//!
-//! `/ch/NN` and `/auxin/NN` carry no gain leaf of their own. The desk
-//! resolves the actual headamp through `/-ha/[00..39]/index` (0..31 =
-//! ch 01..32, 32..39 = aux 1..8; -1 = internal source with no headamp).
-//! Gain (`-12..+60 dB`) and phantom are read/written at
-//! `/headamp/[NNN]/gain|phantom` for the resolved index, and every
-//! write re-resolves the index after the context check so a desk-side
-//! route change cannot redirect the command to another preamp.
+//! Gain and phantom power belong to a preamp, and the source of a channel says
+//! which one: `/-ha/NN/index`, where 00 to 31 are channels, 32 to 39 aux inputs
+//! and -1 means no preamp. They are at `/headamp/NNN/gain|phantom`. A write reads
+//! the index again just before, so that a change of the source at the console
+//! cannot send it to another preamp.
 use crate::{
     mapping::{fam_of, ha_index_addr, Mapping, WireKind},
     X32Driver,
@@ -204,7 +199,7 @@ impl X32Driver {
     /// when the strips have different source labels or are not linked.
     pub async fn preamp_control_members(&self, strip: StripId) -> anyhow::Result<Vec<StripId>> {
         let index = self.resolve_headamp(strip).await?;
-        let mut members = self.linked_members(strip).await?;
+        let mut members = self.linked_members_now(strip).await?;
         let strips: Vec<_> = (0..40).map(StripId).collect();
         let reads: Vec<_> = strips
             .iter()

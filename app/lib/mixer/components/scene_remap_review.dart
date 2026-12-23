@@ -75,7 +75,7 @@ Widget _routeLabels(
             : _inputLabel(context, to, color: p.accent),
       ),
       if (value != null)
-        Icon(enabled ? Icons.expand_more : Icons.block, size: 18, color: p.mutedText),
+        Icon(Icons.expand_more, size: 18, color: enabled ? p.mutedText : p.disabledText),
     ],
   );
 }

@@ -1,69 +1,152 @@
 part of '../settings.dart';
 
+/// One subject, on a surface of its own under its title.
 class _Section extends StatelessWidget {
   final String title;
+  final String? note;
   final List<Widget> children;
-  final bool first;
-  const _Section({
-    required this.title,
-    required this.children,
-    this.first = false,
+  const _Section({required this.title, this.note, required this.children});
+
+  @override
+  Widget build(BuildContext context) => _Findable(
+    label: title,
+    child: ConsoleGroup(title: title, note: note, children: children),
+  );
+}
+
+/// The subjects of a page.
+class _Sections extends StatelessWidget {
+  final List<Widget> children;
+  const _Sections({required this.children});
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: AppDesign.spaceMd,
+    children: children,
+  );
+}
+
+/// The keys of a subject: under each other, or two in a row beside the
+/// sidebar. Those in a row are equally tall.
+class _Keys extends StatelessWidget {
+  final List<Widget> children;
+  const _Keys({required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    final columns = _hasSidebar(MediaQuery.sizeOf(context)) ? 2 : 1;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceSm,
+      children: [
+        for (var from = 0; from < children.length; from += columns)
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: AppDesign.spaceSm,
+              children: [
+                for (var i = from; i < from + columns; i++)
+                  Expanded(
+                    child: i < children.length
+                        ? children[i]
+                        : const SizedBox.shrink(),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// What opens a section, alone or in a list of them.
+class _SectionRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String? detail;
+  final bool selected, chevron;
+
+  /// Stands beside the open one, which has the bright name.
+  final bool quiet;
+  final VoidCallback onTap;
+  const _SectionRow({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.detail,
+    this.selected = false,
+    this.chevron = false,
+    this.quiet = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    final wide =
-        MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(
-            4,
-            first
-                ? (!wide && _SettingsLayout.isConnections(context) ? 20 : 0)
-                : (wide ? 32 : _SettingsLayout.sectionGap(context)),
-            4,
-            wide ? 14 : 10,
+    final p = ConsolePalette.of(context);
+    // The open one has a bright name and a stripe at the left.
+    final text = quiet && !selected ? p.mutedText : p.text;
+    final muted = selected ? p.text : p.mutedText;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: detail == null ? label : '$label, $detail',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: InkWell(
+        onTap: onTap,
+        child: Ink(
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(
+                color: selected ? p.text : Colors.transparent,
+                width: AppDesign.spaceXs,
+              ),
+            ),
           ),
-          child: Text(
-            title,
-            style: AppDesign.text(
-              family: AppDesign.font,
-              size: wide ? 18 : 17,
-              height: 1.3,
-              weight: FontWeight.w500,
-              color: palette.mutedText,
+          padding: const EdgeInsets.fromLTRB(
+            AppDesign.spaceSm,
+            AppDesign.spaceXs,
+            AppDesign.spaceMd,
+            AppDesign.spaceXs,
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
+            child: Row(
+              children: [
+                _SettingsIcon(icon, size: AppDesign.iconSize, color: muted),
+                const SizedBox(width: AppDesign.spaceMd),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        style: AppDesign.type(
+                          AppDesign.controlLabel,
+                          color: text,
+                          weight: FontWeight.w500,
+                        ),
+                      ),
+                      if (detail case final detail?)
+                        Text(
+                          detail,
+                          style: AppDesign.type(
+                            AppDesign.caption,
+                            color: muted,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (chevron) _EndIcon(Icons.chevron_right, color: muted),
+              ],
             ),
           ),
         ),
-        _Findable(
-          label: title,
-          child: ConsolePanel(
-            color: palette.chip,
-            padding: EdgeInsets.zero,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: _divided(palette.line, children),
-            ),
-          ),
-        ),
-      ],
+      ),
     );
   }
-
-  static List<Widget> _divided(Color line, List<Widget> children) => [
-        for (var i = 0; i < children.length; i++)
-          DecoratedBox(
-            decoration: BoxDecoration(
-              border: i < children.length - 1
-                  ? Border(bottom: BorderSide(color: line))
-                  : null,
-            ),
-            child: children[i],
-          ),
-      ];
 }
 
 class _Note extends StatelessWidget {
@@ -75,7 +158,12 @@ class _Note extends StatelessWidget {
     final wide =
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
     return Padding(
-      padding: EdgeInsets.fromLTRB(4, wide ? 14 : 12, 4, 0),
+      padding: const EdgeInsets.fromLTRB(
+        AppDesign.spaceMd,
+        AppDesign.spaceSm,
+        AppDesign.spaceMd,
+        0,
+      ),
       child: Text(
         text,
         style: AppDesign.text(
@@ -97,46 +185,101 @@ class _PrefRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => _Findable(
+    label: label,
+    reach: AppDesign.spaceSm,
+    child: ConsolePreferenceRow(
       label: label,
-      child: ConsolePreferenceRow(
-          label: label,
-          description: desc,
-          trailing: trailing,
-          minHeight: MediaQuery.sizeOf(context).width <=
-                      AppDesign.settingsSidebarBreakpoint &&
-                  _SettingsLayout.isConnections(context)
-              ? AppDesign.compactSettingsRowHeight
-              : AppDesign.settingsRowHeight));
+      description: desc,
+      inset: 0,
+      minHeight: AppDesign.touchTarget,
+      trailing: trailing,
+    ),
+  );
 }
 
+/// A key that does something or leads on, with its name at the left and what
+/// it is for under it.
 class _ActionRow extends StatelessWidget {
   final String label;
   final String? desc;
   final bool danger;
+  final IconData icon;
   final FutureOr<void> Function() onTap;
   const _ActionRow({
     required this.label,
     this.desc,
     this.danger = false,
+    this.icon = Icons.chevron_right,
     required this.onTap,
   });
 
   @override
-  Widget build(BuildContext context) => Semantics(
-      button: true,
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return _Findable(
       label: label,
-      onTap: () => _runSettingsAction(context, onTap),
-      child: InkWell(
-          onTap: () => _runSettingsAction(context, onTap),
-          child: _Findable(
-              label: label,
-              child: ConsolePreferenceRow(
-                  label: label,
-                  description: desc,
-                  foreground: danger ? ConsolePalette.of(context).mute : null,
-                  trailing: _SettingsIcon(Icons.chevron_right,
-                      size: AppDesign.iconSize,
-                      color: ConsolePalette.of(context).mutedText)))));
+      child: _KeyBody(
+        label: label,
+        desc: desc,
+        foreground: danger ? p.readable(p.mute) : null,
+        end: _EndIcon(icon),
+        onTap: () => _runSettingsAction(context, onTap),
+      ),
+    );
+  }
+}
+
+/// The body of such a key.
+class _KeyBody extends StatelessWidget {
+  final String label;
+  final String? desc;
+  final Color? foreground;
+  final bool selected;
+  final Widget end;
+
+  /// Empty space [end] has at its own right end.
+  final double endAir;
+  final VoidCallback? onTap;
+  const _KeyBody({
+    required this.label,
+    this.desc,
+    this.foreground,
+    this.selected = false,
+    required this.end,
+    this.endAir = 0,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: p.keyFill,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: AppDesign.actionCorners,
+          side: BorderSide(
+            color: selected ? p.selectedLine : p.keyBorder,
+            width: selected ? p.selectedWidth : 1,
+          ),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          child: ConsolePreferenceRow(
+            label: label,
+            description: desc,
+            foreground: foreground,
+            minHeight: AppDesign.controlHeight,
+            endAir: endAir,
+            trailing: end,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _ValueText extends StatelessWidget {
@@ -147,38 +290,19 @@ class _ValueText extends StatelessWidget {
   Widget build(BuildContext context) {
     final wide =
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
-    return Text(
-      text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: AppDesign.text(
-        family: AppDesign.font,
-        size: wide ? 17 : 16,
-        height: wide ? 1.3 : 24 / 18,
-        color: ConsolePalette.of(context).mutedText,
-        features: const [FontFeature.tabularFigures()],
+    return ConsoleShrink(
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: AppDesign.text(
+          family: AppDesign.font,
+          size: wide ? 17 : 16,
+          height: wide ? 1.3 : 24 / 18,
+          color: ConsolePalette.of(context).mutedText,
+          features: const [FontFeature.tabularFigures()],
+        ),
       ),
     );
   }
-}
-
-class _SettingsLayout extends InheritedWidget {
-  final SettingsSection section;
-  const _SettingsLayout({required this.section, required super.child});
-
-  static SettingsSection? _section(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_SettingsLayout>()?.section;
-
-  static bool isConnections(BuildContext context) =>
-      _section(context) == SettingsSection.connections;
-
-  static double sectionGap(BuildContext context) => switch (_section(context)) {
-        SettingsSection.connections => 20,
-        SettingsSection.about => 20,
-        _ => 26,
-      };
-
-  @override
-  bool updateShouldNotify(_SettingsLayout oldWidget) =>
-      section != oldWidget.section;
 }

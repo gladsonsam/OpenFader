@@ -7,7 +7,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
-import 'package:flutter/services.dart';
 
 import '../core/layout_file_store.dart';
 import '../core/plain_error.dart';
@@ -19,7 +18,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/access_limits.dart';
 import '../core/destination_controls.dart';
-import '../core/talkback_gesture.dart';
 import '../core/mixer_name.dart';
 import '../core/name_action.dart';
 import '../core/setup_action.dart';
@@ -46,7 +44,6 @@ part 'settings/section_widgets.dart';
 part 'settings/controls.dart';
 part 'settings/connections.dart';
 part 'settings/mixer_setup.dart';
-part 'settings/talkback.dart';
 part 'settings/mixes.dart';
 part 'settings/data.dart';
 part 'settings/appearance.dart';
@@ -54,8 +51,8 @@ part 'settings/colors.dart';
 part 'settings/about.dart';
 
 enum SettingsSection {
-  connections('Connections', Icons.wifi),
-  layout('Mixer layout', Icons.view_column_outlined),
+  connections('Startup & saved mixers', Icons.history),
+  layout('Edit mixer', Icons.dashboard_customize_outlined),
   mixer('Mixer setup', Icons.tune),
   mixes('Mixes & backups', Icons.library_music_outlined),
   access('Access limits', Icons.lock_outline),
@@ -67,6 +64,32 @@ enum SettingsSection {
   final String label;
   final IconData icon;
 }
+
+/// A page or an action elsewhere in the app that Settings leads to.
+class SettingsLink {
+  final String label;
+  final IconData icon;
+
+  /// Other names that search knows it by.
+  final String words;
+
+  /// Where it is in the app, under its name in the results.
+  final String? place;
+
+  /// Among the sections: before them, after them, or only for search.
+  final SettingsLinkPlace row;
+  final VoidCallback onOpen;
+  const SettingsLink(
+    this.label,
+    this.icon, {
+    this.words = '',
+    this.place,
+    this.row = SettingsLinkPlace.search,
+    required this.onOpen,
+  });
+}
+
+enum SettingsLinkPlace { first, last, search }
 
 typedef _SettingsConfirm = Future<void> Function({
   required String title,
@@ -82,9 +105,10 @@ abstract class SettingsStore extends ChangeNotifier {
   RecentMixers get recents;
   LocalMixStore get mixes;
   bool get mixerConnected;
-  TalkbackGestureController talkbackGesture(DestinationControlVm control);
-  Future<void> setTalkbackMode(TalkbackModePreference mode);
-  void cancelTalkback();
+
+  /// Whether this device may set up the mixer that is open. Null while there
+  /// is no mixer, or its host has not said it yet.
+  bool? get mixerSetupOpen;
   String? get exclusiveSoloScope;
   StoredLanStore get storedLan;
   SetupActionStore get setup;
@@ -129,6 +153,12 @@ class U4SettingsPage extends StatefulWidget {
 
   /// Opens Edit on the mixer. Null while no mixer is open.
   final VoidCallback? onEditLayout;
+
+  /// Pages and actions of the app that are not in Settings itself.
+  final List<SettingsLink> links;
+
+  /// What went wrong with the server this app belongs to.
+  final String serverError;
   final VoidCallback onHome;
 
   const U4SettingsPage({
@@ -140,6 +170,8 @@ class U4SettingsPage extends StatefulWidget {
     required this.onClose,
     required this.onOpenMixer,
     this.onEditLayout,
+    this.links = const [],
+    this.serverError = '',
     required this.onHome,
     this.embedded = false,
     this.displayOnly = false,
@@ -149,6 +181,11 @@ class U4SettingsPage extends StatefulWidget {
   State<U4SettingsPage> createState() => _U4SettingsPageState();
 }
 
+/// The sections stand beside the open one.
+bool _hasSidebar(Size size) =>
+    size.width > AppDesign.settingsSidebarBreakpoint ||
+    AppDesign.landscapePhone(size);
+
 class _U4SettingsPageState extends State<U4SettingsPage> {
   late final _place = widget.place ?? SettingsPlace();
   SettingsSection get _sel => _place._section;
@@ -157,11 +194,75 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
   final _query = TextEditingController();
   final _target = ValueNotifier<String?>(null);
 
-  List<_Found> get _found =>
-      _findSettings(_query.text, widget.store, widget.desktop != null);
+  /// Sections that were in the list. They stay while the mixer is away, so
+  /// that nothing moves under a finger.
+  final _listed = <SettingsSection>{};
+
+  /// The sections with something in them, and the open one.
+  List<SettingsSection> _sections({required bool wide}) {
+    _listed.addAll(SettingsSection.values.where(_offered));
+    if (widget.store.mixerSetupOpen == false) {
+      _listed.remove(SettingsSection.mixer);
+    }
+    return [
+      for (final section in SettingsSection.values)
+        if (section == (wide ? _sel : _page) || _listed.contains(section))
+          section,
+    ];
+  }
+
+  bool _offered(SettingsSection section) => switch (section) {
+    SettingsSection.layout => widget.onEditLayout != null,
+    SettingsSection.mixer => widget.store.mixerSetupOpen == true,
+    SettingsSection.mixes =>
+      widget.store.mixes.unavailableReason == null ||
+          widget.store.layouts.unavailable == null ||
+          widget.store.layouts.hasPrevious,
+    _ => true,
+  };
+
+  List<_Found> get _found => [
+    for (final found in _findSettings(
+      _query.text,
+      widget.store,
+      widget.desktop != null,
+      widget.links,
+    ))
+      if (found.link != null || _offered(found.section)) found,
+  ];
+
+  /// The sections, with the links of their kind before and after them.
+  List<Widget> _rows({required bool wide}) {
+    List<Widget> links(SettingsLinkPlace place) => [
+      for (final link in widget.links)
+        if (link.row == place)
+          _SectionRow(
+            icon: link.icon,
+            label: link.label,
+            quiet: wide,
+            chevron: true,
+            onTap: link.onOpen,
+          ),
+    ];
+    return [
+      ...links(SettingsLinkPlace.first),
+      for (final section in _sections(wide: wide))
+        _SectionRow(
+          icon: section.icon,
+          label: section.label,
+          quiet: wide,
+          selected: wide && section == _sel,
+          // Leaves Settings, or opens a page over this one.
+          chevron: !wide || section == SettingsSection.layout,
+          onTap: () => _select(section),
+        ),
+      ...links(SettingsLinkPlace.last),
+    ];
+  }
 
   void _openFound(_Found found) {
     _query.clear();
+    if (found.link case final link?) return link.onOpen();
     _target.value = found.row;
     _select(found.section);
     // A row that is not there now must not light up on a later visit.
@@ -181,16 +282,12 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       ? null
       : _SettingsResults(found: _found, onOpen: _openFound);
 
-  bool _forward = true;
-
   void _select(SettingsSection? section) {
     FocusScope.of(context).unfocus();
     if (section == SettingsSection.layout) {
       if (widget.onEditLayout case final edit?) return edit();
     }
     setState(() {
-      _forward =
-          section != null && (_page == null || section.index > _sel.index);
       _place._page = section;
       if (section != null) _place._section = section;
     });
@@ -223,7 +320,8 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
     }
     // Opened with a mixer this one goes to the mixer itself.
     if (_page == SettingsSection.layout) _place._page = null;
-    if (_sel == SettingsSection.layout) {
+    if (_sel == SettingsSection.layout || !_offered(_sel)) {
+      if (_page == _sel) _place._page = null;
       _place._section = SettingsSection.connections;
     }
     _query.addListener(() => setState(() {}));
@@ -263,8 +361,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final wide =
-        MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
+    final wide = _hasSidebar(MediaQuery.sizeOf(context));
     return PageStorage(
       bucket: _place._scrolls,
       child: _SettingsTarget(notifier: _target, child: _scaffold(wide)),
@@ -296,7 +393,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                 },
                 child: wide
                     ? _tablet()
-                    : _slide(
+                    : _paged(
                         _page,
                         _page == null ? _overviewList() : _subpage(_page!),
                       ),
@@ -308,43 +405,9 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
     );
   }
 
-  Widget _slide(SettingsSection? section, Widget child) {
-    final key = ValueKey<SettingsSection?>(section);
-    final direction = _forward ? 1.0 : -1.0;
-    return ClipRect(
-      child: AnimatedSwitcher(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : ConsoleMotion.slide,
-        // The outgoing animation runs backwards. Mirror the curve so the
-        // two pages stay edge to edge throughout the transition.
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeOutCubic.flipped,
-        transitionBuilder: (page, animation) {
-          final leaving = page.key != key;
-          return SlideTransition(
-            textDirection: Directionality.of(context),
-            position: Tween<Offset>(
-              begin: Offset(leaving ? -direction : direction, 0),
-              end: Offset.zero,
-            ).animate(animation),
-            child: ExcludeFocus(
-              excluding: leaving,
-              child: ExcludeSemantics(
-                excluding: leaving,
-                child: IgnorePointer(ignoring: leaving, child: page),
-              ),
-            ),
-          );
-        },
-        layoutBuilder: (current, previous) => Stack(
-          fit: StackFit.expand,
-          children: [if (previous.isNotEmpty) previous.last, ?current],
-        ),
-        child: KeyedSubtree(key: key, child: child),
-      ),
-    );
-  }
+  /// Each section has a scroll position of its own.
+  Widget _paged(SettingsSection? section, Widget child) =>
+      SizedBox.expand(key: ValueKey<SettingsSection?>(section), child: child);
 
   Widget _topbar({required String title, required bool showBack}) {
     if (widget.embedded) {
@@ -353,19 +416,23 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
         height: 52,
         child: Row(
           children: [
+            // Brings the arrow in line with the text in the panels.
+            const SizedBox(width: AppDesign.spaceMd / 2),
             ConsoleIconButton(
               label: 'Settings',
               onPressed: _back,
               child: const Icon(Icons.chevron_left),
             ),
             Expanded(
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppDesign.text(
-                  size: AppDesign.sectionTitle,
-                  weight: FontWeight.w600,
+              child: ConsoleShrink(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppDesign.text(
+                    size: AppDesign.sectionTitle,
+                    weight: FontWeight.w600,
+                  ),
                 ),
               ),
             ),
@@ -373,14 +440,25 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
         ),
       );
     }
-    final wide =
-        MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
+    final wide = _hasSidebar(MediaQuery.sizeOf(context));
+    final sideways = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
     final palette = ConsolePalette.of(context);
     return Container(
-      height: wide ? 104 : 88,
-      padding: wide
-          ? const EdgeInsets.symmetric(horizontal: 32)
-          : const EdgeInsets.fromLTRB(16, 22, 16, 12),
+      height: sideways
+          ? AppDesign.controlBarMinHeight
+          : wide
+          ? 104
+          : 88,
+      padding: sideways
+          ? const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd)
+          : wide
+          ? const EdgeInsets.symmetric(horizontal: AppDesign.spaceXl)
+          : const EdgeInsets.fromLTRB(
+              AppDesign.spaceMd,
+              AppDesign.spaceXl,
+              AppDesign.spaceMd,
+              AppDesign.spaceMd,
+            ),
       decoration: BoxDecoration(
         color: palette.headerBg,
         border: Border(bottom: BorderSide(color: palette.line)),
@@ -402,15 +480,17 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             const SizedBox(width: 14),
           ],
           Expanded(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppDesign.text(
-                family: AppDesign.font,
-                size: wide ? 34 : 22,
-                weight: FontWeight.w600,
-                color: palette.text,
+            child: ConsoleShrink(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppDesign.text(
+                  family: AppDesign.font,
+                  size: wide && !sideways ? 34 : 22,
+                  weight: FontWeight.w600,
+                  color: palette.text,
+                ),
               ),
             ),
           ),
@@ -433,20 +513,19 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _topbar(title: 'Settings', showBack: false),
-        const SizedBox(height: AppDesign.spaceLg),
+        ConsoleFeedback(message: widget.serverError),
         Expanded(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _Sidebar(
-                active: _sel,
-                onSelect: _select,
+                rows: _rows(wide: true),
                 onHome: widget.onHome,
                 search: _search,
                 results: _results,
                 onQuit: widget.desktop?.requestQuit,
               ),
-              Expanded(child: _slide(_sel, _detailScroll(_sel, wide: true))),
+              Expanded(child: _paged(_sel, _detailScroll(_sel, wide: true))),
             ],
           ),
         ),
@@ -459,39 +538,44 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _topbar(title: 'Settings', showBack: true),
+        ConsoleFeedback(message: widget.serverError),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          padding: const EdgeInsets.all(AppDesign.spaceMd),
           child: _search,
         ),
         Expanded(
           child: _results != null
               ? Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDesign.spaceMd,
+                  ),
                   child: _results,
                 )
               : SingleChildScrollView(
-            key: const PageStorageKey('settings-overview'),
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 36),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (!widget.embedded) ...[
-                  _OverviewBrand(onHome: widget.onHome),
-                  const SizedBox(height: AppDesign.spaceXl),
-                ],
-                for (final s in SettingsSection.values)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: _OverviewCard(section: s, onTap: () => _select(s)),
+                  key: const PageStorageKey('settings-overview'),
+                  padding: const EdgeInsets.fromLTRB(
+                    AppDesign.spaceMd,
+                    0,
+                    AppDesign.spaceMd,
+                    AppDesign.spaceXl,
                   ),
-                if (widget.desktop != null)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: _SettingsQuit(onQuit: widget.desktop!.requestQuit),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (!widget.embedded) ...[
+                        _OverviewBrand(onHome: widget.onHome),
+                        const SizedBox(height: AppDesign.spaceXl),
+                      ],
+                      ConsoleSections(
+                        children: _rows(wide: false),
+                      ),
+                      if (widget.desktop != null) ...[
+                        const SizedBox(height: AppDesign.spaceMd),
+                        _SettingsQuit(onQuit: widget.desktop!.requestQuit),
+                      ],
+                    ],
                   ),
-              ],
-            ),
-          ),
+                ),
         ),
       ],
     );
@@ -512,12 +596,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
 
   Widget _detailScroll(SettingsSection section, {required bool wide}) {
     final about = section == SettingsSection.about;
-    final padding = EdgeInsets.fromLTRB(
-      wide ? 24 : 16,
-      wide ? 20 : 16,
-      wide ? 24 : 16,
-      wide ? 24 : (about ? 12 : 24),
-    );
+    const padding = EdgeInsets.all(AppDesign.spaceMd);
     return LayoutBuilder(
       builder: (context, viewport) {
         final detail = ConstrainedBox(
@@ -544,29 +623,9 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
   }
 
   Widget _detail(SettingsSection s) {
-    return _SettingsLayout(section: s, child: _detailBody(s));
-  }
-
-  Widget _detailBody(SettingsSection s) {
-    final wide =
-        MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (wide)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 24),
-            child: Text(
-              s.label,
-              style: AppDesign.text(
-                family: AppDesign.font,
-                size: AppDesign.pageTitle,
-                height: 1.22,
-                weight: FontWeight.w600,
-                color: ConsolePalette.of(context).text,
-              ),
-            ),
-          ),
         switch (s) {
           SettingsSection.layout => const ConsoleStatus(
             label: 'Open a mixer first',
@@ -596,7 +655,6 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             _DisplayPreferences(
               store: widget.store,
               prefs: widget.store.prefs,
-              first: true,
             ),
           SettingsSection.appearance => _AppearanceDetail(
             desktop: widget.desktop,

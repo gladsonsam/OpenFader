@@ -99,7 +99,7 @@ impl Engine {
             .await
     }
 
-    async fn write_key_listen(
+    pub(super) async fn write_key_listen(
         &self,
         row: &DestinationControl,
         value: f32,
@@ -140,51 +140,6 @@ impl Engine {
             .await
     }
 
-    /// Hold the lane until the client is removed or the epoch advances. An
-    /// in-flight press must finish first. A shared session can be closed by
-    /// another client, but release still requires the actual owner's grant,
-    /// an uninterrupted selector revision and fresh independent readback.
-    pub(in crate::engine) async fn finish_key_listen(
-        &self,
-        lease: &mut Option<(u64, String)>,
-        departing: Option<&str>,
-    ) {
-        let Some((epoch, writer)) = lease.as_ref() else {
-            return;
-        };
-        if departing.is_some_and(|id| id != writer) {
-            return;
-        }
-        if *epoch == self.connection_gen.load(Ordering::Acquire) {
-            self.release_owned_key_listen(writer, *epoch).await;
-        }
-        *lease = None;
-    }
-
-    async fn release_owned_key_listen(&self, writer: &str, epoch: u64) {
-        let Some(policy_revision) = self.client_policy_revision(writer) else {
-            return;
-        };
-        let Some(row) = self.active_drv().owned_key_listen(writer, epoch).await else {
-            return;
-        };
-        let _write = WriteGuard::new(&self.writes_in_flight, &self.writes_begun);
-        if let Err(error) = self
-            .write_key_listen(&row, 0.0, writer, epoch, policy_revision)
-            .await
-        {
-            self.unicast(
-                writer,
-                Event::Error {
-                    message: format!("Check key listen on the mixer. {error}"),
-                    locked_by: None,
-                    ch: None,
-                },
-            );
-        }
-        self.request_destination_refresh();
-    }
-
     // A provider with a bus strip family exposes the same masters through
     // strip commands. Admit both the target and known linked members before
     // using the native master write. Providers without that family retain
@@ -200,12 +155,12 @@ impl Engine {
     ) -> anyhow::Result<Option<Event>> {
         let driver = self.drv(driver_id);
         let topology = driver.topology();
+        let key = openfader_core::strip_key("bus", u16::from(bus) + 1);
         let mut members = Vec::new();
         if topology
             .iter()
             .any(|f| f.kind == openfader_core::StripKind::Bus)
         {
-            let key = openfader_core::strip_key("bus", u16::from(bus) + 1);
             let index = openfader_core::strip_index_for_key(&topology, &key)
                 .filter(|&i| i < driver.strip_count() && i <= u16::MAX as usize)
                 .ok_or_else(|| {
@@ -222,7 +177,9 @@ impl Engine {
             "Destination connection changed; reopen the control."
         );
         let policy = self.policy_of(writer);
-        policy.allow_mix_master(&members, value)?;
+        if !members.is_empty() || !policy.owns_destinations(std::slice::from_ref(&key)) {
+            policy.allow_mix_master(&members, value)?;
+        }
         for member in members {
             if let Some(locked) = self.foreign_lock(member.0, writer) {
                 return Ok(Some(locked));
@@ -311,6 +268,11 @@ impl Engine {
             .unwrap_or_default()
     }
 
+    /// Whether all of `targets` are own mixes, with strips or without.
+    fn owns_outputs(&self, policy: &Policy, targets: &[String]) -> bool {
+        policy.owns_mixes(&self.mix_buses(targets)) || policy.owns_destinations(targets)
+    }
+
     pub(super) async fn dispatch_output_master(
         &self,
         target: &str,
@@ -325,13 +287,15 @@ impl Engine {
             .as_ref()
             .map(|r| r.members.clone())
             .unwrap_or_else(|| vec![target.to_owned()]);
+        let moved = relationship
+            .as_ref()
+            .map_or_else(|| members.clone(), |r| r.moved_with(target));
         let check = || -> anyhow::Result<()> {
             anyhow::ensure!(self.session_live(driver_id, epoch), "Mixer session changed");
             self.check_output_relationship_witness(driver_id, target, "master", relationship)?;
             let policy = self.policy_of(writer);
-            let buses = self.mix_buses(&members);
-            if policy.owns_mixes(&buses) {
-                for bus in &buses {
+            if self.owns_outputs(&policy, &moved) {
+                for bus in &self.mix_buses(&moved) {
                     self.ensure_unlocked(bus.0, writer)?;
                 }
                 return Ok(());
@@ -410,7 +374,16 @@ impl Engine {
                     [only] => openfader_core::fx::edit::Slot::deserialize(only).ok(),
                     _ => None,
                 };
+                let plain = match guard.as_slice() {
+                    [only] => openfader_core::fx::edit::PlainSlot::deserialize(only).ok(),
+                    _ => None,
+                };
                 let result: anyhow::Result<()> = async {
+                    if let Some(seen) = &plain {
+                        return self
+                            .load_plain_fx_slot(writer, &request_id, epoch, seen, values.as_ref())
+                            .await;
+                    }
                     if let Some(seen) = &slot {
                         return self
                             .load_fx_slot(writer, &request_id, epoch, &target, seen, values.as_ref())
@@ -467,7 +440,7 @@ impl Engine {
                     Ok(())
                 }
                 .await;
-                if slot.is_some() {
+                if slot.is_some() || plain.is_some() {
                     out.push(self.fx_message_cached());
                 }
                 self.request_destination_refresh();
@@ -604,16 +577,18 @@ impl Engine {
                             }
                             Some(result?)
                         } else if row.surface == "key_listen" {
-                            let mut lease = self.key_listen.lock().await;
-                            let result = self.write_key_listen(
-                                row, value, writer, epoch, policy_revision,
+                            let result = self.write_signal(
+                                driver.as_ref(),
+                                row,
+                                (value, expected),
+                                &block,
+                                (writer, policy_revision),
+                                epoch,
                             ).await;
-                            if result.is_ok() {
-                                *lease = (value == 1.0).then(|| (epoch, writer.to_owned()));
-                            } else if epoch == self.connection_gen.load(Ordering::Acquire) {
+                            if result.is_err() && epoch == self.connection_gen.load(Ordering::Acquire) {
                                 self.request_destination_refresh();
                             }
-                            Some(result?)
+                            result?
                         } else if matches!(row.surface.as_str(), "exclusive_solo" | "manual_solo" | "solo_release" | "solo_clear") {
                             let result = self.write_guarded_solo(
                                 row, value, writer, epoch, policy_revision,
@@ -981,6 +956,16 @@ impl Engine {
                                     )
                                     .await?,
                             )
+                        } else if super::signal::is_signal(row) {
+                            self.write_signal(
+                                driver.as_ref(),
+                                row,
+                                (value, expected),
+                                &block,
+                                (writer, policy_revision),
+                                epoch,
+                            )
+                            .await?
                         } else {
                             anyhow::ensure!(policy_current(), "Destination access changed");
                             driver
@@ -1067,7 +1052,7 @@ impl Engine {
                 // desk's pre-write value; echo the submitted value instead.
                 // This bus display frame does not establish verified proof.
                 let target = openfader_core::strip_key("bus", u16::from(bus) + 1);
-                if !policy.owns_mixes(&self.mix_buses(std::slice::from_ref(&target))) {
+                if !self.owns_outputs(policy, std::slice::from_ref(&target)) {
                     policy.allow_master_fader(value)?;
                 }
                 let (driver_id, epoch, relationship) =
@@ -1134,7 +1119,7 @@ impl Engine {
                 let policy_revision = self.client_policy_revision(writer)
                     .ok_or_else(|| anyhow::anyhow!("Bus master client disconnected"))?;
                 let target = openfader_core::strip_key("bus", u16::from(bus) + 1);
-                if !policy.owns_mixes(&self.mix_buses(std::slice::from_ref(&target))) {
+                if !self.owns_outputs(policy, std::slice::from_ref(&target)) {
                     policy.allow_master_mute()?;
                 }
                 let (driver_id, epoch, relationship) =

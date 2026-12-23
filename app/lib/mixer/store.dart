@@ -42,13 +42,41 @@ class MixerBank {
 
 enum MixerBusRole { main, aux, other }
 
+/// What a mix is for, as the mixer says. Lists show them in this order.
+enum MixKind {
+  main('Mains'),
+  bus('Buses'),
+  matrix('Matrices'),
+  effects('Effects'),
+  group('Subgroups'),
+  other('Other');
+
+  /// Over the mixes of this kind.
+  final String label;
+  const MixKind(this.label);
+
+  /// Of the family of a strip.
+  static MixKind of(Object? family) => switch (family) {
+    'main' => main,
+    'bus' => bus,
+    'mtx' => matrix,
+    'fxsnd' => effects,
+    'subgroup' => group,
+    _ => other,
+  };
+}
+
 class MixerBusRow {
   final String id;
   final String name;
+
+  /// What this output was called last time, until the mixer sends its name.
+  final String? remembered;
   final String sub;
   final bool muted;
   final bool active;
   final MixerBusRole role;
+  final MixKind kind;
 
   /// The mixer's own word for this kind of output, when it reports one.
   final String? roleLabel;
@@ -58,12 +86,14 @@ class MixerBusRow {
   const MixerBusRow({
     required this.id,
     required this.name,
+    this.remembered,
     required this.sub,
     required this.muted,
     required this.active,
     this.insert = false,
     required this.meter,
     this.role = MixerBusRole.other,
+    this.kind = MixKind.other,
     this.roleLabel,
   });
 }
@@ -115,6 +145,11 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   bool get masterMuted;
   bool get showMasterSolo;
   String get masterName;
+
+  /// The name of a strip and of the chosen output from the last connection,
+  /// until the mixer sends its own. Show them dimmed.
+  String? rememberedName(Strip strip);
+  String? get rememberedMasterName;
   List<MixerBank> get banks;
   String get bank;
 
@@ -124,6 +159,10 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   bool get bankLoading => strips.isEmpty;
   List<MixerBusRow> get busRows;
   bool get sendsOnFaders;
+
+  /// The channel of the output with the ID of a [MixerBusRow], which has its
+  /// color.
+  int? mixChannel(String id);
 
   /// Stable per-strip control notifiers, updated in place on the hot path
   /// (fader/mute/pan drags and taps) without a global notify. Strips listen

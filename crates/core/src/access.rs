@@ -7,7 +7,8 @@
 //! mixer's full range. Strip faders, which set the main mix, need their own
 //! right ([`Policy::with_main_faders`]) and are then capped at
 //! [`MUSICIAN_MAX_DB`] on the connected mixer's own scale. The master level
-//! and mute of a mix that is their own ([`Policy::with_own_mixes`]) are free.
+//! and mute of a mix that is their own ([`Policy::with_own_mixes`]) are free;
+//! the channels that feed it are then closed, as they sound in every mix.
 //!
 //! Enforcement lives in [`CheckedDriver`], which wraps any
 //! [`MixerDriver`] and rejects disallowed writes with an error. Reads are
@@ -79,8 +80,14 @@ pub struct Policy {
     /// refused meanwhile.
     pub max_fader: Option<f32>,
     /// Mix buses whose level and mute are open without `allow_main`. Nothing
-    /// else of these buses is.
+    /// else of these buses is. With one, only sends and permitted faders of
+    /// the allowed strips are open; see [`Self::allow_channel`].
     pub own_mixes: HashSet<u16>,
+    /// Mixes and effects that have no strip on this mixer and may be fed, by
+    /// the key of the send destination.
+    pub destinations: HashSet<String>,
+    /// Those of `destinations` that are an own mix, as in `own_mixes`.
+    pub own_destinations: HashSet<String>,
 }
 
 impl Policy {
@@ -95,6 +102,8 @@ impl Policy {
             allow_files: true,
             max_fader: Some(1.0),
             own_mixes: HashSet::new(),
+            destinations: HashSet::new(),
+            own_destinations: HashSet::new(),
         }
     }
 
@@ -118,6 +127,8 @@ impl Policy {
             allow_files: false,
             max_fader: None,
             own_mixes: HashSet::new(),
+            destinations: HashSet::new(),
+            own_destinations: HashSet::new(),
         }
     }
 
@@ -131,6 +142,28 @@ impl Policy {
     pub fn with_own_mixes(mut self, buses: impl IntoIterator<Item = u16>) -> Self {
         self.own_mixes = buses.into_iter().collect();
         self
+    }
+
+    /// Allow feeding these destinations without a strip. With `true` it is an
+    /// own mix, whose level and mute are open too.
+    pub fn with_destinations(mut self, given: impl IntoIterator<Item = (String, bool)>) -> Self {
+        for (key, own) in given {
+            if own {
+                self.own_destinations.insert(key.clone());
+            }
+            self.destinations.insert(key);
+        }
+        self
+    }
+
+    /// Whether every one of these destinations without a strip may be fed.
+    pub fn feeds(&self, keys: &[String]) -> bool {
+        !keys.is_empty() && keys.iter().all(|key| self.destinations.contains(key))
+    }
+
+    /// As [`Self::owns_mixes`], for mixes without a strip.
+    pub fn owns_destinations(&self, keys: &[String]) -> bool {
+        !keys.is_empty() && keys.iter().all(|key| self.own_destinations.contains(key))
     }
 
     /// Whether every one of `buses` is an own mix. A write to a linked pair
@@ -197,10 +230,44 @@ impl Policy {
         Ok(())
     }
 
+    /// What a channel is in itself, such as mute, gain, EQ and its input,
+    /// is heard in every mix. Who was given a mix of their own changes that
+    /// mix only.
+    pub fn allow_channel(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.role != Role::Musician
+                || self.own_mixes.is_empty() && self.own_destinations.is_empty(),
+            "role {:?}: only the levels of the own mix can be changed",
+            self.role
+        );
+        Ok(())
+    }
+
+    /// Which input feeds a channel is the wiring of the whole stage.
+    pub fn allow_patch(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.role != Role::Musician,
+            "role {:?}: choosing inputs is blocked",
+            self.role
+        );
+        Ok(())
+    }
+
+    /// Any change to the strip itself. For its sends and its fader see
+    /// [`Self::allow_source`].
+    pub fn allow_direct_edit(
+        &self,
+        strip: StripId,
+        topology: impl FnOnce() -> Vec<crate::StripFamily>,
+    ) -> anyhow::Result<()> {
+        self.allow_source(strip, topology)?;
+        self.allow_channel()
+    }
+
     /// Being allowed to feed a destination does not grant access to the
     /// master itself. Resolve direct controls against the live topology,
     /// including when a master is addressed via an ordinary strip command.
-    pub fn allow_direct_edit(
+    pub fn allow_source(
         &self,
         strip: StripId,
         topology: impl FnOnce() -> Vec<crate::StripFamily>,
@@ -237,7 +304,8 @@ impl Policy {
     }
 
     pub fn allow_mute(&self, strip: StripId) -> anyhow::Result<()> {
-        self.allow_strip(strip)
+        self.allow_strip(strip)?;
+        self.allow_channel()
     }
 
     pub fn allow_rename(&self, strip: StripId) -> anyhow::Result<()> {
@@ -355,8 +423,12 @@ impl<'a, D: MixerDriver> CheckedDriver<'a, D> {
     ) -> anyhow::Result<()> {
         let level = fader_level(field, value)?;
         let check = |id| {
-            self.policy
-                .allow_direct_edit(id, || self.inner.topology())?;
+            if field == "fader" || send_field(field).is_some() {
+                self.policy.allow_source(id, || self.inner.topology())?;
+            } else {
+                self.policy
+                    .allow_direct_edit(id, || self.inner.topology())?;
+            }
             if let Some(level) = level {
                 self.policy.allow_fader(id, level)?;
             }

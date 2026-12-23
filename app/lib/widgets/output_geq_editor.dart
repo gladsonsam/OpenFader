@@ -33,7 +33,8 @@ class OutputGeqDraftActions extends StatelessWidget {
   Widget build(BuildContext context) =>
       InlineFeedbackScope(expand: false, builder: _build);
 
-  Widget _build(BuildContext context) => ConsoleButton(
+  Widget _build(BuildContext context) => ConsoleKey(
+        expand: true,
         onPressed: () => _open(context),
         icon: Icons.gesture,
         label: 'Draw',
@@ -91,6 +92,23 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
 
   void _setSelectedGain(double value) => setState(
       () => _gains[_selected] = outputGeqDraftGain(_bands[_selected], value));
+
+  String _gainText(double value) {
+    final band = _bands[_selected];
+    return '${value.toStringAsFixed(band.decimals)} ${band.unit}';
+  }
+
+  Future<void> _choose(BuildContext anchor) async {
+    final index = await showAnchoredMenu<int>(anchor, [
+      for (final (index, band) in _bands.indexed)
+        CheckedPopupMenuItem(
+          checked: index == _selected,
+          value: index,
+          child: Text(band.label),
+        ),
+    ]);
+    if (index != null && mounted) setState(() => _selected = index);
+  }
 
   void _draw(Offset point, Size size) {
     if (!_editable || size.width <= 0 || size.height <= 0) return;
@@ -167,15 +185,6 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  'Draw a curve or adjust a band. Apply sends ${_bands.length} proposed gains; Cancel discards the draft.',
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Local proposal, ${_min.toStringAsFixed(1)} to ${_max.toStringAsFixed(1)} dB',
-                  style: TextStyle(color: palette.mutedText),
-                ),
-                const SizedBox(height: 8),
                 SizedBox(
                   height: 220,
                   child: LayoutBuilder(
@@ -213,7 +222,23 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
                               _min,
                               _max,
                               _selected,
-                              palette,
+                              palette.display,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(AppDesign.spaceXs),
+                              child: Column(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  for (final end in [_max, _min])
+                                    ConsoleText(
+                                      '${end > 0 ? '+' : ''}${end.toStringAsFixed(0)} dB',
+                                      role: ConsoleTextRole.smallLabel,
+                                      tone: ConsoleTextTone.muted,
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -223,40 +248,38 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
                 ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [Text(_bands.first.label), Text(_bands.last.label)],
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<int>(
-                  itemHeight: null,
-                  initialValue: _selected,
-                  key: ValueKey(_selected),
-                  decoration: const InputDecoration(labelText: 'Band'),
-                  items: [
-                    for (var i = 0; i < _bands.length; i++)
-                      DropdownMenuItem(value: i, child: Text(_bands[i].label)),
+                  children: [
+                    for (final end in [_bands.first, _bands.last])
+                      ConsoleText(
+                        end.label,
+                        role: ConsoleTextRole.smallLabel,
+                        tone: ConsoleTextTone.muted,
+                      ),
                   ],
-                  onChanged: _editable
-                      ? (value) => setState(() => _selected = value!)
-                      : null,
                 ),
-                Text(
-                  '${_gains[_selected].toStringAsFixed(band.decimals)} ${band.unit}',
-                  textAlign: TextAlign.center,
-                ),
-                GestureDetector(
-                  onDoubleTap:
-                      _editable &&
-                          numericResetValue(band.min!, band.max!) != null
-                      ? () => _setSelectedGain(0)
-                      : null,
-                  child: Slider(
-                    min: band.min!,
-                    max: band.max!,
-                    value: _gains[_selected].clamp(band.min!, band.max!),
-                    semanticFormatterCallback: (value) =>
-                        '${band.label}: ${value.toStringAsFixed(band.decimals)} ${band.unit}, local draft',
-                    onChanged: _editable ? _setSelectedGain : null,
+                const SizedBox(height: AppDesign.spaceMd),
+                Builder(
+                  builder: (anchor) => ConsoleChoiceRow(
+                    label: 'Band',
+                    value: band.label,
+                    onTap: _editable ? () => _choose(anchor) : null,
                   ),
+                ),
+                const SizedBox(height: AppDesign.spaceSm),
+                ConsoleSlider(
+                  headed: true,
+                  label: 'Gain',
+                  semanticLabel: '${band.label}, gain',
+                  text: _gainText(_gains[_selected]),
+                  format: _gainText,
+                  value: _gains[_selected].clamp(band.min!, band.max!),
+                  min: band.min!,
+                  max: band.max!,
+                  resetEnabled:
+                      numericResetValue(band.min!, band.max!) != null,
+                  resetValue: 0,
+                  enabled: _editable,
+                  onChanged: _setSelectedGain,
                 ),
                 ConsoleBusyBar(busy: _applying),
                 ConsoleStatusLine(

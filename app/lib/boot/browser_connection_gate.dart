@@ -1,11 +1,20 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../settings/prefs.dart';
 import '../ui/console.dart';
+import 'launch_screen.dart';
 import 'remote_host.dart';
 
 /// Browser entry connects only to the origin serving the real Flutter app.
 class BrowserConnectionGate extends StatefulWidget {
-  const BrowserConnectionGate({super.key, required this.connected});
+  const BrowserConnectionGate({
+    super.key,
+    this.joinSecret,
+    required this.connected,
+  });
+
+  /// Of the code that opened this page, or null.
+  final String? joinSecret;
   final Widget Function(RemoteHost host) connected;
   @override
   State<BrowserConnectionGate> createState() => _BrowserConnectionGateState();
@@ -13,6 +22,8 @@ class BrowserConnectionGate extends StatefulWidget {
 
 class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
   final _password = TextEditingController();
+  final _name = TextEditingController(text: PrefsService.instance.joinName);
+  String? get _secret => widget.joinSecret;
   RemoteServer? _server;
   RemoteHost? _host;
   bool _pending = true;
@@ -33,7 +44,17 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
       final server = await RemoteHost.inspect('');
       if (!mounted) return;
       _server = server;
-      if (!server.passwordRequired) {
+      if (server.joined case final id?) {
+        // It keeps its rights, so a code that was scanned again is not used.
+        final host = await RemoteHost.resume(
+          server.endpoint,
+          fingerprint: server.fingerprint,
+          token: id,
+        );
+        if (mounted) setState(() => _host = host);
+      } else if (_secret != null) {
+        setState(() => _pending = false);
+      } else if (!server.passwordRequired) {
         await _connect();
       } else {
         setState(() => _pending = false);
@@ -45,6 +66,37 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
           _error = error.toString();
         });
       }
+    }
+  }
+
+  Future<void> _join() async {
+    final server = _server, secret = _secret, name = _name.text.trim();
+    if (server == null || secret == null || name.isEmpty || _pending) return;
+    setState(() {
+      _pending = true;
+      _error = null;
+    });
+    try {
+      final host = await RemoteHost.join(
+        [server.endpoint],
+        fingerprint: server.fingerprint,
+        secret: secret,
+        name: name,
+      );
+      await PrefsService.instance.setJoinName(name).catchError((_) {});
+      if (!mounted) {
+        await host.disconnect();
+        return;
+      }
+      setState(() => _host = host);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _pending = false;
+        _error = error is StateError
+            ? error.message
+            : 'No answer. Check the network.';
+      });
     }
   }
 
@@ -77,6 +129,7 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
   @override
   void dispose() {
     _password.dispose();
+    _name.dispose();
     super.dispose();
   }
 
@@ -85,6 +138,11 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
     final host = _host;
     if (host != null) return widget.connected(host);
     final palette = ConsolePalette.of(context);
+    final joining = _secret != null && _server != null;
+    // The page of the browser shows the same until the app draws.
+    if (_pending && !joining && _server?.passwordRequired != true) {
+      return const LaunchMark(label: 'Connecting to OpenFader');
+    }
     return Scaffold(
         backgroundColor: palette.page,
         body: Center(
@@ -106,11 +164,29 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
                                               size: AppDesign.pageTitle,
                                               weight: FontWeight.w600)),
                                       const SizedBox(height: 12),
-                                      Text(_server?.passwordRequired == true
-                                          ? 'Enter the server password to connect.'
-                                          : 'Connecting to the OpenFader server…'),
-                                      if (_server?.passwordRequired ==
-                                          true) ...[
+                                      if (joining)
+                                        TextField(
+                                          controller: _name,
+                                          autofocus: true,
+                                          enabled: !_pending,
+                                          maxLength: 40,
+                                          textCapitalization:
+                                              TextCapitalization.words,
+                                          textInputAction: TextInputAction.go,
+                                          decoration: const InputDecoration(
+                                            labelText: 'Your name',
+                                            counterText: '',
+                                          ),
+                                          onChanged: (_) => setState(() {}),
+                                          onSubmitted: (_) => _join(),
+                                        )
+                                      else
+                                        Text(_server?.passwordRequired == true
+                                            ? 'Enter the server password to connect.'
+                                            : 'The OpenFader server does not answer.'),
+                                      if (!joining &&
+                                          _server?.passwordRequired ==
+                                              true) ...[
                                         const SizedBox(height: 16),
                                         TextField(
                                             controller: _password,
@@ -130,12 +206,21 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
                                         const SizedBox(height: 12),
                                         Text(_error!,
                                             style:
-                                                TextStyle(color: palette.mute)),
+                                                TextStyle(color: palette.readable(palette.mute))),
                                       ],
                                       const SizedBox(height: 16),
                                       if (_pending)
                                         const Center(
                                             child: CircularProgressIndicator())
+                                      else if (joining)
+                                        ConsoleButton(
+                                          variant: ConsoleButtonVariant.primary,
+                                          size: ConsoleButtonSize.regular,
+                                          onPressed: _name.text.trim().isEmpty
+                                              ? null
+                                              : _join,
+                                          label: 'Join',
+                                        )
                                       else
                                         ConsoleButton(
                                             variant:

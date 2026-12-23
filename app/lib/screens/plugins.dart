@@ -96,7 +96,7 @@ class _PluginsViewState extends State<PluginsView> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       _head(),
-                      const SizedBox(height: AppDesign.spaceSm),
+                      const SizedBox(height: AppDesign.spaceMd),
                       Expanded(child: wide ? _both() : _channels(wide: false)),
                     ],
                   ),
@@ -111,44 +111,41 @@ class _PluginsViewState extends State<PluginsView> {
 
   Widget _head() {
     final rack = store.rack;
+    final note = rack.chains.isEmpty
+        ? 'No plugins yet'
+        : 'Added delay ${rack.delayMs < .05 ? '0' : rack.delayMs.toStringAsFixed(1)} ms, '
+              '${pluginLoad(rack.load)}';
+    final keys = [
+      if (store.mayChange) ...[
+        ...PluginHistoryKey.both(store),
+        Builder(
+          builder: (anchor) => ConsoleKey(
+            expand: true,
+            label: 'More',
+            semanticLabel: 'More for all plugins',
+            onPressed: () => _more(anchor),
+          ),
+        ),
+      ],
+    ];
     return LayoutBuilder(
       builder: (context, box) {
-        final title = PluginTitle(
+        final beside =
+            keys.isNotEmpty && box.maxWidth >= AppDesign.phoneBreakpoint;
+        return ConsoleGroup(
           title: widget.target.title,
-          detail: rack.chains.isEmpty
-              ? 'No plugins yet'
-              : 'Added delay ${rack.delayMs < .05 ? '0' : rack.delayMs.toStringAsFixed(1)} ms, '
-                    '${pluginLoad(rack.load)}',
-        );
-        if (!store.mayChange) return title;
-        final keys = Row(
-          mainAxisSize: MainAxisSize.min,
-          spacing: AppDesign.spaceSm,
+          note: note,
+          end: beside
+              ? SizedBox(
+                  width: box.maxWidth / 2,
+                  child: ConsoleKeys(columns: keys.length, children: keys),
+                )
+              : null,
           children: [
-            Flexible(child: PluginHistoryKeys(store: store)),
-            Builder(
-              builder: (anchor) => ConsoleIconButton(
-                label: 'More for all plugins',
-                filled: true,
-                onPressed: () => _more(anchor),
-                child: const Icon(Icons.more_vert),
-              ),
-            ),
+            if (keys.isNotEmpty && !beside)
+              ConsoleKeys(columns: keys.length, children: keys),
           ],
         );
-        return box.maxWidth < AppDesign.phoneBreakpoint
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: AppDesign.spaceXs,
-                children: [title, keys],
-              )
-            : Row(
-                spacing: AppDesign.spaceMd,
-                children: [
-                  Expanded(child: title),
-                  keys,
-                ],
-              );
       },
     );
   }
@@ -162,16 +159,14 @@ class _PluginsViewState extends State<PluginsView> {
         Expanded(flex: 4, child: _channels(wide: true)),
         Expanded(
           flex: 5,
-          child: ConsolePanel(
-            child: channel == null
-                ? const SizedBox.expand()
-                : PluginChainEditor(
-                    key: ValueKey((widget.target.scope, channel)),
-                    store: store,
-                    target: widget.target,
-                    channel: channel,
-                  ),
-          ),
+          child: channel == null
+              ? const SizedBox.shrink()
+              : PluginChainEditor(
+                  key: ValueKey((widget.target.scope, channel)),
+                  store: store,
+                  target: widget.target,
+                  channel: channel,
+                ),
         ),
       ],
     );
@@ -205,11 +200,11 @@ class _PluginsViewState extends State<PluginsView> {
       );
     }
     final shown = wide ? _shown : null;
-    return ConsoleMoreBelow(
-      surface: ConsolePalette.of(context).page,
-      child: ListView.builder(
-        itemCount: rows.length,
-        itemBuilder: (context, index) {
+    return PluginSurface(
+      title: 'Channels',
+      child: PluginList(
+        count: rows.length,
+        row: (context, index) {
           final channel = rows[index];
           return _ChannelRow(
             key: ValueKey(channel),

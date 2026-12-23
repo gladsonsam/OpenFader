@@ -167,6 +167,36 @@ impl Engine {
         out
     }
 
+    /// The next setting of an open strip that the search for changes cannot
+    /// see. `tick` counts up and picks the place in the round.
+    pub(super) fn next_unseen(&self, driver: &str, tick: u64) -> Option<(u16, String)> {
+        let provider = self.drv(driver);
+        let params = provider.unseen_params();
+        if params.is_empty() {
+            return None;
+        }
+        let topo = self.driver_topology(driver);
+        let reg = self.registry(driver);
+        let dropped = self.param_dropped.read().unwrap();
+        let mut list = Vec::new();
+        for &ch in self.visible.read().unwrap().iter() {
+            let Some(fam) = topo.iter().find(|family| family.contains(usize::from(ch))) else {
+                continue;
+            };
+            for &id in params {
+                if reg
+                    .find(id)
+                    .is_none_or(|def| provider.param_applies_at(def, fam, StripId(ch)))
+                    && !dropped.contains(&(driver.to_string(), id.to_string()))
+                {
+                    list.push((ch, id));
+                }
+            }
+        }
+        let at = (tick % list.len().max(1) as u64) as usize;
+        list.get(at).map(|(ch, id)| (*ch, id.to_string()))
+    }
+
     /// Cached visible-group poll list: visible strips × driver caps
     /// filtered to EQ/dyn/sends ids + scopes. Rebuilt when the visible
     /// set or driver changes.
@@ -190,7 +220,9 @@ impl Engine {
                 continue;
             };
             for id in &caps {
-                if !is_priority_id(id) {
+                if !is_priority_id(id)
+                    || provider.param_loads_later(id) && vis.first() != Some(&ch)
+                {
                     continue;
                 }
                 let scoped = reg
@@ -321,7 +353,7 @@ pub(super) fn is_core_id(id: &str, first: bool) -> bool {
 pub(super) fn safe_order_key(id: &str) -> (u8, u8, &str) {
     let lane = if matches!(
         id,
-        "source_a" | "source_b" | "source_select" | "wing:source_mode"
+        "source_a" | "source_b" | "source_select" | "wing:source_mode" | "wing:source_link"
     ) {
         1u8
     } else if [
@@ -341,9 +373,9 @@ pub(super) fn safe_order_key(id: &str) -> (u8, u8, &str) {
     } else if id.starts_with("hpf") || id.starts_with("wing:hcf_") || id.starts_with("wing:filter_")
     {
         3
-    } else if id.starts_with("gate_") {
+    } else if id.starts_with("gate_") || id == "wing:gate_model" {
         4
-    } else if id.starts_with("comp_") {
+    } else if id.starts_with("comp_") || id == "wing:comp_model" {
         5
     } else if id == "eq_on" || id.starts_with("eq") {
         6
@@ -355,7 +387,7 @@ pub(super) fn safe_order_key(id: &str) -> (u8, u8, &str) {
         9
     };
     let priority = match id {
-        "gate_mode" | "comp_mode" | "eq_mode" | "wing:delay_unit" | "wing:filter_model" => 0,
+        "gate_mode" | "comp_mode" | "eq_mode" | "wing:gate_model" | "wing:comp_model" | "wing:delay_unit" | "wing:filter_model" => 0,
         "delay_on" | "hpf_on" | "wing:hcf_on" | "wing:filter_on" | "wing:source_mode" => 2,
         // A subgroup switch needs its send tap set first.
         _ if id.ends_with("_grpon") => 2,

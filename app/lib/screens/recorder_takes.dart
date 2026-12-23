@@ -10,7 +10,7 @@ enum RecorderTakeAction { open, importTake, export, linkSnapshot, recover }
 
 typedef RecorderTakeChoice = ({RecorderTakeAction action, String? id});
 
-/// Why an action is unavailable, or null while it can run.
+/// Why an action has to wait, or null while it can run.
 class RecorderTakeReasons {
   const RecorderTakeReasons({
     this.open,
@@ -23,7 +23,7 @@ class RecorderTakeReasons {
 }
 
 /// Saved takes in a modal. Rows come from the host, so the list reflects what
-/// is on the recorder computer; capabilities that need it say why they are off.
+/// is on the recorder computer. What only that computer can do is left out here.
 Future<RecorderTakeChoice?> showRecorderTakes(
   BuildContext context, {
   required RecorderStore store,
@@ -32,6 +32,9 @@ Future<RecorderTakeChoice?> showRecorderTakes(
   required String Function(Map<String, dynamic>) dateOf,
   required String Function(Map<String, dynamic>) durationOf,
   required RecorderTakeReasons reasons,
+  required bool transfers,
+  required bool snapshots,
+  required bool recovers,
 }) => showConsoleDialog<RecorderTakeChoice>(
   context,
   builder: (_) => _RecorderTakes(
@@ -41,6 +44,9 @@ Future<RecorderTakeChoice?> showRecorderTakes(
     dateOf: dateOf,
     durationOf: durationOf,
     reasons: reasons,
+    transfers: transfers,
+    snapshots: snapshots,
+    recovers: recovers,
   ),
 );
 
@@ -52,11 +58,17 @@ class _RecorderTakes extends StatefulWidget {
     required this.dateOf,
     required this.durationOf,
     required this.reasons,
+    required this.transfers,
+    required this.snapshots,
+    required this.recovers,
   });
   final RecorderStore store;
   final String? currentId;
   final String Function(Map<String, dynamic>) nameOf, dateOf, durationOf;
   final RecorderTakeReasons reasons;
+
+  /// Whether audio files, mixer snapshots and recovery exist on this device.
+  final bool transfers, snapshots, recovers;
 
   @override
   State<_RecorderTakes> createState() => _RecorderTakesState();
@@ -85,130 +97,133 @@ class _RecorderTakesState extends State<_RecorderTakes> {
       final selected = takes
           .where((t) => t['id'] == _selected && t['complete'] == true)
           .firstOrNull;
-      return ConsoleDialog(
+      return ConsolePanelDialog(
         title: 'Takes',
         maxWidth: 820,
-        scrollable: false,
-        content: SizedBox(
-          width: double.maxFinite,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Align(
-                alignment: Alignment.centerRight,
-                child: ConsoleKey(
-                  label: 'Import take',
-                  icon: Icons.file_upload_outlined,
-                  onPressed: reasons.importTake == null
-                      ? () => _pop(RecorderTakeAction.importTake)
-                      : null,
-                  unavailableReason: reasons.importTake,
-                ),
+        sections: [
+          if (reasons.open != null)
+            Padding(
+              padding: AppDesign.panelPadding,
+              child: ConsoleText(
+                reasons.open!,
+                role: ConsoleTextRole.caption,
+                tone: ConsoleTextTone.warning,
               ),
-              if (reasons.open != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-                  child: ConsoleText(
-                    reasons.open!,
-                    role: ConsoleTextRole.caption,
-                    tone: ConsoleTextTone.warning,
-                  ),
-                ),
-              Flexible(
-                child: takes.isEmpty
-                    ? Padding(
-                        padding: const EdgeInsets.all(AppDesign.spaceXl),
-                        child: Center(
-                          child: ConsoleText(
-                            'No saved takes on the recorder computer.',
-                            tone: ConsoleTextTone.muted,
-                          ),
-                        ),
-                      )
-                    : ListView.separated(
-                        shrinkWrap: true,
-                        itemCount: takes.length,
-                        separatorBuilder: (_, _) =>
-                            const SizedBox(height: AppDesign.spaceSm),
-                        itemBuilder: (context, index) {
-                          final take = takes[index];
-                          final id = take['id'] as String;
-                          final complete = take['complete'] == true;
-                          final current = id == _selected;
-                          final date = widget.dateOf(take);
-                          final tracks = recorderChannelCount(take);
-                          final name = widget.nameOf(take);
-                          return _TakeRow(
-                            palette: p,
-                            current: current,
-                            name: name,
-                            detail: [
-                              if (date.isNotEmpty) date,
-                              if (tracks > 0) '$tracks tracks',
-                              if (!complete) 'Recovery needed',
-                            ].join(', '),
-                            duration: complete ? widget.durationOf(take) : '',
-                            onSelect: complete
-                                ? () => setState(() => _selected = id)
-                                : null,
-                            action: complete
-                                ? ConsoleKey(
-                                    label: 'Open',
-                                    semanticLabel: 'Open $name',
-                                    on: current,
-                                    tone: ConsoleKeyTone.accent,
-                                    width: 96,
-                                    onPressed: reasons.open == null
-                                        ? () =>
-                                              _pop(RecorderTakeAction.open, id)
-                                        : null,
-                                    unavailableReason: reasons.open,
-                                  )
-                                : ConsoleKey(
-                                    label: 'Recover',
-                                    semanticLabel: 'Recover $name',
-                                    width: 96,
-                                    onPressed: reasons.recover == null
-                                        ? () => _pop(
-                                            RecorderTakeAction.recover,
-                                            id,
-                                          )
-                                        : null,
-                                    unavailableReason: reasons.recover,
-                                  ),
-                          );
-                        },
+            ),
+          if (widget.transfers)
+            ConsoleKey(
+              label: 'Import take',
+              icon: Icons.file_upload_outlined,
+              section: true,
+              onPressed: reasons.importTake == null
+                  ? () => _pop(RecorderTakeAction.importTake)
+                  : null,
+              unavailableReason: reasons.importTake,
+            ),
+          Flexible(
+            child: takes.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.all(AppDesign.spaceXl),
+                    child: Center(
+                      heightFactor: 1,
+                      child: ConsoleText(
+                        'No saved takes on the recorder computer.',
+                        tone: ConsoleTextTone.muted,
                       ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          ConsoleKey(
-            label: 'Link snapshot',
-            icon: Icons.add,
-            onPressed: selected != null && reasons.linkSnapshot == null
-                ? () => _pop(
-                    RecorderTakeAction.linkSnapshot,
-                    selected['id'] as String,
+                    ),
                   )
-                : null,
-            unavailableReason: selected == null
-                ? 'Select a saved take.'
-                : reasons.linkSnapshot,
+                : ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: takes.length,
+                    separatorBuilder: (_, _) => ColoredBox(
+                      color: p.line,
+                      child: const SizedBox(height: 1),
+                    ),
+                    itemBuilder: (context, index) {
+                      final take = takes[index];
+                      final id = take['id'] as String;
+                      final complete = take['complete'] == true;
+                      final current = id == _selected;
+                      final date = widget.dateOf(take);
+                      final tracks = recorderChannelCount(take);
+                      final name = widget.nameOf(take);
+                      return _TakeRow(
+                        palette: p,
+                        current: current,
+                        name: name,
+                        detail: [
+                          if (date.isNotEmpty) date,
+                          if (tracks > 0) '$tracks tracks',
+                          if (!complete) 'Recovery needed',
+                        ].join(', '),
+                        duration: complete ? widget.durationOf(take) : '',
+                        onSelect: complete
+                            ? () => setState(() => _selected = id)
+                            : null,
+                        action: complete
+                            ? ConsoleKey(
+                                label: 'Open',
+                                semanticLabel: 'Open $name',
+                                on: current,
+                                tone: ConsoleKeyTone.accent,
+                                section: true,
+                                height: _TakeRow.heightOf(context),
+                                width: 96,
+                                onPressed: reasons.open == null
+                                    ? () => _pop(RecorderTakeAction.open, id)
+                                    : null,
+                                unavailableReason: reasons.open,
+                              )
+                            : !widget.recovers
+                            ? null
+                            : ConsoleKey(
+                                label: 'Recover',
+                                semanticLabel: 'Recover $name',
+                                section: true,
+                                height: _TakeRow.heightOf(context),
+                                width: 96,
+                                onPressed: reasons.recover == null
+                                    ? () => _pop(RecorderTakeAction.recover, id)
+                                    : null,
+                                unavailableReason: reasons.recover,
+                              ),
+                      );
+                    },
+                  ),
           ),
-          ConsoleKey(
-            label: 'Export',
-            onPressed: selected != null && reasons.export == null
-                ? () =>
-                      _pop(RecorderTakeAction.export, selected['id'] as String)
-                : null,
-            unavailableReason: selected == null
-                ? 'Select a saved take.'
-                : reasons.export,
-          ),
-          ConsoleKey(label: 'Close', onPressed: () => Navigator.pop(context)),
+          if (selected != null && (widget.snapshots || widget.transfers))
+            ConsoleSectionRow(
+              children: [
+                if (widget.snapshots)
+                  Expanded(
+                    child: ConsoleKey(
+                      label: 'Link snapshot',
+                      section: true,
+                      onPressed: reasons.linkSnapshot == null
+                          ? () => _pop(
+                              RecorderTakeAction.linkSnapshot,
+                              selected['id'] as String,
+                            )
+                          : null,
+                      unavailableReason: reasons.linkSnapshot,
+                    ),
+                  ),
+                if (widget.transfers)
+                  Expanded(
+                    child: ConsoleKey(
+                      label: 'Export',
+                      section: true,
+                      onPressed: reasons.export == null
+                          ? () => _pop(
+                              RecorderTakeAction.export,
+                              selected['id'] as String,
+                            )
+                          : null,
+                      unavailableReason: reasons.export,
+                    ),
+                  ),
+              ],
+            ),
         ],
       );
     },
@@ -229,7 +244,10 @@ class _TakeRow extends StatelessWidget {
   final bool current;
   final String name, detail, duration;
   final VoidCallback? onSelect;
-  final Widget action;
+  final Widget? action;
+
+  static double heightOf(BuildContext context) =>
+      ConsoleSectionRow.twoLinesOf(context);
 
   @override
   Widget build(BuildContext context) {
@@ -238,34 +256,37 @@ class _TakeRow extends StatelessWidget {
       container: true,
       selected: current,
       child: Material(
-        color: current ? p.selected : p.slot,
-        shape: RoundedRectangleBorder(
-          borderRadius: AppDesign.radius,
-          side: BorderSide(color: current ? p.accent : p.line),
-        ),
-        child: InkWell(
-          borderRadius: AppDesign.radius,
-          onTap: onSelect,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppDesign.spaceMd,
-              vertical: AppDesign.spaceXs,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: RecorderTitle(
-                    title: name,
-                    detail: detail.isEmpty ? null : detail,
+        color: current ? p.selected : p.well,
+        child: ConsoleSectionRow(
+          height: heightOf(context),
+          children: [
+            Expanded(
+              child: InkWell(
+                onTap: onSelect,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDesign.spaceMd,
+                  ),
+                  child: Row(
+                    spacing: AppDesign.spaceMd,
+                    children: [
+                      Expanded(
+                        child: RecorderTitle(
+                          title: name,
+                          detail: detail.isEmpty ? null : detail,
+                        ),
+                      ),
+                      ConsoleText(
+                        duration,
+                        role: ConsoleTextRole.parameterValue,
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: AppDesign.spaceMd),
-                ConsoleText(duration, role: ConsoleTextRole.parameterValue),
-                const SizedBox(width: AppDesign.spaceLg),
-                action,
-              ],
+              ),
             ),
-          ),
+            ?action,
+          ],
         ),
       ),
     );

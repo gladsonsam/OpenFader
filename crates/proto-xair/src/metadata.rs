@@ -30,10 +30,10 @@ pub const XAIR_TOPOLOGY: [openfader_core::StripFamily; 7] = [
     openfader_core::StripFamily {
         key: "fxret",
         kind: openfader_core::StripKind::Ret,
-        label: "FxRet 1-4",
+        label: "FX returns 1-4",
         first: 16,
         count: 4,
-        name_prefix: "FxRet",
+        name_prefix: "FX",
         color_default: 6,
     },
     openfader_core::StripFamily {
@@ -48,10 +48,10 @@ pub const XAIR_TOPOLOGY: [openfader_core::StripFamily; 7] = [
     openfader_core::StripFamily {
         key: "fxsnd",
         kind: openfader_core::StripKind::FxSnd,
-        label: "FxSnd 1-4",
+        label: "FX sends 1-4",
         first: 26,
         count: 4,
-        name_prefix: "FxSnd",
+        name_prefix: "FX send",
         color_default: 4,
     },
     openfader_core::StripFamily {

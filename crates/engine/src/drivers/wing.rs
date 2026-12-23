@@ -13,7 +13,12 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     async fn control_health(&self) -> anyhow::Result<()> { self.check_control_health().await }
     fn session_identity(&self) -> Option<openfader_core::MixerIdentity> { Self::session_identity(self) }
     async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> { Self::read_identity(self).await }
+    fn can_be_checked(&self) -> bool { true }
+    async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<openfader_transport::read_only::Traffic>> {
+        Self::connect_read_only(self, addr).await
+    }
     fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
+    fn rest_meters(&self, rest: bool) { Self::rest_meters(self, rest); }
     fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }
     fn is_hardware(&self) -> bool { true }
     fn display_name(&self, model: &str) -> String { format!("Behringer WING ({model})") }
@@ -24,7 +29,10 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     // moved on its surface. Keep most of each tick for faders and mutes even
     // while the long parameter queue drains.
     fn poll_inflight(&self) -> usize { 16 }
-    fn load_inflight(&self) -> usize { self.read_window() }
+    fn load_inflight(&self) -> usize { self.load_window() }
+    fn param_section(&self, strip: StripId, param: &str) -> Option<String> { Self::param_section(self, strip, param) }
+    async fn read_section(&self, section: &str) -> anyhow::Result<Vec<(u16, &'static str, ParamValue)>> { Self::read_section(self, section).await }
+    fn param_loads_later(&self, param: &str) -> bool { openfader_proto_wing::loads_later(param) }
     fn poll_focus_limit(&self, inflight: usize) -> usize { (inflight / 3).max(1) }
     fn poll_visible_take(&self, rest: usize) -> usize { (rest / 6).max(1).min(rest) }
     fn poll_shown_take(&self, rest: usize) -> usize { (rest / 3).max(1).min(rest) }
@@ -35,13 +43,20 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn poll_bg_share(&self, _inflight: usize, _tick: u64, remaining: usize) -> usize { remaining.min(1) }
     fn change_parts(&self) -> usize { Self::change_parts(self) }
     async fn changed_settings(&self, part: usize) -> anyhow::Result<Vec<(StripId, Option<&'static str>)>> { Self::changed_settings(self, part).await }
+    fn unseen_params(&self) -> &'static [&'static str] { &openfader_proto_wing::KEY_LISTENS }
+    fn unsearched_parts(&self) -> usize { self.output_ids().len() }
+    async fn read_unsearched(&self, part: usize) -> anyhow::Result<()> {
+        let id = self.output_ids().get(part).cloned().ok_or_else(|| anyhow::anyhow!("WING: no such output"))?;
+        self.read_output(&id).await.map(drop)
+    }
     fn essentials_extra_ids(&self, _kind: StripKind) -> &'static [&'static str] { &["solo"] }
-    fn static_extra_rows(&self, _topo: &[StripFamily]) -> Vec<(u16, &'static str)> { (0..8).map(|n| (n, "_mute_group")).collect() }
+    fn static_extra_rows(&self, _topo: &[StripFamily]) -> Vec<(u16, &'static str)> { (0..8).flat_map(|n| [(n, "_mute_group"), (n, "_mute_group_name")]).collect() }
 
     // ---- Strips and parameter catalogue ----
     fn param_read_only(&self, param: &str) -> bool {
-        matches!(param, "wing:input_mode" | "wing:source_mode_writable" | "wing:delay_state" | "source" | "wing:eq_bands" | "eq2_type" | "eq3_type" | "eq4_type" | "eq5_type" | "eq7_type")
+        openfader_proto_wing::key_listen_of(param).is_some() || matches!(param, "wing:input_mode" | "wing:source_mode_writable" | "wing:delay_state" | "source" | "wing:eq_bands" | openfader_proto_wing::mapping::GATE_LOADED | openfader_proto_wing::mapping::COMP_LOADED | "eq2_type" | "eq3_type" | "eq4_type" | "eq5_type" | "eq7_type")
     }
+    fn extra_param_strips(&self, id: &str) -> Vec<StripId> { Self::extra_param_strips(self, id) }
     fn scope_restrictions(&self) -> Vec<(&'static str, &'static [StripKind])> { Self::param_scopes() }
 
     // ---- Parameter reads and writes ----
@@ -65,7 +80,9 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         "wing:filter_model" => &["wing:filter_tilt", "wing:filter_low", "wing:filter_high", "wing:filter_ap1_freq", "wing:filter_ap2_freq", "wing:filter_ap2_q"],
         "wing:delay_unit" => &["wing:delay_value", "wing:delay_state"],
         "wing:delay_value" | "delay_on" => &["wing:delay_state"],
-        "source_select" | "source_a" | "source_b" | "wing:source_auto" => &["source_select", "source", "gain", "phantom", "wing:source_mode", "wing:source_mode_writable", "wing:input_mode", "wing:source_name", "wing:source_color", "wing:source_mute"],
+        "source_select" | "source_a" | "source_b" | "wing:source_auto" => &["source_select", "source", "gain", "phantom", "wing:source_mode", "wing:source_mode_writable", "wing:input_mode", "wing:source_name", "wing:source_color", "wing:source_mute", "name", "color"],
+        "wing:source_link" => &["name", "color"], "name" => &["wing:source_link", "color"], "color" => &["wing:source_link", "name"],
+        "wing:source_name" => &["name"], "wing:source_color" => &["color"],
         "wing:source_mode" => &["wing:input_mode", "wing:source_mode_writable"],
         "lr_assign" => &["send25_on"], "send25_on" => &["lr_assign"], _ => &[],
     } }
@@ -87,8 +104,22 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn group_assign_caps(&self) -> (bool, bool) { (true, false) }
 
     // ---- Solo and monitoring ----
+    fn monitor_page(&self) -> openfader_core::shared_controls::MonitorPage { openfader_proto_wing::monitor_page() }
     fn live_solo_bank(&self) -> bool { true }
     async fn clear_solo(&self) -> anyhow::Result<()> { self.clear_solos().await }
+    async fn owned_key_listen(&self, writer: &str, epoch: u64) -> Option<openfader_core::destinations::DestinationControl> {
+        Self::owned_key_listen(self, writer, epoch).await
+    }
+    async fn set_key_listen_guarded(
+        &self,
+        row: &openfader_core::destinations::DestinationControl,
+        value: f32,
+        writer: &str,
+        epoch: u64,
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
+        self.set_key_listen(row, value, writer, epoch, context).await
+    }
 
     // ---- Input routing ----
     fn routing_groups(&self) -> Vec<RoutingGroup> {
@@ -113,10 +144,43 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         Ok(RoutingPatch { param: Some(self.patched_source(target, &label)?), label })
     }
     fn routing_param_ids(&self) -> &'static [&'static str] { &["source_select"] }
+    fn routing_planes(&self) -> Vec<crate::protocol::RoutingPlaneCaps> {
+        let named = |mut groups: Vec<crate::protocol::RoutingGroupCaps>| {
+            for group in &mut groups {
+                group.options = openfader_proto_wing::side_names(&group.key, &group.label, group.count);
+            }
+            groups
+        };
+        let mut planes = crate::drivers::routing::input_planes(self);
+        for plane in &mut planes {
+            plane.source_groups = plane.destinations.first().map_or_else(Vec::new, |d| named(d.source_groups.clone()));
+        }
+        let outputs = crate::drivers::routing::output_planes(self.output_planes());
+        planes.extend(outputs.into_iter().map(|mut plane| {
+            // Every output of a group can play the same sources.
+            plane.shared_sources = true;
+            for destination in &mut plane.destinations {
+                destination.source_groups = named(std::mem::take(&mut destination.source_groups));
+            }
+            plane
+        }));
+        planes
+    }
+
+    // ---- Output routing ----
+    fn output_destination_ids(&self) -> Vec<String> { self.output_ids() }
+    async fn refresh_output_routes(&self) -> anyhow::Result<bool> { self.refresh_outputs().await.map(|()| true) }
+    async fn read_output_route(&self, id: &str) -> anyhow::Result<openfader_core::routing::RouteState> { self.read_output(id).await }
+    fn output_route(&self, id: &str) -> anyhow::Result<openfader_core::routing::RouteState> { Self::output_route(self, id) }
+    async fn set_output_route(&self, id: &str, source: &str, expected: &openfader_core::routing::RouteState, context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<()> {
+        Self::set_output_route(self, id, source, expected, context).await
+    }
     fn routing_strip_kind(&self, kind: StripKind) -> bool { matches!(kind, StripKind::In | StripKind::Ret) }
 
     // ---- FX ----
     async fn get_fx_param_with_type(&self, slot: u8, param: u8, effect: Option<u8>) -> anyhow::Result<f32> { self.read_fx(slot, param, effect).await }
+    fn reads_fx_together(&self) -> bool { true }
+    async fn read_fx_slot(&self, slot: u8, effect: u8) -> anyhow::Result<Vec<(u8, f32)>> { Self::read_fx_slot(self, slot, effect).await }
     fn fx_flavor(&self) -> FxFlavor { FxFlavor::Numbered }
     fn fx_slot_count(&self) -> usize { 16 }
     async fn fx_set_type(&self, slot: u8, model: &str) -> anyhow::Result<()> { self.set_fx_model(slot, model).await }
@@ -143,17 +207,18 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn fx_type_param_count(&self, index: u8) -> Option<usize> { openfader_proto_wing::fx::MODELS.get(index as usize).map(|m| m.params.len()) }
     fn fx_type_index_of(&self, name: &str) -> Option<u8> { openfader_proto_wing::fx::MODELS.iter().position(|m| m.id == name || m.label == name).map(|i| i as u8) }
     fn fx_type_caps(&self) -> Vec<crate::protocol::FxTypeCaps> {
-        openfader_proto_wing::fx::MODELS.iter().map(|model| crate::protocol::FxTypeCaps {
-                number: None,
-                    tap_target: None,
+        // Stored presets hold the number, so the order of the models must stay.
+        openfader_proto_wing::fx::MODELS.iter().enumerate().map(|(number, model)| crate::protocol::FxTypeCaps {
+            number: Some(number as u32),
+            tap_target: None,
             id: model.id.into(), label: model.label.into(), slots: (1..=if model.premium { 8 } else { 16 }).collect(),
             params: model.params.iter().enumerate().map(|(index, p)| crate::protocol::FxParamCaps {
                 bank: None,
                             position: None,
-                id: format!("par{:02}", index+1), label: p.label.into(), unit: p.unit.into(), min: p.min, max: p.max,
-                default: 0., scale: p.scale().into(),
-                choices: p.choices.iter().enumerate().map(|(i, (_, label))| crate::protocol::FxChoiceCaps {
-                    value: if p.choices.len()>1 { i as f32 / (p.choices.len()-1) as f32 } else { 0. }, label: (*label).into(),
+                id: format!("par{:02}", index+1), label: p.label.into(), unit: p.unit_symbol().into(), min: p.min, max: p.max,
+                default: 0., scale: p.scale().into(), whole: p.is_whole(),
+                choices: p.choice_labels().iter().enumerate().map(|(i, label)| crate::protocol::FxChoiceCaps {
+                    value: if i == 0 { 0. } else { i as f32 / (p.choice_labels().len() - 1) as f32 }, label: (*label).into(),
                 }).collect(),
             }).collect(),
         }).collect()
@@ -244,7 +309,25 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     }
 
     // ---- Meters and spectrum ----
+    async fn select_spectrum(
+        &self,
+        owner: &str,
+        strip: Option<StripId>,
+        action: openfader_core::rta::SpectrumAction,
+        authorize: openfader_core::rta::SpectrumAuthorization,
+    ) -> anyhow::Result<Option<openfader_core::rta::SpectrumSelection>> {
+        Self::select_spectrum(self, owner, strip, action, authorize).await
+    }
+    /// The search for feedback has not been tried on this analyzer.
+    fn feedback_spectrum_eligible(&self, _frame: &openfader_core::AudioSpectrum) -> bool { false }
     fn poll_taps(&self) -> Option<Vec<TapLevels>> {
-        self.meter_sample().map(|s| s.levels.into_iter().map(|v| TapLevels { input: v.input, post: v.post, gr_gate_db: 0., gr_comp_db: 0. }).collect())
+        self.meter_sample().map(|s| {
+            let strips = s.levels.into_iter().enumerate();
+            strips.map(|(strip, v)| {
+                let reduction = self.gain_reduction_db(StripId(strip as u16), &v);
+                let [gate, comp] = reduction.map_or([None; 2], |db| db.map(Some));
+                TapLevels { input: v.input, post: v.post, gr_gate_db: gate, gr_comp_db: comp }
+            }).collect()
+        })
     }
 });

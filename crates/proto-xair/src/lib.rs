@@ -201,6 +201,8 @@ pub struct XAirDriver {
     /// arrives. Filled by the cache-drain task that
     /// [`MixerDriver::subscribe_meters`] installs; read by `poll_meters`.
     meter_latest: std::sync::Arc<std::sync::Mutex<LevelSample>>,
+    /// Nobody looks at the meters, so their streams are not renewed.
+    meters_rest: tokio::sync::watch::Sender<bool>,
     /// Independently timestamped secondary level banks.
     meter_banks: std::sync::Arc<std::sync::Mutex<meter_banks::Banks>>,
 }
@@ -294,6 +296,7 @@ impl XAirDriver {
             automix_gain_cache: std::sync::Arc::new(Mutex::new(None)),
             update_tx,
             meter_latest: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            meters_rest: tokio::sync::watch::channel(false).0,
             meter_banks: Default::default(),
         }
     }
@@ -734,6 +737,12 @@ impl MixerDriver for XAirDriver {
         &["post", "gr_gate", "gr_comp"]
     }
 
+    /// The channel lanes of `/meters/1` are before the fader, see
+    /// `driver_poll_meters`. The tap name `post` is that of the main mix.
+    fn input_level(&self, family: &openfader_core::StripFamily) -> bool {
+        self.known_model() && family.kind == openfader_core::StripKind::In
+    }
+
     fn name(&self) -> &'static str {
         "xair"
     }
@@ -877,7 +886,9 @@ impl MixerDriver for XAirDriver {
     }
 
     async fn connect(&self, addr: &str) -> anyhow::Result<()> {
-        self.driver_connect(addr).await
+        self.driver_connect(addr, openfader_transport::read_only::Access::Full)
+            .await
+            .map(drop)
     }
     fn telemetry_timestamps(
         &self,

@@ -30,6 +30,7 @@ pub fn unsupported_model(family: &str, model: &str) -> String {
 }
 
 pub mod access;
+pub mod analyzer;
 pub mod console_controls;
 pub mod destinations;
 pub mod fx;
@@ -47,6 +48,7 @@ pub mod output_relationships;
 pub mod params;
 pub mod routing;
 pub mod setup_action;
+pub mod shared_controls;
 pub mod solo;
 pub mod soundcheck_selectors;
 pub use output_meters::{OutputMeterFrame, OutputMeterSnapshot};
@@ -175,7 +177,7 @@ pub struct StripFamily {
     pub first: usize,
     /// Strip count in this family.
     pub count: usize,
-    /// Name prefix for default scribbles (`Ch`, `FxRet`, `Mix`, `Grp`, `FxSnd`, `Mtx`, `Main`, `DCA`).
+    /// Name prefix for default scribbles (`Ch`, `FX`, `Mix`, `Grp`, `FX send`, `Mtx`, `Main`, `DCA`).
     pub name_prefix: &'static str,
     /// Default desk channel colour (0..=15 enum, bank colour).
     pub color_default: u8,
@@ -1030,6 +1032,19 @@ pub trait MixerDriver: Send + Sync {
     /// means every channel has one.
     fn connected_inputs(&self) -> Option<usize> {
         None
+    }
+
+    /// Strips of this family that the mixer reports a level for, counted from
+    /// the first. The others have no meter at all.
+    fn metered_strips(&self, family: &StripFamily) -> usize {
+        family.count
+    }
+
+    /// Whether [`MixerDriver::poll_meters`] reads this family after the preamp
+    /// and before the fader, so that its level answers to the gain. Only where
+    /// the source of the meter says so.
+    fn input_level(&self, _family: &StripFamily) -> bool {
+        false
     }
 
     // ---- snapshot / info ----

@@ -1,5 +1,6 @@
 import '../../design.dart';
 import '../../palette.dart';
+import '../../ui/controls/console_drag_area.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -152,41 +153,43 @@ class _MixerPanState extends State<MixerPan> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           excludeFromSemantics: true,
-          onHorizontalDragStart:
-              widget.onChanged == null || widget.beginDrag == null
-              ? null
-              : (_) {
-                  _gesture = widget.beginDrag!();
-                  if (_gesture != null) {
-                    setState(() => _drag = widget.value);
-                  }
-                },
-          onHorizontalDragUpdate:
-              widget.onChanged == null || widget.beginDrag == null
-              ? null
-              : (d) {
-                  if (_gesture == null) return;
-                  final next =
-                      ((_drag ?? widget.value) +
-                              d.delta.dx / ((box.maxWidth - 24) * .36))
-                          .clamp(-1.0, 1.0);
-                  setState(() => _drag = next);
-                  _gesture!.move(_snap(next));
-                },
-          onHorizontalDragEnd: (_) => _release(),
-          onHorizontalDragCancel: () => _release(cancel: true),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (widget.leadingHitInset > 0)
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  excludeFromSemantics: true,
-                  onTap: widget.onMeterTap,
-                  child: SizedBox(height: widget.leadingHitInset),
-                ),
-              Expanded(child: _panFace(context)),
-            ],
+          child: ConsoleDragArea(
+            onStart:
+                widget.onChanged == null || widget.beginDrag == null
+                ? null
+                : (_) {
+                    _gesture = widget.beginDrag!();
+                    if (_gesture != null) {
+                      setState(() => _drag = widget.value);
+                    }
+                  },
+            onUpdate:
+                widget.onChanged == null || widget.beginDrag == null
+                ? null
+                : (d) {
+                    if (_gesture == null) return;
+                    final next =
+                        ((_drag ?? widget.value) +
+                                d.delta.dx / ((box.maxWidth - 24) * .36))
+                            .clamp(-1.0, 1.0);
+                    setState(() => _drag = next);
+                    _gesture!.move(_snap(next));
+                  },
+            onEnd: (_) => _release(),
+            onCancel: () => _release(cancel: true),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (widget.leadingHitInset > 0)
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    excludeFromSemantics: true,
+                    onTap: widget.onMeterTap,
+                    child: SizedBox(height: widget.leadingHitInset),
+                  ),
+                Expanded(child: _panFace(context)),
+              ],
+            ),
           ),
         ),
       ),
@@ -233,7 +236,7 @@ class _PanPainter extends CustomPainter {
     mixerBox(
       c,
       Offset.zero & s,
-      palette.well,
+      palette.rowSurface,
       radius: AppDesign.actionRadius,
       border: held ? palette.selectedLine : null,
     );
@@ -264,6 +267,7 @@ class _PanPainter extends CustomPainter {
       Rect.fromLTWH(x - knobWidth / 2, 5, knobWidth, 34),
       palette.panKnob,
       radius: 6,
+      border: palette.panKnobEdge,
     );
     for (var n = 0; n < 3; n++) {
       mixerBox(

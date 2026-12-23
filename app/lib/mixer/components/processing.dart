@@ -1,4 +1,5 @@
 import '../../palette.dart';
+import '../../ui/controls/console_drag_area.dart';
 
 import 'dart:math' as math;
 
@@ -137,7 +138,6 @@ class MixerProcessingRack extends StatefulWidget {
 
   final Set<StripPreview> previews;
   bool get showGain => previews.contains(StripPreview.gain);
-  bool get showEq => previews.contains(StripPreview.eq);
   final bool showGainValue;
   final List<double>? gainRange;
   final num? gain;
@@ -511,47 +511,49 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
         onTapUp: (tap) => widget.onOpen(
           tap.localPosition.dy > edge ? ChannelTab.eq : ChannelTab.input,
         ),
-        onHorizontalDragStart: !moves ? null : (_) => begin(),
-        onHorizontalDragUpdate: !moves ? null : (d) => move(d.delta.dx),
-        onHorizontalDragEnd: !moves ? null : (_) => end(),
-        onHorizontalDragCancel: !moves ? null : cancel,
-        // A slow drag starts as a hold. It still sets the gain, so it has to
-        // win from holding the strip to edit its layout.
-        child: RawGestureDetector(
-          excludeFromSemantics: true,
-          gestures: {
-            if (moves)
-              LongPressGestureRecognizer:
-                  GestureRecognizerFactoryWithHandlers<
-                    LongPressGestureRecognizer
-                  >(
-                    () => LongPressGestureRecognizer(
-                      duration: HoldToEdit.delay ~/ 2,
+        child: ConsoleDragArea(
+          onStart: !moves ? null : (_) => begin(),
+          onUpdate: !moves ? null : (d) => move(d.delta.dx),
+          onEnd: !moves ? null : (_) => end(),
+          onCancel: !moves ? null : cancel,
+          // A slow drag starts as a hold. It still sets the gain, so it has to
+          // win from holding the strip to edit its layout.
+          child: RawGestureDetector(
+            excludeFromSemantics: true,
+            gestures: {
+              if (moves)
+                LongPressGestureRecognizer:
+                    GestureRecognizerFactoryWithHandlers<
+                      LongPressGestureRecognizer
+                    >(
+                      () => LongPressGestureRecognizer(
+                        duration: HoldToEdit.delay ~/ 2,
+                      ),
+                      (hold) => hold
+                        ..onLongPressStart = ((_) {
+                          _held = 0;
+                          begin();
+                        })
+                        ..onLongPressMoveUpdate = ((d) {
+                          move(d.offsetFromOrigin.dx - (_held ?? 0));
+                          _held = d.offsetFromOrigin.dx;
+                        })
+                        ..onLongPressEnd = ((_) {
+                          final moved = (_held ?? 0) != 0;
+                          _held = null;
+                          moved ? end() : cancel();
+                        })
+                        ..onLongPressCancel = () {
+                          if (_held == null) return;
+                          _held = null;
+                          cancel();
+                        },
                     ),
-                    (hold) => hold
-                      ..onLongPressStart = ((_) {
-                        _held = 0;
-                        begin();
-                      })
-                      ..onLongPressMoveUpdate = ((d) {
-                        move(d.offsetFromOrigin.dx - (_held ?? 0));
-                        _held = d.offsetFromOrigin.dx;
-                      })
-                      ..onLongPressEnd = ((_) {
-                        final moved = (_held ?? 0) != 0;
-                        _held = null;
-                        moved ? end() : cancel();
-                      })
-                      ..onLongPressCancel = () {
-                        if (_held == null) return;
-                        _held = null;
-                        cancel();
-                      },
-                  ),
-          },
-          child: Tooltip(
-            message: waiting ? 'Reading the preamp' : '',
-            child: child,
+            },
+            child: Tooltip(
+              message: waiting ? 'Reading the preamp' : '',
+              child: child,
+            ),
           ),
         ),
       ),
@@ -602,11 +604,11 @@ class MixerEqPreview extends StatelessWidget {
                             context,
                             phantomLabelSize,
                             color: phantom == true
-                                ? ConsolePalette.of(context).phantom
-                                : ConsolePalette.of(context).mutedText,
+                                ? ConsolePalette.of(context).display.phantom
+                                : ConsolePalette.of(context).display.mutedText,
                             weight: FontWeight.w700,
                           ).copyWith(
-                            backgroundColor: ConsolePalette.of(context).eqBg,
+                            backgroundColor: ConsolePalette.of(context).display.eqBg,
                           ),
                     ),
                   ),
@@ -645,7 +647,7 @@ class MixerEqCurve extends StatelessWidget {
     final ch = channel.eqStrip;
     Widget paint(BuildContext context) => CustomPaint(
       painter: _EqPainter(
-        ConsolePalette.of(context),
+        ConsolePalette.of(context).display,
         ch == null ? null : controller.store.eqPreviewFor(ch),
         ch == null ? null : controller.store.eqPreviewBandsFor(ch),
       ),
@@ -683,7 +685,7 @@ class _GainPainter extends CustomPainter {
               text: '48V',
               style: AppDesign.type(
                 phantomLabelSize,
-                color: phantom == true ? palette.phantom : palette.mutedText,
+                color: phantom == true ? palette.phantom : palette.offMark,
                 weight: FontWeight.w700,
               ),
             ),
@@ -709,15 +711,7 @@ class _GainPainter extends CustomPainter {
     final top = reading == null ? 0.0 : AppDesign.caption + AppDesign.spaceXs;
     final trackY = top + (s.height - top - track) / 2;
     if (label != null) {
-      // Align the lettering's ink with the centre of the track.
-      const labelOpticalLift = 1.0;
-      label.paint(
-        c,
-        Offset(
-          labelX,
-          trackY + track / 2 - label.height / 2 - labelOpticalLift,
-        ),
-      );
+      label.paint(c, Offset(labelX, trackY + track / 2 - label.height / 2));
       label.dispose();
     }
     final level = amount;
@@ -777,7 +771,7 @@ class _DynamicsPainter extends CustomPainter {
     mixerBox(
       c,
       track,
-      palette.well,
+      palette.groove(palette.well),
       radius: 3,
       border: palette.line,
       stroke: 1,

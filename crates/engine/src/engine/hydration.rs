@@ -29,6 +29,7 @@ pub(super) struct LoadRead {
 }
 
 pub(super) enum LoadStep {
+    /// The levels of the outputs, or the open effect. Both are stored already.
     Masters,
     Read(LoadRead, Instant, anyhow::Result<Vec<(u16, &'static str, ParamValue)>>),
 }
@@ -175,6 +176,11 @@ impl Engine {
                 self.hydrating
                     .compare_exchange(generation, 0, Ordering::AcqRel, Ordering::Acquire);
         }
+        self.fill_rest(generation).await;
+    }
+
+    /// What follows the values of the strips.
+    async fn fill_rest(&self, generation: u64) {
         let sampled = Instant::now();
         // Everything was just read. Ask again only when something is missing.
         let state = self.known_state_message().await;
@@ -189,15 +195,71 @@ impl Engine {
         // the initial fill already streamed bus/subgroup/main master levels.
         self.refresh_fx_cache().await;
         self.broadcast(self.fx_message().await);
-        self.broadcast(self.routing_message().await);
-        let sampled = Instant::now();
-        let masters = self.masters_snapshot().await;
-        if self.connection_gen.load(Ordering::Acquire) != generation {
-            return;
-        }
-        let sync = self.sync_state.lock().unwrap();
-        for frame in masters {
-            self.broadcast_reconciled(frame, &sync, sampled);
+        let masters = async {
+            self.broadcast(self.routing_message().await);
+            let sampled = Instant::now();
+            let masters = self.masters_snapshot().await;
+            if self.connection_gen.load(Ordering::Acquire) != generation {
+                return;
+            }
+            let sync = self.sync_state.lock().unwrap();
+            for frame in masters {
+                self.broadcast_reconciled(frame, &sync, sampled);
+            }
+        };
+        tokio::join!(masters, self.load_later(generation));
+    }
+
+    /// Read what the load left out, now that the mixer is ready. The poller
+    /// reads what gets lost here too.
+    async fn load_later(&self, generation: u64) {
+        use futures::{stream::FuturesUnordered, StreamExt};
+        let driver = &self.active_driver();
+        let drv = self.drv(driver);
+        let mut waiting: Vec<(Leaf, bool)> = self
+            .static_poll_list(driver)
+            .into_iter()
+            .filter(|(_, id)| drv.param_loads_later(id))
+            .map(|leaf| (leaf, false))
+            .collect();
+        // The next read is at the end.
+        waiting.sort_by_key(|((ch, _), _)| std::cmp::Reverse(*ch));
+        let mut running = FuturesUnordered::new();
+        loop {
+            let quiet = drv.silent_for();
+            if self.connection_gen.load(Ordering::Acquire) != generation
+                || self.reads_suspended.load(Ordering::Acquire)
+                || self.hydrating.load(Ordering::Acquire) != 0
+                || quiet >= LOAD_QUIET
+            {
+                return;
+            }
+            let yields = quiet >= LOAD_SILENCE
+                || Self::poller_yields(self.writes_in_flight.load(Ordering::Relaxed));
+            // Leaves room for the faders and for writes.
+            let most = (self.load_inflight(driver) / 2).max(1);
+            while !yields && running.len() < most {
+                let Some((leaf, again)) = waiting.pop() else {
+                    break;
+                };
+                if self.fill_settled(driver, leaf.0, leaf.1) {
+                    continue;
+                }
+                running.push(async move {
+                    let read = LoadRead::one(leaf);
+                    (leaf, again, self.recheck(driver, generation, read).await)
+                });
+            }
+            if running.is_empty() {
+                if waiting.is_empty() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                continue;
+            }
+            if let Some((leaf, false, false)) = running.next().await {
+                waiting.push((leaf, true));
+            }
         }
     }
 
@@ -456,10 +518,17 @@ impl Engine {
     ) -> Vec<LoadRead> {
         let drv = self.drv(driver);
         let inputs = drv.preamp_invalidation_fields(true);
+        // A page cannot show a control before the value that decides about it,
+        // such as the loaded processor model.
+        let mut deciding = HashSet::new();
+        for when in drv.param_presentations().iter().filter_map(|row| row.when) {
+            when.collect_ids(&mut deciding);
+        }
         // Routed input controls need a source and its guard before the
         // deeper processing sweep. Keep the initial fader bursts first.
         let phase = |id: &str| {
-            if inputs.contains(&id) { 3 } else { initial_load_priority(id) }
+            let phase = if inputs.contains(&id) { 3 } else { initial_load_priority(id) };
+            if deciding.contains(id) { phase.min(3) } else { phase }
         };
         let mut reads: Vec<LoadRead> = Vec::new();
         let mut sections = HashMap::<String, usize>::new();
@@ -527,6 +596,11 @@ impl Engine {
         let drv = self.drv(&driver);
         let hardware = drv.is_hardware();
         let mut list = self.static_poll_list(&driver);
+        // A strip that is open during a reload keeps all of its settings.
+        let open = self.visible.read().unwrap().first().copied();
+        let mut later = list.clone();
+        list.retain(|(ch, id)| open == Some(*ch) || !drv.param_loads_later(id));
+        later.retain(|(ch, id)| open != Some(*ch) && drv.param_loads_later(id));
         list.sort_by_key(|(ch, id)| (initial_load_priority(id), *ch));
         let mut waiting = self.load_reads(&driver, &list, |ch, id| self.fill_settled(&driver, ch, id));
         let inputs = self.drv(&driver).preamp_invalidation_fields(true);
@@ -538,10 +612,13 @@ impl Engine {
         let mut running = FuturesUnordered::<BoxFuture<'_, LoadStep>>::new();
         let mut levels = waiting.iter().filter(|read| read.phase == 0).count();
         let mut masters_asked = false;
+        let mut fx_asked = None;
         let mut answered = start;
         // The last moment without a sign of the mixer.
         let mut silent: Option<Instant> = None;
         let mut reads = 0usize;
+        // Not there now, such as the settings of a model that is not loaded.
+        let mut refused = HashSet::<Leaf>::new();
         // What the waiting reads were sorted for, and how many were left.
         let mut ordered: Option<(Vec<u16>, Vec<String>, usize)> = None;
         loop {
@@ -587,6 +664,21 @@ impl Engine {
                     .boxed(),
                 );
             }
+            // An open effect does not wait for the settings of every strip.
+            if masters_asked && quiet < LOAD_SILENCE {
+                let open = self.open_numbered_fx(drv.as_ref());
+                if let Some(slot) = open.filter(|_| open != fx_asked) {
+                    fx_asked = open;
+                    let drv = drv.as_ref();
+                    running.push(
+                        async move {
+                            self.read_open_fx(drv, generation, slot).await;
+                            LoadStep::Masters
+                        }
+                        .boxed(),
+                    );
+                }
+            }
             // A write in progress goes first. Reads already sent still finish.
             let yields = Self::poller_yields(self.writes_in_flight.load(Ordering::Relaxed));
             // Follows the round trip, which is known better after a while.
@@ -594,8 +686,28 @@ impl Engine {
             if !yields && running.len() < inflight && !waiting.is_empty() {
                 // The next read is at the end. Sort again only for another
                 // page or a read that came back.
-                let shown = self.visible.read().unwrap().clone();
+                let mut shown = self.visible.read().unwrap().clone();
+                let open = shown.first().copied();
+                // The page that is shown while the mixer loads has no open
+                // strip yet, but previews of all that are in sight.
+                for strips in self.shown.read().unwrap().values() {
+                    for &ch in strips {
+                        if !shown.contains(&ch) {
+                            shown.push(ch);
+                        }
+                    }
+                }
                 let first = self.read_first.read().unwrap().clone();
+                // A strip that opens during the load gets all of its settings.
+                if let Some(open) = open {
+                    let own: Vec<_> = later.iter().filter(|(ch, _)| *ch == open).copied().collect();
+                    if !own.is_empty() {
+                        later.retain(|(ch, _)| *ch != open);
+                        waiting.extend(self.load_reads(&driver, &own, |ch, id| {
+                            self.fill_settled(&driver, ch, id)
+                        }));
+                    }
+                }
                 if ordered.as_ref() != Some(&(shown.clone(), first.clone(), waiting.len())) {
                     waiting.sort_by_cached_key(|read| std::cmp::Reverse(read.rank(&shown, &first)));
                 }
@@ -690,6 +802,7 @@ impl Engine {
                     Err(e) => {
                         if let [(ch, id)] = *left {
                             progress.settled(stage(id));
+                            refused.insert((ch, id));
                             self.note_read_error(&driver, ch, id, &e);
                             continue;
                         }
@@ -717,6 +830,8 @@ impl Engine {
         // Do not strand unfilled EQ behind a strip-major background sweep.
         // Preserve explicit focus ahead of this continuation and deduplicate
         // against it. The regular poll budget/fairness/write priority applies.
+        // A value whose reply got lost goes before those the mixer refused.
+        list.sort_by_key(|leaf| refused.contains(leaf));
         let sync = self.sync_state.lock().unwrap();
         if self.connection_gen.load(Ordering::Acquire) != generation
             || self.reads_suspended.load(Ordering::Acquire)

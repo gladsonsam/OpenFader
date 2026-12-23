@@ -6,17 +6,18 @@ import '../../core/musician_target.dart';
 import '../../ui/console.dart';
 import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
-import '../musician_layout.dart';
+import '../page_layout.dart';
 import 'fader.dart';
-import 'musician_grid.dart';
+import 'hold_to_edit.dart';
+import 'piece_label.dart';
 
 /// This tile controls one send, even while another mix is selected. The
 /// moving cap is a preview. Only release can commit a single verified value.
-class MusicianTargetFader extends StatefulWidget {
+class SendPiece extends StatefulWidget {
   final MixerController controller;
-  final MusicianTile tile;
+  final PagePiece tile;
   final bool Function() available;
-  const MusicianTargetFader({
+  const SendPiece({
     super.key,
     required this.controller,
     required this.tile,
@@ -24,10 +25,10 @@ class MusicianTargetFader extends StatefulWidget {
   });
 
   @override
-  State<MusicianTargetFader> createState() => _TargetFaderState();
+  State<SendPiece> createState() => _TargetFaderState();
 }
 
-class _TargetFaderState extends State<MusicianTargetFader> {
+class _TargetFaderState extends State<SendPiece> {
   MusicianTargetGesture? _move;
   bool _touch = false, _changed = false, _allowed = false;
   ModalRoute<dynamic>? _route;
@@ -156,22 +157,33 @@ class _TargetFaderState extends State<MusicianTargetFader> {
           decoration: BoxDecoration(
             color: p.panel,
             borderRadius: AppDesign.radius,
-            border: Border.all(color: level?.pending == true ? p.bus : p.line),
+            border: Border.all(color: level?.pending == true ? p.bus : p.panelLine),
           ),
           child: Padding(
-            padding: const EdgeInsets.all(4),
-            child: Column(
+            padding: const EdgeInsets.all(AppDesign.spaceXs),
+            child: LayoutBuilder(builder: (context, box) => Column(
               children: [
-                MusicianLabel(name, color: p.text),
-                MusicianLabel(mix, secondary: true, color: p.bus),
+                HoldToEdit(
+                  controller: controller,
+                  onEdit: () => controller.edit.beginAtPiece(tile),
+                  child: ColoredBox(
+                    color: p.panel,
+                    child: Column(children: [
+                      PieceName(name, color: p.text),
+                      PieceLabel(mix, secondary: true, color: p.bus),
+                    ]),
+                  ),
+                ),
                 Expanded(
                   child: Center(
-                    child: input == null || level == null
+                    child: input == null && retry && controller.loadsTarget(tile)
+                        ? const LevelLoading()
+                        : input == null || level == null
                         ? ConsoleIconButton(
                             label: why ?? 'Level unavailable',
                             onPressed: _check,
                             child: Icon(
-                              retry ? Icons.refresh : Icons.lock_outline,
+                              retry ? Icons.refresh : Icons.info_outline,
                               color: p.mutedText,
                             ),
                           )
@@ -194,19 +206,26 @@ class _TargetFaderState extends State<MusicianTargetFader> {
                           ),
                   ),
                 ),
+                // The travel comes first.
+                if (box.maxHeight >= AppDesign.touchTarget * 4)
                 SizedBox(
                   height: 16,
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: MusicianLabel(
-                      label ?? (retry ? 'Read' : 'Locked'),
+                    child: PieceLabel(
+                      label ??
+                          (!retry
+                              ? '–'
+                              : controller.loadsTarget(tile)
+                              ? 'Loading'
+                              : 'Read'),
                       secondary: true,
                       color: level?.pending == true ? p.bus : p.text,
                     ),
                   ),
                 ),
               ],
-            ),
+            )),
           ),
         );
       },

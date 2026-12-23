@@ -1,17 +1,15 @@
 part of '../settings.dart';
 
 class _Sidebar extends StatelessWidget {
-  final SettingsSection active;
-  final ValueChanged<SettingsSection> onSelect;
+  final List<Widget> rows;
   final Widget search;
 
-  /// In place of the sections while searching.
+  /// In place of the rows while searching.
   final Widget? results;
   final VoidCallback onHome;
   final Future<void> Function()? onQuit;
   const _Sidebar({
-    required this.active,
-    required this.onSelect,
+    required this.rows,
     required this.onHome,
     required this.search,
     this.results,
@@ -21,94 +19,41 @@ class _Sidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
+    // Without the height to hold still, the search moves with the sections.
+    final short = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
     return Container(
-      width: 260,
+      width: short ? AppDesign.touchTarget * 5 : 260,
       padding: const EdgeInsets.all(AppDesign.spaceMd),
       decoration: BoxDecoration(
         color: palette.headerBg,
-        border: Border(
-          right: BorderSide(color: palette.line),
-        ),
+        border: Border(right: BorderSide(color: palette.line)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          search,
-          const SizedBox(height: AppDesign.spaceMd),
+          if (!short || results != null) ...[
+            search,
+            const SizedBox(height: AppDesign.spaceMd),
+          ],
           Expanded(
-            child: results ?? SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final s in SettingsSection.values)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Semantics(
-                        button: true,
-                        selected: s == active,
-                        label: s.label,
-                        onTap: () => onSelect(s),
-                        child: GestureDetector(
-                          onTap: () => onSelect(s),
-                          behavior: HitTestBehavior.opaque,
-                          child: CustomPaint(
-                            painter: s == active
-                                ? RubberKeyPainter(
-                                    skin: RubberKeySkin.resolve(
-                                      palette,
-                                      tone: ConsoleKeyTone.accent,
-                                      on: true,
-                                    ),
-                                  )
-                                : null,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 12,
-                              ),
-                              constraints: const BoxConstraints(minHeight: 56),
-                              child: Row(
-                                children: [
-                                  _SettingsIcon(
-                                    s.icon,
-                                    size: 22,
-                                    color: s == active
-                                        ? palette.onAccent
-                                        : palette.mutedText,
-                                  ),
-                                  const SizedBox(width: AppDesign.spaceLg),
-                                  Expanded(
-                                    child: Text(
-                                      s.label,
-                                      style: AppDesign.text(
-                                        family: AppDesign.font,
-                                        size: AppDesign.controlLabel,
-                                        weight: FontWeight.w500,
-                                        color: s == active
-                                            ? palette
-                                                  .onAccent
-                                            : palette
-                                                  .mutedText,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
+            child:
+                results ??
+                SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (short) ...[
+                        search,
+                        const SizedBox(height: AppDesign.spaceMd),
+                      ],
+                      ConsoleSections(children: rows),
+                    ],
+                  ),
+                ),
           ),
           if (onQuit != null) ...[
             const SizedBox(height: AppDesign.spaceMd),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: _SettingsQuit(onQuit: onQuit!),
-            ),
+            _SettingsQuit(onQuit: onQuit!),
           ],
         ],
       ),
@@ -121,80 +66,31 @@ class _OverviewBrand extends StatelessWidget {
   const _OverviewBrand({required this.onHome});
   @override
   Widget build(BuildContext context) => Semantics(
-      button: true,
-      label: 'Open Connections home',
-      child: GestureDetector(
-          onTap: onHome,
-          behavior: HitTestBehavior.opaque,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
-            child: Row(
-              children: [
-                BrandLogo(size: 54, semanticsLabel: 'OpenFader'),
-                SizedBox(width: 14),
-                Text(
-                  'OpenFader',
-                  style: AppDesign.text(
-                    family: AppDesign.font,
-                    size: AppDesign.controlLabel,
-                    weight: FontWeight.w600,
-                    color: ConsolePalette.of(context).text,
-                  ),
-                ),
-              ],
+    button: true,
+    label: 'Open Connections home',
+    child: GestureDetector(
+      onTap: onHome,
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.only(left: AppDesign.spaceSm),
+        child: Row(
+          children: [
+            BrandLogo(size: 54, semanticsLabel: 'OpenFader'),
+            const SizedBox(width: AppDesign.spaceMd),
+            Text(
+              'OpenFader',
+              style: AppDesign.text(
+                family: AppDesign.font,
+                size: AppDesign.controlLabel,
+                weight: FontWeight.w600,
+                color: ConsolePalette.of(context).text,
+              ),
             ),
-          )));
-}
-
-class _OverviewCard extends StatelessWidget {
-  final SettingsSection section;
-  final FutureOr<void> Function() onTap;
-  const _OverviewCard({required this.section, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-        button: true,
-        label: section.label,
-        onTap: () => _runSettingsAction(context, onTap),
-        child: GestureDetector(
-          onTap: () => _runSettingsAction(context, onTap),
-          behavior: HitTestBehavior.opaque,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            constraints: const BoxConstraints(minHeight: 64),
-            decoration: BoxDecoration(
-              color: ConsolePalette.of(context).chip,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              children: [
-                _SettingsIcon(
-                  section.icon,
-                  size: 24,
-                  color: ConsolePalette.of(context).mutedText,
-                ),
-                const SizedBox(width: AppDesign.spaceLg),
-                Expanded(
-                  child: Text(
-                    section.label,
-                    style: AppDesign.text(
-                      family: AppDesign.font,
-                      size: AppDesign.rowLabel,
-                      weight: FontWeight.w500,
-                      color: ConsolePalette.of(context).text,
-                    ),
-                  ),
-                ),
-                _SettingsIcon(
-                  Icons.chevron_right,
-                  size: 24,
-                  color: ConsolePalette.of(context).mutedText,
-                ),
-              ],
-            ),
-          ),
+          ],
         ),
-      );
+      ),
+    ),
+  );
 }
 
 class _SettingsQuit extends StatelessWidget {
@@ -204,12 +100,14 @@ class _SettingsQuit extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Tooltip(
     message: 'Stop recording and close the local recorder host',
-    child: ConsoleButton(
-      label: 'Quit OpenFader',
-      icon: Icons.power_settings_new,
-      variant: ConsoleButtonVariant.quiet,
-      size: ConsoleButtonSize.regular,
-      onPressed: onQuit,
+    child: ConsoleSections(
+      children: [
+        _SectionRow(
+          icon: Icons.power_settings_new,
+          label: 'Quit OpenFader',
+          onTap: () => _runSettingsAction(context, onQuit),
+        ),
+      ],
     ),
   );
 }

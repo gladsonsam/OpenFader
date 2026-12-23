@@ -3,7 +3,11 @@
 use crate::{addrs, inbound, mapping::Mapping, models, X32Driver, QUERY_TIMEOUT};
 use anyhow::{ensure, Context};
 use openfader_core::{MixerInfo, ParamUpdate, ParamValue, StripId};
-use openfader_transport::{osc, KeepaliveConfig, OscSession};
+use openfader_transport::{
+    osc,
+    read_only::{Access, Traffic},
+    KeepaliveConfig, OscSession,
+};
 use rosc::OscType;
 use std::{
     sync::Arc,
@@ -15,13 +19,12 @@ pub(crate) struct Link {
     pub(crate) session: Arc<OscSession>,
     pub(crate) info: MixerInfo,
     pub(crate) facts: &'static models::ModelFacts,
+    pub(crate) pair_links: Arc<crate::stereo_link::ReportedLinks>,
     pub(crate) updates: tokio::task::JoinHandle<()>,
-    /// Meter subscribe/renew + drain tasks; aborted with the link so no
-    /// stream task outlives its connection.
+    /// These renew and receive the meters.
     pub(crate) meter_tasks: Vec<tokio::task::JoinHandle<()>>,
-    /// Route hydration/renewal worker; aborted with the link so no query
-    /// task outlives its connection (its fanout children drop with it).
-    pub(crate) route_tasks: Vec<tokio::task::JoinHandle<()>>,
+    /// These read routes, solos, links and the monitor page.
+    pub(crate) tasks: Vec<tokio::task::JoinHandle<()>>,
     pub(crate) route_refresh: tokio::sync::mpsc::UnboundedSender<crate::routing::RouteRefresh>,
     pub(crate) solo_refresh: tokio::sync::mpsc::UnboundedSender<crate::solo::SoloRefresh>,
 }
@@ -32,7 +35,7 @@ impl Drop for Link {
         for task in self.meter_tasks.drain(..) {
             task.abort();
         }
-        for task in self.route_tasks.drain(..) {
+        for task in self.tasks.drain(..) {
             task.abort();
         }
     }
@@ -87,19 +90,29 @@ impl X32Driver {
         Ok(())
     }
 
+    /// Connect over a session that refuses everything but reads.
+    pub async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<Traffic>> {
+        self.connect_session(addr, Access::ReadOnly).await
+    }
+
     /// Connect with provider-owned identity validation: `/info` must
     /// report an X32/M32 model before any X32 map is applied. An X-Air
     /// desk (same `/info` shape, different port/model) is refused here
     /// rather than mis-driven.
-    pub(crate) async fn connect_session(&self, addr: &str) -> anyhow::Result<()> {
+    pub(crate) async fn connect_session(
+        &self,
+        addr: &str,
+        access: Access,
+    ) -> anyhow::Result<Arc<Traffic>> {
         let _guard = self.lifecycle.lock().await;
         let peer = openfader_transport::session::resolve_peer(addr, addrs::PORT)?;
-        let session = Arc::new(OscSession::connect(peer, Some(KeepaliveConfig::xremote())).await?);
+        // A mixer reports its changes to a few clients only, so a check takes
+        // none of their places.
+        let changes = (access == Access::Full).then(KeepaliveConfig::xremote);
+        let session = Arc::new(OscSession::connect_as(peer, changes, access).await?);
+        let traffic = session.traffic();
         session.retry_reads();
-        // Meter blobs need raw forwarding to the ordered receive plane
-        // (the transport level hub cannot carry the X32 BE/LE blob form;
-        // the telemetry drain decodes strictly there). Opt-in per
-        // session, default off for every other provider.
+        // `telemetry` decodes the meters itself, in the order they arrive.
         session.forward_received_addresses(crate::telemetry::received_meter_addresses())?;
         // Authoritative ping: UDP "connect" always succeeds, so a silent
         // host must fail fast instead of linking phantom.
@@ -125,6 +138,8 @@ impl X32Driver {
         let facts = models::facts(&model)
             .with_context(|| openfader_core::unsupported_model(models::FAMILY, &model))?;
         // A refused mixer must not end the session that is in use.
+        self.rta.stop().await;
+        self.stop_signals().await;
         self.link.write().unwrap().take();
         *self.last_control.lock().unwrap() = None;
         let info = MixerInfo {
@@ -142,12 +157,11 @@ impl X32Driver {
         let mut source_updates = session.subscribe_updates();
         let tx = self.updates.clone();
         let last_control = self.last_control.clone();
-        // Session-scoped route hydration: pin one session Arc and its
-        // route generation across every read. The maintenance worker owns
-        // both; the push task below only sends refresh demand. Both task
-        // handles join the link, so disconnect aborts them with it.
-        // Solo observations reuse the same session generation (one session
-        // identity, never mixed across reconnects).
+        let (link_renew_tx, link_renew_rx) = tokio::sync::mpsc::unbounded_channel();
+        let pair_links = Arc::new(crate::stereo_link::ReportedLinks::new(link_renew_tx));
+        let reported_links = pair_links.clone();
+        // Routes and solos are read by tasks of their own, which end with the
+        // link. The task below only tells them what changed.
         let route_generation = self.route_generation_for(&session)?;
         let (route_dirty_tx, route_dirty_rx) =
             tokio::sync::mpsc::unbounded_channel::<crate::routing::RouteRefresh>();
@@ -155,20 +169,29 @@ impl X32Driver {
         let (solo_dirty_tx, solo_dirty_rx) =
             tokio::sync::mpsc::unbounded_channel::<crate::solo::SoloRefresh>();
         let solo_push_tx = solo_dirty_tx.clone();
-        let solo_push_tx2 = solo_dirty_tx.clone();
+        self.shared.begin(route_generation, &info.addr);
+        let (scene_tx, scene_rx) = tokio::sync::mpsc::unbounded_channel();
+        self.scene_names.lock().unwrap().begin(&session, scene_tx.clone());
+        let note_shared = self.note_shared();
         let updates = tokio::spawn(async move {
+            // After lost messages no route and no solo is known any more.
+            let read_all_again = || {
+                crate::routing::invalidate_all_routes(route_generation);
+                crate::solo::invalidate_all_solos(route_generation);
+                let _ = route_push_tx.send(crate::routing::RouteRefresh::All);
+                let _ = solo_push_tx.send(crate::solo::SoloRefresh::All);
+            };
             loop {
                 let (at, msg, unsolicited) = tokio::select! {
                     value = received.recv() => match value {
-                        Ok((at, msg)) => (at, msg, false),
+                        Ok((at, msg)) => {
+                            reported_links.note(at, &msg);
+                            note_shared(at, &msg);
+                            (at, msg, false)
+                        }
                         Err(broadcast::error::RecvError::Lagged(_)) => {
-                            // Missed desk broadcasts make the route view
-                            // suspect: drop it and re-read honestly rather
-                            // than serving stale rows.
-                            crate::routing::invalidate_all_routes(route_generation);
-                            crate::solo::invalidate_all_solos(route_generation);
-                            let _ = route_push_tx.send(crate::routing::RouteRefresh::All);
-                            let _ = solo_push_tx.send(crate::solo::SoloRefresh::All);
+                            reported_links.clear();
+                            read_all_again();
                             continue;
                         }
                         Err(_) => break,
@@ -182,16 +205,20 @@ impl X32Driver {
                                 param: "_preamp_routes_dirty".into(),
                                 value: ParamValue::Bool(true),
                             });
-                            crate::routing::invalidate_all_routes(route_generation);
-                            crate::solo::invalidate_all_solos(route_generation);
-                            let _ = route_push_tx.send(crate::routing::RouteRefresh::All);
-                            let _ = solo_push_tx.send(crate::solo::SoloRefresh::All);
+                            read_all_again();
                             continue;
                         }
                         Err(_) => break,
                     },
                 };
                 if unsolicited {
+                    // The console loaded a scene, snippet or cue.
+                    if msg.addr.starts_with("/-show/") || msg.addr.starts_with("/-action/") {
+                        reported_links.unsettle();
+                    }
+                    if let Some(slot) = crate::native::scene_slot_of(&msg.addr) {
+                        let _ = scene_tx.send(slot);
+                    }
                     let _ = crate::input_processors::observe(route_generation, &msg);
                     let source_changed = msg.addr.starts_with("/-ha/")
                         || msg.addr.ends_with("/config/source")
@@ -210,18 +237,13 @@ impl X32Driver {
                             value: ParamValue::Bool(true),
                         });
                     }
-                    // Desk-originated route traffic converges the sync
-                    // route cache without polling: bank/user/mode leaves
-                    // record directly, output leaves invalidate and
-                    // re-read their full triple. Own hydration queries
-                    // never arrive here (replies are not desk-originated),
-                    // so refresh work cannot invalidate itself. Solo leaves
-                    // converge the same way (strict 0/1 only).
+                    // Answers to our own reads do not come here, so reading
+                    // cannot ask for the next read.
                     if crate::routing::is_shared_route_addr(&msg.addr) {
                         crate::routing::note_route_push(&msg, route_generation, &route_push_tx);
                     }
                     if msg.addr.starts_with("/-stat/solosw/") {
-                        crate::solo::note_solo_push(&msg, route_generation, &solo_push_tx2);
+                        crate::solo::note_solo_push(&msg, route_generation, &solo_push_tx);
                     }
                     // Other unsolicited leaves already entered `received`.
                     continue;
@@ -237,41 +259,60 @@ impl X32Driver {
                 }
             }
         });
+        let (analyzer, mixer) = (session.clone(), info.addr.clone());
+        let mut tasks = vec![
+            tokio::spawn(crate::stereo_link::renew_links(
+                session.clone(),
+                pair_links.clone(),
+                link_renew_rx,
+            )),
+            tokio::spawn(crate::routing::route_maintenance_task(
+                session.clone(),
+                route_generation,
+                facts,
+                route_dirty_rx,
+            )),
+            tokio::spawn(crate::solo::solo_maintenance_task(
+                session.clone(),
+                route_generation,
+                solo_dirty_rx,
+            )),
+        ];
+        // A connection that only reads offers nothing to change.
+        if access == Access::Full {
+            let desk = crate::console_controls::shared::SharedDesk(session.clone());
+            let shared = self.shared.clone();
+            tasks.push(tokio::spawn(shared.follow(desk, route_generation)));
+            tasks.push(tokio::spawn(crate::native::follow_scene_names(
+                session.clone(),
+                self.scene_names.clone(),
+                scene_rx,
+            )));
+        }
         *self.link.write().unwrap() = Some(Link {
             session: session.clone(),
             info,
             facts,
+            pair_links: pair_links.clone(),
             updates,
             route_refresh: route_dirty_tx,
             solo_refresh: solo_dirty_tx,
             meter_tasks: Vec::new(),
-            route_tasks: vec![
-                tokio::spawn(crate::routing::route_maintenance_task(
-                    session.clone(),
-                    route_generation,
-                    facts,
-                    route_dirty_rx,
-                )),
-                tokio::spawn(crate::solo::solo_maintenance_task(
-                    session,
-                    route_generation,
-                    solo_dirty_rx,
-                )),
-            ],
+            tasks,
         });
         // Fresh epoch before any subscriber task can store: no sample
         // ever survives a session change.
         self.telemetry_reset();
+        self.start_rta(analyzer, mixer);
         *self.last_control.lock().unwrap() = Some(Instant::now());
-        // Control pushes ride the /xremote keepalive running in the
-        // session. Meter streams are NOT renewed by /xremote (nor by
-        // /renew, a desk-side no-op): telemetry re-sends its documented
-        // /meters subscribes on demand from subscribe_meters/refresh.
-        Ok(())
+        Ok(traffic)
     }
 
     pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
+        self.rta.stop().await;
+        self.stop_signals().await;
+        self.shared.end();
         self.link.write().unwrap().take();
         *self.last_control.lock().unwrap() = None;
         // New epoch + cleared caches: late in-flight blobs cannot
@@ -309,6 +350,12 @@ impl X32Driver {
     pub fn read_window(&self) -> usize {
         let link = self.link.read().unwrap();
         link.as_ref().map_or(1, |link| link.session.read_window())
+    }
+
+    /// The same for the load, which takes more while the network carries them.
+    pub fn load_window(&self) -> usize {
+        let link = self.link.read().unwrap();
+        link.as_ref().map_or(1, |link| link.session.load_window())
     }
 
     pub fn hold_writes(&self, hold: bool) {

@@ -115,8 +115,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments = GetCommandLineArguments();
   const bool start_hidden = std::find(command_line_arguments.begin(),
       command_line_arguments.end(), "--start-in-tray") != command_line_arguments.end();
+  // A second window with one page of the mixer. The main window asked for it.
+  const bool page_window = std::find(command_line_arguments.begin(),
+      command_line_arguments.end(), "--page-window") != command_line_arguments.end();
   SingleInstance single_instance;
-  if (!single_instance.Acquire(start_hidden)) return EXIT_SUCCESS;
+  if (!page_window && !single_instance.Acquire(start_hidden)) return EXIT_SUCCESS;
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
@@ -138,7 +141,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::CoUninitialize();
     return EXIT_FAILURE;
   }
-  if (!SetPropW(window.GetHandle(), kInstanceWindow,
+  if (!page_window && !SetPropW(window.GetHandle(), kInstanceWindow,
                 reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)))) {
     ::CoUninitialize();
     return EXIT_FAILURE;

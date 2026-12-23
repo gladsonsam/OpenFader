@@ -17,11 +17,8 @@ const double _clockHeroSizeShort = 44;
 const double _clockHeroHeightShort = 52;
 const String _condensed = 'Barlow Condensed';
 
-/// Width above which the header is one row (Record view needs about 1.2k).
-const double _singleRowWidth = 1180;
-
-/// Recessed readout holding a timecode. The well keeps a fixed height and
-/// scales its digits down instead of overflowing a narrow header.
+/// A timecode. It keeps a fixed height and scales its digits down instead of
+/// overflowing a narrow header.
 class RecorderClockWell extends StatelessWidget {
   const RecorderClockWell({
     super.key,
@@ -51,7 +48,7 @@ class RecorderClockWell extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final color = danger
-        ? p.meterRed
+        ? p.readable(p.meterRed)
         : dim
         ? p.textSubtle
         : p.text;
@@ -62,11 +59,6 @@ class RecorderClockWell extends StatelessWidget {
         height: heightOf(context, hero),
         padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
         alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: p.well,
-          border: Border.all(color: p.line),
-          borderRadius: AppDesign.actionCorners,
-        ),
         child: FittedBox(
           fit: BoxFit.scaleDown,
           child: Text(
@@ -120,100 +112,93 @@ class RecorderTitle extends StatelessWidget {
   );
 }
 
-/// Single header row. [lead] holds Home and the mode keys, [info] the take
-/// name, [clock] the timecode cluster, [actions] the transport keys and [tools]
-/// the Tools chip. Below [AppDesign.compactToolbarBreakpoint] the row splits
-/// in two so keys keep their size instead of shrinking.
-class RecorderHeaderBar extends StatelessWidget {
-  const RecorderHeaderBar({
+/// A key of the recorder that can be chosen or on. A line around it shows
+/// that, so it does not look like the key that records.
+class RecorderKey extends StatelessWidget {
+  const RecorderKey({
     super.key,
-    required this.lead,
-    required this.clock,
-    required this.actions,
-    required this.tools,
-    this.info,
-    this.extraWidth = 0,
+    required this.label,
+    this.semanticLabel,
+    this.selected,
+    this.icon,
+    this.expand = false,
+    this.width,
+    required this.onPressed,
+    this.unavailableReason,
   });
+  final String label;
+  final String? semanticLabel;
 
-  /// What [lead] holds beyond Home and two mode keys.
-  final double extraWidth;
-  final Widget lead, clock, actions, tools;
-  final Widget? info;
+  /// Null for a key that only does something.
+  final bool? selected;
+  final IconData? icon;
+  final bool expand;
+  final double? width;
+  final VoidCallback? onPressed;
+  final String? unavailableReason;
 
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    return ColoredBox(
-      color: p.recorderSurface,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppDesign.spaceMd,
-          vertical: AppDesign.spaceSm,
+    final key = ConsoleKey(
+      label: label,
+      semanticLabel: semanticLabel,
+      icon: icon,
+      height: AppDesign.touchTarget,
+      horizontalPadding: AppDesign.spaceSm,
+      expand: expand,
+      width: width,
+      onPressed: onPressed,
+      unavailableReason: unavailableReason,
+    );
+    if (selected == null) return key;
+    return Semantics(
+      container: true,
+      selected: selected,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          borderRadius: AppDesign.actionCorners,
+          border: selected!
+              ? Border.all(color: p.selectedLine, width: p.selectedWidth)
+              : null,
         ),
-        child: LayoutBuilder(
-          builder: (context, box) {
-            if (box.maxWidth < _singleRowWidth + extraWidth) {
-              final tight = box.maxWidth < AppDesign.compactToolbarBreakpoint;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      if (box.maxWidth < AppDesign.phoneBreakpoint)
-                        Expanded(child: lead)
-                      else
-                        lead,
-                      if (info != null && !tight) ...[
-                        const SizedBox(width: AppDesign.spaceLg),
-                        Expanded(child: info!),
-                      ] else if (box.maxWidth >= AppDesign.phoneBreakpoint)
-                        const Spacer(),
-                      const SizedBox(width: AppDesign.spaceSm),
-                      tools,
-                    ],
-                  ),
-                  if (info != null && tight) info!,
-                  const SizedBox(height: AppDesign.spaceXs),
-                  if (tight) ...[
-                    clock,
-                    const SizedBox(height: AppDesign.spaceXs),
-                    Align(alignment: Alignment.centerRight, child: actions),
-                  ] else
-                    Row(
-                      children: [
-                        Expanded(child: clock),
-                        const SizedBox(width: AppDesign.spaceMd),
-                        actions,
-                      ],
-                    ),
-                ],
-              );
-            }
-            return Row(
-              children: [
-                lead,
-                if (info != null) ...[
-                  const SizedBox(width: AppDesign.spaceLg),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 300),
-                    child: info!,
-                  ),
-                ],
-                const SizedBox(width: AppDesign.spaceLg),
-                Expanded(
-                  child: Align(alignment: Alignment.centerLeft, child: clock),
-                ),
-                const SizedBox(width: AppDesign.spaceLg),
-                actions,
-                const SizedBox(width: AppDesign.spaceLg),
-                tools,
-              ],
-            );
-          },
-        ),
+        child: key,
       ),
     );
   }
+}
+
+/// The keys of the page and the surfaces above the tracks.
+class RecorderHeader extends StatelessWidget {
+  const RecorderHeader({super.key, required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(
+      AppDesign.spaceMd,
+      AppDesign.spaceMd,
+      AppDesign.spaceMd,
+      0,
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
+      children: children,
+    ),
+  );
+}
+
+/// One surface of the recorder with the usual space around what is in it.
+class RecorderSurface extends StatelessWidget {
+  const RecorderSurface({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ConsoleSections(
+    children: [Padding(padding: AppDesign.panelPadding, child: child)],
+  );
 }
 
 /// Live input monitor summary shown in the status bar. Everything comes from
@@ -280,7 +265,7 @@ class _MonitorBar extends StatelessWidget {
     final color = db >= -6
         ? p.meterRed
         : db >= -18
-        ? p.amber
+        ? p.display.amber
         : p.meter;
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -296,7 +281,7 @@ class _MonitorBar extends StatelessWidget {
           child: Container(
             width: 64,
             height: 6,
-            color: p.panel,
+            color: p.groove(p.panel),
             alignment: Alignment.centerLeft,
             child: FractionallySizedBox(
               widthFactor: fraction,
@@ -309,87 +294,118 @@ class _MonitorBar extends StatelessWidget {
   }
 }
 
-/// Dropouts and device status along the bottom of the recording view.
-class RecorderStatusBar extends StatelessWidget {
-  const RecorderStatusBar({
+/// The audio interface that is used, and what listens to it.
+class RecorderInterface extends StatelessWidget {
+  const RecorderInterface({
     super.key,
     required this.device,
     required this.note,
-    required this.dropouts,
+    this.format,
+    this.onDevice,
     this.monitor,
     this.onMonitor,
   });
-  final String device;
+
+  /// Null while none is chosen.
+  final String? device;
+
+  /// Its channels and rate.
+  final String? format;
+
+  /// Opens the page to choose one.
+  final VoidCallback? onDevice;
+
+  /// Instead of the name while there is something to know.
   final String? note;
-  final int dropouts;
 
   /// Input monitor state; null hides the monitor group.
   final RecorderMonitorSummary? monitor;
   final VoidCallback? onMonitor;
 
+  static const _offline = 'Reconnect the recorder computer first.';
+
+  /// The two keys, also for a page without room for this surface.
+  static List<Widget> keys({
+    required bool chosen,
+    required VoidCallback? onDevice,
+    required RecorderMonitorSummary? monitor,
+    required VoidCallback? onMonitor,
+    bool named = false,
+  }) => [
+    RecorderKey(
+      label: named
+          ? 'Interface'
+          : chosen
+          ? 'Change'
+          : 'Choose',
+      semanticLabel: chosen
+          ? 'Change audio interface'
+          : 'Choose audio interface',
+      onPressed: onDevice,
+      unavailableReason: _offline,
+    ),
+    if (monitor != null)
+      RecorderKey(
+        label: 'Monitor',
+        semanticLabel: monitor.active ? 'Input monitor, on' : 'Input monitor',
+        selected: monitor.active,
+        onPressed: onMonitor,
+        unavailableReason: 'Input monitoring is unavailable.',
+      ),
+  ];
+
   @override
   Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
-    final narrow =
-        MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
-    return Container(
-      constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
-      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
-      decoration: BoxDecoration(
-        color: p.well,
-        border: Border.all(color: p.line),
-        borderRadius: AppDesign.radius,
-      ),
+    final narrow = MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
+    final m = monitor;
+    final text = note ?? [device ?? 'None chosen', ?format].join(', ');
+    return RecorderSurface(
       child: Row(
+        spacing: AppDesign.spaceSm,
         children: [
-          if (note == null || !narrow) ...[
-            Flexible(
-              fit: narrow ? FlexFit.tight : FlexFit.loose,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 360),
-                child: ConsoleText(
-                  device,
-                  role: ConsoleTextRole.body,
-                  tone: ConsoleTextTone.muted,
-                  weight: FontWeight.w600,
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const ConsoleText(
+                  'Audio interface',
+                  role: ConsoleTextRole.sectionTitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-              ),
-            ),
-            const SizedBox(width: AppDesign.spaceLg),
-          ],
-          Expanded(
-            flex: narrow && note == null ? 0 : 1,
-            child: note == null
-                ? const SizedBox.shrink()
-                : Tooltip(
-                    message: note!,
-                    child: ConsoleText(
-                      note!,
-                      role: ConsoleTextRole.caption,
-                      tone: ConsoleTextTone.muted,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                Tooltip(
+                  message: text,
+                  child: Stack(
+                    children: [
+                      // Keeps the height of the surface, whatever it says.
+                      if (narrow)
+                        const ExcludeSemantics(
+                          child: ConsoleText(
+                            '\n',
+                            role: ConsoleTextRole.caption,
+                          ),
+                        ),
+                      ConsoleText(
+                        text,
+                        role: ConsoleTextRole.caption,
+                        tone: ConsoleTextTone.muted,
+                        maxLines: narrow ? 2 : 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ),
-          ),
-          if (monitor case final m?) ...[
-            const SizedBox(width: AppDesign.spaceMd),
-            _monitorGroup(context, m),
-          ],
-          const SizedBox(width: AppDesign.spaceLg),
-          Semantics(
-            label: 'Audio dropouts $dropouts',
-            excludeSemantics: true,
-            child: ConsoleText(
-              'Dropouts $dropouts',
-              role: ConsoleTextRole.body,
-              tone: dropouts == 0
-                  ? ConsoleTextTone.muted
-                  : ConsoleTextTone.warning,
-              weight: FontWeight.w600,
+                ),
+              ],
             ),
+          ),
+          if (m != null && m.active && (!narrow || m.drops > 0))
+            _monitorGroup(context, m),
+          ...keys(
+            chosen: device != null,
+            onDevice: onDevice,
+            monitor: m,
+            onMonitor: onMonitor,
           ),
         ],
       ),
@@ -402,7 +418,7 @@ class RecorderStatusBar extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (m.active && wide) ...[
+        if (wide) ...[
           if (output != null)
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 140),
@@ -431,9 +447,9 @@ class RecorderStatusBar extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: AppDesign.spaceSm),
+          if (m.drops > 0) const SizedBox(width: AppDesign.spaceSm),
         ],
-        if (m.active && m.drops > 0) ...[
+        if (m.drops > 0)
           Tooltip(
             message: 'Monitor dropped or underrun frames',
             child: ConsoleText(
@@ -443,16 +459,6 @@ class RecorderStatusBar extends StatelessWidget {
               maxLines: 1,
             ),
           ),
-          const SizedBox(width: AppDesign.spaceSm),
-        ],
-        ConsoleKey(
-          label: 'Monitor',
-          size: ConsoleKeySize.compact,
-          toggle: true,
-          on: m.active,
-          onPressed: onMonitor,
-          unavailableReason: 'Input monitoring is unavailable.',
-        ),
       ],
     );
   }

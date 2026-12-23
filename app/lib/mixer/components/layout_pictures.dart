@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../../ui/console.dart';
-import '../musician_layout.dart';
+import '../page_layout.dart';
 import '../strip_layout.dart';
 
 /// Parts of a strip that can be shown or hidden. A new one needs an entry
@@ -147,7 +147,7 @@ class StripPartPicture extends StatelessWidget {
       StripPart.soloSideways => Icon(
         Icons.stay_current_landscape,
         size: AppDesign.iconSize,
-        color: p.solo,
+        color: p.soloInk,
       ),
       StripPart.phantom => text('48V', p.phantom),
       StripPart.number => text('12', p.text),
@@ -183,7 +183,7 @@ class _PartPainter extends CustomPainter {
         );
     switch (part) {
       case StripPart.gain:
-        bar(0, h / 2 - 4, w, 8, p.control);
+        bar(0, h / 2 - 4, w, 8, p.groove(p.control));
         bar(0, h / 2 - 4, w * .45, 8, p.meter);
         bar(w * .45 - 3, h / 2 - 8, 6, 16, p.panKnob);
       case StripPart.eq:
@@ -220,7 +220,7 @@ class _PartPainter extends CustomPainter {
             false,
           ),
           Paint()
-            ..color = p.comp
+            ..color = p.readable(p.comp)
             ..style = PaintingStyle.stroke
             ..strokeJoin = StrokeJoin.round
             ..strokeWidth = 2.5,
@@ -228,8 +228,8 @@ class _PartPainter extends CustomPainter {
       case StripPart.sends:
         for (final (i, share) in const [.75, .45].indexed) {
           final y = h * (.25 + i * .5);
-          bar(0, y - 3, w, 6, p.control);
-          bar(0, y - 3, w * share, 6, p.bus);
+          bar(0, y - 3, w, 6, p.groove(p.control));
+          bar(0, y - 3, w * share, 6, p.display.bus);
           bar(w * share - 2, y - 5, 4, 10, p.panKnob);
         }
       // One voice turned up over the others.
@@ -240,7 +240,7 @@ class _PartPainter extends CustomPainter {
             h * (1 - level),
             6,
             h * level,
-            i == 1 ? p.meter : p.control,
+            i == 1 ? p.readable(p.meter) : p.control,
           );
         }
       case StripPart.pan:
@@ -259,7 +259,7 @@ class _PartPainter extends CustomPainter {
       case StripPart.meter:
         for (final (i, level) in const [.55, .85, .4].indexed) {
           final x = w * .2 + i * w * .23;
-          bar(x, 0, 6, h, p.control);
+          bar(x, 0, 6, h, p.groove(p.control));
           bar(x, h * (1 - level), 6, h * level, p.meter);
         }
       case StripPart.scale:
@@ -327,14 +327,14 @@ class _StripPainter extends CustomPainter {
       final rect = Rect.fromLTWH(0, y, w, h);
       switch (row) {
         case StripElement.processing:
-          box(rect, p.well);
+          box(rect, p.display.well);
           final step = h / layout.previews.length;
           for (final (i, part)
               in StripPreview.values.where(layout.previews.contains).indexed) {
             final middle = y + step * (i + .5);
             box(Rect.fromLTWH(3, middle - 1, w - 6, 2), switch (part) {
               StripPreview.gain => p.meter,
-              StripPreview.eq => p.text,
+              StripPreview.eq => p.display.text,
               StripPreview.gate || StripPreview.comp => p.comp,
             });
           }
@@ -343,10 +343,10 @@ class _StripPainter extends CustomPainter {
             StripElement.groups ||
             StripElement.buttons ||
             StripElement.sends:
-          box(rect, p.well);
+          box(rect, p.display.well);
           box(
             Rect.fromLTWH(3, rect.center.dy - 1, w * .6, 2),
-            row == StripElement.automix ? p.meter : p.bus,
+            row == StripElement.automix ? p.meter : p.display.bus,
           );
         case StripElement.pan:
           box(Rect.fromLTWH(3, rect.center.dy - 1, w - 6, 2), p.panShape);
@@ -363,9 +363,13 @@ class _StripPainter extends CustomPainter {
         case StripElement.fader:
           box(rect, p.well);
           if (layout.showMeter) {
+            box(
+              Rect.fromLTWH(3, y + 4, 5, h - 8),
+              p.groove(Colors.transparent),
+            );
             box(Rect.fromLTWH(4, y + h * .4, 3, h * .55), p.meter);
           }
-          box(Rect.fromLTWH(w * .6, y + 4, 2, h - 8), p.control);
+          box(Rect.fromLTWH(w * .6, y + 4, 2, h - 8), p.groove(p.control));
           box(
             Rect.fromCenter(
               center: Offset(w * .6 + 1, y + h * .35),
@@ -389,7 +393,7 @@ class _StripPainter extends CustomPainter {
 /// an empty place, or the arranged controls where they are.
 class PagePicture extends StatelessWidget {
   final List<Color?> channels;
-  final MusicianLayout? arranged;
+  final PageLayout? arranged;
 
   /// Colour of the main strip at the end. Without one it is not drawn.
   final Color? main;
@@ -404,7 +408,7 @@ class PagePicture extends StatelessWidget {
 
 class _PagePainter extends CustomPainter {
   final List<Color?> channels;
-  final MusicianLayout? arranged;
+  final PageLayout? arranged;
   final Color? main;
   final ConsolePalette p;
   const _PagePainter(this.channels, this.arranged, this.main, this.p);
@@ -418,17 +422,39 @@ class _PagePainter extends CustomPainter {
     );
     final tiles = arranged?.tiles;
     if (tiles != null) {
-      final cell = Size(size.width / MusicianLayout.columns, size.height / 6);
-      canvas.clipRect(Offset.zero & size);
+      final docked = arranged!.main && main != null ? size.width / 9 : 0.0;
+      final screens = arranged!.screens.clamp(1, 3);
+      final screen = Size((size.width - docked) / screens, size.height);
+      final cell = Size(
+        screen.width / PageLayout.columns,
+        screen.height / PageLayout.rows,
+      );
       for (final tile in tiles) {
-        box(
+        if (tile.screen >= screens) continue;
+        paintPiece(
+          canvas,
+          tile.control,
           Rect.fromLTWH(
-            tile.x * cell.width + 1,
-            tile.y * cell.height + 1,
-            tile.width * cell.width - 2,
-            tile.height * cell.height - 2,
-          ),
-          p.control,
+            tile.screen * screen.width + tile.x * cell.width,
+            tile.y * cell.height,
+            tile.width * cell.width,
+            tile.height * cell.height,
+          ).deflate(.5),
+          p,
+        );
+      }
+      if (docked > 0) {
+        paintPiece(
+          canvas,
+          PieceKind.strip,
+          Rect.fromLTWH(
+            size.width - docked,
+            0,
+            docked,
+            size.height,
+          ).deflate(.5),
+          p,
+          color: main,
         );
       }
       return;
@@ -454,7 +480,15 @@ class _PagePainter extends CustomPainter {
       }
       box(
         Rect.fromLTWH(strip.left, 0, strip.width, size.height - foot - 2),
-        p.well,
+        main != null && i == places - 1 ? p.masterWell : p.well,
+      );
+      box(
+        Rect.fromCenter(
+          center: Offset(strip.center.dx, (size.height - foot - 2) / 2),
+          width: 1.5,
+          height: size.height - foot - 8,
+        ),
+        p.groove(Colors.transparent),
       );
       box(
         Rect.fromCenter(
@@ -477,4 +511,133 @@ class _PagePainter extends CustomPainter {
       old.arranged != arranged ||
       old.main != main ||
       old.p != p;
+}
+
+/// What a kind of piece looks like, in small.
+class PiecePicture extends StatelessWidget {
+  final PieceKind control;
+  const PiecePicture(this.control, {super.key});
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    size: Size.infinite,
+    painter: _PiecePainter(control, ConsolePalette.of(context)),
+  );
+}
+
+class _PiecePainter extends CustomPainter {
+  final PieceKind control;
+  final ConsolePalette p;
+  const _PiecePainter(this.control, this.p);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Strips, faders and meters are narrow.
+    final narrow = switch (control) {
+      PieceKind.strip ||
+      PieceKind.fader ||
+      PieceKind.level ||
+      PieceKind.meter => size.height / 2,
+      PieceKind.group => size.height * .75,
+      _ => size.width,
+    };
+    paintPiece(
+      canvas,
+      control,
+      Rect.fromCenter(
+        center: size.center(Offset.zero),
+        width: narrow,
+        height: control == PieceKind.button ? size.height * .6 : size.height,
+      ),
+      p,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_PiecePainter old) => old.control != control || old.p != p;
+}
+
+/// Draws a piece as small as it has to be. [color] is that of the name.
+void paintPiece(
+  Canvas canvas,
+  PieceKind control,
+  Rect rect,
+  ConsolePalette p, {
+  Color? color,
+}) {
+  final fill = Paint();
+  void box(Rect rect, Color color) => canvas.drawRRect(
+    RRect.fromRectAndRadius(rect, const Radius.circular(2)),
+    fill..color = color,
+  );
+  final w = rect.width, h = rect.height;
+  Rect part(double x, double y, double width, double height) =>
+      Rect.fromLTWH(rect.left + x * w, rect.top + y * h, width * w, height * h);
+  void cap(double y) => box(part(.1, y, .8, .09), p.panKnob);
+  switch (control) {
+    case PieceKind.strip:
+      box(part(0, 0, 1, .82), p.well);
+      box(part(.1, .05, .8, .1), p.groove(p.control));
+      box(part(.1, .19, .8, .08), p.mute);
+      cap(.5);
+      box(part(0, .85, 1, .15), color ?? p.keyBorder);
+    case PieceKind.fader || PieceKind.level:
+      box(part(0, 0, 1, .82), p.well);
+      box(part(.45, .06, .1, .7), p.groove(p.control));
+      cap(.35);
+      box(part(0, .85, 1, .15), color ?? p.keyBorder);
+    case PieceKind.group:
+      // One cap over several channels.
+      box(part(0, 0, 1, .82), p.well);
+      for (final x in const [.18, .47, .76]) {
+        box(part(x, .06, .06, .7), p.groove(p.control));
+      }
+      cap(.35);
+      for (final x in const [0.0, .35, .7]) {
+        box(part(x, .85, .3, .15), color ?? p.keyBorder);
+      }
+    case PieceKind.meter:
+      box(part(.25, 0, .5, 1), p.groove(p.well));
+      box(part(.25, .4, .5, .6), p.display.meterGreen);
+    case PieceKind.meters:
+      const levels = [.5, .8, .35, .6, .9, .45, .7, .3];
+      for (final (i, level) in levels.indexed) {
+        box(
+          part(i / levels.length, 1 - level, .7 / levels.length, level),
+          p.readable(p.meterGreen),
+        );
+      }
+    case PieceKind.eq:
+      box(rect, p.display.well);
+      final curve = Path()
+        ..moveTo(rect.left, rect.top + h * .75)
+        ..cubicTo(
+          rect.left + w * .3,
+          rect.top + h * .75,
+          rect.left + w * .25,
+          rect.top + h * .3,
+          rect.left + w * .5,
+          rect.top + h * .3,
+        )
+        ..cubicTo(
+          rect.left + w * .75,
+          rect.top + h * .3,
+          rect.left + w * .7,
+          rect.top + h * .6,
+          rect.right,
+          rect.top + h * .6,
+        );
+      canvas.drawPath(
+        curve,
+        Paint()
+          ..color = p.display.text
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+    case PieceKind.mute:
+      box(rect, p.mute);
+    case PieceKind.button || PieceKind.shortcut:
+      box(rect, p.keyBorder);
+      box(part(.2, .4, .6, .2), p.inkOn(p.keyBorder));
+  }
 }

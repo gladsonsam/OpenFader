@@ -17,6 +17,9 @@ class ChannelToolbar extends StatelessWidget {
   final ChannelStore store;
   final bool compact;
   final bool embedded;
+
+  /// The value under its name, for the sidebar.
+  final bool stacked;
   final Widget? trailing;
   final VoidCallback onHome;
   final ValueChanged<ChannelTool> onTool;
@@ -32,6 +35,7 @@ class ChannelToolbar extends StatelessWidget {
       this.onLock,
       this.controlFocus,
       this.embedded = false,
+      this.stacked = false,
       this.trailing});
 
   @override
@@ -45,7 +49,9 @@ class ChannelToolbar extends StatelessWidget {
   }
 
   Widget _toolbar(BuildContext context, ChannelFocus? focus) => Container(
-      height: embedded
+      height: stacked
+          ? null
+          : embedded
           ? 52
           : compact
               ? 64
@@ -65,6 +71,15 @@ class ChannelToolbar extends StatelessWidget {
         final palette = ConsolePalette.of(context);
         final labelStyle =
             AppDesign.type(compact ? 12 : 14, color: palette.mutedText);
+        // On a phone a small line over a name, as in the bar of the mixer.
+        final (overStyle, captionStyle) = compact && !stacked
+            ? (
+                AppDesign.type(AppDesign.minorText, color: palette.mutedText)
+                    .copyWith(height: 1),
+                AppDesign.type(AppDesign.body,
+                    color: palette.text, weight: palette.weight(FontWeight.w600)),
+              )
+            : (labelStyle, labelStyle);
         final target = store.captureNameTarget();
         final identity = store.stripKey == 'main'
             ? 'Main LR'
@@ -78,11 +93,13 @@ class ChannelToolbar extends StatelessWidget {
             : shortId == null
                 ? store.displayName
                 : '$shortId, ${store.displayName}';
-        final caption = focus == null
-            ? 'Fader'
-            : compact
-                ? focus.compactLabel ?? focus.label
-                : '${focus.title}, ${focus.label}';
+        // The whole name where there is room for it.
+        final (caption, shortCaption) = focus == null
+            ? ('Fader', 'Fader')
+            : (
+                focus.fullLabel ?? '${focus.title}, ${focus.label}',
+                focus.compactLabel ?? focus.label,
+              );
         void rename() {
           final current = store.captureNameTarget();
           if (current != null &&
@@ -94,6 +111,64 @@ class ChannelToolbar extends StatelessWidget {
         }
         final renameAction = target == null ? null : rename;
         final description = target == null ? title : 'Rename $title';
+        final name = Tooltip(
+                          message: description,
+                          excludeFromSemantics: true,
+                          child: Semantics(
+                              button: renameAction != null,
+                              excludeSemantics: true,
+                              label: description,
+                              onTap: renameAction,
+                              child: InkWell(
+                                  onTap: renameAction,
+                                  child: SizedBox(
+                                      height: AppDesign.touchTarget,
+                                      child: Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          crossAxisAlignment: stacked
+                                              ? CrossAxisAlignment.center
+                                              : CrossAxisAlignment.start,
+                                          spacing: compact && !stacked ? AppDesign.spaceXs / 2 : 0,
+                                          children: [
+                                            ConsoleShrink(child: Text(
+                                                heading,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: overStyle)),
+                                            LayoutBuilder(
+                                                builder: (context, room) => ConsoleShrink(child: Text(
+                                                    consoleTextFits(
+                                                            context,
+                                                            caption,
+                                                            captionStyle,
+                                                            room.maxWidth)
+                                                        ? caption
+                                                        : shortCaption,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: captionStyle))),
+                                          ])))));
+        Widget value(Alignment alignment) => focus == null
+            ? _FaderValue(
+                key: ValueKey((store.stripKey, store.connectionEpoch)),
+                store: store,
+                compact: compact,
+                alignment: alignment)
+            : _FocusedValue(
+                focus: focus,
+                compact: compact,
+                alignment: alignment,
+                isCurrent: () => identical(controlFocus?.value, focus));
+        if (stacked) {
+          return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: name),
+                Expanded(child: value(Alignment.center)),
+              ]);
+        }
         final readout = Container(
             padding: embedded
                 ? EdgeInsets.zero
@@ -114,50 +189,14 @@ class ChannelToolbar extends StatelessWidget {
                   alignment: Alignment.centerLeft,
                   child: FractionallySizedBox(
                       widthFactor: compact ? .45 : .30,
-                      child: Tooltip(
-                          message: description,
-                          excludeFromSemantics: true,
-                          child: Semantics(
-                              button: renameAction != null,
-                              excludeSemantics: true,
-                              label: description,
-                              onTap: renameAction,
-                              child: InkWell(
-                                  onTap: renameAction,
-                                  child: SizedBox(
-                                      height: AppDesign.touchTarget,
-                                      child: Column(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                                heading,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: labelStyle),
-                                            Text(
-                                                caption,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: labelStyle),
-                                          ]))))))),
+                      child: name)),
               Align(
                   alignment: compact ? Alignment.centerRight : Alignment.center,
                   child: FractionallySizedBox(
                       widthFactor: compact ? .50 : .40,
-                      child: focus == null
-                          ? _FaderValue(
-                              key: ValueKey(
-                                  (store.stripKey, store.connectionEpoch)),
-                              store: store,
-                              compact: compact)
-                          : _FocusedValue(
-                              focus: focus,
-                              compact: compact,
-                              isCurrent: () =>
-                                  identical(controlFocus?.value, focus)))),
+                      child: value(compact
+                          ? Alignment.centerRight
+                          : Alignment.center))),
             ]));
         if (embedded) return readout;
         return Stack(alignment: Alignment.centerLeft, children: [
@@ -222,10 +261,12 @@ class _FocusedValue extends StatefulWidget {
   final bool compact;
   final bool Function() isCurrent;
   final bool allowNegativeInfinity;
+  final Alignment alignment;
   const _FocusedValue(
       {required this.focus,
       required this.compact,
       required this.isCurrent,
+      required this.alignment,
       this.allowNegativeInfinity = false});
 
   @override
@@ -361,7 +402,11 @@ class _FocusedValueState extends State<_FocusedValue> {
         keyboardType:
             const TextInputType.numberWithOptions(signed: true, decimal: true),
         textInputAction: TextInputAction.done,
-        textAlign: TextAlign.center,
+        textAlign: switch (widget.alignment.x) {
+          < 0 => TextAlign.start,
+          > 0 => TextAlign.end,
+          _ => TextAlign.center,
+        },
         style: style,
         decoration: InputDecoration(
           isDense: true,
@@ -392,11 +437,13 @@ class _FocusedValueState extends State<_FocusedValue> {
         onTap: enabled ? _start : null,
         child: SizedBox(
             height: AppDesign.touchTarget,
-            child: Center(
-                child: Text(text,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: style))),
+            child: Align(
+                alignment: widget.alignment,
+                // Smaller rather than cut.
+                child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(text,
+                        maxLines: 1, style: style.copyWith(height: 1))))),
       ),
     );
   }
@@ -501,7 +548,12 @@ class _ToolButton extends StatelessWidget {
 class _FaderValue extends StatefulWidget {
   final ChannelStore store;
   final bool compact;
-  const _FaderValue({super.key, required this.store, required this.compact});
+  final Alignment alignment;
+  const _FaderValue(
+      {super.key,
+      required this.store,
+      required this.compact,
+      required this.alignment});
 
   @override
   State<_FaderValue> createState() => _FaderValueState();
@@ -542,6 +594,7 @@ class _FaderValueState extends State<_FaderValue> {
   Widget build(BuildContext context) => _FocusedValue(
       focus: _focus,
       compact: widget.compact,
+      alignment: widget.alignment,
       isCurrent: _current,
       allowNegativeInfinity: true);
 }

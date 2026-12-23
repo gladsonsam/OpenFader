@@ -192,9 +192,19 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
     await host.quitHost();
   }
 
+  /// Set in a window that belongs to another one, which starts the host.
+  static bool joinOnly = false;
+
   static Future<DesktopHost> start() async {
     var host = await _discover();
     if (host != null) return host;
+    if (joinOnly) {
+      // The page asks again as long as it is open.
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      host = await _discover();
+      if (host != null) return host;
+      throw StateError('The main window has not started the mixer engine yet.');
+    }
     final executable =
         Platform.environment['OPENFADER_SERVE_PATH'] ??
         (Platform.isMacOS || Platform.isLinux
@@ -388,26 +398,9 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
     ).timeout(const Duration(seconds: 3));
     resetMailbox();
     _socket = socket;
-    var binary = true;
     socket.listen(
       (data) {
-        if (!identical(_socket, socket)) return;
-        if (data is String) {
-          receiveHostFrame(data);
-        } else if (data is List<int>) {
-          // A WS message is a single frame, without the native batch prefix.
-          // Preserve its position relative to sync_epoch and disconnect.
-          final frame = parseBinary(
-            data is Uint8List ? data : Uint8List.fromList(data),
-          );
-          if (frame != null) {
-            receiveHostFrame(frame);
-          } else if (binary) {
-            // An independently running host may use a different wire version.
-            binary = false;
-            socket.add(Cmds.hello(false));
-          }
-        }
+        if (identical(_socket, socket)) receiveHostData(data, socket.add);
       },
       onDone: () {
         if (identical(_socket, socket)) _socket = null;
@@ -416,7 +409,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
         if (identical(_socket, socket)) _socket = null;
       },
     );
-    socket.add(Cmds.hello());
+    socket.add(Cmds.hello(true, null, true, true, true));
   }
 
   @override

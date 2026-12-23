@@ -1,94 +1,63 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../ui/console.dart';
 import '../controller.dart';
-import '../design.dart';
-import '../musician_layout.dart';
+import '../custom_buttons.dart';
+import '../page_layout.dart';
+import 'custom_button.dart';
 
-/// Narrowest row that keeps the label beside its controls.
-const _minRowWidth = 144.0;
-
-/// Only arranged faders expose MIDI. An armed controller is always stoppable
-/// in one tap, even while a physical knob is waiting for pickup.
-class MidiSurfaceButton extends StatelessWidget {
-  final MixerController controller;
-  const MidiSurfaceButton(this.controller, {super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final midi = controller.midi;
-    final colors = ConsolePalette.of(context);
-    return ListenableBuilder(
-      listenable: midi,
-      builder: (context, _) {
-        final pickup = midi.pickup;
-        final match = midi.armed && pickup != null && !pickup.captured;
-        final label = match ? 'CC ${pickup.address.cc} → ${pickup.target}' : 'MIDI';
-        final hint = midi.armed ? 'Disarm MIDI' : midi.error ?? 'MIDI controls';
-        return Tooltip(
-          message: hint,
-          child: ConsoleButton(
-          label: label,
-          variant: ConsoleButtonVariant.quiet,
-          accent: match || midi.error != null
-              ? colors.amber
-              : midi.armed
-              ? colors.accent
-              : colors.mutedText,
-          icon: midi.armed ? Icons.stop_circle_outlined : Icons.piano_outlined,
-          onPressed: midi.armed
-              ? midi.disarm
-              : () => showModalBottomSheet<void>(
-                  context: context,
-                  isScrollControlled: true,
-                  showDragHandle: true,
-                  useSafeArea: true,
-                  backgroundColor: colors.background,
-                  sheetAnimationStyle: AnimationStyle.noAnimation,
-                  builder: (_) => _MidiSheet(controller),
-                ),
-        ));
-      },
-    );
-  }
+/// Choose the control surface, and what each of its controls does.
+Future<void> showMidiControls(
+  BuildContext context,
+  MixerController controller,
+) {
+  unawaited(controller.midi.look());
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    useSafeArea: true,
+    backgroundColor: ConsolePalette.of(context).background,
+    sheetAnimationStyle: AnimationStyle.noAnimation,
+    builder: (_) => _MidiSheet(controller),
+  ).whenComplete(controller.midi.stopLearning);
 }
 
-class _Draft {
-  MusicianTile? tile;
-  MidiCapture? learned;
-  int revision = 0;
-  String channel, cc, returnChannel, returnCC;
-  _Draft([MidiRoute? route])
-    : tile = route?.tile,
-      learned = route?.learned,
-      channel = route?.input.channel.toString() ?? '1',
-      cc = route?.input.cc.toString() ?? '',
-      returnChannel = route?.feedback?.channel.toString() ?? '1',
-      returnCC = route?.feedback?.cc.toString() ?? '';
+/// In the top bar for as long as a control is not where its level is: which
+/// way to move it. Nothing otherwise.
+class MidiStatusButton extends StatelessWidget {
+  final MixerController controller;
+  const MidiStatusButton(this.controller, {super.key});
 
-  void capture(MidiCapture? value) {
-    if (value == null && learned == null) return;
-    learned = value;
-    channel = value?.address.channel.toString() ?? '1';
-    cc = value?.address.cc.toString() ?? '';
-    revision++;
-  }
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller.midi,
+    builder: (context, _) {
+      final pickup = controller.midi.pickup;
+      if (pickup == null) return const SizedBox.shrink();
+      return ConsoleIconButton(
+        label: 'Move ${pickup.name} ${pickup.up ? 'up' : 'down'}',
+        filled: true,
+        onPressed: () => showMidiControls(context, controller),
+        child: Icon(
+          pickup.up ? Icons.arrow_upward : Icons.arrow_downward,
+          size: AppDesign.iconSize,
+          color: ConsolePalette.of(context).amber,
+        ),
+      );
+    },
+  );
+}
 
-  // Reject malformed addresses whole. Filtering or truncating a pasted CC
-  // can silently map a different controller to a live fader.
-  static final _decimal = RegExp(r'^[0-9]{1,3}$');
+enum _Tab {
+  screen('On screen'),
+  channels('Channels'),
+  buttons('Buttons');
 
-  MidiAddress? address(bool output) {
-    final channelText = (output ? returnChannel : channel).trim();
-    final ccText = (output ? returnCC : cc).trim();
-    if (!_decimal.hasMatch(channelText) || !_decimal.hasMatch(ccText)) return null;
-    final ch = int.tryParse(channelText, radix: 10);
-    final number = int.tryParse(ccText, radix: 10);
-    if (ch == null || ch < 1 || ch > 16 || number == null || number < 0 || number > 119) {
-      return null;
-    }
-    return (channel: ch, cc: number);
-  }
+  final String label;
+  const _Tab(this.label);
 }
 
 class _MidiSheet extends StatefulWidget {
@@ -102,444 +71,334 @@ class _MidiSheet extends StatefulWidget {
 class _MidiSheetState extends State<_MidiSheet> {
   MixerController get controller => widget.controller;
   MidiControls get midi => controller.midi;
-  final drafts = <_Draft>[];
-  MidiPort? input, output;
-  _Draft? listening;
-  String? warning;
-  bool get locked => midi.busy || midi.learning;
-  late final Object owner;
-  bool opening = false;
 
-  Object get _owner => (
-    controller.activeLayer.id,
-    controller.musicianLayout,
-    controller.layoutCatalog(const [])?.owner,
-  );
+  _Tab _tab = _Tab.screen;
+  MidiPart _part = MidiPart.level;
 
-  @override
-  void initState() {
-    super.initState();
-    owner = _owner;
-    for (final route in midi.routes) {
-      if (midi.faders.contains(route.tile)) drafts.add(_Draft(route));
-    }
-    if (drafts.isEmpty) {
-      drafts.add(_Draft());
-    } else {
-      if (midi.inputs.contains(midi.input)) input = midi.input;
-      if (midi.outputs.contains(midi.output)) output = midi.output;
-      for (final draft in drafts) {
-        final learned = draft.learned;
-        if (learned != null &&
-            (learned.port != input ||
-                learned.revision != controller.musicianHandle(draft.tile!, midi: true)?.revision)) {
-          draft.capture(null);
-        }
-      }
-    }
+  /// As many strips as the largest surfaces have.
+  static const _places = 16;
+
+  String _placeName(int at) {
+    final place = midi.places.elementAtOrNull(at);
+    if (place?.group case final group?) return controller.groupName(group);
+    final key = place?.strip;
+    return key == null ? '' : controller.pieceStrip(key)?.name ?? '';
   }
 
-  @override
-  void dispose() {
-    if (opening || midi.learning && listening != null) midi.disarm();
-    super.dispose();
-  }
+  /// What a tab offers for the chosen part, with a name for each.
+  List<(MidiTarget, String)> get _targets => switch (_tab) {
+    _Tab.screen => [
+      for (var at = 0; at < _places; at++)
+        (
+          MidiTarget.place(_part, at),
+          [
+            '${at + 1}',
+            if (_placeName(at) case final name when name.isNotEmpty) name,
+          ].join(' · '),
+        ),
+      if (_part != MidiPart.solo || controller.store.showMasterSolo)
+        (MidiTarget.main(_part), 'Main'),
+    ],
+    _Tab.channels => [
+      if (_part == MidiPart.level || _part == MidiPart.mute)
+        for (final tile in controller.pageLayout?.tiles ?? const <PagePiece>[])
+          if (tile.control == PieceKind.group)
+            (MidiTarget.group(_part, tile.members), controller.groupName(tile)),
+      for (final channel in controller.pageOptions)
+        if (channel.channel != null && !channel.master)
+          (MidiTarget.strip(_part, channel.key), channel.name),
+    ],
+    _Tab.buttons => const [],
+  };
 
-  void _selectInput(MidiPort? port) {
-    if (port == input) return;
-    for (final draft in drafts) {
-      draft.capture(null);
-    }
-    input = port;
-  }
-
-  void _refresh() {
-    if (locked) return;
-    setState(() {
-      warning = null;
-      _selectInput(null);
-      output = null;
-    });
-    midi.refreshPorts();
-  }
-
-  void _learn(_Draft row) {
-    final route = ModalRoute.of(context);
-    if (locked || midi.armed || owner != _owner || route?.isCurrent != true) return;
-    final port = input;
-    final tile = row.tile;
-    if (port == null) {
-      setState(() => warning = 'Choose a MIDI input.');
-      return;
-    }
-    if (tile == null || !midi.available(tile)) {
-      setState(() => warning = 'Choose an available fader.');
-      return;
-    }
-    final others = <MusicianTile>[];
-    final reserved = <MidiAddress>[];
-    for (final draft in drafts) {
-      if (draft != row) {
-        if (draft.tile case final other?) others.add(other);
-        if (draft.address(false) case final source?) reserved.add(source);
-      }
-      if (output != null) {
-        if (draft.address(true) case final target?) reserved.add(target);
-      }
-    }
-    FocusManager.instance.primaryFocus?.unfocus();
-    final feedback = output;
-    final layout = controller.musicianLayout;
-    setState(() {
-      warning = null;
-      listening = row;
-    });
+  void _learn(MidiTarget target) {
+    if (midi.learning == target) return midi.stopLearning();
+    if (midi.status == MidiStatus.off) return;
     midi.learn(
-      input: port,
-      tile: tile,
-      others: others,
-      reserved: reserved,
-      current: () =>
-          mounted &&
-          route!.isCurrent &&
-          controller.musicianLayout == layout &&
-          listening == row &&
-          row.tile == tile &&
-          drafts.contains(row) &&
-          port == input &&
-          feedback == output,
-      receive: (value) => setState(() {
-        row.capture(value);
-        listening = null;
-      }),
+      target,
+      // The next strip that has no control yet, as they are side by side.
+      next: target.part == MidiPart.action
+          ? null
+          : (done) {
+              if (!mounted) return null;
+              final targets = [for (final (target, _) in _targets) target];
+              final at = targets.indexOf(done);
+              return at < 0
+                  ? null
+                  : targets
+                        .skip(at + 1)
+                        .where((target) => midi.addressOf(target) == null)
+                        .firstOrNull;
+            },
     );
   }
 
-  Future<void> _arm() async {
-    if (opening || locked || midi.armed || owner != _owner) return;
-    void fail(String message) => setState(() => warning = message);
-    final port = input;
-    if (port == null) return fail('Choose a MIDI input.');
-    final routes = <MidiRoute>[];
-    for (final draft in drafts) {
-      final tile = draft.tile;
-      if (tile == null || !midi.available(tile)) return fail('Choose an available fader.');
-      final source = draft.address(false);
-      final feedback = output == null ? null : draft.address(true);
-      if (source == null || output != null && feedback == null) {
-        return fail('Channel 1–16 · CC 0–119');
-      }
-      routes.add((tile: tile, input: source, feedback: feedback, learned: draft.learned));
-    }
-    setState(() {
-      warning = null;
-      opening = true;
-    });
-    final armed = await midi.arm(input: port, output: output, routes: routes);
-    if (!mounted) return;
-    opening = false;
-    if (armed) {
-      if (ModalRoute.of(context)?.isCurrent != true) {
-        midi.disarm();
-        return;
-      }
-      Navigator.pop(context);
-    }
+  Widget _key(MidiTarget target, String name) {
+    final p = ConsolePalette.of(context);
+    final address = midi.addressOf(target);
+    final learning = midi.learning == target;
+    return ConsoleKey(
+      label: name,
+      semanticLabel: [
+        name,
+        target.part.label,
+        if (learning)
+          'waiting for a control'
+        else if (address != null)
+          midiAddressLabel(address),
+      ].join(', '),
+      width: double.infinity,
+      height: ConsoleSectionRow.heightOf(context),
+      // Lit while it waits. One that has a control says which below its name.
+      on: learning,
+      onColor: learning ? p.meterAmber : null,
+      foreground: learning || address != null ? null : p.mutedText,
+      horizontalPadding: AppDesign.spaceSm,
+      unavailableReason: 'Choose a control surface',
+      onPressed: midi.status == MidiStatus.off ? null : () => _learn(target),
+      glyph: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          ConsoleFitText(
+            [name],
+            leastSize: AppDesign.microText,
+            style: AppDesign.text(
+              size: AppDesign.body,
+              weight: FontWeight.w600,
+            ),
+          ),
+          if (learning || address != null)
+            ConsoleFitText(
+              [learning ? 'Move it now' : midiAddressLabel(address!)],
+              style: AppDesign.text(
+                size: AppDesign.minorText,
+                color: learning ? null : p.mutedText,
+              ),
+            ),
+        ],
+      ),
+    );
   }
+
+  Widget _grid(List<(MidiTarget, String)> targets) => LayoutBuilder(
+    builder: (context, box) => ConsoleKeys(
+      columns: (box.maxWidth ~/ (AppDesign.touchTarget * 2)).clamp(1, 8),
+      children: [for (final (target, name) in targets) _key(target, name)],
+    ),
+  );
 
   Widget _port(
     String label,
+    String none,
     List<MidiPort> ports,
-    MidiPort? selected,
-    ValueChanged<MidiPort?> save,
-  ) {
-    final valid = selected != null && ports.contains(selected);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(label, style: mixerType(context, 13, color: ConsolePalette.of(context).mutedText)),
-        const SizedBox(height: 5),
-        ConsoleSelect<({MidiPort? port})>(
-          label: label,
-          value: (port: valid ? selected : null),
-          maxWidth: double.infinity,
-          options: [
-            ((port: null), label == 'Input' ? 'Select port' : 'Off'),
-            for (final port in ports)
-              (
-                (port: port),
-                ports.where((p) => p.name == port.name).length == 1
-                    ? port.name
-                    : '${port.name} · ${port.id ?? 'Virtual'}',
-              ),
-          ],
-          onChanged: ports.isEmpty || locked
-              ? null
-              : (v) {
-                  if (!locked && (v.port == null || ports.contains(v.port))) {
-                    setState(() => save(v.port));
-                  }
+    MidiPort? chosen,
+    ValueChanged<MidiPort?> choose, {
+    Widget? end,
+  }) => ConsoleSelectRow<MidiPort?>(
+    section: false,
+    label: label,
+    value: chosen,
+    options: [
+      (null, none),
+      for (final port in ports) (port, port.name),
+      // One that is not plugged in now stays chosen.
+      if (chosen != null && !ports.contains(chosen)) (chosen, chosen.name),
+    ],
+    onChanged: choose,
+    end: end,
+  );
+
+  /// Always as high, so nothing below it moves.
+  Widget _status() {
+    final learning = midi.learning;
+    return SizedBox(
+      height: AppDesign.touchTarget,
+      child: Row(
+        spacing: AppDesign.spaceSm,
+        children: [
+          // In line with the names in the panels.
+          const SizedBox(width: AppDesign.spaceXs),
+          Expanded(
+            child: ConsoleText(
+              learning != null
+                  ? learning.part == MidiPart.level
+                        ? 'Move a fader or knob'
+                        : 'Press a key'
+                  : midi.problem ??
+                        (midi.status == MidiStatus.off
+                            ? 'Choose a control surface'
+                            : 'Tap what to control'),
+              tone: learning != null || midi.problem != null
+                  ? ConsoleTextTone.warning
+                  : ConsoleTextTone.muted,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (learning != null) ...[
+            if (midi.addressOf(learning) != null)
+              ConsoleButton(
+                label: 'Clear',
+                onPressed: () {
+                  midi
+                    ..forget(learning)
+                    ..stopLearning();
                 },
-        ),
-      ],
+              ),
+            ConsoleButton(label: 'Done', onPressed: midi.stopLearning),
+          ],
+        ],
+      ),
     );
   }
 
-  Widget _ports() => LayoutBuilder(
-    builder: (context, bounds) {
-      final source = _port('Input', midi.inputs, input, _selectInput);
-      final feedback = _port('Feedback', midi.outputs, output, (port) => output = port);
-      final labelSize = MediaQuery.textScalerOf(context).scale(16);
-      if (bounds.maxWidth < _minRowWidth + 12 * labelSize) {
-        return Column(children: [source, const SizedBox(height: 8), feedback]);
-      }
-      return Row(
+  List<Widget> _buttons() => [
+    for (final (label, actions) in buttonChoices(controller))
+      ConsoleGroup(
+        title: label,
         children: [
-          Expanded(child: source),
-          const SizedBox(width: 10),
-          Expanded(child: feedback),
+          _grid([
+            for (final action in actions)
+              (
+                MidiTarget.action(action),
+                action.kind == ButtonKind.muteGroup && action.name.length < 3
+                    ? 'Group ${action.name}'
+                    : action.name,
+              ),
+          ]),
         ],
+      ),
+  ];
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([midi, controller]),
+    builder: (context, _) {
+      final input = midi.input;
+      return SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(
+            AppDesign.spaceMd,
+            0,
+            AppDesign.spaceMd,
+            AppDesign.spaceMd,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceMd,
+            children: [
+              // As high without a switch.
+              Container(
+                height: AppDesign.touchTarget,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceMd,
+                ),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: ConsoleText(
+                        'MIDI',
+                        role: ConsoleTextRole.sheetTitle,
+                      ),
+                    ),
+                    if (input != null)
+                      ConsoleSwitch(
+                        label: 'MIDI',
+                        value: midi.on,
+                        onChanged: midi.setOn,
+                      ),
+                  ],
+                ),
+              ),
+              ConsoleGroup(
+                title: 'Control surface',
+                children: [
+                  _port(
+                    'Input',
+                    'No device',
+                    midi.inputs,
+                    input,
+                    (port) => midi.choose(input: port),
+                    end: ConsoleIconButton(
+                      label: 'Look for devices',
+                      filled: true,
+                      onPressed: () => unawaited(midi.look()),
+                      child: Icon(
+                        Icons.refresh,
+                        color: ConsolePalette.of(context).mutedText,
+                      ),
+                    ),
+                  ),
+                  if (input != null)
+                    _port(
+                      'Lights',
+                      'Off',
+                      midi.outputs,
+                      midi.output,
+                      midi.chooseOutput,
+                    ),
+                  if (input != null && midi.output != null)
+                    ConsoleSwitchRow(
+                      label: 'Motor faders',
+                      value: midi.motor,
+                      onChanged: midi.setMotor,
+                    ),
+                ],
+              ),
+              ConsoleGroup(
+                title: 'What it controls',
+                children: [
+                  ConsoleKeys(
+                    columns: _Tab.values.length,
+                    children: [
+                      for (final tab in _Tab.values)
+                        ConsoleKey(
+                          label: tab.label,
+                          expand: true,
+                          toggle: true,
+                          on: tab == _tab,
+                          tone: ConsoleKeyTone.accent,
+                          horizontalPadding: AppDesign.spaceXs,
+                          onPressed: () => setState(() => _tab = tab),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+              _status(),
+              if (_tab == _Tab.buttons)
+                ..._buttons()
+              else ...[
+                ConsoleGroup(
+                  title: _tab == _Tab.screen ? 'Strips on screen' : _tab.label,
+                  children: [
+                    ConsoleKeys(
+                      columns: MidiPart.values.length - 1,
+                      children: [
+                        for (final part in MidiPart.values)
+                          if (part != MidiPart.action)
+                            ConsoleKey(
+                              label: part.label,
+                              expand: true,
+                              toggle: true,
+                              on: part == _part,
+                              tone: ConsoleKeyTone.accent,
+                              horizontalPadding: AppDesign.spaceXs,
+                              onPressed: () => setState(() => _part = part),
+                            ),
+                      ],
+                    ),
+                    // The strips, apart from what of them is chosen.
+                    const SizedBox(height: AppDesign.spaceXs),
+                    _grid(_targets),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
       );
     },
   );
-
-  Widget _number(
-    String label,
-    String value,
-    ValueChanged<String> update, {
-    _Draft? source,
-    Widget? suffix,
-  }) => Expanded(
-    child: TextFormField(
-      key: ValueKey((label, source?.revision)),
-      initialValue: value,
-      readOnly: locked,
-      onChanged: (value) {
-        if (locked) return;
-        source?.learned = null;
-        update(value);
-      },
-      keyboardType: TextInputType.number,
-      decoration: InputDecoration(
-        border: const OutlineInputBorder(),
-        labelText: label,
-        suffixIcon: suffix,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
-      ),
-    ),
-  );
-
-  Widget _learnButton(_Draft row) {
-    final active = midi.learning && listening == row;
-    return ConsoleIconButton(label: active ? 'Cancel MIDI Learn' : 'Learn MIDI CC', onPressed: active
-          ? midi.disarm
-          : locked
-          ? null
-          : () => _learn(row), child: IconTheme.merge(data: IconThemeData(color: active ? ConsolePalette.of(context).accent : ConsolePalette.of(context).mutedText), child: Icon(active ? Icons.stop_circle_outlined : Icons.hearing_outlined, size: 20)));
-  }
-
-  Widget _address(_Draft row, bool feedback) => Padding(
-    padding: const EdgeInsets.only(top: 10),
-    child: Row(
-      children: [
-        SizedBox(
-          width: 36,
-          child: Icon(
-            feedback ? Icons.call_made : Icons.call_received,
-            color: feedback ? ConsolePalette.of(context).bus : ConsolePalette.of(context).accent,
-            semanticLabel: feedback ? 'Feedback' : 'Input',
-            size: 20,
-          ),
-        ),
-        _number(
-          'Channel',
-          feedback ? row.returnChannel : row.channel,
-          (s) => feedback ? row.returnChannel = s : row.channel = s,
-          source: feedback ? null : row,
-        ),
-        const SizedBox(width: 8),
-        _number(
-          feedback ? 'CC out' : 'CC in',
-          feedback ? row.returnCC : row.cc,
-          (s) => feedback ? row.returnCC = s : row.cc = s,
-          source: feedback ? null : row,
-          suffix: feedback ? null : _learnButton(row),
-        ),
-      ],
-    ),
-  );
-
-  Widget _route(_Draft draft, List<MusicianTile> faders) {
-    final tile = draft.tile;
-    final colors = ConsolePalette.of(context);
-    String label(MusicianTile fader) {
-      final name = controller.musicianStripName(fader.strip!);
-      final duplicate = faders.any(
-        (other) => other.strip != fader.strip && controller.musicianStripName(other.strip!) == name,
-      );
-      return duplicate ? '$name · ${fader.strip}' : name;
-    }
-
-    return Container(
-      key: ObjectKey(draft),
-      padding: const EdgeInsets.all(12),
-      margin: const EdgeInsets.only(top: 10),
-      decoration: BoxDecoration(color: colors.panel, borderRadius: AppDesign.radius),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: ConsoleSelect<({MusicianTile? tile})>(
-                  label: 'Fader',
-                  value: (tile: faders.contains(tile) ? tile : null),
-                  options: [
-                    ((tile: null), tile == null ? 'Choose fader' : 'Fader unavailable'),
-                    for (final fader in faders) ((tile: fader), label(fader)),
-                  ],
-                  maxWidth: double.infinity,
-                  onChanged: locked
-                      ? null
-                      : (v) {
-                          if (locked ||
-                              v.tile == tile ||
-                              v.tile != null && !faders.contains(v.tile)) {
-                            return;
-                          }
-                          setState(() {
-                            draft.capture(null);
-                            draft.tile = v.tile;
-                          });
-                        },
-                ),
-              ),
-              if (drafts.length > 1)
-                ConsoleIconButton(label: 'Remove mapping', onPressed: locked ? null : () => setState(() => drafts.remove(draft)), child: const Icon(Icons.remove_circle_outline, size: 21)),
-            ],
-          ),
-          _address(draft, false),
-          if (midi.learning && listening == draft)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text('Move one control…', style: mixerType(context, 14, color: colors.accent)),
-            ),
-          if (output != null) _address(draft, true),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-          child: ListenableBuilder(
-            listenable: Listenable.merge([controller, midi]),
-            builder: (context, _) {
-              final faders = midi.faders.where(midi.available).toList();
-              final blocked = !midi.supported
-                  ? 'MIDI requires a supported local engine.'
-                  : owner != _owner
-                  ? 'Mix or access changed. Reopen MIDI.'
-                  : faders.isEmpty
-                  ? 'No verified faders on this mix.'
-                  : null;
-              final message = blocked ?? warning ?? midi.error;
-              return SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'MIDI · ${controller.musicianMixName(controller.musicianMix)}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: mixerType(context, 19, weight: FontWeight.w700),
-                          ),
-                        ),
-                        if (midi.busy)
-                          const SizedBox.square(
-                            dimension: AppDesign.touchTarget,
-                            child: Center(
-                              child: SizedBox.square(
-                                dimension: AppDesign.iconSize,
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              ),
-                            ),
-                          )
-                        else if (blocked == null && midi.inputs.isNotEmpty)
-                          ConsoleIconButton(
-                            label: 'Refresh ports',
-                            onPressed: midi.learning ? null : _refresh,
-                            child: const Icon(Icons.refresh),
-                          ),
-                        ConsoleIconButton(label: 'Close MIDI', onPressed: () {
-                            if (opening || midi.learning) midi.disarm();
-                            Navigator.pop(context);
-                          }, child: const Icon(Icons.close)),
-                      ],
-                    ),
-                    if (blocked == null && midi.inputs.isNotEmpty)
-                      AbsorbPointer(
-                        absorbing: midi.busy && !midi.learning,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [_ports(), for (final draft in drafts) _route(draft, faders)],
-                        ),
-                      ),
-                    ConsoleStatusLine(
-                      message ??
-                          (midi.inputs.isEmpty
-                              ? null
-                              : 'Match each fader to take control.'),
-                      tone: message == null
-                          ? ConsoleTextTone.muted
-                          : ConsoleTextTone.warning,
-                      padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceMd),
-                    ),
-                    if (blocked == null)
-                      Row(
-                        children: [
-                          if (midi.inputs.isNotEmpty && drafts.length < faders.length) ...[
-                            Expanded(
-                              child: ConsoleButton(
-                                icon: Icons.add,
-                                label: 'Add fader',
-                                onPressed: locked
-                                    ? null
-                                    : () => setState(() => drafts.add(_Draft())),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                          ],
-                          Expanded(
-                            child: ConsoleButton(
-                              variant: ConsoleButtonVariant.primary,
-                              icon: midi.inputs.isEmpty ? Icons.search : Icons.piano_outlined,
-                              label: midi.inputs.isEmpty ? 'Find MIDI ports' : 'Arm MIDI',
-                              onPressed: locked
-                                  ? null
-                                  : midi.inputs.isEmpty
-                                  ? _refresh
-                                  : _arm,
-                            ),
-                          ),
-                        ],
-                      ),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
 }

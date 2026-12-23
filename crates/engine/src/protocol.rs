@@ -446,6 +446,10 @@ pub enum Cmd {
     Focus {
         ch: Option<u16>,
         chs: Option<Vec<serde_json::Value>>,
+        /// The effect that is open, counted from 1. It is read before the
+        /// other effects. 0 when none is open; without it nothing changes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fx: Option<u8>,
     },
     /// The user selected this strip. Clients that follow select it too.
     SelectStrip {
@@ -542,6 +546,10 @@ pub enum Cmd {
     Diagnostics {
         #[serde(default)]
         offset: usize,
+    },
+    /// Start or stop the check of the connected mixer. It only reads.
+    MixerCheck {
+        run: bool,
     },
     /// R2 numbered scene save (`{"cmd":"scene_save","n":1,"name":"Set 1"}`).
     /// Captures the FULL param-plane cache (every catalogue value of every
@@ -729,6 +737,16 @@ pub enum Cmd {
     /// `"strip_params":true`: the client follows `param` and `params` for
     /// strip names, faders and mutes, so it needs no full `state` after such
     /// a write. Every other `state` still arrives.
+    /// `"destination_changes":true`: once a client holds the whole
+    /// `destination_controls`, a change of a few rows arrives as
+    /// `destination_changes` with only those rows. A client that cannot use
+    /// one sends this again and gets the whole `destination_controls`.
+    /// `"binary_outputs":true`: `output_levels` without names arrive as
+    /// binary frames, see [`Event::levels_to_binary`].
+    /// `"joined_params":true`: one text message can hold several `params`
+    /// events, one per line.
+    /// `"quiet":true`: nobody looks at this client now. It gets no meters
+    /// until it sends `"quiet":false`. Everything else still arrives.
     Hello {
         binary_meters: Option<bool>,
         #[serde(default)]
@@ -739,6 +757,14 @@ pub enum Cmd {
         strip_params: Option<bool>,
         #[serde(default)]
         output_levels: Option<bool>,
+        #[serde(default)]
+        destination_changes: Option<bool>,
+        #[serde(default)]
+        binary_outputs: Option<bool>,
+        #[serde(default)]
+        joined_params: Option<bool>,
+        #[serde(default)]
+        quiet: Option<bool>,
     },
     /// Provider-backed complete-block capture or guarded input recall step.
     InputProcessor {
@@ -900,6 +926,7 @@ impl Cmd {
             "disconnect",
             "info",
             "diagnostics",
+            "mixer_check",
             "lan_read",
             "lan_write",
             "mixer_name",
@@ -1104,6 +1131,14 @@ pub struct TopologyFamily {
     /// when all of them have one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connected: Option<usize>,
+    /// Strips with a level of their own, counted from `first`. Absent when
+    /// all of them have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metered: Option<usize>,
+    /// The level of these strips is read after the preamp and before the
+    /// fader. Absent when it is not or the mixer does not say.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub input_level: bool,
 }
 
 /// One `caps.fx` param row (R2): a design FX type's param table entry.
@@ -1148,6 +1183,9 @@ pub struct FxParamCaps {
     pub max: f32,
     pub default: f32,
     pub scale: String,
+    /// The mixer takes whole numbers only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
 }
 
 /// One `caps.fx` FX type row (R2).
@@ -1329,6 +1367,25 @@ pub struct RoutingPlaneCaps {
     /// Why this plane has no destinations on the connected model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
+    /// Every destination takes the same sources. Clients get them once.
+    #[serde(skip)]
+    pub shared_sources: bool,
+    /// The sources of every destination. They replace the ones a destination
+    /// names itself, which older clients read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_groups: Vec<RoutingGroupCaps>,
+}
+
+impl RoutingPlaneCaps {
+    /// The form clients get, without the same list in every destination.
+    pub fn without_repeats(mut self) -> Self {
+        if self.shared_sources {
+            for destination in &mut self.destinations {
+                self.source_groups = std::mem::take(&mut destination.source_groups);
+            }
+        }
+        self
+    }
 }
 
 impl RoutingDestinationCaps {
@@ -1395,6 +1452,17 @@ pub struct DeviceCheck {
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub device: Option<DeviceDesc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MixerCheckResult {
+    pub passed: bool,
+    pub summary: String,
+    /// Functions that may not work, one line each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affected: Vec<String>,
+    /// The text to attach to a report. `None` when the check could not start.
+    pub report: Option<String>,
 }
 
 /// One `scenes` library entry (R2): a numbered slot (`001..` display).
@@ -1509,6 +1577,16 @@ pub enum Event {
         /// Mix buses whose level and mute this client may change.
         #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
         own_mixes: std::collections::BTreeSet<u16>,
+        /// Mixes and effects without a strip that this client may feed, by
+        /// destination key. Only there for a client limited to some strips.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        destinations: Option<std::collections::BTreeSet<String>>,
+        /// As `own_mixes`, for mixes without a strip.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+        own_destinations: std::collections::BTreeSet<String>,
+        /// Strips that this client gets no frames of.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+        hidden_strips: std::collections::BTreeSet<u16>,
     },
     /// Another client selected this strip.
     StripSelected {
@@ -1587,6 +1665,13 @@ pub enum Event {
         epoch: u64,
         controls: Vec<serde_json::Value>,
     },
+    /// Rows of the last `destination_controls` that changed, each with its
+    /// place in that list of `count` rows.
+    DestinationChanges {
+        epoch: u64,
+        count: usize,
+        rows: Vec<(usize, serde_json::Value)>,
+    },
     /// A snapshot means verified provider state, never mere write acceptance.
     /// Errors after dispatch may represent partial writes; no rollback occurs.
     InputProcessorResult {
@@ -1664,6 +1749,10 @@ pub enum Event {
         levels: Vec<Vec<f64>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         reduction_db: Vec<(usize, Vec<f64>)>,
+        /// The name of every row, also when `targets` is not sent. Only for
+        /// the engine, which takes out what a client is not told about.
+        #[serde(skip)]
+        names: std::sync::Arc<Vec<String>>,
     },
     DynamicsMeters {
         frames: Vec<serde_json::Value>,
@@ -1721,10 +1810,17 @@ pub enum Event {
         /// The mixer has controls of its own to browse.
         #[serde(default)]
         console_controls: bool,
+        /// What a page for monitor, talkback and oscillator shows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        monitor_page: Option<openfader_core::shared_controls::MonitorPage>,
         /// Faders on screen are read first, so a client says which with
         /// [`Cmd::Shown`].
         #[serde(default, skip_serializing_if = "is_false")]
         shown_first: bool,
+        /// Optional functions this mixer has. Clients leave out the others.
+        /// Absent from hosts that do not say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        functions: Option<Vec<String>>,
         /// R2 FX family (`slots` + type tables). `#[serde(default)]` so old
         /// `caps` fixtures still parse.
         #[serde(default)]
@@ -1864,6 +1960,12 @@ pub enum Event {
         driver: String,
         data: serde_json::Value,
     },
+    /// Progress of a mixer check. The last one carries the result.
+    MixerCheck {
+        done: usize,
+        total: usize,
+        result: Option<MixerCheckResult>,
+    },
     /// R2 numbered scene library: slots `001..` with names, the current
     /// slot flag and save timestamps. Broadcast after every scene
     /// mutation; unicast in the attach snapshot.
@@ -1973,6 +2075,10 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         destinations: Vec<PatchEntry>,
         patches: Vec<PatchEntry>,
+        /// The socket behind each input source, by source group. Empty names are
+        /// not known.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        sockets: BTreeMap<String, Vec<String>>,
     },
     /// Pending local values for review. The legacy confirmation cannot
     /// authorize writes to a connected mixer.
@@ -2256,6 +2362,7 @@ impl Event {
             Event::LoadProgress { .. } => "load_progress",
             Event::NativeControlsInvalidated { .. } => "native_controls_invalidated",
             Event::DestinationControls { .. } => "destination_controls",
+            Event::DestinationChanges { .. } => "destination_changes",
             Event::InputProcessorResult { .. } => "input_processor_result",
             Event::FxPresetResult { .. } => "fx_preset_result",
             Event::DestinationControlResult { .. } => "destination_control_result",
@@ -2285,6 +2392,7 @@ impl Event {
             Event::Link { .. } => "link",
             Event::Info { .. } => "info",
             Event::Diagnostics { .. } => "diagnostics",
+            Event::MixerCheck { .. } => "mixer_check",
             Event::MixerNameResult { .. } => "mixer_name_result",
             Event::Scenes { .. } => "scenes",
             Event::LocalLibraryStatus { .. } => "local_library_status",
@@ -2397,10 +2505,88 @@ impl Event {
             _ => None,
         }
     }
+
+    /// [`Event::OutputLevels`] as a compact frame, for a client that asked
+    /// for `binary_outputs`. After the header of [`Event::to_binary`] come
+    /// `u64 epoch, u64 source_generation, u32 age_ms, u32 layout`, then `n`
+    /// rows: `u8` with the number of levels in the low and of reductions in
+    /// the high four bits, the levels as `u16` like those of meters, and the
+    /// reductions as `u16` in 1/100 dB.
+    /// `None` for a frame with names and for anything the layout cannot hold:
+    /// those stay JSON.
+    pub fn levels_to_binary(&self, seq: u32, t_ms: u32) -> Option<Vec<u8>> {
+        let Event::OutputLevels {
+            epoch,
+            source_generation,
+            age_ms,
+            layout,
+            targets: None,
+            levels,
+            reduction_db,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let n = u16::try_from(levels.len()).ok()?;
+        let mut out = Vec::with_capacity(BIN_HEADER_LEN + 24 + levels.len() * 7);
+        out.push(BIN_TYPE_OUTPUTS);
+        out.push(BIN_VERSION);
+        out.extend_from_slice(&n.to_le_bytes());
+        out.extend_from_slice(&seq.to_le_bytes());
+        out.extend_from_slice(&t_ms.to_le_bytes());
+        out.extend_from_slice(&epoch.to_le_bytes());
+        out.extend_from_slice(&source_generation.to_le_bytes());
+        for number in [*age_ms, *layout] {
+            out.extend_from_slice(&u32::try_from(number).ok()?.to_le_bytes());
+        }
+        let mut reductions = reduction_db.iter().peekable();
+        for (i, row) in levels.iter().enumerate() {
+            let db = reductions
+                .next_if(|(at, _)| *at == i)
+                .map(|(_, db)| db.as_slice());
+            if row.len() > 15 || db.is_some_and(|db| db.is_empty() || db.len() > 15) {
+                return None;
+            }
+            let db = db.unwrap_or_default();
+            out.push((row.len() as u8) | ((db.len() as u8) << 4));
+            for level in row {
+                out.extend_from_slice(&level_to_u16(*level as f32).to_le_bytes());
+            }
+            for db in db {
+                let hundredths = (db.max(0.0) * 100.0).round().min(f64::from(u16::MAX));
+                out.extend_from_slice(&(hundredths as u16).to_le_bytes());
+            }
+        }
+        // A reduction that belongs to no row would be lost.
+        reductions.next().is_none().then_some(out)
+    }
 }
 
-/// One engine-to-mailbox frame: the typed [`Event`] plus its wire JSON
-/// serialized exactly once at broadcast time.
+/// The wire JSON of an event, made when somebody first reads it and then
+/// shared. Most meter frames leave as binary and never need the text.
+#[derive(Debug, Clone)]
+pub struct WireJson {
+    event: std::sync::Arc<Event>,
+    text: std::sync::Arc<std::sync::OnceLock<String>>,
+}
+
+impl std::ops::Deref for WireJson {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.text.get_or_init(|| self.event.to_json())
+    }
+}
+
+impl std::fmt::Display for WireJson {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self)
+    }
+}
+
+/// One engine-to-mailbox frame: the typed [`Event`] plus its wire JSON,
+/// serialized at most once.
 ///
 /// `broadcast` builds one `SharedEvent` per event and hands an `Arc` clone
 /// to every client's mailbox, so N clients share one `serde_json` run and
@@ -2417,17 +2603,20 @@ pub struct SharedEvent {
     /// The typed event (shared: cloning this is one `Arc` bump, never a
     /// deep clone of the level/bin/holdings vectors).
     pub event: std::sync::Arc<Event>,
-    /// `event.to_json()` computed once in [`SharedEvent::new`].
-    pub json: std::sync::Arc<str>,
+    /// `event.to_json()`, computed once for every client that reads it.
+    pub json: WireJson,
 }
 
 impl SharedEvent {
-    /// Wrap `event`, serializing its wire JSON once.
+    /// Wrap `event` for every client.
     pub fn new(event: Event) -> Self {
-        let json: std::sync::Arc<str> = event.to_json().into();
+        let event = std::sync::Arc::new(event);
         Self {
-            event: std::sync::Arc::new(event),
-            json,
+            json: WireJson {
+                event: std::sync::Arc::clone(&event),
+                text: Default::default(),
+            },
+            event,
         }
     }
 
@@ -2637,6 +2826,7 @@ pub fn is_false(v: &bool) -> bool {
 pub const BIN_TYPE_METERS: u8 = 1;
 pub const BIN_TYPE_GR: u8 = 2;
 pub const BIN_TYPE_TAPS: u8 = 3;
+pub const BIN_TYPE_OUTPUTS: u8 = 4;
 /// Binary meter frame layout version (bump on any layout change).
 pub const BIN_VERSION: u8 = 1;
 /// Binary meter frame header length in bytes

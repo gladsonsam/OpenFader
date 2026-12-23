@@ -56,62 +56,72 @@ class _GroupLevelsState extends State<_GroupLevels> {
         : 'Move inputs ${_amount(selected)}';
     return Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
       children: [
         if (capture.moves.isNotEmpty)
-          Row(
+          ConsoleSections(
             children: [
-              if (capture.canMute)
-                ConsoleIconButton(
-                  label: 'Preview input mute on all mixes',
-                  selected: mute,
-                  onPressed: dragging
-                      ? null
-                      : () => setState(() {
-                          mute = !mute;
-                          choice = null;
-                        }),
-                  child: Icon(
-                    Icons.volume_off_outlined,
-                    size: 20,
-                    color: mute ? colors.mute : colors.mutedText,
-                  ),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceMd,
+                  vertical: AppDesign.spaceXs,
                 ),
-              Expanded(
-                child: Semantics(
-                  label: 'Preview input levels and post-fader sends',
-                  child: Slider(
-                    value: position.toDouble(),
-                    max: capture.moves.length.toDouble(),
-                    divisions: capture.moves.length,
-                    label: _amount(selected),
-                    semanticFormatterCallback: (v) => _amount(_choice(v.round())),
-                    activeColor: mute ? colors.mutedText : colors.accent,
-                    inactiveColor: colors.control,
-                    onChangeStart: (_) => setState(() => dragging = true),
-                    onChanged: (v) => setState(() {
-                      mute = false;
-                      choice = _choice(v.round());
-                    }),
-                    onChangeEnd: (_) => setState(() => dragging = false),
-                  ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ConsoleSlider(
+                      headed: true,
+                      label: 'Level',
+                      semanticLabel:
+                          'Preview input levels and post-fader sends',
+                      text: _amount(selected),
+                      format: (v) => _amount(_choice(v.round())),
+                      value: position.toDouble(),
+                      min: 0,
+                      max: capture.moves.length.toDouble(),
+                      increment: 1 / capture.moves.length,
+                      fillFromStart: true,
+                      resetValue: zero.toDouble(),
+                      onChanged: (v) => setState(() {
+                        dragging = true;
+                        mute = false;
+                        choice = _choice(v.round());
+                      }),
+                      onChangeEnd: (_) => setState(() => dragging = false),
+                    ),
+                    if (capture.canMute)
+                      ConsoleSwitchRow(
+                        label: 'Mute in all mixes',
+                        semanticLabel: 'Preview input mute on all mixes',
+                        value: mute,
+                        onChanged: dragging
+                            ? null
+                            : (on) => setState(() {
+                                mute = on;
+                                choice = null;
+                              }),
+                      ),
+                  ],
                 ),
               ),
             ],
           ),
-        SizedBox(
-          width: double.infinity,
-          child: ConsoleButton(
-            key: ValueKey((capture, mute, selected)),
-            label: label,
-            variant: !enabled ? ConsoleButtonVariant.secondary : mute ? ConsoleButtonVariant.destructive : ConsoleButtonVariant.primary,
-            onPressed: !enabled
-                ? null
-                : () {
-                    if (!widget.busy && !dragging && choice == selected && (mute || selected != null)) {
-                      widget.onApply(capture, selected);
-                    }
-                  },
-          ),
+        ConsoleKey(
+          key: ValueKey((capture, mute, selected)),
+          label: label,
+          expand: true,
+          on: enabled && !mute,
+          tone: ConsoleKeyTone.accent,
+          foreground: enabled && mute ? colors.readable(colors.mute) : null,
+          onPressed: !enabled
+              ? null
+              : () {
+                  if (!widget.busy && !dragging && choice == selected && (mute || selected != null)) {
+                    widget.onApply(capture, selected);
+                  }
+                },
         ),
       ],
     );
@@ -124,7 +134,7 @@ class _GroupLevelsState extends State<_GroupLevels> {
     final moved = to != row.fader;
     final newlyMuted = muted && !row.muted;
     final accent = newlyMuted
-        ? colors.mute
+        ? colors.readable(colors.mute)
         : moved
         ? colors.accent
         : colors.text;
@@ -135,7 +145,10 @@ class _GroupLevelsState extends State<_GroupLevels> {
     return Semantics(
       label: '$title, ${row.source}${row.muted ? ', muted' : ''}',
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppDesign.spaceMd,
+          vertical: AppDesign.spaceSm,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -143,13 +156,13 @@ class _GroupLevelsState extends State<_GroupLevels> {
               children: [
                 if (capture.menu.pair(row.key) != null)
                   Padding(
-                    padding: const EdgeInsets.only(right: 5),
-                    child: Icon(Icons.link, size: 16, color: colors.accent, semanticLabel: 'Linked'),
+                    padding: const EdgeInsets.only(right: AppDesign.spaceXs),
+                    child: Icon(Icons.link, size: AppDesign.removeIconSize, color: colors.accent, semanticLabel: 'Linked'),
                   ),
                 if (row.muted)
                   Padding(
-                    padding: const EdgeInsets.only(right: 5),
-                    child: Icon(Icons.volume_off_outlined, size: 16, color: colors.mute),
+                    padding: const EdgeInsets.only(right: AppDesign.spaceXs),
+                    child: Icon(Icons.volume_off_outlined, size: AppDesign.removeIconSize, color: colors.readable(colors.mute)),
                   ),
                 Expanded(
                   flex: moved ? 2 : 3,
@@ -162,7 +175,7 @@ class _GroupLevelsState extends State<_GroupLevels> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: AppDesign.spaceSm),
                 Flexible(
                   flex: moved ? 3 : 2,
                   child: Align(
@@ -182,16 +195,16 @@ class _GroupLevelsState extends State<_GroupLevels> {
                           ),
                           if (moved || newlyMuted) ...[
                             Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 5),
+                              padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
                               child: Icon(
                                 Icons.arrow_forward,
-                                size: 14,
+                                size: AppDesign.removeIconSize,
                                 color: colors.mutedText,
                                 semanticLabel: 'to',
                               ),
                             ),
                             if (newlyMuted)
-                              Icon(Icons.volume_off, size: 17, color: accent, semanticLabel: 'Muted')
+                              Icon(Icons.volume_off, size: AppDesign.removeIconSize, color: accent, semanticLabel: 'Muted')
                             else
                               Text(
                                 to.label,
@@ -205,7 +218,7 @@ class _GroupLevelsState extends State<_GroupLevels> {
                 ),
               ],
             ),
-            const SizedBox(height: 7),
+            const SizedBox(height: AppDesign.spaceSm),
             SizedBox(
               height: 5,
               child: LayoutBuilder(
@@ -253,39 +266,33 @@ class _GroupLevelsState extends State<_GroupLevels> {
   Widget build(BuildContext context) {
     final colors = ConsolePalette.of(context), receipt = widget.receipt;
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
       children: [
-        Expanded(
-          child: ConsoleMoreBelow(child: ListView.builder(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            itemCount: capture.members.length,
-            itemBuilder: (_, index) => _member(index, colors),
-          )),
+        _GroupList(
+          count: capture.members.length,
+          row: (_, index) => _member(index, colors),
         ),
         if (!widget.busy)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
-            child: receipt == null
-                ? _adjust(colors)
-                : Row(
-                    children: [
-                      Expanded(
-                        child: ConsoleButton(
-                          label: 'Restore',
-                          icon: Icons.undo,
-                          onPressed: () => widget.finish(true),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: ConsoleButton(
-                          label: 'Keep',
-                          variant: ConsoleButtonVariant.primary,
-                          onPressed: () => widget.finish(false),
-                        ),
-                      ),
-                    ],
-                  ),
-          ),
+          if (receipt == null)
+            _adjust(colors)
+          else
+            ConsoleKeys(
+              children: [
+                ConsoleKey(
+                  expand: true,
+                  label: 'Restore',
+                  icon: Icons.undo,
+                  onPressed: () => widget.finish(true),
+                ),
+                ConsoleKey(
+                  expand: true,
+                  label: 'Keep',
+                  icon: Icons.check,
+                  onPressed: () => widget.finish(false),
+                ),
+              ],
+            ),
       ],
     );
   }

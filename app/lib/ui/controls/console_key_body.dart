@@ -105,11 +105,8 @@ class _ConsoleKeyBodyState extends State<ConsoleKeyBody> {
             child: Center(
               widthFactor: 1,
               heightFactor: 1,
-              child: AnimatedDefaultTextStyle(
+              child: DefaultTextStyle.merge(
                 style: widget.textStyle.copyWith(color: widget.skin.text),
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : ConsoleMotion.state,
                 child: widget.child,
               ),
             ),
@@ -152,12 +149,9 @@ class _FlatKeyPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final shade = fill.computeLuminance() < .05
-        ? const Color(0xffffffff)
-        : const Color(0xff000000);
     canvas.drawRRect(
       corners.toRRect(Offset.zero & size),
-      Paint()..color = pressed ? Color.lerp(fill, shade, .15)! : fill,
+      Paint()..color = pressed ? RubberKeyPainter.pressedFill(fill) : fill,
     );
   }
 

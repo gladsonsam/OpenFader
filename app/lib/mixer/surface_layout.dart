@@ -5,14 +5,16 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'custom_buttons.dart';
 import 'strip_layout.dart';
 
-/// Keys for the toolbar and the sidebar. All but [tools] are also in Tools, so
-/// one that is in neither place is not lost.
+/// Keys for the toolbar and the sidebar. What they open is also in Tools, in
+/// Settings or on the page it is for, so one that is in neither bar is not
+/// lost.
 enum BarItem {
   solo('Clear solos', 'Solo off'),
   effects('Effects'),
   settings('Settings'),
   tools('Tools'),
   meters('Meters'),
+  monitor('Monitor'),
   scenes('Scenes'),
   routing('Routing'),
   recorder('Recorder'),
@@ -22,7 +24,7 @@ enum BarItem {
   channels('Several channels', 'Several'),
   setups('Setups'),
   connections('Connections', 'Connect'),
-  layout('Edit layout', 'Layout');
+  layout('Edit mixer', 'Edit');
 
   final String label;
   final String? _short;
@@ -37,7 +39,7 @@ enum BarItem {
         ?values.where((v) => v.name == name).firstOrNull,
   ];
 
-  /// The first [room] of [items]. The rest is in Tools, which always stays.
+  /// The first [room] of [items]. Tools always stays.
   static List<BarItem> fit(List<BarItem> items, int room) {
     if (items.length <= room) return items;
     final first = items.take(room).toList();
@@ -85,7 +87,6 @@ class SurfaceLayout {
   final int width;
   final List<String> pins;
   final bool groups;
-  final bool filters;
 
   /// Where pages without a place in [pageOrder] go.
   final bool layersFirst;
@@ -108,6 +109,9 @@ class SurfaceLayout {
 
   /// Channels a musician does not see, for each mix. New ones show up.
   final Map<String, List<String>> unseen;
+
+  /// The channel of the musician, for each mix. Empty for none of them.
+  final Map<String, String> me;
   static const defaultToolbar = [
     BarItem.effects,
     BarItem.settings,
@@ -116,7 +120,7 @@ class SurfaceLayout {
   static const defaultSidebar = [BarItem.solo];
 
   /// What the toolbar holds. Without a sidebar it takes those keys as well,
-  /// once they were placed by hand. Until then it has Tools, with all of them.
+  /// once they were placed by hand. Until then it has Tools.
   List<BarItem> bar({required bool rail}) => rail
       ? toolbar
       : barsChosen
@@ -127,7 +131,6 @@ class SurfaceLayout {
     this.width = 0,
     this.pins = const [],
     this.groups = true,
-    this.filters = true,
     this.layersFirst = false,
     this.pageOrder = const [],
     this.sections = RailSection.values,
@@ -139,13 +142,13 @@ class SurfaceLayout {
     this.barsChosen = false,
     this.buttons = const [],
     this.unseen = const {},
+    this.me = const {},
   });
 
   SurfaceLayout copyWith({
     int? width,
     List<String>? pins,
     bool? groups,
-    bool? filters,
     List<String>? pageOrder,
     List<RailSection>? sections,
     bool? railLeft,
@@ -156,11 +159,11 @@ class SurfaceLayout {
     bool? barsChosen,
     List<CustomButton>? buttons,
     Map<String, List<String>>? unseen,
+    Map<String, String>? me,
   }) => SurfaceLayout(
     width: width ?? this.width,
     pins: pins ?? this.pins,
     groups: groups ?? this.groups,
-    filters: filters ?? this.filters,
     layersFirst: layersFirst,
     pageOrder: pageOrder ?? this.pageOrder,
     sections: sections ?? this.sections,
@@ -172,13 +175,13 @@ class SurfaceLayout {
     barsChosen: barsChosen ?? this.barsChosen,
     buttons: buttons ?? this.buttons,
     unseen: unseen ?? this.unseen,
+    me: me ?? this.me,
   );
 
   Map<String, Object> toJson() => {
     'width': width,
     'pins': pins,
     'groups': groups,
-    'filters': filters,
     'layersFirst': layersFirst,
     'pageOrder': pageOrder,
     'sections': [for (final section in sections) section.name],
@@ -191,6 +194,7 @@ class SurfaceLayout {
     if (buttons.isNotEmpty)
       'buttons': [for (final button in buttons) button.toJson()],
     if (unseen.isNotEmpty) 'unseen': unseen,
+    if (me.isNotEmpty) 'me': me,
   };
 
   factory SurfaceLayout.fromJson(Map data) {
@@ -214,7 +218,6 @@ class SurfaceLayout {
             })
           : const [],
       groups: data['groups'] != false,
-      filters: data['filters'] != false,
       layersFirst: data['layersFirst'] == true,
       pageOrder: order is List
           ? List.unmodifiable(order.whereType<String>().toSet())
@@ -245,6 +248,11 @@ class SurfaceLayout {
           for (final MapEntry(:key, :value) in unseen.entries)
             if (key is String && value is List)
               key: List.unmodifiable(value.whereType<String>().toSet()),
+      },
+      me: {
+        if (data['me'] case final Map me)
+          for (final MapEntry(:key, :value) in me.entries)
+            if (key is String && value is String) key: value,
       },
     );
   }

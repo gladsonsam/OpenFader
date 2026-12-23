@@ -1,5 +1,4 @@
 //! Generated node-path tables for X32 native scene/routing archives.
-//! Source: protocol reference node table sc_node/ro_node (independent emulator reference).
 //! Paths are verbatim desk node addresses used with /node reads and `/` writes.
 //! Channel/FX preset templates mirror X32GetLib.c PComList/PCfxList.
 

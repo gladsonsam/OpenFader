@@ -31,6 +31,10 @@ class _LocalEditorState extends State<_LocalEditor> {
   bool saving = false;
   String? notice;
 
+  /// Rows the list has shown. They stay while it is open, so that nothing
+  /// moves under a finger.
+  final _listed = <String>{};
+
   @override
   void dispose() {
     name.dispose();
@@ -64,7 +68,7 @@ class _LocalEditorState extends State<_LocalEditor> {
   Future<void> _save({bool remove = false}) async {
     if (saving || (!remove && !valid)) return;
     final target = widget.target;
-    FocusScope.of(context).unfocus();
+    dropFieldFocus(context);
     if (remove) {
       if (target == null) return;
       final ok = await showConsoleConfirmation(
@@ -114,182 +118,140 @@ class _LocalEditorState extends State<_LocalEditor> {
   Widget build(BuildContext context) {
     final colors = ConsolePalette.of(context);
     final menu = widget.menu;
-    final keys = menu.unitKeys({...menu.identities.keys, ...chosen});
+    // An input that cannot join is left out, unless it is in the group.
+    final keys = [
+      for (final key in menu.unitKeys({...menu.identities.keys, ...chosen}))
+        if (_listed.contains(key) ||
+            menu.unit(key).any(chosen.contains) ||
+            _available(key))
+          key,
+    ];
+    _listed.addAll(keys);
     final selectedKeys = chosen.toList(growable: false);
     final reason = widget.store.processorGroups.unavailable(menu, selectedKeys);
     final warning = notice ??
         (changed.isNotEmpty
             ? 'Links changed. Clear highlighted inputs'
-            : chosen.length >= 2 && reason != null ? _thresholdLabel(reason) : null);
+            : null);
     return PopScope(
       canPop: !saving,
-      child: Column(
+      child: ConsoleToolPanelBody(
+        title:
+            '${widget.target == null ? 'New group' : 'Edit group'} · '
+            '${chosen.length} / ${menu.maxMembers}',
+        busy: saving,
+        end: ConsoleIconButton(
+          label: 'Cancel',
+          onPressed: saving ? null : widget.cancel,
+          child: const Icon(Icons.close),
+        ),
+        keys: _keys(colors, selectedKeys, reason),
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    widget.target == null ? 'New group' : 'Edit group',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: mixerType(context, 16, weight: FontWeight.w600),
-                  ),
-                ),
-                Text(
-                  '${chosen.length} / ${menu.maxMembers}',
-                  style: mixerType(context, 13, color: chosen.length < 2 ? colors.mutedText : colors.accent),
-                ),
-                ConsoleIconButton(
-                  label: 'Cancel',
-                  onPressed: saving ? null : widget.cancel,
-                  child: const Icon(Icons.close, size: 20),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-            child: TextField(
-              controller: name,
-              enabled: !saving,
-              maxLength: 48,
-              textInputAction: TextInputAction.done,
-              onChanged: (_) => setState(() => notice = null),
-              decoration: const InputDecoration(hintText: 'Group name', counterText: '', isDense: true),
-            ),
-          ),
-          if (warning != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Semantics(
-                liveRegion: true,
-                child: Text(
-                  warning,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: mixerType(context, 13, color: colors.amber),
-                ),
+          ConsoleSections(
+            children: [
+              ConsoleFieldRow(
+                label: 'Name',
+                hint: 'Group name',
+                controller: name,
+                enabled: !saving,
+                maxLength: 48,
+                onChanged: (_) => setState(() => notice = null),
               ),
-            ),
-          Expanded(
-            child: ConsoleMoreBelow(child: ListView.builder(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              itemCount: keys.length,
-              itemBuilder: (context, index) {
-                final key = keys[index], unit = menu.unit(key);
-                final selected = unit.any(chosen.contains), allowed = _available(key);
-                final stale = changed.contains(key);
-                final room = chosen.length + unit.length <= menu.maxMembers;
-                final enabled = !saving && (selected || room && allowed);
-                final color = !allowed || stale
-                    ? colors.amber
-                    : selected
-                    ? colors.accent
-                    : colors.mutedText;
-                return Semantics(
-                  checked: selected,
-                  label: stale ? 'Remove changed inputs' : null,
-                  enabled: enabled,
-                  child: Ink(
+            ],
+          ),
+          _GroupList(
+            count: keys.length,
+            row: (context, index) {
+                  final key = keys[index], unit = menu.unit(key);
+                  final selected = unit.any(chosen.contains), allowed = _available(key);
+                  final stale = changed.contains(key);
+                  final room = chosen.length + unit.length <= menu.maxMembers;
+                  final enabled = !saving && (selected || room && allowed);
+                  return ConsoleCheckRow(
                     key: ValueKey(key),
-                    decoration: BoxDecoration(
-                      color: selected ? colors.selected : colors.panel,
-                      borderRadius: AppDesign.radius,
-                    ),
-                    child: InkWell(
-                      borderRadius: AppDesign.radius,
-                      onTap: !enabled
-                          ? null
-                          : () => setState(() {
-                              if (selected) {
-                                chosen.removeAll(unit);
-                                changed.remove(key);
-                              } else if (chosen.length + unit.length <= menu.maxMembers && _available(key)) {
-                                chosen.addAll(unit);
-                              }
-                              notice = null;
-                            }),
-                      child: SizedBox(
-                        height: 46,
-                        child: Row(
-                          children: [
-                            const SizedBox(width: 10),
-                            Icon(
-                              stale
-                                  ? Icons.remove_circle_outline
-                                  : !allowed
-                                  ? Icons.lock_outline
-                                  : selected
-                                  ? Icons.check_circle
-                                  : Icons.circle_outlined,
-                              size: 19,
-                              color: color,
-                            ),
-                            const SizedBox(width: 12),
-                            if (unit.length > 1)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 6),
-                                child: Icon(Icons.link, color: color, size: 17, semanticLabel: 'Linked'),
-                              ),
-                            Expanded(
-                              child: Text(
-                                menu.unitLabel(key),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: mixerType(
-                                  context,
-                                  14,
-                                  color: enabled ? colors.text : colors.mutedText,
-                                ),
-                              ),
-                            ),
-                          ],
+                    label: menu.unitLabel(key),
+                    semanticLabel: stale ? 'Remove changed inputs' : null,
+                    checked: selected,
+                    icon: stale || selected && !allowed
+                        ? Icons.remove_circle_outline
+                        : null,
+                    iconColor: stale || selected && !allowed
+                        ? colors.amber
+                        : null,
+                    onTap: !enabled
+                        ? null
+                        : () => setState(() {
+                            if (selected) {
+                              chosen.removeAll(unit);
+                              changed.remove(key);
+                            } else if (chosen.length + unit.length <= menu.maxMembers && _available(key)) {
+                              chosen.addAll(unit);
+                            }
+                            notice = null;
+                          }),
+                    marks: [
+                      if (unit.length > 1)
+                        Icon(
+                          Icons.link,
+                          size: AppDesign.iconSize,
+                          color: selected ? colors.accent : colors.mutedText,
+                          semanticLabel: 'Linked',
                         ),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            )),
+                    ],
+                  );
+            },
           ),
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Row(
-              children: [
-                if (widget.target != null) ...[
-                  ConsoleIconButton(
-                    label: 'Delete group',
-                    onPressed: saving ? null : () => _save(remove: true),
-                    child: Icon(Icons.delete_outline, color: colors.mute, size: 20),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                if (chosen.length >= 2) ...[
-                  Expanded(
-                    child: ConsoleButton(
-                      label: 'Thresholds',
-                      onPressed: !saving && changed.isEmpty && reason == null
-                          ? () => widget.thresholds(selectedKeys)
-                          : null,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: ConsoleButton(
-                    label: chosen.length < 2 ? 'Select two inputs' : 'Save',
-                    variant: valid && !saving ? ConsoleButtonVariant.primary : ConsoleButtonVariant.secondary,
-                    onPressed: valid && !saving ? _save : null,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          if (warning != null) _GroupNote(warning),
         ],
       ),
     );
   }
+
+  List<Widget> _keys(
+    ConsolePalette colors,
+    List<String> selected,
+    String? reason,
+  ) => [
+    if (widget.target != null)
+      ConsoleKey(
+        expand: true,
+        label: 'Delete',
+        foreground: colors.readable(colors.mute),
+        onPressed: saving ? null : () => _save(remove: true),
+      ),
+    // Otherwise always there, so the keys keep their places.
+    if (reason != ProcessorGroupStore.none)
+      ConsoleKey(
+        expand: true,
+        label: 'Thresholds',
+        horizontalPadding: AppDesign.spaceXs,
+        onPressed:
+            !saving && chosen.length >= 2 && changed.isEmpty && reason == null
+            ? () => widget.thresholds(selected)
+            : null,
+        unavailableReason: saving
+            ? null
+            : chosen.length < 2
+            ? 'Choose at least two inputs'
+            : changed.isNotEmpty
+            ? 'Clear the changed inputs first'
+            : reason,
+      ),
+    ConsoleKey(
+      expand: true,
+      label: 'Save',
+      on: true,
+      tone: ConsoleKeyTone.accent,
+      onPressed: valid && !saving ? _save : null,
+      unavailableReason: saving
+          ? null
+          : name.text.trim().isEmpty
+          ? 'Name the group first'
+          : chosen.length < 2
+          ? 'Choose at least two inputs'
+          : changed.isNotEmpty
+          ? 'Clear the changed inputs first'
+          : 'A chosen input is not available',
+    ),
+  ];
 }

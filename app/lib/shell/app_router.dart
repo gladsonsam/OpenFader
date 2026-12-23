@@ -5,7 +5,6 @@
 // Stats frames are not yet parsed into EngineState.
 library;
 
-import '../core/native_library_policy.dart';
 import '../core/plain_error.dart';
 import '../boot/host_transport.dart';
 import '../core/app_window.dart';
@@ -15,6 +14,7 @@ import '../boot/browser_session.dart';
 import '../boot/desktop_host.dart';
 import '../boot/remote_host.dart';
 import '../desktop/desktop_integration.dart';
+import '../desktop/page_windows.dart';
 import '../ui/console.dart';
 
 import 'dart:async';
@@ -30,9 +30,13 @@ import '../mixer/geometry.dart';
 
 import '../engine.dart';
 import '../ffi_engine.dart';
+import '../mixer/components/custom_button.dart'
+    show buttonActionOn, runButtonAction;
+import '../mixer/components/midi_sheet.dart';
 import '../mixer/components/talkback_key.dart';
 import '../mixer/components/meter.dart';
 import '../mixer/components/bar_keys.dart';
+import '../mixer/components/channel_choice.dart' show SharedSettingsBar;
 import '../mixer/components/toolbar.dart';
 import '../mixer/surface_layout.dart' show BarItem;
 import '../widgets/feedback_eq.dart';
@@ -53,7 +57,7 @@ import '../screens/channel_names.dart';
 import '../screens/output_processing.dart';
 import '../mixer/components/banks.dart';
 import '../mixer/components/layout_panel.dart'
-    show MonitorChannelsButton, cancelLayoutEdit, showMixerPages;
+    show MonitorChannelsButton, cancelLayoutEdit;
 import '../mixer/components/rail.dart';
 import '../mixer/components/strip.dart';
 import '../screens/channel_toolbar.dart';
@@ -62,8 +66,10 @@ import '../screens/debug.dart';
 import '../screens/console_controls.dart';
 import '../screens/fx.dart';
 import '../screens/join_dialog.dart';
+import '../core/join_host.dart' show StripsAsked;
 import '../screens/join_host.dart';
 import '../screens/meters.dart';
+import '../screens/monitor.dart';
 import '../screens/start.dart';
 import '../screens/personal_mix.dart';
 import 'personal_mix_store.dart';
@@ -82,11 +88,14 @@ import '../screens/settings.dart';
 import 'connection_store.dart';
 import 'last_view.dart';
 import 'last_view_screen.dart';
+import '../mixer/components/bar_status.dart';
 import 'routing_store.dart';
 import 'scenes_store.dart';
 import 'layout_file_store.dart';
 import 'settings_store.dart';
+import 'monitor_store.dart';
 import 'button_targets.dart';
+import 'closed_keys.dart';
 import 'fx_store.dart';
 import 'join_host_store.dart';
 import 'debug_store.dart';
@@ -109,9 +118,10 @@ enum AppTab {
   mixer('Mixer'),
   recorder('Recorder'),
   meters('Meters'),
+  monitor('Monitor'),
   channel('Channel'),
   scenes('Scenes'),
-  fx('FX'),
+  fx('Effects'),
   routing('Routing'),
   names('Channel names'),
   connect('Connection'),
@@ -143,11 +153,11 @@ class AppShell extends StatefulWidget {
   final LastView? lastView;
 
   /// Set when the page above the shell shows [lastView]. It takes the view
-  /// away when this becomes null.
-  final ValueNotifier<LastViewNote?>? lastViewNote;
+  /// away when this says nothing any more.
+  final BarStatusSource? viewStatus;
 
-  /// What the page before this one said over [lastView]. It goes on.
-  final LastViewNote? firstNote;
+  /// How far the page before this one was with the same view.
+  final double progress;
 
   const AppShell({
     super.key,
@@ -159,8 +169,8 @@ class AppShell extends StatefulWidget {
     this.connection,
     this.views,
     this.lastView,
-    this.lastViewNote,
-    this.firstNote,
+    this.viewStatus,
+    this.progress = 0,
   });
 
   @override
@@ -201,6 +211,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return;
     }
     _channelFocusTarget = target;
+    if (_tab == AppTab.channel) _rememberPage();
     _channelFocus.value = null;
   }
 
@@ -216,6 +227,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final ShellRoutingStore _routing;
   late final ShellScenesStore _scenes;
   late final ShellSettingsStore _settings;
+  late final ShellMonitorStore _monitor;
   late final ShellFxStore _fx;
   late final ShellDebugStore _debug;
   late final ShellConsoleControlsStore _consoleControls;
@@ -228,15 +240,30 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// The recorder track of the open channel, where it can have plugins.
   final _pluginTrack = ValueNotifier<int?>(null);
   ShellJoinHostStore? _joinHost;
+
+  /// The windows that show one page each, next to this one.
+  PageWindows? _pageWindows;
   bool _desktopQuitting = false;
 
   /// The mixer from memory, while the real one is not there.
   LastView? _lastView;
   late final LastViewRecorder _views;
-  late final _ownNote = ValueNotifier<LastViewNote?>(widget.firstNote);
-  final _opened = Stopwatch()..start();
-  late ValueNotifier<LastViewNote?> _viewNote =
-      widget.lastViewNote ?? _ownNote;
+  late final _ownStatus = BarStatusSource(
+    widget.lastView == null || widget.viewStatus != null
+        ? null
+        : BarStatus(name: _viewName),
+  )..advance(widget.progress);
+  late BarStatusSource _viewStatus = widget.viewStatus ?? _ownStatus;
+
+  /// What has been read of the page that waits under the view.
+  ({bool read, double part}) _page = (read: false, part: 0);
+
+  /// The mix and the page to go on with once a view from the last time is
+  /// replaced by the mixer.
+  late String? _mixBefore = widget.lastView?.personal.active != false
+      ? null
+      : widget.lastView!.store.selectedMixId;
+  String? _pageAfter;
 
   /// How this device mixed on its host before. Null once the host has said
   /// what it may do now.
@@ -296,10 +323,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _joinHost = ShellJoinHostStore(
         host,
         hostComputerName,
-        (key) => widget.store.engine.strips
-            .where((strip) => strip.key == key)
-            .firstOrNull
-            ?.name,
+        (key) =>
+            widget.store.engine.strips
+                .where((strip) => strip.key == key)
+                .firstOrNull
+                ?.name ??
+            widget.store.mixName(key),
         widget.store.isPersonalMix,
         widget.store.mixMembers,
       );
@@ -320,8 +349,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _personalMix = ShellPersonalMixStore(widget.store);
     _conn = widget.connection ?? ShellConnectionStore(widget.store);
     _views = widget.views ?? LastViewRecorder(widget.store);
-    if ((widget.api, widget.lastView) case (final RemoteHost remote, _?)) {
-      _hostRole = PrefsService.instance.lastRole('${remote.endpoint}');
+    if (widget.api case final RemoteHost remote) {
+      final role = PrefsService.instance.lastRole('${remote.endpoint}');
+      if (role.isNotEmpty || widget.lastView != null) _hostRole = role;
     }
     _conn.addListener(_followView);
     _conn.loadProgress.addListener(_updateViewNote);
@@ -329,11 +359,26 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _routing = ShellRoutingStore(widget.store);
     _scenes = ShellScenesStore(widget.store);
     _settings = ShellSettingsStore(widget.store);
+    _monitor = ShellMonitorStore(widget.store, _settings);
     _fx = ShellFxStore(widget.store);
     _mixer = MixerController(
       widget.store,
       buttonTargets: ShellButtonTargets(_fx, _scenes),
     );
+    _mixer.onShowMixer = () {
+      if (mounted && _tab != AppTab.mixer) _go(AppTab.mixer);
+    };
+    _mixer.midi
+      ..actionState = ((action) => buttonActionOn(_mixer, action))
+      ..onAction = (action) {
+        if (mounted && ModalRoute.of(context)?.isCurrent != false) {
+          unawaited(runButtonAction(context, _mixer, action));
+        }
+      };
+    if (host is DesktopHost && PageWindows.supported) {
+      _pageWindows = PageWindows(onAsked: _showAsked);
+      _mixer.onOpenWindow = _openPageWindow;
+    }
     _sharedSelection = SharedSelection(
       widget.store,
       _mixer,
@@ -346,6 +391,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     PrefsService.instance.addListener(_onPrefs);
     // Single shared ticker: the only poll loop in the app because pages own no timer.
 
+    _conn.page = _loadedPage;
+    _views.absentKeys = _absentKeys;
     _restartLoop();
     _tick();
     // Auto-reconnect stays off unless the preference enables it.
@@ -361,6 +408,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _coldReconnectEntered = true;
         _showStart = false;
         _resumeRole(prefs.lastMixerAddr);
+        if (_lastView != null) _pageAfter = prefs.lastMixerAddr;
         scheduleMicrotask(_followView);
         return;
       }
@@ -387,7 +435,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<bool> _prepareDesktopQuit() async {
-    _mixer.midi.disarm();
+    _mixer.midi.end();
     try {
       final api = widget.api;
       if (api is HostTransport && api.supportsAdministration) {
@@ -473,6 +521,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _desktopQuitting = true;
         _shellLoop?.cancel();
         _resumeVerdict?.cancel();
+        _pageWindows?.closeAll();
         if (!await _recorder.quitHost()) {
           throw StateError(
             _recorder.error ?? 'The recorder host could not confirm shutdown.',
@@ -547,7 +596,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (!engine.connected || engine.driver == 'sim' || engine.linkIp.isEmpty) {
       return;
     }
-    // The connection card stays until the faders are in.
+    // The row of the mixer shows the progress until its page is complete.
     if (_conn.probing) return;
     if (_conn.canonicalHost(engine.linkIp) == _conn.canonicalHost(addr)) {
       _coldReconnectEntered = true;
@@ -558,10 +607,98 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _showStart = false;
         _resumeRole(addr);
       });
+      // Where the page from memory is on screen, nothing moves.
+      _lastView == null ? _resumePage(addr) : _pageAfter = addr;
     }
   }
 
-  /// The app was closed while mixing. Opening it again goes on the same way,
+  /// The connection that was left for the list of mixers. Opening it again
+  /// asks for the role.
+  int? _leftRun;
+
+  void _enterMixer() {
+    setState(() {
+      _showStart = false;
+      _resumeKnown();
+    });
+    if (_mixerAddr case final addr?) _resumePage(addr);
+  }
+
+  void _resumeKnown() {
+    if (_mixerAddr case final addr?
+        when _choosingRole && _leftRun != _conn.connectionRun) {
+      _resumeRole(addr);
+    }
+  }
+
+  static const _keptPages = {
+    AppTab.mixer,
+    AppTab.recorder,
+    AppTab.meters,
+    AppTab.monitor,
+    AppTab.channel,
+    AppTab.scenes,
+    AppTab.fx,
+    AppTab.routing,
+    AppTab.names,
+    AppTab.consoleControls,
+  };
+
+  void _rememberPage() {
+    final addr = _mixerAddr;
+    if (addr == null ||
+        _showStart ||
+        _personalMix.active ||
+        !widget.store.engine.connected ||
+        _frontOfHouseRun != _conn.connectionRun ||
+        !_keptPages.contains(_tab)) {
+      return;
+    }
+    final page = _tab != AppTab.channel
+        ? _tab.name
+        : widget.store.outputProcessingTarget == null
+        ? '${_tab.name}:${widget.store.stripKey}'
+        : AppTab.mixer.name;
+    final prefs = PrefsService.instance;
+    if (prefs.lastPage(addr) != page) unawaited(prefs.setLastPage(addr, page));
+  }
+
+  /// The page that was open on this mixer. The mixer itself knows its layer.
+  void _resumePage(String addr) {
+    if (_frontOfHouseRun != _conn.connectionRun) return;
+    final saved = PrefsService.instance.lastPage(addr);
+    final name = saved.split(':').first;
+    final tab = _keptPages.where((tab) => tab.name == name).firstOrNull;
+    if (tab == null || _closed(tab)) return;
+    if (tab == AppTab.channel) {
+      final key = saved.substring(name.length).replaceFirst(':', '');
+      final strip = widget.store.engine.strips
+          .where((strip) => strip.key == key)
+          .firstOrNull;
+      if (strip == null) return;
+      _mixer.goTo(strip.ch);
+      if (widget.store.stripKey != key) return;
+    }
+    _go(tab);
+  }
+
+  /// Whether [tab] is a page without a key here.
+  bool _closed(AppTab tab) => switch (tab) {
+    AppTab.recorder => _recorderClosed,
+    AppTab.consoleControls =>
+      widget.store.engine.clientPolicy?.allowsSharedChanges == false,
+    _ =>
+      closedKeys(_mixer, widget.store.blockedAccess)?.contains(switch (tab) {
+            AppTab.fx => BarItem.effects,
+            AppTab.routing => BarItem.routing,
+            AppTab.scenes => BarItem.scenes,
+            AppTab.names => BarItem.names,
+            _ => null,
+          }) ??
+          false,
+  };
+
+  /// This mixer was in use here before. Opening it again goes on the same way,
   /// under this device's access limits as they are now.
   void _resumeRole(String addr) {
     final role = PrefsService.instance.lastRole(addr);
@@ -581,12 +718,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final view = _lastView;
     if (view == null) return;
     _lastView = null;
-    _setViewNote(null);
+    _mixBefore = null;
+    _setViewStatus(null);
     if (mounted) setState(() {});
     unawaited(view.disposeLater());
   }
 
   bool _allRead = false;
+  final _roleWait = Stopwatch();
 
   /// A joined device goes on as before if the host still allows it. What it
   /// may do now comes from the host, never from memory.
@@ -606,11 +745,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _personalMix.enter(choice);
       } else if (!_personalMix.allRead &&
           widget.store.engine.loadProgress?.finished != true &&
-          _viewWait.elapsed < ShellConnectionStore.levelsLimit) {
+          _roleWait.elapsed < ShellConnectionStore.levelsLimit) {
+        _roleWait.start();
         return; // The mixes are not in yet.
       }
     } else if (!asked && !_personalMix.assigned) {
       _frontOfHouseRun = _conn.connectionRun;
+      if (_mixerAddr case final addr? when _lastView == null) _resumePage(addr);
     }
     _hostRole = null;
     // Another choice than before starts from the page that asks for it.
@@ -621,6 +762,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// Keep the view of a mixer that was read, show it when the connection is
   /// lost, and drop it when another mixer answers.
   void _followView() {
+    _resumeMix();
+    _readPage();
     _resumeHostRole();
     _personalMix.follow();
     if (_personalMix.active) _conn.acceptCurrentView();
@@ -646,6 +789,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ..reset();
     } else {
       _viewWait.start();
+      _keepPace();
     }
     if (view != null) {
       final live = !_showStart && !_needsMixer(AppTab.mixer);
@@ -657,6 +801,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 const {'offline', 'disconnected'}.contains(engine.linkState);
       if (live || left || _conn.viewUnavailable || view.contradicts(engine)) {
         _dropView();
+        final page = _pageAfter;
+        _pageAfter = null;
+        // In the same frame, so that nothing is seen of the mixer page.
+        if (live && page != null) _resumePage(page);
       } else {
         _updateViewNote();
       }
@@ -673,6 +821,51 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     unawaited(_showLost(lost.view));
   }
 
+  /// The strips whose previews are in sight on the mixer page.
+  Iterable<int> get _inSight {
+    if (_lastView case final view?) return view.store.stripsOnScreen;
+    final window = WidgetsBinding.instance.platformDispatcher.views.first;
+    final width = window.physicalSize.width / window.devicePixelRatio;
+    return widget.store.engine.strips
+        .take((width / MixerGeometry.maxStripWidth).ceil() * 2)
+        .map((strip) => strip.ch);
+  }
+
+  ({bool read, double part}) _loadedPage() {
+    final strips = [..._inSight];
+    widget.store.showStrips(strips);
+    if (_mixBefore != null) return (read: false, part: 0);
+    return _mixer.pageLoad(
+      personalMix: _personalMix.active,
+      onScreen: strips,
+    );
+  }
+
+  void _readPage() {
+    if (_lastView == null || !_conn.reached) return;
+    _page = _loadedPage();
+  }
+
+  /// The faders go on with the mix that they had.
+  void _resumeMix() {
+    final mix = _mixBefore, store = widget.store;
+    if (mix == null ||
+        !_conn.reached ||
+        !store.engine.capsReady ||
+        _lastView?.contradicts(store.engine) != false) {
+      return;
+    }
+    if (_personalMix.active || mix == store.selectedMixId) {
+      _mixBefore = null;
+    } else if (store.busRows.any((row) => row.id == mix)) {
+      _mixBefore = null;
+      store.selectBus(mix);
+    } else if (store.engine.loadProgress?.levelsReady == true) {
+      // The mixer has no such mix any more.
+      _mixBefore = null;
+    }
+  }
+
   Future<void> _showLost(String text) async {
     final view = await LastView.open(
       text,
@@ -685,7 +878,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return view.dispose();
     }
     view.mixer.selectLike(_mixer);
-    _viewNote = _ownNote;
+    _page = (read: false, part: 0);
+    _viewStatus = _ownStatus
+      ..again(fromStart: true)
+      ..at.value = BarStatus(name: _viewName);
     setState(() => _lastView = view);
     _updateViewNote();
   }
@@ -719,7 +915,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     if (!_joining ||
         _serverConnecting ||
-        _viewNote.value?.failed != true ||
+        !_viewFailed ||
         lifecycle == AppLifecycleState.paused ||
         lifecycle == AppLifecycleState.hidden) {
       _hostLooked
@@ -770,10 +966,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _retryView() {
+    _viewStatus.again(fromStart: true);
     if (_joining) {
+      // The attempt that takes long opens nothing any more.
+      _serverRun++;
+      _serverConnecting = false;
       unawaited(_connectServer(PrefsService.instance.lastMixerAddr));
       return;
     }
+    _conn.leaveAttempt();
     final addr = _conn.lastProbe;
     final host = addr == null || addr.isEmpty
         ? PrefsService.instance.lastMixerAddr
@@ -792,79 +993,71 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
-  /// The same name in every note, so that nothing changes on the way.
-  late final _viewName = switch (widget.api) {
+  String get _viewName => switch (widget.api) {
     RemoteHost(:final endpoint) => RecentMixers.nameOf('$endpoint'),
     _ => RecentMixers.nameOf(PrefsService.instance.lastMixerAddr),
   };
 
-  /// The page over the shell that shows the view has the notes too.
-  Widget _lastViewScreen(LastView view) => _viewNote == widget.lastViewNote
+  /// The page over the shell that shows the view has its status too.
+  Widget _lastViewScreen(LastView view) => _viewStatus == widget.viewStatus
       ? const SizedBox.expand()
-      : LastViewScreen(view: view, note: _viewNote);
+      : LastViewScreen(view: view, status: _viewStatus);
+
+  /// Nothing goes on by itself under the view.
+  bool _viewFailed = false;
+  bool _viewReached = false;
 
   void _updateViewNote() {
-    if (_lastView == null) return;
-    final at = _conn.loadProgress.value;
+    final view = _lastView;
+    if (view == null) return;
+    final engine = widget.store.engine;
     final joined = widget.api is RemoteHost;
     final error = _joining ? _serverConnectionError : _conn.connectError;
-    final hint = joined || _joining ? '' : _conn.progressHint;
     final waiting = _joining
         ? error == null
         : joined || _showStart ||
         _conn.probing ||
         _conn.recovering ||
-        widget.store.engine.connected && _viewWaits;
-    final failed = error != null || !waiting;
-    final reading = at != null && !at.finished &&
-        (_showStart || _conn.probing || widget.store.engine.connected);
-    if ((_showStart || _joining || joined && widget.firstNote != null) &&
-        !failed &&
-        hint.isEmpty &&
-        _opened.elapsed < LastViewNote.calm) {
-      return;
-    }
-    _setViewNote(
-      LastViewNote(
-        step: failed
-            ? 'Not connected'
-            : reading
-            ? at.label
-            : _showStart || _joining || joined && _hostRole != null
-            ? 'Connecting to $_viewName'
-            : 'Connection lost. Trying again',
-        count: failed || !reading ? '' : at.count,
-        progress: reading ? at.fraction : null,
-        message: error ?? (failed ? 'The mixer did not answer.' : hint),
-        failed: failed,
-        actions: [
-          ConsoleButton(
-            label: 'Connections',
-            variant: ConsoleButtonVariant.secondary,
-            onPressed: _leaveView,
-          ),
-          if (failed || hint.isNotEmpty)
-            ConsoleButton(
-              label: 'Try again',
-              variant: ConsoleButtonVariant.primary,
-              onPressed: _retryView,
-            ),
-        ],
+        engine.connected && _viewWaits;
+    _viewFailed = error != null || !waiting;
+    final reached = _conn.reached && !engine.mixerSilent && !_joining;
+    if (reached && !_viewReached) _viewStatus.again();
+    _viewReached = reached;
+    _viewStatus.advance(_conn.partOf(_page));
+    final trouble = _viewFailed
+        ? 'Not connected'
+        : !_viewStatus.slow
+        ? ''
+        : reached
+        ? 'Connecting takes long'
+        : _joining || widget.store.transportError.isNotEmpty
+        ? 'Host not answering'
+        : 'Mixer not answering';
+    _setViewStatus(
+      BarStatus(
+        name: _viewName,
+        trouble: trouble,
+        detail: trouble.isEmpty
+            ? ''
+            : error ?? (joined || _joining ? '' : _conn.progressHint),
+        // Someone who joined for one mix has no other mixer to go to.
+        onLeave: _viewFailed || !view.personal.assigned ? _leaveView : null,
+        // A joined device has no say in what its host is doing.
+        onRetry: joined && !_viewFailed ? null : _retryView,
       ),
     );
   }
 
-  /// The page that shows the note may be above this one.
-  void _setViewNote(LastViewNote? note) {
-    final shown = _viewNote;
-    if (note != null && shown.value?.sameAs(note) == true) return;
+  /// The page that shows the status may be above this one.
+  void _setViewStatus(BarStatus? status) {
+    final shown = _viewStatus.at;
     if (SchedulerBinding.instance.schedulerPhase !=
         SchedulerPhase.persistentCallbacks) {
-      shown.value = note;
+      shown.value = status;
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) shown.value = note;
+      if (mounted) shown.value = status;
     });
   }
 
@@ -873,6 +1066,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _mixer.focusSelected();
     final run = _conn.connectionRun;
     setState(() => _frontOfHouseRun = run);
+    _rememberPage();
     // Layouts belong to a mixer, so wait until it has said which one it is.
     void apply() {
       final current = mounted && run == _conn.connectionRun;
@@ -887,10 +1081,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     apply();
   }
 
+  /// What the mixer in use is remembered by.
+  String? get _mixerAddr => _conn.isOffline
+      ? null
+      : switch (widget.api) {
+          RemoteHost(:final endpoint) => '$endpoint',
+          _ => _conn.lastProbe,
+        };
+
   void _rememberRole(String role) {
-    final api = widget.api;
-    final addr = api is RemoteHost ? '${api.endpoint}' : _conn.lastProbe;
-    if (addr == null || _conn.isOffline) return;
+    final addr = _mixerAddr;
+    if (addr == null) return;
     unawaited(PrefsService.instance.setLastRole(addr, role));
   }
 
@@ -932,11 +1133,18 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     widget.store.monitorVisibilityChanged(state == AppLifecycleState.resumed);
     widget.store.gainVisibilityChanged(state == AppLifecycleState.resumed);
     if (state != AppLifecycleState.resumed) {
-      _settings.cancelTalkback();
-      _mixer.midi.disarm();
+      // A window that only lost the focus keeps a latched talkback.
+      state == AppLifecycleState.inactive
+          ? _settings.cancelTalkback()
+          : _settings.letGoTalkback();
+      _mixer.midi.release();
       _scenes.suspendRecall();
     }
     if (state == AppLifecycleState.resumed) _conn.resumeDiscovery();
+    _rest(switch (state) {
+      AppLifecycleState.resumed || AppLifecycleState.inactive => false,
+      _ => true,
+    });
     if (state == AppLifecycleState.paused) {
       unawaited(_saveView());
     }
@@ -1005,7 +1213,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _onPrefs() {
     if (!mounted) return;
     _applyMeterTuning();
-    _restartLoop();
+    // Most choices do not change it, and a new timer puts off the next look at
+    // the mixer.
+    if (_loopMs != _loopEvery) _restartLoop();
     setState(() {});
   }
 
@@ -1015,32 +1225,95 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     MeterTuning.holdClips = prefs.holdClips;
   }
 
+  /// The app is in the background of a phone or its screen is off.
+  bool _resting = false;
+
+  /// Nobody sees the meters then, so none are sent and the loop only keeps up
+  /// with the mixer. Pages are right when they show again, without a reload.
+  /// A window on a computer goes on: its controllers and recorder need it. So
+  /// does a recorder that is open or in use.
+  void _rest(bool resting) {
+    if (_resting == resting ||
+        resting && (_recorderUsed || _midiUsed) ||
+        widget.desktop != null ||
+        defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS) {
+      return;
+    }
+    _resting = resting;
+    unawaited(_tellQuiet());
+    if (_shellLoop?.isActive != true) return;
+    _restartLoop();
+    if (!resting) unawaited(_tick());
+  }
+
+  bool get _recorderUsed =>
+      !_showStart && _tab == AppTab.recorder ||
+      const {'recording', 'playing'}.contains(_recorder.state['transport']);
+
+  /// A control surface goes on moving the mixer.
+  bool get _midiUsed => _mixer.midi.on && _mixer.midi.input != null;
+
+  bool _toldQuiet = false;
+
+  /// The loop asks again when it could not be sent.
+  Future<void> _tellQuiet() async {
+    final quiet = _resting;
+    if (_toldQuiet == quiet) return;
+    _toldQuiet = quiet;
+    if (!await widget.store.setQuiet(quiet) && _toldQuiet == quiet) {
+      _toldQuiet = !quiet;
+    }
+  }
+
+  int? _loopMs;
+  int get _loopEvery => _resting
+      ? 1000
+      // A page waits for what the mixer sends.
+      : _viewWait.isRunning || _conn.probing
+      ? 20
+      : (1000 / PrefsService.instance.meterRate).round().clamp(16, 250);
+
+  /// The loop runs faster while a page waits.
+  void _keepPace() {
+    if (mounted && _shellLoop?.isActive == true && _loopMs != _loopEvery) {
+      _restartLoop();
+    }
+  }
+
   void _restartLoop() {
     _shellLoop?.cancel();
     if (_desktopQuitting) return;
-    final ms = (1000 / PrefsService.instance.meterRate).round().clamp(16, 250);
+    final ms = _loopMs = _loopEvery;
     _shellLoop = Timer.periodic(Duration(milliseconds: ms), (_) => _tick());
   }
 
   Future<void> _tick() async {
     if (_desktopQuitting) return;
     try {
+      // First: a mixer in trouble must not hide the key that stops the inserts.
+      _plugins?.tick();
+      unawaited(_tellQuiet());
       await widget.store.pollMeters();
       _settings.pollTalkback();
+      _monitor.poll();
       _fx.syncMeters();
-      if (mounted && !_showStart && _tab == AppTab.mixer) {
+      if (mounted && !_showStart) {
         unawaited(_mixer.midi.tick());
       }
       _conn.tickRecovery();
+      _keepPace();
       if (_personalMix.look() && mounted) setState(() {});
       final waiting = _personalMix.waiting;
-      _viewWait.isRunning || waiting ? _followView() : _updateViewNote();
+      _viewWait.isRunning || waiting || _hostRole != null
+          ? _followView()
+          : _updateViewNote();
       if (_mixWaited != waiting && mounted) setState(() => _mixWaited = waiting);
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       _conn.look(
         enabled:
             _lastView != null &&
-            _viewNote.value?.failed == true &&
+            _viewFailed &&
             (lifecycle == null ||
                 lifecycle == AppLifecycleState.resumed ||
                 lifecycle == AppLifecycleState.inactive),
@@ -1049,7 +1322,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _lookForHost();
       if (widget.api is HostTransport) {
         _recorder.tick(workspaceOpen: !_showStart && _tab == AppTab.recorder);
-        _plugins?.tick();
         if (_tab == AppTab.channel) _followPluginTrack();
       }
       _joinHost?.tick();
@@ -1086,13 +1358,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _conn.loadProgress.removeListener(_updateViewNote);
     _views.dispose();
     _lastView?.dispose();
-    _ownNote.dispose();
+    _ownStatus.dispose();
     _mixer.dispose();
     _channelFocus.dispose();
     _fxReadout.dispose();
     _conn.dispose();
     _routing.dispose();
     _scenes.dispose();
+    _monitor.dispose();
     _settings.dispose();
     _fx.dispose();
     _debug.dispose();
@@ -1102,11 +1375,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _recorder.dispose();
     openedJoinLink.removeListener(_takeJoinLink);
     _joinHost?.dispose();
+    _pageWindows?.dispose();
     super.dispose();
   }
 
   bool _serverConnecting = false;
   String? _serverConnectionError;
+  String _serverAddress = '';
 
   /// Counts the attempts. One that was left opens nothing when it ends.
   int _serverRun = 0;
@@ -1120,6 +1395,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     bool left() => !mounted || run != _serverRun;
     setState(() {
       _serverConnecting = true;
+      _serverAddress = address;
       _serverConnectionError = null;
     });
     if (_joining) _updateViewNote();
@@ -1272,10 +1548,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       setState(() => _serverConnectionError = null);
       _shellLoop?.cancel();
       // The server page goes on with the same view, in the same place.
-      final view = _lastView, note = _viewNote.value;
+      final view = _lastView, progress = _viewStatus.progress.value;
       _lastView = null;
       _joining = false;
-      _setViewNote(null);
+      _setViewStatus(null);
       final route = _ServerRoute(
         still: view != null,
         builder: (_) => AppShell(
@@ -1284,8 +1560,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           isRealEngine: true,
           views: views,
           lastView: view,
-          // One with buttons is made anew there.
-          firstNote: note?.actions.isEmpty == true ? note : null,
+          progress: progress,
         ),
       );
       final navigator = Navigator.of(context);
@@ -1379,7 +1654,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           : _conn.isConnected && !_mixer.demo
           ? _mixer.connectionDisplayName
           : null,
-      onJoin: () => _join(link, endpoints, prefs),
+      name: switch (PrefsService.instance.joinName) {
+        '' => RemoteHost.deviceName,
+        final name => name,
+      },
+      onJoin: (name) => _join(link, endpoints, prefs, name),
       onDrop: (host) => unawaited(host.disconnect()),
     );
     if (host == null) return;
@@ -1392,6 +1671,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return;
     }
     _serverConnecting = true;
+    _serverAddress = '${host.endpoint}';
     try {
       await _openServer(host);
     } catch (error) {
@@ -1406,6 +1686,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     JoinLink link,
     List<Uri> endpoints,
     SharedPreferences prefs,
+    String name,
   ) async {
     final key = RemoteHost.deviceKey(link.fingerprint);
     if (prefs.getString(key) case final token?) {
@@ -1429,14 +1710,55 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       endpoints,
       fingerprint: link.fingerprint,
       secret: link.secret,
+      name: name,
     );
+    await PrefsService.instance.setJoinName(name).catchError((_) {});
     if (host.deviceToken case final token?) await prefs.setString(key, token);
     return host..name = link.name;
   }
 
-  void _addDevice() => Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(builder: (_) => JoinHostPage(store: _joinHost!)),
-  );
+  Future<void> _addDevice() async {
+    StripsAsked? answer;
+    while (true) {
+      if (!mounted) return;
+      final shown = answer;
+      final page = MaterialPageRoute<StripsAsked>(
+        builder: (_) => JoinHostPage(
+          store: _joinHost!,
+          onStrips: _stripsShown,
+          answer: shown,
+        ),
+      );
+      final asked = await Navigator.of(context).push(page);
+      if (asked == null || !mounted) return;
+      final (tab, start) = (_tab, _showStart);
+      _go(AppTab.mixer);
+      final chosen = await _mixer.choice.ask(
+        from: asked.from,
+        chosen: asked.chosen,
+      );
+      if (!mounted) return;
+      if (tab != _tab || start != _showStart) {
+        _leaveTab();
+        setState(() {
+          _tab = tab;
+          _showStart = start;
+        });
+      }
+      answer = asked.answered(chosen ?? asked.chosen);
+      // Its code ends as it goes, so the next page has to come after it.
+      await page.completed;
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
+
+  /// Whether the mixer tab has strips to tap.
+  bool get _stripsShown =>
+      _mixer.connected &&
+      _lastView == null &&
+      !_mixer.edit.active &&
+      _frontOfHouseRun == _conn.connectionRun &&
+      widget.store.engine.strips.isNotEmpty;
 
   /// Null where this device is no host, or its user may not share it.
   VoidCallback? get _onAddDevice =>
@@ -1542,7 +1864,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _leaveTab() {
     _settings.cancelTalkback();
-    _mixer.midi.disarm();
+    _mixer.midi.release();
     _channelFocus.value = null;
     _fxReadout.value = null;
     _fxReadoutSession = null;
@@ -1551,6 +1873,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _go(AppTab t) {
     if (_personalMix.active) return;
     if (t != _tab) _leaveTab();
+    if (t != AppTab.channel) _mixer.choice.closeSettings();
     if (t == AppTab.scenes) widget.store.refreshLocalLibrary();
     setState(() {
       if (t == AppTab.settings && _tab != AppTab.settings) {
@@ -1558,11 +1881,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       _tab = t;
       if (t != AppTab.settings) _showStart = false;
+      _resumeKnown();
     });
+    _rememberPage();
   }
 
   void _openConnectionsHome() {
     _frontOfHouseRun = null;
+    _leftRun = _conn.connectionRun;
     _scenes.suspendRecall();
     _leaveTab();
     setState(() {
@@ -1695,6 +2021,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _mixer.choice.stop();
     } else if (_mixer.spill != null) {
       _mixer.endSpill();
+    } else if (_mixer.gainOnFaders) {
+      _mixer.endGain();
     } else {
       unawaited(AppWindow.toBackground());
     }
@@ -1775,13 +2103,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           store: _conn,
           drafts: store,
           serverError: _serverConnectionError,
+          openingServer: _serverConnecting ? _serverAddress : null,
           onConnectServer: widget.api is RemoteHost ? null : _connectServer,
           onOpenBrowser: _openServerBrowser,
           onAddDevice: _onAddDevice,
           onSettings: () => _openSettings(null),
           onHelp: () => _openSettings(SettingsSection.about),
           onOpenSceneFile: _openSceneFile,
-          onEnterMixer: () => setState(() => _showStart = false),
+          onEnterMixer: _enterMixer,
           onWorkOffline: () {
             _conn.connectSim();
             if (const bool.fromEnvironment('OPENFADER_MARKETING_FIXTURE')) {
@@ -1833,7 +2162,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         setState(_personalMix.leave);
                       },
                       readout: _monitorReadout(),
-                      tools: [MonitorChannelsButton(_mixer)],
+                      tools: [
+                        if (!store.accessLocked) MonitorChannelsButton(_mixer),
+                      ],
                       child: MixerPage(
                         controller: _mixer,
                         embedded: true,
@@ -1842,10 +2173,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         onNavigate: (_) {},
                       ),
                     )
-                  : _assignedMix
+                  : _assignedMix || _hostRole != null && store.engine.connected
                   ? AssignedMixEntry(
                       store: _personalMix,
-                      ready: !_personalMix.rightsUnknown && _personalMix.allRead,
+                      ready:
+                          _hostRole == null &&
+                          !_personalMix.rightsUnknown &&
+                          _personalMix.allRead,
                       onSettings: _openDisplaySettings,
                       onMonitor: _enterMix,
                       onBack: _leaveRoleChoice,
@@ -1863,6 +2197,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         _rememberRole('front');
                         _mixer.focusSelected();
                         setState(() => _frontOfHouseRun = _conn.connectionRun);
+                        _rememberPage();
                       },
                       onMonitor: _enterMix,
                       onBack: _leaveRoleChoice,
@@ -1883,13 +2218,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               ],
             ),
             bottomSafeArea:
-                _tab != AppTab.mixer && !(narrow && _tab == AppTab.channel),
-            child: ConsolePageReveal(token: _tab, child: _pageFor(_tab, store)),
+                !_sideToolbar &&
+                _tab != AppTab.mixer &&
+                !(narrow && _tab == AppTab.channel),
+            child: _besideToolbar(
+              _pageFor(_tab, store),
+            ),
           );
-          return Stack(
-            fit: StackFit.expand,
-            children: [shell, SafeArea(child: _LoadBar(_conn))],
-          );
+          return shell;
         },
       ),
     );
@@ -1958,7 +2294,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return (
         label: 'Recording',
         icon: Icons.fiber_manual_record,
-        color: palette.meterRed,
+        color: palette.readable(palette.meterRed),
         onOpen: open,
       );
     }
@@ -2016,6 +2352,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _navigateMixer(MixerDestination destination) =>
       _go(switch (destination) {
         MixerDestination.meters => AppTab.meters,
+        MixerDestination.monitor => AppTab.monitor,
         MixerDestination.channel => AppTab.channel,
         MixerDestination.scenes => AppTab.scenes,
         MixerDestination.fx => AppTab.fx,
@@ -2025,6 +2362,53 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         MixerDestination.settings => AppTab.settings,
         MixerDestination.debug => AppTab.debug,
       });
+
+  Future<void> _openPageWindow(String page) async {
+    try {
+      await _pageWindows?.open(page, _mixer.mixerScope);
+    } catch (error) {
+      debugPrint('Could not open a page window: $error');
+      if (!mounted) return;
+      showConsoleFeedback(
+        context,
+        'The window could not be opened.',
+        problem: true,
+      );
+    }
+  }
+
+  /// A page window has the mixer only. The rest of the app opens here.
+  void _showAsked(PageWindowAsk ask) {
+    if (!mounted || _desktopQuitting) return;
+    unawaited(widget.desktop?.show());
+    final place = AppTab.values
+        .where((tab) => tab.name == ask.place)
+        .firstOrNull;
+    // A menu or a question that is open here is answered first. Someone in a
+    // mix of their own keeps the mixer as it is.
+    if (place == null ||
+        _personalMix.active ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    if (place == AppTab.channel) {
+      final store = widget.store;
+      final strip = store.engine.strips
+          .where((strip) => strip.key == ask.strip)
+          .firstOrNull;
+      if (strip == null && ask.output == null) return;
+      if (strip != null) {
+        _mixer.goTo(strip.ch);
+        store.openChannel(strip.ch);
+      }
+      if (ask.output case final output?) store.openOutputProcessing(output);
+      final tab = ChannelTab.values
+          .where((tab) => tab.name == ask.tab)
+          .firstOrNull;
+      if (tab != null) store.setTab(tab);
+    }
+    _go(place);
+  }
 
   VoidCallback? get _openSceneFile => widget.api is LocalSceneFileEngine
       ? () => unawaited(openSceneFileEditor(context, widget.store))
@@ -2037,7 +2421,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool get _viewWaitsForPage =>
       _lastView != null &&
       _viewWait.elapsed < ShellConnectionStore.levelsLimit &&
-      !_mixer.pageRead(personalMix: _personalMix.active);
+      !_page.read;
 
   /// Nor does a musician lose sight of the mix while the mixer shows whether
   /// it is still there.
@@ -2067,29 +2451,86 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           AppTab.channel,
           AppTab.fx,
           AppTab.meters,
+          AppTab.monitor,
           AppTab.routing,
           AppTab.names,
         }.contains(tab);
   }
 
-  /// A phone on its side has the toolbar in the sidebar of the mixer.
+  /// A phone on its side has the toolbar beside the page, at the same place on
+  /// each. The recorder has keys of its own.
   bool get _sideToolbar =>
-      _tab == AppTab.mixer &&
-      !_needsMixer(_tab) &&
+      _tab != AppTab.recorder &&
       AppDesign.landscapePhone(MediaQuery.sizeOf(context));
+
+  /// The mixer has the toolbar in its own sidebar.
+  Widget _besideToolbar(Widget page) {
+    if (!_sideToolbar || _tab == AppTab.mixer && !_needsMixer(_tab)) {
+      return page;
+    }
+    final menu =
+        _tab == AppTab.channel &&
+        !_needsMixer(_tab) &&
+        widget.store.outputProcessingTarget == null;
+    return LayoutBuilder(
+      builder: (context, box) => ListenableBuilder(
+        listenable: _mixer,
+        builder: (context, _) {
+          final left = _mixer.surface.railLeft;
+          final side = SizedBox(
+            width: MixerGeometry.mixerRailWidth(box.maxWidth),
+            child: Material(
+              color: ConsolePalette.of(context).railSurface,
+              child: SafeArea(
+                left: false,
+                right: false,
+                child: Column(
+                  children: [
+                    _workspaceToolbar(
+                      side: true,
+                      below: menu
+                          ? ChannelTabMenu.heightOf(context, widget.store) +
+                                MediaQuery.sizeOf(context).height -
+                                box.maxHeight +
+                                MediaQuery.paddingOf(context).bottom +
+                                AppDesign.spaceSm
+                          : 0,
+                    ),
+                    if (menu)
+                      ChannelTabMenu(store: widget.store, focus: _channelFocus),
+                  ],
+                ),
+              ),
+            ),
+          );
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (left) side,
+              Expanded(
+                key: const ValueKey('page'),
+                child: SafeArea(left: false, right: false, child: page),
+              ),
+              if (!left) side,
+            ],
+          );
+        },
+      ),
+    );
+  }
 
   Widget _recallBar() =>
       SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes);
 
   /// A recall in progress takes the place of the toolbar, with its Stop.
-  Widget _workspaceToolbar({bool side = false}) => Stack(
+  Widget _workspaceToolbar({bool side = false, double below = 0}) => Stack(
     children: [
-      _toolbarKeys(side: side),
+      _toolbarKeys(side: side, below: below),
       Positioned.fill(child: _recallBar()),
     ],
   );
 
-  Widget _toolbarKeys({required bool side}) => ListenableBuilder(
+  Widget _toolbarKeys({required bool side, required double below}) => ListenableBuilder(
     listenable: Listenable.merge([
       _mixer,
       _fx,
@@ -2112,7 +2553,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (data != null) {
         readout = SelectedControlReadout(
           data: data,
-          compact: compact,
+          stacked: side,
+          compact: compact || side,
           connectionName: _mixer.demo ? '' : _mixer.connectionDisplayName,
           onConnection: () => _go(AppTab.connect),
         );
@@ -2125,8 +2567,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         readout = ChannelToolbar(
           key: ValueKey((store.stripKey, store.bank, store.engine.driver)),
           store: store,
-          compact: compact,
+          compact: compact || side,
           embedded: true,
+          stacked: side,
           controlFocus: _channelFocus,
           onHome: () => _go(AppTab.mixer),
           onTool: _channelTool,
@@ -2149,7 +2592,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return MixerToolbar(
         controller: _mixer,
         side: side,
-        pendingAction: PendingFeedbackEqButton(store: store.feedbackEq),
+        below: below,
+        pendingAction: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PendingFeedbackEqButton(store: store.feedbackEq),
+            MidiStatusButton(_mixer),
+            if (_monitor.offered) OscillatorStopKey(_monitor),
+          ],
+        ),
         alert: _plugins?.live.value == true ? _plugins?.stopKey() : null,
         compact: compact,
         actions: _barActions(context),
@@ -2166,7 +2617,152 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _editLayout([BarItem? key]) {
     _settingsSection = null;
     _go(AppTab.mixer);
-    key == null ? _mixer.edit.begin() : _mixer.edit.beginAtKey(key);
+    // With its panel, which leads to all that can be changed.
+    key == null
+        ? _mixer.edit.begin(_mixer.edit.lastTab)
+        : _mixer.edit.beginAtKey(key);
+  }
+
+  /// Goes to the mixer and does [action] there.
+  void _onMixer(void Function(BuildContext context) action) {
+    _settingsSection = null;
+    _go(AppTab.mixer);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _tab == AppTab.mixer && !_needsMixer(AppTab.mixer)) {
+        action(context);
+      }
+    });
+  }
+
+  /// All that is not for every show, for the list and the search of Settings.
+  List<SettingsLink> _settingsLinks() {
+    void to(AppTab page) {
+      _settingsSection = null;
+      _go(page);
+    }
+
+    final absent = _absentKeys();
+    final open = widget.store.engine.strips.isNotEmpty;
+    return [
+      SettingsLink(
+        'Connections',
+        Icons.router_outlined,
+        words: 'mixer network find address wifi',
+        row: SettingsLinkPlace.first,
+        onOpen: () => to(AppTab.connect),
+      ),
+      if (_hasConsoleControls)
+        SettingsLink(
+          'Console controls',
+          Icons.account_tree_outlined,
+          words: 'mixer all parameters',
+          row: SettingsLinkPlace.last,
+          onOpen: () => to(AppTab.consoleControls),
+        ),
+      if (_mixer.midi.supported)
+        SettingsLink(
+          'MIDI',
+          Icons.piano_outlined,
+          words: 'control surface faders usb',
+          row: SettingsLinkPlace.last,
+          onOpen: () => _onMixer(
+            (context) => unawaited(showMidiControls(context, _mixer)),
+          ),
+        ),
+      SettingsLink(
+        'Diagnostics',
+        Icons.monitor_heart_outlined,
+        words: 'log network messages support',
+        row: SettingsLinkPlace.last,
+        onOpen: () => to(AppTab.debug),
+      ),
+      if (widget.api is RemoteHost) ...[
+        if (kIsWeb && widget.store.transportError.isNotEmpty)
+          SettingsLink(
+            'Server sign in',
+            Icons.login,
+            row: SettingsLinkPlace.last,
+            onOpen: reloadBrowserSession,
+          ),
+        SettingsLink(
+          kIsWeb ? 'Sign out' : 'Disconnect server',
+          Icons.logout,
+          row: SettingsLinkPlace.last,
+          onOpen: () => unawaited(_leaveServer()),
+        ),
+      ],
+      if (open) ...[
+        SettingsLink(
+          'Pages',
+          Icons.layers_outlined,
+          words: 'layers banks new build own',
+          place: BarItem.layout.label,
+          onOpen: () => _onMixer((_) => _mixer.edit.begin(EditTab.pages)),
+        ),
+        SettingsLink(
+          'Group members',
+          Icons.view_column_outlined,
+          words: 'banks groups dca mute',
+          place: BarItem.layout.label,
+          onOpen: () => _onMixer(
+            (context) => unawaited(showMixerGroupMembership(context, _mixer)),
+          ),
+        ),
+        if (!absent.contains(BarItem.names))
+          SettingsLink(
+            BarItem.names.label,
+            Icons.label_outline,
+            words: 'rename label color icon',
+            place: BarItem.layout.label,
+            onOpen: () => to(AppTab.names),
+          ),
+        if (!absent.contains(BarItem.channels))
+          SettingsLink(
+            BarItem.channels.label,
+            Icons.checklist,
+            words: 'select choose multiple gang',
+            place: BarItem.layout.label,
+            onOpen: () => _onMixer((_) => _mixer.choice.start()),
+          ),
+        if (!absent.contains(BarItem.mixTools))
+          SettingsLink(
+            BarItem.mixTools.label,
+            Icons.handyman_outlined,
+            words: 'copy mix presets groups tap points draft gain',
+            place: AppTab.mixer.label,
+            onOpen: () => _onMixer(
+              (context) => unawaited(showMixTools(context, _mixer)),
+            ),
+          ),
+        if (!absent.contains(BarItem.solo) && _mixer.store.canClearSolos)
+          SettingsLink(
+            BarItem.solo.label,
+            Icons.headset_off,
+            words: 'solo off release',
+            place: AppTab.mixer.label,
+            onOpen: () => _onMixer(
+              (context) => mixerSoloAction(context, _mixer),
+            ),
+          ),
+        if (!absent.contains(BarItem.talkback))
+          SettingsLink(
+            BarItem.talkback.label,
+            Icons.record_voice_over_outlined,
+            words: 'talk microphone',
+            place: BarItem.monitor.label,
+            onOpen: () => to(AppTab.monitor),
+          ),
+      ],
+      if (snapshotStepShortcut(context, _scenes, _mixer.midi.release)
+          case final steps?)
+        SettingsLink(
+          'Snapshot steps',
+          Icons.view_carousel_outlined,
+          words: 'next previous cue',
+          place: BarItem.scenes.label,
+          onOpen: steps,
+        ),
+    ];
   }
 
   Talkback? get _talkback {
@@ -2180,6 +2776,40 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       on: () => control()?.value == 1,
       changes: _settings,
     );
+  }
+
+  /// Keys for what this mixer does not have or this device may not use. Kept
+  /// while the mixer is away, so no key moves.
+  Set<BarItem> _absent = const {BarItem.talkback, BarItem.monitor};
+
+  Set<BarItem> _absentKeys() => {
+    ..._mixerLacks(),
+    // Nothing on this device can record, or its host does not let it.
+    if (widget.api is! HostTransport || _recorderClosed) BarItem.recorder,
+  };
+
+  bool get _recorderClosed {
+    final policy = widget.store.engine.clientPolicy;
+    return widget.api is RemoteHost &&
+        policy != null &&
+        !policy.waiting &&
+        !policy.allowsSharedChanges;
+  }
+
+  Set<BarItem> _mixerLacks() {
+    final closed = closedKeys(_mixer, widget.store.blockedAccess);
+    if (closed == null) return _absent;
+    final engine = widget.store.engine;
+    // The switch of the talkback is read while the mixer loads.
+    final loading = engine.loadProgress?.finished == false;
+    return _absent = {
+      ...closed,
+      if (_talkback == null &&
+          (!loading || _absent.contains(BarItem.talkback)))
+        BarItem.talkback,
+      if (!_monitor.offered && (!loading || _absent.contains(BarItem.monitor)))
+        BarItem.monitor,
+    };
   }
 
   BarActions _barActions(BuildContext context) {
@@ -2199,18 +2829,20 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           : _tab.label,
       onOpenTools: () => _go(AppTab.home),
       onSnapshotSteps: _tab == AppTab.mixer && !waiting
-          ? snapshotStepShortcut(context, _scenes, _mixer.midi.disarm)
+          ? snapshotStepShortcut(context, _scenes, _mixer.midi.release)
           : null,
       onRecorder: () => _go(AppTab.recorder),
       onEditLayout: _editLayout,
       onEditKey: _needsMixer(AppTab.mixer) ? null : _editLayout,
       activity: _activity(context),
       talkback: _talkback,
+      absent: _absentKeys(),
       unavailable: {
         if (_needsMixer(AppTab.mixer))
           for (final item in const [
             BarItem.effects,
             BarItem.meters,
+            BarItem.monitor,
             BarItem.routing,
             BarItem.names,
             BarItem.channels,
@@ -2218,13 +2850,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ])
             item: 'Connect a mixer first.',
         if (known && engine.fx.isEmpty)
-          BarItem.effects: 'This mixer has no effects.',
-        if (known && engine.routingCaps['supported'] == false)
-          BarItem.routing: 'This mixer has no routing to change.',
-        if (widget.api is! HostTransport)
-          BarItem.recorder: 'Recording is not possible on this device.',
+          BarItem.effects: 'The effects are not read yet.',
         if (known && _talkback == null)
-          BarItem.talkback: 'This mixer has no talkback to switch here.',
+          BarItem.talkback: 'The talkback is not read yet.',
         if (!known) BarItem.talkback: 'Connect a mixer to talk.',
         if (engine.strips.isEmpty)
           for (final item in const [BarItem.layout, BarItem.setups])
@@ -2245,31 +2873,25 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget _pageFor(AppTab t, AppStore store) =>
       KeyedSubtree(key: ValueKey(t), child: _pageContent(t, store));
 
-  /// What the mixer had when it was last here, so no tile moves while it is
-  /// away.
-  bool _hasSnapshotSteps = false,
-      _hasConsoleControls = false,
-      _hasTalkback = false;
+  /// Whether the mixer had them when it was last here, so no row moves while
+  /// it is away.
+  bool _hasConsoleControls = false;
 
   Widget _pageContent(AppTab t, AppStore store) {
-    if (store.engine.connected && store.engine.capsReady) {
-      _hasSnapshotSteps = nativeLibraryPolicy(
-        store.engine.driver,
-      ).supportsSnapshotSteps;
-      _hasConsoleControls = store.engine.consoleControls;
-      _hasTalkback = _talkback != null;
+    if (store.engine.connected &&
+        store.engine.capsReady &&
+        store.engine.clientPolicy?.waiting != true) {
+      _hasConsoleControls =
+          store.engine.consoleControls &&
+          store.engine.clientPolicy?.allowsSharedChanges != false;
     }
     if (t == AppTab.scenes && store.blockedAccess.isNotEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            'Scenes and shows are unavailable while local access limits are active. Bulk recalls can change restricted controls.',
-            style: AppDesign.text(
-              color: ConsolePalette.of(context).text,
-              size: AppDesign.sectionTitle,
-            ),
-          ),
+      return ConsoleStatus(
+        label: 'Scenes need full access',
+        icon: Icons.bookmarks_outlined,
+        action: ConsoleButton(
+          label: 'Access limits',
+          onPressed: () => _openSettings(SettingsSection.access),
         ),
       );
     }
@@ -2307,44 +2929,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     return switch (t) {
       AppTab.home => WorkspaceHome(
-        snapshotSteps: _hasSnapshotSteps,
-        consoleControls: _hasConsoleControls,
-        talkback: _hasTalkback,
-        setups:
-            PrefsService.instance.layoutSetups(_mixer.mixerScope).length > 1,
-        onSnapshotSteps: snapshotStepShortcut(
-          context,
-          _scenes,
-          _mixer.midi.disarm,
-        ),
-        serverError: widget.api is RemoteHost ? store.transportError : '',
-        onReloadServer: widget.api is RemoteHost && kIsWeb
-            ? reloadBrowserSession
-            : null,
-        onLeaveServer: widget.api is RemoteHost ? _leaveServer : null,
-        leaveServerLabel: kIsWeb ? 'Sign out' : 'Disconnect server',
-        onQuit: widget.desktop?.requestQuit,
-        onMixer: () => _go(AppTab.mixer),
-        onPages: (anchor) async {
-          final chosen = await showMixerPages(anchor, _mixer);
-          if (mounted && chosen) _go(AppTab.mixer);
-        },
-        onConsoleControls: store.engine.consoleControls
-            ? () => _go(AppTab.consoleControls)
-            : null,
+        absent: _absentKeys(),
         item: (item) => BarKey(
           item,
           controller: _mixer,
           actions: _barActions(context),
           tile: true,
-        ),
-        onNavigate: _navigateMixer,
-        onLayout: (anchor) => showMixerLayout(
-          anchor,
-          _mixer,
-          _navigateMixer,
-          locked: widget.store.locked,
-          onLock: _toggleLock,
         ),
       ),
       AppTab.mixer => _mixerPage(),
@@ -2353,7 +2943,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         nativeStore: _scenes,
         plugins: _plugins,
         onMixer: () => _go(AppTab.mixer),
-        onFx: () => _go(AppTab.fx),
+        onFx: _mixerLacks().contains(BarItem.effects)
+            ? null
+            : () => _go(AppTab.fx),
         onSettings: () => _go(AppTab.settings),
         onTools: () => _go(AppTab.home),
         mixerName: _mixer.demo ? '' : _mixer.connectionDisplayName,
@@ -2363,6 +2955,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onClose: () => _go(AppTab.mixer),
         openChannel: _openMeter(),
       ),
+      AppTab.monitor => MonitorPage(store: _monitor),
       AppTab.names => ChannelNamesPage(
         key: ValueKey((store.engine.driver, store.connectionEpoch)),
         store: store,
@@ -2375,10 +2968,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 stripStore: store,
                 controlFocus: _channelFocus,
                 store: store,
-                onClose: () => _go(AppTab.mixer),
-                embedded: true,
               )
-            : ValueListenableBuilder(
+            : _withShared(ValueListenableBuilder(
                 valueListenable: _pluginTrack,
                 builder: (context, track, _) => ChannelPage(
                   key: ValueKey((
@@ -2389,6 +2980,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   stripKey: store.stripKey,
                   store: store,
                   mixerControls: _processingMixerControls(),
+                  rail: !_sideToolbar,
                   controlFocus: _channelFocus,
                   onChannelStep: _mixer.moveProcessingSelection,
                   onPlugins: track == null
@@ -2400,9 +2992,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           track,
                         ),
                 ),
-              ),
+              )),
       AppTab.scenes => U4ScenesPage(
         store: _scenes,
+        onSteps: _mixer.midi.release,
         onOpenSceneFile: _openSceneFile,
       ),
       AppTab.fx => U4FxPage(
@@ -2450,6 +3043,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onEditLayout: _showStart || store.engine.strips.isEmpty
             ? null
             : _editLayout,
+        // Before a mixer or a role is chosen there is nowhere to go.
+        links: _showStart ? const [] : _settingsLinks(),
+        serverError: widget.api is RemoteHost ? store.transportError : '',
         onOpenMixer: () {
           _showStart = false;
           _frontOfHouseRun = null;
@@ -2462,9 +3058,26 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     };
   }
 
+  /// The page with a bar above it while it changes several channels.
+  Widget _withShared(Widget page) => Column(
+    children: [
+      ListenableBuilder(
+        listenable: _mixer.choice,
+        builder: (context, _) => _mixer.choice.settingsOpen
+            ? SharedSettingsBar(
+                controller: _mixer,
+                onDone: () => _go(AppTab.mixer),
+              )
+            : const SizedBox.shrink(),
+      ),
+      Expanded(child: page),
+    ],
+  );
+
   Widget _processingMixerControls() => LayoutBuilder(
     builder: (context, box) {
       final wide =
+          _sideToolbar ||
           MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
       return ListenableBuilder(
         listenable: _mixer,
@@ -2482,6 +3095,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 : ChannelFocus(
                     title: 'Pan',
                     label: 'L/R',
+                    fullLabel: 'Pan',
+                    compactLabel: 'Pan',
                     text: () =>
                         store.controlReadyNote(ch.channel!).value & 4 != 0
                         ? panText(pan.value)
@@ -2527,7 +3142,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             );
           }
 
-          if (!wide) {
+          if (!wide || _sideToolbar) {
             return selected == null ? const SizedBox.shrink() : strip(selected);
           }
           final screen =
@@ -2557,31 +3172,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   );
 }
 
-/// The rest of a mixer's first load, drawn over the top edge so the page
-/// under it never moves.
-class _LoadBar extends StatelessWidget {
-  final ConnectionStore store;
-  const _LoadBar(this.store);
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([store, store.loadProgress]),
-    builder: (context, _) {
-      final at = store.loadProgress.value;
-      if (at == null || !store.loadShown) return const SizedBox.shrink();
-      return IgnorePointer(
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: ConsoleProgressBar(
-            value: at.fraction,
-            label: '${at.label}, ${at.count}',
-          ),
-        ),
-      );
-    },
-  );
-}
-
 // Backend banner: the boot-time verdict stays loud on the Link tab.
 
 class _EngineTagBanner extends StatelessWidget {
@@ -2601,7 +3191,7 @@ class _EngineTagBanner extends StatelessWidget {
         border: Border(
           bottom: BorderSide(
             color: isReal
-                ? ConsolePalette.of(context).meterGreen
+                ? ConsolePalette.of(context).success
                 : ConsolePalette.of(context).meterRed,
           ),
         ),

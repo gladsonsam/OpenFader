@@ -84,6 +84,12 @@ impl Engine {
                 .await
                 .map(ParamValue::Bool);
         }
+        if param == "_mute_group_name" {
+            return drv
+                .get_mute_group_name(ch.0 as u8)
+                .await
+                .map(ParamValue::Text);
+        }
         if let Some(group) = param.strip_prefix("_mg").and_then(|g| g.parse::<u8>().ok()) {
             return drv
                 .get_mute_group_assign_verified(ch, group - 1)

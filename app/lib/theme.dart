@@ -20,11 +20,11 @@ ThemeData u4Theme({
     surface: p.page,
     surfaceContainer: p.panel,
     surfaceContainerHighest: p.control,
-    primary: p.accent,
+    primary: p.accentFill,
     onPrimary: p.onAccent,
-    secondary: p.accent,
+    secondary: p.accentFill,
     onSecondary: p.onAccent,
-    error: p.meterRed,
+    error: p.readable(p.meterRed),
     onError: p.onDanger,
     onSurface: p.text,
     onSurfaceVariant: p.mutedText,
@@ -50,8 +50,10 @@ ThemeData u4Theme({
     textTheme: theme.textTheme
         .apply(bodyColor: p.text, displayColor: p.text)
         .copyWith(
-            bodyMedium: AppDesign.type(AppDesign.body, color: p.text),
-            bodySmall: AppDesign.type(AppDesign.caption, color: p.text),
+            bodyMedium: AppDesign.type(AppDesign.body,
+                color: p.text, height: AppDesign.textHeight),
+            bodySmall: AppDesign.type(AppDesign.caption,
+                color: p.text, height: AppDesign.textHeight),
             bodyLarge: AppDesign.type(AppDesign.controlLabel, color: p.text),
             titleSmall: AppDesign.type(AppDesign.controlLabel,
                 color: p.text, weight: FontWeight.w600)),
@@ -91,7 +93,7 @@ ThemeData u4Theme({
         style: FilledButton.styleFrom(
       animationDuration: AppDesign.feedbackDuration,
       foregroundColor: p.onAccent,
-      backgroundColor: p.accent,
+      backgroundColor: p.accentFill,
       minimumSize: const Size(0, AppDesign.actionRegularHeight),
       padding: AppDesign.actionPadding,
       visualDensity: VisualDensity.standard,
@@ -125,6 +127,8 @@ ThemeData u4Theme({
       labelStyle: TextStyle(color: p.mutedText),
       hintStyle: TextStyle(color: p.textSubtle),
       contentPadding: AppDesign.fieldPadding,
+      prefixIconConstraints:
+          const BoxConstraints(minHeight: AppDesign.touchTarget),
       border: OutlineInputBorder(
           borderRadius: AppDesign.radius, borderSide: BorderSide(color: p.lineCtl)),
       enabledBorder: OutlineInputBorder(
@@ -132,8 +136,14 @@ ThemeData u4Theme({
       focusedBorder: OutlineInputBorder(
           borderRadius: AppDesign.radius, borderSide: BorderSide(color: p.accent)),
     ),
+    // The arrow of an open part, which would be bright on grey.
+    expansionTileTheme: ExpansionTileThemeData(iconColor: p.accent),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: p.accent),
+    textSelectionTheme: TextSelectionThemeData(cursorColor: p.accent),
+    switchTheme: SwitchThemeData(
+        trackOutlineColor: WidgetStatePropertyAll(p.switchEdge)),
     popupMenuTheme: PopupMenuThemeData(
-        color: p.selected,
+        color: p.menu,
         surfaceTintColor: Colors.transparent,
         shape: shape,
         textStyle: AppDesign.type(15)),
@@ -145,8 +155,10 @@ ThemeData u4Theme({
         backgroundColor: p.page, surfaceTintColor: Colors.transparent),
     tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(color: p.control, borderRadius: AppDesign.radius),
-        textStyle: AppDesign.type(12)),
+        textStyle: AppDesign.type(12, height: AppDesign.textHeight)),
     sliderTheme: theme.sliderTheme.copyWith(
+        // A touch on the track never jumps to that value.
+        allowedInteraction: SliderInteraction.slideOnly,
         activeTrackColor: p.accent,
         thumbColor: p.text,
         inactiveTrackColor: p.control,

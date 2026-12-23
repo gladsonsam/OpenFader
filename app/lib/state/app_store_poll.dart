@@ -129,6 +129,7 @@ mixin _AppStorePoll on _AppStoreContext {
     final now = _nowMs();
     _pollDestinationEdits(now);
     _pollAssignmentEdit(now);
+    _pollSettings(now);
     for (final key in _nameEdits.keys.toList()) {
       if (now >= (_nameEditDeadlines[key] ?? double.negativeInfinity)) {
         _finishNameEdit(key,
@@ -161,6 +162,7 @@ mixin _AppStorePoll on _AppStoreContext {
     _pollFeedbackEq(now);
     _pollGain();
     _pollPresetRecalls(now);
+    if (_pollSent(now)) notifyListeners();
     final expired = ps.sweepPending(_maps.pending, now, ps.confirmTimeoutMs);
     if (expired.isNotEmpty) {
       var refused = false;
@@ -227,7 +229,6 @@ mixin _AppStorePoll on _AppStoreContext {
     try {
       frames = await _drain();
     } catch (e) {
-      _cancelEqGesture();
       _interruptFxEdits();
       _stopPresetRecalls('Could not read mixer confirmations. ${plainError(e)}');
       _interruptAssignmentEdit(
@@ -362,7 +363,10 @@ mixin _AppStorePoll on _AppStoreContext {
             engine.syncEpoch != null &&
             engine.linkIp.isNotEmpty &&
             engine.linkIp == e['ip'];
-        if (e['type'] == 'error') _errorRevision++;
+        if (e['type'] == 'error') {
+          if (_retryLinkedEdit(e)) continue;
+          _errorRevision++;
+        }
         final notSent = _observeNotSent(e);
         if (notSent != null) dirty = true;
         if (_observeScopedSend(e)) continue;
@@ -371,6 +375,10 @@ mixin _AppStorePoll on _AppStoreContext {
         final previousMixerName = engine.linkName;
         final previousPolicy = engine.clientPolicy;
         var frameDirty = engine.applyFrame(e);
+        if (engine.destinationsWanted) {
+          engine.destinationsWanted = false;
+          _send(Cmds.wholeDestinations());
+        }
         if (e['type'] == 'native_controls_invalidated' && frameDirty) {
           const reason = 'Console settings changed. Reopen this control.';
           _invalidatePresetOperations(reason);
@@ -380,7 +388,9 @@ mixin _AppStorePoll on _AppStoreContext {
           _coalescer.clear();
           _maps.confirmed.clear();
           _maps.pending.clear();
+          _forgetSent();
           _presetVerifiedFields.clear();
+          _forgetReviewed();
           _confirmedFader.clear();
           _confirmedMute.clear();
         }
@@ -396,7 +406,10 @@ mixin _AppStorePoll on _AppStoreContext {
         if (e['type'] == 'link' && engine.linkName != previousMixerName) {
           _observeMixerNameChange();
         }
-        if (e['type'] == 'caps') _observeInputPresetCatalogue();
+        if (e['type'] == 'caps') {
+          _forgetReviewed();
+          _observeInputPresetCatalogue();
+        }
         _observeOutputProcessingContext();
         if (e['type'] == 'input_processor_result') {
           _receiveInputProcessorResult(e);
@@ -435,6 +448,7 @@ mixin _AppStorePoll on _AppStoreContext {
         }
         _receiveAssignmentEvent(e);
         _confirmEcho(e);
+        if (_observeSent(e)) dirty = true;
         if (_observeMixCopy(e)) dirty = true;
         if (frameDirty) _observeGain();
         // A value may change and return in the same poll batch.
@@ -446,7 +460,7 @@ mixin _AppStorePoll on _AppStoreContext {
             motion.observe(e);
           }
         }
-        _observeEqGesture(e);
+        _observeLinkedMotions(e);
         if (e['type'] == 'error' || notSent != null) {
           final reason = notSent?.message ?? plainError(e['message']);
           _stopPresetRecalls(
@@ -508,7 +522,7 @@ mixin _AppStorePoll on _AppStoreContext {
     for (final motion in _panMotions.values.toList()) {
       motion.settle();
     }
-    _pollEqGesture();
+    _pollLinkedMotions();
     _pollPresetRecalls(_nowMs());
     // A successful poll carrying control traffic clears a stale transport
     // failure so a transient hiccup does not stick forever.

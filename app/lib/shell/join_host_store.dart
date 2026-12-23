@@ -35,6 +35,10 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   RemoteAccessView? access;
   @override
   JoinLink? link;
+  String? _secret;
+
+  /// Whether the app could join when the code was made.
+  bool _forApp = false;
   @override
   DateTime? since;
   @override
@@ -90,6 +94,12 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
       ? (_status['web_urls'] as List?)?.whereType<String>().firstOrNull
       : null;
   @override
+  String? get webLink => switch ((webAddress, _secret)) {
+    (final address?, final secret?) when role != RemoteRole.full =>
+      '$address#join=$secret',
+    _ => null,
+  };
+  @override
   String? get webReason => _status['web_assets_available'] == true
       ? null
       : _status['web_reason'] as String? ?? 'Browser app unavailable';
@@ -103,12 +113,14 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   }
 
   @override
-  void open() {
+  void open({bool keep = false}) {
     _open = true;
     joinedAt = null;
     _paired = null;
-    role = RemoteRole.readOnly;
-    strips = const {};
+    if (!keep) {
+      role = RemoteRole.readOnly;
+      strips = const {};
+    }
     error = null;
     _drop();
     unawaited(_poll());
@@ -136,13 +148,19 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   void _drop() {
     _turn++;
     link = null;
+    _secret = null;
     since = null;
   }
 
   @override
   void choose(RemoteRole role) {
     this.role = role;
-    if (role == RemoteRole.musician && strips.isEmpty) strips = _allSources;
+    if (role == RemoteRole.musician && strips.isEmpty) {
+      strips = {
+        ..._allSources,
+        if (mixes.length == 1) ...mixStrips(mixes.single.key),
+      };
+    }
     _choiceChanged();
   }
 
@@ -229,9 +247,9 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
         unawaited(_end());
       }
       _count(status['paired']);
-      if (!appAccess) {
+      if (!appAccess && webAddress == null) {
         _drop();
-      } else if (link == null || _old) {
+      } else if (_secret == null || _old || appAccess != _forApp) {
         await _renew();
       }
     } catch (e) {
@@ -287,7 +305,7 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
       'hosts': final List hosts,
     }) {
       final addresses = hosts.whereType<String>();
-      if (addresses.isEmpty) {
+      if (addresses.isEmpty && webAddress == null) {
         throw const HostRequestException('This computer is not on a network.');
       }
       // One can be used between the last answer and this one.
@@ -298,13 +316,17 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
       }
       lifetime = Duration(seconds: seconds);
       since = DateTime.now();
-      link = JoinLink(
-        hosts: addresses,
-        port: port,
-        fingerprint: fingerprint,
-        secret: secret,
-        name: _name,
-      );
+      _secret = secret;
+      _forApp = appAccess;
+      link = addresses.isEmpty
+          ? null
+          : JoinLink(
+              hosts: addresses,
+              port: port,
+              fingerprint: fingerprint,
+              secret: secret,
+              name: _name,
+            );
       error = null;
     } else {
       throw const HostRequestException('No code could be made.');

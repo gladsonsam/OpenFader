@@ -1,5 +1,6 @@
 //! Static capabilities, engineering ranges and native color identities.
-use crate::{filters, inserts, sends, source};
+use crate::{filters, inserts, sends, sidechain, source, WingDriver};
+use openfader_core::{StripId, StripKind};
 const CAPABILITIES: &[&str] = &[
     "_mg1",
     "_mg2",
@@ -71,6 +72,12 @@ const CAPABILITIES: &[&str] = &[
     "comp_rel",
     "comp_knee",
     "comp_auto",
+    "gate_key_src",
+    "gate_filter_type",
+    "gate_filter_freq",
+    "comp_key_src",
+    "comp_filter_type",
+    "comp_filter_freq",
     "wing:eq_bands",
     "eq1_gain",
     "eq7_gain",
@@ -174,7 +181,11 @@ pub(crate) const RANGES: &[(&str, f32, f32)] = &[
     ("gate_mode", 0., 13.),
     ("comp_mode", 0., 18.),
     (inserts::PRE_SLOT, 0., 16.),
-    ("color", 1.0, 12.0),
+    ("gate_key_src", 0., sidechain::MAX_CHANNEL_SOURCE),
+    ("comp_key_src", 0., sidechain::MAX_SOURCE),
+    ("gate_filter_type", 0., 4.),
+    ("comp_filter_type", 0., 4.),
+    ("color", 1.0, 18.0),
     ("hpf_freq", 20.0, 2000.0),
     ("hpf_slope", 0., 3.),
     ("gain", -3., 45.5),
@@ -287,6 +298,7 @@ pub(crate) fn capabilities() -> &'static [&'static str] {
             .chain(filters::DEFS)
             .chain(source::DEFS)
             .chain(inserts::DEFS)
+            .chain(sidechain::DEFS)
         {
             if !ids.contains(&def.id) {
                 ids.push(def.id);
@@ -313,6 +325,30 @@ pub(crate) fn capabilities_for(firmware: &str) -> &'static [&'static str] {
     }
 }
 
+impl WingDriver {
+    /// Firmware 3.0 has a fixed compressor on the aux strips, with settings of
+    /// its own. Later firmware lets them load the same models as a channel.
+    pub fn extra_param_strips(&self, param: &str) -> Vec<StripId> {
+        let compressor = matches!(param, crate::mapping::COMP_LOADED | sidechain::COMP_LISTEN)
+            || param.starts_with("comp_") && !matches!(param, "comp_on" | "comp_mode");
+        let link = self.link.read().unwrap();
+        if !compressor
+            || !link
+                .as_ref()
+                .is_some_and(|link| !has_legacy_dynamics_selectors(&link.info.firmware))
+        {
+            return Vec::new();
+        }
+        crate::mapping::TOPOLOGY
+            .iter()
+            .filter(|family| family.kind == StripKind::Ret)
+            .flat_map(|family| family.first..family.first + family.count)
+            .map(|strip| StripId(strip as u16))
+            .filter(|strip| crate::mapping::mapping(*strip, param).is_ok())
+            .collect()
+    }
+}
+
 /// Version 3.1 changes dynamics model option identities and ordering.
 /// Until the curated selector has a live-DD descriptor, use the native browser.
 pub(crate) fn capabilities_without_legacy_dynamics_selectors() -> &'static [&'static str] {
@@ -322,6 +358,7 @@ pub(crate) fn capabilities_without_legacy_dynamics_selectors() -> &'static [&'st
             .iter()
             .copied()
             .filter(|id| !matches!(*id, "gate_mode" | "comp_mode"))
+            .chain([crate::mapping::GATE_LOADED, crate::mapping::COMP_LOADED])
             .collect()
     })
 }

@@ -6,7 +6,6 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
-import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import '../ui/console.dart';
 import '../core/output_meters.dart';
@@ -18,10 +17,15 @@ import '../core/control_reset.dart';
 import '../core/fx_preset_store.dart';
 import '../widgets/fx_presets.dart';
 
-/// Meter label and bank layout thresholds, in logical pixels.
+/// Meter label thresholds, in logical pixels.
 const _tinyMeterWidth = 86.0;
 const _narrowMeterWidth = 132.0;
-const _compactBankWidth = 550.0;
+
+/// The least a value row gets where several stand side by side.
+const _valueColumnWidth = 150.0;
+
+/// More columns than this make a row hard to follow.
+const _widestValueColumn = 300.0;
 
 class FxKnobVm {
   final String id;
@@ -31,6 +35,9 @@ class FxKnobVm {
   final double max;
   final double value;
   final String text;
+
+  /// The same for another position between 0 and 1, while it is dragged.
+  final String Function(double)? textAt;
   final double entryMin;
   final double entryMax;
   final double entryValue;
@@ -51,6 +58,7 @@ class FxKnobVm {
     required this.max,
     required this.value,
     required this.text,
+    this.textAt,
     this.entryMin = 0,
     this.entryMax = 1,
     this.entryValue = 0,
@@ -71,7 +79,7 @@ class FxSlotVm {
   final String type; // display name / desk code
   final bool on;
   final bool bypass;
-  final String ret; // return label, e.g. `FxRet 1`
+  final String ret; // return label, e.g. `FX 1`
   final ValueListenable<OutputMeterVm>? meter;
   final Map<FxMeterTap, ValueListenable<OutputMeterVm>> processorMeters;
   final DestinationControlVm? mode;
@@ -124,6 +132,10 @@ abstract class FxStore extends ChangeNotifier implements FxPresetStore {
   ValueNotifier<double> meterOf(int slot);
 
   void selectSlot(int slot);
+
+  /// The effect on screen, null when there is none. The mixer is asked for
+  /// its values first.
+  void showSlot(int? slot);
   String? get typeGuard;
   Future<String?> setType(String type, String? guard);
   void setParam(String id, double value);
@@ -156,6 +168,7 @@ class _U4FxPageState extends State<U4FxPage> {
   @override
   void dispose() {
     widget.store.closeEditor();
+    widget.store.showSlot(null);
     super.dispose();
   }
 
@@ -211,88 +224,116 @@ class _U4FxPageState extends State<U4FxPage> {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted && readoutSession == store.controlSession) {
                 widget.onReadout(readout);
+                store.showSlot(selected?.slot?.slot);
               }
             });
             return LayoutBuilder(
               builder: (context, bounds) {
                 final palette = ConsolePalette.of(context);
-                final width = math.max(0.0, bounds.maxWidth - 32);
+                final width = math.max(
+                  0.0,
+                  bounds.maxWidth - 2 * AppDesign.spaceMd,
+                );
                 final scale = MediaQuery.textScalerOf(context);
-                final minWidth = math.max(85.0, 7 * scale.scale(12));
-                final cardWidth = targets.isEmpty
-                    ? 180.0
-                    : ((width - 6 * (targets.length - 1)) / targets.length)
-                          .clamp(minWidth, double.infinity);
-                return Column(
-                  children: [
-                    Expanded(
-                      child: SingleChildScrollView(
-                        padding: AppDesign.pagePadding,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (targets.isEmpty)
-                              Text(
-                                'No FX controls are available for this mixer.',
-                                style: TextStyle(color: palette.textSecondary),
-                              ),
-                            if (targets.isNotEmpty)
-                              SizedBox(
-                                height: math.max(
-                                  94.0,
-                                  30 + 5 * scale.scale(13),
-                                ),
-                                child: ListView.separated(
-                                  scrollDirection: Axis.horizontal,
-                                  itemCount: targets.length,
-                                  separatorBuilder: (context, index) =>
-                                      const SizedBox(width: 6),
-                                  itemBuilder: (context, index) {
-                                    final target = targets[index];
-                                    return SizedBox(
-                                      width: cardWidth,
-                                      child: _FxCard(
-                                        store: store,
-                                        target: target,
-                                        selected: target == selected,
-                                        onSelect: () {
-                                          setState(
-                                            () => _selection = target.key,
-                                          );
-                                          _focusedId = null;
-                                          _focusedTarget = null;
-                                          if (target.slot case final slot?) {
-                                            store.selectSlot(slot.slot);
-                                          }
-                                        },
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ),
-                            if (selected != null) ...[
-                              const SizedBox(height: AppDesign.spaceSm),
-                              if (selected.slot case final slot?)
-                                _LegacyFxDetail(
-                                  store: store,
-                                  slot: slot,
-                                  onFocus: focusOn,
-                                )
-                              else
-                                _NativeFxDetail(
-                                  store: store,
-                                  controls: selected.controls,
-                                  focusedId: _focusedTarget == selected.key
-                                      ? _focusedId
-                                      : null,
-                                  onFocus: focusOn,
-                                ),
-                            ],
-                          ],
-                        ),
-                      ),
+                final minWidth = math.max(80.0, 7 * scale.scale(12));
+                const gap = AppDesign.spaceSm;
+                final fit = math.max(
+                  1,
+                  ((width + gap) / (minWidth + gap)).floor(),
+                );
+                final cardHeight = math.max(94.0, 30 + 5 * scale.scale(13));
+                // Types the value of the control in use.
+                void typeValue() {
+                  if (selected == null || _focusedId == null) return;
+                  _selectedReadout(context, selected).onEdit?.call();
+                }
+
+                Widget card(_FxTarget target) => _FxCard(
+                  store: store,
+                  target: target,
+                  selected: target == selected,
+                  onSelect: () {
+                    setState(() => _selection = target.key);
+                    _focusedId = null;
+                    _focusedTarget = null;
+                    if (target.slot case final slot?) {
+                      store.selectSlot(slot.slot);
+                    }
+                  },
+                );
+                final detail = switch (selected) {
+                  _FxTarget(:final slot?) => _LegacyFxDetail(
+                    store: store,
+                    slot: slot,
+                    onFocus: focusOn,
+                    onType: typeValue,
+                  ),
+                  final target? => _NativeFxDetail(
+                    store: store,
+                    controls: target.controls,
+                    onFocus: focusOn,
+                  ),
+                  null => null,
+                };
+                if (targets.length > 1 &&
+                    AppDesign.landscapePhone(MediaQuery.sizeOf(context))) {
+                  return ValueEntry(
+                    type: typeValue,
+                    child: _SidewaysFx(
+                      height: bounds.maxHeight - 2 * AppDesign.spaceMd,
+                      cards: [for (final target in targets) card(target)],
+                      detailKey: ValueKey(selected?.key),
+                      detail: detail,
                     ),
-                  ],
+                  );
+                }
+                if (targets.isEmpty) {
+                  return Padding(
+                    padding: const EdgeInsets.all(AppDesign.spaceMd),
+                    child: Text(
+                      'No FX controls are available for this mixer.',
+                      style: TextStyle(color: palette.textSecondary),
+                    ),
+                  );
+                }
+                return ValueEntry(
+                  type: typeValue,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(AppDesign.spaceMd),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: AppDesign.spaceMd,
+                      children: [
+                        // All of them are seen, unless they would take the
+                        // place of what is set below.
+                        if (targets.length <= 2 * fit)
+                          _FxCards(
+                            columns: (targets.length / fit).ceil() == 1
+                                ? targets.length
+                                : (targets.length / 2).ceil(),
+                            height: cardHeight,
+                            children: [
+                              for (final target in targets) card(target),
+                            ],
+                          )
+                        else
+                          SizedBox(
+                            height: cardHeight,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: targets.length,
+                              separatorBuilder: (context, index) =>
+                                  const SizedBox(width: gap),
+                              itemBuilder: (context, index) => SizedBox(
+                                width: minWidth,
+                                child: card(targets[index]),
+                              ),
+                            ),
+                          ),
+                        ?detail,
+                      ],
+                    ),
+                  ),
                 );
               },
             );
@@ -301,6 +342,38 @@ class _U4FxPageState extends State<U4FxPage> {
       ),
     ),
   );
+
+  /// Types a value the mixer describes itself.
+  Future<void> _typeNative(
+    BuildContext context,
+    DestinationControlVm control,
+  ) async {
+    final store = widget.store;
+    final epoch = store.controlAccessEpoch;
+    final session = store.controlSession;
+    final typed = await showNumberEntry(
+      context: context,
+      title: control.unit.isEmpty
+          ? control.label
+          : '${control.label} (${control.unit})',
+      initial: control.value?.toStringAsFixed(control.decimals) ?? '',
+      min: control.min!,
+      max: control.max!,
+    );
+    if (typed == null || !context.mounted) return;
+    final value = control.wireValue(typed);
+    if (value == null ||
+        epoch != store.controlAccessEpoch ||
+        session != store.controlSession ||
+        !store.destinationControlIsCurrent(control)) {
+      InlineFeedbackScope.show(context, 'FX control changed.');
+      return;
+    }
+    await _reportFxEdit(
+      context,
+      () => store.setDestinationControl(control, value),
+    );
+  }
 
   SelectedControlReadoutData _selectedReadout(
     BuildContext context,
@@ -323,7 +396,9 @@ class _U4FxPageState extends State<U4FxPage> {
       unconfirmed:
           native?.valueLabel != null && native?.authority == 'accepted',
       onEdit: native != null
-          ? null
+          ? native.numeric && store.destinationControlIsCurrent(native)
+                ? () => _typeNative(context, native)
+                : null
           : knob == null || !knob.enabled
           ? null
           : () async {
@@ -410,6 +485,94 @@ class _U4FxPageState extends State<U4FxPage> {
   }
 }
 
+/// The effects in one or two rows, each on a surface of its own.
+class _FxCards extends StatelessWidget {
+  final int columns;
+  final double height;
+  final List<Widget> children;
+  const _FxCards({
+    required this.columns,
+    required this.height,
+    required this.children,
+  });
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    spacing: AppDesign.spaceSm,
+    children: [
+      for (var from = 0; from < children.length; from += columns)
+        SizedBox(
+          height: height,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceSm,
+            children: [
+              for (var i = from; i < from + columns; i++)
+                Expanded(
+                  child: i < children.length
+                      ? children[i]
+                      : const SizedBox.shrink(),
+                ),
+            ],
+          ),
+        ),
+    ],
+  );
+}
+
+/// The effects under each other and the open one beside them, for a phone on
+/// its side.
+class _SidewaysFx extends StatelessWidget {
+  final double height;
+  final List<Widget> cards;
+  final Key detailKey;
+  final Widget? detail;
+  const _SidewaysFx({
+    required this.height,
+    required this.cards,
+    required this.detailKey,
+    required this.detail,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final least = MediaQuery.textScalerOf(context).scale(AppDesign.smallLabel);
+    final card = math.max(
+      AppDesign.touchTarget + least * 2,
+      (height - AppDesign.spaceSm * (cards.length - 1)) / cards.length,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: AppDesign.spaceSm,
+        children: [
+          SizedBox(
+            width: AppDesign.touchTarget * 3.5,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceMd),
+              child: Column(
+                spacing: AppDesign.spaceSm,
+                children: [
+                  for (final child in cards) SizedBox(height: card, child: child),
+                ],
+              ),
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              key: detailKey,
+              padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceMd),
+              child: detail,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _FxCard extends StatelessWidget {
   final FxStore store;
   final _FxTarget target;
@@ -433,14 +596,14 @@ class _FxCard extends StatelessWidget {
         : store.typeLabel(slot.type);
     final status = slot != null
         ? !store.stateControlsSupported
-              ? slot.mode?.valueLabel ?? '–'
+              ? slot.mode?.valueLabel ?? ''
               : slot.bypass
               ? 'Bypassed'
               : slot.on
               ? 'On'
               : 'Off'
         : target.controls.any((c) => !c.available)
-        ? 'Unavailable'
+        ? ''
         : target.controls.any((c) => c.authority == 'accepted')
         ? 'Unconfirmed'
         : target.controls.any((c) => c.isMute && c.value == 1)
@@ -452,30 +615,23 @@ class _FxCard extends StatelessWidget {
       selected: selected,
       onTap: onSelect,
       excludeSemantics: true,
-      label: [title, if (type != title) type, status].join(', '),
-      child: InkWell(
+      label: [
+        title,
+        if (type != title) type,
+        if (status.isNotEmpty) status,
+      ].join(', '),
+      child: _CardSurface(
+        selected: selected,
         onTap: onSelect,
-        child: Container(
-          // Keep identical text bounds when the selection ring changes.
-          padding: EdgeInsets.symmetric(
-            horizontal: selected ? 5 : 6,
-            vertical: selected ? 7 : 8,
-          ),
-          decoration: BoxDecoration(
-            color: selected ? palette.selected : palette.panel,
-            border: Border.all(
-              color: selected ? palette.processingPurple : palette.tileBorder,
-              width: selected ? 2 : 1,
-            ),
-            borderRadius: AppDesign.radius,
-          ),
+        child: Padding(
+          padding: const EdgeInsets.all(AppDesign.spaceSm),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
                   Expanded(
-                    child: Text(
+                    child: ConsoleShrink(child: Text(
                       // The name below is enough when it is the same.
                       title == type ? '' : title,
                       maxLines: 1,
@@ -484,10 +640,10 @@ class _FxCard extends StatelessWidget {
                         size: AppDesign.minorText,
                         color: palette.mutedText,
                       ),
-                    ),
+                    )),
                   ),
                   Expanded(
-                    child: Text(
+                    child: ConsoleShrink(child: Text(
                       status,
                       textAlign: TextAlign.right,
                       maxLines: 1,
@@ -495,10 +651,10 @@ class _FxCard extends StatelessWidget {
                       style: consoleTextStyle(context, ConsoleTextRole.micro)
                           .copyWith(
                             color: status == 'On' || status == 'Live'
-                                ? palette.meterGreen
-                                : palette.meterAmber,
+                                ? palette.success
+                                : palette.warningInk,
                           ),
-                    ),
+                    )),
                   ),
                 ],
               ),
@@ -515,18 +671,52 @@ class _FxCard extends StatelessWidget {
                   meter: slot.meter,
                 )
               else
-                Text(
-                  control!.valueLabel ?? 'Unavailable',
+                ConsoleShrink(child: Text(
+                  control!.valueLabel ?? '–',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppDesign.text(
                     size: AppDesign.minorText,
                     color: palette.mutedText,
                   ),
-                ),
+                )),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// As tall as its place, unlike the surface of a panel.
+class _CardSurface extends StatelessWidget {
+  final bool selected;
+  final VoidCallback onTap;
+  final Widget child;
+  const _CardSurface({
+    required this.selected,
+    required this.onTap,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        borderRadius: ConsoleSections.corners,
+        border: Border.all(
+          color: selected ? p.selectedLine : p.panelLine,
+          width: selected ? p.selectedWidth : 1,
+        ),
+      ),
+      child: Material(
+        animationDuration: Duration.zero,
+        color: selected ? p.selected : p.well,
+        borderRadius: ConsoleSections.corners,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(onTap: onTap, child: SizedBox.expand(child: child)),
       ),
     );
   }
@@ -539,24 +729,39 @@ class _RackTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = ConsolePalette.of(context).text;
-    return LayoutBuilder(builder: (context, bounds) {
-      // A short card should wrap between words. Fit an unusually long
-      // algorithm name to the card and keep its full title in the editor.
-      final size = bounds.maxWidth < _tinyMeterWidth ? 12.0 : bounds.maxWidth < _narrowMeterWidth ? 13.0 : 16.0;
-      final width = math.max(bounds.maxWidth,
-          6.5 * MediaQuery.textScalerOf(context).scale(size));
-      return FittedBox(
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        // A short card should wrap between words. Fit an unusually long
+        // algorithm name to the card.
+        final size = bounds.maxWidth < _tinyMeterWidth
+            ? 12.0
+            : bounds.maxWidth < _narrowMeterWidth
+            ? 13.0
+            : 16.0;
+        final width = math.max(
+          bounds.maxWidth,
+          6.5 * MediaQuery.textScalerOf(context).scale(size),
+        );
+        return FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
           child: SizedBox(
-              width: width,
-              child: Text(text,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppDesign.text(
-                      height: 1.12, size: size,
-                      weight: FontWeight.w700, color: color))));
-    });
+            width: width,
+            child: Text(
+              text,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: AppDesign.text(
+                height: 1.12,
+                size: size,
+                weight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -569,50 +774,57 @@ class _FxMeter extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final source = meter;
-    final style = consoleTextStyle(context, ConsoleTextRole.micro)
-        .copyWith(color: palette.mutedText);
+    final style = consoleTextStyle(
+      context,
+      ConsoleTextRole.micro,
+    ).copyWith(color: palette.mutedText);
     Widget unavailable() => Tooltip(
-        message: '$label meter unavailable', child: Text('—', style: style));
-    if (source == null) return unavailable();
+      message: '$label has no level yet',
+      child: Text('–', style: style),
+    );
+    if (source == null) return const SizedBox.shrink();
     return ValueListenableBuilder<OutputMeterVm>(
-        valueListenable: source,
-        builder: (context, sample, _) {
-          if (!sample.available) return unavailable();
-          final stereo = sample.levels.length == 2;
-          String db(double level) => level > 0
-              ? (20 * math.log(level) / math.ln10).toStringAsFixed(1)
-              : '−∞';
-          return Tooltip(
-              message: sample.inferred
-                  ? '$label · Order unverified'
-                  : '$label · ${sample.levels.map(db).join(" / ")} dBFS',
-              child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (final (i, level) in sample.levels.indexed) ...[
-                      const SizedBox(height: 2),
-                      // This is a signal level. A progress bar's semantics
-                      // accept only a number or percentage, never dBFS.
-                      Semantics(
-                          container: true,
-                          excludeSemantics: true,
-                          label: stereo
-                              ? '$label ${i == 0 ? "left" : "right"}'
-                              : label,
-                          value: '${db(level)} dBFS',
-                          child: LinearProgressIndicator(
-                              value: _meterFraction(level),
-                              minHeight: 3,
-                              color: level >= 1
-                                  ? palette.meterRed
-                                  : level >= .5
-                                      ? palette.meterAmber
-                                      : palette.meterGreen,
-                              backgroundColor: palette.control)),
-                    ],
-                  ]));
-        });
+      valueListenable: source,
+      builder: (context, sample, _) {
+        if (!sample.available) return unavailable();
+        final stereo = sample.levels.length == 2;
+        String db(double level) => level > 0
+            ? (20 * math.log(level) / math.ln10).toStringAsFixed(1)
+            : '−∞';
+        return Tooltip(
+          message: sample.inferred
+              ? '$label · Order unverified'
+              : '$label · ${sample.levels.map(db).join(" / ")} dBFS',
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final (i, level) in sample.levels.indexed) ...[
+                const SizedBox(height: 2),
+                // This is a signal level. A progress bar's semantics
+                // accept only a number or percentage, never dBFS.
+                Semantics(
+                  container: true,
+                  excludeSemantics: true,
+                  label: stereo ? '$label ${i == 0 ? "left" : "right"}' : label,
+                  value: '${db(level)} dBFS',
+                  child: LinearProgressIndicator(
+                    value: _meterFraction(level),
+                    minHeight: 3,
+                    color: level >= 1
+                        ? palette.meterRed
+                        : level >= .5
+                        ? palette.meterAmber
+                        : palette.meterGreen,
+                    backgroundColor: palette.groove(palette.control),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
   }
 
   static double _meterFraction(double level) {
@@ -634,39 +846,49 @@ class _FxSignalPath extends StatelessWidget {
           FxMeterTap.input => 'In',
           FxMeterTap.output => 'Out',
         }: entry.value,
-      'Return': ?slot.meter,
+      // Some mixers report what comes back and what goes out as one level.
+      if (!slot.processorMeters.containsValue(slot.meter))
+        'Return': ?slot.meter,
     };
-    return Row(children: [
-      for (final tap in taps.entries) ...[
-        if (tap.key != taps.keys.first) const SizedBox(width: 14),
-        Expanded(
-            child: Row(children: [
-          Flexible(
-              flex: 2,
-              child: Text(tap.key,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: consoleTextStyle(context, ConsoleTextRole.minor).copyWith(color: palette.mutedText, fontWeight: FontWeight.w600))),
-          const SizedBox(width: 6),
+    return Row(
+      children: [
+        for (final tap in taps.entries) ...[
+          if (tap.key != taps.keys.first)
+            const SizedBox(width: AppDesign.spaceMd),
           Expanded(
-              flex: 3,
-              child:
-                  _FxMeter(label: '${slot.name} ${tap.key}', meter: tap.value)),
-        ])),
-      ]
-    ]);
+            child: Row(
+              children: [
+                Text(
+                  tap.key,
+                  style: consoleTextStyle(context, ConsoleTextRole.minor)
+                      .copyWith(
+                        color: palette.mutedText,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+                const SizedBox(width: AppDesign.spaceSm),
+                Expanded(
+                  child: _FxMeter(
+                    label: '${slot.name} ${tap.key}',
+                    meter: tap.value,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
   }
 }
 
 class _NativeFxDetail extends StatelessWidget {
   final FxStore store;
   final List<DestinationControlVm> controls;
-  final String? focusedId;
   final ValueChanged<String> onFocus;
   const _NativeFxDetail({
     required this.store,
     required this.controls,
-    required this.focusedId,
     required this.onFocus,
   });
 
@@ -724,154 +946,186 @@ class _NativeFxDetail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The card already says a type that is fixed.
     final selector = controls
         .where((control) => control.id == 'algorithm')
         .firstOrNull;
+    final chooses = selector != null && !selector.readOnly;
+    final presets =
+        selector != null && controls.any((control) => control.preset);
     final tapControls = controls
         .where((control) => control.canTapTempo)
         .toList();
-    final binaryControls = controls
-        .where((control) => !control.numeric && control.choices.length == 2)
-        .toList();
-    return ConsolePanel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (selector != null) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: Builder(
-                    builder: (anchor) => ConsoleButton(
-                      icon: Icons.expand_more,
-                      label: selector.valueLabel ?? 'Choose effect',
-                      onPressed: store.destinationControlIsCurrent(selector)
-                          ? () => _choose(anchor, selector)
-                          : null,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: AppDesign.spaceSm),
-                FxPresetActions(store: store, target: selector.target),
-              ],
-            ),
-            const SizedBox(height: AppDesign.spaceMd),
-          ],
-          if (binaryControls.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: ConsoleActionGroup(
-                spacing: 12,
-                runSpacing: 12,
-                children: [
-                  for (final control in binaryControls)
-                    Tooltip(
-                      message: control.description,
-                      child: _FxToggle(
-                        label:
-                            '${control.label}: ${control.valueLabel ?? 'Unavailable'}'
-                            '${control.authority == 'accepted' ? ' (unconfirmed)' : ''}',
-                        active: control.value == control.choices.last.value,
-                        onTap: store.destinationControlIsCurrent(control)
-                            ? () => _report(
-                                context,
-                                store.setDestinationControl(
-                                  control,
-                                  control.value == control.choices.first.value
-                                      ? control.choices.last.value
-                                      : control.choices.first.value,
-                                ),
-                              )
-                            : null,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          _KnobLayout(
+    bool binary(DestinationControlVm control) =>
+        !control.readOnly && !control.numeric && control.choices.length == 2;
+    final switches = [
+      for (final control in controls)
+        if (control != selector && binary(control)) control,
+    ];
+    final values = [
+      for (final control in controls)
+        if (control != selector && !binary(control)) control,
+    ];
+    String name(DestinationControlVm control) =>
+        '${control.label}'
+        '${control.authority == 'accepted' ? ' (unconfirmed)' : ''}';
+    return _FxGroups(
+      children: [
+        if (chooses ||
+            presets ||
+            tapControls.isNotEmpty ||
+            switches.isNotEmpty)
+          ConsoleGroup(
+            title: controls.first.targetLabel,
             children: [
-              for (final control in controls)
-                if (control != selector && !binaryControls.contains(control))
-                  if (control.choices.isNotEmpty)
-                    Builder(
-                      builder: (anchor) => _FxToggle(
-                        label:
-                            '${control.label}: ${control.valueLabel ?? 'Unavailable'}',
-                        active: focusedId == control.id,
-                        onTap: store.destinationControlIsCurrent(control)
-                            ? () => _choose(anchor, control)
-                            : null,
-                      ),
-                    )
-                  else
-                    _FxRotary(
-                      key: ValueKey((
-                        store.controlSession,
-                        store.controlAccessEpoch,
-                        control,
-                      )),
-                      label: control.label,
-                      text:
-                          '${control.valueLabel ?? 'Unavailable'}'
-                          '${control.authority == 'accepted' ? ' (unconfirmed)' : ''}',
-                      fraction: control.numeric && control.value != null
-                          ? ((control.value! - control.min!) /
-                                    (control.max! - control.min!))
-                                .clamp(0, 1)
-                          : 0,
-                      increment: control.step == null
-                          ? 0.01
-                          : control.step! / (control.max! - control.min!),
-                      enabled: store.destinationControlIsCurrent(control),
-                      resetFraction:
-                          control.numeric && control.max! > control.min!
-                          ? _resetFraction(
-                              control.min!,
-                              control.max!,
-                              nativeDefault: control.descriptor['default'],
-                            )
-                          : null,
-                      onTap: () => onFocus(control.id),
-                      onChange: control.numeric
-                          ? (fraction) => _apply(
-                              context,
-                              control,
-                              control.min! +
-                                  fraction * (control.max! - control.min!),
-                            )
-                          : null,
-                    ),
-            ],
-          ),
-          for (final control in tapControls)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Align(
-                child: Tooltip(
-                  message: 'Tap tempo for ${control.destinationName}',
-                  child: _FxToggle(
-                    label: tapControls.length == 1
-                        ? 'Tap tempo'
-                        : 'Tap ${control.label}',
-                    active: false,
-                    onTap: store.destinationControlIsCurrent(control)
-                        ? () => _report(
-                            context,
-                            store.tapDestinationControl(control),
-                          )
+              if (chooses)
+                Builder(
+                  builder: (anchor) => ConsoleChoiceRow(
+                    label: 'Effect',
+                    semanticLabel: 'Effect type',
+                    value: selector.valueLabel ?? 'Choose effect',
+                    onTap: store.destinationControlIsCurrent(selector)
+                        ? () => _choose(anchor, selector)
                         : null,
                   ),
                 ),
+              for (final control in switches)
+                Tooltip(
+                  message: control.description,
+                  child: control.isOffOn
+                      ? ConsoleSwitchRow(
+                          label: name(control),
+                          value: control.value == control.choices.last.value,
+                          onChanged: store.destinationControlIsCurrent(control)
+                              ? (on) => _report(
+                                  context,
+                                  store.setDestinationControl(
+                                    control,
+                                    on
+                                        ? control.choices.last.value
+                                        : control.choices.first.value,
+                                  ),
+                                )
+                              : null,
+                        )
+                      : ConsoleChoicesRow<double>(
+                          label: name(control),
+                          options: [
+                            for (final choice in control.choices)
+                              (choice.value, choice.label),
+                          ],
+                          selected: control.value,
+                          onSelected: store.destinationControlIsCurrent(control)
+                              ? (value) => _report(
+                                  context,
+                                  store.setDestinationControl(control, value),
+                                )
+                              : null,
+                        ),
+                ),
+              if (presets || tapControls.isNotEmpty)
+                ConsoleKeys(
+                  children: [
+                    if (presets)
+                      FxPresetActions(store: store, target: selector.target),
+                    for (final control in tapControls)
+                      Tooltip(
+                        message: 'Tap tempo for ${control.destinationName}',
+                        child: ConsoleKey(
+                          expand: true,
+                          label: tapControls.length == 1
+                              ? 'Tap tempo'
+                              : 'Tap ${control.label}',
+                          onPressed: store.destinationControlIsCurrent(control)
+                              ? () => _report(
+                                  context,
+                                  store.tapDestinationControl(control),
+                                )
+                              : null,
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        if (values.isNotEmpty)
+          ConsoleGroup(
+            title: 'Settings',
+            children: [
+              _FxValues(
+                children: [
+                  for (final control in values)
+                    (
+                      name(control),
+                      control.readOnly ||
+                              !control.numeric && control.choices.isEmpty
+                          ? ConsoleReadoutRow(
+                              label: control.label,
+                              value: control.valueLabel ?? '–',
+                            )
+                          : control.choices.isNotEmpty
+                          ? Builder(
+                              builder: (anchor) => _FxPick(
+                                label: name(control),
+                                text: control.valueLabel ?? '–',
+                                onTap: store.destinationControlIsCurrent(control)
+                                    ? () => _choose(anchor, control)
+                                    : null,
+                              ),
+                            )
+                          : _parameter(context, control, name(control)),
+                    ),
+                ],
               ),
-            ),
-        ],
-      ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Widget _parameter(
+    BuildContext context,
+    DestinationControlVm control,
+    String label,
+  ) {
+    final min = control.min!, max = control.max!;
+    return _FxParameter(
+      key: ValueKey((store.controlSession, store.controlAccessEpoch, control)),
+      label: label,
+      text: control.valueLabel ?? '–',
+      textAt: (fraction) {
+        final value = control.wireValue(min + fraction * (max - min));
+        if (value == null) return '–';
+        return control.positions
+                .where((position) => position.value == value)
+                .firstOrNull
+                ?.label ??
+            '${value.toStringAsFixed(control.decimals)}'
+                '${control.unit.isEmpty ? '' : ' ${control.unit}'}';
+      },
+      fraction: control.value != null && max > min
+          ? ((control.value! - min) / (max - min)).clamp(0, 1)
+          : 0,
+      increment: control.step == null || max <= min
+          ? 0.01
+          : control.step! / (max - min),
+      enabled: store.destinationControlIsCurrent(control),
+      resetFraction: max > min
+          ? _resetFraction(min, max, nativeDefault: control.descriptor['default'])
+          : null,
+      onFocus: () => onFocus(control.id),
+      onChange: (fraction) =>
+          _apply(context, control, min + fraction * (max - min)),
     );
   }
 }
 
-Future<void> _editKnob(BuildContext context, FxStore store, FxKnobVm knob,
-    double value) async {
+Future<void> _editKnob(
+  BuildContext context,
+  FxStore store,
+  FxKnobVm knob,
+  double value,
+) async {
   final edit = knob.edit;
   if (!knob.enabled) return;
   if (edit == null) {
@@ -881,8 +1135,10 @@ Future<void> _editKnob(BuildContext context, FxStore store, FxKnobVm knob,
   await _reportFxEdit(context, () => edit(value));
 }
 
-Future<void> _reportFxEdit(BuildContext context,
-    Future<String?> Function() operation) async {
+Future<void> _reportFxEdit(
+  BuildContext context,
+  Future<String?> Function() operation,
+) async {
   final clear = InlineFeedbackScope.clearOnSuccess(context);
   final error = await operation();
   if (!context.mounted) return;
@@ -897,24 +1153,32 @@ class _LegacyFxDetail extends StatelessWidget {
   final FxStore store;
   final FxSlotVm slot;
   final ValueChanged<String> onFocus;
+
+  /// Opens the value of the focused control.
+  final VoidCallback onType;
   const _LegacyFxDetail({
     required this.store,
     required this.slot,
     required this.onFocus,
+    required this.onType,
   });
 
   Future<void> _changeMode(
-      BuildContext context, DestinationControlVm mode) async {
+    BuildContext context,
+    DestinationControlVm mode,
+  ) async {
     final epoch = store.controlAccessEpoch;
     final session = store.controlSession;
     final next = mode.choices.where((c) => c.value != mode.value).singleOrNull;
     if (next == null || !store.destinationControlIsCurrent(mode)) return;
-    final confirmed = await showConsoleConfirmation(context,
-        title: 'Switch ${slot.name} to ${next.label}?',
-        message: mode.description.isEmpty
-            ? 'This changes the live signal path.'
-            : 'This changes the live signal path.\n${mode.description}',
-        confirmLabel: 'Switch');
+    final confirmed = await showConsoleConfirmation(
+      context,
+      title: 'Switch ${slot.name} to ${next.label}?',
+      message: mode.description.isEmpty
+          ? 'This changes the live signal path.'
+          : 'This changes the live signal path.\n${mode.description}',
+      confirmLabel: 'Switch',
+    );
     if (!context.mounted || !confirmed) return;
     final slots = store.slots;
     if (epoch != store.controlAccessEpoch ||
@@ -927,8 +1191,10 @@ class _LegacyFxDetail extends StatelessWidget {
       InlineFeedbackScope.show(context, 'FX slot changed. Try again.');
       return;
     }
-    await _reportFxEdit(context,
-        () => store.setDestinationControl(mode, next.value));
+    await _reportFxEdit(
+      context,
+      () => store.setDestinationControl(mode, next.value),
+    );
   }
 
   Future<void> _chooseType(BuildContext context) async {
@@ -946,15 +1212,16 @@ class _LegacyFxDetail extends StatelessWidget {
         store.slots[store.selected].revision == slot.revision &&
         store.slots[store.selected].type == slot.type;
     final type = await showCompactChoiceDialog<String>(
-        context: context,
-        title: guard == null
-            ? '${slot.name} · Effect type'
-            : 'Switching resets ${slot.name} settings',
-        choices: options,
-        label: store.typeLabel,
-        selected: (type) => type == slot.type,
-        changes: store,
-        isCurrent: current);
+      context: context,
+      title: guard == null
+          ? '${slot.name} · Effect type'
+          : 'Switching resets ${slot.name} settings',
+      choices: options,
+      label: store.typeLabel,
+      selected: (type) => type == slot.type,
+      changes: store,
+      isCurrent: current,
+    );
     if (context.mounted &&
         type != null &&
         current() &&
@@ -966,249 +1233,262 @@ class _LegacyFxDetail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
     final knobs = store.knobs;
-    return ConsolePanel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+    final keys = [
+      if (slot.presetTarget case final target?)
+        FxPresetActions(store: store, target: target),
+      if (store.tapVisible)
+        ConsoleKey(
+          expand: true,
+          label: store.tapLabel,
+          onPressed: () async {
+            final id = store.tapTarget;
+            if (id != null) onFocus(id);
+            final error = await store.tap();
+            if (context.mounted && error != null) {
+              InlineFeedbackScope.show(context, error);
+            }
+          },
+        ),
+    ];
+    final mode = slot.mode;
+    final owners = mode?.description ?? '';
+    return _FxGroups(
+      children: [
+        if (store.typeOptions.isNotEmpty ||
+            keys.isNotEmpty ||
+            mode != null ||
+            store.stateControlsSupported ||
+            slot.processorMeters.isNotEmpty)
+          ConsoleGroup(
+            title: slot.name,
+            note: owners.isEmpty ? null : owners,
             children: [
-              Expanded(
-                child: store.typeOptions.isEmpty
-                    ? Text(
-                        store.typeLabel(slot.type),
-                        style: AppDesign.text(
-                          size: AppDesign.sectionTitle,
-                          weight: FontWeight.w600,
-                          color: palette.text,
-                        ),
-                      )
-                    : Align(
-                        alignment: Alignment.centerLeft,
-                        child: ConsoleButton(
-                          variant: ConsoleButtonVariant.quiet,
-                          label: store.typeLabel(slot.type),
-                          trailing: Icon(
-                            Icons.expand_more,
-                            size: 18,
-                            color: palette.accent,
-                          ),
-                          onPressed: () => _chooseType(context),
-                        ),
+              if (slot.processorMeters.isNotEmpty) _FxSignalPath(slot),
+              if (store.typeOptions.isNotEmpty)
+                Builder(
+                  builder: (anchor) => ConsoleChoiceRow(
+                    label: 'Effect',
+                    semanticLabel: 'Effect type',
+                    value: store.typeLabel(slot.type),
+                    onTap: () => _chooseType(anchor),
+                  ),
+                ),
+              if (mode != null && !mode.readOnly && mode.choices.length == 2)
+                ConsoleChoicesRow<double>(
+                  label: mode.label,
+                  options: [
+                    for (final choice in mode.choices)
+                      (choice.value, choice.label),
+                  ],
+                  selected: mode.value,
+                  onSelected: store.destinationControlIsCurrent(mode)
+                      ? (_) => _changeMode(context, mode)
+                      : null,
+                ),
+              if (store.stateControlsSupported) ...[
+                ConsoleSwitchRow(
+                  label: 'On',
+                  semanticLabel: '${slot.name} on',
+                  value: slot.on,
+                  onChanged: store.setOn,
+                ),
+                ConsoleSwitchRow(
+                  label: 'Bypass',
+                  semanticLabel: 'Bypass ${slot.name}',
+                  value: slot.bypass,
+                  onChanged: store.setBypass,
+                ),
+              ],
+              if (keys.isNotEmpty) ConsoleKeys(children: keys),
+            ],
+          ),
+        if (knobs.isNotEmpty || store.banks.isNotEmpty)
+          ConsoleGroup(
+            title: 'Settings',
+            children: [
+              if (store.banks.isNotEmpty)
+                ConsoleChoicesRow<String>(
+                  label: 'Side',
+                  options: [for (final bank in store.banks) (bank, bank)],
+                  selected: store.bank,
+                  onSelected: store.selectBank,
+                ),
+              if (store.canLinkBanks)
+                Semantics(
+                  hint: 'Apply new edits to both banks',
+                  child: ConsoleSwitchRow(
+                    label: 'Link ${store.banks.join('/')}',
+                    value: store.banksLinked,
+                    onChanged: (_) => store.toggleBankLink(),
+                  ),
+                ),
+              if (knobs.isNotEmpty)
+                _FxValues(
+                  children: [
+                    for (final knob in knobs)
+                      (
+                        knob.label,
+                        knob.choices.isNotEmpty
+                            ? _FxPick(
+                                label: knob.label,
+                                text: knob.text,
+                                onTap: knob.enabled
+                                    ? () {
+                                        onFocus(knob.id);
+                                        onType();
+                                      }
+                                    : null,
+                              )
+                            : _parameter(context, knob),
                       ),
-              ),
-              if (store.tapVisible) ...[
-                const SizedBox(width: AppDesign.spaceSm),
-                _FxToggle(
-                  label: store.tapLabel,
-                  active: false,
-                  onTap: () async {
-                    final id = store.tapTarget;
-                    if (id != null) onFocus(id);
-                    final error = await store.tap();
-                    if (context.mounted && error != null) {
-                      InlineFeedbackScope.show(context, error);
-                    }
-                  },
-                ),
-              ],
-              if (slot.presetTarget case final target?) ...[
-                const SizedBox(width: AppDesign.spaceSm),
-                FxPresetActions(store: store, target: target),
-              ],
-              if (slot.mode case final mode?) ...[
-                const SizedBox(width: AppDesign.spaceSm),
-                _FxToggle(
-                  label: mode.valueLabel ?? 'Unavailable',
-                  active:
-                      mode.choices.length == 2 &&
-                      mode.value == mode.choices.last.value,
-                  onTap:
-                      mode.choices.length == 2 &&
-                          store.destinationControlIsCurrent(mode)
-                      ? () => _changeMode(context, mode)
-                      : null,
-                ),
-              ],
-            ],
-          ),
-          if (slot.mode?.description case final String owners
-              when owners.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Tooltip(
-                message: owners,
-                child: Text(
-                  owners,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppDesign.text(
-                    size: AppDesign.minorText,
-                    color: palette.mutedText,
-                  ),
-                ),
-              ),
-            ),
-          if (slot.processorMeters.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            _FxSignalPath(slot),
-          ],
-          if (store.banks.isNotEmpty) ...[
-            const SizedBox(height: AppDesign.spaceSm),
-            ConsoleActionGroup(
-              alignment: WrapAlignment.center,
-              children: [
-                for (final bank in store.banks)
-                  Semantics(
-                    selected: bank == store.bank,
-                    child: _FxToggle(
-                      label: bank,
-                      active: bank == store.bank,
-                      onTap: () => store.selectBank(bank),
-                    ),
-                  ),
-                if (store.canLinkBanks)
-                  Semantics(
-                    toggled: store.banksLinked,
-                    hint: 'Apply new edits to both banks',
-                    child: _FxToggle(
-                      label: 'Link ${store.banks.join('/')}',
-                      active: store.banksLinked,
-                      onTap: store.toggleBankLink,
-                    ),
-                  ),
-              ],
-            ),
-          ],
-          if (store.stateControlsSupported) ...[
-            const SizedBox(height: 8),
-            ConsoleActionGroup(
-              children: [
-                _FxToggle(
-                  label: slot.on ? 'On' : 'Off',
-                  active: slot.on,
-                  activeColor: palette.meterGreen,
-                  onTap: () => store.setOn(!slot.on),
-                ),
-                _FxToggle(
-                  label: slot.bypass ? 'Bypassed' : 'Bypass',
-                  active: slot.bypass,
-                  activeColor: palette.meterAmber,
-                  onTap: () => store.setBypass(!slot.bypass),
-                ),
-              ],
-            ),
-          ],
-          const SizedBox(height: AppDesign.spaceMd),
-          _KnobLayout(
-            children: [
-              for (final knob in knobs)
-                _FxRotary(
-                  key: ValueKey((
-                    store.controlSession,
-                    store.controlAccessEpoch,
-                    slot.slot,
-                    slot.type,
-                    slot.revision,
-                    knob.id,
-                    knob.min,
-                    knob.max,
-                    store.banksLinked,
-                  )),
-                  bindGesture: knob.edit != null,
-                  label: knob.label,
-                  text: knob.text,
-                  increment: knob.increment,
-                  fraction: knob.max > knob.min
-                      ? ((knob.value - knob.min) / (knob.max - knob.min)).clamp(
-                          0,
-                          1,
-                        )
-                      : 0,
-                  enabled: knob.enabled,
-                  resetFraction: knob.choices.isEmpty
-                      ? knob.resetFraction ??
-                            _resetFraction(knob.min, knob.max)
-                      : null,
-                  onTap: () => onFocus(knob.id),
-                  onChange: (fraction) {
-                    onFocus(knob.id);
-                    _editKnob(
-                      context,
-                      store,
-                      knob,
-                      knob.min + fraction * (knob.max - knob.min),
-                    );
-                  },
+                  ],
                 ),
             ],
           ),
-        ],
-      ),
+      ],
     );
   }
+
+  Widget _parameter(BuildContext context, FxKnobVm knob) => _FxParameter(
+    key: ValueKey((
+      store.controlSession,
+      store.controlAccessEpoch,
+      slot.slot,
+      slot.type,
+      slot.revision,
+      knob.id,
+      knob.min,
+      knob.max,
+      store.banksLinked,
+    )),
+    bindGesture: knob.edit != null,
+    label: knob.label,
+    text: knob.text,
+    textAt: knob.textAt,
+    increment: knob.increment,
+    fraction: knob.max > knob.min
+        ? ((knob.value - knob.min) / (knob.max - knob.min)).clamp(0, 1)
+        : 0,
+    enabled: knob.enabled,
+    resetFraction: knob.resetFraction ?? _resetFraction(knob.min, knob.max),
+    onFocus: () => onFocus(knob.id),
+    onChange: (fraction) => _editKnob(
+      context,
+      store,
+      knob,
+      knob.min + fraction * (knob.max - knob.min),
+    ),
+  );
 }
 
-class _FxToggle extends StatelessWidget {
-  final String label;
-  final bool active;
-  final Color? activeColor;
-  final VoidCallback? onTap;
-  const _FxToggle({
-    required this.label,
-    required this.active,
-    required this.onTap,
-    this.activeColor,
-  });
-  @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    return ConsoleButton(
-      onPressed: onTap,
-      selected: active,
-      accent: activeColor ?? palette.processingPurple,
-      label: label,
-    );
-  }
-}
-
-class _KnobLayout extends StatelessWidget {
+/// The surfaces of the selected effect.
+class _FxGroups extends StatelessWidget {
   final List<Widget> children;
-  const _KnobLayout({required this.children});
+  const _FxGroups({required this.children});
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: AppDesign.spaceMd,
+    children: children,
+  );
+}
+
+/// Value rows in as many columns as leave each its whole name.
+class _FxValues extends StatelessWidget {
+  final List<(String name, Widget row)> children;
+  const _FxValues({required this.children});
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, bounds) {
-      if (children.isEmpty) return const SizedBox.shrink();
-      final compact = bounds.maxWidth < _compactBankWidth;
-      final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-      final minWidth = (compact ? 82.0 : 132.0) * math.max(1.0, scale);
-      final capacity = math.max(1, (bounds.maxWidth / minWidth).floor());
-      final rows = (children.length / capacity).ceil();
-      final columns = (children.length / rows).ceil();
-      final cellWidth = bounds.maxWidth / columns;
-      // Balance the last few rows so a lone knob never needs a new row.
-      final layout = <Widget>[];
-      var next = 0;
-      for (var remaining = rows; remaining > 0; remaining--) {
-        final count = ((children.length - next) / remaining).ceil();
-        if (layout.isNotEmpty) layout.add(SizedBox(height: compact ? 8 : 12));
-        layout.add(
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              for (var i = 0; i < count; i++)
-                SizedBox(
-                  width: cellWidth,
-                  child: Center(child: children[next + i]),
-                ),
-            ],
-          ),
-        );
-        next += count;
+    builder: (context, box) {
+      const gap = AppDesign.spaceLg;
+      final scaler = MediaQuery.textScalerOf(context);
+      final painter = TextPainter(
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+        maxLines: 1,
+      );
+      var widest = 0.0;
+      for (final (name, _) in children) {
+        painter
+          ..text = TextSpan(
+            text: name,
+            style: consoleTextStyle(context, ConsoleTextRole.body),
+          )
+          ..layout();
+        widest = math.max(widest, painter.width);
       }
-      return Column(mainAxisSize: MainAxisSize.min, children: layout);
+      painter.dispose();
+      final least = math.max(
+        _valueColumnWidth,
+        // Beside the name stands a value like "1.25 kHz".
+        widest + AppDesign.spaceSm + scaler.scale(AppDesign.touchTarget * 1.5),
+      );
+      final fit = ((box.maxWidth + gap) / (least + gap)).floor();
+      final calm = (box.maxWidth / _widestValueColumn).round();
+      final columns = math.max(1, math.min(fit, math.max(2, calm)));
+      final height = ConsoleSlider.rowHeight(context);
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var from = 0; from < children.length; from += columns)
+            Row(
+              spacing: gap,
+              children: [
+                for (var i = from; i < from + columns; i++)
+                  Expanded(
+                    child: i < children.length
+                        ? ConstrainedBox(
+                            constraints: BoxConstraints(minHeight: height),
+                            child: Align(child: children[i].$2),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+              ],
+            ),
+        ],
+      );
     },
+  );
+}
+
+/// A choice among the value rows. The name and the value are at the same ends
+/// as those of the others.
+class _FxPick extends StatelessWidget {
+  final String label, text;
+  final VoidCallback? onTap;
+  const _FxPick({required this.label, required this.text, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => ConsoleKey(
+    expand: true,
+    label: text,
+    semanticLabel: '$label, $text',
+    horizontalPadding: AppDesign.spaceSm,
+    glyph: Row(
+      spacing: AppDesign.spaceSm,
+      children: [
+        Expanded(
+          child: ConsoleText(
+            label,
+            role: ConsoleTextRole.body,
+            tone: ConsoleTextTone.muted,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        Flexible(
+          child: ConsoleShrink(
+            child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+        ),
+        const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
+      ],
+    ),
+    onPressed: onTap,
   );
 }
 
@@ -1217,202 +1497,76 @@ double? _resetFraction(double min, double max, {Object? nativeDefault}) {
   return reset == null || max <= min ? null : (reset - min) / (max - min);
 }
 
-class _FxRotary extends StatefulWidget {
+/// A value of the effect. The whole drag shows here, and a single value is sent
+/// at its end.
+class _FxParameter extends StatefulWidget {
   final String label;
   final String text;
+  final String Function(double fraction)? textAt;
   final double fraction;
   final double increment;
   final double? resetFraction;
   final bool enabled;
-  final ValueChanged<double>? onChange;
+
+  /// Sends to the control as it was when the drag began.
   final bool bindGesture;
-  final VoidCallback? onTap;
-  const _FxRotary({
+  final Future<void> Function(double fraction) onChange;
+  final VoidCallback onFocus;
+  const _FxParameter({
     super.key,
     required this.label,
     required this.text,
+    this.textAt,
     required this.fraction,
     this.increment = 0.01,
     this.resetFraction,
     required this.enabled,
     this.bindGesture = false,
-    this.onChange,
-    this.onTap,
+    required this.onChange,
+    required this.onFocus,
   });
   @override
-  State<_FxRotary> createState() => _FxRotaryState();
+  State<_FxParameter> createState() => _FxParameterState();
 }
 
-class _FxRotaryState extends State<_FxRotary> {
-  double? _drag;
-  // Bound gestures keep the edit captured at drag start.
-  ValueChanged<double>? _change;
-  // Native FX edits can be acknowledged transactions. Preview the whole
-  // gesture locally and submit a single value against the original control.
-  void _finishDrag() {
-    final value = _drag;
+class _FxParameterState extends State<_FxParameter> {
+  Future<void> Function(double)? _change;
+
+  /// Left at the end of a drag, until the mixer has answered.
+  double? _left;
+
+  String _textAt(double fraction) =>
+      widget.textAt?.call(fraction) ?? '${(fraction * 100).round()}%';
+
+  Future<void> _finish(double value) async {
     final change = _change ?? widget.onChange;
-    final bound = _change != null;
-    setState(() {
-      _drag = null;
-      _change = null;
-    });
-    if ((bound || widget.enabled) &&
-        value != null &&
-        value != widget.fraction) {
-      change?.call(value);
-    }
-  }
-
-  void _cancelDrag() => setState(() {
-    _drag = null;
     _change = null;
-  });
-
-  @override
-  void didUpdateWidget(_FxRotary oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (_change == null && (!widget.enabled || widget.onChange == null)) {
-      _drag = null;
-    }
-  }
-
-  void _step(double delta) =>
-      widget.onChange?.call((widget.fraction + delta).clamp(0, 1));
-
-  void _reset() {
-    widget.onTap?.call();
-    widget.onChange!(widget.resetFraction!);
-  }
-  @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    final adjustable = widget.enabled && widget.onChange != null;
-    final canReset = adjustable && widget.resetFraction != null;
-    final compact = MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
-    return Semantics(
-      container: true,
-      excludeSemantics: true,
-      onTap: widget.enabled ? widget.onTap : null,
-      button: !adjustable && widget.enabled && widget.onTap != null,
-      slider: adjustable,
-      enabled: widget.enabled,
-      label: '${widget.label}, ${widget.text}',
-      customSemanticsActions: canReset
-          ? {const CustomSemanticsAction(label: 'Reset to default'): _reset}
-          : null,
-      value: '${(widget.fraction * 100).round()}%',
-      increasedValue: adjustable
-          ? '${((widget.fraction + widget.increment).clamp(0, 1) * 100).round()}%'
-          : null,
-      decreasedValue: adjustable
-          ? '${((widget.fraction - widget.increment).clamp(0, 1) * 100).round()}%'
-          : null,
-      onIncrease: adjustable ? () => _step(widget.increment) : null,
-      onDecrease: adjustable ? () => _step(-widget.increment) : null,
-      child: Opacity(
-        opacity: widget.enabled ? 1 : .45,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.enabled ? widget.onTap : null,
-          onDoubleTap: canReset ? _reset : null,
-          onVerticalDragStart: adjustable
-              ? (_) {
-                  _drag = widget.fraction;
-                  _change = widget.bindGesture ? widget.onChange : null;
-                  widget.onTap?.call();
-                }
-              : null,
-          onVerticalDragUpdate: adjustable
-              ? (details) {
-                  final value = _drag;
-                  if (value == null) return;
-                  setState(
-                    () => _drag = (value - details.delta.dy / 160).clamp(0, 1),
-                  );
-                }
-              : null,
-          onVerticalDragEnd: adjustable ? (_) => _finishDrag() : null,
-          onVerticalDragCancel: adjustable ? _cancelDrag : null,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              CustomPaint(
-                size: Size.square(compact ? 66 : 88),
-                painter: _FxKnobPainter(_drag ?? widget.fraction, palette),
-              ),
-              SizedBox(height: compact ? 2 : AppDesign.spaceSm),
-              Text(
-                widget.label,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: AppDesign.text(
-                  size: AppDesign.caption,
-                  color: palette.mutedText,
-                ),
-              ),
-              SizedBox(height: compact ? 1 : AppDesign.spaceXs),
-              Text(
-                _drag == null ? widget.text : '${(_drag! * 100).round()}%',
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppDesign.text(
-                  size: AppDesign.smallLabel,
-                  weight: FontWeight.w600,
-                  color: palette.text,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _FxKnobPainter extends CustomPainter {
-  final double fraction;
-  final ConsolePalette palette;
-  const _FxKnobPainter(this.fraction, this.palette);
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    final radius = size.shortestSide * .39;
-    final rect = Rect.fromCircle(center: center, radius: radius);
-    final arc = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 5
-      ..strokeCap = StrokeCap.round
-      ..color = palette.lineCtl;
-    const start = math.pi * .75;
-    const sweep = math.pi * 1.5;
-    canvas.drawArc(rect, start, sweep, false, arc);
-    arc.color = palette.processingPurple;
-    canvas.drawArc(rect, start, sweep * fraction, false, arc);
-    canvas.drawCircle(center, radius - 9, Paint()..color = palette.well);
-    canvas.drawCircle(
-      center,
-      radius - 9,
-      Paint()
-        ..color = palette.control
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3,
-    );
-    final angle = start + sweep * fraction;
-    final needle = Offset(math.cos(angle), math.sin(angle));
-    canvas.drawLine(
-      center + needle * 7,
-      center + needle * (radius - 14),
-      Paint()
-        ..color = palette.textSecondary
-        ..strokeWidth = 2.5
-        ..strokeCap = StrokeCap.round,
-    );
+    if (value == widget.fraction) return;
+    setState(() => _left = value);
+    await change(value);
+    if (mounted && _left == value) setState(() => _left = null);
   }
 
   @override
-  bool shouldRepaint(_FxKnobPainter oldDelegate) =>
-      oldDelegate.fraction != fraction || oldDelegate.palette != palette;
+  Widget build(BuildContext context) => ConsoleSlider(
+    headed: true,
+    label: widget.label,
+    text: _left == null ? widget.text : _textAt(_left!),
+    format: _textAt,
+    value: _left ?? widget.fraction,
+    min: 0,
+    max: 1,
+    fillFromStart: true,
+    increment: widget.increment,
+    enabled: widget.enabled,
+    resetEnabled: widget.resetFraction != null,
+    resetValue: widget.resetFraction,
+    color: ConsolePalette.of(context).processingPurple,
+    onFocus: widget.onFocus,
+    onChanged: (_) {
+      if (widget.bindGesture) _change ??= widget.onChange;
+    },
+    onChangeEnd: _finish,
+    onChangeCancel: () => _change = null,
+  );
 }

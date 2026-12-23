@@ -3,8 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/destination_controls.dart';
-import '../design.dart';
-import '../palette.dart';
+import '../ui/console.dart';
 
 /// Plots reported engineering values. PEQ shows band positions rather than
 /// inventing a response curve from opaque provider filter-shape enums.
@@ -20,52 +19,30 @@ class OutputProcessingGraph extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final graph = _GraphData.from(controls, surface);
-    final unavailableReason = switch (surface) {
-      'output_peq' =>
-        'Graph unavailable: this provider does not advertise paired frequency and gain ranges for its EQ bands.',
-      'output_geq' =>
-        'Graph unavailable: this provider does not advertise ranged Graphic EQ bands.',
-      'output_comp' =>
-        'Graph unavailable: this provider does not advertise the threshold, ratio, and makeup ranges needed for a transfer plot.',
-      _ => 'Graph unavailable for this processor.',
-    };
+    if (graph == null) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceSm,
       children: [
-        Text(
-          surface == 'output_peq'
-              ? 'Band positions, frequency / gain'
-              : surface == 'output_geq'
-                  ? 'Graphic EQ, band gain'
-                  : 'Transfer reference, input / output',
-          style: TextStyle(color: palette.mutedText),
+        ClipRRect(
+          borderRadius: AppDesign.actionCorners,
+          child: SizedBox(
+            height: 180,
+            child: CustomPaint(painter: _GraphPainter(graph, palette.display)),
+          ),
         ),
         if (controls.any((control) => control.authority == 'accepted'))
-          Text(
+          const ConsoleText(
             'Includes unconfirmed values',
-            style: TextStyle(color: palette.mutedText),
-          ),
-        const SizedBox(height: 8),
-        if (graph == null)
-          Container(
-            height: 180,
-            alignment: Alignment.center,
-            color: palette.well,
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              unavailableReason,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: palette.mutedText),
-            ),
-          )
-        else
-          SizedBox(
-            height: 180,
-            child: CustomPaint(painter: _GraphPainter(graph, palette)),
+            tone: ConsoleTextTone.muted,
           ),
       ],
     );
   }
+
+  /// Whether the mixer tells enough to draw it.
+  static bool draws(List<DestinationControlVm> controls, String surface) =>
+      _GraphData.from(controls, surface) != null;
 }
 
 class _GraphBand {

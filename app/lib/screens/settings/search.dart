@@ -9,7 +9,13 @@ class SettingsPlace {
 
 /// A setting that search finds. [row] is the label of its row, or the title
 /// of its group. [words] are other names for it.
-typedef _Found = ({SettingsSection section, String row, String words});
+/// A [link] leads out of Settings.
+typedef _Found = ({
+  SettingsSection section,
+  String row,
+  String words,
+  SettingsLink? link,
+});
 
 /// Keep the names here the same as on the pages.
 const _settingsRows = <(SettingsSection, List<(String, String)>)>[
@@ -25,7 +31,7 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
   ),
   (
     SettingsSection.layout,
-    [('Mixer layout', 'edit strips pages bars buttons meters customize')],
+    [('Edit mixer', 'layout strips pages bars buttons meters customize')],
   ),
   (SettingsSection.mixer, [('Stored LAN settings', 'network ip address')]),
   (
@@ -111,25 +117,64 @@ Map<String, String> _mixerRows(SettingsStore store) {
 }
 
 /// Settings with every word of [query] in them. Names come before other words.
-List<_Found> _findSettings(String query, SettingsStore store, bool desktop) {
+List<_Found> _findSettings(
+  String query,
+  SettingsStore store,
+  bool desktop,
+  List<SettingsLink> links,
+) {
   final words = query.toLowerCase().split(' ').where((w) => w.isNotEmpty);
   if (words.isEmpty) return const [];
   const onDesktop = {'Close to tray', 'Start at sign-in in the tray'};
+  // Without files of its own a browser has none of these.
+  const withFiles = {
+    'Local mixes',
+    'Back up changes automatically',
+    'Backups',
+    'App storage',
+    'Clear cache',
+    'Delete local mixes',
+    'Export diagnostics',
+  };
+  const ofLayout = {
+    'Setups',
+    'Save to a file',
+    'Share',
+    'Open a file',
+    'Starting layouts',
+    'Earlier layouts',
+  };
+  final files = store.mixes.unavailableReason == null;
+  final layout = store.layouts.unavailable == null;
   final all = <_Found>[
+    for (final link in links)
+      (
+        section: SettingsSection.about,
+        row: link.label,
+        words: '${link.words} ${link.place ?? ''}',
+        link: link,
+      ),
     for (final (section, rows) in _settingsRows) ...[
       if (!rows.any((row) => row.$1 == section.label))
-        (section: section, row: section.label, words: ''),
+        (section: section, row: section.label, words: '', link: null),
       for (final (row, words) in rows)
         if ((desktop || !onDesktop.contains(row)) &&
+            (files || !withFiles.contains(row)) &&
+            (layout || !ofLayout.contains(row)) &&
             (row != 'Share' || store.layouts.canShare) &&
+            (row != 'Go back to previous layout' ||
+                store.layouts.hasPrevious) &&
+            (row != 'Earlier layouts' || store.layouts.backups.isNotEmpty) &&
+            (row != 'Saved mixers' || store.recents.items.isNotEmpty) &&
+            (row != 'Stored LAN settings' || store.storedLan.lanOffered) &&
             (row != 'Exclusive solo' || store.exclusiveSoloScope != null))
-          (section: section, row: row, words: words),
+          (section: section, row: row, words: words, link: null),
       // What this mixer itself can set.
       if (section == SettingsSection.mixer && store.mixerConnected) ...[
         for (final MapEntry(key: row, value: words) in _mixerRows(
           store,
         ).entries)
-          (section: section, row: row, words: words),
+          (section: section, row: row, words: words, link: null),
       ],
     ],
   ];
@@ -141,7 +186,8 @@ List<_Found> _findSettings(String query, SettingsStore store, bool desktop) {
       if (!named(found) &&
           words.every(
             (word) =>
-                '${found.row} ${found.words} ${found.section.label}'
+                '${found.row} ${found.words} '
+                        '${found.link == null ? found.section.label : ''}'
                     .toLowerCase()
                     .contains(word),
           ))
@@ -161,7 +207,7 @@ class _SettingsSearchField extends StatelessWidget {
     onSubmitted: (_) => onOpen(),
     decoration: InputDecoration(
       hintText: 'Search settings',
-      prefixIcon: const Icon(Icons.search),
+      prefixIcon: const ConsoleSearchIcon(),
       suffixIcon: query.text.isEmpty
           ? null
           : ConsoleIconButton(
@@ -190,20 +236,22 @@ class _SettingsResults extends StatelessWidget {
           padding: AppDesign.panelPadding,
           child: ConsoleText('No setting found', tone: ConsoleTextTone.muted),
         ),
-      for (final entry in found)
-        Padding(
-          padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-          child: ConsoleNavigationTile(
-            label: entry.row,
-            detail: entry.row == entry.section.label
-                ? null
-                : entry.section.label,
-            leading: Icon(
-              entry.section.icon,
-              color: ConsolePalette.of(context).mutedText,
-            ),
-            onTap: () => onOpen(entry),
-          ),
+      if (found.isNotEmpty)
+        ConsoleSections(
+          children: [
+            for (final entry in found)
+              _SectionRow(
+                icon: entry.link?.icon ?? entry.section.icon,
+                label: entry.row,
+                detail: entry.link != null
+                    ? entry.link!.place
+                    : entry.row == entry.section.label
+                    ? null
+                    : entry.section.label,
+                chevron: true,
+                onTap: () => onOpen(entry),
+              ),
+          ],
         ),
     ],
   );
@@ -220,8 +268,11 @@ class _SettingsTarget extends InheritedNotifier<ValueNotifier<String?>> {
 /// Scrolls to its row and lights it up when search opened it.
 class _Findable extends StatefulWidget {
   final String label;
+
+  /// How far the light goes out to each side of a row without an inset.
+  final double reach;
   final Widget child;
-  const _Findable({required this.label, required this.child});
+  const _Findable({required this.label, this.reach = 0, required this.child});
 
   @override
   State<_Findable> createState() => _FindableState();
@@ -243,8 +294,8 @@ class _FindableState extends State<_Findable>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || target!.value != widget.label) return;
       target.value = null;
-      // A tall group starts at the top, with room for its title.
-      const title = AppDesign.settingsRowHeight;
+      // A tall group starts at the top.
+      const title = AppDesign.spaceMd;
       final room =
           (Scrollable.maybeOf(context)?.position.viewportDimension ?? 0) -
           context.size!.height;
@@ -266,18 +317,31 @@ class _FindableState extends State<_Findable>
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _light,
     child: widget.child,
-    builder: (context, child) => DecoratedBox(
-      position: DecorationPosition.foreground,
-      decoration: BoxDecoration(
-        borderRadius: AppDesign.radius,
-        border: Border.all(
-          width: 2,
-          color: ConsolePalette.of(context).accent.withValues(
-            alpha: 1 - Curves.easeInQuint.transform(_light.value),
+    builder: (context, child) => Stack(
+      clipBehavior: Clip.none,
+      fit: StackFit.passthrough,
+      children: [
+        child!,
+        Positioned(
+          left: -widget.reach,
+          right: -widget.reach,
+          top: 0,
+          bottom: 0,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: AppDesign.radius,
+                border: Border.all(
+                  width: 2,
+                  color: ConsolePalette.of(context).accent.withValues(
+                    alpha: 1 - Curves.easeInQuint.transform(_light.value),
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
-      ),
-      child: child,
+      ],
     ),
   );
 }

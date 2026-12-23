@@ -50,8 +50,25 @@ pub trait DynDriver: Send + Sync {
     async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> {
         anyhow::bail!("mixer identity unavailable")
     }
+    /// Whether [`connect_read_only`](Self::connect_read_only) works for this
+    /// provider, so that a person can check their mixer without risk.
+    fn can_be_checked(&self) -> bool {
+        false
+    }
+    /// Connect so that the transport refuses everything but reads and
+    /// subscriptions. The counts tell what was sent and refused.
+    async fn connect_read_only(
+        &self,
+        _addr: &str,
+    ) -> anyhow::Result<Arc<openfader_transport::read_only::Traffic>> {
+        anyhow::bail!("{}: no read-only connection", self.name())
+    }
     /// Refuse every write of this session until the mixer is confirmed.
     fn hold_writes(&self, _hold: bool) {}
+    /// Nobody looks at the meters now, or somebody does again. A provider that
+    /// has to renew its meter streams lets them end meanwhile, unless they are
+    /// how it notices that the mixer is gone. Called again and again.
+    fn rest_meters(&self, _rest: bool) {}
     /// How long the mixer has left a request without any answer. Zero while
     /// packets come in, or when the provider cannot tell.
     fn silent_for(&self) -> std::time::Duration {
@@ -202,6 +219,19 @@ pub trait DynDriver: Send + Sync {
     async fn changed_settings(&self, part: usize) -> anyhow::Result<Vec<(StripId, Option<&'static str>)>> {
         anyhow::bail!("part {part} has no change report")
     }
+    /// Settings that [`changed_settings`](Self::changed_settings) cannot see.
+    /// They are read again all the time for the strips that are open.
+    fn unseen_params(&self) -> &'static [&'static str] {
+        &[]
+    }
+    /// Values that only [`changed_settings`](Self::changed_settings) follows.
+    /// They are read one by one when that search does not work.
+    fn unsearched_parts(&self) -> usize {
+        0
+    }
+    async fn read_unsearched(&self, part: usize) -> anyhow::Result<()> {
+        anyhow::bail!("part {part} has no read of its own")
+    }
     /// Max concurrent poller queries for one tick.
     fn poll_inflight(&self) -> usize {
         // Rig-measured 2026-10-19 (XR18, routed LAN): 48 sequential
@@ -210,6 +240,13 @@ pub trait DynDriver: Send + Sync {
         // adaptive EMA still halves the batch while the desk is
         // saturated, so slow venue wifi backs off on its own.
         4
+    }
+    /// A setting that only its own page shows. The first load leaves it out, so
+    /// the mixer is ready sooner. It is read when its strip opens, and for the
+    /// other strips right after the load.
+    fn param_loads_later(&self, param: &str) -> bool {
+        let _ = param;
+        false
     }
     /// Reads in flight while a mixer loads after connecting. Nothing else
     /// polls during that time, so a provider can allow more than per tick.
@@ -270,6 +307,8 @@ pub trait DynDriver: Send + Sync {
     fn strip_count(&self) -> usize;
     fn topology(&self) -> Vec<StripFamily>;
     fn connected_inputs(&self) -> Option<usize>;
+    fn metered_strips(&self, family: &StripFamily) -> usize;
+    fn input_level(&self, family: &StripFamily) -> bool;
     fn stereo_pairs(&self) -> Vec<[u16; 2]> {
         Vec::new()
     }
@@ -1128,6 +1167,11 @@ pub trait DynDriver: Send + Sync {
     fn routing_planes(&self) -> Vec<crate::protocol::RoutingPlaneCaps> {
         routing::input_planes(self)
     }
+    /// The socket behind each input source, by source group, where the mixer lets
+    /// one choose what feeds its inputs.
+    fn source_sockets(&self) -> BTreeMap<String, Vec<String>> {
+        BTreeMap::new()
+    }
     /// Stable IDs of the outputs in `routing_planes`. Sampled on every meter
     /// tick, so a provider whose IDs are fixed should not rebuild the planes.
     fn output_destination_ids(&self) -> Vec<String> {
@@ -1271,6 +1315,15 @@ pub trait DynDriver: Send + Sync {
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>>;
+    /// Read the outputs again where [`output_route`](Self::output_route) can be
+    /// some seconds old. True when it is up to date afterwards.
+    async fn refresh_output_routes(&self) -> anyhow::Result<bool> {
+        Ok(false)
+    }
+    /// The source of one output now, for a write that follows at once.
+    async fn read_output_route(&self, id: &str) -> anyhow::Result<openfader_core::routing::RouteState> {
+        self.output_route(id)
+    }
     fn output_route(&self, _id: &str) -> anyhow::Result<openfader_core::routing::RouteState> {
         anyhow::bail!("Output routing unsupported")
     }
@@ -1325,6 +1378,15 @@ pub trait DynDriver: Send + Sync {
     ) -> anyhow::Result<f32> {
         let _ = effect;
         self.get_fx_param(slot, param).await
+    }
+    /// Whether [`read_fx_slot`](Self::read_fx_slot) works.
+    fn reads_fx_together(&self) -> bool {
+        false
+    }
+    /// All values of this effect as `(index, value)`. One whose reply got lost
+    /// is left out. An error when the slot holds another effect.
+    async fn read_fx_slot(&self, _slot: u8, _effect: u8) -> anyhow::Result<Vec<(u8, f32)>> {
+        anyhow::bail!("{}: effects are read value by value", self.name())
     }
     /// FX rack flavor behind the `FxSetType`/`FxParam`/recall write paths.
     fn fx_flavor(&self) -> FxFlavor {
@@ -1873,6 +1935,11 @@ pub trait DynDriver: Send + Sync {
     }
 
     // ---- Console controls ----
+    /// Which destination controls are the monitor, the talkback and the
+    /// oscillator of this mixer.
+    fn monitor_page(&self) -> openfader_core::shared_controls::MonitorPage {
+        Default::default()
+    }
     fn console_controls_capability(
         &self,
     ) -> openfader_core::console_controls::ConsoleControlsCapability;
@@ -1907,6 +1974,8 @@ macro_rules! impl_dyn_driver {
             strip_count() -> usize;
             topology() -> Vec<StripFamily>;
             connected_inputs() -> Option<usize>;
+            metered_strips(family: &StripFamily) -> usize;
+            input_level(family: &StripFamily) -> bool;
             stereo_pairs() -> Vec<[u16; 2]>;
             capabilities() -> &'static [&'static str];
             param_defs() -> &'static [ParamDef];

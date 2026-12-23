@@ -22,6 +22,8 @@ mod local_recall;
 mod local_group;
 pub(crate) use local_group::LocalGroups;
 mod mix_draft;
+mod mixer_check;
+pub(crate) use mixer_check::RunningCheck;
 pub(crate) use mix_draft::MixDrafts;
 mod gain_compensation;
 pub(crate) use gain_compensation::GainReviews;
@@ -33,6 +35,8 @@ pub(crate) use mix_copy::MixCopies;
 mod monitor_group;
 pub(crate) use monitor_group::MonitorGroups;
 mod native_library;
+mod signal;
+pub(crate) use signal::Signals;
 mod solo;
 pub(crate) use native_library::NativeRequests;
 mod mixer_name;
@@ -44,19 +48,29 @@ mod route_map;
 mod scene_file;
 mod setup_action;
 
+fn routing_field(field: &str) -> bool {
+    matches!(
+        field,
+        "source"
+            | "source_a"
+            | "source_b"
+            | "source_select"
+            | "inputsource"
+            | "usbreturn"
+            | "bank"
+    )
+}
+
+/// Whether a setting decides which input a channel gets. A setting of one
+/// provider has the name of the provider before a colon.
+fn chooses_input(field: &str) -> bool {
+    routing_field(field)
+        || field
+            .split_once(':')
+            .is_some_and(|(_, leaf)| leaf.starts_with("source"))
+}
+
 fn is_routing_mutation(cmd: &Cmd) -> bool {
-    let routing_field = |field: &str| {
-        matches!(
-            field,
-            "source"
-                | "source_a"
-                | "source_b"
-                | "source_select"
-                | "inputsource"
-                | "usbreturn"
-                | "bank"
-        )
-    };
     match cmd {
         Cmd::InputLink(request) => request.operation == "apply",
         Cmd::SetupAction(request) => request.operation == "apply",
@@ -86,6 +100,8 @@ pub(super) struct Applied {
     started: Instant,
     generation: u64,
     group_write: Option<(u16, String)>,
+    /// The strip of a guarded edit, so that a client knows which one failed.
+    ch: Option<u16>,
     pub(super) result: anyhow::Result<Option<Event>>,
 }
 
@@ -180,6 +196,17 @@ impl Engine {
         if !self.has_client(writer) {
             return;
         }
+        if let Some(reason) = self.out_of_sight(writer, &cmd) {
+            self.unicast(
+                writer,
+                Event::Error {
+                    message: reason.into(),
+                    locked_by: None,
+                    ch: None,
+                },
+            );
+            return;
+        }
         if cmd.live_edit() {
             self.dispatch_live_edit(writer, cmd, epoch, made).await;
             return;
@@ -242,15 +269,21 @@ impl Engine {
         cmd: Cmd,
     ) -> Pin<Box<dyn Future<Output = (Applied, Vec<Event>)> + Send + 'a>> {
         Box::pin(async move {
+            let _at_work = self.live_edits.at_work();
             let started = Instant::now();
             let generation = self.connection_gen.load(Ordering::Acquire);
             let mut out = Vec::new();
             let group_write = self.group_write_field(&cmd);
+            let ch = match &cmd {
+                Cmd::ParamGuarded { ch, .. } => Some(*ch),
+                _ => None,
+            };
             let result = self.apply(cmd, writer, &mut out).await;
             let applied = Applied {
                 started,
                 generation,
                 group_write,
+                ch,
                 result,
             };
             (applied, out)
@@ -268,6 +301,7 @@ impl Engine {
             started,
             generation,
             group_write,
+            ch,
             result,
         } = applied;
         if matches!(result, Ok(None)) && generation == self.connection_gen.load(Ordering::Acquire) {
@@ -287,7 +321,7 @@ impl Engine {
                 Event::Error {
                     message: e.to_string(),
                     locked_by: None,
-                    ch: None,
+                    ch,
                 },
             ),
         }
@@ -352,6 +386,7 @@ impl Engine {
                 | Cmd::RefreshDevices { .. }
                 | Cmd::MixDraft(_)
                 | Cmd::Diagnostics { .. }
+                | Cmd::MixerCheck { .. }
                 | Cmd::ConsoleControls { .. }
                 | Cmd::SceneFile { .. }
         ))
@@ -436,6 +471,7 @@ impl Engine {
                     data,
                 }))
             }
+            Cmd::MixerCheck { run } => Ok(self.apply_mixer_check(run, writer)),
             cmd @ Cmd::MixerName { .. } => Ok(Some(self.apply_mixer_name(cmd, writer, out).await)),
             cmd @ (Cmd::LanRead { .. } | Cmd::LanWrite { .. }) => {
                 Ok(Some(self.apply_lan(cmd, writer).await))

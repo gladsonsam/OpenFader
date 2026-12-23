@@ -208,6 +208,8 @@ impl Engine {
                     .collect(),
                 connected: connected
                     .filter(|n| f.kind == openfader_core::StripKind::In && *n < f.count),
+                metered: Some(self.drv(&driver).metered_strips(f)).filter(|n| *n < f.count),
+                input_level: self.drv(&driver).input_level(f),
             })
             .collect();
         Event::Caps {
@@ -229,13 +231,45 @@ impl Engine {
                 .drv(&driver)
                 .console_controls_capability()
                 .available,
+            monitor_page: Some(self.drv(&driver).monitor_page()).filter(|page| !page.is_empty()),
             shown_first: self.drv(&driver).poll_shown_take(1) > 0,
+            functions: self.optional_functions(&driver),
             fx: self.fx_caps(&driver),
             routing: self.routing_caps(&driver),
             groups: self.groups_caps(&driver),
             files: self.files_caps(&driver),
             native_snapshots: self.native_caps(&driver),
         }
+    }
+
+    /// The optional functions the driver implements for this mixer. `None` while
+    /// the mixer is away: drivers know their functions from its identity.
+    fn optional_functions(&self, driver: &str) -> Option<Vec<String>> {
+        let drv = self.drv(driver);
+        if drv.is_hardware() && self.link.read().unwrap().state != "connected" {
+            return None;
+        }
+        let copy = drv.mix_copy_capabilities();
+        let functions = [
+            ("mix_copy", copy.is_some()),
+            (
+                "monitor_presets",
+                copy.is_some_and(|caps| caps.preset_layout.is_some()),
+            ),
+            ("send_taps", drv.send_tap_batch_capabilities().is_some()),
+            ("monitor_groups", drv.monitor_group_capabilities().is_some()),
+            ("local_groups", drv.local_group_profile().is_some()),
+            ("mix_draft", drv.mix_draft_connection().is_some()),
+            ("layer_actions", drv.layer_actions_available()),
+            ("mixer_name", drv.mixer_name_changes().is_some()),
+            ("stored_lan", drv.lan_capabilities().is_some()),
+            ("mixer_check", drv.can_be_checked()),
+        ]
+        .into_iter()
+        .filter(|(_, present)| *present)
+        .map(|(name, _)| name.to_string())
+        .collect();
+        Some(functions)
     }
 
     // ================= R2: devices / link / info =================
@@ -247,7 +281,20 @@ impl Engine {
 
     /// True while any connected client negotiated meter taps.
     pub(super) fn any_taps_client(&self) -> bool {
-        self.clients.read().unwrap().values().any(|e| e.taps)
+        let clients = self.clients.read().unwrap();
+        clients.values().any(|e| e.taps && !e.quiet)
+    }
+
+    /// Changes when a client joins or wants meters again. It needs every
+    /// current value then, not only the next change.
+    pub(super) fn meter_audience(&self) -> u64 {
+        self.next_client.load(Ordering::Relaxed) + self.meters_wanted.load(Ordering::Relaxed)
+    }
+
+    /// Whether there are clients and nobody looks at any of them.
+    pub(super) fn all_quiet(&self) -> bool {
+        let clients = self.clients.read().unwrap();
+        !clients.is_empty() && clients.values().all(|e| e.quiet)
     }
 
     /// Max concurrent poller queries for one tick (config override or
@@ -265,7 +312,7 @@ impl Engine {
     pub(super) fn load_inflight(&self, driver: &str) -> usize {
         self.poll_inflight
             .unwrap_or_else(|| self.drv(driver).load_inflight())
-            .clamp(1, 128)
+            .clamp(1, 2048)
     }
 
     /// Adaptive effective inflight: halves while the batch-RTT EMA exceeds

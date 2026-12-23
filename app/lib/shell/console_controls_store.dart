@@ -49,7 +49,16 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
   @override
   String? get unavailableReason => !engine.connected
       ? 'Connect to a mixer to read its console controls.'
-      : _reason;
+      : _reason ?? (_items.isEmpty ? null : _restriction);
+
+  /// Why nothing can be changed now.
+  String? get _restriction => _editable
+      ? null
+      : app.blockedAccess.isNotEmpty
+      ? 'Read only while access limits are on.'
+      : engine.locks.values.any((owner) => owner != engine.clientId)
+      ? 'Another device holds a channel lock.'
+      : 'Read only.';
   @override
   String? get receipt => _receipt;
 
@@ -125,12 +134,8 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
         .firstOrNull;
     final choices = raw['choices'];
     final valueKnown = raw.containsKey('value');
-    final restriction = !_editable
-        ? 'Console edits require unrestricted mixer access.'
-        : null;
     final reason =
         raw['unavailable_reason'] as String? ??
-        restriction ??
         (kind == null ? 'This control type is unavailable.' : null);
     return ConsoleControlItem(
       path: raw['path'] as String? ?? '',
@@ -142,6 +147,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       value: raw['value'],
       valueKnown: valueKnown,
       readOnly:
+          !_editable ||
           raw['read_only'] != false ||
           reason != null ||
           raw['revision'] == null,

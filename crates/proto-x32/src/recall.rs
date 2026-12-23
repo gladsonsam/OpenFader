@@ -12,7 +12,20 @@ const RECALL_SENDS: usize = 6;
 /// Held while one setting is written and read back.
 pub(crate) enum SettingGuard<'a> {
     Alone { _all: tokio::sync::RwLockWriteGuard<'a, ()> },
-    Shared { _all: tokio::sync::RwLockReadGuard<'a, ()>, _one: tokio::sync::MutexGuard<'a, ()> },
+    Shared {
+        _all: tokio::sync::RwLockReadGuard<'a, ()>,
+        one: Option<tokio::sync::MutexGuard<'a, ()>>,
+    },
+}
+
+impl SettingGuard<'_> {
+    /// Let the next write of the same setting go. Writes that come one by
+    /// one still wait for this one.
+    pub(crate) fn free_setting(&mut self) {
+        if let Self::Shared { one, .. } = self {
+            *one = None;
+        }
+    }
 }
 
 impl X32Driver {
@@ -37,7 +50,7 @@ impl X32Driver {
         path.hash(&mut hash);
         let lane = hash.finish() as usize % self.setting_writes.len();
         let one = self.setting_writes[lane].lock().await;
-        SettingGuard::Shared { _all: self.writes.read().await, _one: one }
+        SettingGuard::Shared { _all: self.writes.read().await, one: Some(one) }
     }
 
     /// Write one leaf and return a fresh read of it. A recall writes absolute
@@ -107,7 +120,7 @@ impl X32Driver {
     async fn read_links(&self, session: &Arc<OscSession>) -> anyhow::Result<Vec<OscMessage>> {
         let mut paths = Vec::new();
         for [left, _] in crate::STEREO_PAIRS {
-            paths.push(crate::link::link_mapping(openfader_core::StripId(*left))?.path);
+            paths.push(crate::stereo_link::link_mapping(openfader_core::StripId(*left))?.path);
         }
         let replies = session.query_all(&paths, crate::QUERY_TIMEOUT).await?;
         self.ensure_current(session)?;
@@ -119,6 +132,7 @@ impl X32Driver {
     pub async fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
         let session = self.session()?;
         session.log_writes(on);
+        self.unsettle_links();
         if on {
             let links = self.read_links(&session).await?;
             session.watch_settings(links.into_iter().map(|m| (m.addr, m.args)).collect());

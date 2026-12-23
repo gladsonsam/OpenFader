@@ -82,35 +82,6 @@ class _IconBtnInline extends StatelessWidget {
           color: ConsolePalette.of(context).mutedText));
 }
 
-class _PrimaryButton extends StatelessWidget {
-  final String label;
-  final FutureOr<void> Function() onTap;
-  final IconData? icon;
-  const _PrimaryButton({required this.label, required this.onTap, this.icon});
-
-  @override
-  Widget build(BuildContext context) => ConsoleButton(
-      label: label,
-      icon: icon,
-      variant: ConsoleButtonVariant.primary,
-      size: ConsoleButtonSize.large,
-      onPressed: () => _runSettingsAction(context, onTap));
-}
-
-class _PlainButton extends StatelessWidget {
-  final String label;
-  final FutureOr<void> Function() onTap;
-  final IconData? icon;
-  const _PlainButton({required this.label, required this.onTap, this.icon});
-
-  @override
-  Widget build(BuildContext context) => ConsoleButton(
-      label: label,
-      icon: icon,
-      size: ConsoleButtonSize.large,
-      onPressed: () => _runSettingsAction(context, onTap));
-}
-
 // Awaitable wrapper so gesture and semantics taps can call async actions.
 Future<void> _runSettingsAction(
   BuildContext context,
@@ -124,6 +95,17 @@ Future<void> _runSettingsAction(
     if (!context.mounted) return;
     InlineFeedbackScope.show(context, plainError(error));
   }
+}
+
+/// Ends a row with one of the symbols below.
+class _EndIcon extends StatelessWidget {
+  final IconData icon;
+  final Color? color;
+  const _EndIcon(this.icon, {this.color});
+
+  @override
+  Widget build(BuildContext context) =>
+      ConsoleEndIcon(icon, child: _SettingsIcon(icon, color: color));
 }
 
 // Outline symbols match the handoff artwork instead of filled platform glyphs.

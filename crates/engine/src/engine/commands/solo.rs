@@ -85,6 +85,7 @@ impl Engine {
                 }
                 for (ch, _) in strips {
                     policy.allow_strip(StripId(ch))?;
+                    policy.allow_channel()?;
                     if let Some(locks) = reviewed {
                         locks.check(self, writer, StripId(ch), target)?;
                     }

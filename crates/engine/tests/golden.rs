@@ -128,7 +128,9 @@ fn examples() -> Vec<(String, Value)> {
                 dynamics_meters: false,
                 dynamics_meter_channels: None,
                 console_controls: false,
+                monitor_page: None,
                 shown_first: false,
+                functions: None,
                 driver: "sim".to_string(),
                 params: vec![
                     openfader_engine::protocol::ParamDef {
@@ -168,6 +170,8 @@ fn examples() -> Vec<(String, Value)> {
                     params_scope: vec!["in".to_string()],
                     strip_keys: vec![],
                     connected: None,
+                    metered: None,
+                    input_level: false,
                 }],
                 meter_taps: vec![
                     "in".to_string(),
@@ -196,6 +200,7 @@ fn examples() -> Vec<(String, Value)> {
                             max: 100.0,
                             default: 1.0,
                             scale: "lin".to_string(),
+                            whole: false,
                         }],
                     }],
                     ..Default::default()

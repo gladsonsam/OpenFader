@@ -7,12 +7,11 @@ class _ButtonsTab extends StatelessWidget {
   final LayoutGestures gestures;
   const _ButtonsTab(this.controller, this.gestures);
 
-  static const _height = AppDesign.controlHeight + AppDesign.spaceLg;
   static const _least = AppDesign.touchTarget * 1.75;
 
   Widget _add(String label, ButtonPlace? place) => _Tile(
     label: label,
-    height: _height,
+    height: _tallTile,
     onTap: () => controller.edit.point(place),
     child: const Icon(Icons.add),
   );
@@ -31,7 +30,7 @@ class _ButtonsTab extends StatelessWidget {
                 button.action.name.length > 2
           ? button.action.name
           : 'Group ${button.action.name}',
-      height: _height,
+      height: _tallTile,
       onTap: () => showButtonOptions(anchor, controller, place, button),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -72,7 +71,7 @@ class _ButtonsTab extends StatelessWidget {
     return _SortTiles(
       gestures: gestures,
       least: _least,
-      height: _height,
+      height: _tallTile,
       keys: [for (final button in buttons) button.id],
       tile: (id) => _tile(
         place,
@@ -91,32 +90,36 @@ class _ButtonsTab extends StatelessWidget {
     final names = {
       for (final channel in controller.pageOptions) channel.key: channel.name,
     };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const _Heading('On this page'),
-        _place('Add to this page', pagePlace),
-        const _Heading('In the sidebar'),
-        _place('Add to the sidebar', sidebarPlace),
-        if (controller.musicianLayout == null) ...[
-          const _Heading('On a strip'),
-          _Tiles(
-            least: _least,
-            children: [
-              for (final MapEntry(key: strip, value: buttons)
-                  in controller.activeLayer.buttons.entries)
-                if (strip != pageButtons)
-                  for (final button in buttons)
-                    _tile(
-                      (sidebar: false, strip: strip),
-                      button,
-                      on: names[strip] ?? strip,
-                    ),
-              _add('Add to a strip', null),
-            ],
-          ),
-        ],
-      ],
-    );
+    return _Groups([
+      _Group('On this page', children: [_place('Add to this page', pagePlace)]),
+      _Group(
+        'In the sidebar',
+        children: [_place('Add to the sidebar', sidebarPlace)],
+      ),
+      if (controller.pageLayout?.tiles.any(
+            (tile) => tile.control == PieceKind.strip,
+          ) !=
+          false)
+        _Group(
+          'On a strip',
+          children: [
+            _Tiles(
+              least: _least,
+              children: [
+                for (final MapEntry(key: strip, value: buttons)
+                    in controller.activeLayer.buttons.entries)
+                  if (strip != pageButtons)
+                    for (final button in buttons)
+                      _tile(
+                        (sidebar: false, strip: strip),
+                        button,
+                        on: names[strip] ?? strip,
+                      ),
+                _add('Add to a strip', null),
+              ],
+            ),
+          ],
+        ),
+    ]);
   }
 }

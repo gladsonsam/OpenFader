@@ -523,11 +523,14 @@ class _U4EqGraphState extends State<U4EqGraph> {
                 padding: const EdgeInsets.fromLTRB(_padL, _padT, _padR, _padB),
                 decoration: widget.framed
                     ? BoxDecoration(
-                        color: ConsolePalette.of(context).panel,
+                        color: ConsolePalette.of(context).display.panel,
                         borderRadius: AppDesign.radius,
                         border: Border.all(
                             color: ConsolePalette.of(context).linePanel))
-                    : null,
+                    : BoxDecoration(
+                        color: ConsolePalette.of(context).displayGround,
+                        borderRadius: AppDesign.radius,
+                      ),
                 child: Stack(
                   fit: StackFit.passthrough,
                   clipBehavior: Clip.none,
@@ -548,7 +551,7 @@ class _U4EqGraphState extends State<U4EqGraph> {
                       graph: (display) => CustomPaint(
                         size: Size(w, h),
                         painter: EqCurvePainter(
-                          palette: ConsolePalette.of(context),
+                          palette: ConsolePalette.of(context).display,
                           held: _held,
                           responseDb: identical(display, widget.eq)
                               ? widget.responseDb

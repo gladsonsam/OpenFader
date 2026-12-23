@@ -20,7 +20,7 @@ bool channelProcessingField(String field) =>
       'comp_on',
       'comp_filter_on',
     }.contains(field) ||
-    RegExp(r'^eq[1-8]_on$').hasMatch(field);
+    RegExp(r'^eq[1-9]\d*_on$').hasMatch(field);
 
 const channelProcessingScope =
     'Copies available EQ, high-pass, gate and compressor settings, including on/off switches.';
@@ -72,6 +72,9 @@ abstract class ChannelClipboardStore implements Listenable {
     ChannelProcessingTarget target, {
     bool paste = false,
   });
+
+  /// Whether something was copied that a channel like this one can take.
+  bool channelProcessingCopied(ChannelProcessingTarget target);
   Future<String?> copyChannelProcessing(ChannelProcessingTarget target);
   Future<ChannelProcessingPaste> prepareChannelProcessingPaste(
     ChannelProcessingTarget target,

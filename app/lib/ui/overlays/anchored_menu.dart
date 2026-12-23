@@ -102,7 +102,6 @@ Future<T?> showAnchoredPopover<T>(BuildContext anchor, WidgetBuilder builder,
       width: width,
       room: room,
       themes: InheritedTheme.capture(from: anchor, to: navigator.context),
-      reduceMotion: MediaQuery.disableAnimationsOf(anchor),
       dismissLabel: MaterialLocalizations.of(anchor).modalBarrierDismissLabel,
       builder: builder));
 }
@@ -113,13 +112,11 @@ class _AnchoredPopoverRoute<T> extends PopupRoute<T> {
   final CapturedThemes themes;
   final String dismissLabel;
   final WidgetBuilder builder;
-  final bool reduceMotion;
   _AnchoredPopoverRoute(
       {required this.anchor,
       required this.width,
       required this.room,
       required this.themes,
-      required this.reduceMotion,
       required this.dismissLabel,
       required this.builder});
   @override
@@ -129,11 +126,8 @@ class _AnchoredPopoverRoute<T> extends PopupRoute<T> {
   @override
   String get barrierLabel => dismissLabel;
   @override
-  Duration get transitionDuration =>
-      reduceMotion ? Duration.zero : const Duration(milliseconds: 170);
-  @override
-  Duration get reverseTransitionDuration =>
-      reduceMotion ? Duration.zero : const Duration(milliseconds: 130);
+  // It opens and closes in one frame: what was chosen shows at once.
+  Duration get transitionDuration => Duration.zero;
   @override
   Widget buildPage(BuildContext context, Animation<double> animation,
       Animation<double> secondaryAnimation) {
@@ -148,11 +142,7 @@ class _AnchoredPopoverRoute<T> extends PopupRoute<T> {
                 media.padding.top,
                 media.padding.right,
                 math.max(media.padding.bottom, media.viewInsets.bottom))),
-        child: _PopoverEntrance(
-            animation: animation,
-            anchor: anchor,
-            enabled: !reduceMotion && !media.disableAnimations,
-            child: Material(
+        child: Material(
                 color: ConsolePalette.of(context).panel,
                 elevation: 12,
                 shape: RoundedRectangleBorder(
@@ -167,59 +157,7 @@ class _AnchoredPopoverRoute<T> extends PopupRoute<T> {
                     removeRight: true,
                     removeBottom: true,
                     child: ConsoleMoreBelow(
-                        child: Builder(builder: builder)))))));
-  }
-}
-
-/// Animate only the panel's paint, keeping its final layout and anchor stable.
-class _PopoverEntrance extends StatelessWidget {
-  final Animation<double> animation;
-  final Rect anchor;
-  final bool enabled;
-  final Widget child;
-  const _PopoverEntrance(
-      {required this.animation,
-      required this.anchor,
-      required this.enabled,
-      required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    if (!enabled) return child;
-    final media = MediaQuery.of(context);
-    return LayoutBuilder(builder: (context, constraints) {
-      final left = anchor.left.clamp(
-          media.padding.left + AppDesign.spaceSm,
-          media.size.width -
-              media.padding.right -
-              AppDesign.spaceSm -
-              constraints.maxWidth);
-      final originX =
-          ((anchor.center.dx - left) / constraints.maxWidth).clamp(0.0, 1.0);
-      final bottom = media.size.height -
-          math.max(media.padding.bottom, media.viewInsets.bottom);
-      final above = anchor.top - media.padding.top;
-      final below = bottom - anchor.bottom;
-      final opensAbove = above >= below;
-      final alignment = Alignment(originX * 2 - 1, opensAbove ? 1 : -1);
-      return AnimatedBuilder(
-          animation: animation,
-          child: child,
-          builder: (context, panel) {
-            final progress = (animation.status == AnimationStatus.reverse
-                    ? Curves.easeInCubic
-                    : Curves.easeOutCubic)
-                .transform(animation.value);
-            return Opacity(
-                opacity: progress,
-                child: Transform.translate(
-                    offset: Offset(0, (opensAbove ? 8 : -8) * (1 - progress)),
-                    child: Transform.scale(
-                        scale: .96 + .04 * progress,
-                        alignment: alignment,
-                        child: panel)));
-          });
-    });
+                        child: Builder(builder: builder))))));
   }
 }
 
@@ -255,7 +193,7 @@ class _PopoverLayout extends SingleChildLayoutDelegate {
   @override
   Offset getPositionForChild(Size size, Size childSize) {
     final area = _available(size);
-    // The side with more room, as the entrance animates it. A control near the
+    // The side with more room. A control near the
     // top opens downwards instead of over the toolbar.
     final above = anchor.top - insets.top >=
         size.height - insets.bottom - anchor.bottom;
@@ -273,3 +211,8 @@ class _PopoverLayout extends SingleChildLayoutDelegate {
       oldDelegate.room != room ||
       oldDelegate.insets != insets;
 }
+
+/// Ends typing in a field but keeps the focus in the popover or dialog it is
+/// in, so that Escape still closes that.
+void dropFieldFocus(BuildContext context) =>
+    FocusScope.of(context).focusedChild?.unfocus();

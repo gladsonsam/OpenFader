@@ -9,31 +9,47 @@ Future<T?> showJoinDialog<T extends Object>(
   BuildContext context, {
   required JoinLink link,
   String? leaving,
-  required Future<T> Function() onJoin,
+  required String name,
+  required Future<T> Function(String name) onJoin,
   required void Function(T unused) onDrop,
 }) => showConsoleDialog<T>(
   context,
   barrierDismissible: false,
-  builder: (_) => _JoinDialog<T>(link, leaving, onJoin, onDrop),
+  builder: (_) => _JoinDialog<T>(link, leaving, name, onJoin, onDrop),
 );
 
 class _JoinDialog<T extends Object> extends StatefulWidget {
   final JoinLink link;
   final String? leaving;
-  final Future<T> Function() onJoin;
+  final String name;
+  final Future<T> Function(String name) onJoin;
   final void Function(T unused) onDrop;
-  const _JoinDialog(this.link, this.leaving, this.onJoin, this.onDrop);
+  const _JoinDialog(
+    this.link,
+    this.leaving,
+    this.name,
+    this.onJoin,
+    this.onDrop,
+  );
 
   @override
   State<_JoinDialog<T>> createState() => _JoinDialogState<T>();
 }
 
 class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
+  late final _name = TextEditingController(text: widget.name);
   bool _joining = false;
 
   /// A code that was turned down does not work a second time.
   bool _refused = false;
   String? _error;
+  bool _details = false;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
 
   Future<void> _join() async {
     setState(() {
@@ -41,7 +57,7 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
       _error = null;
     });
     try {
-      final result = await widget.onJoin();
+      final result = await widget.onJoin(_name.text.trim());
       if (mounted) {
         Navigator.pop(context, result);
       } else {
@@ -104,40 +120,72 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
               ),
               if (widget.leaving case final leaving?)
                 line(Icons.logout, 'You leave $leaving'),
-              // One line for where it is, how it goes and what went wrong.
-              Semantics(
-                liveRegion: true,
-                child: Stack(
-                  alignment: Alignment.bottomCenter,
-                  children: [
-                    if (_error case final error?)
-                      line(Icons.error_outline, error, tone: p.onErrorContainer)
-                    else
-                      line(Icons.lan_outlined, link.hosts.join(', ')),
-                    if (_joining)
-                      const Positioned.fill(
-                        child: Center(child: LinearProgressIndicator()),
-                      ),
-                  ],
+              // The progress lies over the field, so that nothing moves.
+              Stack(
+                alignment: Alignment.bottomCenter,
+                children: [
+                  TextField(
+                    controller: _name,
+                    enabled: !_joining && !_refused,
+                    maxLength: 40,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Your name',
+                      counterText: '',
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                  if (_joining)
+                    const Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: LinearProgressIndicator(),
+                    ),
+                ],
+              ),
+              if (_error case final error?)
+                Semantics(
+                  liveRegion: true,
+                  child: line(
+                    Icons.error_outline,
+                    error,
+                    tone: p.onErrorContainer,
+                  ),
                 ),
+              ConsoleSections(
+                children: [
+                  ConsoleKey(
+                    label: 'Technical details',
+                    semanticLabel: _details
+                        ? 'Hide technical details'
+                        : 'Show technical details',
+                    icon: Icons.info_outline,
+                    section: true,
+                    width: double.infinity,
+                    trailing: ConsoleEndIcon(
+                      _details ? Icons.expand_less : Icons.expand_more,
+                    ),
+                    onPressed: () => setState(() => _details = !_details),
+                  ),
+                  if (_details)
+                    Padding(
+                      padding: AppDesign.controlPadding,
+                      child: line(Icons.lan_outlined, link.hosts.join(', ')),
+                    ),
+                ],
               ),
             ],
           ),
         ),
-        actions: [
-          ConsoleButton(
-            label: 'Cancel',
-            variant: ConsoleButtonVariant.quiet,
-            size: ConsoleButtonSize.regular,
-            onPressed: _joining ? null : () => Navigator.pop(context),
-          ),
-          ConsoleButton(
-            label: 'Join',
-            variant: ConsoleButtonVariant.primary,
-            size: ConsoleButtonSize.regular,
-            onPressed: _joining || _refused ? null : _join,
-          ),
-        ],
+        actions: consoleDialogActions(
+          context,
+          confirmLabel: 'Join',
+          canCancel: !_joining,
+          onConfirm: _joining || _refused || _name.text.trim().isEmpty
+              ? null
+              : _join,
+        ),
       ),
     );
   }

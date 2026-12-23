@@ -69,7 +69,7 @@ impl X32Driver {
             m.kind,
             WireKind::Raw01 | WireKind::LevelDb | WireKind::Linf(..)
         );
-        let _guard = if level {
+        let mut guard = if level {
             self.shared_guard(&m.path).await
         } else {
             self.setting_guard(&session, &m.path).await
@@ -79,8 +79,27 @@ impl X32Driver {
         let agrees = |reply: &OscMessage| {
             m.decode(reply).is_ok_and(|read| readback_agrees(&value, &read, &m.kind))
         };
-        let Some(reply) = self.send_and_read(&session, &m.path, arg, &agrees).await? else {
-            return Ok(());
+        let reply = if level && !session.logging_writes() {
+            session.send(&m.path, vec![arg]).await?;
+            let reply = session.query_timeout(&m.path, crate::QUERY_TIMEOUT);
+            tokio::pin!(reply);
+            // A newer move of the same control replaces this value. It need
+            // not wait until this one is read back.
+            let reply = tokio::select! {
+                biased;
+                reply = &mut reply => reply?,
+                () = openfader_transport::edit::until_replaced() => {
+                    guard.free_setting();
+                    reply.await?
+                }
+            };
+            self.ensure_current(&session)?;
+            reply
+        } else {
+            match self.send_and_read(&session, &m.path, arg, &agrees).await? {
+                Some(reply) => reply,
+                None => return Ok(()),
+            }
         };
         let read = m.decode(&reply)?;
         let landed = readback_agrees(&value, &read, &m.kind);
@@ -106,16 +125,9 @@ pub fn send_level_agrees(param: &str, read: &ParamValue, written: &ParamValue) -
     (send.2 == "level").then(|| readback_agrees(written, read, &WireKind::LevelDb))
 }
 
-/// Engineering-unit agreement against the nearest documented desk
-/// quantum. Exact for bool/text/int/enum leaves (enum indices compare
-/// exactly; the encode side already rounds FX enums, mapping enums
-/// require exact indices). Quantized float leaves compare in the wire
-/// domain: an exact echo (emulator or already-on-quantum write) within
-/// float roundoff, or a readback on the documented grid within half a
-/// wire step of the request (desk rounded to the nearest quantum).
-/// Anything else — including a refused write still sitting at its old
-/// value — is a mismatch, never a confirm. Unknown `linf`/`logf`
-/// quanta never guess: only an exact echo passes.
+/// Whether the mixer has what was written. Switches, texts and choices must be
+/// the same. A number may be rounded to the nearest step, as far as the steps of
+/// this setting are known.
 pub(crate) fn readback_agrees(written: &ParamValue, read: &ParamValue, kind: &WireKind) -> bool {
     use crate::codec;
     match (written, read) {
@@ -261,7 +273,7 @@ impl MixerDriver for X32Driver {
         addrs::X32_TOPOLOGY.to_vec()
     }
     fn stereo_pairs(&self) -> Vec<[u16; 2]> {
-        crate::link::STEREO_PAIRS.to_vec()
+        crate::stereo_link::STEREO_PAIRS.to_vec()
     }
     async fn control_members(&self, strip: StripId, param: &str) -> anyhow::Result<Vec<StripId>> {
         if param == "link" {
@@ -336,6 +348,15 @@ impl MixerDriver for X32Driver {
     async fn subscribe_meters(&self) -> anyhow::Result<broadcast::Receiver<MeterFrame>> {
         self.telemetry_subscribe().await
     }
+    fn poll_spectrum(&self) -> Vec<openfader_core::AudioSpectrum> {
+        self.rta.frames()
+    }
+    async fn set_spectrum_target(&self, owner: &str, strip: Option<StripId>) -> anyhow::Result<()> {
+        let follow = openfader_core::rta::SpectrumAction::Follow;
+        self.select_spectrum(owner, strip, follow, Box::new(|| true))
+            .await
+            .map(drop)
+    }
     async fn refresh_streams(&self) -> anyhow::Result<()> {
         self.telemetry_refresh().await
     }
@@ -346,7 +367,9 @@ impl MixerDriver for X32Driver {
         Some(self.meter_timestamps())
     }
     async fn connect(&self, addr: &str) -> anyhow::Result<()> {
-        self.connect_session(addr).await
+        self.connect_session(addr, openfader_transport::read_only::Access::Full)
+            .await
+            .map(drop)
     }
     async fn disconnect(&self) -> anyhow::Result<()> {
         self.disconnect_session().await
@@ -517,7 +540,20 @@ impl MixerDriver for X32Driver {
         let mut rows = self.tap_control_rows();
         rows.extend(self.extra_control_rows());
         rows.extend(self.solo_control_rows());
+        rows.extend(self.shared.controls());
         rows
+    }
+    async fn set_destination_control_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+    ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
+        self.write_shared(target, control, value, expected, snapshot)
+            .await
+            .map(Some)
     }
     async fn set_routing_control_guarded(
         &self,
@@ -611,15 +647,24 @@ impl MixerDriver for X32Driver {
         expected: &serde_json::Value,
         check: openfader_core::native_library::Check<'_>,
     ) -> anyhow::Result<serde_json::Value> {
-        self.native_action_with(&self.native, action, expected, check)
-            .await
+        let refresh = action["op"] == "refresh";
+        if !refresh {
+            self.unsettle_links();
+        }
+        if matches!(action["op"].as_str(), Some("scene_recall" | "snippet_recall")) {
+            // The scene may send the oscillator somewhere else.
+            self.stop_signals().await;
+        }
+        let result = self
+            .native_action_with(&self.native, action, expected, check)
+            .await;
+        if !refresh {
+            self.unsettle_links();
+        }
+        result
     }
     fn native_snapshots(&self) -> Option<openfader_core::NativeSnapshots> {
-        // Poisoned state reads as unavailable (never panics, never stale).
-        self.native
-            .lock()
-            .ok()
-            .map(|state| self.native_snapshots_with(&state))
+        Some(X32Driver::native_snapshots(self))
     }
     async fn snapshot(&self) -> anyhow::Result<MixerSnapshot> {
         let mut strips = Vec::with_capacity(X32_STRIPS);

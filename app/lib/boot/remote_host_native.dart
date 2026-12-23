@@ -18,6 +18,9 @@ class RemoteServer {
   final String fingerprint;
   final String? previousFingerprint;
   final bool passwordRequired;
+
+  /// Only a browser gets this from the host.
+  String? get joined => null;
   bool get identityChanged =>
       previousFingerprint != null && previousFingerprint != fingerprint;
 }
@@ -117,7 +120,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       'remote_server_device_$fingerprint';
 
   /// What the host calls this device in its list.
-  static String get _deviceName => switch (Platform.localHostname) {
+  static String get deviceName => switch (Platform.localHostname) {
     '' || 'localhost' => switch (Platform.operatingSystem) {
       'android' => 'Android device',
       'ios' => 'Apple device',
@@ -174,6 +177,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     List<Uri> endpoints, {
     required String fingerprint,
     required String secret,
+    required String name,
   }) async {
     var other = false;
     Object? failure;
@@ -183,7 +187,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
           endpoint,
           fingerprint,
           '/pair',
-          body: {'secret': secret, 'device': _deviceName},
+          body: {'secret': secret, 'device': name},
           refused: StateError(
             'Code has ended. Scan a new one.',
           ),
@@ -329,7 +333,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       resetMailbox();
       _socket = socket;
       socket.listen((data) {
-        if (identical(_socket, socket) && data is String) receiveHostFrame(data);
+        if (identical(_socket, socket)) receiveHostData(data, socket.add);
       }, onDone: () {
         if (identical(_socket, socket)) _socket = null;
         client.close(force: true);
@@ -337,7 +341,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         if (identical(_socket, socket)) _socket = null;
         client.close(force: true);
       });
-      socket.add(Cmds.hello(false));
+      socket.add(Cmds.hello(true, null, true, true, true));
     } catch (error) {
       client.close(force: true);
       // The host answered but did not let it in.

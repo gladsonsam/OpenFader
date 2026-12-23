@@ -171,11 +171,12 @@ mixin _AppStoreInput on _AppStoreContext {
 
   String _inputSourceLabel(Map group, int index) {
     final options = _routingList(group['options']);
-    if (index > 0 && index <= options.length && options[index - 1] is String) {
-      return options[index - 1] as String;
-    }
     final label = group['label'] as String;
-    return group['count'] == 1 ? label : '$label $index';
+    final name = index > 0 &&
+            index <= options.length && options[index - 1] is String
+        ? options[index - 1] as String
+        : group['count'] == 1 ? label : '$label $index';
+    return engine.withSocket(name, group['key'] as String, index);
   }
 
   @override
@@ -183,6 +184,8 @@ mixin _AppStoreInput on _AppStoreContext {
 
   @override
   List<ChannelInputSourceVm> get inputSourcePatches {
+    // Only shown to whom the host lets choose.
+    if (engine.clientPolicy?.allowsPatching == false) return const [];
     final rows = _inputDestinations.toList();
     return List.unmodifiable([
       for (final row in rows)
@@ -545,6 +548,7 @@ mixin _AppStoreInput on _AppStoreContext {
 
   @override
   ChannelSourceSettingsVm? get sourceSettings {
+    if (engine.clientPolicy?.allowsPatching == false) return null;
     final policy = mixerProviderPolicy(engine.driver);
     ProviderSourceSetting? read(String leaf) {
       final setting = policy.decodeSourceSetting(ps.optimisticValue(

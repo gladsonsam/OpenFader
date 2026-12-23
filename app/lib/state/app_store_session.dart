@@ -43,6 +43,7 @@ mixin _AppStoreSession on _AppStoreContext {
   // Attach to a booted client id, then resync.
 
   Future<void> attach(String clientId) async {
+    _forgetReviewed();
     _panMotions.clear();
     _interruptFeedbackEq();
     _interruptGain();
@@ -149,6 +150,19 @@ mixin _AppStoreSession on _AppStoreContext {
     }));
   }
 
+  /// Meters are only sent while this device is looked at. A connection that is
+  /// gone needs no word: the next one starts with meters.
+  /// False when it could not be sent.
+  Future<bool> setQuiet(bool on) async {
+    if (_api is LastKnownEngine) return true;
+    try {
+      await _command(_clientId, Cmds.quiet(on));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // Raw Cmd JSON write for commands with no dedicated store method.
 
   void sendRaw(String json) {
@@ -159,6 +173,7 @@ mixin _AppStoreSession on _AppStoreContext {
   @override
   void _clearSessionValues({bool keepView = false}) {
     _expireOpenControls();
+    _forgetReviewed();
     _panMotions.clear();
     _interruptFeedbackEq();
     _interruptGain();
@@ -182,11 +197,13 @@ mixin _AppStoreSession on _AppStoreContext {
     _presetVerifiedFields.clear();
     _invalidatePresetOperations('Connection changed or lost. Reopen presets.');
     _interruptAssignmentEdit('Connection changed or lost. Reopen Quick Assign.');
+    _interruptSetting('The mixer changed');
     _failNameEdits('Connection changed or lost. Reopen the name editor.');
     _coalescer.clear();
     _maps.confirmed.clear();
     _interruptGainFaders(reset: true);
     _maps.pending.clear();
+    _forgetSent();
     _confirmedFader.clear();
     _confirmedMute.clear();
     // During a health check the driver still owns the same topology. Drop

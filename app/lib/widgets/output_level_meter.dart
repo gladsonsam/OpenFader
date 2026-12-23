@@ -28,27 +28,18 @@ class OutputLevelMeter extends StatelessWidget {
           final palette = ConsolePalette.of(context);
           return Padding(
             padding: const EdgeInsets.symmetric(
-                horizontal: AppDesign.spaceMd, vertical: AppDesign.spaceSm),
+                vertical: AppDesign.spaceXs),
             child: Tooltip(
-              message: value.inferred
-                  ? 'Read-only measured level. Output mapping awaits physical correlation; tap position is unspecified.'
-                  : 'Read-only measured output level',
+              message: 'Output level',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (!compact || !value.available)
-                    Text(value.available ? label : '$label unavailable'),
-                  if (showCompressorGr && value.compressorGr != null)
+                  if (!compact) Text(label),
+                  if (showCompressorGr && value.compressorGr?.reductionDb != null)
                     Tooltip(
-                      message: value.compressorGr!.reductionDb == null
-                          ? 'The provider has no verified output GR sample. Wire layout and scale await capture.'
-                          : value.compressorGr!.inferred
-                              ? 'Measured attenuation; output mapping awaits physical correlation.'
-                              : 'Measured compressor attenuation in dB',
+                      message: 'Compressor gain reduction',
                       child: Text(
-                        value.compressorGr!.reductionDb == null
-                            ? 'Compressor GR unavailable'
-                            : 'Compressor GR: ${[
+                        'Compressor GR: ${[
                                 for (var i = 0;
                                     i < value.compressorGr!.reductionDb!.length;
                                     i++)
@@ -68,17 +59,20 @@ class OutputLevelMeter extends StatelessWidget {
                                 : label,
                             value: value.levels[i],
                             color: palette.meter,
-                            backgroundColor: palette.panel,
+                            backgroundColor: palette.groove(palette.panel),
                           ),
                         ),
                         if (!compact)
                           SizedBox(
                             width: 76,
-                            child: Text(
-                              value.levels[i] > 0
-                                  ? '${(20 * math.log(value.levels[i]) / math.ln10).toStringAsFixed(1)} dB'
-                                  : '−∞ dB',
-                              textAlign: TextAlign.end,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerRight,
+                              child: Text(
+                                value.levels[i] > 0
+                                    ? '${(20 * math.log(value.levels[i]) / math.ln10).toStringAsFixed(1)} dB'
+                                    : '−∞ dB',
+                              ),
                             ),
                           ),
                       ],

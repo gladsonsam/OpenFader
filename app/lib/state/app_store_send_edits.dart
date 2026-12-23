@@ -201,6 +201,7 @@ mixin _AppStoreSendEdits on _AppStoreContext {
       _maps.pending.remove(key);
       _invalidateDerived();
     }
+    if (_retryLinkedEdit(frame)) return null;
     _editNotSent.value = edit;
     _reportControlNotice(edit.message);
     return edit;

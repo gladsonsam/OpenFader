@@ -23,54 +23,57 @@ class DebugDiagnostics extends StatelessWidget {
       height: 1.45,
       color: palette.text,
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Provider diagnostics${data == null ? '' : ', ${data.driver}'}',
-          style: style.copyWith(fontSize: AppDesign.caption, color: palette.accent),
-        ),
-        if (data == null)
+    if (data == null || !data.supported) {
+      return ConsoleGroup(
+        title: 'From the mixer',
+        note: data?.driver,
+        children: [
           Text(
-            'Waiting for provider diagnostics. Use refresh to request again.',
+            data?.description ??
+                'Nothing received yet. Tap Refresh to ask again.',
             style: style,
-          )
-        else ...[
-          Text(data.description, style: style),
-          if (data.supported) ...[
-            const SizedBox(height: 8),
-            ConsoleActionGroup(
-              children: [
-                ConsoleButton(
-                  label: 'Previous values',
-                  onPressed: data.offset > 0
-                      ? () => onPage((data.offset - 64).clamp(0, data.total))
-                      : null,
-                ),
-                ConsoleButton(
-                  label: 'Next values',
-                  onPressed:
-                      data.rows.isNotEmpty &&
-                          data.offset + data.rows.length < data.total
-                      ? () => onPage(data.offset + data.rows.length)
-                      : null,
-                ),
-              ],
+          ),
+        ],
+      );
+    }
+    final last = data.offset + data.rows.length;
+    return ConsoleGroup(
+      title: 'From the mixer',
+      note: '${data.driver}, ${data.description}',
+      children: [
+        ConsoleKeys(
+          columns: 2,
+          children: [
+            ConsoleKey(
+              label: 'Previous',
+              semanticLabel: 'Previous values',
+              icon: Icons.chevron_left,
+              expand: true,
+              onPressed: data.offset > 0
+                  ? () => onPage((data.offset - 64).clamp(0, data.total))
+                  : null,
             ),
-            const SizedBox(height: 8),
-            Text(
-              '${data.total == 0 ? 0 : data.offset + 1}–${data.offset + data.rows.length} of ${data.total} received entries',
-              style: style,
+            ConsoleKey(
+              label: 'Next',
+              semanticLabel: 'Next values',
+              icon: Icons.chevron_right,
+              expand: true,
+              onPressed: data.rows.isNotEmpty && last < data.total
+                  ? () => onPage(last)
+                  : null,
             ),
-            for (final row in data.rows)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: SelectableText(
-                  '${row.key}${row.label == null ? '' : ', ${row.label}'}\n${row.value}\n${row.status}',
-                  style: style,
-                ),
-              ),
           ],
+        ),
+        ConsoleText(
+          '${data.total == 0 ? 0 : data.offset + 1}–$last of ${data.total} values',
+          tone: ConsoleTextTone.muted,
+        ),
+        for (final (index, row) in data.rows.indexed) ...[
+          if (index > 0) const ConsoleSectionLine(),
+          SelectableText(
+            '${row.key}${row.label == null ? '' : ', ${row.label}'}\n${row.value}\n${row.status}',
+            style: style,
+          ),
         ],
       ],
     );

@@ -4,7 +4,6 @@ use axum::{
     extract::Request,
     middleware::{self, Next},
 };
-use std::collections::HashSet;
 
 const COOKIE: &str = "openfader_web_session";
 
@@ -135,8 +134,54 @@ async fn origin_guard(
     }
     response
 }
-async fn connect_info(AxumState(app): AxumState<AppState>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({"password_required":app.remote.access.password_required()}))
+/// A browser that joined goes on as the same client after a reload.
+async fn connect_info(
+    AxumState(app): AxumState<AppState>,
+    headers: axum::http::HeaderMap,
+) -> Json<serde_json::Value> {
+    let joined = authorized_client(&app, &headers)
+        .map(|(_, id)| id)
+        .filter(|id| app.remote.access.browsers().contains(id));
+    Json(
+        serde_json::json!({"password_required":app.remote.access.password_required(),"client_id":joined}),
+    )
+}
+/// Notes the client as one of the browser and gives it its cookie.
+fn signed_in(
+    app: &AppState,
+    client: remote_access::ClientCredential,
+    seconds: u32,
+) -> axum::response::Response {
+    app.remote
+        .web_clients
+        .lock()
+        .unwrap()
+        .insert(client.client_id.clone());
+    (
+        [(
+            header::SET_COOKIE,
+            format!(
+                "{COOKIE}={}; Path=/; HttpOnly; SameSite=Strict; Max-Age={seconds}",
+                client.bearer_token
+            ),
+        )],
+        Json(serde_json::json!({"client_id":client.client_id})),
+    )
+        .into_response()
+}
+/// Uses the one-time secret of a code. The browser stays a joined device until
+/// the owner removes it, or for as long as it keeps a cookie.
+async fn join(
+    AxumState(app): AxumState<AppState>,
+    Json(body): Json<serde_json::Value>,
+) -> axum::response::Response {
+    const KEPT: u32 = 400 * 24 * 60 * 60;
+    let secret = body["secret"].as_str().unwrap_or("");
+    let name = body["device"].as_str().unwrap_or("");
+    match app.remote.access.exchange_in_browser(secret, name) {
+        Ok(client) => signed_in(&app, client, KEPT),
+        Err(_) => error_reply(StatusCode::UNAUTHORIZED, "Code has ended").into_response(),
+    }
 }
 async fn connect(
     AxumState(app): AxumState<AppState>,
@@ -146,24 +191,7 @@ async fn connect(
     let remote = app.remote.clone();
     let result = tokio::task::spawn_blocking(move || remote.access.connect(&password)).await;
     match result {
-        Ok(Ok(client)) => {
-            app.remote
-                .web_clients
-                .lock()
-                .unwrap()
-                .insert(client.client_id.clone());
-            (
-                [(
-                    header::SET_COOKIE,
-                    format!(
-                        "{COOKIE}={}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200",
-                        client.bearer_token
-                    ),
-                )],
-                Json(serde_json::json!({"client_id":client.client_id})),
-            )
-                .into_response()
-        }
+        Ok(Ok(client)) => signed_in(&app, client, 43200),
         Ok(Err(e)) if e.to_string() == "retry later" => error_reply(
             StatusCode::TOO_MANY_REQUESTS,
             "Please wait before trying again",
@@ -241,6 +269,7 @@ async fn asset(app: &AppState, path: &str) -> axum::response::Response {
 fn router(app: AppState) -> Router {
     Router::new()
         .route("/web/connect", get(connect_info).post(connect))
+        .route("/web/join", axum::routing::post(join))
         .route("/web/disconnect", axum::routing::post(disconnect))
         .merge(client_routes())
         .route(
@@ -415,9 +444,13 @@ pub(super) async fn enable(app: &AppState, ip: std::net::IpAddr, port: u16) -> R
     Ok(())
 }
 pub(super) async fn disable(app: &AppState, native_enabled: bool) {
-    let clients: HashSet<_> = std::mem::take(&mut *app.remote.web_clients.lock().unwrap());
-    for id in clients {
-        app.remote.access.revoke(&id);
+    {
+        let mut clients = app.remote.web_clients.lock().unwrap();
+        for id in clients.iter() {
+            app.remote.access.end_session(id);
+        }
+        // Those that joined can come back when the browser is allowed again.
+        *clients = app.remote.access.browsers();
     }
     stop_listener(app.remote.web_listener.lock().await.take()).await;
     if !native_enabled {
@@ -428,6 +461,7 @@ pub(super) async fn disable(app: &AppState, native_enabled: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 

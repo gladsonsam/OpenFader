@@ -1289,6 +1289,10 @@ impl Engine {
                         check()?;
                         self.reconcile_scene_write(StripId(r), "name", &json!(s.name))
                             .await;
+                        // The mixer may show another name than the stored one.
+                        if !drv.reports_changes() {
+                            self.settle_read(r, "name");
+                        }
                         echoes.lock().unwrap().push(Event::Param {
                             ch: r,
                             field: "name".to_string(),

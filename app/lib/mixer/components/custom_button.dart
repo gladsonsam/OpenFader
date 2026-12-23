@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,6 +30,9 @@ class _ButtonNow {
   /// Why it does nothing now.
   final String? reason;
 
+  /// There is nothing here for it to act on, so it is not shown.
+  final bool gone;
+
   /// Has to be confirmed first.
   final MixerActionReview? review;
 
@@ -48,6 +52,7 @@ class _ButtonNow {
     this.on,
     this.confirmed = true,
     this.reason,
+    this.gone = false,
     this.review,
     this.result,
     this.mix,
@@ -68,27 +73,45 @@ class _ButtonNow {
       on: null,
       mix: now.mix,
       reason: 'Mixer disconnected',
+      gone: now.gone,
     );
   }
 
   static _ButtonNow _read(MixerController controller, ButtonAction action) {
     final store = controller.store;
-    _ButtonNow missing(String reason) =>
-        _ButtonNow(action.name, reason: reason);
+    final engine = store.engine;
+    final policy = engine.clientPolicy;
+    // Until the mixer and the rights are known, nothing counts as missing.
+    final known =
+        engine.capsReady && engine.strips.isNotEmpty && policy?.waiting != true;
+    _ButtonNow missing(String reason, {bool read = true}) =>
+        _ButtonNow(action.name, reason: reason, gone: known && read);
     switch (action.kind) {
       case ButtonKind.mute || ButtonKind.solo:
         final (ch, reason) = controller.buttonStrip(action.target);
-        if (ch == null) return missing(reason!);
+        if (ch == null) {
+          // The main strip is a tap away on the main mix.
+          return store.accessTargetAllowed(action.target) &&
+                  store.busRows.any((row) => row.id == action.target)
+              ? _ButtonNow(action.name, reason: reason)
+              : missing(reason!);
+        }
         final at = ch.master ? -1 : ch.channel ?? -1;
+        final field = action.kind == ButtonKind.solo ? 'solo' : 'mute';
+        // The same rule as for the key on the strip.
+        final open =
+            !store.controlLocked(at, field) &&
+            (ch.master || store.stripOffers(at, field));
         final ready = store.controlReadyNote(at).value;
         if (action.kind == ButtonKind.solo) {
           if (ch.master && !store.showMasterSolo) {
-            return _ButtonNow(ch.name, reason: 'This mix has no solo');
+            return missing('This mix has no solo');
           }
           return _ButtonNow(
             ch.name,
             on: controller.soloNoteOf(at).value,
             reason: ready & 8 != 0 ? null : store.soloUnavailableReason(at),
+            gone: ready & 8 == 0 && !open && known,
             review: store.soloReview(at),
             act: () {
               controller.toggleSolo(ch);
@@ -103,18 +126,17 @@ class _ButtonNow {
           ch.name,
           on: can
               ? controller.muteNoteOf(ch.channel, ch.master).value
-              : !ch.master && !store.surfaceMuteOffered(at)
-              ? store.channelMuteOf(at).value
               : null,
           confirmed: at < 0 || store.muteConfirmed(at),
-          mix: ch.master ? null : controller.sendsOnFadersBusName,
+          mix: ch.master || !store.surfaceMuteOffered(at)
+              ? null
+              : controller.sendsOnFadersBusName,
           reason: can
               ? locked
                     ? 'Mute locked. Hold Mute on the strip to unlock.'
                     : null
-              : ch.master || store.surfaceMuteOffered(at)
-              ? 'Mute unavailable'
-              : 'No send mute on this mixer',
+              : 'Mute unavailable',
+          gone: !can && !open && known,
           act: () {
             controller.toggleMute(
               ch,
@@ -128,6 +150,7 @@ class _ButtonNow {
         if (index < 0 || index >= controller.muteGroupCount) {
           return missing('Not on this mixer');
         }
+        if (!controller.muteGroupOpen(index)) return missing('Limited for you');
         final group = store.muteGroup(index);
         return _ButtonNow(
           controller.muteGroupLabel(index),
@@ -146,6 +169,11 @@ class _ButtonNow {
             .where((page) => page.key == action.target)
             .firstOrNull;
         if (page == null) return missing('This page is gone');
+        if (store.sendsOnFaders &&
+            page.key != controller.selectionKey &&
+            !controller.hasContent(page.page)) {
+          return missing('No sends to ${store.masterName}');
+        }
         return _ButtonNow(
           page.page.name,
           on: page.key == controller.selectionKey,
@@ -171,15 +199,25 @@ class _ButtonNow {
           ButtonKind.tap ||
           ButtonKind.scene ||
           ButtonKind.snapshot:
-        final target = controller.buttonTargets?.targets
+        final library =
+            action.kind == ButtonKind.scene ||
+            action.kind == ButtonKind.snapshot;
+        final targets = controller.buttonTargets?.targets ?? const [];
+        final target = targets
             .where((t) => t.kind == action.kind && t.key == action.target)
             .firstOrNull;
         if (target == null) {
           return missing(
-            action.kind == ButtonKind.scene ||
-                    action.kind == ButtonKind.snapshot
-                ? 'No longer in the library'
-                : 'Not on this mixer now',
+            library ? 'No longer in the library' : 'Not on this mixer now',
+            // The library and the effects arrive after the mixer itself.
+            read: library
+                ? engine.localLibrary != null
+                : engine.fxSlotCount == 0 && engine.fx.isEmpty ||
+                      targets.any(
+                        (t) =>
+                            t.kind == ButtonKind.effect ||
+                            t.kind == ButtonKind.tap,
+                      ),
           );
         }
         return _ButtonNow(
@@ -209,10 +247,7 @@ class _ButtonNow {
       if (ch != null) ...[
         controller.store.controlReadyNote(at),
         action.kind == ButtonKind.mute
-            ? Listenable.merge([
-                controller.muteNoteOf(ch.channel, ch.master),
-                if (at >= 0) controller.store.channelMuteOf(at),
-              ])
+            ? controller.muteNoteOf(ch.channel, ch.master)
             : controller.soloNoteOf(at),
       ],
     ]);
@@ -286,11 +321,13 @@ class CustomButtonKey extends StatefulWidget {
   final MixerController controller;
   final CustomButton button;
   final ValueChanged<BuildContext>? onEdit;
+  final double height;
   const CustomButtonKey({
     super.key,
     required this.controller,
     required this.button,
     this.onEdit,
+    this.height = CustomButtonMetrics.face,
   });
 
   @override
@@ -307,6 +344,12 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     context,
     ConsoleNotice(message, icon: Icons.block, problem: true),
   );
+
+  /// Its place stays, so nothing around it moves.
+  Widget get _emptyPlace =>
+      SizedBox(height: math.max(AppDesign.touchTarget, widget.height));
+
+  bool get _hides => widget.onEdit == null && !widget.controller.edit.active;
 
   /// The step that is running.
   int? _step;
@@ -416,10 +459,13 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
           for (final step in steps)
             _ButtonNow.of(widget.controller, step).reason,
         ];
+        if (_hides && isButtonGone(widget.controller, button)) {
+          return _emptyPlace;
+        }
         final off = reasons.first != null && edit == null;
         final running = _step;
         return Opacity(
-          opacity: off ? .6 : 1,
+          opacity: off ? p.dimmed(.6) : 1,
           child: ConsoleKey(
             label: button.title,
             semanticLabel: [
@@ -428,10 +474,10 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
               if (off) reasons.first!,
             ].join(', '),
             on: running != null,
-            foreground: off ? p.mutedText : null,
-            height: CustomButtonMetrics.face,
+            foreground: off ? p.disabledText : null,
+            height: widget.height,
             expand: true,
-            horizontalPadding: AppDesign.spaceXs,
+            horizontalPadding: AppDesign.spaceSm,
             onPressed: edit != null ? () => edit(context) : _run,
             glyph: Column(
               mainAxisSize: MainAxisSize.min,
@@ -443,7 +489,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
                   style: AppDesign.text(
                     size: AppDesign.body,
                     weight: FontWeight.w600,
-                    height: 1.15,
+                    height: AppDesign.lineHeight,
                   ),
                 ),
               ],
@@ -485,6 +531,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
           listenable: _ButtonNow.changes(widget.controller, _action),
           builder: (context, _) {
             final now = _now;
+            if (now.gone && _hides) return _emptyPlace;
             final hold = widget.button.hold && _action.kind.switches;
             final kind = now.label ?? _action.kind.label;
             final verb = [
@@ -509,7 +556,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
                   style: AppDesign.text(
                     size: size,
                     weight: weight,
-                    height: 1.15,
+                    height: AppDesign.lineHeight,
                   ),
                 );
             final key = ConsoleKey(
@@ -523,10 +570,10 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
                 _ when now.mutes => ConsoleKeyTone.mute,
                 _ => ConsoleKeyTone.accent,
               },
-              foreground: off ? p.mutedText : null,
-              height: CustomButtonMetrics.face,
+              foreground: off ? p.disabledText : null,
+              height: widget.height,
               expand: true,
-              horizontalPadding: AppDesign.spaceXs,
+              horizontalPadding: AppDesign.spaceSm,
               onPressed: edit != null ? () => edit(context) : _run,
               glyph: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -540,7 +587,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
                 ],
               ),
             );
-            final faded = Opacity(opacity: off ? .6 : 1, child: key);
+            final faded = Opacity(opacity: off ? p.dimmed(.6) : 1, child: key);
             if (!hold || edit != null) return faded;
             return Semantics(
               button: true,
@@ -687,7 +734,7 @@ class CustomButtonStrip extends StatelessWidget {
       decoration: BoxDecoration(
         color: p.processingPanel,
         border: Border(
-          bottom: across ? BorderSide(color: p.line) : BorderSide.none,
+          bottom: across ? BorderSide(color: p.panelLine) : BorderSide.none,
         ),
       ),
       child: ListView.separated(
@@ -862,7 +909,7 @@ Future<void> showButtonSteps(
         ),
       );
       return SingleChildScrollView(
-        padding: const EdgeInsets.all(AppDesign.spaceSm),
+        padding: AppDesign.panelPadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -938,55 +985,110 @@ Future<void> showButtonSteps(
   ),
 );
 
-/// Everything a button can do that is not a strip, for what cannot be tapped
-/// on the screen.
-Future<void> showButtonActions(
-  BuildContext anchor,
+/// Whether there is nothing here for [button] to act on: this mixer or this mix
+/// does not have it, or this device may not use it.
+bool isButtonGone(MixerController controller, CustomButton button) =>
+    _ButtonNow.of(controller, button.actions.first).gone;
+
+/// Whether this mixer has something that [button] does.
+bool hasButtonTarget(MixerController controller, CustomButton button) =>
+    button.actions.any(
+      (action) => switch (action.kind) {
+        ButtonKind.mute ||
+        ButtonKind.solo => controller.buttonStrip(action.target).$1 != null,
+        ButtonKind.muteGroup =>
+          (int.tryParse(action.target) ?? -1) < controller.muteGroupCount,
+        ButtonKind.page => controller.pages.any(
+          (page) => page.key == action.target,
+        ),
+        ButtonKind.mix => controller.store.busRows.any(
+          (row) => row.id == action.target,
+        ),
+        _ =>
+          controller.buttonTargets?.targets.any(
+                (t) => t.kind == action.kind && t.key == action.target,
+              ) ??
+              false,
+      },
+    );
+
+/// Whether what a button does is on now. Null has no on and off.
+bool? buttonActionOn(MixerController controller, ButtonAction action) =>
+    _ButtonNow.of(controller, action).on;
+
+/// Does what a button does, for a key that is not on the screen.
+Future<void> runButtonAction(
+  BuildContext context,
   MixerController controller,
+  ButtonAction action,
 ) async {
+  void say(String message) => showConsoleNotice(
+    context,
+    ConsoleNotice(message, icon: Icons.block, problem: true),
+  );
+  final now = _ButtonNow.of(controller, action);
+  if (now.reason case final reason?) return say('${now.name}: $reason');
+  if (now.review case final review?) {
+    await reviewMixerAction(context, review);
+    return;
+  }
+  final error = await now.act?.call();
+  if (error != null && context.mounted) say(error);
+}
+
+/// Everything a button can do that is not a strip, by kind. A kind that this
+/// mixer does not have is left out.
+List<(String, List<ButtonAction>)> buttonChoices(MixerController controller) {
   final store = controller.store;
   final targets = controller.buttonTargets?.targets ?? const <ButtonTarget>[];
   List<ButtonAction> of(ButtonKind kind) => [
     for (final target in targets)
       if (target.kind == kind) ButtonAction(kind, target.key, target.name),
   ];
-  final groups = <(String, List<ButtonAction>)>[
-    (
-      'Mute groups',
-      [
-        for (var g = 0; g < controller.muteGroupCount; g++)
-          ButtonAction(
-            ButtonKind.muteGroup,
-            '$g',
-            controller.muteGroupLabel(g),
-          ),
-      ],
-    ),
-    (
-      'Pages',
-      [
-        for (final (:key, :page) in controller.pages)
-          ButtonAction(ButtonKind.page, key, page.name),
-      ],
-    ),
-    (
-      'Mixes',
-      [
-        for (final row in store.busRows)
-          ButtonAction(ButtonKind.mix, row.id, row.name),
-      ],
-    ),
-    ('Effects on and off', of(ButtonKind.effect)),
-    ('Tap tempo', of(ButtonKind.tap)),
-    ('Snapshots', of(ButtonKind.snapshot)),
-    ('Scenes', of(ButtonKind.scene)),
+  return [
+    for (final group in <(String, List<ButtonAction>)>[
+      (
+        'Mute groups',
+        [
+          for (final g in controller.openMuteGroups)
+            ButtonAction(
+              ButtonKind.muteGroup,
+              '$g',
+              controller.muteGroupLabel(g),
+            ),
+        ],
+      ),
+      (
+        'Pages',
+        [
+          for (final (:key, :page) in controller.pages)
+            ButtonAction(ButtonKind.page, key, page.name),
+        ],
+      ),
+      (
+        'Mixes',
+        [
+          for (final row in store.busRows)
+            ButtonAction(ButtonKind.mix, row.id, row.name),
+        ],
+      ),
+      ('Effects on and off', of(ButtonKind.effect)),
+      ('Tap tempo', of(ButtonKind.tap)),
+      ('Snapshots', of(ButtonKind.snapshot)),
+      ('Scenes', of(ButtonKind.scene)),
+    ])
+      if (group.$2.isNotEmpty) group,
   ];
+}
+
+/// The same as a list, for what cannot be tapped on the screen.
+Future<void> showButtonActions(
+  BuildContext anchor,
+  MixerController controller,
+) async {
   final chosen = await showAnchoredPopover<ButtonAction>(
     anchor,
-    (_) => _ActionList([
-      for (final group in groups)
-        if (group.$2.isNotEmpty) group,
-    ]),
+    (_) => _ActionList(buttonChoices(controller)),
   );
   if (chosen != null) controller.edit.choose(chosen);
 }
@@ -1026,7 +1128,7 @@ class _ActionListState extends State<_ActionList> {
       key: ValueKey(open?.$1),
       shrinkWrap: true,
       primary: false,
-      padding: const EdgeInsets.all(AppDesign.spaceSm),
+      padding: AppDesign.panelPadding,
       itemCount: open == null ? widget.groups.length : open.$2.length + 1,
       itemBuilder: (context, index) {
         if (open == null) {

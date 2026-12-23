@@ -43,7 +43,7 @@ String? pluginMark(PluginChain chain) {
 }
 
 /// The frame of every plugin window: a list that scrolls, between its title
-/// and its keys. Always of one size, so searching moves nothing.
+/// and its [actions]. Always of one size, so searching moves nothing.
 class PluginDialog extends StatelessWidget {
   final String title;
   final String? detail;
@@ -61,20 +61,18 @@ class PluginDialog extends StatelessWidget {
     this.actions = const [],
   });
 
-  static const _width = 760.0, _height = 560.0;
+  static const _width = 760.0, _height = 680.0;
 
   @override
-  Widget build(BuildContext context) {
-    final narrow = MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
-    return ConsoleDialog(
-      title: title,
-      titleWidget: PluginTitle(title: title, detail: detail),
-      maxWidth: _width,
-      scrollable: false,
-      insetPadding: narrow ? const EdgeInsets.all(AppDesign.spaceMd) : null,
-      content: SizedBox(
-        width: double.maxFinite,
-        height: _height,
+  Widget build(BuildContext context) => ConsoleToolPanel(
+    title: title,
+    header: PluginTitle(title: title, detail: detail),
+    maxWidth: _width,
+    height: _height,
+    leastHeight: AppDesign.touchTarget * 8,
+    keys: actions,
+    children: [
+      Expanded(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -83,12 +81,8 @@ class PluginDialog extends StatelessWidget {
           ],
         ),
       ),
-      actions: [
-        ...actions,
-        ConsoleKey(label: 'Close', onPressed: () => Navigator.pop(context)),
-      ],
-    );
-  }
+    ],
+  );
 }
 
 /// How many live inserts are on, in words.
@@ -115,30 +109,37 @@ class LiveInsertBar extends StatelessWidget {
     builder: (context, _) {
       if (!inserts.live.value) return LiveInsertNote(inserts: inserts);
       return Padding(
-        padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-        child: Row(
-          spacing: AppDesign.spaceSm,
+        padding: const EdgeInsets.only(bottom: AppDesign.spaceMd),
+        child: ConsoleSections(
           children: [
-            Icon(
-              Icons.volume_up_outlined,
-              size: AppDesign.iconSize,
-              color: consoleTextColor(context, ConsoleTextTone.warning),
-            ),
-            Expanded(
-              child: ConsoleText(
-                _liveInserts(inserts),
-                role: ConsoleTextRole.controlLabel,
-                weight: FontWeight.w600,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+            Padding(
+              padding: AppDesign.controlPadding,
+              child: Row(
+                spacing: AppDesign.spaceSm,
+                children: [
+                  Icon(
+                    Icons.volume_up_outlined,
+                    size: AppDesign.iconSize,
+                    color: consoleTextColor(context, ConsoleTextTone.warning),
+                  ),
+                  Expanded(
+                    child: ConsoleText(
+                      _liveInserts(inserts),
+                      role: ConsoleTextRole.controlLabel,
+                      weight: FontWeight.w600,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  ConsoleKey(
+                    label: 'All off',
+                    semanticLabel: 'Turn all live inserts off',
+                    tone: ConsoleKeyTone.danger,
+                    on: true,
+                    onPressed: () => changePlugins(context, inserts.allOff),
+                  ),
+                ],
               ),
-            ),
-            ConsoleKey(
-              label: 'All off',
-              semanticLabel: 'Turn all live inserts off',
-              tone: ConsoleKeyTone.danger,
-              on: true,
-              onPressed: () => changePlugins(context, inserts.allOff),
             ),
           ],
         ),
@@ -231,7 +232,7 @@ class PluginTitle extends StatelessWidget {
   );
 }
 
-/// Something that is wrong, with the next step.
+/// Something that is wrong, with the next step, on a surface of its own.
 class PluginNote extends StatelessWidget {
   final String title;
   final String text;
@@ -244,54 +245,129 @@ class PluginNote extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-      child: ConsolePanel(
-        color: p.errorContainer,
-        child: Row(
-          spacing: AppDesign.spaceMd,
-          children: [
-            Icon(
-              Icons.warning_amber_outlined,
-              size: AppDesign.iconSize,
-              color: p.onErrorContainer,
-            ),
-            Expanded(
-              child: Semantics(
-                liveRegion: true,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: consoleTextStyle(
-                        context,
-                        ConsoleTextRole.controlLabel,
-                        weight: FontWeight.w600,
-                      ).copyWith(color: p.onErrorContainer),
-                    ),
-                    Text(
-                      text,
-                      maxLines: 4,
-                      overflow: TextOverflow.ellipsis,
-                      style: consoleTextStyle(
-                        context,
-                        ConsoleTextRole.body,
-                      ).copyWith(color: p.onErrorContainer),
-                    ),
-                  ],
-                ),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: AppDesign.spaceMd),
+    child: ConsoleSections(
+      children: [
+        Padding(
+          padding: AppDesign.panelPadding,
+          child: PluginWarning(title: title, text: text, action: action),
+        ),
+      ],
+    ),
+  );
+}
+
+/// What a [PluginNote] says, inside a group.
+class PluginWarning extends StatelessWidget {
+  final String title;
+  final String text;
+  final Widget? action;
+  const PluginWarning({
+    super.key,
+    required this.title,
+    required this.text,
+    this.action,
+  });
+
+  @override
+  Widget build(BuildContext context) => Row(
+    spacing: AppDesign.spaceMd,
+    children: [
+      Icon(
+        Icons.warning_amber_outlined,
+        size: AppDesign.iconSize,
+        color: consoleTextColor(context, ConsoleTextTone.warning),
+      ),
+      Expanded(
+        child: Semantics(
+          liveRegion: true,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ConsoleText(
+                title,
+                role: ConsoleTextRole.controlLabel,
+                tone: ConsoleTextTone.warning,
+                weight: FontWeight.w600,
               ),
-            ),
-            ?action,
-          ],
+              ConsoleText(
+                text,
+                role: ConsoleTextRole.body,
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
         ),
       ),
-    );
-  }
+      ?action,
+    ],
+  );
+}
+
+/// One surface that fills its place: a name, a list or what stands for it,
+/// and the keys for it.
+class PluginSurface extends StatelessWidget {
+  final String? title;
+  final String? note;
+
+  /// A switch at the right of the name.
+  final Widget? end;
+
+  /// Between the name and the list, such as a search.
+  final Widget? head;
+  final Widget? foot;
+  final Widget child;
+  const PluginSurface({
+    super.key,
+    this.title,
+    this.note,
+    this.end,
+    this.head,
+    this.foot,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) => ConsoleSections(
+    children: [
+      if (title case final title?)
+        Padding(
+          padding: end == null
+              ? AppDesign.panelPadding
+              : AppDesign.panelPadding.copyWith(
+                  top: AppDesign.spaceXs,
+                  bottom: AppDesign.spaceXs,
+                ),
+          child: ConsoleGroupTitle(title, note: note, end: end),
+        ),
+      if (head case final head?)
+        Padding(padding: AppDesign.panelPadding, child: head),
+      Expanded(child: child),
+      if (foot case final foot?)
+        Padding(padding: AppDesign.panelPadding, child: foot),
+    ],
+  );
+}
+
+/// The rows of a [PluginSurface], with a hairline between them. Only those in
+/// sight are built.
+class PluginList extends StatelessWidget {
+  final int count;
+  final IndexedWidgetBuilder row;
+  const PluginList({super.key, required this.count, required this.row});
+
+  @override
+  Widget build(BuildContext context) => ConsoleMoreBelow(
+    surface: ConsolePalette.of(context).well,
+    child: ListView.separated(
+      itemCount: count,
+      itemBuilder: row,
+      separatorBuilder: (_, _) => const ConsoleSectionLine(),
+    ),
+  );
 }
 
 class PluginSearch extends StatefulWidget {
@@ -355,28 +431,23 @@ class PluginRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-      child: Material(
-        color: selected ? p.selected : p.slot,
-        shape: RoundedRectangleBorder(
-          borderRadius: AppDesign.radius,
-          side: BorderSide(color: selected ? p.accent : p.line),
-        ),
-        child: InkWell(
-          borderRadius: AppDesign.radius,
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              minHeight: AppDesign.controlHeight,
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        border: selected
+            ? Border.all(color: p.selectedLine, width: p.selectedWidth)
+            : null,
+      ),
+      child: InkWell(
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: AppDesign.controlHeight),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppDesign.spaceMd,
+              vertical: AppDesign.spaceXs,
             ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppDesign.spaceMd,
-                vertical: AppDesign.spaceXs,
-              ),
-              child: child,
-            ),
+            child: child,
           ),
         ),
       ),
@@ -384,40 +455,37 @@ class PluginRow extends StatelessWidget {
   }
 }
 
-/// One step back and forward, named by the host.
-class PluginHistoryKeys extends StatelessWidget {
+/// One step back or forward, named by the host. Fills the width it is given.
+class PluginHistoryKey extends StatelessWidget {
   final PluginStore store;
-  const PluginHistoryKeys({super.key, required this.store});
+  final bool forward;
+  const PluginHistoryKey({
+    super.key,
+    required this.store,
+    this.forward = false,
+  });
+
+  /// Both, side by side in the row of a panel or a group.
+  static List<Widget> both(PluginStore store) => [
+    PluginHistoryKey(store: store),
+    PluginHistoryKey(store: store, forward: true),
+  ];
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: store,
     builder: (context, _) {
-      final rack = store.rack;
-      final most = MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint
-          ? AppDesign.touchTarget * 3
-          : AppDesign.touchTarget * 5;
-      Widget key(
-        String word,
-        IconData icon,
-        String? step,
-        Future<void> Function() change,
-      ) => ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: most),
-        child: ConsoleKey(
-          label: step == null ? word : '$word: $step',
-          icon: icon,
-          onPressed: step == null ? null : () => changePlugins(context, change),
-          unavailableReason: 'Nothing to ${word.toLowerCase()}.',
-        ),
-      );
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: AppDesign.spaceSm,
-        children: [
-          Flexible(child: key('Undo', Icons.undo, rack.undo, store.undo)),
-          Flexible(child: key('Redo', Icons.redo, rack.redo, store.redo)),
-        ],
+      final word = forward ? 'Redo' : 'Undo';
+      final step = forward ? store.rack.redo : store.rack.undo;
+      return ConsoleKey(
+        expand: true,
+        label: step == null ? word : '$word: $step',
+        icon: forward ? Icons.redo : Icons.undo,
+        horizontalPadding: AppDesign.spaceSm,
+        onPressed: step == null
+            ? null
+            : () => changePlugins(context, forward ? store.redo : store.undo),
+        unavailableReason: 'Nothing to ${word.toLowerCase()}.',
       );
     },
   );
@@ -529,12 +597,7 @@ class _PluginScopeGateState extends State<PluginScopeGate> {
           framed: false,
           action: !store.mayChange
               ? null
-              : ConsoleKey(
-                  label: 'Load plugins',
-                  tone: ConsoleKeyTone.accent,
-                  on: true,
-                  onPressed: _load,
-                ),
+              : ConsoleKey(label: 'Load plugins', onPressed: _load),
         );
       }
       final problem = store.problem ?? store.rack.problem;
@@ -542,7 +605,6 @@ class _PluginScopeGateState extends State<PluginScopeGate> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ConsoleBusyBar(busy: store.busy),
-          const SizedBox(height: AppDesign.spaceXs),
           if (problem != null)
             PluginNote(title: 'Check the plugins', text: problem),
           Expanded(child: Builder(builder: widget.builder)),

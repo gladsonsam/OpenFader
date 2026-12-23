@@ -1,144 +1,93 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
-import '../mixer/controller.dart';
-import '../ui/console.dart';
 import '../mixer/surface_layout.dart' show BarItem;
+import '../ui/console.dart';
 
-/// Workspace tools have a stable home instead of competing with mixer controls.
+/// The places to go to during a show, each a tile of its own. All the rest is in Settings or in the page it is for.
 class WorkspaceHome extends StatelessWidget {
-  final VoidCallback onMixer;
+  static const _places = [
+    BarItem.effects,
+    BarItem.scenes,
+    BarItem.meters,
+    BarItem.routing,
+    BarItem.recorder,
+    BarItem.monitor,
+    BarItem.layout,
+    BarItem.settings,
+  ];
 
-  /// Null when the mixer has no controls of its own to browse.
-  final VoidCallback? onConsoleControls;
-  final ValueChanged<BuildContext> onPages;
-  final VoidCallback? onSnapshotSteps;
-
-  /// What the mixer has. A tile stays while the mixer is away.
-  final bool snapshotSteps, consoleControls, talkback, setups;
+  /// What the mixer or this device does not have. A tile stays while the mixer
+  /// is only away.
+  final Set<BarItem> absent;
 
   /// The tile of a key that can also be in the toolbar or the sidebar.
   final Widget Function(BarItem item) item;
-  final VoidCallback? onQuit;
-  final VoidCallback? onLeaveServer;
-  final String leaveServerLabel;
-  final String serverError;
-  final VoidCallback? onReloadServer;
-  final ValueChanged<MixerDestination> onNavigate;
-  final ValueChanged<BuildContext> onLayout;
-  const WorkspaceHome(
-      {super.key,
-      required this.onMixer,
-      this.onConsoleControls,
-      required this.onPages,
-      this.onSnapshotSteps,
-      this.snapshotSteps = false,
-      this.consoleControls = false,
-      this.talkback = false,
-      this.setups = false,
-      required this.item,
-      this.onQuit,
-      this.onLeaveServer,
-      this.leaveServerLabel = 'Disconnect server',
-      this.serverError = '',
-      this.onReloadServer,
-      required this.onNavigate,
-      required this.onLayout});
+
+  /// The most a tile takes of a large screen.
+  static const _widest = AppDesign.touchTarget * 4.5;
+  static const _tallest = AppDesign.touchTarget * 3.25;
+  static const _phoneHeight = AppDesign.touchTarget * 2.25;
+  const WorkspaceHome({super.key, this.absent = const {}, required this.item});
 
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    ConsoleTile tile(String title, IconData icon, VoidCallback? onTap) =>
-        ConsoleTile(
-            label: title,
-            icon: Icon(icon),
-            onTap: onTap,
-            reason: onTap == null ? 'Not possible now.' : null);
-    return SingleChildScrollView(
-        padding: const EdgeInsets.all(AppDesign.spaceMd),
-        child: Center(
-            child: ConstrainedBox(
-                constraints:
-                    const BoxConstraints(maxWidth: 1100),
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      GridView.extent(
-                          maxCrossAxisExtent: ConsoleTile.widest,
-                          mainAxisSpacing: AppDesign.spaceSm,
-                          crossAxisSpacing: AppDesign.spaceSm,
-                          mainAxisExtent: ConsoleTile.heightOf(context),
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          children: [
-                            tile('Mixer', Icons.tune, onMixer),
-                            for (final key in const [
-                              BarItem.effects,
-                              BarItem.settings,
-                              BarItem.meters,
-                              BarItem.scenes,
-                            ])
-                              item(key),
-                            if (snapshotSteps)
-                              tile('Snapshot steps',
-                                  Icons.view_carousel_outlined,
-                                  onSnapshotSteps),
-                            item(BarItem.routing),
-                            item(BarItem.recorder),
-                            if (talkback) item(BarItem.talkback),
-                            item(BarItem.mixTools),
-                            item(BarItem.names),
-                            item(BarItem.channels),
-                            Builder(
-                                builder: (anchor) => tile(
-                                    'Pages',
-                                    Icons.layers_outlined,
-                                    () => onPages(anchor))),
-                            Builder(
-                                builder: (anchor) => tile(
-                                    'Banks & groups',
-                                    Icons.view_column_outlined,
-                                    () => onLayout(anchor))),
-                            if (consoleControls)
-                              tile('Console controls',
-                                  Icons.account_tree_outlined,
-                                  onConsoleControls),
-                            for (final key in const [
-                              BarItem.layout,
-                              BarItem.solo,
-                              BarItem.connections,
-                            ])
-                              item(key),
-                            if (setups) item(BarItem.setups),
-                          ]),
-                      const SizedBox(height: AppDesign.spaceLg),
-                      ConsoleFeedback(message: serverError),
-                      if (onReloadServer != null)
-                        Align(alignment: Alignment.centerLeft,
-                          child: ConsoleButton(label: 'Server sign in',
-                            variant: ConsoleButtonVariant.quiet,
-                            onPressed: serverError.isEmpty ? null : onReloadServer)),
-                      Row(children: [
-                        Expanded(
-                            child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: ConsoleButton(
-                                    label: 'Diagnostics',
-                                    variant: ConsoleButtonVariant.quiet,
-                                    accent: palette.mutedText,
-                                    onPressed: () =>
-                                        onNavigate(MixerDestination.debug)))),
-                        if (onLeaveServer != null)
-                          ConsoleButton(
-                              label: leaveServerLabel,
-                              variant: ConsoleButtonVariant.quiet,
-                              onPressed: onLeaveServer),
-                        if (onQuit != null)
-                          ConsoleButton(
-                              label: 'Quit OpenFader',
-                              variant: ConsoleButtonVariant.quiet,
-                              onPressed: onQuit),
-                      ]),
-                    ]))),
-      );
+    final places = [
+      for (final place in _places)
+        if (!absent.contains(place)) place,
+    ];
+    return LayoutBuilder(
+      builder: (context, box) {
+        final size = MediaQuery.sizeOf(context);
+        final phone =
+            size.width < AppDesign.narrowBreakpoint ||
+            AppDesign.landscapePhone(size);
+        const gap = AppDesign.spaceMd;
+        final room = box.maxWidth - 2 * gap;
+        final half = math.max(1, (places.length / 2).ceil());
+        // Two beside each other on an upright phone, else two rows.
+        final columns = phone
+            ? box.maxHeight > box.maxWidth
+                  ? 2
+                  : math.max(2, half)
+            : math.min(
+                half,
+                math.max(1, ((room + gap) / (_widest + gap)).floor()),
+              );
+        final share = ((room - (columns - 1) * gap) / columns).floorToDouble();
+        final width = phone ? share : math.min(share, _widest);
+        final height = math.max(
+          ConsoleTile.leastHeight(context),
+          phone ? _phoneHeight : _tallest,
+        );
+        final tiles = SizedBox(
+          width: columns * width + (columns - 1) * gap,
+          child: Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (final place in places)
+                SizedBox(
+                  width: width,
+                  child: ConsoleSections(
+                    children: [SizedBox(height: height, child: item(place))],
+                  ),
+                ),
+            ],
+          ),
+        );
+        return SingleChildScrollView(
+          primary: false,
+          padding: const EdgeInsets.all(gap),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: phone ? 0 : math.max(0, box.maxHeight - 2 * gap),
+            ),
+            child: phone ? tiles : Center(child: tiles),
+          ),
+        );
+      },
+    );
   }
 }

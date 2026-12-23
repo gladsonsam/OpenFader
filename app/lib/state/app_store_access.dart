@@ -7,9 +7,14 @@ abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
   bool _mixViewAllowed(String id);
   bool? reviewedInputAllowed(Map? route);
   (String, String?)? _sendDestination(int slot);
-  bool _accessParamAllowed(int ch, String field, {Map? command});
-  bool _accessDestinationAllowed(DestinationControlVm control);
+  bool _accessParamAllowed(int ch, String field,
+      {Map? command, bool lasting = false});
+  bool _accessDestinationAllowed(DestinationControlVm control,
+      {bool lasting = false});
+  bool _destinationOpen(DestinationControlVm control);
   bool _directEditAllowed(int ch);
+  bool _choosesInput(String field);
+  bool _levelsAllowed(int ch);
   bool _ownMix(String target);
   void _expireOpenControls();
   void _invalidateAccess();
@@ -46,7 +51,22 @@ mixin _AppStoreAccess on _AppStoreContext {
     'source_select',
     'usbreturn',
   };
+  /// Whether [field] decides which input a channel gets.
+  @override
+  bool _choosesInput(String field) =>
+      _inputRoutingFields.contains(field) ||
+      mixerProviderPolicy(engine.driver).isInputRoutingField(field);
   static const _micPreampFields = {'gain', 'phantom'};
+
+  /// What belongs to a channel itself and is heard in every mix.
+  static const _channelFamilies = {
+    AccessFamily.inputRouting,
+    AccessFamily.micPreamps,
+    AccessFamily.inputDsp,
+    AccessFamily.channelMute,
+    AccessFamily.channelSolo,
+    AccessFamily.channelId,
+  };
   @override
   Set<String> get blockedAccess => _blockedAccess;
 
@@ -64,6 +84,10 @@ mixin _AppStoreAccess on _AppStoreContext {
   @override
   bool accessFamilyAllowed(AccessFamily family) =>
       !_blockedAccess.contains(family.key) &&
+      (engine.clientPolicy?.allowsChannels != false ||
+          !_channelFamilies.contains(family)) &&
+      (engine.clientPolicy?.allowsPatching != false ||
+          family != AccessFamily.inputRouting) &&
       (engine.clientPolicy?.allowMain != false ||
           family != AccessFamily.outputRouting &&
               family != AccessFamily.masterDsp);
@@ -71,7 +95,12 @@ mixin _AppStoreAccess on _AppStoreContext {
   // Match the engine's direct-edit rule. A permitted bus feed doesn't
   // imply permission to move that bus's master.
   @override
-  bool _directEditAllowed(int ch) {
+  bool _directEditAllowed(int ch) =>
+      engine.clientPolicy?.allowsChannels != false && _levelsAllowed(ch);
+
+  /// The rule for the sends and the fader of a strip.
+  @override
+  bool _levelsAllowed(int ch) {
     final policy = engine.clientPolicy;
     if (policy == null) return true;
     return policy.allowsStrip(ch) &&
@@ -83,8 +112,12 @@ mixin _AppStoreAccess on _AppStoreContext {
   /// mute are open although masters are not.
   @override
   bool _ownMix(String target) {
-    final own = engine.clientPolicy?.ownMixes ?? const <int>{};
-    if (own.isEmpty || !accessTargetAllowed(target)) return false;
+    final policy = engine.clientPolicy;
+    if (policy == null ||
+        !policy.hasOwnMix ||
+        !accessTargetAllowed(target)) {
+      return false;
+    }
     final linked = _outputRelationship(_targetKey(target));
     return _targetMembers(target)
         .followedBy([
@@ -93,12 +126,22 @@ mixin _AppStoreAccess on _AppStoreContext {
             ...linked.members,
         ])
         .every(
-          (member) => engine.strips.any(
-            (s) =>
-                _targetKey(s.key) == _targetKey(member) && own.contains(s.ch),
-          ),
+          (member) =>
+              policy.ownDestinations.contains(_targetKey(member)) ||
+              engine.strips.any(
+                (s) =>
+                    _targetKey(s.key) == _targetKey(member) &&
+                    policy.ownMixes.contains(s.ch),
+              ),
         );
   }
+
+  /// Whether [key] is a mix or an effect that has no strip on this mixer. The
+  /// host says by its key whether it may be fed.
+  bool _withoutStrip(String key) =>
+      (key.startsWith('bus/') || key.startsWith('fx/')) &&
+      engine.strips.isNotEmpty &&
+      !engine.strips.any((s) => _targetKey(s.key) == key);
 
   static String _targetKey(String target) {
     final parts = target.trim().split('/');
@@ -154,6 +197,12 @@ mixin _AppStoreAccess on _AppStoreContext {
               _targetKey(s.key) == member && !policy!.allowsStrip(s.ch))) {
         return false;
       }
+      if (policy != null &&
+          !policy.allowMain &&
+          policy.destinations?.contains(member) == false &&
+          _withoutStrip(member)) {
+        return false;
+      }
     }
     return true;
   }
@@ -171,7 +220,7 @@ mixin _AppStoreAccess on _AppStoreContext {
         engine.strips.any(
           (s) =>
               engine.hasConnector(s.ch) &&
-              _directEditAllowed(s.ch) &&
+              _levelsAllowed(s.ch) &&
               (policy.allowMainFaders || _accessParamAllowed(s.ch, 'mute')),
         );
   }
@@ -280,6 +329,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     String target,
     String? master, {
     required bool active,
+    required bool lasting,
     Map? command,
   }) {
     final fx = target.startsWith('fx/');
@@ -293,7 +343,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     final sources = active && mode is Map && mode['mode'] == 'independent'
         ? [ch]
         : _linkedStrips(ch);
-    if (engine.clientPolicy != null && !sources.every(_directEditAllowed)) {
+    if (engine.clientPolicy != null && !sources.every(_levelsAllowed)) {
       return false;
     }
     if (_blockedAccess.isNotEmpty && profile != null) {
@@ -302,6 +352,7 @@ mixin _AppStoreAccess on _AppStoreContext {
         if (key == null || _targetBlocked(_targetKey(key))) return false;
       }
     }
+    if (lasting) return true;
     if (engine.locks.isNotEmpty) {
       bool locked(int member) {
         final owner = engine.locks[member];
@@ -389,14 +440,20 @@ mixin _AppStoreAccess on _AppStoreContext {
         row?['read_only'] != true;
   }
 
+  /// With [lasting] only the rights of this device count, and not what can pass
+  /// in a moment: a lock of another device, a value that is not confirmed or a
+  /// link that is not read yet. What is hidden is decided by that.
   @override
   bool _accessParamAllowed(int ch, String field,
-      {bool active = true, Map? command}) {
-    if (field.startsWith('send') && !engine.outputRelationshipsValid) {
+      {bool active = true, Map? command, bool lasting = false}) {
+    if (!lasting &&
+        field.startsWith('send') &&
+        !engine.outputRelationshipsValid) {
       return false;
     }
     final output = _paramOutputTarget(ch, field);
-    if (field.startsWith('send') &&
+    if (!lasting &&
+        field.startsWith('send') &&
         output == null &&
         engine.outputRelationships.isNotEmpty) {
       return false;
@@ -407,12 +464,17 @@ mixin _AppStoreAccess on _AppStoreContext {
       return false;
     }
     if (output != null &&
-        _captureOutputEdit(output, _paramOutputFamily(field)) == null) {
+        !(lasting
+            ? _outputOpen(output, _paramOutputFamily(field))
+            : _captureOutputEdit(output, _paramOutputFamily(field)) != null)) {
       return false;
     }
     final policy = engine.clientPolicy;
     if (policy != null) {
-      if (!_directEditAllowed(ch) ||
+      final level = field == 'fader' ||
+          _sendField.hasMatch(field) ||
+          _legacySendField.hasMatch(field);
+      if (!(level ? _levelsAllowed(ch) : _directEditAllowed(ch)) ||
           field == 'name' && !policy.allowRename ||
           field == 'fader' && command != null &&
               !policy.allowsFader(command['value']) ||
@@ -462,6 +524,7 @@ mixin _AppStoreAccess on _AppStoreContext {
             destination.$1,
             destination.$2,
             active: active,
+            lasting: lasting,
             command: command,
           )) {
         return false;
@@ -470,8 +533,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     if (_blockedAccess.isEmpty && (policy == null || field != 'link')) {
       return true;
     }
-    if ((_inputRoutingFields.contains(field) ||
-            mixerProviderPolicy(engine.driver).isInputRoutingField(field)) &&
+    if (_choosesInput(field) &&
         !accessFamilyAllowed(AccessFamily.inputRouting)) {
       return false;
     }
@@ -492,7 +554,8 @@ mixin _AppStoreAccess on _AppStoreContext {
       }..removeAll(['link', 'solo']);
       if ((pair ?? [ch]).any(
         (member) => copiedFields.any(
-          (field) => !_accessParamAllowed(member, field, active: false),
+          (field) => !_accessParamAllowed(member, field,
+              active: false, lasting: lasting),
         ),
       )) {
         return false;
@@ -513,7 +576,9 @@ mixin _AppStoreAccess on _AppStoreContext {
       // Raw legacy solo commands must respect the same canonical scope and
       // aliases as target buttons (notably VCA/DCA and FX returns).
       final solo = _targetSolo(ch) ?? _inputSoloDescriptor(ch);
-      if (solo != null && !_accessDestinationAllowed(solo)) return false;
+      if (solo != null && !_accessDestinationAllowed(solo, lasting: lasting)) {
+        return false;
+      }
     }
     if (field == 'solo' && !accessFamilyAllowed(AccessFamily.channelSolo)) {
       return false;
@@ -541,7 +606,12 @@ mixin _AppStoreAccess on _AppStoreContext {
   }
 
   @override
-  bool _accessDestinationAllowed(DestinationControlVm control) {
+  bool _accessDestinationAllowed(DestinationControlVm control,
+      {bool lasting = false}) {
+    bool free(int ch) =>
+        lasting ||
+        engine.locks[ch] == null ||
+        engine.locks[ch] == engine.clientId;
     if (control.surface == 'mute_group') {
       if (!control.guardedMuteGroup ||
           engine.clientPolicy?.allowMain == false ||
@@ -553,9 +623,8 @@ mixin _AppStoreAccess on _AppStoreContext {
         if (strip == null ||
             !_directEditAllowed(strip.ch) ||
             !accessTargetAllowed(key) ||
-            !_accessParamAllowed(strip.ch, 'mute') ||
-            (engine.locks[strip.ch] != null &&
-                engine.locks[strip.ch] != engine.clientId)) {
+            !_accessParamAllowed(strip.ch, 'mute', lasting: lasting) ||
+            !free(strip.ch)) {
           return false;
         }
       }
@@ -574,8 +643,7 @@ mixin _AppStoreAccess on _AppStoreContext {
         if (strip == null ||
             !_directEditAllowed(strip.ch) ||
             !accessTargetAllowed(key) ||
-            (engine.locks[strip.ch] != null &&
-                engine.locks[strip.ch] != engine.clientId)) {
+            !free(strip.ch)) {
           return false;
         }
         final kind = _presetFamily(strip.ch)?['kind'];
@@ -604,9 +672,7 @@ mixin _AppStoreAccess on _AppStoreContext {
           accessTargetAllowed(control.target) &&
           control.members.every(accessTargetAllowed) &&
           !engine.strips.any((strip) =>
-              control.members.contains(strip.key) &&
-              engine.locks.containsKey(strip.ch) &&
-              engine.locks[strip.ch] != engine.clientId);
+              control.members.contains(strip.key) && !free(strip.ch));
     }
     if (control.surface == 'exclusive_solo') {
       return control.exclusiveSolo &&
@@ -659,15 +725,14 @@ mixin _AppStoreAccess on _AppStoreContext {
           ? AccessFamily.inputDsp
           : AccessFamily.masterDsp;
       return accessFamilyAllowed(family) &&
-          control.authority == 'verified' &&
+          (lasting || control.authority == 'verified') &&
           control.members.contains(control.target) &&
           control.members.every((key) {
             final strip = engine.strips.where((s) => s.key == key).singleOrNull;
             return strip != null &&
                 _directEditAllowed(strip.ch) &&
                 accessTargetAllowed(key) &&
-                (engine.locks[strip.ch] == null ||
-                    engine.locks[strip.ch] == engine.clientId);
+                free(strip.ch);
           });
     }
     // Provider descriptor identifies main_return separately from FX globals.
@@ -806,7 +871,7 @@ mixin _AppStoreAccess on _AppStoreContext {
   bool isPersonalMix(String target) =>
       busRows.any((row) => personalMixRoute(row.id)?.target == target);
 
-  /// The strips that [target] stands for: itself, and the other side of a
+  /// The keys that [target] stands for: itself, and the other side of a
   /// stereo mix. A link that is not read yet does not count.
   Set<String> mixMembers(String target) {
     final key = _targetKey(target);
@@ -830,18 +895,26 @@ mixin _AppStoreAccess on _AppStoreContext {
     return {
       for (final strip in engine.strips)
         if (keys.contains(_targetKey(strip.key))) strip.key,
+      ...keys.where(_withoutStrip),
+    };
+  }
+
+  /// Every mix that is this device's own, by its key.
+  Set<String> get _ownMixKeys {
+    final policy = engine.clientPolicy;
+    if (policy == null) return const {};
+    return {
+      if (policy.ownMixes.isNotEmpty)
+        for (final strip in engine.strips)
+          if (policy.ownMixes.contains(strip.ch)) strip.key,
+      ...policy.ownDestinations,
     };
   }
 
   /// Whether only one side of a stereo mix is this device's own: [target], or
   /// any of its mixes.
   bool halfMix([String? target]) {
-    final own = engine.clientPolicy?.ownMixes ?? const <int>{};
-    if (own.isEmpty) return false;
-    final sides = {
-      for (final strip in engine.strips)
-        if (own.contains(strip.ch)) strip.key,
-    };
+    final sides = _ownMixKeys;
     return sides.any(
       (key) =>
           (target == null || _targetKey(key) == _targetKey(target)) &&
@@ -851,17 +924,24 @@ mixin _AppStoreAccess on _AppStoreContext {
 
   /// Whether each mix that is this device's own can be opened by now.
   bool get ownMixesRead {
-    final own = engine.clientPolicy?.ownMixes ?? const <int>{};
-    if (own.isEmpty) return false;
+    final policy = engine.clientPolicy;
+    if (policy == null || !policy.hasOwnMix) return false;
     final open = {
       for (final row in busRows)
         if (personalMixRoute(row.id) case final route?)
           ...mixMembers(route.target),
     };
-    return own.every(
-      (ch) => engine.strips.any((s) => s.ch == ch && open.contains(s.key)),
-    );
+    return open.containsAll(policy.ownDestinations) &&
+        policy.ownMixes.every(
+          (ch) => engine.strips.any((s) => s.ch == ch && open.contains(s.key)),
+        );
   }
+
+  /// What a mix is called, also where it has no strip.
+  String? mixName(String key) => busRows
+      .where((row) => personalMixRoute(row.id)?.target == key)
+      .firstOrNull
+      ?.name;
 
   /// Where the sends of this mix go. The same route in another connection to
   /// the same mixer is the same mix.
@@ -1002,6 +1082,7 @@ mixin _AppStoreAccess on _AppStoreContext {
       }
     }
     _maps.pending.clear();
+    _forgetSent();
     _invalidatePresetOperations('Access limits changed. Reopen presets.');
     _libraryGeneration++;
     _interruptAllLibrary('Access limits changed. Reopen the library.');
@@ -1063,7 +1144,7 @@ mixin _AppStoreAccess on _AppStoreContext {
       if (cmd == 'native_library' && !engine.serverNativeWriteAllowed) {
         final action = command['action'];
         if (action is! Map ||
-            !const {'inspect', 'refresh', 'read_show', 'export_file', 'inspect_file'}
+            !const {'inspect', 'refresh', 'read_show'}
                 .contains(action['op'])) {
           return false;
         }
@@ -1330,6 +1411,7 @@ mixin _AppStoreAccess on _AppStoreContext {
         'Output relationship changed or this control is unavailable.',
       );
     }
+    if (decoded is Map) _noteSettingWrite(decoded);
     // A queued send can outlive an output link, tap, insert mode or lock
     // change even when no local limits are configured.
     if (_blockedAccess.isEmpty && engine.clientPolicy == null &&

@@ -11,7 +11,7 @@ String _mixerSetupGroup(DestinationControlVm head) => switch (head.surface) {
   'clock_rate' => 'Clock',
   'midi_setup' => 'MIDI',
   'mute_behavior' => 'Mute behavior',
-  _ => head.talkbackGesture ? head.destinationName : 'Automix',
+  _ => 'Automix',
 };
 
 class _MixerSetupDetail extends StatelessWidget {
@@ -25,102 +25,72 @@ class _MixerSetupDetail extends StatelessWidget {
     }
     final controls = store.mixerSetupControls;
     final lanBlock = store.storedLan.lanUnavailable;
-    if (controls.isEmpty && lanBlock != null) {
-      return _Note(lanBlock);
-    }
-    // Put the live gesture first, keeping its settings with the same target.
     final groups = <(String, String), List<DestinationControlVm>>{};
-    for (final control in [
-      ...controls.where((c) => c.talkbackGesture),
-      ...controls.where((c) => !c.talkbackGesture),
-    ]) {
+    for (final control in controls) {
       final key = (
         control.surface,
-        control.surface == 'global' || control.talkbackGesture
-            ? control.target
-            : '',
+        control.surface == 'global' ? control.target : '',
       );
       (groups[key] ??= []).add(control);
     }
     final actions = <String, List<SetupAction>>{};
     for (final action in store.setup.setupActions) {
       // Bus links keep their rows, which open the review.
-      if (action.id != 'bus_link') (actions[action.group] ??= []).add(action);
+      if (action.id != 'bus_link' && action.unavailable == null) {
+        (actions[action.group] ??= []).add(action);
+      }
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return _Sections(
       children: [
-        MixerIdentityRow(store: store.mixerName),
-        for (final group in groups.values) ...[
-          _section(context, group, first: false),
-          if (group.first.surface == 'clock_rate')
-            const _Note('Mute Main LR before changing the sample rate.'),
-        ],
+        ConsoleSections(children: [MixerIdentityRow(store: store.mixerName)]),
+        for (final group in groups.values) _section(context, group),
         for (final MapEntry(key: name, value: group) in actions.entries)
           _Section(
             title: name,
             children: [
-              for (final action in group)
-                if (action.unavailable ?? store.setup.setupUnavailable
-                    case final String reason)
-                  _PrefRow(
-                    label: action.label,
-                    desc: reason,
-                    trailing: const _ValueText('Unavailable'),
-                  )
-                else
-                  _ActionRow(
-                    label: action.label,
-                    onTap: () => showSetupAction(context, store.setup, action),
-                  ),
+              _Keys(
+                children: [
+                  for (final action in group)
+                    if (store.setup.setupUnavailable case final reason?)
+                      _PrefRow(
+                        label: action.label,
+                        desc: reason,
+                        trailing: const SizedBox.shrink(),
+                      )
+                    else
+                      _ActionRow(
+                        label: action.label,
+                        onTap: () =>
+                            showSetupAction(context, store.setup, action),
+                      ),
+                ],
+              ),
             ],
           ),
-        _Section(
-          title: 'Network',
-          children: [
-            _ActionRow(
-              label: 'Stored LAN settings',
-              desc: lanBlock,
-              onTap: () => showStoredLan(context, store.storedLan),
-            ),
-          ],
-        ),
+        if (store.storedLan.lanOffered)
+          _Section(
+            title: 'Network',
+            children: [
+              _ActionRow(
+                label: 'Stored LAN settings',
+                desc: lanBlock,
+                onTap: () => showStoredLan(context, store.storedLan),
+              ),
+            ],
+          ),
       ],
     );
   }
 
-  Widget _section(
-    BuildContext context,
-    List<DestinationControlVm> group, {
-    required bool first,
-  }) {
+  Widget _section(BuildContext context, List<DestinationControlVm> group) {
     final head = group.first;
     final title = _mixerSetupGroup(head);
-    final routes = group
-        .where(
-          (c) =>
-              head.talkbackGesture &&
-              !c.talkbackGesture &&
-              !c.readOnly &&
-              c.label.startsWith('Assign ') &&
-              _binary(c),
-        )
-        .toList();
     return _Section(
-      first: first,
       title: title,
-      children: [
-        for (final control in group)
-          if (control.talkbackGesture)
-            _TalkbackSurface(
-              key: ValueKey((control.target, control.id)),
-              store: store,
-              control: control,
-            )
-          else if (!routes.contains(control))
-            _row(context, control, title),
-        if (routes.isNotEmpty) _routes(context, routes),
-      ],
+      note: head.surface == 'clock_rate'
+          ? 'Mute Main LR before changing the sample rate.'
+          : null,
+      children: [for (final control in group) _row(context, control, title)],
     );
   }
 
@@ -147,68 +117,6 @@ class _MixerSetupDetail extends StatelessWidget {
     }
   }
 
-  Widget _routes(BuildContext context, List<DestinationControlVm> routes) {
-    return Padding(
-      padding: AppDesign.panelPadding,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const ConsoleText('Send to', role: ConsoleTextRole.controlLabel),
-          const SizedBox(height: AppDesign.spaceSm),
-          LayoutBuilder(
-            builder: (context, box) {
-              const gap = AppDesign.spaceSm;
-              final minWidth = MediaQuery.textScalerOf(context)
-                  .scale(AppDesign.inlineLabelWidth);
-              final columns = ((box.maxWidth + gap) / (minWidth + gap))
-                  .floor()
-                  .clamp(1, routes.length);
-              final width = (box.maxWidth + gap) / columns - gap;
-              return ConsoleActionGroup(
-                spacing: gap,
-                runSpacing: AppDesign.spaceXs,
-                children: [
-                  for (final route in routes) _routeKey(context, route, width),
-                ],
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _routeKey(
-    BuildContext context,
-    DestinationControlVm route,
-    double width,
-  ) {
-    final on = route.valueLabel == 'On';
-    final known = route.authority == 'verified' && route.valueLabel != null;
-    return ConsoleKey(
-      width: width,
-      horizontalPadding: AppDesign.spaceXs,
-      label: route.label.substring('Assign '.length),
-      semanticLabel: '${route.destinationName}, ${route.label}',
-      toggle: known,
-      on: known && on,
-      icon: !known
-          ? Icons.help_outline
-          : on
-          ? Icons.check
-          : null,
-      unavailableReason: 'Check mixer access and connection.',
-      onPressed: known && store.mixerSetupControlIsCurrent(route)
-          ? () => _apply(
-              context,
-              route,
-              route.choices.firstWhere((c) => c.value != route.value).value,
-              store.controlAccessEpoch,
-            )
-          : null,
-    );
-  }
-
   Widget _row(
     BuildContext context,
     DestinationControlVm control,
@@ -220,7 +128,7 @@ class _MixerSetupDetail extends StatelessWidget {
     final label = raw.toLowerCase().startsWith('${title.toLowerCase()} ')
         ? raw.substring(title.length + 1)
         : raw;
-    final value = control.valueLabel ?? 'Unavailable';
+    final value = control.valueLabel ?? '–';
     if (control.readOnly ||
         control.surface == 'bus_link_state' ||
         control.surface == 'link_policy_state') {
@@ -233,6 +141,39 @@ class _MixerSetupDetail extends StatelessWidget {
               .where((a) => a.id == 'bus_link' && a.unavailable == null)
               .firstOrNull
         : null;
+    if (control.value != null && (binary || review != null)) {
+      final reason = enabled
+          ? null
+          : store.setup.setupUnavailable ?? 'Not ready yet.';
+      return _PrefRow(
+        label: label.isEmpty
+            ? raw
+            : label[0].toUpperCase() + label.substring(1),
+        trailing: Semantics(
+          hint: reason,
+          child: ConsoleReasonTap(
+            reason: reason,
+            child: ConsoleSwitch(
+              label: '$title, $label',
+              value: binary ? value == 'On' : control.value == 1,
+              onChanged: !enabled
+                  ? null
+                  : review != null
+                  ? (_) => showSetupAction(
+                      context,
+                      store.setup,
+                      review,
+                      values: {
+                        'pair': control.id,
+                        'linked': '${control.value != 1}',
+                      },
+                    )
+                  : (on) => _switch(context, control, '$title, $label', on),
+            ),
+          ),
+        ),
+      );
+    }
     final menu =
         control.surface == 'global' && !binary && control.choices.isNotEmpty;
     return LayoutBuilder(
@@ -252,23 +193,13 @@ class _MixerSetupDetail extends StatelessWidget {
             child: ConsoleKey(
               label: value,
               semanticLabel: '$title, $label, $value',
-              on: binary && value == 'On',
               trailing: menu ? const Icon(Icons.expand_more) : null,
-              unavailableReason: 'Check mixer access and connection.',
+              unavailableReason:
+                  store.setup.setupUnavailable ?? 'Not ready yet.',
               onPressed: !enabled
                   ? null
                   : menu
                   ? () => _choose(anchor, control)
-                  : review != null
-                  ? () => showSetupAction(
-                      context,
-                      store.setup,
-                      review,
-                      values: {
-                        'pair': control.id,
-                        'linked': '${control.value != 1}',
-                      },
-                    )
                   : () => showConsoleDialog<void>(
                       context,
                       builder: (_) => DestinationControlEditor(
@@ -284,6 +215,29 @@ class _MixerSetupDetail extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// These change the whole mixer, so they ask first. The switch moves when
+  /// the mixer has the new value.
+  Future<void> _switch(
+    BuildContext context,
+    DestinationControlVm control,
+    String name,
+    bool on,
+  ) async {
+    final epoch = store.controlAccessEpoch;
+    final target = control.choices.firstWhere(
+      (choice) => choice.label == (on ? 'On' : 'Off'),
+    );
+    final confirmed = await showConsoleConfirmation(
+      context,
+      title: name,
+      message: control.description,
+      confirmLabel: on ? 'Turn on' : 'Turn off',
+    );
+    if (confirmed && context.mounted) {
+      await _apply(context, control, target.value, epoch);
+    }
   }
 
   Future<void> _choose(

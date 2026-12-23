@@ -21,7 +21,7 @@ Future<void> showPluginChain(
   builder: (_) => PluginDialog(
     title: 'Plugins',
     detail: target.title,
-    actions: [PluginHistoryKeys(store: store)],
+    actions: PluginHistoryKey.both(store),
     inserts: store.inserts,
     child: PluginScopeGate(
       store: store,
@@ -138,8 +138,6 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
       final page = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _head(chain),
-          const SizedBox(height: AppDesign.spaceSm),
           if (live != null)
             LiveInsertPanel(
               store: store,
@@ -148,28 +146,39 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
             ),
           if (chain != null) ?_trouble(chain),
           Expanded(
-            child: slots.isEmpty
-                ? const ConsoleStatus(
-                    label: 'No plugins on this channel',
-                    icon: Icons.extension_outlined,
-                    framed: false,
-                  )
-                : LayoutBuilder(
-                    builder: (context, box) => _list(
-                      chain!,
-                      slots,
-                      roomy: box.maxWidth >= AppDesign.narrowBreakpoint,
+            child: PluginSurface(
+              title: _place,
+              note: _note(chain),
+              end: chain == null
+                  ? null
+                  : ConsoleSwitch(
+                      label: 'Use all plugins on $_place',
+                      value: chain.on,
+                      onChanged: (on) =>
+                          _change(() => store.setChainOn(chain.id, on)),
                     ),
-                  ),
+              foot: _keys(chain),
+              child: slots.isEmpty
+                  ? const ConsoleStatus(
+                      label: 'No plugins on this channel',
+                      icon: Icons.extension_outlined,
+                      framed: false,
+                    )
+                  : LayoutBuilder(
+                      builder: (context, box) => _list(
+                        chain!,
+                        slots,
+                        roomy: box.maxWidth >= AppDesign.narrowBreakpoint,
+                      ),
+                    ),
+            ),
           ),
-          const SizedBox(height: AppDesign.spaceSm),
-          _keys(chain),
         ],
       );
       // Where all of it does not fit, the page scrolls as a whole.
       final shown = inputs.where((input) => live?.on(input) != null).length;
       final notes = chain == null || _trouble(chain) == null ? 0 : 1;
-      final least = AppDesign.touchTarget * (8 + 3 * (shown + notes));
+      final least = AppDesign.touchTarget * (9 + 3 * (shown + notes));
       return LayoutBuilder(
         builder: (context, box) => box.maxHeight >= least
             ? page
@@ -180,36 +189,17 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
     },
   );
 
-  Widget _head(PluginChain? chain) {
+  String _note(PluginChain? chain) {
     final channels = chain?.channels ?? [widget.channel];
     final numbers = channels.map((channel) => channel + 1).join(' and ');
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
-      child: Row(
-        spacing: AppDesign.spaceMd,
-        children: [
-          Expanded(
-            child: PluginTitle(
-              title: _place,
-              detail: [
-                '${channels.length > 1 ? 'Channels' : 'Channel'} $numbers',
-                if (chain != null && chain.slots.isNotEmpty) ...[
-                  if (chain.state == PluginChainState.starting) 'starting',
-                  pluginDelay(chain.delayMs),
-                  pluginLoad(chain.load),
-                ],
-              ].join(', '),
-            ),
-          ),
-          if (chain != null)
-            ConsoleToggle(
-              label: 'Use all plugins on $_place',
-              value: chain.on,
-              onChanged: (on) => _change(() => store.setChainOn(chain.id, on)),
-            ),
-        ],
-      ),
-    );
+    return [
+      '${channels.length > 1 ? 'Channels' : 'Channel'} $numbers',
+      if (chain != null && chain.slots.isNotEmpty) ...[
+        if (chain.state == PluginChainState.starting) 'starting',
+        pluginDelay(chain.delayMs),
+        pluginLoad(chain.load),
+      ],
+    ].join(', ');
   }
 
   Widget? _trouble(PluginChain chain) {
@@ -246,28 +236,25 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
       final name = slot.plugin.name;
       final trouble = slot.missing || slot.error != null;
       void open() => showPluginParameters(context, store, slot, _place);
-      return PluginRow(
-        key: ValueKey(slot.id),
+      final row = PluginRow(
         child: Row(
           children: [
-            ReorderableDragStartListener(
-              index: index,
-              enabled: slots.length > 1 && _order == null,
-              child: Semantics(
-                label: 'Drag to move $name',
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.grab,
-                  child: SizedBox.square(
-                    dimension: AppDesign.touchTarget,
-                    child: ConsoleDimmed(
-                      dimmed: slots.length < 2,
-                      child: const Icon(Icons.drag_handle),
+            if (slots.length > 1)
+              ReorderableDragStartListener(
+                index: index,
+                enabled: _order == null,
+                child: Semantics(
+                  label: 'Drag to move $name',
+                  child: const MouseRegion(
+                    cursor: SystemMouseCursors.grab,
+                    child: SizedBox.square(
+                      dimension: AppDesign.touchTarget,
+                      child: Icon(Icons.drag_handle),
                     ),
                   ),
                 ),
               ),
-            ),
-            ConsoleToggle(
+            ConsoleSwitch(
               label: 'Use $name',
               value: !slot.bypassed,
               onChanged: (on) => _change(() => store.setBypass(slot.id, !on)),
@@ -307,26 +294,30 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
                 semanticLabel: 'Window of $name',
                 icon: Icons.open_in_new,
                 toggle: true,
+                outlined: true,
+                horizontalPadding: AppDesign.spaceSm,
                 on: slot.windowOpen,
                 onPressed: () =>
                     _change(() => store.setWindow(slot.id, !slot.windowOpen)),
               ),
             ],
-            if (roomy)
-              ConsoleIconButton(
-                label: 'Remove $name',
-                onPressed: () => _change(() => store.remove(slot.id)),
-                child: const Icon(Icons.delete_outline),
-              ),
+            const SizedBox(width: AppDesign.spaceSm),
             Builder(
-              builder: (anchor) => ConsoleIconButton(
-                label: 'More for $name',
+              builder: (anchor) => ConsoleKey(
+                label: 'More',
+                semanticLabel: 'More for $name',
+                horizontalPadding: AppDesign.spaceSm,
                 onPressed: () => _more(anchor, slots, index, roomy: roomy),
-                child: const Icon(Icons.more_vert),
               ),
             ),
           ],
         ),
+      );
+      return Column(
+        key: ValueKey(slot.id),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [if (index > 0) const ConsoleSectionLine(), row],
       );
     },
   );
@@ -343,15 +334,12 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
   Widget _keys(PluginChain? chain) {
     final first = chain?.channels.first ?? widget.channel;
     final paired = chain?.paired == true;
-    return Wrap(
-      spacing: AppDesign.spaceSm,
-      runSpacing: AppDesign.spaceXs,
+    return ConsoleKeys(
       children: [
         ConsoleKey(
           label: 'Add plugin',
           icon: Icons.add,
-          tone: ConsoleKeyTone.accent,
-          on: true,
+          expand: true,
           onPressed: () => showPluginCatalog(
             context,
             store,
@@ -361,6 +349,7 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
         ),
         ConsoleKey(
           label: 'Channel presets',
+          expand: true,
           onPressed: () => showChainPresets(
             context,
             store,
@@ -373,7 +362,9 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
             label: paired ? 'Paired' : 'Pair with ${first + 2}',
             semanticLabel: 'Pair channels ${first + 1} and ${first + 2}',
             icon: Icons.link,
+            expand: true,
             toggle: true,
+            outlined: true,
             on: paired,
             onPressed: () => _change(() => store.pair(first, !paired)),
           ),

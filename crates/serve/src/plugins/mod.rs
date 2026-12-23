@@ -6,7 +6,8 @@ mod rack;
 mod store;
 
 use crate::{
-    error_reply, recorder::Recorder, recorder_authorized, remote_token, AppState, AxumState,
+    error_reply, part_reply, recorder::Recorder, recorder_authorized, remote_token, sees_part,
+    AppState, AxumState,
 };
 use axum::{
     http::{HeaderMap, StatusCode},
@@ -194,6 +195,9 @@ pub(crate) async fn state(
     if !recorder_authorized(&app, &headers) {
         return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
+    if sees_part(&app, &headers) {
+        return part_reply();
+    }
     match &app.plugins {
         Some(plugins) => (StatusCode::OK, Json(plugins.state())),
         None => error_reply(StatusCode::SERVICE_UNAVAILABLE, "recorder unavailable"),
@@ -207,6 +211,9 @@ pub(crate) async fn command(
 ) -> (StatusCode, Json<Value>) {
     if !recorder_authorized(&app, &headers) {
         return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
+    }
+    if sees_part(&app, &headers) {
+        return part_reply();
     }
     let Some(plugins) = app.plugins.clone() else {
         return error_reply(StatusCode::SERVICE_UNAVAILABLE, "recorder unavailable");

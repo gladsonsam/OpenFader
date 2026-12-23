@@ -74,6 +74,7 @@ mod scene_output_eq;
 mod scene_recall;
 pub mod selector_session;
 mod session;
+mod sight;
 mod snapshot_history;
 mod state;
 mod tasks;
@@ -177,6 +178,8 @@ pub struct Engine {
     // without keeping the engine alive or borrowing its client roster.
     policy_revisions: Arc<RwLock<HashMap<String, u64>>>,
     next_client: AtomicU64,
+    /// How often a quiet client asked for meters again.
+    meters_wanted: AtomicU64,
     locks: RwLock<HashMap<u16, StripLock>>,
     // Linked block reviews start only with both locks free. A subsequent
     // acquisition invalidates the review even if its holder already left.
@@ -263,15 +266,17 @@ pub struct Engine {
     poll_interval: Duration,
     hydrate_on_connect: bool,
     tasks_started: AtomicBool,
+    /// This engine, for work that outlives a command.
+    me: std::sync::OnceLock<Weak<Engine>>,
+    mixer_check: commands::RunningCheck,
     /// R2 devices: last discovery result (`scan` refreshes; `scanned_at`
     /// is unix seconds, 0 = never scanned).
     devices: RwLock<Vec<DeviceDesc>>,
     scanned_at: AtomicU64,
     /// R2 link state behind the `link` event.
     link: Arc<RwLock<LinkState>>,
-    /// Serialize a key-listen receipt with client exit and epoch changes.
-    /// This identifies who to ask. Only the driver can prove ownership.
-    key_listen: Mutex<Option<(u64, String)>>,
+    /// Talkback, oscillator and key listen that a client turned on.
+    signals: commands::Signals,
     /// R2 numbered scene library (slot -> scene) + current slot marker.
     /// Persisted as `scenes.json` under `data_dir` when configured, through
     /// the durable kernel (`crate::local_library`): strict whole-document
@@ -350,6 +355,8 @@ pub struct Engine {
     /// R2 visible strips (most-recent `focus`, capped): the poller's
     /// visible-group lane serves these strips' EQ/dyn/sends first.
     visible: RwLock<Vec<u16>>,
+    /// The effect from [`Cmd::Focus`], 0 for none.
+    open_fx: AtomicU8,
     /// Fields from [`Cmd::ReadFirst`]. They stay for the next connection.
     read_first: RwLock<Vec<String>>,
     /// The strips from [`Cmd::Shown`], for each client.
@@ -371,6 +378,8 @@ pub struct Engine {
     /// Lane splitter tick: alternates the background reservation (see
     /// [`Engine::poll_tick`]).
     lane_tick: AtomicU64,
+    /// Counts the poller ticks while every client is quiet.
+    quiet_tick: AtomicU64,
     /// R2 poller pipelining: max concurrent driver queries per tick
     /// (`None` in config = per-driver default).
     poll_inflight: Option<usize>,
@@ -506,6 +515,7 @@ impl Engine {
             clients: RwLock::new(HashMap::new()),
             policy_revisions: Arc::default(),
             next_client: AtomicU64::new(1),
+            meters_wanted: AtomicU64::new(0),
             locks: RwLock::new(HashMap::new()),
             lock_acquisitions: RwLock::new(HashMap::new()),
             lock_scope: Default::default(),
@@ -533,10 +543,12 @@ impl Engine {
             poll_interval: config.poll_interval,
             hydrate_on_connect: config.hydrate_on_connect,
             tasks_started: AtomicBool::new(false),
+            me: Default::default(),
+            mixer_check: Default::default(),
             devices: RwLock::new(Vec::new()),
             scanned_at: AtomicU64::new(0),
             link: Arc::new(RwLock::new(LinkState::default())),
-            key_listen: Mutex::new(None),
+            signals: Default::default(),
             scenes_lib: RwLock::new(scenes_lib),
             scenes_current: RwLock::new(None),
             routing_mutation: Arc::new(Mutex::new(())),
@@ -574,6 +586,7 @@ impl Engine {
             read_failures: RwLock::new(HashMap::new()),
             offline: RwLock::new(OfflineState::default()),
             visible: RwLock::new(Vec::new()),
+            open_fx: AtomicU8::new(0),
             read_first: RwLock::new(Vec::new()),
             shown: RwLock::new(HashMap::new()),
             shown_cursor: AtomicU64::new(0),
@@ -583,6 +596,7 @@ impl Engine {
             prio_taken: AtomicU64::new(0),
             prio_armed: AtomicBool::new(false),
             lane_tick: AtomicU64::new(0),
+            quiet_tick: AtomicU64::new(0),
             poll_inflight: config.poll_inflight,
             rtt_ema_us: AtomicU64::new(0),
             scanner,

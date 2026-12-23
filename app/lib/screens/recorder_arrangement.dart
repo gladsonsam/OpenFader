@@ -389,11 +389,16 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       p.arrangementPurple,
       p.arrangementGrey,
     ];
-    return colors[i % colors.length];
+    return p.readable(colors[i % colors.length]);
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.store.live,
+    builder: (context, _) => _arrangement(context),
+  );
+
+  Widget _arrangement(BuildContext context) {
     final p = ConsolePalette.of(context);
     final s = widget.store.state;
     final caps = s['capabilities'] is Map ? s['capabilities'] as Map : const {};
@@ -466,19 +471,16 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     final canLoop = enabled && prepared && caps['loop'] == true;
     return LayoutBuilder(
       builder: (context, arrangementConstraints) {
+        // Never narrower than a short name or the two keys above the names.
         final labelWidth = (arrangementConstraints.maxWidth * .2).clamp(
-          96.0,
+          AppDesign.touchTarget * 2 + AppDesign.spaceXl,
           220.0,
         );
         // A phone on its side has room for one line.
-        final short = arrangementConstraints.maxHeight < AppDesign.touchTarget * 4;
-        return Container(
-          decoration: BoxDecoration(
-            color: p.panel,
-            border: Border.all(color: p.line),
-            borderRadius: AppDesign.radius,
-          ),
-          clipBehavior: Clip.antiAlias,
+        final short =
+            arrangementConstraints.maxHeight < AppDesign.touchTarget * 4;
+        return ColoredBox(
+          color: p.panel,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -598,7 +600,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                           palette: p,
                                           height: laneHeight,
                                           index: i,
-                                          name: names[i] ?? 'Channel ${i + 1}',
+                                          name: names[i],
                                           color: _channelColor(p, i),
                                           selected: _selectedLane == i,
                                           onSelect: () => setState(
@@ -823,19 +825,22 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                               color: p.well,
                               child: Row(
                                 children: [
-                                  const SizedBox(width: AppDesign.spaceMd),
-                                  if (labelWidth >= 200)
-                                    Expanded(
-                                      child: ConsoleText(
-                                        '$laneCount tracks',
-                                        role: ConsoleTextRole.caption,
-                                        tone: ConsoleTextTone.muted,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    )
-                                  else
-                                    const Spacer(),
+                                  Expanded(
+                                    child: labelWidth >= 200
+                                        ? Padding(
+                                            padding: const EdgeInsets.only(
+                                              left: AppDesign.spaceMd,
+                                            ),
+                                            child: ConsoleText(
+                                              '$laneCount tracks',
+                                              role: ConsoleTextRole.caption,
+                                              tone: ConsoleTextTone.muted,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          )
+                                        : const SizedBox.shrink(),
+                                  ),
                                   ConsoleIconButton(
                                     label: 'Zoom out',
                                     onPressed: _zoom > 1
@@ -925,7 +930,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                         );
                       }
                       return Padding(
-                        padding: const EdgeInsets.all(AppDesign.spaceSm),
+                        padding: AppDesign.panelPadding,
                         child: LayoutBuilder(
                           builder: (context, overviewBox) => Semantics(
                             label: 'Take overview',
@@ -1236,7 +1241,7 @@ class _OverviewPainter extends CustomPainter {
       Paint()..color = p.well,
     );
     final amp = size.height / 2 - AppDesign.spaceSm;
-    final paint = Paint()..color = p.meter.withValues(alpha: .55);
+    final paint = Paint()..color = p.readable(p.meter).withValues(alpha: .55);
     for (final chunk in peaks) {
       final channels = chunk['channels'];
       final start = chunk['start_frame'];
@@ -1312,9 +1317,8 @@ class _OverviewPainter extends CustomPainter {
   bool shouldRepaint(covariant _OverviewPainter old) => true;
 }
 
-/// Track header: colour stripe, number, name and, for the selected track, the
-/// mute/solo keys. The recorder host has no per-track mute or solo, so those
-/// keys are shown unavailable with the reason instead of pretending to work.
+/// Track header: colour stripe, number and name. The recorder has no mute or
+/// solo for one track, so there are no keys for them.
 class _LaneHeader extends StatelessWidget {
   const _LaneHeader({
     required this.palette,
@@ -1328,10 +1332,14 @@ class _LaneHeader extends StatelessWidget {
   final ConsolePalette palette;
   final double height;
   final int index;
-  final String name;
+  final String? name;
   final Color color;
   final bool selected;
   final VoidCallback onSelect;
+
+  /// The number alone says it all when the name is only the number.
+  String? get _ownName =>
+      name == null || name!.trim() == 'Channel ${index + 1}' ? null : name;
 
   static const _stripe = AppDesign.spaceXs + 2;
 
@@ -1341,7 +1349,7 @@ class _LaneHeader extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: 'Track ${index + 1}, $name',
+      label: ['Track ${index + 1}', ?_ownName].join(', '),
       excludeSemantics: true,
       onTap: onSelect,
       child: GestureDetector(
@@ -1359,71 +1367,37 @@ class _LaneHeader extends StatelessWidget {
                 width: _stripe,
                 child: ColoredBox(color: color),
               ),
-              const SizedBox(width: AppDesign.spaceSm),
-              SizedBox(
-                width: AppDesign.spaceXl - AppDesign.spaceXs,
-                child: ConsoleText(
-                  '${index + 1}',
-                  role: ConsoleTextRole.minor,
-                  tone: ConsoleTextTone.subtle,
+              // The number starts where the text of the rows below starts.
+              const SizedBox(width: AppDesign.spaceMd - _stripe),
+              if (_ownName case final name?) ...[
+                SizedBox(
+                  width: AppDesign.spaceXl - AppDesign.spaceXs,
+                  child: ConsoleText(
+                    '${index + 1}',
+                    role: ConsoleTextRole.minor,
+                    tone: ConsoleTextTone.subtle,
+                  ),
                 ),
-              ),
-              Expanded(
-                child: ConsoleText(
-                  name,
-                  role: ConsoleTextRole.body,
-                  weight: FontWeight.w600,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                Expanded(
+                  child: ConsoleText(
+                    name,
+                    role: ConsoleTextRole.body,
+                    weight: FontWeight.w600,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ),
-              if (selected) ...[
-                const _LaneKey(label: 'M', reason: 'Mute track'),
-                const SizedBox(width: AppDesign.spaceXs),
-                const _LaneKey(label: 'S', reason: 'Solo track'),
-              ],
-              const SizedBox(width: AppDesign.spaceSm),
+              ] else
+                Expanded(
+                  child: ConsoleText(
+                    '${index + 1}',
+                    role: ConsoleTextRole.body,
+                    weight: FontWeight.w600,
+                    maxLines: 1,
+                  ),
+                ),
+              const SizedBox(width: AppDesign.spaceXs),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Painted, non-interactive key for an action the recorder cannot perform yet.
-class _LaneKey extends StatelessWidget {
-  const _LaneKey({required this.label, required this.reason});
-  final String label, reason;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
-    final skin = RubberKeySkin.off(p, text: p.mutedText);
-    const keySize = Size(
-      AppDesign.keyCompactHeight,
-      AppDesign.keyCompactHeight - AppDesign.spaceSm,
-    );
-    return Semantics(
-      button: true,
-      enabled: false,
-      label: '$reason, unavailable',
-      excludeSemantics: true,
-      child: Tooltip(
-        message: '$reason is not available in the recorder yet.',
-        child: CustomPaint(
-          size: keySize,
-          painter: RubberKeyPainter(skin: skin),
-          child: SizedBox.fromSize(
-            size: keySize,
-            child: Center(
-              child: ConsoleText(
-                label,
-                role: ConsoleTextRole.minor,
-                tone: ConsoleTextTone.muted,
-                weight: FontWeight.w700,
-              ),
-            ),
           ),
         ),
       ),

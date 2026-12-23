@@ -30,7 +30,12 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     fn session_identity(&self) -> Option<openfader_core::MixerIdentity> { Self::session_identity(self) }
     async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> { Self::read_identity(self).await }
+    fn can_be_checked(&self) -> bool { true }
+    async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<openfader_transport::read_only::Traffic>> {
+        Self::connect_read_only(self, addr).await
+    }
     fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
+    fn rest_meters(&self, rest: bool) { Self::rest_meters(self, rest); }
     fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }
     fn mixer_name_changes(&self) -> Option<tokio::sync::watch::Receiver<openfader_core::mixer_name::Change>> {
         Some(self.subscribe_mixer_name_changes())
@@ -488,6 +493,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
 
     // ---- Solo and monitoring ----
+    fn monitor_page(&self) -> openfader_core::shared_controls::MonitorPage {
+        openfader_proto_xair::monitor_settings::monitor_page()
+    }
     async fn set_guarded_solo(
         &self,
         row: &openfader_core::destinations::DestinationControl,
@@ -574,7 +582,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                     clearable: selector.clearable, source_groups: groups.clone(),
                 }
             }).collect();
-            RoutingPlaneCaps { key: plane, label: selector.label.into(), destinations, unavailable: None }
+            RoutingPlaneCaps { shared_sources: false, source_groups: Vec::new(), key: plane, label: selector.label.into(), destinations, unavailable: None }
         }).collect();
         planes.extend(xair_returns::planes(self));
         planes.extend(crate::engine::providers::xair_routes::outputs(self));
@@ -810,6 +818,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                     max: position.map_or(1.0, |h| h.max),
                     default,
                     scale: if position.is_some() { "xair_positions" } else { "normalized" }.to_string(),
+                    whole: false,
                 });
             }
             let tap_target = xfx::fx_tap_target(index)

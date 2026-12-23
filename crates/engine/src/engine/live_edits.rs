@@ -12,7 +12,23 @@ pub(super) struct LiveEdits {
     pub(super) local_disconnect: AtomicU64,
     clients: std::sync::Mutex<HashMap<String, Binding>>,
     controls: std::sync::Mutex<HashMap<(String, String), Arc<Control>>>,
+    running: AtomicUsize,
+    /// When the last command ended.
+    ended: std::sync::Mutex<Option<Instant>>,
 }
+
+/// A command that runs now.
+pub(super) struct AtWork<'a>(&'a LiveEdits);
+
+impl Drop for AtWork<'_> {
+    fn drop(&mut self) {
+        *self.0.ended.lock().unwrap() = Some(Instant::now());
+        self.0.running.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Longer than the pause between two moves of a drag.
+const CALM: Duration = Duration::from_millis(300);
 
 /// How long a mixer may take to show what was written to it.
 const APPLIED: Duration = Duration::from_millis(100);
@@ -32,7 +48,7 @@ struct Control {
     // Held until the write of a move leaves.
     lane: tokio::sync::Mutex<()>,
     /// Wakes a move that waits for its last check when a newer one comes.
-    moved: Notify,
+    moved: Arc<Notify>,
     /// What the mixer held before these moves, and what they wrote.
     earlier: std::sync::Mutex<VecDeque<Value>>,
     /// The level that the newest of these moves sets.
@@ -45,7 +61,7 @@ impl Default for Control {
         Self {
             newest: AtomicU64::new(0),
             lane: Default::default(),
-            moved: Notify::new(),
+            moved: Arc::default(),
             earlier: Default::default(),
             level: Default::default(),
             used: std::sync::Mutex::new(Instant::now()),
@@ -89,6 +105,22 @@ struct Binding {
 }
 
 impl LiveEdits {
+    pub(super) fn at_work(&self) -> AtWork<'_> {
+        self.running.fetch_add(1, Ordering::AcqRel);
+        AtWork(self)
+    }
+
+    /// Whether somebody uses the mixer right now. Reads that are not urgent
+    /// wait for the end of it.
+    pub(super) fn busy(&self) -> bool {
+        self.running.load(Ordering::Acquire) != 0
+            || self
+                .ended
+                .lock()
+                .unwrap()
+                .is_some_and(|at| at.elapsed() < CALM)
+    }
+
     pub(super) fn attach(&self, id: &str, legacy: bool) {
         self.clients.lock().unwrap().insert(
             id.into(),
@@ -283,8 +315,9 @@ impl Engine {
         let mut lane = Some(control.lane.lock().await);
         while newest() {
             let moves = control.clone();
-            let window = EditWindow::new(made)
-                .replaced_when(move || moves.newest.load(Ordering::Acquire) != turn);
+            let window = EditWindow::new(made).replaced_when(control.moved.clone(), move || {
+                moves.newest.load(Ordering::Acquire) != turn
+            });
             let work = window.run(self.apply_edit(writer, cmd.clone()));
             tokio::pin!(work);
             let (applied, out) = tokio::select! {
@@ -299,7 +332,7 @@ impl Engine {
             let lost = window.maybe_lost();
             if !lost && !(window.not_sent() && applied.result.is_err()) {
                 let failed = applied.result.is_err();
-                if failed && window.wrote() && wanted.is_some() && !newest() {
+                if failed && window.wrote() && !newest() {
                     // The newer move tells how it went.
                     break;
                 }

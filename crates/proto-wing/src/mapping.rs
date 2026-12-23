@@ -60,6 +60,7 @@ pub const TOPOLOGY: &[StripFamily] = &[
     },
 ];
 pub const STRIPS: usize = 92;
+const COLORS: [i32; 2] = [12, 18];
 pub const OUTPUTS: &[StripKind] = &[StripKind::Bus, StripKind::Main, StripKind::Mtx];
 
 pub fn root(strip: StripId) -> anyhow::Result<(String, StripKind)> {
@@ -93,8 +94,13 @@ pub enum WireKind {
     Float(f32, f32),
     Bool,
     Int(i32, i32),
+    /// Firmware 3.0 has 12 colors and 3.1 has 18.
+    Color,
     Text(usize),
     Enum(&'static [&'static str]),
+    /// Read only: 0 while this model is loaded, 2 with the combined one, 1 with
+    /// any other.
+    Model(&'static str),
     Ratio,
     Choices(&'static [(&'static str, f32)]),
     Fixed(f32),
@@ -108,6 +114,21 @@ pub struct Mapping {
 }
 impl Mapping {
     pub fn decode(&self, msg: &OscMessage) -> anyhow::Result<ParamValue> {
+        if matches!(self.kind, WireKind::Color) {
+            // The position in a reply tells which of the two scales it is.
+            return COLORS
+                .iter()
+                .find_map(|&last| {
+                    let scale = Self {
+                        kind: WireKind::Int(1, last),
+                        ..self.clone()
+                    };
+                    scale.decode(msg).ok()
+                })
+                .ok_or_else(|| {
+                    anyhow::anyhow!("WING: invalid color at {}: {:?}", self.path, msg.args)
+                });
+        }
         // WING single-tag events use one arg; queries use sff/sfi. Reject
         // malformed tuples rather than silently interpreting normalized data.
         let arg = match msg.args.as_slice() {
@@ -183,6 +204,11 @@ impl Mapping {
             (WireKind::Ratio, OscType::Float(v)) if RATIOS.contains(v) => ParamValue::Float(*v),
             (WireKind::Fader, OscType::Float(v)) => ParamValue::Float(fader_unit(*v)?),
             (WireKind::Text(_), OscType::String(v)) => ParamValue::Text(v.clone()),
+            (WireKind::Model(name), OscType::String(v)) => ParamValue::Float(match v.as_str() {
+                v if v == *name => 0.,
+                "CMB" => 2.,
+                _ => 1.,
+            }),
             (WireKind::Enum(choices), OscType::String(v)) => ParamValue::Float(
                 choices
                     .iter()
@@ -200,6 +226,11 @@ impl Mapping {
     }
     pub fn encode(&self, value: ParamValue) -> anyhow::Result<OscType> {
         Ok(match (&self.kind, value) {
+            (WireKind::Color, ParamValue::Float(v))
+                if v.fract() == 0.0 && (1.0..=COLORS[1] as f32).contains(&v) =>
+            {
+                OscType::Int(v as i32)
+            }
             (WireKind::Choices(choices), ParamValue::Float(v)) => OscType::String(
                 choices
                     .iter()
@@ -239,17 +270,32 @@ impl Mapping {
     }
 }
 
+/// Where an input strip tells the name and color that it shows. They are those
+/// of its source while it follows the source, and else its own.
+pub fn shown(strip: StripId, param: &str) -> Option<Mapping> {
+    let (_, kind) = root(strip).ok()?;
+    if !matches!(param, "name" | "color") || !matches!(kind, StripKind::In | StripKind::Ret) {
+        return None;
+    }
+    let mut shown = mapping(strip, param).ok()?;
+    let (base, leaf) = shown.path.rsplit_once('/')?;
+    shown.path = format!("{base}/${leaf}");
+    Some(shown)
+}
+
 pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
     let (r, kind) = root(strip)?;
     let input = matches!(kind, StripKind::In | StripKind::Ret);
     let dsp = kind != StripKind::Dca;
-    let comp = dsp && kind != StripKind::Ret;
     if kind == StripKind::In {
         if let Some(mapping) = crate::filters::mapping(&r, param) {
             return Ok(mapping);
         }
     }
     if let Some(mapping) = crate::inserts::mapping(&r, kind, param) {
+        return Ok(mapping);
+    }
+    if let Some(mapping) = crate::sidechain::mapping(&r, kind, param) {
         return Ok(mapping);
     }
     let mut model = None;
@@ -260,11 +306,12 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
             "name".into(),
             WireKind::Text(if kind == StripKind::Dca { 8 } else { 16 }),
         ),
-        "color" => ("col".into(), WireKind::Int(1, 12)),
+        "color" => ("col".into(), WireKind::Color),
         "solo" => ("$solo".into(), WireKind::Bool),
         "pan" if dsp => ("pan".into(), WireKind::Float(-100., 100.)),
         "trim" if dsp => ("in/set/trim".into(), WireKind::Float(-18., 18.)),
         "wing:input_mode" if input => ("in/set/$mode".into(), WireKind::Enum(crate::source::MODES)),
+        crate::source::LINK if input => ("clink".into(), WireKind::Bool),
         "wing:source_auto" if input => ("in/set/srcauto".into(), WireKind::Bool),
         "wing:input_balance" if dsp => ("in/set/bal".into(), WireKind::Float(-9., 9.)),
         "wing:width" if dsp => ("wid".into(), WireKind::Float(-150., 150.)),
@@ -278,12 +325,14 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
         "hpf_on" if kind == StripKind::In => ("flt/lc".into(), WireKind::Bool),
         "hpf_freq" if kind == StripKind::In => ("flt/lcf".into(), WireKind::Float(20., 2000.)),
         "gate_mode" if kind == StripKind::In => ("gate/mdl".into(), WireKind::Enum(GATE_MODELS)),
-        "comp_mode" if comp => ("dyn/mdl".into(), WireKind::Enum(COMP_MODELS)),
+        "comp_mode" if dsp => ("dyn/mdl".into(), WireKind::Enum(COMP_MODELS)),
+        GATE_LOADED if kind == StripKind::In => ("gate/mdl".into(), WireKind::Model("GATE")),
+        COMP_LOADED if dsp => ("dyn/mdl".into(), WireKind::Model("COMP")),
         "eq_mode" if dsp => ("eq/mdl".into(), WireKind::Enum(EQ_MODELS)),
         "eq_on" if dsp => ("eq/on".into(), WireKind::Bool),
         "gate_on" if kind == StripKind::In => ("gate/on".into(), WireKind::Bool),
         "comp_on" if dsp => ("dyn/on".into(), WireKind::Bool),
-        "comp_mix" if comp => ("dyn/mix".into(), WireKind::Float(0., 100.)),
+        "comp_mix" if dsp => ("dyn/mix".into(), WireKind::Float(0., 100.)),
         "delay_on" if dsp => {
             return Ok(Mapping {
                 path: crate::delay::path(strip, "on")?,
@@ -298,7 +347,7 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
                 model: None,
             })
         }
-        "comp_makeup" if comp => ("dyn/gain".into(), WireKind::Float(-6., 12.)),
+        "comp_makeup" if dsp => ("dyn/gain".into(), WireKind::Float(-6., 12.)),
         _ if param.starts_with("send") => {
             let (n, leaf) = param[4..]
                 .split_once('_')
@@ -387,7 +436,7 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
             model = Some(("gate", "GATE"));
             (format!("gate/{leaf}"), wire)
         }
-        _ if param.starts_with("comp_") && comp => {
+        _ if param.starts_with("comp_") && dsp => {
             let (leaf, wire) = match &param[5..] {
                 "thr" => ("thr", WireKind::Float(-60., 0.)),
                 "ratio" => ("ratio", WireKind::Ratio),
@@ -411,6 +460,11 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
         model,
     })
 }
+
+/// Whether the standard gate or compressor is loaded. Later firmware has no
+/// selector table, and only the standard models have these controls.
+pub const GATE_LOADED: &str = "wing:gate_model";
+pub const COMP_LOADED: &str = "wing:comp_model";
 
 pub const GATE_MODELS: &[&str] = &[
     "GATE", "DUCK", "E88", "9000G", "D241", "DS902", "WAVE", "DEQ", "WARM", "76LA", "LA", "RIDE",

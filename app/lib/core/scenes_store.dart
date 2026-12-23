@@ -61,6 +61,9 @@ abstract class ScenesStore extends ChangeNotifier
   String? get show; // active show for capture/recall, null = numbered only
   bool get online;
   bool get canRecall => online;
+
+  /// Whether single settings of a scene can be recalled on this mixer.
+  bool get selectiveRecallOffered => true;
   String? get fullRecallUnavailable => 'Unavailable';
   LocalRecallNotice? get recallNotice => null;
   void dismissRecallNotice() {}

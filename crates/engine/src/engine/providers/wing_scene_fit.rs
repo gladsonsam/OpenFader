@@ -45,7 +45,27 @@ pub(crate) async fn fit(
         }
     };
     let routing = scope.is_none_or(|s| s.allows_global("routing"));
+    let outputs: std::collections::HashMap<String, String> = driver
+        .output_planes()
+        .iter()
+        .flat_map(|plane| {
+            (1..=plane.count).map(|n| (format!("{}/{n:02}", plane.key), format!("{} {n}", plane.label)))
+        })
+        .collect();
+    let mut lost_outputs = Vec::new();
     scene.routing.retain(|row| {
+        if row.target.starts_with("output/") {
+            let label = outputs.get(&row.target);
+            let keep = label.is_some() && !missing(&row.group, row.index);
+            // An output that played nothing is not missed.
+            if !keep && routing && !row.group.is_empty() {
+                lost_outputs.push(match label {
+                    Some(label) => format!("Source of {label}"),
+                    None => "Outputs this model does not have".into(),
+                });
+            }
+            return keep;
+        }
         let keep = !missing(&row.group, row.index);
         if !keep && routing {
             source(resolve(row.key.as_deref(), row.strip));
@@ -99,6 +119,9 @@ pub(crate) async fn fit(
             };
             skipped.add(kind, Some(strip - family.first as u16 + 1));
         }
+    }
+    for label in lost_outputs {
+        skipped.output(&label);
     }
     Ok(Some(FittedScene {
         scene,

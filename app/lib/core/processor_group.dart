@@ -141,6 +141,9 @@ class ProcessorGroupReceipt {
 }
 
 abstract interface class ProcessorGroupStore {
+  /// What [unavailable] answers where the mixer has none to move together.
+  static const none = 'Thresholds unavailable';
+
   String? unavailable(LocalGroupMenu menu, List<String> keys);
   Future<ProcessorGroupOptions> inspect(LocalGroupMenu menu, List<String> keys);
   Future<ProcessorGroupCapture> capture(

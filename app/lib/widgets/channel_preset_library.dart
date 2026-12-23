@@ -127,7 +127,7 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
         _message = _error = null;
       });
     } else {
-      FocusScope.of(context).unfocus();
+      dropFieldFocus(context);
       _open(_Page.library);
     }
     return true;
@@ -141,7 +141,7 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
       setState(() => _error = error);
       return;
     }
-    FocusScope.of(context).unfocus();
+    dropFieldFocus(context);
     _run(() async {
       final item = _item;
       if (item == null) {
@@ -250,26 +250,85 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
     );
   }
 
-  Widget _libraryEntry(SavedChannelPreset item) => Row(
-    children: [
-      Expanded(
-        child: ConsoleButton(
-          label: item.name,
-          subtitle: item.segments.map((s) => s.label).join(' · '),
-          variant: ConsoleButtonVariant.quiet,
-          alignment: MainAxisAlignment.start,
-          onPressed: () => _open(_Page.recall, item),
+  Widget _row(
+    IconData icon,
+    String label, {
+    String? about,
+    double? height,
+    bool section = true,
+    required VoidCallback? onPressed,
+  }) => ConsoleKey(
+    section: section,
+    width: double.infinity,
+    height: height,
+    label: label,
+    semanticLabel: about == null ? null : '$label, $about',
+    onPressed: onPressed,
+    glyph: Row(
+      spacing: AppDesign.spaceMd,
+      children: [
+        Icon(icon, size: AppDesign.iconSize),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ConsoleShrink(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (about != null)
+                ConsoleText(
+                  about,
+                  role: ConsoleTextRole.caption,
+                  tone: ConsoleTextTone.muted,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+            ],
+          ),
         ),
-      ),
-      if (_managing == item) ...[
-        ConsoleIconButton(label: 'Rename', onPressed: () => _open(_Page.rename, item), child: const Icon(Icons.edit_outlined)),
-        ConsoleIconButton(label: 'Delete', onPressed: () => _open(_Page.delete, item), child: const Icon(Icons.delete_outline)),
       ],
-      ConsoleIconButton(label: _managing == item ? 'Hide actions' : 'Manage ${item.name}', onPressed: () => setState(() {
-          _managing = _managing == item ? null : item;
-        }), child: Icon(_managing == item ? Icons.close : Icons.more_horiz)),
-    ],
+    ),
   );
+
+  Widget _libraryEntry(SavedChannelPreset item) {
+    final height = ConsoleSectionRow.twoLinesOf(context);
+    final open = _managing == item;
+    Widget key(String label, IconData icon, VoidCallback onPressed) =>
+        ConsoleIconKey(
+          label: label,
+          icon: icon,
+          height: height,
+          onPressed: _busy ? null : onPressed,
+        );
+    return ConsoleSectionRow(
+      height: height,
+      children: [
+        Expanded(
+          child: _row(
+            Icons.bookmark_outline,
+            item.name,
+            about: item.segments.map((s) => s.label).join(' · '),
+            height: height,
+            onPressed: () => _open(_Page.recall, item),
+          ),
+        ),
+        if (open) ...[
+          key('Rename', Icons.edit_outlined, () => _open(_Page.rename, item)),
+          key('Delete', Icons.delete_outline, () => _open(_Page.delete, item)),
+        ],
+        key(
+          open ? 'Hide actions' : 'Manage ${item.name}',
+          open ? Icons.close : Icons.more_horiz,
+          () => setState(() => _managing = open ? null : item),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -305,8 +364,20 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
           ),
         ] else if (valid) ...[
           if (_page == _Page.library) ...[
-            ConsoleButton(label: 'Save current', variant: ConsoleButtonVariant.secondary, onPressed: () => _open(_Page.save), icon: Icons.add),
-            for (final item in _items) _libraryEntry(item),
+            _row(
+              Icons.add,
+              'Save current',
+              section: false,
+              height: AppDesign.controlHeight,
+              onPressed: () => _open(_Page.save),
+            ),
+            if (_items.isNotEmpty) ...[
+              const SizedBox(height: AppDesign.spaceMd),
+              const ConsolePopoverTitle('Saved'),
+              ConsoleSections(
+                children: [for (final item in _items) _libraryEntry(item)],
+              ),
+            ],
           ] else if (_page == _Page.rename || _page == _Page.save) ...[
             TextField(
               controller: _name,
@@ -319,9 +390,13 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
               onSubmitted: _chosen.isEmpty ? null : (_) => _save(),
             ),
             if (_page == _Page.save) _sectionPicker(),
-            ConsoleButton(label: _page == _Page.save ? 'Save' : 'Rename', variant: ConsoleButtonVariant.primary, onPressed: _chosen.isEmpty || _name.text.trim().isEmpty
+            ConsoleButton(
+              label: _page == _Page.save ? 'Save' : 'Rename',
+              variant: ConsoleButtonVariant.primary,
+              onPressed: _chosen.isEmpty || _name.text.trim().isEmpty
                   ? null
-                  : _save),
+                  : _save,
+            ),
           ] else if (_page == _Page.delete) ...[
             Text('Delete “${_item!.name}” from this device?'),
             const SizedBox(height: AppDesign.spaceMd),
@@ -333,16 +408,29 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
           ] else if (_page == _Page.recall) ...[
             Text(_item!.name),
             _sectionPicker(),
-            ConsoleButton(label: 'Review', variant: ConsoleButtonVariant.primary, onPressed: _chosen.isEmpty ? null : _preview),
+            ConsoleButton(
+              label: 'Review',
+              variant: ConsoleButtonVariant.primary,
+              onPressed: _chosen.isEmpty ? null : _preview,
+            ),
           ] else if (_page == _Page.review) ...[
             if (_store.channelPresetReviewCurrent(_review!)) ...[
               ChannelPasteReview(_review!),
               const SizedBox(height: AppDesign.spaceMd),
-              ConsoleButton(label: 'Apply', variant: ConsoleButtonVariant.primary, onPressed: _apply),
+              ConsoleButton(
+                label: 'Apply',
+                variant: ConsoleButtonVariant.primary,
+                onPressed: _apply,
+              ),
             ] else ...[
               const Text('Processing changed'),
               const SizedBox(height: AppDesign.spaceMd),
-              ConsoleButton(label: 'Review again', variant: ConsoleButtonVariant.secondary, onPressed: _preview, icon: Icons.refresh),
+              ConsoleButton(
+                label: 'Review again',
+                variant: ConsoleButtonVariant.secondary,
+                onPressed: _preview,
+                icon: Icons.refresh,
+              ),
             ],
           ],
         ],
@@ -361,8 +449,11 @@ class ChannelPasteReview extends StatelessWidget {
     final p = ConsolePalette.of(context);
     final hint = AppDesign.type(AppDesign.smallLabel, color: p.mutedText);
     final value = AppDesign.type(AppDesign.body, color: p.text);
-    final changed = AppDesign.type(AppDesign.body,
-        color: p.accent, weight: FontWeight.w600);
+    final changed = AppDesign.type(
+      AppDesign.body,
+      color: p.accent,
+      weight: FontWeight.w600,
+    );
     Widget row(ProcessingChange change) {
       final label = change.label;
       final before = change.before;
@@ -375,28 +466,45 @@ class ChannelPasteReview extends StatelessWidget {
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text(label.isEmpty ? 'Setting' : '${label[0].toUpperCase()}${label.substring(1)}',
-                style: value),
+            Text(
+              label.isEmpty
+                  ? 'Setting'
+                  : '${label[0].toUpperCase()}${label.substring(1)}',
+              style: value,
+            ),
             if (before != null && after != null)
-              Text.rich(TextSpan(style: value, children: [
-                TextSpan(text: before, style: TextStyle(color: p.mutedText)),
-                const TextSpan(text: ' → '),
-                TextSpan(text: after, style: changed),
-              ])),
+              Text.rich(
+                TextSpan(
+                  style: value,
+                  children: [
+                    TextSpan(
+                      text: before,
+                      style: TextStyle(color: p.mutedText),
+                    ),
+                    const TextSpan(text: ' → '),
+                    TextSpan(text: after, style: changed),
+                  ],
+                ),
+              ),
           ],
         ),
       );
     }
 
     Widget changes(ProcessingChanges group) {
-      final title = Row(children: [
-        Icon(group.shared ? Icons.link : Icons.tune,
-            size: AppDesign.removeIconSize, color: p.accent),
-        const SizedBox(width: AppDesign.spaceSm),
-        Expanded(child: Text(group.target, style: changed)),
-        if (group.rows.length > 1)
-          Text('${group.rows.length} changes', style: hint),
-      ]);
+      final title = Row(
+        children: [
+          Icon(
+            group.shared ? Icons.link : Icons.tune,
+            size: AppDesign.removeIconSize,
+            color: p.accent,
+          ),
+          const SizedBox(width: AppDesign.spaceSm),
+          Expanded(child: Text(group.target, style: changed)),
+          if (group.rows.length > 1)
+            Text('${group.rows.length} changes', style: hint),
+        ],
+      );
       final rows = [for (final change in group.rows) row(change)];
       if (group.rows.length > 3) {
         return ExpansionTile(
@@ -409,41 +517,55 @@ class ChannelPasteReview extends StatelessWidget {
           children: rows,
         );
       }
-      final repeat = !group.shared && proposal.groups.length == 1 &&
+      final repeat =
+          !group.shared &&
+          proposal.groups.length == 1 &&
           (proposal.destination == group.target ||
               proposal.destination.startsWith('${group.target} · '));
-      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (!repeat) ...[title, const SizedBox(height: AppDesign.spaceXs)],
-        ...rows,
-      ]);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!repeat) ...[title, const SizedBox(height: AppDesign.spaceXs)],
+          ...rows,
+        ],
+      );
     }
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (proposal.source != proposal.destination) ...[
-        Text(proposal.source, style: hint),
-        const SizedBox(height: AppDesign.spaceXs),
-      ],
-      Text(
-        proposal.source == proposal.destination
-            ? proposal.destination
-            : '→ ${proposal.destination}',
-        style: AppDesign.type(AppDesign.controlLabel,
-            color: p.text, weight: FontWeight.w600),
-      ),
-      for (final group in proposal.groups)
-        Container(
-          margin: const EdgeInsets.only(top: AppDesign.spaceMd),
-          padding: AppDesign.controlPadding,
-          decoration: BoxDecoration(
-              color: p.well, borderRadius: AppDesign.radius),
-          child: changes(group),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (proposal.source != proposal.destination) ...[
+          Text(proposal.source, style: hint),
+          const SizedBox(height: AppDesign.spaceXs),
+        ],
+        Text(
+          proposal.source == proposal.destination
+              ? proposal.destination
+              : '→ ${proposal.destination}',
+          style: AppDesign.type(
+            AppDesign.controlLabel,
+            color: p.text,
+            weight: FontWeight.w600,
+          ),
         ),
-      if (proposal.inactive || proposal.settings > 1) ...[
-        const SizedBox(height: AppDesign.spaceMd),
-        if (proposal.inactive) Text('Inactive settings unchanged', style: hint),
-        if (proposal.settings > 1)
-          Text('Stopping keeps completed changes.', style: hint),
+        for (final group in proposal.groups)
+          Container(
+            margin: const EdgeInsets.only(top: AppDesign.spaceMd),
+            padding: AppDesign.controlPadding,
+            decoration: BoxDecoration(
+              color: p.well,
+              borderRadius: AppDesign.radius,
+            ),
+            child: changes(group),
+          ),
+        if (proposal.inactive || proposal.settings > 1) ...[
+          const SizedBox(height: AppDesign.spaceMd),
+          if (proposal.inactive)
+            Text('Inactive settings unchanged', style: hint),
+          if (proposal.settings > 1)
+            Text('Stopping keeps completed changes.', style: hint),
+        ],
       ],
-    ]);
+    );
   }
 }

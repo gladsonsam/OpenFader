@@ -22,7 +22,7 @@ class _GroupProcessors implements ProcessorGroupStore {
     if (!host.engine.channelProcessingGuard ||
         !host.engine.inputProcessorGuard ||
         !DynKind.values.any((kind) => _grid(menu, keys, kind) != null)) {
-      return 'Thresholds unavailable';
+      return ProcessorGroupStore.none;
     }
     return null;
   }
@@ -145,7 +145,7 @@ class _GroupProcessors implements ProcessorGroupStore {
     );
     final result = await req.done.future;
     final inputs = result['strips'], fields = result['fields'];
-    const blocked = LocalGroupException('Thresholds unavailable');
+    const blocked = LocalGroupException(ProcessorGroupStore.none);
     if (result['status'] != 'available' ||
         inputs is! List ||
         fields is! List ||

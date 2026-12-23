@@ -52,7 +52,12 @@ class _ChannelNamesPageState extends State<ChannelNamesPage> {
         for (final channel in order) channel: ?store.captureNameTarget(channel),
       };
       final colors = targets.values.any(
-        (target) => store.colorsForChannel(target).isNotEmpty,
+        (target) =>
+            store.canChange(target, 'color') &&
+            store.colorsForChannel(target).isNotEmpty,
+      );
+      final icons = targets.values.any(
+        (target) => store.canChange(target, 'icon'),
       );
       void next(int channel) {
         final at = order.indexOf(channel) + 1;
@@ -70,50 +75,40 @@ class _ChannelNamesPageState extends State<ChannelNamesPage> {
         ),
         child: CustomScrollView(
           slivers: [
-            for (final group in groups) ...[
+            for (final group in groups)
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppDesign.spaceMd,
-                  AppDesign.spaceMd,
-                  AppDesign.spaceMd,
-                  AppDesign.spaceXs,
-                ),
-                sliver: SliverToBoxAdapter(
-                  child: ConsoleText(
-                    group.title,
-                    role: ConsoleTextRole.sectionTitle,
+                padding: AppDesign.panelPadding.copyWith(bottom: 0),
+                sliver: ConsoleGroupSliver(
+                  title: group.title,
+                  sliver: SliverGrid.builder(
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 480,
+                          mainAxisExtent:
+                              AppDesign.touchTarget + AppDesign.spaceXs,
+                          mainAxisSpacing: AppDesign.spaceXs,
+                          crossAxisSpacing: AppDesign.spaceXl,
+                        ),
+                    itemCount: group.strips.length,
+                    itemBuilder: (context, index) {
+                      final strip = group.strips[index];
+                      final target = targets[strip.channel];
+                      if (target == null) return const SizedBox();
+                      return _Row(
+                        key: ValueKey((target.session, target.key)),
+                        store: store,
+                        strip: strip,
+                        target: target,
+                        colors: colors,
+                        icons: icons,
+                        focus: _nameOf(strip.channel),
+                        onNext: () => next(strip.channel),
+                        last: strip.channel == order.last,
+                      );
+                    },
                   ),
                 ),
               ),
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceSm,
-                ),
-                sliver: SliverGrid.builder(
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 480,
-                    mainAxisExtent: AppDesign.touchTarget + AppDesign.spaceSm,
-                    crossAxisSpacing: AppDesign.spaceLg,
-                  ),
-                  itemCount: group.strips.length,
-                  itemBuilder: (context, index) {
-                    final strip = group.strips[index];
-                    final target = targets[strip.channel];
-                    if (target == null) return const SizedBox();
-                    return _Row(
-                      key: ValueKey((target.session, target.key)),
-                      store: store,
-                      strip: strip,
-                      target: target,
-                      colors: colors,
-                      focus: _nameOf(strip.channel),
-                      onNext: () => next(strip.channel),
-                      last: strip.channel == order.last,
-                    );
-                  },
-                ),
-              ),
-            ],
             const SliverToBoxAdapter(
               child: SizedBox(height: AppDesign.spaceMd),
             ),
@@ -129,8 +124,9 @@ class _Row extends StatefulWidget {
   final NamedStrip strip;
   final ChannelNameTarget target;
 
-  /// Whether the mixer has colors. The room is then kept in every row.
-  final bool colors, last;
+  /// Whether any strip has a color or an icon to choose. The room is then
+  /// kept in every row.
+  final bool colors, icons, last;
   final FocusNode focus;
   final VoidCallback onNext;
   const _Row({
@@ -139,6 +135,7 @@ class _Row extends StatefulWidget {
     required this.strip,
     required this.target,
     required this.colors,
+    required this.icons,
     required this.last,
     required this.focus,
     required this.onNext,
@@ -210,8 +207,13 @@ class _RowState extends State<_Row> {
     final target = _editing;
     _editing = null;
     if (target == null || _text.text == target.name) return;
+    final followed = widget.store.followsSourceName(target) == true;
     final error = await widget.store.renameChannel(target, _text.text);
-    if (quiet || !mounted || error == null) return;
+    if (quiet || !mounted) return;
+    if (error == null) {
+      if (followed) showSourceNameEnded(context, widget.store, target);
+      return;
+    }
     if (_editing == null) _showCurrent();
     _say(error);
   }
@@ -224,10 +226,10 @@ class _RowState extends State<_Row> {
     final number = widget.strip.number;
     final nameError = store.nameEditError(target);
     final iconError = store.iconEditError(target);
-    final choices = store.colorsForChannel(target);
-    final colorError =
-        store.colorEditError(target) ??
-        (choices.isEmpty ? 'This strip has no colors.' : null);
+    final choices = store.canChange(target, 'color')
+        ? store.colorsForChannel(target)
+        : const <ChannelColorChoice>[];
+    final colorError = store.colorEditError(target);
     final color = choices
         .where((c) => c.value == store.colorForChannel(target))
         .firstOrNull;
@@ -255,63 +257,86 @@ class _RowState extends State<_Row> {
             tone: ConsoleTextTone.muted,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
           ),
         ),
-        key(
-          'Icon',
-          iconError,
-          (context) =>
-              showChannelNameEditor(context, store, target, icons: true),
-          SizedBox.square(
-            dimension: AppDesign.space2xl,
-            child: ChannelIconArtwork(store.resolveChannelIcon(target)),
-          ),
-        ),
-        const SizedBox(width: AppDesign.spaceXs),
-        if (widget.colors) ...[
-          key(
-            'Color',
-            colorError,
-            (context) =>
-                showChannelNameEditor(context, store, target, colors: true),
-            color == null
-                ? Icon(Icons.palette_outlined, color: p.mutedText)
-                : ChannelColorChip(color, size: AppDesign.space2xl),
-          ),
+        if (widget.icons) ...[
+          if (!store.canChange(target, 'icon'))
+            const SizedBox.square(dimension: AppDesign.touchTarget)
+          else
+            key(
+              'Icon',
+              iconError,
+              (context) =>
+                  showChannelNameEditor(context, store, target, icons: true),
+              SizedBox.square(
+                dimension: AppDesign.space2xl,
+                child: ChannelIconArtwork(store.resolveChannelIcon(target)),
+              ),
+            ),
           const SizedBox(width: AppDesign.spaceXs),
         ],
-        Expanded(
-          child: TextField(
-            controller: _text,
-            focusNode: widget.focus,
-            readOnly: nameError != null,
-            onTap: nameError == null ? null : () => _say(nameError),
-            autocorrect: false,
-            enableSuggestions: false,
-            textInputAction: widget.last
-                ? TextInputAction.done
-                : TextInputAction.next,
-            onEditingComplete: widget.onNext,
-            onTapOutside: (_) => widget.focus.unfocus(),
-            inputFormatters: [
-              if (limit != null)
-                TextInputFormatter.withFunction(
-                  (old, now) =>
-                      utf8.encode(now.text).length <= limit ? now : old,
-                ),
-            ],
-            style: AppDesign.type(
-              AppDesign.sectionTitle,
-              color: nameError == null ? p.text : p.mutedText,
+        if (widget.colors) ...[
+          if (choices.isEmpty)
+            // Keeps the names in one column.
+            const SizedBox.square(dimension: AppDesign.touchTarget)
+          else
+            key(
+              'Color',
+              colorError,
+              (context) =>
+                  showChannelNameEditor(context, store, target, colors: true),
+              color == null
+                  ? Icon(Icons.palette_outlined, color: p.mutedText)
+                  : ChannelColorChip(color, size: AppDesign.space2xl),
             ),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: widget.strip.name,
-              semanticCounterText: 'Name of $number',
+          const SizedBox(width: AppDesign.spaceXs),
+        ],
+        if (!store.canChange(target, 'name'))
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesign.spaceMd,
+              ),
+              child: ConsoleText(
+                widget.strip.name,
+                role: ConsoleTextRole.sectionTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          )
+        else
+          Expanded(
+            child: TextField(
+              controller: _text,
+              focusNode: widget.focus,
+              readOnly: nameError != null,
+              onTap: nameError == null ? null : () => _say(nameError),
+              autocorrect: false,
+              enableSuggestions: false,
+              textInputAction: widget.last
+                  ? TextInputAction.done
+                  : TextInputAction.next,
+              onEditingComplete: widget.onNext,
+              onTapOutside: (_) => widget.focus.unfocus(),
+              inputFormatters: [
+                if (limit != null)
+                  TextInputFormatter.withFunction(
+                    (old, now) =>
+                        utf8.encode(now.text).length <= limit ? now : old,
+                  ),
+              ],
+              style: AppDesign.type(
+                AppDesign.sectionTitle,
+                color: nameError == null ? p.text : p.mutedText,
+              ),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: widget.strip.name,
+                semanticCounterText: 'Name of $number',
+              ),
             ),
           ),
-        ),
       ],
     );
   }

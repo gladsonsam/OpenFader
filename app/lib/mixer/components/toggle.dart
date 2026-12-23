@@ -75,11 +75,7 @@ void toggleStripSolo(
 String _muteUnavailable(MixerController controller, MixerChannel ch) =>
     controller.store.controlLocked(ch.master ? -1 : ch.channel ?? -1, 'mute')
     ? 'Mute is not open to you'
-    : ch.master ||
-        ch.channel == null ||
-        controller.store.surfaceMuteOffered(ch.channel!)
-    ? 'Mute unavailable'
-    : 'No send mute on this mixer';
+    : 'Mute unavailable';
 
 void _showUnavailable(BuildContext context, String? reason) =>
     showConsoleNotice(
@@ -119,7 +115,8 @@ class MixerToggleCell extends StatelessWidget {
     final ch = channel;
     final isMaster = ch.master;
     final chIndex = ch.channel;
-    final fontSize = visualHeight >= AppDesign.actionLargeHeight
+    final fontSize =
+        section != null || visualHeight >= AppDesign.actionLargeHeight
         ? AppDesign.rowLabel
         : AppDesign.body;
     // A tap that lands after a mix or page switch must not act on the new
@@ -134,13 +131,12 @@ class MixerToggleCell extends StatelessWidget {
           isMaster ? -1 : chIndex ?? -1,
         );
         final locked = controller.muteLocked(ch);
-        // A mix without its own mute shows the one of the channel. It mutes
-        // the channel for everyone, so it cannot be used from here.
+        // In a mix without its own mute this is the mute of the channel.
         final send =
             !isMaster &&
             chIndex != null &&
-            controller.store.sendsOnFaders;
-        final ownMute = !send || controller.store.surfaceMuteOffered(chIndex);
+            controller.store.sendsOnFaders &&
+            controller.store.surfaceMuteOffered(chIndex);
         final channelNote = send
             ? controller.store.channelMuteOf(chIndex)
             : null;
@@ -152,38 +148,27 @@ class MixerToggleCell extends StatelessWidget {
           listenable: Listenable.merge([muteNote, groupNote, channelNote]),
           builder: (context, _) => MixerToggle(
             locked: locked,
-            reserved: !ownMute,
             onLock: ready & 2 != 0 ? lock : null,
             key: ValueKey(layer),
-            label: !send
-                ? 'Mute'
-                : ownMute
-                ? 'Send mute'
-                : 'Ch mute',
-            short: !send
-                ? null
-                : ownMute
-                ? 'Mute'
-                : 'Ch M',
+            label: send ? 'Send mute' : 'Mute',
+            short: send ? 'Mute' : null,
             initial: 'M',
             unavailableReason: ready & 2 != 0
                 ? null
                 : _muteUnavailable(controller, ch),
             mutedBy:
                 groupNote.value.mutedBy ??
-                (ownMute && channelNote?.value == true
+                (channelNote?.value == true
                     ? 'Channel muted'
                     : null),
             visualHeight: visualHeight,
             section: section,
             fontSize: fontSize,
             channelName:
-                isMaster || !ownMute || controller.sendsOnFadersBusName == null
-                ? ch.name
-                : '${ch.name} send to ${controller.sendsOnFadersBusName}',
-            on: ownMute
-                ? ready & 2 != 0 && muteNote.value
-                : channelNote!.value,
+                send && controller.sendsOnFadersBusName != null
+                ? '${ch.name} send to ${controller.sendsOnFadersBusName}'
+                : ch.name,
+            on: ready & 2 != 0 && muteNote.value,
             activeColor: ConsolePalette.of(context).mute,
             activeForeground: ConsolePalette.of(context).onDanger,
             onPressed: ready & 2 != 0
@@ -241,8 +226,6 @@ class MixerToggle extends StatelessWidget {
   /// Whether taps are kept off, and what holding the key does about it.
   final bool locked;
 
-  /// Shows what is set elsewhere and cannot be changed from here.
-  final bool reserved;
   final VoidCallback? onLock;
   final Color activeColor, activeForeground;
   final double visualHeight, fontSize;
@@ -258,7 +241,6 @@ class MixerToggle extends StatelessWidget {
       this.mutedBy,
       required this.on,
       this.locked = false,
-      this.reserved = false,
       this.onLock,
       this.visualHeight = AppDesign.touchTarget,
       this.fontSize = AppDesign.sectionTitle,
@@ -315,18 +297,20 @@ class MixerToggle extends StatelessWidget {
                   leastSize: AppDesign.caption))))));
 
   RubberKeySkin _sectionSkin(ConsolePalette p) => RubberKeySkin(
-      fill: on ? activeColor : p.well,
+      fill: on
+          ? activeColor
+          : onPressed == null
+          ? p.rowSurface
+          : p.sectionKey,
       text: on
           ? activeForeground
           : onPressed == null
           ? p.disabledText
-          : p.mutedText,
-      highlight: p.keyHighlight);
+          : p.mutedText);
 
   /// Marks sit on the upper corners, above the height of the word, so nothing
   /// moves or is covered when one appears.
   Widget _mark(ConsolePalette p, Widget button) {
-    final locked = this.locked || (on || reserved) && onPressed == null;
     if (mutedBy == null && !locked) return button;
     // The key can be lower than the room it takes taps in.
     const lock = AppDesign.spaceMd, dot = AppDesign.spaceSm;
@@ -356,7 +340,7 @@ class MixerToggle extends StatelessWidget {
   }
 }
 
-/// The small lock on a control that shows its value but cannot be moved.
+/// The small lock on a mute that was locked by hand.
 class MixerLockMark extends StatelessWidget {
   const MixerLockMark({super.key});
 

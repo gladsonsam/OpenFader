@@ -91,21 +91,24 @@ impl Engine {
     /// must survive. Hold the sync guard through cache deletion, matching
     /// the sync-then-cache lock order of `apply_received`/`reconcile_event`:
     /// a push that lands before the evict check is kept, one that lands
-    /// after re-inserts via `apply_received`.
+    /// after re-inserts via `apply_received`. A read sent before the write
+    /// ended, such as one of a running load, cannot bring the old value back.
     pub(super) fn evict_param_unless_fresh(
         &self,
         ch: StripId,
         param: &str,
         write_started: Instant,
     ) {
-        let sync = self.sync_state.lock().unwrap();
+        let mut sync = self.sync_state.lock().unwrap();
+        let key = (ch.0, param.to_string());
         let fresh = sync
             .received
-            .get(&(ch.0, param.to_string()))
+            .get(&key)
             .is_some_and(|(at, _)| *at > write_started);
         if fresh {
             return;
         }
+        sync.unconfirmed.insert(key, write_started);
         if let Ok(mut cache) = self.param_cache.write() {
             if let Some(values) = cache.get_mut(&ch.0) {
                 values.remove(param);

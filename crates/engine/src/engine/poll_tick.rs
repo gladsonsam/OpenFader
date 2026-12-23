@@ -3,6 +3,9 @@
 use super::poll_lanes::SETTLE_DELAY;
 use super::*;
 
+/// While every client is quiet, one tick in this many reads in the background.
+const QUIET_POLL_EVERY: u64 = 10;
+
 impl Engine {
     /// One pipelined poller tick (R2): up to `effective_inflight` driver
     /// queries per tick, strict lanes (focus > visible-group one-shot >
@@ -41,7 +44,8 @@ impl Engine {
         let n = self.effective_inflight(&driver);
         if self.repair_dirty.swap(false, Ordering::AcqRel) {
             let mut list = self.static_poll_list(&driver);
-            list.sort_by_key(|(_, id)| initial_load_priority(id));
+            let drv = self.drv(&driver);
+            list.sort_by_key(|(_, id)| (drv.param_loads_later(id), initial_load_priority(id)));
             let mut queue = self.focus_queue.write().unwrap();
             Self::queue_missing(&mut queue, &driver, list.iter());
             openfader_core::diagnostic!("engine: {driver} reconciliation queued {} keys; regular query budget, no snapshot reset", list.len());
@@ -62,6 +66,17 @@ impl Engine {
                 None => break,
             }
         }
+        // The mixer reports its changes. What the poller only looks at once
+        // more can wait while nobody looks.
+        if batch.is_empty()
+            && self.all_quiet()
+            && !self
+                .quiet_tick
+                .fetch_add(1, Ordering::Relaxed)
+                .is_multiple_of(QUIET_POLL_EVERY)
+        {
+            return;
+        }
         // Everything that was not asked for is read again elsewhere.
         let rechecked = self.drv(&driver).reports_can_get_lost();
         if batch.len() < n && !rechecked {
@@ -78,6 +93,12 @@ impl Engine {
             let t = self.lane_tick.fetch_add(1, Ordering::Relaxed);
             let bg_share = self.drv(&driver).poll_bg_share(n, t, remaining);
             let mut rest = remaining - bg_share;
+            if rest > 0 {
+                if let Some(unseen) = self.next_unseen(&driver, t) {
+                    batch.push(unseen);
+                    rest -= 1;
+                }
+            }
             let vis = self.pop_visible_batch(&driver, self.drv(&driver).poll_visible_take(rest));
             rest -= vis.len();
             batch.extend(vis);

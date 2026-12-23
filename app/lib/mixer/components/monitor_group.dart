@@ -47,6 +47,10 @@ class _GroupsState extends State<_Groups> {
   bool loading = false, saving = false, moving = false, stopping = false;
   bool current = true;
   Set<String> blocked = {};
+
+  /// Rows the list of members has shown. They stay while it is open, so that
+  /// nothing moves under a finger.
+  final _listed = <String>{};
   bool get busy => loading || saving || moving;
   MonitorGroupMenu get menu => widget.menu;
   MonitorGroupStore get store => widget.store;
@@ -145,6 +149,7 @@ class _GroupsState extends State<_Groups> {
       editor = true;
       fine = false;
       editing = target;
+      _listed.clear();
       name.text = target?.name ?? '';
       selected
         ..clear()
@@ -256,119 +261,100 @@ class _GroupsState extends State<_Groups> {
         ? (editing == null ? 'New group' : 'Edit group')
         : 'Groups';
     final height = editor
-        ? 460.0
-        : (220.0 +
-                  42 * menu.levelKeys(group?.strips ?? const []).length +
-                  (message != null ? 44 : 0))
-              .clamp(300.0, 460.0);
+        ? 520.0
+        : (290.0 +
+                  52 * menu.levelKeys(group?.strips ?? const []).length +
+                  (fine ? AppDesign.touchTarget * 2 : 0) +
+                  (message != null ? 56 : 0))
+              .clamp(360.0, 560.0);
     return PopScope(
       canPop: !moving && !saving,
-      child: Dialog(
-        insetPadding: const EdgeInsets.all(14),
-        backgroundColor: colors.panel,
-        shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-        clipBehavior: Clip.antiAlias,
-        child: LayoutBuilder(
-          builder: (context, bounds) => SingleChildScrollView(
-            child: SizedBox(
-              width: 404,
-              height: bounds.maxHeight.clamp(300.0, height).toDouble(),
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(left: 14, right: 4),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '$title · ${menu.title}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: mixerType(
-                              context,
-                              16,
-                              weight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        if (!editor)
-                          ConsoleIconButton(label: 'New group', onPressed: current && !busy && !fine
-                                ? () => _edit(null)
-                                : null, child: const Icon(Icons.add, size: 21)),
-                        ConsoleIconButton(label: moving
-                              ? 'Stop group move'
-                              : editor
-                              ? 'Cancel'
-                              : 'Close', onPressed: saving || stopping ? null : _back, child: Icon(
-                            moving ? Icons.stop_circle_outlined : Icons.close,
-                            size: 21,
-                          )),
-                      ],
-                    ),
-                  ),
-                  SizedBox(
-                    height: 2,
-                    child: busy
-                        ? LinearProgressIndicator(color: colors.accent)
-                        : null,
-                  ),
-                  ConsoleStatusLine(
-                    message,
-                    padding: const EdgeInsets.fromLTRB(
-                      AppDesign.spaceMd, AppDesign.spaceXs, AppDesign.spaceMd, 0,
-                    ),
-                  ),
-                  if (editor)
-                    ..._editor(colors)
-                  else if (group != null)
-                    ..._controls(colors),
-                ],
-              ),
-            ),
-          ),
+      child: ConsoleToolPanel(
+        title: '$title · ${menu.title}',
+        maxWidth: 404,
+        height: height,
+        leastHeight: AppDesign.touchTarget * (editor ? 7 : fine ? 11 : 9),
+        busy: busy,
+        end: ConsoleIconButton(
+          label: moving
+              ? 'Stop group move'
+              : editor
+              ? 'Cancel'
+              : 'Close',
+          onPressed: saving || stopping ? null : _back,
+          child: Icon(moving ? Icons.stop_circle_outlined : Icons.close),
         ),
+        keys: editor
+            ? _editorKeys(colors)
+            : group != null
+            ? _groupKeys()
+            : const [],
+        children: [
+          if (editor)
+            ..._editor(colors)
+          else if (group != null)
+            ..._controls(colors)
+          else ...[
+            ?_note,
+            const Expanded(child: SizedBox.expand()),
+          ],
+        ],
       ),
     );
   }
 
+  /// Stands right above the keys, so only the list gives way to it.
+  Widget? get _note => switch (message) {
+    final text? => ConsoleSections(
+      children: [ConsolePanelNote(text, tone: ConsoleTextTone.warning)],
+    ),
+    null => null,
+  };
+
   List<Widget> _editor(ConsolePalette colors) {
-    final keys = menu.levelKeys([...menu.identities.keys, ...selected]);
+    // A channel that cannot join is left out, unless it is in the group.
+    final keys = [
+      for (final key in menu.levelKeys([...menu.identities.keys, ...selected]))
+        if (_listed.contains(key) ||
+            menu.levelScope(key).any(selected.contains) ||
+            menu.levelScope(key).every(
+              (k) => menu.identities.containsKey(k) && !blocked.contains(k),
+            ))
+          key,
+    ];
+    _listed.addAll(keys);
     final enabled = current && !busy;
     return [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(12, 7, 12, 5),
-        child: TextField(
-          controller: name,
-          enabled: enabled,
-          maxLength: 48,
-          textInputAction: TextInputAction.done,
-          decoration: const InputDecoration(
-            hintText: 'Group name',
-            counterText: '',
-            isDense: true,
+      ConsoleSections(
+        children: [
+          ConsoleFieldRow(
+            label: 'Name',
+            hint: 'Group name',
+            controller: name,
+            enabled: enabled,
+            maxLength: 48,
           ),
-        ),
+        ],
       ),
-      Expanded(
-        child: ConsoleMoreBelow(child: ListView.builder(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          itemCount: keys.length,
-          itemBuilder: (context, index) {
-            final key = keys[index];
-            final scope = menu.levelScope(key);
-            final checked = scope.every(selected.contains);
-            final partial = !checked && scope.any(selected.contains);
-            final available = scope.every(
-              (k) => menu.identities.containsKey(k) && !blocked.contains(k),
-            );
-            final editable = enabled && (available || checked || partial);
-            final label = menu.label(key);
-            return Semantics(
-              checked: checked,
-              mixed: scope.length > 1 ? partial : null,
-              enabled: editable,
-              child: InkWell(
-                borderRadius: AppDesign.radius,
+      _list(
+        ListView.separated(
+            padding: EdgeInsets.zero,
+            itemCount: keys.length,
+            separatorBuilder: (_, _) => const ConsoleSectionLine(),
+            itemBuilder: (context, index) {
+              final key = keys[index];
+              final scope = menu.levelScope(key);
+              final checked = scope.every(selected.contains);
+              final partial = !checked && scope.any(selected.contains);
+              final available = scope.every(
+                (k) => menu.identities.containsKey(k) && !blocked.contains(k),
+              );
+              final editable = enabled && (available || checked || partial);
+              return ConsoleCheckRow(
+                label: menu.label(key),
+                checked: partial ? null : checked,
+                icon: available ? null : Icons.remove_circle_outline,
+                iconColor: available ? null : colors.amber,
                 onTap: editable
                     ? () => setState(() {
                         if (checked || !available) {
@@ -380,92 +366,91 @@ class _GroupsState extends State<_Groups> {
                         message = null;
                       })
                     : null,
-                child: SizedBox(
-                  height: 44,
-                  child: Row(
-                    children: [
-                      const SizedBox(width: 8),
-                      Icon(
-                        checked
-                            ? Icons.check_circle
-                            : partial
-                            ? Icons.indeterminate_check_box
-                            : Icons.radio_button_unchecked,
-                        size: 20,
-                        color: checked ? colors.accent : colors.mutedText,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: mixerType(
-                            context,
-                            14,
-                            color: available ? colors.text : colors.mutedText,
-                          ),
-                        ),
-                      ),
-                      if (scope.length > 1)
-                        Icon(
-                          Icons.link,
-                          size: 17,
-                          color: available ? colors.accent : colors.mutedText,
-                          semanticLabel: 'Linked',
-                        ),
-                      if (!available)
-                        Icon(
-                          Icons.lock_outline,
-                          size: 17,
-                          color: colors.mutedText,
-                          semanticLabel: 'Unavailable',
-                        ),
-                      const SizedBox(width: 8),
-                    ],
-                  ),
-                ),
-              ),
+                marks: [
+                  if (scope.length > 1)
+                    Icon(
+                      Icons.link,
+                      size: AppDesign.iconSize,
+                      color: available ? colors.accent : colors.mutedText,
+                      semanticLabel: 'Linked',
+                    ),
+                  if (!available && (checked || partial))
+                    Icon(
+                      Icons.remove_circle_outline,
+                      size: AppDesign.iconSize,
+                      color: colors.amber,
+                      semanticLabel: 'Not available, remove',
+                    ),
+                ],
+              );
+            },
+          ),
+      ),
+      ?_note,
+    ];
+  }
+
+  /// The surface that takes the rest of the height.
+  Widget _list(Widget list) => Expanded(
+    child: ConsoleSections(
+      children: [
+        Expanded(
+          child: ConsoleMoreBelow(
+            surface: ConsolePalette.of(context).well,
+            child: list,
+          ),
+        ),
+      ],
+    ),
+  );
+
+  List<Widget> _editorKeys(ConsolePalette colors) {
+    final enabled = current && !busy;
+    return [
+      if (editing != null)
+        ConsoleKey(
+          expand: true,
+          label: deleting ? 'Keep' : 'Delete',
+          foreground: deleting ? null : colors.readable(colors.mute),
+          onPressed: enabled
+              ? () => setState(() => deleting = !deleting)
+              : null,
+        ),
+      if (deleting)
+        ConsoleKey(
+          expand: true,
+          label: 'Delete group',
+          foreground: colors.readable(colors.mute),
+          onPressed: enabled ? () => _save(remove: true) : null,
+        )
+      else
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: name,
+          builder: (context, value, _) {
+            final reason = value.text.trim().isEmpty
+                ? 'Name the group first'
+                : selected.isEmpty
+                ? 'Choose channels first'
+                : !menu.complete(selected) ||
+                      selected.any(
+                        (k) =>
+                            !menu.identities.containsKey(k) ||
+                            blocked.contains(k),
+                      )
+                ? 'A chosen channel is not available'
+                : null;
+            return ConsoleKey(
+              expand: true,
+              label: selected.isEmpty
+                  ? 'Save'
+                  : 'Save · ${menu.levelKeys(selected).length}',
+              on: true,
+              tone: ConsoleKeyTone.accent,
+              onPressed: enabled && reason == null ? () => _save() : null,
+              unavailableReason: enabled ? reason : null,
             );
           },
-        )),
-      ),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        child: Row(
-          children: [
-            if (editing != null)
-              if (deleting)
-                ConsoleButton(
-                  label: 'Delete group',
-                  variant: ConsoleButtonVariant.danger,
-                  onPressed: enabled ? () => _save(remove: true) : null,
-                )
-              else
-                ConsoleIconButton(label: 'Delete group', onPressed: enabled
-                      ? () => setState(() => deleting = true)
-                      : null, child: const Icon(Icons.delete_outline, size: 20)),
-            const Spacer(),
-            if (deleting)
-              ConsoleButton(label: 'Keep', variant: ConsoleButtonVariant.quiet, onPressed: () => setState(() => deleting = false))
-            else
-              ValueListenableBuilder<TextEditingValue>(
-                valueListenable: name,
-                builder: (context, value, _) => ConsoleButton(label: 'Save · ${menu.levelKeys(selected).length}', variant: ConsoleButtonVariant.primary, onPressed: enabled &&
-                          value.text.trim().isNotEmpty &&
-                          selected.isNotEmpty &&
-                          menu.complete(selected) &&
-                          selected.every(
-                            (k) =>
-                                menu.identities.containsKey(k) &&
-                                !blocked.contains(k),
-                          )
-                      ? () => _save()
-                      : null),
-              ),
-          ],
         ),
-      ),
     ];
   }
 
@@ -479,53 +464,42 @@ class _GroupsState extends State<_Groups> {
     };
     final enabled = current && !busy && !fine;
     return [
-      Padding(
-        padding: const EdgeInsets.only(left: 14, right: 4),
-        child: Row(
-          children: [
-            Expanded(
-              child: DropdownButton<String>(
-                isExpanded: true,
-                value: target.id,
-                items: [
-                  for (final item in groups)
-                    DropdownMenuItem(
-                      value: item.id,
-                      child: Text(
-                        '${item.name} · ${menu.levelKeys(item.strips).length}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: mixerType(context, 15),
-                      ),
-                    ),
-                ],
-                onChanged: enabled
-                    ? (id) {
-                        if (id != null && id != target.id) {
-                          _read(groups.firstWhere((g) => g.id == id));
-                        }
-                      }
-                    : null,
-              ),
+      ConsoleSections(
+        children: [
+          Padding(
+            padding: AppDesign.panelPadding,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: AppDesign.spaceSm,
+              children: [
+                Builder(
+                  builder: (anchor) => ConsoleChoiceRow(
+                    label: 'Group',
+                    value: '${target.name} · ${levels.length}',
+                    onTap: enabled ? () => _choose(anchor, target) : null,
+                  ),
+                ),
+                if (fresh != null && fresh.offsets.length > 1)
+                  ValueListenableBuilder<double>(
+                    key: ObjectKey(fresh),
+                    valueListenable: offset,
+                    builder: (context, delta, _) =>
+                        _slider(fresh, delta, current && !busy),
+                  ),
+              ],
             ),
-            ConsoleIconButton(label: 'Edit group', onPressed: enabled ? () => _edit(target) : null, child: const Icon(Icons.edit_outlined, size: 19)),
-            ConsoleIconButton(label: 'Refresh levels', onPressed: enabled ? () => _read(target) : null, child: const Icon(Icons.refresh, size: 20)),
-          ],
-        ),
+          ),
+        ],
       ),
       if (fresh == null)
-        const Spacer()
-      else ...[
-        ValueListenableBuilder<double>(
-          key: ObjectKey(fresh),
-          valueListenable: offset,
-          builder: (context, delta, _) =>
-              _slider(fresh, delta, current && !busy, colors),
-        ),
-        Expanded(
-          child: ConsoleMoreBelow(child: ListView.builder(
+        const Expanded(child: SizedBox.expand())
+      else
+        _list(
+          ListView.separated(
             itemCount: levels.length,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            padding: EdgeInsets.zero,
+            separatorBuilder: (_, _) => const ConsoleSectionLine(),
             itemBuilder: (context, i) => ValueListenableBuilder<double>(
               valueListenable: offset,
               builder: (context, delta, _) => _member(
@@ -534,104 +508,149 @@ class _GroupsState extends State<_Groups> {
                 colors,
               ),
             ),
-          )),
+          ),
         ),
-      ],
-      Padding(
-        padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-        child: SizedBox(
-          width: double.infinity,
-          child: ConsoleButton(label: 'Spill', variant: ConsoleButtonVariant.quiet, onPressed: enabled && fresh != null
-                ? () => Navigator.pop(context, target)
-                : null, leading: const Icon(Icons.groups_outlined, size: 20)),
-        ),
-      ),
+      ?_note,
     ];
   }
 
-  Widget _slider(
-    MonitorGroupCapture fresh,
-    double delta,
-    bool enabled,
-    ConsolePalette colors,
-  ) {
+  Future<void> _choose(BuildContext anchor, MonitorGroup now) async {
+    final id = await showAnchoredMenu<String>(anchor, [
+      for (final item in groups)
+        CheckedPopupMenuItem(
+          value: item.id,
+          checked: item.id == now.id,
+          child: Text(
+            '${item.name} · ${menu.levelKeys(item.strips).length}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+    ]);
+    if (!mounted || id == null || !identical(group, now) || id == now.id) {
+      return;
+    }
+    final next = groups.where((g) => g.id == id).firstOrNull;
+    if (next != null && !fine) await _read(next);
+  }
+
+  List<Widget> _groupKeys() {
+    final target = group!;
+    final enabled = current && !busy && !fine;
+    return [
+      if (capture == null && !busy && current)
+        ConsoleKey(
+          expand: true,
+          label: 'Read again',
+          onPressed: () => _read(target),
+        ),
+      ConsoleKey(
+        expand: true,
+        label: 'Edit',
+        semanticLabel: 'Edit group',
+        onPressed: enabled ? () => _edit(target) : null,
+      ),
+      ConsoleKey(
+        expand: true,
+        label: 'New',
+        semanticLabel: 'New group',
+        onPressed: enabled ? () => _edit(null) : null,
+      ),
+      if (capture != null || busy)
+        ConsoleKey(
+          expand: true,
+          label: 'On faders',
+          semanticLabel: 'Show the group on the faders',
+          on: true,
+          tone: ConsoleKeyTone.accent,
+          onPressed: enabled && capture != null
+              ? () => Navigator.pop(context, target)
+              : null,
+        ),
+    ];
+  }
+
+  Widget _slider(MonitorGroupCapture fresh, double delta, bool enabled) {
     final steps = fresh.offsets;
-    final active = enabled && steps.length > 1;
-    final index = steps.indexOf(delta);
-    final text = '${_db(delta, signed: true)} dB';
-    if (fine) {
-      // Step only between offsets every active member can represent.
-      // Preview the entire group, then send one guarded move on acceptance.
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: Row(
-          children: [
-            ConsoleIconButton(label: 'Cancel adjustment', onPressed: () {
-                offset.value = 0;
-                setState(() => fine = false);
-              }, child: const Icon(Icons.undo)),
-            ConsoleIconButton(label: 'Lower one step', onPressed: active && index > 0
-                  ? () => offset.value = steps[index - 1]
-                  : null, child: const Icon(Icons.remove)),
-            Expanded(
-              child: Semantics(
-                liveRegion: true,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    text,
-                    style: mixerType(
-                      context,
-                      16,
-                      color: colors.accent,
-                      weight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            ConsoleIconButton(label: 'Raise one step', onPressed: active && index >= 0 && index + 1 < steps.length
-                  ? () => offset.value = steps[index + 1]
-                  : null, child: const Icon(Icons.add)),
-            ConsoleIconButton(label: 'Apply $text', onPressed: active && delta != 0
-                  ? () => _move(fresh, delta)
-                  : null, child: IconTheme.merge(data: IconThemeData(color: colors.accent), child: const Icon(Icons.check))),
-          ],
+    final last = steps.length - 1;
+    final index = steps.indexOf(delta).clamp(0, last);
+    String text(double at) =>
+        '${_db(steps[at.round().clamp(0, last)], signed: true)} dB';
+    if (!fine) {
+      return ValueEntry(
+        type: () => setState(() => fine = true),
+        child: ConsoleSlider(
+          headed: true,
+          label: 'Level',
+          semanticLabel: '${fresh.group.name} relative level',
+          text: text(index.toDouble()),
+          format: text,
+          value: index.toDouble(),
+          min: 0,
+          max: last.toDouble(),
+          increment: 1 / last,
+          fillFromStart: true,
+          resetEnabled: false,
+          enabled: enabled,
+          onFocus: () {},
+          onChanged: (v) => offset.value = steps[v.round().clamp(0, last)],
+          onChangeEnd: (v) => _move(fresh, steps[v.round().clamp(0, last)]),
         ),
       );
     }
-    return Row(
+    // Step only between offsets every active member can represent.
+    // Preview the entire group, then send one guarded move on acceptance.
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceSm,
       children: [
-        Expanded(
-          child: Semantics(
-            label: '${fresh.group.name} relative level',
-            hint: 'Release to apply',
-            child: Slider(
-              min: 0,
-              max: (steps.length - 1).toDouble(),
-              value: index.clamp(0, steps.length - 1).toDouble(),
-              divisions: steps.length > 1 ? steps.length - 1 : null,
-              allowedInteraction: SliderInteraction.slideThumb,
-              semanticFormatterCallback: (v) =>
-                  '${_db(steps[v.round()], signed: true)} dB',
-              onChanged: active ? (v) => offset.value = steps[v.round()] : null,
-              onChangeEnd: active
-                  ? (v) => _move(fresh, steps[v.round()])
-                  : null,
-            ),
+        Semantics(
+          liveRegion: true,
+          child: ConsoleReadoutRow(
+            label: 'Level',
+            value: text(index.toDouble()),
           ),
         ),
-        SizedBox(
-          width: 90,
-          child: Tooltip(
-            message: 'Fine adjustment',
-            child: ConsoleButton(
-              label: text,
-              variant: ConsoleButtonVariant.quiet,
-              accent: active ? colors.accent : colors.mutedText,
-              onPressed: active ? () => setState(() => fine = true) : null,
+        ConsoleKeys(
+          leastWidth: AppDesign.touchTarget * 1.5,
+          children: [
+            ConsoleKey(
+              expand: true,
+              label: 'Lower',
+              semanticLabel: 'Lower one step',
+              onPressed: enabled && index > 0
+                  ? () => offset.value = steps[index - 1]
+                  : null,
             ),
-          ),
+            ConsoleKey(
+              expand: true,
+              label: 'Raise',
+              semanticLabel: 'Raise one step',
+              onPressed: enabled && index < last
+                  ? () => offset.value = steps[index + 1]
+                  : null,
+            ),
+            ConsoleKey(
+              expand: true,
+              label: 'Cancel',
+              semanticLabel: 'Cancel adjustment',
+              onPressed: () {
+                offset.value = 0;
+                setState(() => fine = false);
+              },
+            ),
+            ConsoleKey(
+              expand: true,
+              label: 'Apply',
+              semanticLabel: 'Apply ${text(index.toDouble())}',
+              on: true,
+              tone: ConsoleKeyTone.accent,
+              onPressed: enabled && delta != 0
+                  ? () => _move(fresh, delta)
+                  : null,
+            ),
+          ],
         ),
       ],
     );
@@ -651,23 +670,26 @@ class _GroupsState extends State<_Groups> {
     final muted = members.where((m) => m.muted);
     final active = db != null && delta != 0;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppDesign.spaceMd,
+        vertical: AppDesign.spaceSm,
+      ),
       child: Column(
         children: [
           Row(
             children: [
               Expanded(
-                child: Text(
+                child: ConsoleShrink(child: Text(
                   label,
                   style: mixerType(context, 14),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                ),
+                )),
               ),
               if (muted.isNotEmpty && muted.length != members.length)
                 Text(
                   muted.map((m) => menu.identities[m.key] ?? m.key).join(' + '),
-                  style: mixerType(context, 12, color: colors.mute),
+                  style: mixerType(context, 12, color: colors.readable(colors.mute)),
                 ),
               if (muted.isNotEmpty)
                 Padding(
@@ -675,7 +697,7 @@ class _GroupsState extends State<_Groups> {
                   child: Icon(
                     Icons.volume_off_outlined,
                     size: 15,
-                    color: colors.mute,
+                    color: colors.readable(colors.mute),
                     semanticLabel: 'Muted',
                   ),
                 ),

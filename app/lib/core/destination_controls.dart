@@ -254,6 +254,17 @@ class DestinationControlVm {
       choices.first.value == 0 &&
       choices.last.value == 1;
 
+  /// Off and on by its own words, also where the mixer does not call it a
+  /// switch.
+  bool get isOffOn =>
+      isSwitch ||
+      !numeric &&
+          choices.length == 2 &&
+          choices.first.value == 0 &&
+          choices.first.label.toLowerCase() == 'off' &&
+          choices.last.value == 1 &&
+          choices.last.label.toLowerCase() == 'on';
+
   /// On silences something.
   bool get isMute => isSwitch && _descriptor['switch'] == 'mute';
 

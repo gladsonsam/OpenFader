@@ -1,9 +1,19 @@
 part of 'app_store.dart';
 
+/// The strip names of one mixer from an earlier connection, by strip key.
+typedef KnownNames = ({
+  String addr,
+  String driver,
+  String model,
+  String console,
+  Map<String, String> names,
+});
+
 // Mixer banks, bus selection and stable strip control notifiers.
 // This contract exposes only state and hooks needed by other responsibilities.
 // Private access stays inside the AppStore library; screens use store contracts.
 abstract interface class _AppStoreStripsContract {
+  bool controlLocked(int ch, String field);
   bool get exclusiveSoloEnabled;
   void _soloStateChanged();
   Map<String, DestinationControlVm> get _ownedManualSolos;
@@ -28,6 +38,7 @@ abstract interface class _AppStoreStripsContract {
   bool _writeNativeInput(int ch, String field, Object value);
   void _syncSendParamNotes();
   void _noteEq(int ch, String field);
+  String _mainMixName(String target);
 }
 
 class _MixSend {
@@ -215,13 +226,21 @@ mixin _AppStoreStrips on _AppStoreContext {
         engine.supportedParams.contains(level.replaceFirst('_level', '_on'));
   }
 
+  /// Whether Mute on the strip acts on the send. In a mix without its own mute
+  /// it is the one of the channel.
+  bool _mutesSend(int ch) => sendsOnFaders && surfaceMuteOffered(ch);
+
+  /// Whether this client may use the mute on the strip.
+  bool muteOpen(int ch) =>
+      !controlLocked(ch, 'mute');
+
   int _controlReady(int ch) => ch < 0
       ? ((masterControlKnown('fader') ? 1 : 0) |
           (masterControlKnown('mute') ? 2 : 0) |
           (_masterSoloReady ? 8 : 0) |
           (_masterFaderReadable ? 16 : 0))
       : (canEditMixerFader(ch) ? 1 : 0) |
-          ((sendsOnFaders
+          ((_mutesSend(ch)
                   ? _surfaceMute(ch, _mixerSendLevel(ch)) != null
                   : canEditControl(ch, 'mute'))
               ? 2
@@ -320,9 +339,84 @@ mixin _AppStoreStrips on _AppStoreContext {
       !engine.valueKnown(ch, field) &&
       _stripParamApplies(ch, field);
 
+  static final _eqValue = RegExp(
+    r'^(eq\d*_(on|type|freq|gain|q)|hpf_(on|freq|slope))$',
+  );
+
+  /// Everything that the previews of this strip are drawn from and that the
+  /// mixer has to send. [preampReading] knows about a head amp that is routed.
+  Iterable<String> previewValues(int ch) {
+    final policy = mixerProviderPolicy(engine.driver);
+    if (policy.offlineValues) return const [];
+    final others = {
+      if (!policy.requiresRoutedPreamp) ...['gain', 'phantom'],
+      ?policy.eqBandCountLeaf,
+      for (final leaf in const ['eq_on', 'gate_on', 'comp_on'])
+        _providerLeaf(engine, leaf),
+    };
+    return engine.supportedParams.where(
+      (id) =>
+          (others.contains(id) || _eqValue.hasMatch(id)) &&
+          _stripParamApplies(ch, id),
+    );
+  }
+
   /// Until a name is read, a strip carries one made from its number.
   String _readName(Strip strip) =>
       identityPending(strip.ch, 'name') ? '' : strip.name.trim();
+
+  KnownNames? _knownNames;
+
+  /// The names this mixer had when it was last here. Null once it has sent
+  /// everything, so a name that never came is not made up.
+  void rememberNames(KnownNames? names) {
+    if (names == null && _knownNames == null) return;
+    bool shown() => engine.strips.any((s) => rememberedName(s) != null);
+    final before = shown();
+    _knownNames = names;
+    _busRowsCache = null;
+    if (before || shown()) notifyListeners();
+  }
+
+  /// Only to look at, and only dimmed, until the mixer has sent the name.
+  /// Dialogs, saved buttons and everything else use the live name.
+  @override
+  String? rememberedName(Strip strip) {
+    final known = _knownNames;
+    if (known == null ||
+        !identityPending(strip.ch, 'name') ||
+        known.addr != engine.linkIp ||
+        known.driver != engine.driver ||
+        known.model != engine.model ||
+        known.console != engine.consoleName) {
+      return null;
+    }
+    final name = known.names[strip.key]?.trim() ?? '';
+    return name.isEmpty ? null : name;
+  }
+
+  /// Only where [_busDisplayName] has nothing better than the number.
+  String? _rememberedBusName(int index) {
+    if (_busDisplayName(index) != 'BUS ${index + 1}') return null;
+    final key = 'bus/${(index + 1).toString().padLeft(2, '0')}';
+    final strip = engine.strips.where((s) => s.key == key).firstOrNull;
+    return strip == null ? null : rememberedName(strip);
+  }
+
+  @override
+  String? get rememberedMasterName {
+    if (_stripMix) {
+      final master = _mixMaster;
+      return master == null ? null : rememberedName(master);
+    }
+    final bus = _busId.startsWith('bus')
+        ? int.tryParse(_busId.substring(3))
+        : null;
+    // Linked outputs have a name of their own.
+    return bus == null || masterName != _busDisplayName(bus)
+        ? null
+        : _rememberedBusName(bus);
+  }
 
   String _mixName(_MixSend route, Strip strip) {
     final name = _readName(strip);
@@ -344,12 +438,14 @@ mixin _AppStoreStrips on _AppStoreContext {
       yield MixerBusRow(
         id: id,
         name: _mixName(route, strip),
+        remembered: rememberedName(strip),
         insert: _insertMode(route),
         sub: !engine.valueKnown(strip.ch, 'mute')
             ? 'Send master'
             : muted ? 'Send master · muted' : 'Send master · open',
         muted: muted,
         active: _busId == id,
+        kind: MixKind.of(_presetFamily(strip.ch)?['kind']),
         meter: _busMeters.putIfAbsent(id, () => ValueNotifier(double.nan)),
       );
     }
@@ -1247,12 +1343,21 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   /// Whether access is what keeps this device from [field]. [ch] below zero is
   /// the master.
-  bool controlLocked(int ch, String field) =>
-      engine.clientPolicy?.waiting != true &&
-      (ch < 0
-          ? field == 'solo' && engine.clientPolicy?.allowMain == false ||
-                faderLockedReason(ch) != null
-          : !_directEditAllowed(ch) || !_accessParamAllowed(ch, field));
+  @override
+  bool controlLocked(int ch, String field) {
+    if (engine.clientPolicy?.waiting == true) return false;
+    if (ch < 0) {
+      return field == 'solo' && engine.clientPolicy?.allowMain == false ||
+          faderLockedReason(ch) != null;
+    }
+    // The mute on the strip is the one of the mix, where it has its own.
+    final send = field == 'mute' && _mutesSend(ch)
+        ? _mixerSendLevel(ch)?.replaceFirst('_level', '_on')
+        : null;
+    return !_levelsAllowed(ch) ||
+        send != null && !_stripParamApplies(ch, send) ||
+        !_accessParamAllowed(ch, send ?? field, lasting: true);
+  }
 
   /// Why this fader cannot be moved, when access is the reason and not the
   /// mixer. [ch] below zero is the master.
@@ -1274,7 +1379,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     if (field == null) return null;
     final route = sendsOnFaders ? _mixRoute?.target : null;
     final denied =
-        !_directEditAllowed(ch) ||
+        !_levelsAllowed(ch) ||
         !sendsOnFaders && policy?.allowMainFaders == false ||
         route != null && !accessTargetAllowed(route) ||
         blockedAccess.isNotEmpty &&
@@ -1340,7 +1445,7 @@ mixin _AppStoreStrips on _AppStoreContext {
         if (s.ch == ch) m = s.muted;
       }
       return ValueNotifier(
-        sendsOnFaders
+        _mutesSend(ch)
             ? _surfaceMute(ch, _mixerSendLevel(ch)) ?? false
             : _stripMuteValue(ch, m),
       );
@@ -1364,7 +1469,7 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   bool muteConfirmed(int ch) {
     final field =
-        (sendsOnFaders ? _mixerSendLevel(ch) : null)?.replaceFirst(
+        (_mutesSend(ch) ? _mixerSendLevel(ch) : null)?.replaceFirst(
           '_level',
           '_on',
         ) ??
@@ -1421,7 +1526,7 @@ mixin _AppStoreStrips on _AppStoreContext {
         f.value = uiFader;
       }
       final m = _muteNotes[ch]!;
-      final muted = sendsOnFaders
+      final muted = _mutesSend(ch)
           ? _surfaceMute(ch, _mixerSendLevel(ch)) ?? false
           : _stripMuteValue(ch, s.muted);
       if (m.value != muted) m.value = muted;
@@ -1586,6 +1691,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     return 'BUS ${index + 1}';
   }
 
+  @override
   String _mainMixName(String target) {
     if (target == 'main') return 'Main LR';
     final family = engine.topology
@@ -1762,12 +1868,18 @@ mixin _AppStoreStrips on _AppStoreContext {
           active: _busId == 'main',
           meter: _masterMeter,
           role: MixerBusRole.main,
+          kind: MixKind.main,
         ),
       for (final b in engine.busFaders.keys.toList()..sort())
         if (_masterRowVisible('bus$b'))
           MixerBusRow(
             id: 'bus$b',
             name: _masterRowLabel('bus$b', _busDisplayName(b)),
+            remembered:
+                _masterRowLabel('bus$b', _busDisplayName(b)) ==
+                    _busDisplayName(b)
+                ? _rememberedBusName(b)
+                : null,
             sub: _masterRowStatus('bus$b', engine.busMuted[b]),
             muted: engine.busMuted[b] ?? false,
             active: _masterRowActive('bus$b'),
@@ -1776,6 +1888,7 @@ mixin _AppStoreStrips on _AppStoreContext {
               () => ValueNotifier(double.nan),
             ),
             role: MixerBusRole.aux,
+            kind: MixKind.bus,
             roleLabel: busLabel,
           ),
       ..._stripMixRows,
@@ -1791,6 +1904,7 @@ mixin _AppStoreStrips on _AppStoreContext {
               ),
               muted: engine.subgroupMuted[group] ?? false,
               active: _masterRowActive('subgroup$group'),
+              kind: MixKind.group,
               meter: _busMeters.putIfAbsent(
                 'subgroup$group',
                 () => ValueNotifier(double.nan),
@@ -1864,7 +1978,7 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   void setMute(int ch, bool muted, {bool Function()? guard}) {
     if (guard?.call() == false) return;
-    if (sendsOnFaders) {
+    if (_mutesSend(ch)) {
       _writeSurfaceMute(ch, muted, guard: guard);
       return;
     }
@@ -2131,9 +2245,16 @@ mixin _AppStoreStrips on _AppStoreContext {
     _invalidateDerived();
   }
 
+  /// The strips that the page showed last.
+  List<int> stripsOnScreen = const [];
+
   @override
   void showStrips(List<int> channels) {
-    if (!engine.shownFirst || _api is LastKnownEngine) return;
+    stripsOnScreen = channels;
+    // Every mixer loads them first. Later only some need to know.
+    final loading =
+        _api is! RemoteClientEngine && engine.loadProgress?.finished != true;
+    if (!engine.shownFirst && !loading || _api is LastKnownEngine) return;
     final shown = '${engine.clientId}:${channels.join(',')}';
     if (shown == engine.shownStrips) return;
     engine.shownStrips = shown;

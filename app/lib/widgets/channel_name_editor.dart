@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -55,6 +56,19 @@ class ChannelColorChip extends StatelessWidget {
   }
 }
 
+/// Says that an own name or color ended the link of a strip to its source.
+void showSourceNameEnded(BuildContext context, ChannelNameStore store,
+        ChannelNameTarget target) =>
+    showConsoleNotice(
+        context,
+        ConsoleNotice(
+            '${_identityLabel(target)} no longer follows its source.',
+            icon: Icons.link_off,
+            action: store.canFollowSourceName(target) ? 'Undo' : null,
+            onAction: store.canFollowSourceName(target)
+                ? () => store.followSourceName(target, true)
+                : null));
+
 /// Whether taps on the mute of the strip are kept off.
 typedef MuteLock = ({bool Function() locked, Future<void> Function() toggle});
 
@@ -64,6 +78,7 @@ Future<void> showChannelNameEditor(
     bool icons = false,
     bool colors = false,
     VoidCallback? onOpen,
+    VoidCallback? onChoose,
     MuteLock? muteLock}) {
   final processing = store is ChannelClipboardStore
       ? (store as ChannelClipboardStore).captureChannelProcessingTarget(target)
@@ -89,7 +104,7 @@ Future<void> showChannelNameEditor(
     (_) => _NameEditor(
         store: store, target: target, presets: presets, processing: processing, icons: icons,
         colors: colors,
-        onOpen: onOpen, muteLock: muteLock),
+        onOpen: onOpen, onChoose: onChoose, muteLock: muteLock),
     anchorBounds: anchorBounds,
   );
 }
@@ -117,6 +132,9 @@ class _NameEditor extends StatefulWidget {
 
   /// Opens the EQ and dynamics of this channel, where they are not shown yet.
   final VoidCallback? onOpen;
+
+  /// Starts to choose several channels with this one.
+  final VoidCallback? onChoose;
   final ChannelNameTarget target;
   final List<ProcessorPresetTarget> presets;
   final ChannelProcessingTarget? processing;
@@ -124,6 +142,7 @@ class _NameEditor extends StatefulWidget {
   const _NameEditor({
     required this.store,
     this.onOpen,
+    this.onChoose,
     this.muteLock,
     required this.icons,
     required this.colors,
@@ -152,6 +171,27 @@ class _NameEditorState extends State<_NameEditor> {
   void initState() {
     super.initState();
     if (widget.colors) _readColor();
+    _sourceNameChanged();
+    widget.store.addListener(_sourceNameChanged);
+  }
+
+  /// The switch stays in reach once it was on. The name in the field follows
+  /// the mixer until somebody types.
+  bool _followed = false;
+  late String _shownName = widget.target.name ?? '';
+
+  void _sourceNameChanged() {
+    final store = widget.store;
+    if (store.followsSourceName(widget.target) == true) _followed = true;
+    if (!_followed || _pending) return;
+    final now = store.captureNameTarget(widget.target.channel);
+    final name = now?.name;
+    if (now?.key != widget.target.key || name == null || name == _shownName) {
+      return;
+    }
+    final untouched = _text.text == _shownName;
+    _shownName = name;
+    if (untouched) _text.text = name;
   }
 
   void _readColor() {
@@ -160,10 +200,9 @@ class _NameEditorState extends State<_NameEditor> {
   }
 
   int _pageVersion = 0;
-  bool _backward = false;
   String? _assignmentPendingId, _assignmentErrorId, _assignmentFailure;
   bool _pending = false, _clipboardActive = false;
-  bool _colorSent = false, _statusError = false;
+  bool _statusError = false;
   String? _nameError, _status;
   String _infoTitle = '', _infoText = '';
   String _confirmTitle = '', _confirmText = '', _confirmAction = '';
@@ -182,6 +221,10 @@ class _NameEditorState extends State<_NameEditor> {
   List<ProcessorPreset> _library = const [];
   GlobalKey<ChannelPresetPanelState>? _panel;
 
+  /// How high the rows of the first page are. The pages behind them are as high
+  /// as that one, so the title stays where it is.
+  double? _rows;
+
   _ChannelPage get _page => _history.last;
   InputProcessorPresetStore get _presetStore =>
       widget.store as InputProcessorPresetStore;
@@ -190,10 +233,10 @@ class _NameEditorState extends State<_NameEditor> {
 
   void _go(_ChannelPage page) {
     if (_pending) return;
-    FocusScope.of(context).unfocus();
+    dropFieldFocus(context);
     setState(() {
       _status = null;
-      _transition(backward: false);
+      _pageVersion++;
       _history.add(page);
     });
   }
@@ -208,20 +251,15 @@ class _NameEditorState extends State<_NameEditor> {
       _resolveConfirmation(false);
       return;
     }
-    FocusScope.of(context).unfocus();
+    dropFieldFocus(context);
     setState(() {
       _popPage();
       _status = null;
     });
   }
 
-  void _transition({required bool backward}) {
-    _backward = backward;
-    _pageVersion++;
-  }
-
   void _popPage() {
-    _transition(backward: true);
+    _pageVersion++;
     _history.removeLast();
   }
 
@@ -284,6 +322,7 @@ class _NameEditorState extends State<_NameEditor> {
 
   @override
   void dispose() {
+    widget.store.removeListener(_sourceNameChanged);
     if (_clipboardActive) _clipboardStore.cancelChannelProcessing();
     _confirmation?.complete(false);
     _text.dispose();
@@ -306,9 +345,11 @@ class _NameEditorState extends State<_NameEditor> {
     return widget.store.nameEditError(target);
   }
 
+  bool get _nameTouched => _text.text != _shownName;
+
   bool get _canRename =>
       !_pending &&
-      _text.text != widget.target.name &&
+      _nameTouched &&
       _nameUnavailable == null &&
       (widget.store.nameByteLimit == null ||
           utf8.encode(_text.text).length <= widget.store.nameByteLimit!);
@@ -319,10 +360,14 @@ class _NameEditorState extends State<_NameEditor> {
           setState(() => _nameError = unavailable);
           return;
         }
+        final followed = widget.store.followsSourceName(widget.target) == true;
         final error =
             await widget.store.renameChannel(widget.target, _text.text);
         if (!mounted) return;
         if (error == null) {
+          if (followed) {
+            showSourceNameEnded(context, widget.store, widget.target);
+          }
           Navigator.pop(context);
         } else {
           setState(() => _nameError = error);
@@ -342,22 +387,34 @@ class _NameEditorState extends State<_NameEditor> {
   Future<void> _applyAppearance() => _run(() async {
         final value = _appearanceValue;
         if (value == null) return;
+        void done() {
+          if (widget.colors) {
+            Navigator.pop(context);
+          } else {
+            setState(_popPage);
+          }
+        }
+
         final reason = _appearanceError;
         if (reason != null) {
           _message(reason, error: true);
           return;
         }
+        if (value == widget.store.colorForChannel(widget.target)) {
+          done();
+          return;
+        }
+        final followed = widget.store.followsSourceName(widget.target) == true;
         final error = await widget.store.colorChannel(widget.target, value);
         if (!mounted) return;
+        if (error == null && followed) {
+          showSourceNameEnded(context, widget.store, widget.target);
+        }
         if (error != null) {
+          _readColor();
           _message(error, error: true);
-        } else if (widget.colors) {
-          Navigator.pop(context);
         } else {
-          setState(() {
-            _colorSent = true;
-            _popPage();
-          });
+          done();
         }
       });
 
@@ -586,7 +643,7 @@ class _NameEditorState extends State<_NameEditor> {
       if (error != null) {
         _message(error, error: true);
       } else {
-        FocusScope.of(context).unfocus();
+        dropFieldFocus(context);
         setState(() {
           _popPage();
           if (_page == _ChannelPage.preset) _history.removeLast();
@@ -651,24 +708,28 @@ class _NameEditorState extends State<_NameEditor> {
     _report(_presetStore.copyInputProcessor(_presetTarget!), 'Processor copied.');
   }
 
+  /// The place of every icon, color and picture at the start of a row.
+  Widget _mark(Widget mark) => SizedBox.square(
+      dimension: AppDesign.iconSize,
+      child: IconTheme.merge(
+          data: const IconThemeData(size: AppDesign.iconSize), child: mark));
+
   Widget _option(String label, IconData icon, VoidCallback? action,
-      {String? reason, Widget? leading, bool navigates = true}) {
-    return Padding(
-        padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-        child: Row(children: [
+      {String? reason, Widget? leading, bool navigates = true,
+      bool section = true}) {
+    return ConsoleKey(
+        section: section,
+        height: section ? null : AppDesign.controlHeight,
+        width: double.infinity,
+        label: label,
+        unavailableReason: reason,
+        onPressed: _pending || reason != null ? null : action,
+        glyph: Row(spacing: AppDesign.spaceMd, children: [
+          _mark(leading ?? Icon(icon)),
           Expanded(
-              child: ConsoleNavigationTile(
-                  label: label,
-                  leading: leading ?? Icon(icon),
-                  showChevron: reason == null && navigates,
-                  onTap: _pending || reason != null ? null : action)),
-          if (reason != null) ...[
-            const SizedBox(width: AppDesign.spaceSm),
-            ConsoleIconButton(
-                label: 'Why is $label unavailable?',
-                onPressed: _pending ? null : () => _info(label, reason),
-                child: const Icon(Icons.info_outline)),
-          ],
+              child: ConsoleShrink(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis))),
+          if (reason == null && navigates)
+            const ConsoleEndIcon(Icons.chevron_right),
         ]));
   }
 
@@ -677,73 +738,130 @@ class _NameEditorState extends State<_NameEditor> {
     final target = widget.target;
     final limit = widget.store.nameByteLimit;
     final bytes = limit == null ? 0 : utf8.encode(_text.text).length;
-    final tooLong = limit != null && bytes > limit;
-    final nameUnavailable = _pending ? null : _nameUnavailable;
+    final left = limit == null ? null : limit - bytes;
+    final canName = widget.store.canChange(target, 'name');
+    final nameUnavailable = _pending || !canName ? null : _nameUnavailable;
     final colorChoices = widget.store.colorsForChannel(target);
-    final colorError = widget.store.colorEditError(target) ??
-        (colorChoices.isEmpty
-            ? 'This channel has no advertised color choices.'
-            : null);
+    final colorError = widget.store.colorEditError(target);
     final iconError = widget.store.iconEditError(target);
     final artwork = widget.store.resolveChannelIcon(target);
     final color = colorChoices
         .where((c) => c.value == widget.store.colorForChannel(target))
         .firstOrNull;
     final assignments = widget.store.assignmentsForChannel(target);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      TextField(
-          controller: _text,
-          autocorrect: false,
-          enableSuggestions: false,
-          enabled: !_pending && nameUnavailable == null,
-          style: AppDesign.type(AppDesign.sectionTitle, color: p.text),
-          decoration: InputDecoration(
-              labelText: 'Channel name',
-              helperText: ' ',
-              errorText: _nameError ?? nameUnavailable,
-              suffixText: limit == null ? null : '$bytes/$limit B',
-              suffixStyle: AppDesign.type(AppDesign.smallLabel,
-                  color: tooLong ? p.mute : p.mutedText),
-              errorMaxLines: 4,
-              suffixIcon: widget.store.nameCanBeEmpty(target)
-                  ? ConsoleIconButton(
-                      label: 'Use default name',
-                      onPressed: _pending ||
-                              nameUnavailable != null ||
-                              _text.text.isEmpty
-                          ? null
-                          : () {
-                              _text.clear();
-                              _nameChanged();
-                            },
-                      child: const Icon(Icons.restart_alt))
-                  : null),
-          onChanged: (_) => _nameChanged(),
-          onSubmitted: (_) {
-            if (_canRename) _rename();
-          }),
-      const SizedBox(height: AppDesign.spaceMd),
-      _option(_colorSent ? 'Color, sent' : 'Color', Icons.palette_outlined,
-          () => _appearance(false),
-          reason: colorError,
-          leading: color == null || color.rgb == null && !color.inverted
-              ? null
-              : ChannelColorChip(color)),
-      _option('Icon', Icons.image_outlined, () => _appearance(true),
+    final name = [
+      if (_followed)
+        ConsolePreferenceRow(
+            label: 'Follow source name',
+            trailing: ConsoleToggle(
+              label: 'Follow source name',
+              value: widget.store.followsSourceName(target) == true,
+              onChanged: _pending || !widget.store.canFollowSourceName(target)
+                  ? null
+                  : (on) => widget.store.followSourceName(target, on))),
+      if (canName || _text.text.isNotEmpty) ConsoleSectionRow(children: [
+        Expanded(
+            child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+                child: Row(spacing: AppDesign.spaceMd, children: [
+                  _mark(Icon(canName
+                      ? Icons.edit_outlined
+                      : Icons.label_outline)),
+                  Expanded(
+                      child: Semantics(
+                          label: 'Channel name',
+                          child: TextField(
+                              controller: _text,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              enabled: canName && !_pending && nameUnavailable == null,
+                              style: AppDesign.type(AppDesign.controlLabel,
+                                  color: p.text, weight: FontWeight.w600),
+                              decoration: InputDecoration(
+                                  hintText: widget.store.nameCanBeEmpty(target)
+                                      ? 'Default name'
+                                      : 'Channel name',
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                      vertical: AppDesign.spaceMd),
+                                  filled: false,
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  focusedBorder: InputBorder.none,
+                                  disabledBorder: InputBorder.none),
+                              onChanged: (_) => _nameChanged(),
+                              onSubmitted: (_) {
+                                if (_canRename) _rename();
+                              }))),
+                  // Only where it matters.
+                  if (canName && left != null && left <= 3)
+                    Text(left < 0 ? '${-left} too long' : '$left left',
+                        style: AppDesign.type(AppDesign.smallLabel,
+                            color: left < 0
+                                ? p.readable(p.mute)
+                                : p.mutedText)),
+                ]))),
+        if (canName && _nameTouched) ...[
+          ConsoleIconKey(
+              label: 'Undo',
+              icon: Icons.undo,
+              onPressed: _pending
+                  ? null
+                  : () {
+                      _text.text = _shownName;
+                      _nameChanged();
+                    }),
+          ConsoleIconKey(
+              label: 'Rename channel',
+              icon: Icons.check,
+              foreground: _canRename ? p.accent : null,
+              onPressed: _canRename ? _rename : null),
+        ],
+      ]),
+    ];
+    final rows = [
+      if (colorChoices.isNotEmpty && widget.store.canChange(target, 'color'))
+        _option('Color', Icons.palette_outlined,
+            () => _appearance(false),
+            reason: colorError,
+            leading: color == null || color.rgb == null && !color.inverted
+                ? null
+                : ChannelColorChip(color)),
+      if (widget.store.canChange(target, 'icon'))
+        _option('Icon', Icons.image_outlined, () => _appearance(true),
           reason: iconError,
           leading: artwork.selection.kind == ChannelIconKind.none
               ? null
-              : SizedBox.square(dimension: AppDesign.space2xl,
-                    child: ChannelIconArtwork(artwork))),
+              : ChannelIconArtwork(artwork,
+                  color: iconError == null ? p.text : p.disabledText)),
       if (assignments.isNotEmpty)
         _option('Quick Assign', Icons.playlist_add_check,
             () => _go(_ChannelPage.assign)),
-      if (widget.muteLock case final lock?)
+      if (widget.muteLock case final lock?
+          when widget.store.canChange(target, 'mute'))
         _option(lock.locked() ? 'Unlock mute' : 'Lock mute',
             lock.locked() ? Icons.lock : Icons.lock_open,
             () => _run(lock.toggle),
             navigates: false),
-      _option('More', Icons.more_horiz, () => _go(_ChannelPage.more)),
+      if (widget.onChoose case final choose?)
+        _option('Several channels', Icons.checklist, () {
+          Navigator.pop(context);
+          choose();
+        }, navigates: false),
+      if (_moreRows().isNotEmpty)
+        _option('More', Icons.more_horiz, () => _go(_ChannelPage.more)),
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (name.isNotEmpty) ConsoleSections(children: name),
+      if (name.isNotEmpty && rows.isNotEmpty)
+        const SizedBox(height: AppDesign.spaceMd),
+      if (rows.isNotEmpty) ConsoleSections(children: rows),
+      // Below the rows, so that none of them moves.
+      if (_nameError ?? nameUnavailable case final error?)
+        Padding(
+            padding: AppDesign.panelPadding,
+            child: ConsoleText(error, tone: ConsoleTextTone.warning)),
     ]);
   }
 
@@ -763,31 +881,39 @@ class _NameEditorState extends State<_NameEditor> {
     final choices = _appearanceChoices;
     final error = _appearanceError;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Wrap(
-          spacing: AppDesign.spaceSm,
-          runSpacing: AppDesign.spaceSm,
-          children: [
+      LayoutBuilder(builder: (context, box) {
+        const gap = AppDesign.spaceSm;
+        final columns = ((box.maxWidth + gap) / (AppDesign.controlHeight + gap))
+            .floor()
+            .clamp(1, 99);
+        final size = (box.maxWidth + gap) / columns - gap;
+        return Wrap(spacing: gap, runSpacing: gap, children: [
             for (final c in choices)
               _swatch(
+                  size: size,
                   label: c.label,
                   selected: _appearanceValue == c.value,
                   onTap: _pending || error != null
                       ? null
                       : () {
                           setState(() => _appearanceValue = c.value);
-                          if (widget.colors) _applyAppearance();
+                          _applyAppearance();
                         },
                   color: _colorFill(c, p),
-                  child: _colorGlyph(c, p, AppDesign.controlHeight)),
-          ]),
+                  child: _colorGlyph(c, p, size)),
+          ]);
+      }),
       const SizedBox(height: AppDesign.spaceMd),
       Text(
           error ??
-              choices
-                  .where((c) => c.value == _appearanceValue)
-                  .firstOrNull
-                  ?.label ??
-              'Choose a color',
+              [
+                choices
+                        .where((c) => c.value == _appearanceValue)
+                        .firstOrNull
+                        ?.label ??
+                    'Choose a color',
+                if (_colorContext?.paired == true) 'both channels',
+              ].join(', '),
           style: AppDesign.type(AppDesign.body, color: p.mutedText)),
     ]);
   }
@@ -800,7 +926,7 @@ class _NameEditorState extends State<_NameEditor> {
         onChanged: (_) => setState(() => _allIcons = false),
         decoration: InputDecoration(
           hintText: 'Search icons',
-          prefixIcon: const Icon(Icons.search),
+          prefixIcon: const ConsoleSearchIcon(),
           suffixIcon: _iconSearch.text.isEmpty
               ? null
               : ConsoleIconButton(
@@ -813,6 +939,7 @@ class _NameEditorState extends State<_NameEditor> {
 
   /// Selectable color or icon tile with its own selected outline.
   Widget _swatch({
+    required double size,
     required String label,
     required bool selected,
     required VoidCallback? onTap,
@@ -830,8 +957,8 @@ class _NameEditorState extends State<_NameEditor> {
                 onTap: onTap,
                 borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
                 child: Container(
-                    width: AppDesign.controlHeight,
-                    height: AppDesign.controlHeight,
+                    width: size,
+                    height: size,
                     padding: const EdgeInsets.all(AppDesign.spaceXs),
                     decoration: BoxDecoration(
                         color: color,
@@ -894,9 +1021,7 @@ class _NameEditorState extends State<_NameEditor> {
         ),
       );
     }
-    return Padding(
-      padding: const EdgeInsets.only(right: AppDesign.spaceSm),
-      child: LayoutBuilder(builder: (context, box) {
+    return LayoutBuilder(builder: (context, box) {
         const gap = AppDesign.spaceXs;
         final min = ConsoleDensity.of(context).largeTargets
             ? AppDesign.controlHeight : AppDesign.touchTarget;
@@ -905,7 +1030,7 @@ class _NameEditorState extends State<_NameEditor> {
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (error != null || missing)
             Text(error ?? resolved.reason ?? 'Icon unavailable',
-                style: AppDesign.type(AppDesign.body, color: p.mute)),
+                style: AppDesign.type(AppDesign.body, color: p.readable(p.mute))),
           if (matches.isEmpty && imported.isEmpty)
             const Center(child: Text('No matching icons')),
           Wrap(spacing: gap, runSpacing: gap, children: [
@@ -927,8 +1052,7 @@ class _NameEditorState extends State<_NameEditor> {
             ]),
           ],
         ]);
-      }),
-    );
+      });
   }
 
   Widget _iconActions() {
@@ -992,14 +1116,12 @@ class _NameEditorState extends State<_NameEditor> {
                   : Icon(
                       failed
                           ? Icons.error_outline
-                          : unavailable != null
-                              ? Icons.lock_outline
-                              : selected
-                                  ? Icons.check_circle
-                                  : Icons.circle_outlined,
+                          : selected
+                              ? Icons.check_circle
+                              : Icons.circle_outlined,
                       size: AppDesign.removeIconSize,
                       color: failed
-                          ? p.mute
+                          ? p.readable(p.mute)
                           : selected
                               ? p.selectedLine
                               : p.mutedText);
@@ -1034,11 +1156,7 @@ class _NameEditorState extends State<_NameEditor> {
                             }
                           : null,
                       child: ExcludeSemantics(
-                          child: AnimatedContainer(
-                              duration: MediaQuery.disableAnimationsOf(context)
-                                  ? Duration.zero
-                                  : const Duration(milliseconds: 120),
-                              curve: Curves.easeOutCubic,
+                          child: Container(
                               decoration: BoxDecoration(
                                   color: selected
                                       ? p.selectionFill
@@ -1049,7 +1167,7 @@ class _NameEditorState extends State<_NameEditor> {
                                   border: Border.all(
                                       width: 2,
                                       color: failed
-                                          ? p.mute
+                                          ? p.readable(p.mute)
                                           : selected
                                               ? p.selectedLine
                                               : p.line)),
@@ -1095,7 +1213,9 @@ class _NameEditorState extends State<_NameEditor> {
         ]);
       });
 
-  Widget _morePage() {
+  Widget _morePage() => ConsoleSections(children: _moreRows());
+
+  List<Widget> _moreRows() {
     final target = widget.target;
     final partner = widget.store.linkPartnerForChannel(target);
     final peer = partner == null ? null : widget.store.captureNameTarget(partner);
@@ -1107,36 +1227,38 @@ class _NameEditorState extends State<_NameEditor> {
     final linkError = widget.store.linkEditError(target);
     final processing = widget.processing;
     final selection = _iconSelection;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    return [
       if (widget.presets.isNotEmpty)
         _option('Presets', Icons.library_music_outlined,
             () => _go(_ChannelPage.presets)),
-      if (selection.kind != ChannelIconKind.followProvider)
+      if (selection.kind != ChannelIconKind.followProvider &&
+          widget.store.canChange(target, 'icon') &&
+          widget.store.nativeIconEditError(target, selection) == null)
         _option('Send icon to mixer', Icons.upload_outlined,
             () => _sendIcon(selection),
-            reason: widget.store.nativeIconEditError(target, selection),
             navigates: false),
-      _option(label, Icons.link, () => _link(linked != true),
-          reason: linkError,
-          leading: Icon(linked == true ? Icons.link : Icons.link_off,
-              size: AppDesign.iconSize)),
+      if (widget.store.canChange(target, 'link'))
+        _option(label, Icons.link, () => _link(linked != true),
+            reason: linkError,
+            leading: Icon(linked == true ? Icons.link : Icons.link_off)),
       if (processing != null) ...[
-        const SizedBox(height: AppDesign.spaceSm),
-        Row(children: [
-          const Expanded(child: Text('Processing clipboard')),
-          ConsoleIconButton(
+        ConsoleSectionRow(children: [
+          Expanded(
+              child: _option(
+                  'Copy processing', Icons.copy_outlined, _copyProcessing,
+                  reason: _clipboardStore.channelProcessingError(processing),
+                  navigates: false)),
+          ConsoleIconKey(
               label: 'About processing clipboard',
-              onPressed: _pending ? null : _clipboardInfo,
-              child: const Icon(Icons.info_outline)),
+              icon: Icons.info_outline,
+              onPressed: _pending ? null : _clipboardInfo),
         ]),
-        _option('Copy processing', Icons.copy_outlined, _copyProcessing,
-            reason: _clipboardStore.channelProcessingError(processing),
-            navigates: false),
-        _option('Paste processing', Icons.content_paste, _pasteProcessing,
+        if (_clipboardStore.channelProcessingCopied(processing))
+          _option('Paste processing', Icons.content_paste, _pasteProcessing,
             reason: _clipboardStore.channelProcessingError(processing,
                 paste: true)),
       ],
-    ]);
+    ];
   }
 
   Widget _libraryPage() {
@@ -1144,36 +1266,47 @@ class _NameEditorState extends State<_NameEditor> {
     final error = _presetStore.presetTargetError(target);
     final pasteError = error ?? _presetStore.processorPasteError(target);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _option('Save current', Icons.add, () => _editPresetName(),
-          reason: error),
-      _option('Copy processor', Icons.copy_outlined, _copyProcessor,
-          reason: error, navigates: false),
-      _option('Paste processor', Icons.content_paste, _reviewProcessor,
-          reason: pasteError),
-      if (_libraryLoaded && _library.isEmpty)
+      ConsoleKeys(columns: 2, children: [
+      _option('Save', Icons.add, () => _editPresetName(),
+          reason: error, navigates: false, section: false),
+      if (error == null)
+        _option('Reload', Icons.refresh, () => _run(_reloadLibrary),
+            navigates: false, section: false),
+      _option('Copy', Icons.copy_outlined, _copyProcessor,
+          reason: error, navigates: false, section: false),
+      if (_presetStore.inputProcessorCopied(target))
+        _option('Paste', Icons.content_paste, _reviewProcessor,
+            reason: pasteError, navigates: false, section: false),
+      ]),
+      const SizedBox(height: AppDesign.spaceMd),
+      if (_library.isNotEmpty) const ConsolePopoverTitle('Saved'),
+      if (_library.isNotEmpty)
+        ConsoleSections(children: [
+          for (final preset in _library)
+            _option(preset.name, Icons.tune, () {
+              _preset = preset;
+              _go(_ChannelPage.preset);
+            }),
+        ])
+      else if (_libraryLoaded)
         const Padding(
             padding: AppDesign.panelPadding,
             child: Text('No user presets saved.')),
-      for (final preset in _library)
-        _option(preset.name, Icons.tune, () {
-          _preset = preset;
-          _go(_ChannelPage.preset);
-        }),
-      if (error == null)
-        ConsoleButton(
-            label: 'Reload',
-            onPressed: _pending ? null : () => _run(_reloadLibrary)),
     ]);
   }
 
-  Widget _presetPage(String? error) => Column(children: [
+  Widget _presetPage(String? error) =>
+      Column(spacing: AppDesign.spaceSm, children: [
         _option('Recall', Icons.settings_backup_restore,
             () => _reviewProcessor(_preset!),
-            reason: error),
-        _option('Rename', Icons.edit_outlined,
-            () => _editPresetName(preset: _preset),
-            reason: error),
-        _option('Delete', Icons.delete_outline, _deletePreset, reason: error),
+            reason: error, section: false),
+        ConsoleKeys(columns: 2, children: [
+          _option('Rename', Icons.edit_outlined,
+              () => _editPresetName(preset: _preset),
+              reason: error, navigates: false, section: false),
+          _option('Delete', Icons.delete_outline, _deletePreset,
+              reason: error, navigates: false, section: false),
+        ]),
       ]);
 
   Widget _body() => switch (_page) {
@@ -1182,7 +1315,7 @@ class _NameEditorState extends State<_NameEditor> {
         _ChannelPage.icon => _iconPage(),
         _ChannelPage.assign => _assignPage(),
         _ChannelPage.more => _morePage(),
-        _ChannelPage.presets => Column(children: [
+        _ChannelPage.presets => ConsoleSections(children: [
             if (widget.store case final ChannelPresetStore library)
               if (widget.processing case final processing?)
                 _option('Channel presets', Icons.bookmarks_outlined,
@@ -1285,27 +1418,6 @@ class _NameEditorState extends State<_NameEditor> {
 
   Widget? _footer() {
     switch (_page) {
-      case _ChannelPage.overview:
-        return ConsoleButton(
-            label: 'Rename channel',
-            variant: ConsoleButtonVariant.primary,
-            size: ConsoleButtonSize.regular,
-            onPressed: _canRename ? _rename : null);
-      case _ChannelPage.color:
-        if (widget.colors) return null;
-        final current = widget.store.colorForChannel(widget.target);
-        final paired = _colorContext?.paired == true;
-        return ConsoleButton(
-            label: paired ? 'Apply to pair' : 'Apply',
-            icon: paired ? Icons.link : null,
-            variant: ConsoleButtonVariant.primary,
-            size: ConsoleButtonSize.regular,
-            onPressed: !_pending &&
-                    _appearanceError == null &&
-                    _appearanceValue != current &&
-                    _appearanceChoices.any((c) => c.value == _appearanceValue)
-                ? _applyAppearance
-                : null);
       case _ChannelPage.icon:
         return _iconActions();
       case _ChannelPage.presetName:
@@ -1348,22 +1460,32 @@ class _NameEditorState extends State<_NameEditor> {
       builder: (context, _) {
         final p = ConsolePalette.of(context);
         final pageKey = ValueKey(_pageVersion);
-        final direction = _backward ? -1.0 : 1.0;
-        final duration = MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 180);
+        final overview = _page == _ChannelPage.overview;
+        final rows = _rows;
+        Widget inset(Widget child) => Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+            child: child);
+        final height = widget.icons || widget.colors
+            ? AppDesign.controlHeight * 7 + AppDesign.space2xl
+            : rows == null
+                ? null
+                : AppDesign.panelPadding.vertical +
+                    AppDesign.controlHeight +
+                    AppDesign.spaceSm +
+                    // A page with keys of its own needs some room for them.
+                    (overview ? rows : math.max(rows, AppDesign.touchTarget * 5));
         return PopScope(
             canPop: !_pending && !_clipboardActive,
             child: SizedBox(
-                height: _page == _ChannelPage.icon || widget.colors
-                    ? AppDesign.controlHeight * 7 + AppDesign.space2xl
-                    : 450,
+                height: height,
                 child: Padding(
-                    padding: AppDesign.panelPadding,
+                    padding: const EdgeInsets.symmetric(
+                        vertical: AppDesign.spaceMd),
                     child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          SizedBox(
+                          inset(SizedBox(
                               height: AppDesign.controlHeight,
                               child: Row(children: [
                                 if (_history.length > 1) ...[
@@ -1375,22 +1497,24 @@ class _NameEditorState extends State<_NameEditor> {
                                           child:
                                               const Icon(Icons.arrow_back))),
                                   const SizedBox(width: AppDesign.spaceSm),
-                                ],
+                                ] else if (overview)
+                                  // Over the icons of the rows.
+                                  const SizedBox(width: AppDesign.spaceMd),
                                 Expanded(
-                                    child: Text(_title,
+                                    child: ConsoleShrink(child: Text(_title,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: AppDesign.type(
                                             AppDesign.sectionTitle,
                                             color: p.text,
-                                            weight: FontWeight.w600))),
+                                            weight: FontWeight.w600)))),
                                 if (_page == _ChannelPage.icon &&
                                     _iconSearch.text.trim().isEmpty) ...[
                                   const SizedBox(width: AppDesign.spaceSm),
                                   ConsoleButton(
                                     label: _allIcons ? 'Common' : 'All icons',
                                     onPressed: _pending ? null : () {
-                                      FocusScope.of(context).unfocus();
+                                      dropFieldFocus(context);
                                       setState(() => _allIcons = !_allIcons);
                                     },
                                   ),
@@ -1419,45 +1543,22 @@ class _NameEditorState extends State<_NameEditor> {
                                             ? null
                                             : () => Navigator.pop(context),
                                         child: const Icon(Icons.close))),
-                              ])),
+                              ]))),
                           const SizedBox(height: AppDesign.spaceSm),
-                          if (_page == _ChannelPage.icon) _iconSearchField(),
-                          Expanded(
+                          if (_page == _ChannelPage.icon) inset(_iconSearchField()),
+                          Flexible(
+                              fit: height == null ? FlexFit.loose : FlexFit.tight,
                               child: ClipRect(
-                                  child: AnimatedSwitcher(
-                            duration: duration,
-                            reverseDuration: duration,
-                            switchInCurve: Curves.easeOutCubic,
-                            switchOutCurve: Curves.easeInCubic,
-                            layoutBuilder: (current, previous) => Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  ...previous,
-                                  ?current
-                                ]),
-                            transitionBuilder: (child, animation) {
-                              final incoming = child.key == pageKey;
-                              final offset = Offset(
-                                  (incoming ? direction : -direction) * .08, 0);
-                              return IgnorePointer(
-                                  ignoring: !incoming,
-                                  child: ExcludeSemantics(
-                                      excluding: !incoming,
-                                      child: FadeTransition(
-                                          opacity: animation,
-                                          child: SlideTransition(
-                                              position: Tween<Offset>(
-                                                      begin: offset,
-                                                      end: Offset.zero)
-                                                  .animate(animation),
-                                              child: child))));
-                            },
-                            child: _ChannelPageContents(
+                                  child: _ChannelPageContents(
                                 key: pageKey,
                                 scrollKey: _allIcons ? null : _iconSearch.text,
                                 body: _body(),
                                 footer: _footer(),
-                                status: _pending
+                                onRows: overview
+                                    ? (rows) => _rows ??= rows
+                                    : null,
+                                // Rows stay whole while a change is on its way.
+                                status: _pending && !overview
                                     ? (_readingPair
                                         ? 'Checking pair…'
                                         : _page == _ChannelPage.assign
@@ -1467,14 +1568,12 @@ class _NameEditorState extends State<_NameEditor> {
                                 statusError: _statusError && !_pending,
                                 onCancel: _clipboardActive && _pending
                                     ? _clipboardStore.cancelChannelProcessing
-                                    : null),
-                          ))),
+                                    : null))),
                         ]))));
       });
 }
 
-/// Each transitioning page keeps its own scroll position/controller until its
-/// outgoing animation finishes. No controller is attached to two viewports.
+/// Each page has a scroll position of its own.
 class _ChannelPageContents extends StatefulWidget {
   final Widget body;
   final String? scrollKey;
@@ -1482,6 +1581,9 @@ class _ChannelPageContents extends StatefulWidget {
   final String? status;
   final bool statusError;
   final VoidCallback? onCancel;
+
+  /// Told how high the body is, where the panel is made to fit it.
+  final ValueChanged<double>? onRows;
   const _ChannelPageContents({
     super.key,
     required this.body,
@@ -1490,6 +1592,7 @@ class _ChannelPageContents extends StatefulWidget {
     this.status,
     required this.statusError,
     this.onCancel,
+    this.onRows,
   });
   @override
   State<_ChannelPageContents> createState() => _ChannelPageContentsState();
@@ -1514,28 +1617,51 @@ class _ChannelPageContentsState extends State<_ChannelPageContents> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Expanded(
+    final status = widget.status;
+    final below = status != null || widget.onCancel != null || widget.footer != null;
+    return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+      Flexible(
+          fit: widget.onRows == null ? FlexFit.tight : FlexFit.loose,
           child: Scrollbar(
               thumbVisibility: true,
               controller: _scroll,
-              child: SingleChildScrollView(
-                  controller: _scroll,
-                  padding: const EdgeInsets.only(
-                      top: AppDesign.spaceSm, bottom: AppDesign.spaceXs),
-                  child: widget.body))),
-      const SizedBox(height: AppDesign.spaceXs),
-      ConsoleStatusLine(widget.status,
-          tone: widget.statusError
-              ? ConsoleTextTone.warning
-              : ConsoleTextTone.muted),
+              child: NotificationListener<ScrollMetricsNotification>(
+                  onNotification: (note) {
+                    if (note.depth == 0) {
+                      widget.onRows?.call(note.metrics.extentTotal);
+                    }
+                    return false;
+                  },
+                  child: SingleChildScrollView(
+                      controller: _scroll,
+                      // The bar of the list lies in the margin.
+                      padding: EdgeInsets.fromLTRB(
+                          AppDesign.spaceMd,
+                          AppDesign.spaceSm,
+                          AppDesign.spaceMd,
+                          below ? AppDesign.spaceXs : 0),
+                      child: widget.body)))),
+      if (status != null) ...[
+        const SizedBox(height: AppDesign.spaceXs),
+        ConsoleStatusLine(status,
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+            tone: widget.statusError
+                ? ConsoleTextTone.warning
+                : ConsoleTextTone.muted),
+      ],
       if (widget.onCancel != null)
-        ConsoleButton(
-            label: 'Cancel operation', onPressed: widget.onCancel)
+        Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+            child: ConsoleButton(
+                label: 'Cancel operation', onPressed: widget.onCancel))
       else if (widget.footer != null) ...[
         const SizedBox(height: AppDesign.spaceXs),
-        ConstrainedBox(
+        Container(
             constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
             child: widget.footer),
       ],
     ]);

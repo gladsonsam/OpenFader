@@ -83,14 +83,18 @@ class ShellPersonalMixStore implements PersonalMixStore {
   @override
   String? get unavailableReason {
     if (!_app.engine.connected || _app.transportError.isNotEmpty) {
-      return 'Connect to a mixer to choose a monitor mix.';
+      return 'Connect a mixer first';
     }
-    if (!_app.engine.capsReady) return 'Waiting for mixer controls.';
-    if (choices.isEmpty) {
-      return 'No monitor sends are available with the current mixer and access limits.';
-    }
+    if (!_app.engine.capsReady || choices.isEmpty) return 'Loading the mixes';
     return null;
   }
+
+  @override
+  bool get none =>
+      _app.engine.connected &&
+      _app.engine.capsReady &&
+      _app.engine.loadProgress?.finished != false &&
+      choices.isEmpty;
 
   bool enter(MonitorChoice choice) {
     if (active || !choices.contains(choice)) return false;
