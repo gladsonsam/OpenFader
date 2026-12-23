@@ -2048,6 +2048,11 @@ class EngineState {
         ];
         return true;
       case 'info':
+        // A mixer that knows its model at once sends it before its first
+        // state, which would clear it again.
+        if (e['driver'] case final String next when _waitingForEpochDriver) {
+          _acceptDriver(next);
+        }
         model = e['model'] as String? ?? model;
         // A later read that found no name does not make this another mixer.
         if (e['console_name'] case final String name when name.isNotEmpty) {
