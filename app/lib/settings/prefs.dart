@@ -727,16 +727,55 @@ class PrefsService extends ChangeNotifier {
   Future<void> setReconnectArmed(bool v) => _set('openfader.reconnectArmed', v);
   Future<void> setStartupDest(String v) => _set('openfader.startupDest', v);
   static const _roleKey = 'openfader.lastRole';
+  static const _pageKey = 'openfader.lastPage';
 
-  /// How the last mixer was being mixed: 'front', a monitor mix, or '' when
-  /// that must be chosen.
-  String lastRole(String addr) {
-    final saved = _prefs?.getStringList(_roleKey);
-    return saved?.length == 2 && saved![0] == addr ? saved[1] : '';
+  /// How this mixer was being mixed: 'front', a monitor mix, or '' when that
+  /// must be chosen.
+  String lastRole(String addr) => _lastOf(_roleKey, addr);
+
+  Future<void> setLastRole(String addr, String role) =>
+      _setLastOf(_roleKey, addr, role);
+
+  /// The page of this mixer that was open, or ''.
+  String lastPage(String addr) => _lastOf(_pageKey, addr);
+
+  Future<void> setLastPage(String addr, String page) =>
+      _setLastOf(_pageKey, addr, page);
+
+  /// Older mixers make room for new ones.
+  static const _mixersKept = 32;
+
+  /// The list has an address and its value in turn, the newest first.
+  String _lastOf(String key, String addr) {
+    final saved = _prefs?.getStringList(key) ?? const [];
+    for (var i = 0; i + 1 < saved.length; i += 2) {
+      if (saved[i] == addr) return saved[i + 1];
+    }
+    return '';
   }
 
-  Future<void> setLastRole(String addr, String role) async =>
-      (await _store()).setStringList(_roleKey, [addr, role]);
+  Future<void> _setLastOf(String key, String addr, String value) async {
+    final prefs = await _store();
+    final saved = prefs.getStringList(key) ?? const [];
+    await prefs.setStringList(key, [
+      addr,
+      value,
+      for (var i = 0; i + 1 < saved.length && i < _mixersKept * 2; i += 2)
+        if (saved[i] != addr) ...[saved[i], saved[i + 1]],
+    ]);
+  }
+
+  /// A mixer that was forgotten asks for the role again.
+  Future<void> forgetLast(String addr) async {
+    await setLastRole(addr, '');
+    await setLastPage(addr, '');
+  }
+
+  Future<void> forgetAllLast() async {
+    final prefs = await _store();
+    await prefs.remove(_roleKey);
+    await prefs.remove(_pageKey);
+  }
 
   Future<void> setLastMixerAddr(String v) => _set('openfader.lastMixerAddr', v);
   Future<void> setAppearance(String v) {
