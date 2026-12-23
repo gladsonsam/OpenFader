@@ -274,64 +274,67 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     ),
   );
 
-  Widget _targetSelector() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final compact =
-            MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
-        // Measured with the style the tab keys draw, so no label is cut.
-        final tabStyle = AppDesign.type(
-          AppDesign.controlLabel,
-          weight: FontWeight.w600,
+  /// The group of destinations to patch. All of them stand side by side where
+  /// there is room.
+  Widget _targetSelector() => LayoutBuilder(
+    builder: (context, box) {
+      final style = AppDesign.type(
+        AppDesign.controlLabel,
+        weight: FontWeight.w600,
+      );
+      final painter = TextPainter(
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      );
+      var needed = 0.0;
+      for (final target in store.targets) {
+        painter
+          ..text = TextSpan(text: target.label, style: style)
+          ..layout();
+        needed +=
+            painter.width.ceil() + 2 * AppDesign.spaceMd + AppDesign.spaceSm;
+      }
+      painter.dispose();
+      if (needed <= box.maxWidth) {
+        return Row(
+          spacing: AppDesign.spaceSm,
+          children: [
+            for (final target in store.targets)
+              ConsoleKey(
+                toggle: true,
+                on: target.key == store.target,
+                tone: ConsoleKeyTone.accent,
+                label: target.label,
+                semanticLabel: 'Patch ${target.label}',
+                onPressed: () => _selectTarget(target.key),
+              ),
+          ],
         );
-        var minimum = compact ? 80.0 : 96.0;
-        for (final target in store.targets) {
-          final text = TextPainter(
-            text: TextSpan(text: target.label, style: tabStyle),
-            textDirection: Directionality.of(context),
-            textScaler: MediaQuery.textScalerOf(context),
-          )..layout();
-          final needed = text.width.ceilToDouble() + 2 * AppDesign.spaceMd;
-          if (needed > minimum) minimum = needed;
-        }
-        final count = store.targets.length;
-        if (minimum * count + count - 1 <= constraints.maxWidth) {
-          return ConsoleTabStrip<String>(
-            tabs: [for (final t in store.targets) (t.key, t.label)],
-            selected: store.target,
-            onSelected: _selectTarget,
-          );
-        }
-        // No room for them all: one key names the open group and lists them.
-        final open = store.targets
-            .where((t) => t.key == store.target)
-            .firstOrNull;
-        return Builder(
-          builder: (anchor) => ConsoleKey(
-            section: true,
-            label: open?.label ?? 'Choose group',
-            semanticLabel: 'Routing group, ${open?.label ?? 'none'}',
-            trailing: const Icon(
-              Icons.arrow_drop_down,
-              size: AppDesign.iconSize,
-            ),
-            onPressed: () async {
-              final key = await showAnchoredMenu<String>(anchor, [
-                for (final target in store.targets)
-                  CheckedPopupMenuItem(
-                    value: target.key,
-                    checked: target.key == store.target,
-                    height: AppDesign.controlHeight,
-                    child: Text(target.label),
-                  ),
-              ]);
-              if (mounted && key != null) _selectTarget(key);
-            },
-          ),
-        );
-      },
-    );
-  }
+      }
+      final open = store.targets
+          .where((target) => target.key == store.target)
+          .firstOrNull;
+      return Builder(
+        builder: (anchor) => ConsoleChoiceRow(
+          label: 'Patch',
+          value: open?.label ?? 'Choose group',
+          semanticLabel: 'Routing group',
+          onTap: () async {
+            final key = await showAnchoredMenu<String>(anchor, [
+              for (final target in store.targets)
+                CheckedPopupMenuItem(
+                  value: target.key,
+                  checked: target.key == store.target,
+                  height: AppDesign.controlHeight,
+                  child: Text(target.label),
+                ),
+            ]);
+            if (mounted && key != null) _selectTarget(key);
+          },
+        ),
+      );
+    },
+  );
 
   void _selectTarget(String key) {
     if (key == store.target || !store.targets.any((t) => t.key == key)) return;
@@ -347,12 +350,23 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     store.selectTarget(key);
   }
 
-  /// The one panel of the page: what is routed, and its destinations.
-  Widget _page(Widget body) => Padding(
+  /// What is routed, and below it the destinations on a surface of their own.
+  Widget _page(Widget body, {bool columns = false}) => Padding(
     padding: const EdgeInsets.all(AppDesign.spaceMd),
-    child: Align(
-      alignment: Alignment.topCenter,
-      child: ConsoleSections(children: [_targetBar(), body]),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
+      children: [
+        ConsoleSections(children: [_targetBar()]),
+        Expanded(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConsoleSections(
+              children: [if (columns) const _RouteColumns(), body],
+            ),
+          ),
+        ),
+      ],
     ),
   );
 
@@ -380,8 +394,9 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       _rows(strips.length, (index) {
         final strip = strips[index];
         return LayoutBuilder(
-          builder: (context, bounds) => ConsoleSectionRow(
-            children: [
+          builder: (context, bounds) => SizedBox(
+            height: ConsoleSectionRow.heightOf(context) + AppDesign.spaceXs,
+            child: Row(children: [
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
@@ -398,8 +413,9 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                   ),
                 ),
               ),
-              SizedBox(
+              Container(
                 width: min(400.0, bounds.maxWidth * .6),
+                padding: const EdgeInsets.only(right: AppDesign.spaceSm),
                 child: strip.sourceKey == null
                     ? Center(
                         child: Text(
@@ -407,14 +423,15 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                           style: TextStyle(color: p.mutedText),
                         ),
                       )
-                    : ConsoleSectionRow(
+                    : Row(
+                        spacing: AppDesign.spaceXs,
                         children: [
                           for (final mode in strip.modes)
                             Expanded(child: _modeCell(strip, mode)),
                         ],
                       ),
               ),
-            ],
+            ]),
           ),
         );
       }),
@@ -425,7 +442,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   Widget _modeCell(RouteStrip strip, RouteSrcTile mode) {
     final p = ConsolePalette.of(context);
     return ConsoleKey(
-      section: true,
+      expand: true,
       toggle: true,
       on: strip.isRoutedFrom(mode),
       onColor: mode.normal ? p.selected : null,
@@ -458,15 +475,16 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   // Progress lies over the bar, whose keys wait for it anyway.
   Widget _targetBar() => Stack(
     children: [
-      ConsoleSectionRow(
-        children: [
+      Padding(
+        padding: AppDesign.panelPadding,
+        child: Row(spacing: AppDesign.spaceSm, children: [
           Expanded(child: _targetSelector()),
           // Without a mode that every row has there is nothing to map.
           if (!store.isModeSelector ||
               store.strips.isEmpty ||
               _commonModes().isNotEmpty)
             _mapButton(),
-        ],
+        ]),
       ),
       if (_progress case final progress?)
         Positioned.fill(
@@ -485,15 +503,10 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
           (store.isModeSelector
               ? _commonModes().isEmpty
               : store.strips.isEmpty || store.allSrcTiles.isEmpty);
-      final phone =
-          MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
       return ConsoleKey(
-        section: true,
-        width: AppDesign.touchTarget * (phone ? 1.5 : 2.5),
-        horizontalPadding: AppDesign.spaceSm,
         onPressed: unavailable ? null : () => _quickMap(anchor),
-        icon: phone ? null : Icons.alt_route,
-        label: 'Map',
+        icon: Icons.alt_route,
+        label: 'Patch all',
       );
     },
   );
@@ -692,7 +705,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   }
 
   Widget _mapProgress(int applied, int total) => Padding(
-    padding: const EdgeInsets.only(left: AppDesign.spaceMd),
+    padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
     child: Row(
       spacing: AppDesign.spaceMd,
       children: [
@@ -704,9 +717,6 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
         ),
         Semantics(liveRegion: true, child: Text('$applied/$total')),
         ConsoleKey(
-          section: true,
-          width: AppDesign.touchTarget * 2.5,
-          horizontalPadding: AppDesign.spaceSm,
           icon: Icons.stop_rounded,
           label: _stopping ? 'Stopping' : 'Stop',
           onPressed: _stopping ? null : () => setState(() => _stopping = true),
@@ -735,6 +745,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   Widget _mobileRoutes() {
     final strips = store.strips;
     return _page(
+      columns: strips.isNotEmpty,
       strips.isEmpty
           ? const Expanded(
               child: ConsoleStatus(
@@ -858,35 +869,47 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                           color: p.line,
                           child: const SizedBox(height: 1),
                         ),
-                        ConsoleSectionGrid(
-                          columns: 2,
-                          height: ConsoleSectionRow.heightOf(context),
-                          children: [
-                            if (store.canClear)
-                              ConsoleKey(
-                                section: true,
-                                onPressed: valid
-                                    ? () => Navigator.pop(
-                                        sheetContext,
-                                        _SourceAction.unpatch,
-                                      )
-                                    : null,
-                                label: 'Unpatch',
-                              ),
-                            for (final control in store.routingControls)
-                              if (!control.readOnly)
+                        Padding(
+                          padding: AppDesign.panelPadding,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            spacing: AppDesign.spaceSm,
+                            children: [
+                              for (final control in store.routingControls)
+                                if (!control.readOnly)
+                                  ConsoleChoiceRow(
+                                    label: control.label,
+                                    value: control.valueLabel ?? '–',
+                                    onTap:
+                                        valid &&
+                                            control.value != null &&
+                                            store.routingControlIsCurrent(
+                                              control,
+                                            )
+                                        ? () => Navigator.pop(
+                                            sheetContext,
+                                            control,
+                                          )
+                                        : null,
+                                  ),
+                              if (store.canClear)
                                 ConsoleKey(
-                                  section: true,
-                                  label:
-                                      '${control.label}: ${control.valueLabel ?? '–'}',
-                                  onPressed:
-                                      valid &&
-                                          control.value != null &&
-                                          store.routingControlIsCurrent(control)
-                                      ? () => Navigator.pop(sheetContext, control)
+                                  expand: true,
+                                  icon: Icons.link_off,
+                                  onPressed: valid
+                                      ? () => Navigator.pop(
+                                          sheetContext,
+                                          _SourceAction.unpatch,
+                                        )
                                       : null,
+                                  label: 'Unpatch',
                                 ),
-                          ],
+                            ],
+                          ),
+                        ),
+                        ColoredBox(
+                          color: p.line,
+                          child: const SizedBox(height: 1),
                         ),
                       ],
                       if (!valid)
@@ -927,25 +950,28 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                               itemBuilder: (context, index) {
                                 final tile = tiles[index];
                                 final active = _sameSource(preview, tile);
-                                final line = BorderSide(color: p.line);
-                                return DecoratedBox(
-                                  position: DecorationPosition.foreground,
-                                  decoration: BoxDecoration(
-                                    border: active
-                                        ? Border.all(color: p.accent, width: 2)
-                                        : Border(
-                                            top: line,
-                                            left: index % 4 == 0
-                                                ? BorderSide.none
-                                                : line,
-                                          ),
+                                return Padding(
+                                  // Inside the cell, which counts as a whole.
+                                  padding: const EdgeInsets.all(
+                                    AppDesign.spaceXs,
                                   ),
                                   child: Material(
+                                    animationDuration: Duration.zero,
+                                    clipBehavior: Clip.antiAlias,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: AppDesign.actionCorners,
+                                      side: active
+                                          ? BorderSide(
+                                              color: p.accent,
+                                              width: 2,
+                                            )
+                                          : BorderSide(color: p.keyBorder),
+                                    ),
                                     color: tile.current
                                         ? p.accentFill
                                         : active
                                         ? p.selected
-                                        : p.well,
+                                        : p.keyFill,
                                     child: InkWell(
                                       onTap: valid && !tile.current
                                           ? () => Navigator.pop(
@@ -1145,7 +1171,24 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     return Column(
       children: [
         _matrixRow(
-          _gridCell(p, const SizedBox(width: _labelWidth, height: 64)),
+          _gridCell(
+            p,
+            const SizedBox(
+              width: _labelWidth,
+              height: 64,
+              child: Padding(
+                padding: AppDesign.panelPadding,
+                child: Align(
+                  alignment: Alignment.bottomLeft,
+                  child: ConsoleText(
+                    'Destination',
+                    role: ConsoleTextRole.caption,
+                    tone: ConsoleTextTone.muted,
+                  ),
+                ),
+              ),
+            ),
+          ),
           [
             for (final source in columns)
               Tooltip(
@@ -1474,6 +1517,37 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   }
 }
 
+/// What the two sides of [_RouteRow] are.
+class _RouteColumns extends StatelessWidget {
+  const _RouteColumns();
+
+  @override
+  Widget build(BuildContext context) => const Padding(
+    padding: EdgeInsets.fromLTRB(
+      AppDesign.touchTarget - AppDesign.spaceSm,
+      AppDesign.spaceMd,
+      AppDesign.iconSize + AppDesign.spaceXs,
+      AppDesign.spaceSm,
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: ConsoleText(
+            'Destination',
+            role: ConsoleTextRole.caption,
+            tone: ConsoleTextTone.muted,
+          ),
+        ),
+        ConsoleText(
+          'Source',
+          role: ConsoleTextRole.caption,
+          tone: ConsoleTextTone.muted,
+        ),
+      ],
+    ),
+  );
+}
+
 /// One destination on a phone: its name, and the source it takes.
 class _RouteRow extends StatelessWidget {
   final int number;
@@ -1517,11 +1591,12 @@ class _RouteRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: AppDesign.spaceSm),
-                Flexible(
+                Expanded(
                   child: ConsoleText(
                     strip.sourceDetail,
                     role: ConsoleTextRole.controlLabel,
                     tone: ConsoleTextTone.muted,
+                    textAlign: TextAlign.end,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

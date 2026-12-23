@@ -9,7 +9,7 @@ Routing is where you choose which source feeds each channel and output. Open it 
 
 ![The routing grid with channels patched one to one](/screenshots/ipad-2026-11-07/routing-framed.png)
 
-Tabs along the top split the routing into areas, such as inputs, outputs and USB sends. Which tabs you get depends on your mixer. In each tab, destinations run down the left and sources across the top. The lit cell with a tick is the current patch.
+Keys along the top split the routing into areas, such as inputs, outputs and USB sends. Which keys you get depends on your mixer. In each area, destinations run down the left and sources across the top. The lit cell with a tick is the current patch.
 
 ## Change a patch
 
@@ -21,7 +21,7 @@ Tabs along the top split the routing into areas, such as inputs, outputs and USB
 
 Hold and drag across a run of cells. A window lists every change. Tap **Apply** to send them.
 
-**Map** fills in a whole run for you:
+**Patch all** fills in a whole run for you:
 
 - **1:1** patches the first source to the first destination, the second to the second, and so on.
 - **Reverse 1:1** does the same in reverse order.
