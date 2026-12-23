@@ -1598,9 +1598,8 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(2));
     }
 
-    /// Dropping a session must terminate its recv + keepalive tasks: the
-    /// socket `Arc` refcount (session + recv task + keepalive task clones)
-    /// must fall back to just the test's own handle.
+    /// Dropping a session must terminate its recv + keepalive tasks. They share
+    /// the wire with the session, so the last of them lets go of the socket.
     #[tokio::test]
     async fn dropped_session_aborts_background_tasks() {
         let mixer = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
@@ -1615,7 +1614,8 @@ mod tests {
                     interval: Duration::from_millis(10),
                 }),
             );
-            assert_eq!(Arc::strong_count(&sock), 4);
+            assert_eq!(Arc::strong_count(session.socket()), 3);
+            assert_eq!(Arc::strong_count(&sock), 2);
             drop(session);
         }
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
