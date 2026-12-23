@@ -82,7 +82,9 @@ class _ControlNoticesState extends State<ControlNotices> {
     if (_errors == store.errorRevision) return;
     _errors = store.errorRevision;
     final error = store.controlError;
-    if (!lost && error.isNotEmpty) _show(_problem(error));
+    // The bar tells already that the mixer is away.
+    final known = store.engine.linkState == 'reconnecting' && noAnswer(error);
+    if (!lost && !known && error.isNotEmpty) _show(_problem(error));
   }
 
   ConsoleNotice _problem(String message) => noAnswer(message)
