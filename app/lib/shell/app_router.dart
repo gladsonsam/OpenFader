@@ -2467,7 +2467,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// no key moves.
   Set<BarItem> _absent = const {BarItem.talkback, BarItem.monitor};
 
-  Set<BarItem> _absentKeys() {
+  Set<BarItem> _absentKeys() => {
+    ..._mixerLacks(),
+    // Nothing on this device can record.
+    if (widget.api is! HostTransport) BarItem.recorder,
+  };
+
+  Set<BarItem> _mixerLacks() {
     final engine = widget.store.engine;
     if (!engine.connected || !engine.capsReady) return _absent;
     // The switch of the talkback is read while the mixer loads.
@@ -2525,8 +2531,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             item: 'Connect a mixer first.',
         if (known && engine.fx.isEmpty)
           BarItem.effects: 'The effects are not read yet.',
-        if (widget.api is! HostTransport)
-          BarItem.recorder: 'Recording is not possible on this device.',
         if (known && _talkback == null)
           BarItem.talkback: 'The talkback is not read yet.',
         if (!known) BarItem.talkback: 'Connect a mixer to talk.',
