@@ -917,7 +917,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                   padding: const EdgeInsets.all(4),
                                   child: Material(
                                     color: tile.current
-                                        ? p.accent
+                                        ? p.accentFill
                                         : active
                                         ? p.selected
                                         : p.well,
@@ -1265,7 +1265,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
             padding: const EdgeInsets.all(3),
             child: Material(
               color: connected
-                  ? p.accent
+                  ? p.accentFill
                   : highlighted || rowActive || columnActive
                   ? p.selected
                   : p.well,

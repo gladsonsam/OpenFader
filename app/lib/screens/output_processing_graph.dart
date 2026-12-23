@@ -61,7 +61,7 @@ class OutputProcessingGraph extends StatelessWidget {
         else
           SizedBox(
             height: 180,
-            child: CustomPaint(painter: _GraphPainter(graph, palette)),
+            child: CustomPaint(painter: _GraphPainter(graph, palette.display)),
           ),
       ],
     );

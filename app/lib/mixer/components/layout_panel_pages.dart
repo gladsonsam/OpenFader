@@ -392,7 +392,10 @@ class _PagesTab extends StatelessWidget {
                 child: Icon(
                   page.color == null ? Icons.palette_outlined : Icons.palette,
                   size: AppDesign.iconSize,
-                  color: mixerPageColor(palette, page),
+                  color: switch (mixerPageColor(palette, page)) {
+                    final color? => palette.readable(color),
+                    null => null,
+                  },
                 ),
               ),
             ),
@@ -1074,7 +1077,7 @@ class _SurfacePictureState extends State<_SurfacePicture> {
             Expanded(
               child: Container(
                 height: AppDesign.spaceXs + i * 5 % 9,
-                color: palette.meterGreen,
+                color: palette.readable(palette.meterGreen),
               ),
             ),
         ],

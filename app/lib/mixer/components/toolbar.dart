@@ -1225,7 +1225,9 @@ class _PageButton extends StatelessWidget {
     final icon = Icon(
       full ? Icons.layers_outlined : Icons.layers,
       size: named ? AppDesign.removeIconSize : AppDesign.iconSize,
-      color: full ? p.mutedText : mixerPageColor(p, page) ?? p.accent,
+      color: full
+          ? p.mutedText
+          : p.readable(mixerPageColor(p, page) ?? p.accent),
     );
     return Semantics(
       button: true,

@@ -230,7 +230,10 @@ class _LanePainter extends CustomPainter {
       if (selected) {
         canvas.drawRect(slot, Paint()..color = palette.keyFill);
       }
-      canvas.drawRect(column, Paint()..color = palette.well);
+      canvas.drawRect(
+        column,
+        Paint()..color = palette.groove(palette.well),
+      );
       canvas.drawRect(
         Rect.fromLTRB(
           column.left,
@@ -334,7 +337,7 @@ class _LevelPainter extends CustomPainter {
       if (peak.isFinite && peak > _floorDb) {
         canvas.drawRect(
           Rect.fromLTWH(column.left, y(peak), column.width, 1),
-          paint..color = palette.peakLine,
+          paint..color = palette.display.peakLine,
         );
       }
       if (tap.clip.value) {

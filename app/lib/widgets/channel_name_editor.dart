@@ -703,7 +703,7 @@ class _NameEditorState extends State<_NameEditor> {
               errorText: _nameError ?? nameUnavailable,
               suffixText: limit == null ? null : '$bytes/$limit B',
               suffixStyle: AppDesign.type(AppDesign.smallLabel,
-                  color: tooLong ? p.mute : p.mutedText),
+                  color: tooLong ? p.readable(p.mute) : p.mutedText),
               errorMaxLines: 4,
               suffixIcon: widget.store.nameCanBeEmpty(target)
                   ? ConsoleIconButton(
@@ -905,7 +905,7 @@ class _NameEditorState extends State<_NameEditor> {
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (error != null || missing)
             Text(error ?? resolved.reason ?? 'Icon unavailable',
-                style: AppDesign.type(AppDesign.body, color: p.mute)),
+                style: AppDesign.type(AppDesign.body, color: p.readable(p.mute))),
           if (matches.isEmpty && imported.isEmpty)
             const Center(child: Text('No matching icons')),
           Wrap(spacing: gap, runSpacing: gap, children: [
@@ -999,7 +999,7 @@ class _NameEditorState extends State<_NameEditor> {
                                   : Icons.circle_outlined,
                       size: AppDesign.removeIconSize,
                       color: failed
-                          ? p.mute
+                          ? p.readable(p.mute)
                           : selected
                               ? p.selectedLine
                               : p.mutedText);
@@ -1049,7 +1049,7 @@ class _NameEditorState extends State<_NameEditor> {
                                   border: Border.all(
                                       width: 2,
                                       color: failed
-                                          ? p.mute
+                                          ? p.readable(p.mute)
                                           : selected
                                               ? p.selectedLine
                                               : p.line)),

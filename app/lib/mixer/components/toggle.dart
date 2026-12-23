@@ -315,7 +315,11 @@ class MixerToggle extends StatelessWidget {
                   leastSize: AppDesign.caption))))));
 
   RubberKeySkin _sectionSkin(ConsolePalette p) => RubberKeySkin(
-      fill: on ? activeColor : p.well,
+      fill: on
+          ? activeColor
+          : onPressed == null
+          ? p.rowSurface
+          : p.sectionKey,
       text: on
           ? activeForeground
           : onPressed == null

@@ -213,7 +213,7 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
                               _min,
                               _max,
                               _selected,
-                              palette,
+                              palette.display,
                             ),
                           ),
                         ),

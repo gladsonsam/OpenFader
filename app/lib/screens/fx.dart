@@ -464,7 +464,9 @@ class _FxCard extends StatelessWidget {
           decoration: BoxDecoration(
             color: selected ? palette.selected : palette.panel,
             border: Border.all(
-              color: selected ? palette.processingPurple : palette.tileBorder,
+              color: selected
+                  ? palette.readable(palette.processingPurple)
+                  : palette.tileBorder,
               width: selected ? 2 : 1,
             ),
             borderRadius: AppDesign.radius,
@@ -495,8 +497,8 @@ class _FxCard extends StatelessWidget {
                       style: consoleTextStyle(context, ConsoleTextRole.micro)
                           .copyWith(
                             color: status == 'On' || status == 'Live'
-                                ? palette.meterGreen
-                                : palette.meterAmber,
+                                ? palette.success
+                                : palette.warningInk,
                           ),
                     ),
                   ),
@@ -609,7 +611,7 @@ class _FxMeter extends StatelessWidget {
                                   : level >= .5
                                       ? palette.meterAmber
                                       : palette.meterGreen,
-                              backgroundColor: palette.control)),
+                              backgroundColor: palette.groove(palette.control))),
                     ],
                   ]));
         });
@@ -1385,11 +1387,13 @@ class _FxKnobPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 5
       ..strokeCap = StrokeCap.round
-      ..color = palette.lineCtl;
+      ..color = palette.groove(palette.lineCtl);
     const start = math.pi * .75;
     const sweep = math.pi * 1.5;
     canvas.drawArc(rect, start, sweep, false, arc);
-    arc.color = palette.processingPurple;
+    arc
+      ..color = palette.processingPurple
+      ..strokeWidth -= palette.grooveEdge;
     canvas.drawArc(rect, start, sweep * fraction, false, arc);
     canvas.drawCircle(center, radius - 9, Paint()..color = palette.well);
     canvas.drawCircle(

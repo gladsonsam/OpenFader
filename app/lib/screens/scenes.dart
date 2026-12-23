@@ -113,7 +113,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         const PopupMenuItem(value: -1, child: Text('New show')),
         if (emptyShow != null)
           PopupMenuItem(value: -2, child: Text('Delete empty show',
-              style: TextStyle(color: ConsolePalette.of(context).mute))),
+              style: TextStyle(color: ConsolePalette.of(context).readable(ConsolePalette.of(context).mute)))),
       ],
     ]);
     if (!mounted || index == null || !identical(widget.store, store)) return;
@@ -161,7 +161,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
       PopupMenuItem(
           value: 'delete',
           child: Text('Delete',
-              style: TextStyle(color: ConsolePalette.of(context).mute))),
+              style: TextStyle(color: ConsolePalette.of(context).readable(ConsolePalette.of(context).mute)))),
     ]);
     if (!mounted ||
         choice == null ||
@@ -365,7 +365,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                 child: Text('Delete all',
                                     style: TextStyle(
                                         color:
-                                            ConsolePalette.of(anchor).mute))),
+                                            ConsolePalette.of(anchor).readable(ConsolePalette.of(anchor).mute)))),
                           ]);
                           if (mounted &&
                               clear == true &&

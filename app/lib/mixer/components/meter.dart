@@ -189,6 +189,19 @@ class _MeterPainter extends CustomPainter {
           palette.meter,
           radius: 2,
         );
+        if (palette.meterSteps) {
+          for (final (from, to, color) in [
+            (warningY, unityY, palette.meterAmber),
+            (unityY, top, palette.meterRed),
+          ]) {
+            if (levelY >= from) continue;
+            mixerBox(
+              c,
+              Rect.fromLTRB(x, math.max(levelY, to), x + w, from),
+              color,
+            );
+          }
+        }
       }
       if (peak > 0) {
         mixerBox(

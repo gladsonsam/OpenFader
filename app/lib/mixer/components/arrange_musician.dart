@@ -249,7 +249,7 @@ class _EditorState extends State<_Editor> {
                               : switch (tile.control) {
                                   MusicianControl.level => p.accent,
                                   MusicianControl.shortcut => p.bus,
-                                  MusicianControl.mute => p.mute,
+                                  MusicianControl.mute => p.readable(p.mute),
                                 };
                           return GestureDetector(
                             behavior: HitTestBehavior.opaque,

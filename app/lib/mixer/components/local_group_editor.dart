@@ -263,7 +263,7 @@ class _LocalEditorState extends State<_LocalEditor> {
                   ConsoleIconButton(
                     label: 'Delete group',
                     onPressed: saving ? null : () => _save(remove: true),
-                    child: Icon(Icons.delete_outline, color: colors.mute, size: 20),
+                    child: Icon(Icons.delete_outline, color: colors.readable(colors.mute), size: 20),
                   ),
                   const SizedBox(width: 8),
                 ],

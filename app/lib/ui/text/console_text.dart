@@ -49,7 +49,7 @@ Color consoleTextColor(BuildContext context, ConsoleTextTone tone) {
     ConsoleTextTone.muted => p.mutedText,
     ConsoleTextTone.subtle => p.textSubtle,
     ConsoleTextTone.accent => p.accent,
-    ConsoleTextTone.danger => p.mute,
+    ConsoleTextTone.danger => p.readable(p.mute),
     ConsoleTextTone.warning => p.amber,
     ConsoleTextTone.success => p.success,
     ConsoleTextTone.onAccent => p.onAccent,
@@ -65,7 +65,7 @@ TextStyle consoleTextStyle(
   final style = AppDesign.type(
     role.size,
     color: consoleTextColor(context, tone),
-    weight: weight ?? role.weight,
+    weight: ConsolePalette.of(context).weight(weight ?? role.weight),
   );
   return role.tabular
       ? style.copyWith(fontFeatures: const [FontFeature.tabularFigures()])

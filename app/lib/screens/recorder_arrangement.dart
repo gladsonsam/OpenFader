@@ -389,7 +389,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       p.arrangementPurple,
       p.arrangementGrey,
     ];
-    return colors[i % colors.length];
+    return p.readable(colors[i % colors.length]);
   }
 
   @override
@@ -1236,7 +1236,7 @@ class _OverviewPainter extends CustomPainter {
       Paint()..color = p.well,
     );
     final amp = size.height / 2 - AppDesign.spaceSm;
-    final paint = Paint()..color = p.meter.withValues(alpha: .55);
+    final paint = Paint()..color = p.readable(p.meter).withValues(alpha: .55);
     for (final chunk in peaks) {
       final channels = chunk['channels'];
       final start = chunk['start_frame'];

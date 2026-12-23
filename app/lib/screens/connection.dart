@@ -418,13 +418,13 @@ class _StatusCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    final dot = store.isConnected ? palette.meterGreen : palette.mute;
+    final dot = store.isConnected ? palette.success : palette.readable(palette.mute);
     return Container(
       padding: const EdgeInsets.all(AppDesign.spaceMd),
       decoration: BoxDecoration(
         color: palette.panel,
         border: Border.all(
-          color: store.isConnected ? palette.accent : palette.mute,
+          color: store.isConnected ? palette.accent : palette.readable(palette.mute),
         ),
         borderRadius: const BorderRadius.all(Radius.circular(10)),
       ),
@@ -531,7 +531,7 @@ class _DeviceRow extends StatelessWidget {
               size: AppDesign.minorText,
               weight: FontWeight.w700,
               color: device.connected
-                  ? palette.meterGreen
+                  ? palette.success
                   : palette.textSecondary,
             ),
           ),

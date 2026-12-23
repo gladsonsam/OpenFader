@@ -51,7 +51,7 @@ class RecorderClockWell extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final color = danger
-        ? p.meterRed
+        ? p.readable(p.meterRed)
         : dim
         ? p.textSubtle
         : p.text;
@@ -276,7 +276,7 @@ class _MonitorBar extends StatelessWidget {
     final color = db >= -6
         ? p.meterRed
         : db >= -18
-        ? p.amber
+        ? p.display.amber
         : p.meter;
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -292,7 +292,7 @@ class _MonitorBar extends StatelessWidget {
           child: Container(
             width: 64,
             height: 6,
-            color: p.panel,
+            color: p.groove(p.panel),
             alignment: Alignment.centerLeft,
             child: FractionallySizedBox(
               widthFactor: fraction,

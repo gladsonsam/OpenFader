@@ -133,7 +133,7 @@ class _ActionRow extends StatelessWidget {
               child: ConsolePreferenceRow(
                   label: label,
                   description: desc,
-                  foreground: danger ? ConsolePalette.of(context).mute : null,
+                  foreground: danger ? ConsolePalette.of(context).readable(ConsolePalette.of(context).mute) : null,
                   trailing: _SettingsIcon(Icons.chevron_right,
                       size: AppDesign.iconSize,
                       color: ConsolePalette.of(context).mutedText)))));

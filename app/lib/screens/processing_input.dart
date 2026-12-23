@@ -1063,7 +1063,7 @@ class _InsertRowState extends State<_InsertRow> {
             enabled: enabled,
             toggled: verified ? active : null,
             onTap: change,
-            child: ConsoleIconButton(label: label, onPressed: change, child: IconTheme.merge(data: IconThemeData(color: active ? palette.accent : palette.textSecondary), child: _pending
+            child: ConsoleIconButton(label: label, onPressed: change, child: IconTheme.merge(data: IconThemeData(color: active ? palette.accent : palette.offIcon(palette.textSecondary)), child: _pending
                     ? const SizedBox.square(
                         dimension: 18,
                         child: CircularProgressIndicator(strokeWidth: 2))
