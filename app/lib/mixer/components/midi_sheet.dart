@@ -155,15 +155,15 @@ class _MidiSheetState extends State<_MidiSheet> {
           ConsoleFitText(
             [name],
             leastSize: AppDesign.microText,
-            style: const TextStyle(
-              fontSize: AppDesign.body,
-              fontWeight: FontWeight.w600,
+            style: AppDesign.text(
+              size: AppDesign.body,
+              weight: FontWeight.w600,
             ),
           ),
           if (learning || address != null)
             ConsoleFitText([
               learning ? 'Move it now' : midiAddressLabel(address!),
-            ], style: const TextStyle(fontSize: AppDesign.minorText)),
+            ], style: AppDesign.text(size: AppDesign.minorText)),
         ],
       ),
     );
@@ -320,7 +320,10 @@ class _MidiSheetState extends State<_MidiSheet> {
               Row(
                 children: [
                   const Expanded(
-                    child: ConsoleText('MIDI', role: ConsoleTextRole.sheetTitle),
+                    child: ConsoleText(
+                      'MIDI',
+                      role: ConsoleTextRole.sheetTitle,
+                    ),
                   ),
                   if (input != null)
                     ConsoleSwitch(
