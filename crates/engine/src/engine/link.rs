@@ -265,6 +265,50 @@ impl Engine {
         }
     }
 
+    /// See whether this device slept since the last look. The mixer may have
+    /// forgotten it meanwhile, and nobody told us what changed. A clock that was
+    /// set forward only costs a read.
+    pub(super) fn notice_sleep(&self) {
+        let now = std::time::SystemTime::now();
+        let before = std::mem::replace(&mut *self.awake_at.lock().unwrap(), now);
+        let slept = now.duration_since(before).unwrap_or_default();
+        if slept < SLEPT_AFTER || self.reads_suspended.load(Ordering::Acquire) {
+            return;
+        }
+        openfader_core::diagnostic!(
+            "engine: awake again after {} s; asking the mixer for everything",
+            slept.as_secs()
+        );
+        // The reports first, so that no change falls between them and the reads.
+        self.active_drv().renew_reports();
+        self.repair_dirty.store(true, Ordering::Release);
+        self.check_link();
+    }
+
+    /// Find out now whether the mixer still answers.
+    pub(super) fn check_link(&self) {
+        self.link_check.notify_one();
+    }
+
+    /// The check that [`Self::check_link`] asked for. As many missed answers
+    /// decide as at any other time, only without the usual pause between them.
+    pub(super) async fn run_link_check(&self) {
+        self.checking_link.store(true, Ordering::Release);
+        loop {
+            self.publish_link().await;
+            let strikes = self.health_strikes.load(Ordering::Acquire);
+            if strikes == 0
+                || strikes >= POLL_TIMEOUT_STRIKES
+                || self.reads_suspended.load(Ordering::Acquire)
+                || self.link.read().unwrap().state != "connected"
+            {
+                break;
+            }
+            tokio::time::sleep(LINK_CHECK_PAUSE).await;
+        }
+        self.checking_link.store(false, Ordering::Release);
+    }
+
     /// Fresh `link` event with a new round-trip measurement stored.
     pub(super) async fn publish_link(&self) {
         let epoch = self.connection_gen.load(Ordering::Acquire);
@@ -375,7 +419,7 @@ impl Engine {
     /// NEVER reset it, so a dead control path always surfaces after ~6 s
     /// and cannot be masked indefinitely by live levels.
     ///
-    /// After a missed probe, or in a session that is not confirmed yet, the
+    /// After a missed probe, in a check that was asked for, or in a session that is not confirmed yet, the
     /// second value says that another mixer now answers at this address. The
     /// link is then held for a full connect.
     pub(super) async fn measure_latency(&self) -> (f32, bool) {
@@ -388,9 +432,17 @@ impl Engine {
             let t0 = Instant::now();
             let drv = self.active_drv();
             let interrupted = self.confirmed_session.load(Ordering::Acquire) != generation
+                || self.checking_link.load(Ordering::Acquire)
                 || self.health_strikes.load(Ordering::Acquire) > 0
                 || self.link.read().unwrap().state == "reconnecting";
-            let mut target = drv.control_health().await;
+            let health = drv.control_health();
+            let mut target = if self.checking_link.load(Ordering::Acquire) {
+                tokio::time::timeout(LINK_CHECK_TIMEOUT, health)
+                    .await
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("no answer in time")))
+            } else {
+                health.await
+            };
             let round_trip = t0.elapsed();
             let mut replaced = false;
             if target.is_ok() && interrupted {

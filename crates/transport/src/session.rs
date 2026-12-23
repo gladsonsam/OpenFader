@@ -568,6 +568,8 @@ pub struct OscSession {
     meter_decoder: Arc<std::sync::OnceLock<MeterDecoder>>,
     received_address_forwarding: Arc<std::sync::OnceLock<HashSet<String>>>,
     hold_writes: AtomicBool,
+    /// Asks for change reports again, ahead of the keepalive's next turn.
+    renew: Arc<tokio::sync::Notify>,
     _recv: JoinHandle<()>,
     _keepalive: Option<JoinHandle<()>>,
 }
@@ -744,6 +746,7 @@ impl OscSession {
 
         let keep = keepalive.map(|cfg| {
             let socket = socket.clone();
+            let back = back.clone();
             tokio::spawn(async move {
                 let bytes = osc::query_message(&cfg.addr).unwrap_or_default();
                 let mut ticker = keepalive_ticker(cfg.interval);
@@ -781,9 +784,15 @@ impl OscSession {
             received_address_forwarding,
             silence,
             hold_writes: AtomicBool::new(false),
+            renew: back,
             _recv: recv,
             _keepalive: keep,
         }
+    }
+
+    /// Ask for change reports again now. The mixer may have stopped them.
+    pub fn renew_reports(&self) {
+        self.renew.notify_one();
     }
 
     /// When this mixer leaves requests unanswered.
