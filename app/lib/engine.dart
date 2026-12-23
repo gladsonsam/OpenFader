@@ -534,7 +534,7 @@ class ServerEntry {
       id: node['id'] as String,
       name: node['name'] is String
           ? node['name'] as String
-          : 'OpenFader server',
+          : 'OpenFader computer',
       url: uri.replace(path: '').toString(),
       opensBrowser: browser,
     );
@@ -2411,12 +2411,18 @@ class EngineState {
       case 'locks':
         final holds = e['holds'];
         if (holds is! Map) return false;
+        final before = locks;
         locks = {
           for (final kv in holds.entries)
             if (int.tryParse(kv.key.toString()) != null && kv.value is String)
               int.parse(kv.key.toString()): kv.value as String,
         };
-        limitedLocks = const {};
+        // The list for these comes a moment later. Until then it is known for
+        // the locks that nobody else took.
+        limitedLocks = {
+          for (final ch in limitedLocks)
+            if (locks[ch] != null && locks[ch] == before[ch]) ch,
+        };
         return true;
       case 'limited_locks':
         limitedLocks = {

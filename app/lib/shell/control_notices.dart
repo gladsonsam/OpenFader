@@ -6,7 +6,7 @@ import '../ui/console.dart';
 
 /// For a device that sees the mix and changes nothing.
 ConsoleNotice viewOnlyNotice(String host) => ConsoleNotice(
-  'View only. Give this device access on $host.',
+  'View only. Access is given on $host.',
   icon: Icons.visibility_outlined,
 );
 
@@ -111,16 +111,20 @@ class _ControlNoticesState extends State<ControlNotices> {
         for (final ch in _locks)
           if ((engine.locks[ch] ?? me) != me) ch,
       ];
-      if (taken.firstOrNull case final ch?) {
-        final name = engine.strips
-            .where((strip) => strip.ch == ch)
-            .firstOrNull
-            ?.name
-            .trim();
+      if (taken.isNotEmpty) {
+        final names = [
+          for (final strip in engine.strips)
+            if (taken.contains(strip.ch) && strip.name.trim().isNotEmpty)
+              strip.name.trim(),
+        ];
+        final what = names.length == taken.length && names.length <= 3
+            ? names.join(', ')
+            : taken.length == 1
+            ? 'Your channel'
+            : '${taken.length} channels';
         _show(
           ConsoleNotice(
-            'The engineer took over '
-            '${name == null || name.isEmpty ? 'your channel' : name}.',
+            '$what: locked on another device.',
             icon: Icons.lock_outline,
           ),
         );
