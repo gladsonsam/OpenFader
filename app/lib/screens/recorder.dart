@@ -46,6 +46,10 @@ abstract class RecorderStore extends ChangeNotifier {
   String? get error;
   String? get recordingAccessHint => null;
   Map<String, dynamic> get state;
+
+  /// Fires when only levels and positions in [state] moved. The store itself
+  /// stays quiet then, so a widget that shows one of them listens to this.
+  Listenable get live;
   List<Map<String, dynamic>> get devices;
   List<Map<String, dynamic>> get takes;
   Map<int, String> get channelNames;
@@ -2157,11 +2161,17 @@ class _RecorderPageState extends State<RecorderPage> {
               Flexible(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 460),
-                  child: RecorderClockWell(
-                    hero: true,
-                    text: _hms(recording ? s['recorded_frames'] : 0, rate),
-                    danger: recording,
-                    dim: !recording,
+                  child: ListenableBuilder(
+                    listenable: store.live,
+                    builder: (context, _) => RecorderClockWell(
+                      hero: true,
+                      text: _hms(
+                        recording ? store.state['recorded_frames'] : 0,
+                        rate,
+                      ),
+                      danger: recording,
+                      dim: !recording,
+                    ),
                   ),
                 ),
               ),
@@ -2268,9 +2278,15 @@ class _RecorderPageState extends State<RecorderPage> {
               Flexible(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 200),
-                  child: RecorderClockWell(
-                    text: _hms(prepared ? s['position_frames'] : 0, rate),
-                    dim: !prepared,
+                  child: ListenableBuilder(
+                    listenable: store.live,
+                    builder: (context, _) => RecorderClockWell(
+                      text: _hms(
+                        prepared ? store.state['position_frames'] : 0,
+                        rate,
+                      ),
+                      dim: !prepared,
+                    ),
                   ),
                 ),
               ),
@@ -2358,20 +2374,23 @@ class _RecorderPageState extends State<RecorderPage> {
                 ),
               ),
               const SizedBox(height: AppDesign.spaceSm),
-              RecorderStatusBar(
-                device: device != null
-                    ? 'Input, ${device['name']}'
-                    : 'No audio interface',
-                note: note,
-                dropouts: (s['xruns'] as num?)?.toInt() ?? 0,
-                monitor: monitorState,
-                onMonitor: store.connected
-                    ? () => showRecorderSetup(
-                        context,
-                        store,
-                        tab: RecorderSetupTab.monitor,
-                      )
-                    : null,
+              ListenableBuilder(
+                listenable: store.live,
+                builder: (context, _) => RecorderStatusBar(
+                  device: device != null
+                      ? 'Input, ${device['name']}'
+                      : 'No audio interface',
+                  note: note,
+                  dropouts: (s['xruns'] as num?)?.toInt() ?? 0,
+                  monitor: RecorderMonitorSummary.fromState(store.state),
+                  onMonitor: store.connected
+                      ? () => showRecorderSetup(
+                          context,
+                          store,
+                          tab: RecorderSetupTab.monitor,
+                        )
+                      : null,
+                ),
               ),
             ],
           ),

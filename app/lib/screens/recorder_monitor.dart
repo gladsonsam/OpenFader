@@ -394,21 +394,24 @@ class RecorderMonitorPanel extends StatelessWidget {
         const SizedBox(height: AppDesign.spaceSm),
         ConsolePanel(
           color: ConsolePalette.of(context).chip,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: AppDesign.spaceXs,
-            children: [
-              _PeakMeter(
-                label: 'L',
-                peak: _number(monitor['peak_left']),
-                muted: config.muted,
-              ),
-              _PeakMeter(
-                label: 'R',
-                peak: _number(monitor['peak_right']),
-                muted: config.muted,
-              ),
-            ],
+          child: ListenableBuilder(
+            listenable: controller.store.live,
+            builder: (context, _) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: AppDesign.spaceXs,
+              children: [
+                _PeakMeter(
+                  label: 'L',
+                  peak: _number(controller._monitor['peak_left']),
+                  muted: config.muted,
+                ),
+                _PeakMeter(
+                  label: 'R',
+                  peak: _number(controller._monitor['peak_right']),
+                  muted: config.muted,
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -422,7 +425,7 @@ class _DiagnosticsPopover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: store,
+    listenable: Listenable.merge([store, store.live]),
     builder: (context, _) {
       final monitor = store.state['monitor'] is Map
           ? store.state['monitor'] as Map
