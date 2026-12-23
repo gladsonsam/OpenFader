@@ -1883,7 +1883,8 @@ class _TrackMixPanel extends StatelessWidget {
         ),
         // Keeps its place, so that the keys above stay under the finger.
         ConsoleKey(
-          label: 'Hear all tracks',
+          label: 'All on',
+          semanticLabel: 'Hear all tracks',
           expand: true,
           unavailableReason: 'All tracks are heard',
           onPressed: onAll,
