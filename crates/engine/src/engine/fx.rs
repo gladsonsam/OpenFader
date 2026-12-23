@@ -422,35 +422,40 @@ impl Engine {
         review: &crate::drivers::SceneInsertReview,
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
+        if review.rack.is_empty() && !drv.guarded_scene_fx() {
+            use futures::stream::{StreamExt, TryStreamExt};
+            let slots: Vec<_> = fx.iter().map(|row| async move {
+                check()?;
+                drv.fx_apply_row(row.slot, &row.fx_type, row.on, row.bypass, &row.params)
+                    .await?;
+                check()?;
+                let insert = row.insert.as_ref();
+                if let Some(insert) = insert.filter(|insert| insert.provider == drv.name()) {
+                    drv.set_fx_insert(row.slot, insert.enabled).await?;
+                    check()?;
+                }
+                Ok(())
+            }).collect();
+            return futures::stream::iter(slots)
+                .buffer_unordered(drv.scene_strips_at_once())
+                .try_collect()
+                .await;
+        }
         for row in fx {
             check()?;
-            if !review.rack.is_empty() || drv.guarded_scene_fx() {
-                let guard = review
-                    .rack
-                    .get(&row.slot)
-                    .ok_or_else(|| anyhow::anyhow!("FX scene review unavailable"))?;
-                drv.apply_reviewed_scene_fx(row, guard, check)
-                    .await
-                    .map_err(|error| {
-                        anyhow::anyhow!(
-                            "FX {} recall stopped. Mixer may be partly changed. {error}",
-                            row.slot
-                        )
-                    })?;
-                check()?;
-                continue;
-            }
-            drv.fx_apply_row(row.slot, &row.fx_type, row.on, row.bypass, &row.params)
-                .await?;
+            let guard = review
+                .rack
+                .get(&row.slot)
+                .ok_or_else(|| anyhow::anyhow!("FX scene review unavailable"))?;
+            drv.apply_reviewed_scene_fx(row, guard, check)
+                .await
+                .map_err(|error| {
+                    anyhow::anyhow!(
+                        "FX {} recall stopped. Mixer may be partly changed. {error}",
+                        row.slot
+                    )
+                })?;
             check()?;
-            if let Some(insert) = row
-                .insert
-                .as_ref()
-                .filter(|insert| insert.provider == drv.name())
-            {
-                drv.set_fx_insert(row.slot, insert.enabled).await?;
-                check()?;
-            }
         }
         Ok(())
     }

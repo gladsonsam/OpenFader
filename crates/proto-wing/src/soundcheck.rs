@@ -513,7 +513,7 @@ impl WingDriver {
             OscType::Int(desired)
         };
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         ensure!(
             self.soundcheck_read(key, state, check).await? == expected,
             "WING routing conflict"

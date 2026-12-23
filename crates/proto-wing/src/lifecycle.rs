@@ -1,8 +1,8 @@
 //! Session lifecycle, correlated reads, discovery identity validation and meters.
 use crate::{
-    capabilities,
     mapping::{mapping, root, Mapping, STRIPS, TOPOLOGY},
-    WingDriver, QUERY_TIMEOUT,
+    models,
+    WingDriver,
 };
 use anyhow::{ensure, Context};
 use openfader_core::{MixerInfo, ParamUpdate, ParamValue, StripId};
@@ -16,6 +16,7 @@ use tokio::{sync::broadcast, task::JoinHandle};
 pub(crate) struct Link {
     pub(crate) session: Arc<OscSession>,
     pub(crate) info: MixerInfo,
+    pub(crate) facts: &'static models::ModelFacts,
     pub(crate) updates: JoinHandle<()>,
     pub(crate) meters: Option<openfader_transport::wing::WingMeterSession>,
 }
@@ -57,11 +58,7 @@ impl WingDriver {
         let native_revision = self
             .native_revision
             .load(std::sync::atomic::Ordering::Acquire);
-        let msg = session
-            .query_with_args_timeout(&m.path, vec![], QUERY_TIMEOUT, |msg| {
-                !matches!(msg.args.as_slice(), [OscType::Blob(_)])
-            })
-            .await?;
+        let msg = self.shared_reads.read(&session, &m.path).await?;
         self.ensure_current(&session)?;
         let value = if m.path.ends_with("/col")
             && matches!(m.kind, crate::mapping::WireKind::Int(..))
@@ -153,17 +150,28 @@ impl WingDriver {
     }
     pub(crate) async fn connect_session(&self, addr: &str) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
-        self.drop_link();
         let peer = openfader_transport::resolve_peer(addr, 2223)?;
         // WING allows ONE global OSC event subscriber, so use query polling
         // by default: connecting must not steal another client's subscription.
         let session = Arc::new(OscSession::connect(peer, None).await?);
-        let response = session.query_timeout("/?", Duration::from_secs(2)).await?;
+        session.retry_reads();
+        let response = session
+            .query_timeout("/?", Duration::from_secs(2))
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "no reply from {peer} - check the mixer is powered, on this network, and the IP is correct"
+                )
+            })?;
         let [OscType::String(raw)] = response.args.as_slice() else {
             anyhow::bail!("WING: invalid identity response")
         };
         let (model, _) =
             parse_info_reply(raw.as_bytes(), "WING").context("WING: invalid identity")?;
+        let facts = models::facts(&model)
+            .with_context(|| openfader_core::unsupported_model("WING", &model))?;
+        // A refused mixer must not end the session that is in use.
+        self.drop_link();
         let fields: Vec<_> = raw.split(',').collect();
         let info = MixerInfo {
             name: fields[2].into(),
@@ -174,6 +182,7 @@ impl WingDriver {
         let mut received = session.subscribe_received_updates();
         let tx = self.updates.clone();
         let last_control = self.last_control.clone();
+        let offered = crate::catalogue::capabilities_for(&info.firmware);
         let updates = tokio::spawn(async move {
             loop {
                 let (at, msg) = match received.recv().await {
@@ -190,7 +199,7 @@ impl WingDriver {
                     if !msg.addr.starts_with(&format!("{r}/")) {
                         continue;
                     }
-                    for &id in capabilities() {
+                    for &id in offered {
                         if let Ok(m) = mapping(StripId(strip), id) {
                             if m.model.is_none() && m.path == msg.addr {
                                 if let Ok(value) = m.decode(&msg) {
@@ -224,6 +233,7 @@ impl WingDriver {
         *self.link.write().unwrap() = Some(Link {
             session,
             info,
+            facts,
             updates,
             meters,
         });

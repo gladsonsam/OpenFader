@@ -107,10 +107,11 @@ impl Engine {
             return;
         }
         let t0 = Instant::now();
-        self.poll_reads(&driver, generation, batch).await;
+        let unanswered = self.poll_reads(&driver, generation, batch).await;
         if self.connection_gen.load(Ordering::Acquire) != generation {
             return;
         }
+        self.ask_again(&driver, unanswered);
         // Adaptive pipelining: EMA of the batch wall time.
         let dt_us = t0.elapsed().as_micros() as u64;
         let prev = self.rtt_ema_us.load(Ordering::Relaxed);
@@ -121,6 +122,19 @@ impl Engine {
         };
         self.rtt_ema_us.store(ema, Ordering::Relaxed);
         self.poll_fx().await;
+    }
+
+    /// A value nobody has yet must not wait for the next full round because a
+    /// reply got lost. After a few losses the read rests and leaves the queue.
+    fn ask_again(&self, driver: &str, unanswered: Vec<(u16, String)>) {
+        let cache = self.param_cache.read().unwrap();
+        let mut queue = self.focus_queue.write().unwrap();
+        for (ch, id) in unanswered {
+            let known = cache.get(&ch).is_some_and(|values| values.contains_key(&id));
+            if !known && !queue.iter().any(|(d, c, p, _)| d == driver && *c == ch && *p == id) {
+                queue.push_back((driver.to_string(), ch, id, String::new()));
+            }
+        }
     }
 
     async fn poll_fx(&self) {

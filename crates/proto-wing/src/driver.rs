@@ -388,21 +388,29 @@ impl MixerDriver for WingDriver {
             .context("WING: not connected")
     }
     async fn snapshot(&self) -> anyhow::Result<MixerSnapshot> {
-        let mut strips = Vec::with_capacity(STRIPS);
-        for i in 0..STRIPS as u16 {
+        let strips = (0..STRIPS as u16).map(|i| async move {
             let id = StripId(i);
-            strips.push(ChannelStrip {
+            let pan = async {
+                match i < 76 {
+                    true => number(self.get_param(id, "pan").await?),
+                    false => Ok(0.),
+                }
+            };
+            let (name, fader, mute, pan) = futures::try_join!(
+                self.get_name(id),
+                self.get_fader(id),
+                self.get_mute(id),
+                pan
+            )?;
+            Ok::<_, anyhow::Error>(ChannelStrip {
                 id,
-                name: self.get_name(id).await?,
-                fader: self.get_fader(id).await?,
-                mute: self.get_mute(id).await?,
-                pan: if i < 76 {
-                    number(self.get_param(id, "pan").await?)?
-                } else {
-                    0.
-                },
-            });
-        }
+                name,
+                fader,
+                mute,
+                pan,
+            })
+        });
+        let strips = futures::future::try_join_all(strips).await?;
         Ok(MixerSnapshot { strips })
     }
     async fn recall(&self, snapshot: &MixerSnapshot) -> anyhow::Result<()> {

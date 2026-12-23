@@ -408,6 +408,53 @@ impl ScopedSceneFade<'_> {
         Ok(())
     }
 
+    /// For a mixer that reports no changes: read the levels and mutes that
+    /// were just sent and send the lost ones again. A fader outside the way to
+    /// its level was moved by someone else and stays there.
+    pub(super) async fn confirm_sent(&self, sent: &[(u16, Option<f32>, Option<bool>)]) -> Result<()> {
+        // Fader positions the mixer cannot tell apart, and the coarsest step
+        // it may round a level to.
+        const SAME: f32 = 0.0005;
+        const ROUNDED: f32 = 0.01;
+        for round in 0..=5 {
+            let levels = self.levels(sent.iter().map(|row| row.0)).await?;
+            let mut lost = Vec::new();
+            for (&(strip, level, muted), now) in sent.iter().zip(levels) {
+                let before = self.before.get(&strip);
+                let level = level.filter(|level| {
+                    let start = before.map_or(now.0, |b| b.0);
+                    let way = start.min(*level)..=start.max(*level);
+                    let near = if round == 5 { ROUNDED } else { SAME };
+                    start != *level && way.contains(&now.0) && (now.0 - level).abs() > near
+                });
+                let muted = muted
+                    .filter(|muted| now.1 != *muted && before.is_none_or(|b| b.1 != *muted));
+                if level.is_some() || muted.is_some() {
+                    lost.push((StripId(strip), level, muted));
+                }
+            }
+            let Some((first, level, _)) = lost.first() else {
+                return Ok(());
+            };
+            ensure!(
+                round < 5,
+                "The {} of strip {} did not reach the mixer ({} strips)",
+                if level.is_some() { "level" } else { "mute" },
+                usize::from(first.0) + 1,
+                lost.len()
+            );
+            for (strip, level, muted) in lost {
+                if let Some(level) = level {
+                    self.write(strip, "fader", ParamValue::Float(level)).await?;
+                }
+                if let Some(muted) = muted {
+                    self.write(strip, "mute", ParamValue::Bool(muted)).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     async fn short_of_level(&self) -> Result<Vec<u16>> {
         let levels = self.levels(self.positions.keys().copied()).await?;
         Ok(self

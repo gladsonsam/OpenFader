@@ -1,6 +1,6 @@
 //! Generic orchestration for typed provider-owned native processor blocks.
 use super::super::*;
-use openfader_core::native_processor::{NativeProcessorDomain, NativeProcessorSnapshot};
+use openfader_core::native_processor::{NativeProcessorBlock, NativeProcessorDomain, NativeProcessorSnapshot};
 
 struct ProcessorAttempt<'a> {
     engine: &'a Engine,
@@ -49,12 +49,8 @@ impl Drop for ProcessorAttempt<'_> {
     }
 }
 
-pub(in crate::engine) fn covers(
-    snapshot: &NativeProcessorSnapshot,
-    key: &str,
-    field: &str,
-) -> bool {
-    let domain = if field.starts_with("gate_") {
+fn domain_of(field: &str) -> Option<NativeProcessorDomain> {
+    if field.starts_with("gate_") {
         Some(NativeProcessorDomain::Gate)
     } else if field.starts_with("comp_") {
         Some(NativeProcessorDomain::Dynamics)
@@ -67,13 +63,28 @@ pub(in crate::engine) fn covers(
         Some(NativeProcessorDomain::Eq)
     } else {
         None
-    };
-    domain.is_some_and(|domain| {
-        snapshot
-            .blocks
-            .iter()
-            .any(|b| b.strip_key == key && b.domain == domain)
-    })
+    }
+}
+
+/// The saved processor that holds this field.
+pub(in crate::engine) fn block_of<'a>(
+    snapshot: &'a NativeProcessorSnapshot,
+    key: &str,
+    field: &str,
+) -> Option<&'a NativeProcessorBlock> {
+    let domain = domain_of(field)?;
+    snapshot
+        .blocks
+        .iter()
+        .find(|b| b.strip_key == key && b.domain == domain)
+}
+
+pub(in crate::engine) fn covers(
+    snapshot: &NativeProcessorSnapshot,
+    key: &str,
+    field: &str,
+) -> bool {
+    block_of(snapshot, key, field).is_some()
 }
 
 impl Engine {
@@ -240,6 +251,8 @@ impl Engine {
             })
     }
 
+    /// The caller holds `native_lane`, which console-control writes use too,
+    /// until this returns.
     pub(in crate::engine) async fn restore_scene_native_processors(
         &self,
         snapshot: &NativeProcessorSnapshot,
@@ -248,9 +261,6 @@ impl Engine {
         writer: &str,
         topology: &[openfader_core::StripFamily],
     ) -> anyhow::Result<()> {
-        // Console-control writes use this same lane after the routing guard.
-        // Hold it until ProcessorAttempt has retired its in-flight marker.
-        let _lane = self.native_lane.lock().await;
         anyhow::ensure!(
             self.session_live(driver, generation),
             "native processor recall session changed while waiting"

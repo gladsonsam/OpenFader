@@ -5,8 +5,8 @@ use super::scene_skips::Skipped;
 use crate::drivers::{DynDriver, FittedScene};
 use crate::engine::{RecallScope, StoredScene};
 use anyhow::{ensure, Result};
-use openfader_core::{StripFamily, StripId};
-use openfader_proto_x32::{routing, X32Driver};
+use openfader_core::{StripFamily, StripId, StripKind};
+use openfader_proto_x32::{groups::is_group_param, routing, X32Driver};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The preamp that a saved gain belongs to.
@@ -80,6 +80,36 @@ pub(crate) async fn fit(
         }
         false
     });
+
+    for strip in &mut scene.strips {
+        let index = strip
+            .key
+            .as_deref()
+            .and_then(|key| openfader_core::strip_index_for_key(topo, key))
+            .map_or(strip.strip, |index| index as u16);
+        if driver.has_groups(StripId(index)) {
+            continue;
+        }
+        let family = topo.iter().find(|family| family.contains(index.into()));
+        let Some(family) = family.filter(|family| family.kind != StripKind::Dca) else {
+            continue;
+        };
+        let selected = scope.is_none_or(|s| s.matches_strip(index, topo));
+        for (kind, prefix) in [("DCA groups", "dca"), ("Mute groups", "_mg")] {
+            let mut lost = false;
+            strip.params.retain(|id, value| {
+                let group = is_group_param(id) && id.starts_with(prefix);
+                lost |= group
+                    && *value == serde_json::json!(true)
+                    && scope.is_none_or(|s| s.allows_param_for(driver, id));
+                !group
+            });
+            if lost && selected {
+                let number = (family.count > 1).then(|| index - family.first as u16 + 1);
+                skipped.add(&format!("{kind} of {}", family.name_prefix), number);
+            }
+        }
+    }
 
     let wants_preamps = scope.is_none_or(|s| s.allows_param("gain"));
     for strip in &mut scene.strips {

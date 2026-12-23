@@ -139,7 +139,7 @@ async fn source_modes_cover_external_groups_and_readonly_oscillator_without_writ
     let driver = WingDriver::new();
     driver.connect(&desk.addr).await.unwrap();
     for group in [
-        "LCL", "AUX", "A", "B", "C", "SC", "USB", "CRD", "MOD", "PLAY", "AES", "USR", "OSC",
+        "LCL", "A", "B", "C", "SC", "USB", "CRD", "MOD", "PLAY", "AES", "USR", "OSC",
     ] {
         configure_source_mode(&desk, group, 1, "M", group == "OSC");
         desk.values
@@ -183,6 +183,8 @@ async fn source_modes_cover_external_groups_and_readonly_oscillator_without_writ
         "LCL/3:ST>bogus",
         "LCL/0:M",
         "LCL/25:ST",
+        // This console has no line inputs of its own.
+        "AUX/1:M",
         "bogus/1:M",
         "LCL/3:mono",
     ] {

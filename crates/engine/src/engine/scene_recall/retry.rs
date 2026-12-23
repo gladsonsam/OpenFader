@@ -118,6 +118,7 @@ impl Engine {
         drv: &dyn DynDriver,
         strips: &[(&StoredStrip, u16)],
         scope: Option<&RecallScope>,
+        skip: &(dyn Fn(u16, &str) -> bool + Send + Sync),
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<HashSet<(u16, String)>> {
         check()?;
@@ -127,7 +128,7 @@ impl Engine {
                 let reviewed = (drv.scene_reads_first() && !drv.param_read_only(id))
                     || matches!(id.as_str(), "gain" | "phantom")
                     || drv.send_edit_fields(id).is_some();
-                if !reviewed || scope.is_some_and(|s| !s.allows_param_for(drv, id)) {
+                if !reviewed || skip(*strip, id) || scope.is_some_and(|s| !s.allows_param_for(drv, id)) {
                     continue;
                 }
                 let Ok(wanted) = json_to_param_value(value) else {
@@ -136,13 +137,28 @@ impl Engine {
                 reads.push(async move {
                     // An unreadable one takes the full review instead.
                     let now = drv.get_param(StripId(*strip), id).await.ok()?;
-                    (now == wanted).then(|| (*strip, id.clone()))
+                    Some(((*strip, id.clone()), now == wanted))
                 });
             }
         }
-        let settled = futures::future::join_all(reads).await;
+        let read: HashMap<_, _> = futures::future::join_all(reads)
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
         check()?;
-        Ok(settled.into_iter().flatten().collect())
+        // A gain that is right on the preamp in use says nothing about the
+        // one that this recall selects.
+        let moves = |strip: u16, id: &str| {
+            drv.param_write_context(id)
+                .iter()
+                .any(|field| read.get(&(strip, (*field).to_string())) == Some(&false))
+        };
+        Ok(read
+            .iter()
+            .filter(|((strip, id), right)| **right && !moves(*strip, id))
+            .map(|(key, _)| key.clone())
+            .collect())
     }
 
     async fn scene_levels(

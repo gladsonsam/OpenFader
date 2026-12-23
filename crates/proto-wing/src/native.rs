@@ -223,7 +223,7 @@ impl WingDriver {
         );
         let session = self.session()?;
         let response = session
-            .query_with_args_timeout(
+            .read_with_args_timeout(
                 parent,
                 vec![OscType::Blob(vec![0xdd])],
                 QUERY_TIMEOUT,

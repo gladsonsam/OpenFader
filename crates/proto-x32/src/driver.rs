@@ -1,4 +1,5 @@
 //! `MixerDriver` adapter; domain operations live in sibling modules.
+use crate::groups::is_group_param;
 use crate::{
     addrs::{self, X32_STRIPS},
     mapping::{fam_of, mapping, Mapping, WireKind},
@@ -40,6 +41,9 @@ impl X32Driver {
             "x32:automix_gain" => family.is_ch && strip.0 < 8,
             "gate_gr" => family.is_ch,
             "comp_gr" => family.is_ch || family.is_bus || family.is_mtx || family.is_main,
+            _ if is_group_param(param) => {
+                mapping(strip, param).is_ok() && self.has_groups(strip)
+            }
             _ => mapping(strip, param).is_ok(),
         })
     }
@@ -374,10 +378,7 @@ impl MixerDriver for X32Driver {
                 },
             ));
         }
-        if param.starts_with("dca") && param.ends_with("_assign") {
-            return self.group_member(strip, param).await.map(ParamValue::Bool);
-        }
-        if param.starts_with("_mg") {
+        if is_group_param(param) {
             return self.group_member(strip, param).await.map(ParamValue::Bool);
         }
         let m = mapping(strip, param)?;
@@ -672,7 +673,7 @@ impl X32Driver {
                 .write_active_preamp_guarded(strip, param, value, expected)
                 .await;
         }
-        if (param.starts_with("dca") && param.ends_with("_assign")) || param.starts_with("_mg") {
+        if is_group_param(param) {
             let ParamValue::Bool(member) = value else {
                 anyhow::bail!("x32: assignment requires boolean")
             };

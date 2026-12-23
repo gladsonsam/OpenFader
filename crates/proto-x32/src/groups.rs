@@ -35,6 +35,11 @@ fn mask_edit(mask: i32, group: u8, member: bool, bits: u32) -> i32 {
     next & ((1 << bits) - 1)
 }
 
+/// A DCA or mute group membership of a strip.
+pub fn is_group_param(param: &str) -> bool {
+    param.starts_with("_mg") || param.starts_with("dca") && param.ends_with("_assign")
+}
+
 /// Names the section of an input's preamp. No mixer address starts like this.
 const PREAMP: &str = "preamp ";
 
@@ -46,9 +51,7 @@ impl X32Driver {
             let (_, fam) = fam_of(strip).ok()?;
             return (fam.is_ch || fam.is_aux).then(|| format!("{PREAMP}{}", strip.0));
         }
-        let grouped = param.starts_with("_mg")
-            || param.starts_with("dca") && param.ends_with("_assign");
-        grouped
+        (is_group_param(param) && self.check_groups(strip).is_ok())
             .then(|| crate::mapping::mapping(strip, param).ok())
             .flatten()
             .map(|m| m.path)
@@ -73,9 +76,25 @@ impl X32Driver {
             .collect())
     }
 
-    async fn group_mask(&self, strip: StripId, leaf: &str) -> anyhow::Result<(String, i32)> {
-        let (root, fam) = fam_of(strip)?;
+    /// Refuse at once what this firmware would never answer.
+    fn check_groups(&self, strip: StripId) -> anyhow::Result<()> {
+        let (_, fam) = fam_of(strip)?;
         ensure!(!fam.is_dca, "x32: group assignment unavailable on DCA");
+        ensure!(
+            !(fam.is_mtx || fam.is_main) || self.has_output_groups(),
+            "This mixer needs firmware 4.06 or later to assign matrix and main strips to groups."
+        );
+        Ok(())
+    }
+
+    /// Whether this strip has DCA and mute group assignments.
+    pub fn has_groups(&self, strip: StripId) -> bool {
+        self.check_groups(strip).is_ok()
+    }
+
+    async fn group_mask(&self, strip: StripId, leaf: &str) -> anyhow::Result<(String, i32)> {
+        self.check_groups(strip)?;
+        let (root, _) = fam_of(strip)?;
         let path = format!("{root}/{leaf}");
         let value = self.read_int(&path).await?;
         Ok((path, value))
@@ -113,8 +132,8 @@ impl X32Driver {
         } else {
             ("grp/mute", mg_group(param)?, 6)
         };
-        let (root, fam) = fam_of(strip)?;
-        ensure!(!fam.is_dca, "x32: group assignment unavailable on DCA");
+        self.check_groups(strip)?;
+        let (root, _) = fam_of(strip)?;
         let path = format!("{root}/{leaf}");
         let _guard = self.setting_guard(&session, &path).await;
         self.ensure_current(&session)?;

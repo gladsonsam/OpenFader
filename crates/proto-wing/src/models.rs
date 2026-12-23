@@ -1,0 +1,59 @@
+//! Physical facts for each WING console.
+//!
+//! All models share one DSP and one parameter tree. They differ in connectors.
+//! A model string says what was connected; it does not prove that a feature was
+//! checked on that hardware.
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ModelFacts {
+    pub name: &'static str,
+    /// Mic preamps on the console itself. Stagebox preamps are separate.
+    pub local_inputs: u8,
+    /// Line inputs in the `AUX` source group.
+    pub aux_inputs: u8,
+}
+
+static WING: ModelFacts = ModelFacts {
+    name: "WING",
+    local_inputs: 8,
+    aux_inputs: 8,
+};
+static WING_BK: ModelFacts = ModelFacts {
+    name: "WING Black",
+    local_inputs: 8,
+    aux_inputs: 8,
+};
+static COMPACT: ModelFacts = ModelFacts {
+    name: "WING Compact",
+    local_inputs: 24,
+    aux_inputs: 0,
+};
+static RACK: ModelFacts = ModelFacts {
+    name: "WING Rack",
+    local_inputs: 24,
+    aux_inputs: 0,
+};
+
+/// Facts for the model string in an identity reply. An unknown model has none,
+/// and the driver refuses it.
+pub fn facts(model: &str) -> Option<&'static ModelFacts> {
+    Some(match model.to_ascii_lowercase().as_str() {
+        "ngc-full" => &WING,
+        "wing-bk" => &WING_BK,
+        "wing-compact" => &COMPACT,
+        "wing-rack" => &RACK,
+        _ => return None,
+    })
+}
+
+impl ModelFacts {
+    /// Inputs of a source group. Only the console's own connectors differ
+    /// between models.
+    pub(crate) fn sources(&self, group: &str, shared: u8) -> u8 {
+        match group {
+            "LCL" => self.local_inputs,
+            "AUX" => self.aux_inputs,
+            _ => shared,
+        }
+    }
+}

@@ -465,12 +465,20 @@ async fn wing_scoped_scene_recall_writes_only_the_selected_send_family() {
     let log = writes.clone();
     let task = tokio::spawn(async move {
         let mut data = [0u8; 4096];
+        let mut written = HashMap::new();
         loop {
             let (n, peer) = socket.recv_from(&mut data).await.unwrap();
             let packet = openfader_transport::osc::decode_packet(&data[..n]).unwrap();
             for msg in openfader_transport::osc::flatten(packet) {
                 if !msg.args.is_empty() {
-                    log.lock().unwrap().push(msg.addr);
+                    log.lock().unwrap().push(msg.addr.clone());
+                    written.insert(msg.addr, msg.args);
+                    continue;
+                }
+                // A recall reads back what it wrote.
+                if let Some(args) = written.get(&msg.addr) {
+                    let reply = openfader_transport::osc::encode_message(&msg.addr, args.clone());
+                    socket.send_to(&reply.unwrap(), peer).await.unwrap();
                     continue;
                 }
                 let mut reply = Vec::new();
@@ -497,6 +505,9 @@ async fn wing_scoped_scene_recall_writes_only_the_selected_send_family() {
                 } else if msg.addr.ends_with("/fdr") {
                     osc_string(&mut reply, ",f");
                     reply.extend_from_slice(&(-12f32).to_be_bytes());
+                } else if msg.addr.ends_with("/g") {
+                    osc_string(&mut reply, ",f");
+                    reply.extend_from_slice(&0f32.to_be_bytes());
                 } else {
                     osc_string(&mut reply, ",i");
                     reply.extend_from_slice(&0i32.to_be_bytes());
@@ -636,16 +647,24 @@ async fn wing_scoped_scene_recall_writes_only_the_selected_send_family() {
         .insert("source_a".into(), json!(1004.));
     writes.lock().unwrap().clear();
     out.clear();
-    let error = engine
-        .recall_full(&preamp, 0, Some(&scope), &client.id, &mut out)
+    // The gain belongs to a source that this recall does not select. It
+    // stays out, and the result says so.
+    let access = scene_recall::SceneRecallAccess {
+        writer: &client.id,
+        policy_revision: engine.client_policy_revision(&client.id).unwrap(),
+        generation: engine.connection_gen.load(Ordering::Acquire),
+        driver: engine.active_driver(),
+    };
+    let done = engine
+        .recall_authorized(&preamp, 0, Some(&scope), &access, &mut out)
         .await
-        .unwrap_err();
+        .unwrap();
     drv.get_fader(StripId(0)).await.unwrap();
     assert!(writes.lock().unwrap().is_empty());
     assert!(!out
         .iter()
         .any(|event| matches!(event, Event::Param {field,..} if field == "gain")));
-    assert!(error.to_string().contains("Input source changed"));
+    assert_eq!(done.skipped, ["Preamp settings for channel 1"]);
     drv.disconnect().await.unwrap();
     task.abort();
 }
