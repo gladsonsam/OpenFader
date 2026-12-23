@@ -1,10 +1,14 @@
 import 'package:flutter/foundation.dart';
 
+import 'recorder_error.dart';
+
 /// The live inserts of the audio host: inputs that go through their plugins
 /// to an output of the same interface. Every field is checked when it is read.
 
 String? _sentence(Object? value) =>
-    value is String && value.trim().isNotEmpty ? value.trim() : null;
+    value is String && value.trim().isNotEmpty
+    ? pluginError(value, fallback: 'The live inserts are not available.')
+    : null;
 
 int _frames(Object? value) =>
     value is num && value.isFinite && value > 0 ? value.toInt() : 0;

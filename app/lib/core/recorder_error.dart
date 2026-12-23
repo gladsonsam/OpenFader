@@ -14,9 +14,7 @@ String recorderError(Object? error, String action) {
   );
   final plain = plainError(said, fallback: '');
   if (said.isNotEmpty && plain == said) return said;
-  for (final (words, reason) in _reasons) {
-    if (has(words)) return reason;
-  }
+  if (_known(low) case final reason?) return reason;
   if (action == 'start_recording' && has(const ['timeout', 'timed out'])) {
     return 'The audio interface did not answer. Check its cable.';
   }
@@ -25,6 +23,41 @@ String recorderError(Object? error, String action) {
   }
   return plain.isEmpty ? _failed(action) : plain;
 }
+
+String? _known(String low) {
+  for (final (words, reason) in _reasons) {
+    if (words.any(low.contains)) return reason;
+  }
+  return null;
+}
+
+/// Why something with plugins or live inserts failed, as plain sentences. The
+/// host says what failed first, and after a colon it may add the words of the
+/// system.
+String pluginError(
+  Object? error, {
+  String fallback = 'The plugins did not accept that.',
+}) {
+  final text = '${error ?? ''}'.trim();
+  final step = _step.firstMatch(text);
+  if (step == null) {
+    // The name of a plugin can look like raw text, so this asks for less.
+    if (_said.hasMatch(text) && !_raw.hasMatch(text)) return text;
+    final plain = recorderError(text, '');
+    return plain == _failed('') ? fallback : plain;
+  }
+  final said = '${step[1]}.', reason = step[2]!;
+  if (_known(reason.toLowerCase()) case final known?) return '$said $known';
+  return _said.hasMatch(reason) && !_raw.hasMatch(reason)
+      ? '$said $reason'
+      : said;
+}
+
+final _step = RegExp(r'^(The [^":]+): (.+)$', dotAll: true);
+final _said = RegExp('^["“A-Z0-9]');
+final _raw = RegExp(
+  r'\bos error\b|\berrno\b|\w(Exception|Error)\b|^Bad state|[{}\n]',
+);
 
 /// Whether [low] is about a take that was already being recorded.
 bool _ended(String low) =>
@@ -88,9 +121,14 @@ const _reasons = [
     'The recorder service needs an update. Quit OpenFader on the recorder '
         'computer, then reopen the updated app.',
   ),
-  (['no space left', 'os error 28)', 'disk full'], _full),
+  (['no space left', 'os error 28)', 'os error 112)', 'disk full'], _full),
   (
-    ['permission denied', 'os error 13)', 'read-only file system'],
+    [
+      'permission denied',
+      'access is denied',
+      'os error 13)',
+      'read-only file system',
+    ],
     'OpenFader may not write to the recordings folder.',
   ),
   (

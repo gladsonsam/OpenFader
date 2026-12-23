@@ -1170,7 +1170,13 @@ async fn recorder_takes(
     AxumState(app): AxumState<AppState>,
     headers: axum::http::HeaderMap,
 ) -> impl IntoResponse {
-    recorder_request(app, headers, serde_json::json!({"op":"takes"})).await
+    let plugins = app.plugins.clone();
+    let (status, Json(mut value)) =
+        recorder_request(app, headers, serde_json::json!({"op":"takes"})).await;
+    if let Some(plugins) = plugins {
+        plugins.mark_takes(&mut value).await;
+    }
+    (status, Json(value))
 }
 async fn recorder_command(
     AxumState(app): AxumState<AppState>,

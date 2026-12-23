@@ -357,11 +357,22 @@ impl Store {
     }
 }
 
+/// Whether a take has plugins or marks, which no sound file can hold.
+pub fn more_than_sound(root: &Path, take: &str) -> bool {
+    if !valid_take(take) {
+        return false;
+    }
+    let marks = fs::symlink_metadata(root.join(take).join("annotations.jsonl"));
+    let rack = Store::at(root).rack_file(&Scope::Take(take.into()));
+    marks.is_ok_and(|meta| meta.len() > 0)
+        || read_json::<RackFile>(&rack, LARGEST_RACK).is_some_and(|rack| !rack.chains.is_empty())
+}
+
 /// Put the plugins of a take and their settings into its exported folder.
 /// Not for the service thread, and only after everything was saved.
 pub fn pack(root: &Path, take: &str, transfer: &str) -> Result<(), String> {
     let store = Store::at(root);
-    let failed = |e: io::Error| format!("The take was exported without its plugins: {e}");
+    let failed = |e: io::Error| format!("the plugins of a take were not exported: {e}");
     if !valid_take(take) || !valid_take(transfer) {
         return Err(failed(io::ErrorKind::InvalidInput.into()));
     }
@@ -396,7 +407,7 @@ pub fn pack(root: &Path, take: &str, transfer: &str) -> Result<(), String> {
 /// plugins themselves may not be on this computer; their settings are kept.
 pub fn unpack(root: &Path, take: &str, transfer: &str) -> Result<(), String> {
     let store = Store::at(root);
-    let failed = |e: io::Error| format!("The take was imported without its plugins: {e}");
+    let failed = |e: io::Error| format!("the plugins of a take were not imported: {e}");
     if !valid_take(take) || !valid_take(transfer) {
         return Err(failed(io::ErrorKind::InvalidInput.into()));
     }

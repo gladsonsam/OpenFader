@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import 'recorder_error.dart';
+
 /// The plugins on the channels of one recording, or of the inputs, as the
 /// audio host tells them. Every field is checked when it is read.
 
@@ -8,6 +10,11 @@ String _text(Object? value) => value is String ? value.trim() : '';
 String? _message(Object? value) {
   final text = _text(value);
   return text.isEmpty ? null : text;
+}
+
+String? _trouble(Object? value) {
+  final text = _text(value);
+  return text.isEmpty ? null : pluginError(text);
 }
 
 int _count(Object? value) =>
@@ -120,7 +127,7 @@ class PluginSlot {
       loaded: value['loaded'] == true,
       hasWindow: value['has_window'] == true,
       windowOpen: value['window_open'] == true,
-      error: _message(value['error']),
+      error: _trouble(value['error']),
       delay: _count(value['latency']),
       edited: _count(value['edited']),
     );
@@ -169,7 +176,7 @@ class PluginChain {
       state:
           PluginChainState.values.asNameMap()[value['state']] ??
           PluginChainState.unknown,
-      error: _message(value['error']),
+      error: _trouble(value['error']),
       delay: _count(value['latency']),
       delayMs: _amount(value['latency_ms']),
       load: _amount(value['load']),
@@ -265,7 +272,7 @@ class PluginRack {
       chains: readAll(value['chains'], PluginChain.read),
       delayMs: _amount(total['latency_ms']),
       load: _amount(total['load']),
-      problem: _message(value['problem']),
+      problem: _trouble(value['problem']),
       undo: _message(value['undo']),
       redo: _message(value['redo']),
     );

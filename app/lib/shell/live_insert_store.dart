@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../boot/host_transport.dart';
 import '../core/live_inserts.dart';
+import '../core/recorder_error.dart';
 import '../core/plugin_store.dart' show PluginFailure;
 import '../screens/recorder.dart' show RecorderStore;
 
@@ -208,11 +209,11 @@ class ShellLiveInserts extends LiveInserts {
       _shown = ++_asked;
     }
     if (answer['ok'] == true) return;
-    final error = answer['error'];
     throw PluginFailure(
-      error is String && error.trim().isNotEmpty
-          ? error.trim()
-          : 'The recorder did not accept that.',
+      pluginError(
+        answer['error'],
+        fallback: 'The recorder did not accept that.',
+      ),
     );
   }
 

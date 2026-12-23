@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../boot/host_transport.dart';
 import '../core/plugin_rack.dart';
 import '../core/plugin_store.dart';
+import '../core/recorder_error.dart';
 import '../screens/recorder.dart' show RecorderStore;
 import 'live_insert_store.dart';
 
@@ -207,12 +208,7 @@ class ShellPluginStore extends PluginStore {
     }
     _take(answer['state'], asked);
     if (answer['ok'] == true) return answer;
-    final error = answer['error'];
-    throw PluginFailure(
-      error is String && error.trim().isNotEmpty
-          ? error.trim()
-          : 'The plugins did not accept that.',
-    );
+    throw PluginFailure(pluginError(answer['error']));
   }
 
   Future<Map<String, dynamic>> _change(

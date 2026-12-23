@@ -168,22 +168,48 @@ impl Plugins {
     }
 
     /// The plugins of a take go into its exported folder, with the settings
-    /// they have now. `Some` is what went wrong.
+    /// they have now. Without them there is no export. `Some` is what went
+    /// wrong.
     pub(crate) async fn export_take(&self, take: &str, transfer: &str) -> Option<String> {
         let msg = |answer| Msg::Command(json!({ "action": "save" }), answer);
         let saved = self.ask(ANSWER_LIMIT, msg).await.unwrap_or_default();
-        if saved["ok"] != true && saved["state"]["available"] == true {
-            let error = saved["error"].as_str().unwrap_or(NO_ANSWER);
-            return Some(format!(
-                "The take was exported without its plugins: {error}"
-            ));
+        let unsaved = saved["ok"] != true && self.state()["available"] == true;
+        if !unsaved && self.files(store::pack, take, transfer).await {
+            return None;
         }
-        self.files(store::pack, take, transfer).await
+        if store::valid_take(transfer) {
+            let folder = self.0.root.join("transfers").join(transfer);
+            let removed = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(folder));
+            let _ = removed.await;
+        }
+        let error = "The take was not exported. Its plugins could not be saved with it.";
+        Some(error.into())
     }
 
-    /// And back, into the rack of the imported take.
+    /// And back, into the rack of the imported take. The take stays without
+    /// them too.
     pub(crate) async fn import_take(&self, take: &str, transfer: &str) -> Option<String> {
-        self.files(store::unpack, take, transfer).await
+        let done = self.files(store::unpack, take, transfer).await;
+        (!done).then(|| "The take was imported without its plugins.".into())
+    }
+
+    /// Say of each take in the recorder's list whether its sound is not all.
+    pub(crate) async fn mark_takes(&self, list: &mut Value) {
+        let Some(takes) = list.get_mut("takes").and_then(Value::as_array_mut) else {
+            return;
+        };
+        let id = |take: &Value| take["id"].as_str().unwrap_or_default().to_owned();
+        let ids: Vec<String> = takes.iter().map(id).collect();
+        let root = self.0.root.clone();
+        let look = move || -> Vec<bool> {
+            let more = |id: &String| store::more_than_sound(&root, id);
+            ids.iter().map(more).collect()
+        };
+        let more = tokio::task::spawn_blocking(look).await.unwrap_or_default();
+        for (take, more) in takes.iter_mut().zip(more) {
+            let gain = take["manifest"]["audio_gain_db"].as_f64();
+            take["more"] = json!(more || gain.is_some_and(|db| db != 0.0));
+        }
     }
 
     async fn files(
@@ -191,13 +217,16 @@ impl Plugins {
         work: fn(&Path, &str, &str) -> Result<(), String>,
         take: &str,
         transfer: &str,
-    ) -> Option<String> {
+    ) -> bool {
         let (root, take, transfer) = (self.0.root.clone(), take.to_owned(), transfer.to_owned());
         let done = tokio::task::spawn_blocking(move || work(&root, &take, &transfer)).await;
-        match done {
-            Ok(result) => result.err(),
-            Err(e) => Some(format!("The plugins of this take were not copied: {e}")),
-        }
+        let error = match done {
+            Ok(Ok(())) => return true,
+            Ok(Err(error)) => error,
+            Err(e) => e.to_string(),
+        };
+        eprintln!("openfader-serve: {error}");
+        false
     }
 
     /// Save everything and end the processes.

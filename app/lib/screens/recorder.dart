@@ -901,6 +901,10 @@ class _RecorderPageState extends State<RecorderPage> {
       _fail('Import and export are available only on the recorder computer.');
       return;
     }
+    // The host says it of a take whose sound alone is not all.
+    final more =
+        !importing &&
+        store.takes.any((t) => t['id'] == takeId && t['more'] == true);
     final format = await showConsoleSelection<String>(
       context,
       title: importing ? 'Import take' : 'Export take',
@@ -912,6 +916,7 @@ class _RecorderPageState extends State<RecorderPage> {
               ),
               ConsoleSelectionOption(
                 label: 'Native take folder',
+                detail: 'Exported with “To another computer”.',
                 value: 'native',
               ),
               ConsoleSelectionOption(
@@ -919,17 +924,23 @@ class _RecorderPageState extends State<RecorderPage> {
                 value: 'tracks',
               ),
             ]
-          : const [
-              ConsoleSelectionOption(
+          : [
+              const ConsoleSelectionOption(
                 label: 'Separate tracks',
                 detail: 'One WAV file per track.',
                 value: 'tracks',
               ),
-              ConsoleSelectionOption(
+              const ConsoleSelectionOption(
                 label: 'Stereo mix',
                 detail: 'All tracks at equal level, without mixer processing.',
                 value: 'mix',
               ),
+              if (more)
+                const ConsoleSelectionOption(
+                  label: 'To another computer',
+                  detail: 'Keeps plugins, marks and gain, for OpenFader.',
+                  value: 'native',
+                ),
             ],
     );
     if (!mounted || format == null) return;
@@ -1027,7 +1038,8 @@ class _RecorderPageState extends State<RecorderPage> {
         'transfer_name': name,
         'format': format,
       });
-      if (store.error != null) return;
+      // A take can come in without its plugins. The error says so.
+      if (store.error != null && !(importing && _takeAvailable(id))) return;
       // The host acknowledged the transfer. A failed destination copy can
       // discard staging; the source take and import source remain intact.
       safeToClean = true;
