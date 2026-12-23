@@ -345,8 +345,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final role = PrefsService.instance.lastRole('${remote.endpoint}');
       if (role.isNotEmpty || widget.lastView != null) _hostRole = role;
     }
-    _conn.addListener(_followView);
-    _conn.loadProgress.addListener(_updateViewNote);
     _lastView = widget.lastView;
     _routing = ShellRoutingStore(widget.store);
     _scenes = ShellScenesStore(widget.store);
@@ -384,6 +382,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // Single shared ticker: the only poll loop in the app because pages own no timer.
 
     _conn.page = _loadedPage;
+    // Not before the mixer, which already speaks while it is made.
+    _conn.addListener(_followView);
+    _conn.loadProgress.addListener(_updateViewNote);
     _views.absentKeys = _absentKeys;
     _restartLoop();
     _tick();
