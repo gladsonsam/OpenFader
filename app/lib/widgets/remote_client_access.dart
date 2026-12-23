@@ -97,7 +97,8 @@ class RemoteClientAccess extends StatelessWidget {
       final confirmed = await showConsoleConfirmation(
         context,
         title: 'Remove ${client.name}?',
-        message: 'It will disconnect and need to join again.',
+        message:
+            'It disconnects now and loses this access. It can sign in again and wait for a new decision.',
         confirmLabel: 'Remove',
         danger: true,
       );
@@ -201,16 +202,22 @@ class RemoteClientAccess extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                       ConsoleText(
-                        client.hold != null
-                            ? 'View only · ${client.hold!.label}'
-                            : client.waiting
-                            ? 'View only · waiting for access'
-                            : [
-                                client.role.label,
-                                if (client.connections == 0) 'Offline',
-                                if (client.connections > 1)
-                                  '${client.connections} connections',
-                              ].join(' · '),
+                        [
+                          if (client.hold case final hold?) ...[
+                            'View only',
+                            hold.label,
+                          ] else if (client.waiting) ...[
+                            'View only',
+                            'waiting for access',
+                          ] else
+                            client.role.label,
+                          if (client.connections == 0)
+                            _lastHere(context, client.seen)
+                          else if (client.connections == 1)
+                            'Connected'
+                          else
+                            '${client.connections} connections',
+                        ].join(' · '),
                         role: ConsoleTextRole.caption,
                         tone: ConsoleTextTone.muted,
                         maxLines: 1,
@@ -233,6 +240,17 @@ class RemoteClientAccess extends StatelessWidget {
       ),
     ],
   );
+
+  static String _lastHere(BuildContext context, DateTime? at) {
+    if (at == null) return 'Offline';
+    final words = MaterialLocalizations.of(context);
+    final now = DateTime.now();
+    return 'Last here ${DateUtils.isSameDay(at, now)
+        ? words.formatTimeOfDay(TimeOfDay.fromDateTime(at), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context))
+        : at.year == now.year
+        ? words.formatShortMonthDay(at)
+        : words.formatShortDate(at)}';
+  }
 
   static const _rowHeight = AppDesign.touchTarget + AppDesign.spaceMd;
 }

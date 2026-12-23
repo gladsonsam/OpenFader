@@ -1587,7 +1587,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   /// The host has removed this device, so its key is of no use any more.
-  Future<void> _forgetServer(String fingerprint, String address) async {
+  Future<void> _forgetServer(
+    String fingerprint,
+    String address, {
+    bool joined = true,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(RemoteHost.deviceKey(fingerprint));
     await LastViews.forget(address);
@@ -1596,8 +1600,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (!mounted) return;
     _endJoining();
     setState(
-      () => _serverConnectionError =
-          'The computer removed this device. Join again.',
+      () => _serverConnectionError = joined
+          ? 'The computer removed this device. Join again.'
+          : 'The computer signed this device out. Connect again.',
     );
   }
 
@@ -1687,7 +1692,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       host.removed.removeListener(leave);
       // Until then the page would report that its server is gone.
       await route.completed;
-      if (host.removed.value) await _forgetServer(host.fingerprint, '${host.endpoint}');
+      if (host.removed.value) {
+        await _forgetServer(
+          host.fingerprint,
+          '${host.endpoint}',
+          joined: host.deviceToken != null,
+        );
+      }
       return next;
     } finally {
       remoteStore?.dispose();

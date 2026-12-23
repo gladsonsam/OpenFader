@@ -202,6 +202,8 @@ struct Client {
     /// What a sign-in calls itself. It is not kept.
     label: Option<String>,
     actors: std::collections::HashSet<String>,
+    /// When it was last connected, in seconds since 1970.
+    seen: Option<u64>,
     active: tokio::sync::watch::Sender<bool>,
 }
 
@@ -221,6 +223,7 @@ impl Client {
             waiting: false,
             label: None,
             actors: Default::default(),
+            seen: None,
             active: tokio::sync::watch::channel(true).0,
         }
     }
@@ -240,9 +243,15 @@ impl Client {
     fn disconnect(&mut self) {
         self.active.send_replace(false);
         let (browser, waiting) = (self.browser, self.waiting);
+        let seen = if self.actors.is_empty() {
+            self.seen
+        } else {
+            devices::now()
+        };
         *self = Self::new(self.token_hash, self.grant.clone(), self.device.take());
         self.browser = browser;
         self.waiting = waiting;
+        self.seen = seen;
     }
 }
 
@@ -466,6 +475,8 @@ impl RemoteAccess {
                 client.device.is_some()
             });
             state.access_revision += 1;
+            // Only when they were last here can be lost.
+            let _ = self.save_devices(&state);
         }
     }
     /// Replaces the pending secret. Zero duration is rejected.
@@ -640,6 +651,7 @@ impl RemoteAccess {
             None => return,
         }
         state.access_revision += 1;
+        let _ = self.save_devices(&state);
     }
 }
 

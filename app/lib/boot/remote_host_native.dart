@@ -46,7 +46,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   /// Of a plain sign-in, or null.
   String? get signInToken => _joined ? null : _token;
 
-  /// Turns true when the host has removed this joined device.
+  /// Turns true when the host does not know this device any more.
   final ValueNotifier<bool> removed = ValueNotifier(false);
 
   /// The name in the code it was joined with, or empty.
@@ -383,7 +383,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     } catch (error) {
       client.close(force: true);
       // The host answered but did not let it in.
-      if (_joined && error is WebSocketException && !_disposed) {
+      if (error is WebSocketException && !_disposed) {
         final known = await resume(
           endpoint,
           fingerprint: _fingerprint,

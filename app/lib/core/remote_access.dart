@@ -59,6 +59,7 @@ class RemoteClientGrant {
     this.label,
     this.waiting, {
     this.shared = false,
+    this.seen,
   });
   final String id;
   final RemoteRole role;
@@ -78,6 +79,9 @@ class RemoteClientGrant {
 
   /// Whether nobody has decided yet what it may do.
   final bool waiting;
+
+  /// When it was last connected, by the clock of this computer.
+  final DateTime? seen;
 
   /// Whether another one calls itself the same.
   final bool shared;
@@ -196,6 +200,12 @@ class RemoteAccessView {
           row['label'] is String ? row['label'] : null,
           row['waiting'] == true,
           shared: (names[named(row)] ?? 0) > 1,
+          seen: switch (row['seen']) {
+            final int seconds => DateTime.fromMillisecondsSinceEpoch(
+              seconds * 1000,
+            ),
+            _ => null,
+          },
         ),
       );
     }

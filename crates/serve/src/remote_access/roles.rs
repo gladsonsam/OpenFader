@@ -104,12 +104,15 @@ impl RemoteAccess {
             return false;
         }
         client.actors.insert(actor.to_owned());
+        self.note_seen(&mut state, id);
         true
     }
 
     pub(crate) fn unbind_actor(&self, id: &str, actor: &str) {
-        if let Some(client) = self.state.lock().unwrap().clients.get_mut(id) {
-            client.actors.remove(actor);
+        let mut state = self.state.lock().unwrap();
+        let client = state.clients.get_mut(id);
+        if client.is_some_and(|client| client.actors.remove(actor)) {
+            self.note_seen(&mut state, id);
         }
     }
 
@@ -164,7 +167,7 @@ impl RemoteAccess {
         let clients = ids
             .iter()
             .map(|&id| {
-                let Client { grant, actors, device, label, waiting, .. } = &state.clients[id];
+                let Client { grant, actors, device, label, waiting, seen, .. } = &state.clients[id];
                 let hold = grant.hold(engine);
                 let waiting = *waiting || grant.needs_decision(engine);
                 let stale = hold.is_some();
@@ -175,7 +178,7 @@ impl RemoteAccess {
                 } else {
                     "musician"
                 };
-                json!({"id":id, "device":device, "label":label, "waiting":waiting, "role":role, "stale":stale, "hold":hold, "connections":actors.len(),
+                json!({"id":id, "device":device, "label":label, "waiting":waiting, "role":role, "stale":stale, "hold":hold, "connections":actors.len(), "seen":seen,
                 "main_faders":!stale && grant.main_faders(),
                 "strips":if stale {&[]} else {grant.selection()}})
             })

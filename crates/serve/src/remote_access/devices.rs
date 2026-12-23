@@ -9,6 +9,11 @@ use std::{io::ErrorKind, path::Path, path::PathBuf};
 
 const MOST: usize = 64;
 
+pub(super) fn now() -> Option<u64> {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.ok().map(|time| time.as_secs())
+}
+
 /// What a device calls itself, short and without control characters.
 pub(super) fn plain_name(name: &str) -> String {
     let text: String = name
@@ -60,6 +65,7 @@ fn read(row: &Value) -> Option<(String, Client)> {
     let mut client = Client::new(token_hash, grant, Some(name));
     client.browser = row["browser"] == true;
     client.waiting = waiting;
+    client.seen = row["seen"].as_u64();
     Some((
         row["id"].as_str().filter(|id| !id.is_empty())?.to_owned(),
         client,
@@ -97,11 +103,26 @@ impl RemoteAccess {
                 let name = client.device.as_ref()?;
                 Some(
                     json!({"id":id, "name":name, "token_sha256":hex(&client.token_hash),
-                    "grant":client.grant.saved(), "browser":client.browser, "waiting":client.waiting}),
+                    "grant":client.grant.saved(), "browser":client.browser, "waiting":client.waiting,
+                    "seen":client.seen}),
                 )
             })
             .collect();
         write_private(path, &json!({"devices":devices}))
+    }
+
+    /// Notes that a client is here or was until now. One whose connection
+    /// comes and goes is not written each time.
+    pub(super) fn note_seen(&self, state: &mut State, id: &str) {
+        const APART: u64 = 5 * 60;
+        let Some(client) = state.clients.get_mut(id) else {
+            return;
+        };
+        let before = std::mem::replace(&mut client.seen, now());
+        let old = before.is_none_or(|t| client.seen.is_none_or(|now| now.abs_diff(t) >= APART));
+        if old && client.device.is_some() {
+            let _ = self.save_devices(state);
+        }
     }
 
     /// Whether one more device can be kept.

@@ -52,7 +52,9 @@ Your own channel is called **Me** and stays first. OpenFader finds it by the nam
 
 In **Add device**, tap **Joined devices**.
 
-- Tap a device to change what it can do or which channels it has.
-- Tap the bin next to it to disconnect it. It needs a new code to join again.
+Each device shows what it can do, and whether it is connected or when it was last here.
 
-A device that has joined before gets the same rights when it comes back. It does not need another code.
+- Tap a device to change what it can do or which channels it has.
+- Tap the bin next to it to remove it. It disconnects right away and loses its access. To come back, it joins with a new code, or connects again and waits until you give it access.
+
+A device that has joined before gets the same rights when it comes back, also after the computer has restarted. It does not need another code.
