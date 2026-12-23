@@ -830,7 +830,8 @@ class _NameEditorState extends State<_NameEditor> {
           reason: iconError,
           leading: artwork.selection.kind == ChannelIconKind.none
               ? null
-              : ChannelIconArtwork(artwork)),
+              : ChannelIconArtwork(artwork,
+                  color: iconError == null ? p.text : p.disabledText)),
       if (assignments.isNotEmpty)
         _option('Quick Assign', Icons.playlist_add_check,
             () => _go(_ChannelPage.assign)),
