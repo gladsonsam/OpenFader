@@ -105,6 +105,7 @@ class _SavedMixerRow extends StatelessWidget {
     return ConsolePreferenceRow(
       label: name,
       description: name == addr ? null : addr,
+      endAir: AppDesign.keyAir,
       trailing: _IconBtnInline(tooltip: 'Forget $name', onTap: onForget),
     );
   }

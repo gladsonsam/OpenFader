@@ -669,6 +669,7 @@ class _ChannelPageState extends State<ChannelPage> {
             final content = ValueEntry(
               type: () => _focus.value = _focus.value?.forTyping,
               child: StripProcessorPanel(
+                besideStrip: true,
                 store: store,
                 selectedTab: selectedTab,
                 scrollController: _contentScroll,
@@ -692,9 +693,11 @@ class _ChannelPageState extends State<ChannelPage> {
                           children: [
                             if (wide && tabbed)
                               Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppDesign.spaceSm,
-                                  vertical: AppDesign.spaceMd,
+                                padding: const EdgeInsets.fromLTRB(
+                                  AppDesign.spaceMd,
+                                  AppDesign.spaceMd,
+                                  0,
+                                  AppDesign.spaceMd,
                                 ),
                                 child: SizedBox(
                                   width: (bounds.maxWidth * 178 / 1823).clamp(
@@ -756,9 +759,11 @@ class StripProcessorPanel extends StatelessWidget {
   final ChannelTab selectedTab;
   final ValueChanged<ChannelFocus> onFocus;
   final ScrollController? scrollController;
+  final bool besideStrip;
 
   const StripProcessorPanel({
     super.key,
+    this.besideStrip = false,
     required this.store,
     required this.selectedTab,
     required this.onFocus,
@@ -767,7 +772,6 @@ class StripProcessorPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
     final tabContent = switch (selectedTab) {
       ChannelTab.input => _InputTab(store: store, onFocus: onFocus),
       ChannelTab.eq => _EqTab(store: store, onFocus: onFocus),
@@ -790,12 +794,13 @@ class StripProcessorPanel extends StatelessWidget {
           child: KeyedSubtree(
             key: ValueKey((store.connectionEpoch, store.stripKey, selectedTab)),
             child: Padding(
-              padding: wide
-                  ? const EdgeInsets.all(12)
-                  : const EdgeInsets.symmetric(
-                      horizontal: AppDesign.spaceSm,
-                      vertical: AppDesign.spaceMd,
-                    ),
+              padding: EdgeInsets.fromLTRB(
+                AppDesign.spaceMd,
+                AppDesign.spaceMd,
+                // A strip has the rest of the space in its own lane.
+                AppDesign.spaceMd - (besideStrip ? AppDesign.spaceXs : 0),
+                AppDesign.spaceMd,
+              ),
               child: tabContent,
             ),
           ),
@@ -1038,7 +1043,10 @@ class _MenuRow extends StatelessWidget {
         child: Container(
           color: active ? palette.selectionFill : null,
           padding: beside
-              ? const EdgeInsets.all(AppDesign.spaceSm)
+              ? const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceMd,
+                  vertical: AppDesign.spaceSm,
+                )
               : const EdgeInsets.all(AppDesign.spaceMd),
           child: beside
               ? Row(
@@ -1273,7 +1281,7 @@ class _BottomCell extends StatelessWidget {
         onTap: onTap,
         child: Container(
           color: active ? palette.processingSelected : palette.navigationTile,
-          padding: const EdgeInsets.fromLTRB(7, 9, 7, 5),
+          padding: const EdgeInsets.all(AppDesign.spaceSm),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -1288,7 +1296,7 @@ class _BottomCell extends StatelessWidget {
                   color: active ? palette.accent : palette.mutedText,
                 ),
               ),
-              const SizedBox(height: 7),
+              const SizedBox(height: AppDesign.spaceXs),
               Expanded(
                 child: Opacity(
                   opacity: off && !palette.isLight ? 0.35 : 1,

@@ -625,7 +625,8 @@ class MixerBarFrame extends StatelessWidget {
         minHeight: compact
             ? AppDesign.toolbarCompactHeight
             : AppDesign.toolbarHeight,
-        horizontalPadding: AppDesign.spaceSm,
+        // The logo has space in its picture and around it.
+        startAir: AppDesign.spaceSm,
         decoration: BoxDecoration(
           color: palette.background,
           border: Border(bottom: BorderSide(color: palette.line)),

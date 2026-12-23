@@ -202,7 +202,7 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
         minHeight: widget.compact
             ? AppDesign.toolbarCompactHeight
             : AppDesign.toolbarHeight,
-        horizontalPadding: AppDesign.spaceSm,
+        startAir: AppDesign.keyAir,
         decoration: BoxDecoration(
           color: palette.panel,
           border: Border(bottom: BorderSide(color: palette.accent)),
@@ -495,10 +495,10 @@ class _Tile extends StatelessWidget {
         Container(
           width: double.infinity,
           color: foot,
-          padding: const EdgeInsets.fromLTRB(
-            AppDesign.spaceXs / 2,
+          padding: EdgeInsets.fromLTRB(
+            padding.left,
             1,
-            AppDesign.spaceXs / 2,
+            padding.right,
             AppDesign.spaceXs,
           ),
           child: ConsoleFitText(

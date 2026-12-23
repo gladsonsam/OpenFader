@@ -154,10 +154,13 @@ Future<void> showMixTools(
                             child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  ConsoleText(controller.master.name,
-                                      role: ConsoleTextRole.sectionTitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis),
+                                  Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: AppDesign.spaceMd),
+                                      child: ConsoleText(controller.master.name,
+                                          role: ConsoleTextRole.sectionTitle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis)),
                                   const SizedBox(height: AppDesign.spaceSm),
                                   for (final (label, icon, action)
                                       in store.connectionEpoch == epoch

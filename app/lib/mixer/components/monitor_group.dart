@@ -264,7 +264,7 @@ class _GroupsState extends State<_Groups> {
     return PopScope(
       canPop: !moving && !saving,
       child: Dialog(
-        insetPadding: const EdgeInsets.all(14),
+        insetPadding: AppDesign.panelPadding,
         backgroundColor: colors.panel,
         shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
         clipBehavior: Clip.antiAlias,
@@ -276,7 +276,10 @@ class _GroupsState extends State<_Groups> {
               child: Column(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.only(left: 14, right: 4),
+                    padding: const EdgeInsets.only(
+                      left: AppDesign.spaceMd,
+                      right: AppDesign.spaceMd - AppDesign.keyAir,
+                    ),
                     child: Row(
                       children: [
                         Expanded(
@@ -336,7 +339,7 @@ class _GroupsState extends State<_Groups> {
     final enabled = current && !busy;
     return [
       Padding(
-        padding: const EdgeInsets.fromLTRB(12, 7, 12, 5),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
         child: TextField(
           controller: name,
           enabled: enabled,
@@ -431,7 +434,7 @@ class _GroupsState extends State<_Groups> {
         )),
       ),
       Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Row(
           children: [
             if (editing != null)
@@ -480,7 +483,10 @@ class _GroupsState extends State<_Groups> {
     final enabled = current && !busy && !fine;
     return [
       Padding(
-        padding: const EdgeInsets.only(left: 14, right: 4),
+        padding: const EdgeInsets.only(
+          left: AppDesign.spaceMd,
+          right: AppDesign.spaceMd - AppDesign.keyAir,
+        ),
         child: Row(
           children: [
             Expanded(
@@ -525,7 +531,7 @@ class _GroupsState extends State<_Groups> {
         Expanded(
           child: ConsoleMoreBelow(child: ListView.builder(
             itemCount: levels.length,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             itemBuilder: (context, i) => ValueListenableBuilder<double>(
               valueListenable: offset,
               builder: (context, delta, _) => _member(
@@ -538,7 +544,7 @@ class _GroupsState extends State<_Groups> {
         ),
       ],
       Padding(
-        padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
         child: SizedBox(
           width: double.infinity,
           child: ConsoleButton(label: 'Spill', variant: ConsoleButtonVariant.quiet, onPressed: enabled && fresh != null

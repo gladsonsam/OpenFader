@@ -135,7 +135,7 @@ class _GroupLevelsState extends State<_GroupLevels> {
     return Semantics(
       label: '$title, ${row.source}${row.muted ? ', muted' : ''}',
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

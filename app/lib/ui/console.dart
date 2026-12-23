@@ -19,6 +19,7 @@ export 'controls/console_switch.dart';
 export 'controls/console_tile.dart';
 export 'icons/brand_logo.dart';
 export 'icons/design_icon.dart';
+export 'layout/console_edges.dart';
 export 'layout/console_navigation_tile.dart';
 export 'layout/console_panel.dart';
 export 'layout/console_sections.dart';

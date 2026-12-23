@@ -23,11 +23,14 @@ class _AboutDetail extends StatelessWidget {
       children: [
         if (!wide)
           Padding(
-            padding: EdgeInsets.fromLTRB(4, 2, 4, 12),
+            padding: const EdgeInsets.only(
+              left: AppDesign.spaceSm,
+              bottom: AppDesign.spaceMd,
+            ),
             child: Row(
               children: [
                 BrandLogo(size: 64, semanticsLabel: 'OpenFader'),
-                SizedBox(width: 18),
+                const SizedBox(width: AppDesign.spaceMd),
                 Text(
                   'OpenFader',
                   style: TextStyle(
@@ -152,7 +155,7 @@ class _AboutDetail extends StatelessWidget {
         ),
         const Spacer(),
         Padding(
-          padding: EdgeInsets.only(top: wide ? 18 : 16),
+          padding: const EdgeInsets.only(top: AppDesign.spaceLg),
           child: Text(
             'Made by Gladson Sam',
             textAlign: TextAlign.center,
@@ -197,9 +200,12 @@ class _HelpAccordionState extends State<_HelpAccordion> {
             onTap: () => setState(() => _expanded = !_expanded),
             child: ConsolePreferenceRow(
               label: widget.title,
-              trailing: RotatedBox(
-                quarterTurns: _expanded ? 1 : 0,
-                child: const _SettingsIcon(Icons.chevron_right),
+              trailing: ConsoleEndIcon(
+                _expanded ? Icons.expand_more : Icons.chevron_right,
+                child: RotatedBox(
+                  quarterTurns: _expanded ? 1 : 0,
+                  child: const _SettingsIcon(Icons.chevron_right),
+                ),
               ),
             ),
           ),

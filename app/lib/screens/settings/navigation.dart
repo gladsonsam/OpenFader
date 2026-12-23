@@ -57,10 +57,7 @@ class _Sidebar extends StatelessWidget {
           ),
           if (onQuit != null) ...[
             const SizedBox(height: AppDesign.spaceMd),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: _SettingsQuit(onQuit: onQuit!),
-            ),
+            _SettingsQuit(onQuit: onQuit!),
           ],
         ],
       ),
@@ -79,11 +76,11 @@ class _OverviewBrand extends StatelessWidget {
       onTap: onHome,
       behavior: HitTestBehavior.opaque,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+        padding: const EdgeInsets.only(left: AppDesign.spaceSm),
         child: Row(
           children: [
             BrandLogo(size: 54, semanticsLabel: 'OpenFader'),
-            SizedBox(width: 14),
+            const SizedBox(width: AppDesign.spaceMd),
             Text(
               'OpenFader',
               style: TextStyle(
@@ -107,12 +104,14 @@ class _SettingsQuit extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Tooltip(
     message: 'Stop recording and close the local recorder host',
-    child: ConsoleButton(
-      label: 'Quit OpenFader',
-      icon: Icons.power_settings_new,
-      variant: ConsoleButtonVariant.quiet,
-      size: ConsoleButtonSize.regular,
-      onPressed: onQuit,
+    child: ConsoleSections(
+      children: [
+        _SectionRow(
+          icon: Icons.power_settings_new,
+          label: 'Quit OpenFader',
+          onTap: () => _runSettingsAction(context, onQuit),
+        ),
+      ],
     ),
   );
 }

@@ -14,20 +14,7 @@ class _Section extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      Padding(
-        padding: EdgeInsets.fromLTRB(
-          AppDesign.spaceXs,
-          first ? 0 : AppDesign.spaceLg,
-          AppDesign.spaceXs,
-          AppDesign.spaceSm,
-        ),
-        child: ConsoleText(
-          title,
-          role: ConsoleTextRole.smallLabel,
-          tone: ConsoleTextTone.muted,
-          weight: FontWeight.w600,
-        ),
-      ),
+      ConsoleSectionTitle(title, first: first),
       _Findable(
         label: title,
         child: ConsoleSections(children: children),
@@ -101,12 +88,7 @@ class _SectionRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (chevron)
-                  _SettingsIcon(
-                    Icons.chevron_right,
-                    size: AppDesign.iconSize,
-                    color: muted,
-                  ),
+                if (chevron) _EndIcon(Icons.chevron_right, color: muted),
               ],
             ),
           ),
@@ -125,7 +107,12 @@ class _Note extends StatelessWidget {
     final wide =
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
     return Padding(
-      padding: EdgeInsets.fromLTRB(4, wide ? 14 : 12, 4, 0),
+      padding: const EdgeInsets.fromLTRB(
+        AppDesign.spaceMd,
+        AppDesign.spaceSm,
+        AppDesign.spaceMd,
+        0,
+      ),
       child: Text(
         text,
         style: TextStyle(
@@ -143,7 +130,13 @@ class _PrefRow extends StatelessWidget {
   final String label;
   final String? desc;
   final Widget trailing;
-  const _PrefRow({required this.label, this.desc, required this.trailing});
+  final double endAir;
+  const _PrefRow({
+    required this.label,
+    this.desc,
+    this.endAir = 0,
+    required this.trailing,
+  });
 
   @override
   Widget build(BuildContext context) => _Findable(
@@ -151,6 +144,7 @@ class _PrefRow extends StatelessWidget {
     child: ConsolePreferenceRow(
       label: label,
       description: desc,
+      endAir: endAir,
       trailing: trailing,
     ),
   );
@@ -183,11 +177,7 @@ class _ActionRow extends StatelessWidget {
           label: label,
           description: desc,
           foreground: danger ? ConsolePalette.of(context).mute : null,
-          trailing: _SettingsIcon(
-            icon,
-            size: AppDesign.iconSize,
-            color: ConsolePalette.of(context).mutedText,
-          ),
+          trailing: _EndIcon(icon),
         ),
       ),
     ),

@@ -471,9 +471,13 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
               store.recallNotice?.pending != true),
       const SizedBox(height: AppDesign.spaceXs),
       // The outcome comes first, then what the library can do.
-      ConsoleStatusLine(
-          (store.busy ? null : status?.replaceAll('\n', ' ')) ?? description,
-          tone: store.busy || status == null ? ConsoleTextTone.muted : ConsoleTextTone.normal),
+      Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+          child: ConsoleStatusLine(
+              (store.busy ? null : status?.replaceAll('\n', ' ')) ?? description,
+              tone: store.busy || status == null
+                  ? ConsoleTextTone.muted
+                  : ConsoleTextTone.normal)),
     ]);
   }
 
@@ -695,10 +699,10 @@ class _NativeSnapshotsSection extends StatelessWidget {
           SizedBox(
               height: ConsoleSectionRow.heightOf(context),
               child: Row(children: [
+                const SizedBox(width: AppDesign.spaceMd),
                 SizedBox(
-                    width: AppDesign.touchTarget,
+                    width: AppDesign.space2xl,
                     child: Text('${slot.slot}',
-                        textAlign: TextAlign.center,
                         style: TextStyle(color: palette.mutedText))),
                 Expanded(
                     child: Text(

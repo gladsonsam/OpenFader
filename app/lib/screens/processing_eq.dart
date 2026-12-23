@@ -272,15 +272,15 @@ class _EqTabState extends State<_EqTab> {
         child: Container(
             width: AppDesign.touchTarget * 2.5,
             padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
-            child: Row(children: [
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               Icon(
                   _view == _RtaView.spectrograph
                       ? Icons.gradient
                       : Icons.graphic_eq,
                   color: active ? palette.accent : palette.mutedText,
                   size: 19),
-              const SizedBox(width: 5),
-              Expanded(
+              const SizedBox(width: AppDesign.spaceXs),
+              Flexible(
                   child: Text(label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

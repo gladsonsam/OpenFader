@@ -230,7 +230,6 @@ class ChoiceBar extends StatelessWidget {
       minHeight: compact
           ? AppDesign.toolbarCompactHeight
           : AppDesign.toolbarHeight,
-      horizontalPadding: AppDesign.spaceSm,
       decoration: BoxDecoration(
         color: p.panel,
         border: Border(bottom: BorderSide(color: p.accent)),

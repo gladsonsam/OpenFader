@@ -17,6 +17,7 @@ class MixerIdentityRow extends StatelessWidget {
     return ConsolePreferenceRow(
       label: name.isEmpty ? 'Mixer name' : name,
       description: reason ?? (model.isEmpty || model == name ? null : model),
+      endAir: AppDesign.keyAir,
       trailing: ConsoleIconButton(
         label: 'Rename mixer',
         onPressed: reason != null

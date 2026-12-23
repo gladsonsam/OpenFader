@@ -157,6 +157,7 @@ class _MixRow extends StatelessWidget {
     return ConsolePreferenceRow(
       label: mix.name,
       description: mix.mixerModel,
+      endAir: AppDesign.keyAir,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -392,6 +393,7 @@ class _LayoutSetupSection extends StatelessWidget {
           onTap: used ? null : () => _runSettingsAction(context, use),
           child: ConsolePreferenceRow(
             label: setup.name,
+            endAir: AppDesign.keyAir,
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -402,7 +404,6 @@ class _LayoutSetupSection extends StatelessWidget {
                     color: p.accent,
                     semanticLabel: 'In use',
                   ),
-                const SizedBox(width: AppDesign.spaceSm),
                 Builder(
                   builder: (anchor) => _IconBtnInline(
                     tooltip: 'Rename or delete ${setup.name}',
@@ -432,11 +433,7 @@ class _LayoutSetupSection extends StatelessWidget {
           child: ConsolePreferenceRow(
             label: 'New setup',
             description: 'A copy of the present layout',
-            trailing: _SettingsIcon(
-              Icons.add,
-              size: AppDesign.iconSize,
-              color: p.mutedText,
-            ),
+            trailing: const _EndIcon(Icons.add),
           ),
         ),
       ],

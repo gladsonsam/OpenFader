@@ -118,7 +118,7 @@ class ConsolePanelDialog extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(
               AppDesign.spaceMd,
               AppDesign.spaceXs,
-              AppDesign.spaceXs,
+              AppDesign.spaceMd - AppDesign.keyAir,
               AppDesign.spaceXs,
             ),
             child: Row(

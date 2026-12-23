@@ -55,8 +55,11 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
       style: TextStyle(fontFamily: AppDesign.font, color: palette.text, fontSize: AppDesign.controlLabel),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (widget.store.serverAccessSummary case final summary?) ...[
-          Text(summary, style: detailStyle.copyWith(color: palette.text)),
-          const SizedBox(height: 16),
+          Padding(
+              padding: const EdgeInsets.fromLTRB(
+                  AppDesign.spaceMd, 0, AppDesign.spaceMd, AppDesign.spaceMd),
+              child:
+                  Text(summary, style: detailStyle.copyWith(color: palette.text))),
         ],
         ConsoleSections(children: [
           ConsolePreferenceRow(
@@ -95,13 +98,7 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
                           : () => _passcode(AccessPasscodeAction.remove))),
             ]),
         ]),
-        const Padding(
-            padding: EdgeInsets.fromLTRB(AppDesign.spaceXs, AppDesign.spaceLg,
-                AppDesign.spaceXs, AppDesign.spaceSm),
-            child: ConsoleText('Restrict controls',
-                role: ConsoleTextRole.smallLabel,
-                tone: ConsoleTextTone.muted,
-                weight: FontWeight.w600)),
+        const ConsoleSectionTitle('Restrict controls'),
         ConsoleFeedback(message: _error),
         ConsoleSections(children: [
           ConsoleSectionRow(children: [
@@ -141,10 +138,12 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
               ),
             ),
         ]),
-        const SizedBox(height: 20),
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          childrenPadding: const EdgeInsets.only(bottom: 16),
+        const SizedBox(height: AppDesign.spaceLg),
+        ConsoleSections(children: [ExpansionTile(
+          tilePadding:
+              const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+          childrenPadding: const EdgeInsets.fromLTRB(AppDesign.spaceMd, 0,
+              AppDesign.spaceMd, AppDesign.spaceMd),
           title: Text('About access limits', style: titleStyle),
           children: [
             Text(
@@ -154,7 +153,7 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
                 'Limits do not cover master routing beyond advertised output patches, oscillator, presets or shows as separate families, mute/view groups, group assignment, Masters, Overview, Devices, Settings or I/O Patchbay. Input routing covers advertised patches and source controls. Mic preamps cover input gain and 48V; trim and polarity are separate. Output patching covers advertised physical and USB send patches. Destination limits include advertised patch endpoints; individual limits require identified destinations. Stereo pairing follows the mixer’s reported pairs and link state. Input faders and group actions can still affect limited outputs; this is not mix isolation.',
                 style: detailStyle),
           ],
-        ),
+        )]),
       ]),
     );
   }

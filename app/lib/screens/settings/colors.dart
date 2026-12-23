@@ -99,7 +99,7 @@ class _AccentRow extends StatelessWidget {
             padding: const EdgeInsets.all(AppDesign.spaceXs),
             child: DecoratedBox(
               decoration: BoxDecoration(
-                color: icon == Icons.add ? null : look.accent,
+                color: icon == Icons.add ? p.chip : look.accent,
                 borderRadius: AppDesign.radius,
               ),
               child: icon == null && !on
@@ -114,6 +114,7 @@ class _AccentRow extends StatelessWidget {
         );
     return _PrefRow(
       label: 'Accent color',
+      endAir: AppDesign.spaceXs,
       trailing: Wrap(
         children: [
           for (final (value, label) in const [

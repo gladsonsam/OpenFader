@@ -5,6 +5,9 @@ class _ProcessingButton extends StatelessWidget {
   final String? detail, semanticsLabel;
   final bool active;
   final bool? enabled;
+
+  /// Paints the key as wide as its place, so that keys in a row end in line.
+  final bool fill;
   final double fontSize;
   final VoidCallback? onTap;
   const _ProcessingButton(
@@ -13,6 +16,7 @@ class _ProcessingButton extends StatelessWidget {
       this.semanticsLabel,
       this.active = false,
       this.enabled,
+      this.fill = false,
       this.fontSize = AppDesign.body,
       this.onTap});
   @override
@@ -26,6 +30,7 @@ class _ProcessingButton extends StatelessWidget {
           toggle: active,
           on: active,
           tone: ConsoleKeyTone.accent,
+          expand: fill,
           onPressed: usable ? onTap : null);
     }
     final skin = active

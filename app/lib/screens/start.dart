@@ -584,7 +584,7 @@ class StartFrame extends StatelessWidget {
           ),
           Positioned(
             top: wide ? 32 : 18,
-            right: wide ? 40 : 18,
+            right: wide ? 40 : AppDesign.spaceLg,
             child: Flex(
               direction: short ? Axis.vertical : Axis.horizontal,
               mainAxisSize: MainAxisSize.min,
@@ -668,9 +668,13 @@ class _Box extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: wide ? 28 : 20,
-                vertical: wide ? 20 : 14,
+              // The arrow ends where the buttons below it end.
+              padding: EdgeInsets.fromLTRB(
+                wide ? AppDesign.spaceXl : AppDesign.spaceLg,
+                wide ? 20 : AppDesign.spaceMd,
+                (wide ? AppDesign.spaceXl : AppDesign.spaceLg) -
+                    AppDesign.keyAir,
+                wide ? 20 : AppDesign.spaceMd,
               ),
               child: Row(
                 children: [
@@ -703,7 +707,7 @@ class _Box extends StatelessWidget {
             if (rows.isEmpty)
               Padding(
                 padding: EdgeInsets.symmetric(
-                  horizontal: wide ? 28 : 20,
+                  horizontal: wide ? AppDesign.spaceXl : AppDesign.spaceLg,
                   vertical: wide ? 24 : 18,
                 ),
                 child: Text(
@@ -799,7 +803,7 @@ class _DeviceRow extends StatelessWidget {
         : 'Connect';
     final content = Padding(
       padding: EdgeInsets.symmetric(
-        horizontal: wide ? 28 : 20,
+        horizontal: wide ? AppDesign.spaceXl : AppDesign.spaceLg,
         vertical: wide ? 24 : 20,
       ),
       child: Row(
@@ -889,7 +893,7 @@ class _BoxActions extends StatelessWidget {
     final size = wide ? ConsoleButtonSize.hero : ConsoleButtonSize.large;
     return Padding(
       padding: EdgeInsets.symmetric(
-        horizontal: wide ? 28 : 16,
+        horizontal: wide ? AppDesign.spaceXl : AppDesign.spaceLg,
         vertical: wide ? 20 : 12,
       ),
       child: Row(
@@ -1031,36 +1035,54 @@ class _Dialog extends StatelessWidget {
       constraints: const BoxConstraints(maxWidth: 480),
       child: SingleChildScrollView(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.fromLTRB(
+            0,
+            AppDesign.spaceXl - AppDesign.keyAir,
+            0,
+            AppDesign.spaceXl,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      title,
-                      style: AppDesign.type(
-                        AppDesign.entryValue,
-                        weight: FontWeight.w600,
-                        color: ConsolePalette.of(context).text,
+              Padding(
+                padding: const EdgeInsets.only(
+                  left: AppDesign.spaceXl,
+                  right: AppDesign.spaceXl - AppDesign.keyAir,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: AppDesign.type(
+                          AppDesign.entryValue,
+                          weight: FontWeight.w600,
+                          color: ConsolePalette.of(context).text,
+                        ),
                       ),
                     ),
-                  ),
-                  _IconButton(
-                    tooltip: 'Close',
-                    onTap: () => Navigator.pop(context),
-                    child: Icon(
-                      Icons.close,
-                      size: 24,
-                      color: ConsolePalette.of(context).mutedText,
+                    _IconButton(
+                      tooltip: 'Close',
+                      onTap: () => Navigator.pop(context),
+                      child: Icon(
+                        Icons.close,
+                        size: 24,
+                        color: ConsolePalette.of(context).mutedText,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-              const SizedBox(height: 12),
-              child,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppDesign.spaceXl,
+                  AppDesign.spaceSm,
+                  AppDesign.spaceXl,
+                  0,
+                ),
+                child: child,
+              ),
             ],
           ),
         ),

@@ -27,6 +27,7 @@ class _InputAssignments extends StatelessWidget {
       final error =
           target == null ? null : store.assignmentEditError(target, id);
       final button = _ProcessingButton(
+        fill: true,
         fontSize: assignmentFont,
         label: short,
         semanticsLabel: scope?.paired == true ? '$label, linked pair' : label,
@@ -79,6 +80,7 @@ class _InputAssignments extends StatelessWidget {
       rows.add(Row(children: [
         Expanded(
             child: _ProcessingButton(
+                fill: true,
                 fontSize: assignmentFont,
                 label: 'Main',
                 semanticsLabel:
@@ -327,11 +329,17 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
                               minHeight: AppDesign.touchTarget),
                           child: Align(
                               widthFactor: 1, heightFactor: 1, child: label)))),
-            Wrap(spacing: 6, runSpacing: 6, children: [
+            Wrap(spacing: AppDesign.spaceSm, runSpacing: AppDesign.spaceSm, children: [
               for (final (index, choice) in choices.indexed)
-                if (choice != off) KeyedSubtree(
+                if (choice != off) SizedBox(
                     key: ValueKey((captured, index)),
+                    width: math.max(AppDesign.touchTarget,
+                        AppDesign.spaceXl +
+                            MediaQuery.textScalerOf(context)
+                                    .scale(AppDesign.controlLabel) *
+                                choice.label.length * .75),
                     child: _ProcessingButton(
+                        fill: true,
                         fontSize: AppDesign.body,
                         label: choice.label,
                         semanticsLabel: 'Automix ${choice.label}',

@@ -126,7 +126,12 @@ class _LocalEditorState extends State<_LocalEditor> {
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
+            padding: const EdgeInsets.fromLTRB(
+              AppDesign.spaceMd,
+              AppDesign.spaceXs,
+              AppDesign.spaceMd - AppDesign.keyAir,
+              AppDesign.spaceXs,
+            ),
             child: Row(
               children: [
                 Expanded(
@@ -150,7 +155,7 @@ class _LocalEditorState extends State<_LocalEditor> {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
             child: TextField(
               controller: name,
               enabled: !saving,

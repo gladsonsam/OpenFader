@@ -203,7 +203,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
         // Title lines up with the tab strip; the close glyph with its edge.
         padding: const EdgeInsets.only(
           left: AppDesign.spaceMd,
-          right: AppDesign.spaceXs,
+          right: AppDesign.spaceMd - AppDesign.keyAir,
         ),
         child: Row(
           children: [
@@ -347,11 +347,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
               ?trailing,
               if (fix != null) ...[
                 ConsoleText(fixLabel!, weight: FontWeight.w600, maxLines: 1),
-                Icon(
-                  Icons.chevron_right,
-                  size: AppDesign.iconSize,
-                  color: p.mutedText,
-                ),
+                ConsoleEndIcon(Icons.chevron_right, color: p.mutedText),
               ],
             ],
           ),

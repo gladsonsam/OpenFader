@@ -214,12 +214,21 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
           builder: (context, _) {
             final store = widget.store;
             final palette = ConsolePalette.of(context);
-            Widget heading(String text) => Text(
-              text,
-              style: TextStyle(
-                fontSize: AppDesign.caption,
-                fontWeight: FontWeight.w700,
-                color: palette.textSecondary,
+            // In line with the text inside the cards.
+            Widget line(Widget child) => Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesign.spaceMd,
+              ),
+              child: child,
+            );
+            Widget heading(String text) => line(
+              Text(
+                text,
+                style: TextStyle(
+                  fontSize: AppDesign.caption,
+                  fontWeight: FontWeight.w700,
+                  color: palette.textSecondary,
+                ),
               ),
             );
             void probe(String text) {
@@ -251,13 +260,15 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                   const SizedBox(height: AppDesign.spaceLg),
                   heading('CONNECT A MIXER'),
                   const SizedBox(height: AppDesign.spaceXs),
-                  Text(
-                    store.isOffline
-                        ? 'Find a mixer on this network or connect directly by IP.'
-                        : 'Find a mixer on this network, or continue without hardware.',
-                    style: TextStyle(
-                      fontSize: AppDesign.caption,
-                      color: palette.mutedText,
+                  line(
+                    Text(
+                      store.isOffline
+                          ? 'Find a mixer on this network or connect directly by IP.'
+                          : 'Find a mixer on this network, or continue without hardware.',
+                      style: TextStyle(
+                        fontSize: AppDesign.caption,
+                        color: palette.mutedText,
+                      ),
                     ),
                   ),
                   const SizedBox(height: AppDesign.spaceMd),
@@ -296,14 +307,16 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                   ConsoleFeedback(message: store.scanError),
                   const SizedBox(height: AppDesign.spaceLg),
                   heading('AVAILABLE MIXERS'),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: AppDesign.spaceSm),
                   if (store.devices.isEmpty)
-                    Text(
-                      store.emptyText ??
-                          'Scan this network to find available mixers.',
-                      style: TextStyle(
-                        fontSize: AppDesign.caption,
-                        color: palette.mutedText,
+                    line(
+                      Text(
+                        store.emptyText ??
+                            'Scan this network to find available mixers.',
+                        style: TextStyle(
+                          fontSize: AppDesign.caption,
+                          color: palette.mutedText,
+                        ),
                       ),
                     )
                   else
@@ -332,7 +345,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                       ),
                   const SizedBox(height: AppDesign.spaceLg),
                   heading('CONNECT MANUALLY'),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: AppDesign.spaceSm),
                   MixerTypeField(
                     value: _mixerType,
                     onChanged: store.probing
@@ -344,7 +357,9 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                     children: [
                       Expanded(
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppDesign.spaceMd,
+                          ),
                           decoration: BoxDecoration(
                             color: palette.well,
                             border: Border.all(color: palette.railBorder),
@@ -376,7 +391,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: AppDesign.spaceSm),
                       _Btn(
                         label: store.probing ? 'Connecting…' : 'Connect',
                         enabled: !store.probing,
@@ -435,7 +450,7 @@ class _StatusCard extends StatelessWidget {
             height: 10,
             decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: AppDesign.spaceSm),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -481,8 +496,8 @@ class _DeviceRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      margin: const EdgeInsets.only(bottom: AppDesign.spaceSm),
+      padding: const EdgeInsets.all(AppDesign.spaceMd),
       decoration: BoxDecoration(
         color: palette.panel,
         border: Border.all(
@@ -565,7 +580,7 @@ class _InfoCard extends StatelessWidget {
       onPressed: onTap,
     );
     return Container(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(AppDesign.spaceMd),
       decoration: BoxDecoration(
         color: palette.panel,
         border: Border.all(color: palette.tileBorder),
@@ -581,7 +596,7 @@ class _InfoCard extends StatelessWidget {
             'Clients',
             '${store.clientCount}${store.writers.isEmpty ? '' : ', ${store.writers.join(',')}'}',
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: AppDesign.spaceSm),
           Wrap(
             spacing: AppDesign.spaceSm,
             runSpacing: AppDesign.spaceSm,

@@ -466,8 +466,9 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     final canLoop = enabled && prepared && caps['loop'] == true;
     return LayoutBuilder(
       builder: (context, arrangementConstraints) {
+        // Never narrower than a short name or the two keys above the names.
         final labelWidth = (arrangementConstraints.maxWidth * .2).clamp(
-          96.0,
+          AppDesign.touchTarget * 2 + AppDesign.spaceXl,
           220.0,
         );
         // A phone on its side has room for one line.
@@ -594,7 +595,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                           palette: p,
                                           height: laneHeight,
                                           index: i,
-                                          name: names[i] ?? 'Channel ${i + 1}',
+                                          name: names[i],
                                           color: _channelColor(p, i),
                                           selected: _selectedLane == i,
                                           onSelect: () => setState(
@@ -819,19 +820,22 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                               color: p.well,
                               child: Row(
                                 children: [
-                                  const SizedBox(width: AppDesign.spaceMd),
-                                  if (labelWidth >= 200)
-                                    Expanded(
-                                      child: ConsoleText(
-                                        '$laneCount tracks',
-                                        role: ConsoleTextRole.caption,
-                                        tone: ConsoleTextTone.muted,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    )
-                                  else
-                                    const Spacer(),
+                                  Expanded(
+                                    child: labelWidth >= 200
+                                        ? Padding(
+                                            padding: const EdgeInsets.only(
+                                              left: AppDesign.spaceMd,
+                                            ),
+                                            child: ConsoleText(
+                                              '$laneCount tracks',
+                                              role: ConsoleTextRole.caption,
+                                              tone: ConsoleTextTone.muted,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          )
+                                        : const SizedBox.shrink(),
+                                  ),
                                   ConsoleIconButton(
                                     label: 'Zoom out',
                                     onPressed: _zoom > 1
@@ -921,7 +925,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                         );
                       }
                       return Padding(
-                        padding: const EdgeInsets.all(AppDesign.spaceSm),
+                        padding: AppDesign.panelPadding,
                         child: LayoutBuilder(
                           builder: (context, overviewBox) => Semantics(
                             label: 'Take overview',
@@ -1324,10 +1328,14 @@ class _LaneHeader extends StatelessWidget {
   final ConsolePalette palette;
   final double height;
   final int index;
-  final String name;
+  final String? name;
   final Color color;
   final bool selected;
   final VoidCallback onSelect;
+
+  /// The number alone says it all when the name is only the number.
+  String? get _ownName =>
+      name == null || name!.trim() == 'Channel ${index + 1}' ? null : name;
 
   static const _stripe = AppDesign.spaceXs + 2;
 
@@ -1337,7 +1345,7 @@ class _LaneHeader extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
-      label: 'Track ${index + 1}, $name',
+      label: ['Track ${index + 1}', ?_ownName].join(', '),
       excludeSemantics: true,
       onTap: onSelect,
       child: GestureDetector(
@@ -1355,25 +1363,36 @@ class _LaneHeader extends StatelessWidget {
                 width: _stripe,
                 child: ColoredBox(color: color),
               ),
-              const SizedBox(width: AppDesign.spaceSm),
-              SizedBox(
-                width: AppDesign.spaceXl - AppDesign.spaceXs,
-                child: ConsoleText(
-                  '${index + 1}',
-                  role: ConsoleTextRole.minor,
-                  tone: ConsoleTextTone.subtle,
+              // The number starts where the text of the rows below starts.
+              const SizedBox(width: AppDesign.spaceMd - _stripe),
+              if (_ownName case final name?) ...[
+                SizedBox(
+                  width: AppDesign.spaceXl - AppDesign.spaceXs,
+                  child: ConsoleText(
+                    '${index + 1}',
+                    role: ConsoleTextRole.minor,
+                    tone: ConsoleTextTone.subtle,
+                  ),
                 ),
-              ),
-              Expanded(
-                child: ConsoleText(
-                  name,
-                  role: ConsoleTextRole.body,
-                  weight: FontWeight.w600,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                Expanded(
+                  child: ConsoleText(
+                    name,
+                    role: ConsoleTextRole.body,
+                    weight: FontWeight.w600,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ),
-              const SizedBox(width: AppDesign.spaceSm),
+              ] else
+                Expanded(
+                  child: ConsoleText(
+                    '${index + 1}',
+                    role: ConsoleTextRole.body,
+                    weight: FontWeight.w600,
+                    maxLines: 1,
+                  ),
+                ),
+              const SizedBox(width: AppDesign.spaceXs),
             ],
           ),
         ),

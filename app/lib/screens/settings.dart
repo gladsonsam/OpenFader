@@ -351,6 +351,8 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
         height: 52,
         child: Row(
           children: [
+            // Brings the arrow in line with the text in the panels.
+            const SizedBox(width: AppDesign.spaceMd / 2),
             ConsoleIconButton(
               label: 'Settings',
               onPressed: _back,
@@ -377,8 +379,13 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
     return Container(
       height: wide ? 104 : 88,
       padding: wide
-          ? const EdgeInsets.symmetric(horizontal: 32)
-          : const EdgeInsets.fromLTRB(16, 22, 16, 12),
+          ? const EdgeInsets.symmetric(horizontal: AppDesign.spaceXl)
+          : const EdgeInsets.fromLTRB(
+              AppDesign.spaceMd,
+              AppDesign.spaceXl,
+              AppDesign.spaceMd,
+              AppDesign.spaceMd,
+            ),
       decoration: BoxDecoration(
         color: palette.headerBg,
         border: Border(bottom: BorderSide(color: palette.line)),
@@ -431,7 +438,6 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _topbar(title: 'Settings', showBack: false),
-        const SizedBox(height: AppDesign.spaceLg),
         Expanded(
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -497,12 +503,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                       ),
                       if (widget.desktop != null) ...[
                         const SizedBox(height: AppDesign.spaceMd),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: _SettingsQuit(
-                            onQuit: widget.desktop!.requestQuit,
-                          ),
-                        ),
+                        _SettingsQuit(onQuit: widget.desktop!.requestQuit),
                       ],
                     ],
                   ),
