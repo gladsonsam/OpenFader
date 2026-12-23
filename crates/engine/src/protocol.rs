@@ -2552,6 +2552,28 @@ impl Cmd {
         Some(control.to_string())
     }
 
+    /// A move of a fader, a send level or a pan. No other control depends on
+    /// it, so it need not wait for moves of other levels. A switch does wait,
+    /// and holds up what comes after it: a mute must be on before its fader
+    /// goes up.
+    pub fn moves_level(&self) -> bool {
+        match self {
+            Self::Fader { .. }
+            | Self::MainFader { .. }
+            | Self::BusFader { .. }
+            | Self::SubgroupFader { .. } => true,
+            Self::Param { field, value, .. } => {
+                value.is_number()
+                    && (matches!(field.as_str(), "fader" | "pan")
+                        || matches!(
+                            openfader_core::access::send_field(field),
+                            Some((_, _, "level" | "pan"))
+                        ))
+            }
+            _ => false,
+        }
+    }
+
     /// Edits that must not arrive long after they were made.
     pub(crate) fn expires(&self) -> bool {
         match self {

@@ -55,9 +55,9 @@ class _U4DebugPageState extends State<U4DebugPage> {
           builder: (context, _) {
             final store = widget.store;
             final palette = ConsolePalette.of(context);
-            final heading = TextStyle(
-                fontFamily: 'monospace',
-                fontSize: AppDesign.caption,
+            final heading = AppDesign.text(
+                family: 'monospace',
+                size: AppDesign.caption,
                 color: palette.accent);
             return SingleChildScrollView(
               padding: const EdgeInsets.all(12),
@@ -65,10 +65,10 @@ class _U4DebugPageState extends State<U4DebugPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text('Diagnostics, tick ${store.tick}',
-                      style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: AppDesign.body,
-                          fontWeight: FontWeight.w700,
+                      style: AppDesign.text(
+                          family: 'monospace',
+                          size: AppDesign.body,
+                          weight: FontWeight.w700,
                           color: palette.text)),
                   const SizedBox(height: 8),
                   ConsoleActionGroup(
@@ -104,9 +104,9 @@ class _U4DebugPageState extends State<U4DebugPage> {
                     Text(s.title, style: heading),
                     for (final l in s.lines)
                       Text(l,
-                          style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: AppDesign.minorText,
+                          style: AppDesign.text(
+                              family: 'monospace',
+                              size: AppDesign.minorText,
                               height: 1.45,
                               color: palette.text)),
                     const SizedBox(height: 8),

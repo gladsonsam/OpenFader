@@ -216,9 +216,9 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
             final palette = ConsolePalette.of(context);
             Widget heading(String text) => Text(
               text,
-              style: TextStyle(
-                fontSize: AppDesign.caption,
-                fontWeight: FontWeight.w700,
+              style: AppDesign.text(
+                size: AppDesign.caption,
+                weight: FontWeight.w700,
                 color: palette.textSecondary,
               ),
             );
@@ -255,8 +255,8 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                     store.isOffline
                         ? 'Find a mixer on this network or connect directly by IP.'
                         : 'Find a mixer on this network, or continue without hardware.',
-                    style: TextStyle(
-                      fontSize: AppDesign.caption,
+                    style: AppDesign.text(
+                      size: AppDesign.caption,
                       color: palette.mutedText,
                     ),
                   ),
@@ -301,8 +301,8 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                     Text(
                       store.emptyText ??
                           'Scan this network to find available mixers.',
-                      style: TextStyle(
-                        fontSize: AppDesign.caption,
+                      style: AppDesign.text(
+                        size: AppDesign.caption,
                         color: palette.mutedText,
                       ),
                     )
@@ -353,8 +353,8 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                           child: TextField(
                             controller: _ipCtl,
                             keyboardType: TextInputType.text,
-                            style: TextStyle(
-                              fontSize: AppDesign.smallLabel,
+                            style: AppDesign.text(
+                              size: AppDesign.smallLabel,
                               color: palette.text,
                             ),
                             decoration: InputDecoration(
@@ -442,9 +442,9 @@ class _StatusCard extends StatelessWidget {
               children: [
                 Text(
                   store.title,
-                  style: TextStyle(
-                    fontSize: AppDesign.body,
-                    fontWeight: FontWeight.w700,
+                  style: AppDesign.text(
+                    size: AppDesign.body,
+                    weight: FontWeight.w700,
                     color: palette.text,
                   ),
                 ),
@@ -452,8 +452,8 @@ class _StatusCard extends StatelessWidget {
                   store.sub,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: AppDesign.caption,
+                  style: AppDesign.text(
+                    size: AppDesign.caption,
                     color: palette.mutedText,
                   ),
                 ),
@@ -500,9 +500,9 @@ class _DeviceRow extends StatelessWidget {
                   device.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: AppDesign.body,
-                    fontWeight: FontWeight.w700,
+                  style: AppDesign.text(
+                    size: AppDesign.body,
+                    weight: FontWeight.w700,
                     color: palette.text,
                   ),
                 ),
@@ -510,8 +510,8 @@ class _DeviceRow extends StatelessWidget {
                   device.sub,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: AppDesign.minorText,
+                  style: AppDesign.text(
+                    size: AppDesign.minorText,
                     color: palette.mutedText,
                   ),
                 ),
@@ -527,9 +527,9 @@ class _DeviceRow extends StatelessWidget {
             textAlign: TextAlign.center,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: AppDesign.minorText,
-              fontWeight: FontWeight.w700,
+            style: AppDesign.text(
+              size: AppDesign.minorText,
+              weight: FontWeight.w700,
               color: device.connected
                   ? palette.meterGreen
                   : palette.textSecondary,
@@ -606,8 +606,8 @@ class _InfoCard extends StatelessWidget {
             width: 56,
             child: Text(
               k,
-              style: TextStyle(
-                fontSize: AppDesign.minorText,
+              style: AppDesign.text(
+                size: AppDesign.minorText,
                 color: palette.mutedText,
               ),
             ),
@@ -615,8 +615,8 @@ class _InfoCard extends StatelessWidget {
           Expanded(
             child: Text(
               v.isEmpty ? '-' : v,
-              style: TextStyle(
-                fontSize: AppDesign.minorText,
+              style: AppDesign.text(
+                size: AppDesign.minorText,
                 color: palette.textSecondary,
               ),
             ),

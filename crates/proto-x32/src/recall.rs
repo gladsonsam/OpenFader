@@ -23,10 +23,16 @@ impl X32Driver {
         session: &Arc<OscSession>,
         path: &str,
     ) -> SettingGuard<'_> {
-        use std::hash::{Hash, Hasher};
         if !session.logging_writes() {
             return SettingGuard::Alone { _all: self.writes.write().await };
         }
+        self.shared_guard(path).await
+    }
+
+    /// For a setting that no other one depends on, such as a level. It waits
+    /// for writes of the same setting and for writes that come one by one.
+    pub(crate) async fn shared_guard(&self, path: &str) -> SettingGuard<'_> {
+        use std::hash::{Hash, Hasher};
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         path.hash(&mut hash);
         let lane = hash.finish() as usize % self.setting_writes.len();

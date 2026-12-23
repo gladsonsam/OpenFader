@@ -52,6 +52,7 @@ impl Engine {
         &self,
         ch: u16,
         field: &str,
+        members: &[StripId],
         by: &str,
         out: &mut Vec<Event>,
     ) {
@@ -63,7 +64,7 @@ impl Engine {
                 clients.values().any(|e| e.strip_params)
             }
         };
-        let covered = follows(false) && self.params_cover_write(ch, field).await;
+        let covered = follows(false) && self.params_cover_write(ch, field, members);
         if covered && follows(true) {
             return;
         }
@@ -82,16 +83,11 @@ impl Engine {
     /// Whether every strip this write moves is read back and reported through
     /// `param` or `params`. A linked partner the driver does not read back
     /// still needs the state.
-    async fn params_cover_write(&self, ch: u16, field: &str) -> bool {
-        let drv = self.active_drv();
-        let peers = drv.linked_readbacks(StripId(ch), field);
-        drv.control_members(StripId(ch), field)
-            .await
-            .is_ok_and(|members| {
-                members.iter().all(|member| {
-                    member.0 == ch || peers.iter().any(|(peer, id)| peer == member && id == field)
-                })
-            })
+    fn params_cover_write(&self, ch: u16, field: &str, members: &[StripId]) -> bool {
+        let peers = self.active_drv().linked_readbacks(StripId(ch), field);
+        !members.is_empty() && members.iter().all(|member| {
+            member.0 == ch || peers.iter().any(|(peer, id)| peer == member && id == field)
+        })
     }
 
     /// The main fader as last read, unless `ch` is the main strip itself or a

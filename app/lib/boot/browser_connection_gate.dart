@@ -101,10 +101,10 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
                                     children: [
-                                      const Text('OpenFader',
-                                          style: TextStyle(
-                                              fontSize: AppDesign.pageTitle,
-                                              fontWeight: FontWeight.w600)),
+                                      Text('OpenFader',
+                                          style: AppDesign.text(
+                                              size: AppDesign.pageTitle,
+                                              weight: FontWeight.w600)),
                                       const SizedBox(height: 12),
                                       Text(_server?.passwordRequired == true
                                           ? 'Enter the server password to connect.'

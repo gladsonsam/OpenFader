@@ -3007,7 +3007,7 @@ class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
         const SizedBox(height: AppDesign.spaceMd),
         Text(
           'Authorized clients',
-          style: TextStyle(color: p.text, fontWeight: FontWeight.bold),
+          style: AppDesign.text(color: p.text, weight: FontWeight.bold),
         ),
         if (store.remoteAccess case final view?)
           RemoteClientAccess(
