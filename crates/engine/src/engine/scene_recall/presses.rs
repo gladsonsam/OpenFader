@@ -108,7 +108,7 @@ impl Presses {
 
     /// The mixer answered with this mute. One that was open before was muted
     /// by somebody: the recall only mutes what the scene has muted.
-    pub(super) fn look(&self, strip: u16, muted: bool) {
+    pub(in crate::engine) fn look(&self, strip: u16, muted: bool) {
         let mut state = self.state.lock().unwrap();
         if !muted {
             state.shut.remove(&strip);
@@ -152,7 +152,7 @@ impl Presses {
     }
 
     /// Whether somebody muted this strip.
-    pub(super) fn by_hand(&self, strip: u16) -> bool {
+    pub(in crate::engine) fn by_hand(&self, strip: u16) -> bool {
         let state = self.state.lock().unwrap();
         let which = Muted::Strip(strip);
         state.hands.contains(&which) || state.reported.contains(&which)
@@ -196,31 +196,43 @@ impl Presses {
         state.sent.remove(&strip);
         state.shut.insert(strip);
     }
+
+    /// Open one strip with `open`, which also reaches `members`. False when
+    /// it stays muted. An open is never sent twice: after the first one, a
+    /// muted strip can be a lost packet or the hand of somebody.
+    pub(in crate::engine) async fn open_once(
+        &self,
+        strip: StripId,
+        members: &[StripId],
+        open: impl std::future::Future<Output = anyhow::Result<()>>,
+    ) -> anyhow::Result<bool> {
+        let mut reached: BTreeSet<u16> = members.iter().map(|member| member.0).collect();
+        reached.insert(strip.0);
+        let which: Vec<_> = reached.iter().copied().map(Muted::Strip).collect();
+        let turn = self.turn(&which).await;
+        if turn.is_none() || !self.sends(strip.0, &reached) {
+            self.leave(strip.0);
+            return Ok(false);
+        }
+        let sent = open.await;
+        if sent.as_ref().is_err_and(|error| !is_timeout_error(error)) {
+            self.unsent(strip.0);
+        }
+        drop(turn);
+        sent.map(|()| true)
+    }
 }
 
 impl ScopedSceneFade<'_> {
     /// Send the open of one strip, which also reaches `members`. False when
-    /// it stays muted. An open is never sent twice: after the first one, a
-    /// muted strip can be a lost packet or the hand of somebody.
+    /// it stays muted.
     pub(super) async fn send_open(
         &self,
         strip: StripId,
         members: &[StripId],
     ) -> anyhow::Result<bool> {
-        let mut reached: BTreeSet<u16> = members.iter().map(|member| member.0).collect();
-        reached.insert(strip.0);
-        let which: Vec<_> = reached.iter().copied().map(Muted::Strip).collect();
-        let turn = self.presses.turn(&which).await;
-        if turn.is_none() || !self.presses.sends(strip.0, &reached) {
-            self.presses.leave(strip.0);
-            return Ok(false);
-        }
-        let sent = self.write(strip, "mute", ParamValue::Bool(false)).await;
-        if sent.as_ref().is_err_and(|error| !is_timeout_error(error)) {
-            self.presses.unsent(strip.0);
-        }
-        drop(turn);
-        sent.map(|()| true)
+        let open = self.write(strip, "mute", ParamValue::Bool(false));
+        self.presses.open_once(strip, members, open).await
     }
 
     /// Open the strips of a mixer whose surface is not checked one by one.
@@ -262,7 +274,7 @@ impl Engine {
         *self.presses.lock().unwrap() = Some(Arc::default());
     }
 
-    pub(super) fn recall_presses(&self) -> Arc<Presses> {
+    pub(in crate::engine) fn recall_presses(&self) -> Arc<Presses> {
         self.presses
             .lock()
             .unwrap()
