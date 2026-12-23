@@ -716,7 +716,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
           ? 'Connecting…'
           : device.opensBrowser
           ? 'No browser is available.'
-          : 'Leave the current server in Settings before connecting to another.',
+          : 'Disconnect the server in Settings first.',
     );
   }
 

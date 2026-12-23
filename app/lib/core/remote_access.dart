@@ -37,7 +37,7 @@ class RemoteControlTarget {
 enum RemoteGrantHold {
   waiting('waiting for mixer'),
   changed('mixer changed'),
-  ended('grant access again');
+  ended('give access again');
 
   const RemoteGrantHold(this.label);
   final String label;

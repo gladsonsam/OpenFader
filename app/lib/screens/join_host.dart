@@ -110,7 +110,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
         builder: (context, _) => Column(
           children: [
             _Bar(
-              'Add a device',
+              'Add device',
               actions: [
                 ConsoleIconButton(
                   label: 'Joined devices',

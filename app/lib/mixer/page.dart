@@ -974,7 +974,7 @@ class _MixerPageState extends State<MixerPage> {
             builder: (context, _) {
               if (widget.personalMix &&
                   widget.personalMixValid?.call() != true) {
-                return const ConsoleStatus(label: 'Monitor mix unavailable');
+                return const ConsoleStatus(label: 'Mix unavailable');
               }
               final spillId = controller.spill?.group.id;
               final shownPage = controller.selectionKey;

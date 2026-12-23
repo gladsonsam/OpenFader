@@ -199,7 +199,7 @@ class MixerEntry extends StatelessWidget {
 }
 
 const _halfMix = 'One side of your stereo mix is missing';
-const _halfMixHelp = 'Ask the host to add the other side.';
+const _halfMixHelp = 'Ask the engineer to add the other side.';
 
 /// For a device that the host gave mixes: which of them.
 class AssignedMixEntry extends StatelessWidget {

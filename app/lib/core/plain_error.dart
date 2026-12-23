@@ -21,8 +21,8 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
         'is on the same Wi-Fi, and that the address is right.';
   }
   if (low.contains('too many devices')) {
-    return 'There is no room for another device. Remove one from the joined '
-        'devices of the host.';
+    return 'There is no room for another device. Remove one under Joined '
+        'devices on the computer.';
   }
   if (has(const ['network is unreachable', 'errno = 101', 'network is down'])) {
     return 'This device is not on a network.';

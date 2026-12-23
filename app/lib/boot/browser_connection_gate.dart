@@ -236,7 +236,7 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
                                                 _server?.passwordRequired ==
                                                         true
                                                     ? 'Connect'
-                                                    : 'Retry'),
+                                                    : 'Try again'),
                                     ]))))))));
   }
 }

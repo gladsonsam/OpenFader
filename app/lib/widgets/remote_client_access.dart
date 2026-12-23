@@ -36,8 +36,8 @@ class RemoteClientAccess extends StatelessWidget {
           ? 'Give new devices full access?'
           : 'Start new devices view only?',
       message: full
-          ? 'Anyone signing in again can get full access. Current sessions keep their roles.'
-          : 'Current sessions keep their roles. New sign-ins need your approval to edit.',
+          ? 'A device that signs in again gets it too. Connected devices keep their access.'
+          : 'New devices can only look until you give them access. Connected devices keep theirs.',
       confirmLabel: full ? 'Allow full access' : 'Set view only',
       danger: full,
     );
@@ -78,9 +78,9 @@ class RemoteClientAccess extends StatelessWidget {
             ? 'Give ${client.name} full access?'
             : 'Restrict this device?',
         message: full
-            ? 'This device can edit the full mixer, scenes and recorder.'
-            : 'New sign-ins will start view only. Other joined devices keep their roles.',
-        confirmLabel: full ? 'Grant full access' : 'Apply',
+            ? 'It can then change the whole mixer, scenes and recordings.'
+            : 'New devices will start view only. Other devices keep their access.',
+        confirmLabel: full ? 'Allow full access' : 'Apply',
         danger: full,
       );
       if (!confirmed || !context.mounted) return;
@@ -363,7 +363,7 @@ class _RoleEditorState extends State<_RoleEditor> {
                   for (final source in [true, false])
                     if (view.targets.any((t) => t.source == source))
                       ConsoleGroup(
-                        title: source ? 'Inputs & returns' : 'Sends',
+                        title: source ? 'Channels' : 'Sends',
                         children: [
                           if (source && widget.onStrips)
                             ConsoleKey(
