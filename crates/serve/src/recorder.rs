@@ -2786,6 +2786,25 @@ async fn worker_with_config(
                                                 continue;
                                             }
                                         };
+                                        // The interface opens while the mixer is asked, so a
+                                        // slow answer does not hold up the start.
+                                        let asked = Instant::now();
+                                        let opening = if client.is_none() {
+                                            helper.clone().filter(|p| p.is_file()).map(|path| {
+                                                generation = generation.wrapping_add(1);
+                                                let prep =
+                                                    crate::capture_client::CaptureClient::prepare(
+                                                        path,
+                                                        device,
+                                                        root.clone(),
+                                                        generation,
+                                                        asked + Duration::from_secs(30),
+                                                    );
+                                                (generation, prep)
+                                            })
+                                        } else {
+                                            None
+                                        };
                                         // Re-read mapping at record start, rather than trusting stale
                                         // UI channel order or a cached USB patch.
                                         let (automatic_names, capture_sources) =
@@ -2822,6 +2841,7 @@ async fn worker_with_config(
                                             } else {
                                                 (Vec::new(), Vec::new())
                                             };
+                                        let mapped = asked.elapsed();
                                         // A take needs a name for each input, also where the
                                         // mixer has none.
                                         active_capture_names = automatic_names
@@ -2883,23 +2903,13 @@ async fn worker_with_config(
                                                     }
                                                 }
                                             }
-                                        } else if let Some(path) =
-                                            helper.clone().filter(|p| p.is_file())
-                                        {
-                                            generation = generation.wrapping_add(1);
-                                            let gen = generation;
-                                            let prep = crate::capture_client::CaptureClient::prepare(
-                                                path,
-                                                device,
-                                                root.clone(),
-                                                gen,
-                                                Instant::now() + Duration::from_secs(30),
-                                            );
+                                        } else if let Some((gen, prep)) = opening {
                                             let take = take.to_owned();
                                             let name =
                                                 args["name"].as_str().map(str::to_owned);
                                             let task = tokio::spawn(async move {
                                                 let c = prep.ready().await?;
+                                                let opened = asked.elapsed();
                                                 let v = c
                                                     .commit_with_mapping(
                                                         gen,
@@ -2909,6 +2919,12 @@ async fn worker_with_config(
                                                         Some(&capture_sources),
                                                     )
                                                     .await?;
+                                                eprintln!(
+                                                    "recording started after {} ms: mixer {} ms, interface {} ms",
+                                                    asked.elapsed().as_millis(),
+                                                    mapped.as_millis(),
+                                                    opened.as_millis()
+                                                );
                                                 Ok((c, v["status"].clone()))
                                             });
                                             pending = Some((
