@@ -291,11 +291,14 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
     final groups = destination == null ? _groups : _sourceGroups(destination);
     final descriptor = groups.where((g) => g['key'] == group).firstOrNull;
     final options = _list(descriptor?['options']);
-    if (index > 0 && index <= options.length && options[index - 1] is String) {
-      return options[index - 1] as String;
-    }
     final label = descriptor?['label'] as String? ?? group;
-    return descriptor?['count'] == 1 ? label : '$label $index';
+    final name =
+        index > 0 && index <= options.length && options[index - 1] is String
+            ? options[index - 1] as String
+            : descriptor?['count'] == 1 ? label : '$label $index';
+    return destination?['output'] == true
+        ? name
+        : engine.withSocket(name, group, index);
   }
 
   RouteStrip _strip(Map d) {

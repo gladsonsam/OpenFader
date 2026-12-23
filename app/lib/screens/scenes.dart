@@ -735,7 +735,10 @@ class _NativeSnapshotsSection extends StatelessWidget {
           child: ConsoleGroupTitle('Reported slots',
               note: view.error ?? message)),
       if (ready) ...[
-        if (view.slots.isEmpty) line('No slot names reported yet.'),
+        if (view.slots.isEmpty)
+          line(view.complete
+              ? 'No snapshots stored in the mixer'
+              : 'No slot names reported yet.'),
         if (current != null && !view.slots.any((slot) => slot.slot == current))
           line('Last reported slot $current'),
         for (final slot in view.slots)

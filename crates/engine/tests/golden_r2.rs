@@ -125,6 +125,7 @@ fn examples() -> Vec<(String, Value)> {
                     index: 5,
                     label: "Net 05".to_string(),
                 }],
+                sockets: Default::default(),
             },
         ),
         (

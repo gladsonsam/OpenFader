@@ -346,7 +346,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
       );
       final choice = choices[index];
       if (choice is Map && choice['label'] is String) {
-        return choice['label'] as String;
+        return _choiceText(choice['label'] as String, metadata);
       }
     }
     final min = (metadata?['min'] as num?)?.toDouble();
@@ -367,12 +367,40 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
         : min + (max - min) * normalized;
     final unit = metadata?['unit'] as String? ?? '';
     if (unit == 'Hz' && value >= 1000) {
-      return '${(value / 1000).toStringAsFixed(2)} kHz';
+      return '${(value / 1000).toStringAsFixed(value < 10000 ? 2 : 1)} kHz';
     }
-    final text = value.toStringAsFixed(
-      unit == '%' || unit == 'ms' || value.abs() >= 100 ? 0 : 1,
-    );
-    return unit.isEmpty ? text : '$text${unit == '%' ? '' : ' '}$unit';
+    final size = value.abs();
+    final decimals = metadata?['whole'] == true || size >= 100
+        ? 0
+        : switch (unit) {
+            '%' || '°' => 0,
+            'Hz' => size < 10 ? 2 : 0,
+            'ms' => size < 1
+                ? 2
+                : size < 10
+                ? 1
+                : 0,
+            's' => size < 10 ? 2 : 1,
+            '' when scale == 'log' && max <= 10 => 2,
+            '' when max - min >= 19 => 0,
+            _ => 1,
+          };
+    final fixed = value.toStringAsFixed(decimals);
+    // A small negative value must not read "-0".
+    final text = double.parse(fixed) == 0 ? fixed.replaceFirst('-', '') : fixed;
+    return unit.isEmpty
+        ? text
+        : '$text${unit == '%' || unit == '°' ? '' : ' '}$unit';
+  }
+
+  /// A choice that is a number gets its unit: "1k5" in Hz reads "1.5 kHz".
+  String _choiceText(String label, Map? metadata) {
+    final unit = metadata?['unit'] as String? ?? '';
+    final number = RegExp(r'^(\d+(?:\.\d+)?)(?:(k)(\d*))?$').firstMatch(label);
+    if (unit.isEmpty || number == null) return label;
+    if (number[2] == null) return '$label $unit';
+    final rest = number[3]!;
+    return '${number[1]}${rest.isEmpty ? '' : '.$rest'} k$unit';
   }
 
   FxSlot? get _cur =>
@@ -513,7 +541,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
       final normalized = c.params[id]!.clamp(0.0, 1.0);
       final choices = (meta?['choices'] as List? ?? const [])
           .whereType<Map>()
-          .map((v) => v['label']?.toString() ?? '')
+          .map((v) => _choiceText(v['label']?.toString() ?? '', meta))
           .toList();
       final rawMin = (meta?['min'] as num?)?.toDouble();
       final rawMax = (meta?['max'] as num?)?.toDouble();
@@ -562,6 +590,8 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
         label: definitions[id]?['label'] as String? ?? id,
         entryTitle: hall != null && hall.unit.isNotEmpty
             ? '${definitions[id]?['label'] as String? ?? id} (${hall.unit})'
+            : choices.isEmpty && valid && '${meta?['unit'] ?? ''}'.isNotEmpty
+            ? '${meta?['label'] ?? id} (${meta?['unit']})'
             : null,
         min: 0,
         max: 1,

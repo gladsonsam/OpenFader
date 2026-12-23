@@ -33,7 +33,7 @@ pub(crate) use cache::{
 };
 use cache::{
     cached_output_control_value, cached_route_raws, cached_route_state, invalidate_route,
-    remember_output_control, remember_route, shown_route_state, OUTPUT_CTL_CACHE, ROUTE_CACHE,
+    remember_output_controls, remember_route, shown_route_state, OUTPUT_CTL_CACHE, ROUTE_CACHE,
 };
 use refresh::{read_output_invert, read_route_int, refresh_output_controls_on, refresh_route_on};
 pub(crate) use refresh::{route_maintenance_task, RouteRefresh};
@@ -1306,15 +1306,11 @@ impl X32Driver {
             after_detail.source == bound_source,
             "x32: output source changed during write; reconnect to refresh"
         );
-        if let Some(invert) = after_detail.invert {
-            let _ =
-                remember_output_control(id, "invert", generation, if invert { 1.0 } else { 0.0 })?;
-        }
-        if let (Some(on), Some(ms)) = (after_detail.delay_on, after_detail.delay_ms) {
-            let _ =
-                remember_output_control(id, "delay_on", generation, if on { 1.0 } else { 0.0 })?;
-            let _ = remember_output_control(id, "delay_time", generation, ms)?;
-        }
+        let mut values = Vec::with_capacity(3);
+        values.extend(after_detail.invert.map(|on| ("invert", f32::from(on))));
+        values.extend(after_detail.delay_on.map(|on| ("delay_on", f32::from(on))));
+        values.extend(after_detail.delay_ms.map(|ms| ("delay_time", ms)));
+        remember_output_controls(id, generation, std::time::Instant::now(), &values)?;
         let row = self
             .extra_control_rows()
             .into_iter()
@@ -1563,6 +1559,60 @@ impl X32Driver {
         let index = read_route_int(session, &format!("{root}/config/source")).await?;
         self.ensure_current(session)?;
         input_source_label(index)
+    }
+
+    /// The socket behind each input source, by source group. The mixer numbers its
+    /// inputs by position, and the input banks choose what feeds a position. Empty
+    /// where a bank or the record and play switch was not read yet.
+    pub fn source_sockets(&self) -> std::collections::BTreeMap<String, Vec<String>> {
+        let generation = self.route_generation().ok();
+        let choice = |id: &str| -> Option<(String, usize)> {
+            let source = shown_route_state(generation, id).ok()?.source;
+            let (group, index) = source.rsplit_once(' ')?;
+            Some((group.to_string(), index.parse().ok()?))
+        };
+        let play = match choice("routing/mode/01") {
+            Some((_, mode)) => mode == 2,
+            None => return Default::default(),
+        };
+        let (inputs, aux) = if play { ("play", "playaux") } else { ("in", "inaux") };
+        let socket = |bank: Option<&&str>, offset: usize| -> Option<String> {
+            let (kind, number) = bank_socket(bank?, offset)?;
+            let user = (kind == "User In").then(|| choice(&format!("userrout/in/{number:02}")));
+            let (kind, number) = match user.flatten() {
+                Some((group, chosen)) => match group.as_str() {
+                    "Local" => ("Local In", chosen),
+                    "AesA" => ("AES50 A", chosen),
+                    "AesB" => ("AES50 B", chosen),
+                    "Card" => ("Card", chosen),
+                    "AuxIn" => ("Aux In", chosen),
+                    "Talkback" => ("Talkback", chosen),
+                    _ => (kind, number),
+                },
+                None => (kind, number),
+            };
+            // The mixer writes AES50 A1, but Card 1.
+            let space = if kind.starts_with("AES50") { "" } else { " " };
+            Some(format!("{kind}{space}{number}"))
+        };
+        let names = |plane: &str, banks: &[&str], slot: usize, offset: usize| {
+            let chosen = choice(&format!("routing/{plane}/{slot:02}"));
+            let bank = chosen.and_then(|(_, index)| banks.get(index.checked_sub(1)?));
+            socket(bank, offset).unwrap_or_default()
+        };
+        [
+            (
+                "In".to_string(),
+                (0..32)
+                    .map(|n| names(inputs, ROUTING_IN, n / 8 + 1, n % 8))
+                    .collect(),
+            ),
+            (
+                "Aux".to_string(),
+                (0..6).map(|n| names(aux, ROUTING_IN_AUX, 1, n)).collect(),
+            ),
+        ]
+        .into()
     }
 
     /// Guarded input-source write. `expected` carries the caller's captured

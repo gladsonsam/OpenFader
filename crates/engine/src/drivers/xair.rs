@@ -818,6 +818,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                     max: position.map_or(1.0, |h| h.max),
                     default,
                     scale: if position.is_some() { "xair_positions" } else { "normalized" }.to_string(),
+                    whole: false,
                 });
             }
             let tap_target = xfx::fx_tap_target(index)

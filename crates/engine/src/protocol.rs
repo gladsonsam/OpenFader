@@ -1183,6 +1183,9 @@ pub struct FxParamCaps {
     pub max: f32,
     pub default: f32,
     pub scale: String,
+    /// The mixer takes whole numbers only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
 }
 
 /// One `caps.fx` FX type row (R2).
@@ -2072,6 +2075,10 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         destinations: Vec<PatchEntry>,
         patches: Vec<PatchEntry>,
+        /// The socket behind each input source, by source group. Empty names are
+        /// not known.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        sockets: BTreeMap<String, Vec<String>>,
     },
     /// Pending local values for review. The legacy confirmation cannot
     /// authorize writes to a connected mixer.

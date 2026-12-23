@@ -285,8 +285,10 @@ impl Hidden {
             Event::Routing {
                 destinations,
                 patches,
+                sockets,
             } => {
                 destinations.clear();
+                sockets.clear();
                 patches.retain(|row| {
                     row.key
                         .as_ref()

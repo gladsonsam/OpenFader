@@ -664,11 +664,7 @@ impl MixerDriver for X32Driver {
         result
     }
     fn native_snapshots(&self) -> Option<openfader_core::NativeSnapshots> {
-        // Poisoned state reads as unavailable (never panics, never stale).
-        self.native
-            .lock()
-            .ok()
-            .map(|state| self.native_snapshots_with(&state))
+        Some(X32Driver::native_snapshots(self))
     }
     async fn snapshot(&self) -> anyhow::Result<MixerSnapshot> {
         let mut strips = Vec::with_capacity(X32_STRIPS);
