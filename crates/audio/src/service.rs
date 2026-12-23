@@ -104,6 +104,24 @@ use capture_session::{
     StreamSignal,
 };
 
+const DISK_FULL: &str = "capture failed: disk full; recover take";
+/// Seconds of audio between two checkpoints.
+const CHECKPOINT_SECS: u64 = 5;
+
+/// Below this much free space a recording ends while it can still be saved in
+/// full: what comes until the next look, the queue, and some for the system.
+fn storage_reserve(rate: u32, channels: usize) -> u64 {
+    u64::from(rate) * channels as u64 * 3 * CHECKPOINT_SECS * 3 + 64 * 1024 * 1024
+}
+
+/// Whether the disk, or the part of it that the user may fill, is full.
+fn out_of_space(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+    )
+}
+
 /// A dead input stream must make the monitor read as inactive even while the
 /// output worker is alive, and its own error must stay distinct from the
 /// monitor's error.
@@ -217,6 +235,7 @@ impl CaptureWriter {
         let mut batch = Vec::with_capacity(channels * 1024);
         let mut since_checkpoint = 0u64;
         let mut clock_saved = false;
+        let mut full = false;
         let mut history = LevelHistory::default();
         loop {
             if input_signal.failed.load(Ordering::Acquire) {
@@ -273,6 +292,9 @@ impl CaptureWriter {
                     slot.store((value as f32 / 8_388_608.0).to_bits(), Ordering::Relaxed);
                 }
                 if let Err(e) = writer.append_interleaved(&batch) {
+                    if out_of_space(&e) {
+                        worker_reason.store(7, Ordering::Release);
+                    }
                     record_failure(format!("Audio writer failed: {e}"))?;
                     return Err(e);
                 }
@@ -286,13 +308,25 @@ impl CaptureWriter {
                 worker_frames.fetch_add(n, Ordering::Relaxed);
                 since_checkpoint += n;
                 batch.clear();
-                if since_checkpoint >= rate as u64 * 5 {
+                if since_checkpoint >= u64::from(rate) * CHECKPOINT_SECS {
                     if let Err(e) = writer.checkpoint() {
+                        if out_of_space(&e) {
+                            worker_reason.store(7, Ordering::Release);
+                        }
                         record_failure(format!("Audio checkpoint failed: {e}"))?;
                         return Err(e);
                     }
                     durable_frames.store(worker_frames.load(Ordering::Acquire), Ordering::Release);
                     since_checkpoint = 0;
+                    if !full
+                        && crate::available_storage_bytes(&waveform_dir)
+                            .is_ok_and(|free| free < storage_reserve(rate, channels))
+                        && !worker_failed.swap(true, Ordering::AcqRel)
+                    {
+                        // Nothing more is taken in. What waits is written.
+                        worker_reason.store(6, Ordering::Release);
+                        full = true;
+                    }
                 }
             } else if stopping {
                 break;
@@ -300,7 +334,8 @@ impl CaptureWriter {
                 thread::sleep(Duration::from_millis(2));
             }
         }
-        if worker_failed.load(Ordering::Acquire) {
+        let ended_full = full && worker_reason.load(Ordering::Acquire) == 6;
+        if worker_failed.load(Ordering::Acquire) && !ended_full {
             crate::annotations::record_capture_failure(&waveform_dir,"Capture callback, device or recorder failed; audio continuity beyond saved checkpoint is unknown",durable_frames.load(Ordering::Acquire))?;
             writer.checkpoint()?;
             return Err(error("capture interrupted; recover take"));
@@ -314,7 +349,12 @@ impl CaptureWriter {
         }
         let result = writer.finish();
         match &result {
-            Err(e) => record_failure(format!("Audio finalization failed: {e}"))?,
+            Err(e) => {
+                if ended_full || out_of_space(e) {
+                    worker_reason.store(7, Ordering::Release);
+                }
+                record_failure(format!("Audio finalization failed: {e}"))?;
+            }
             Ok(_) => durable_frames.store(worker_frames.load(Ordering::Acquire), Ordering::Release),
         }
         // Its extrema stay beside the take, for the next time it is drawn.
@@ -741,6 +781,8 @@ impl RecorderService {
                 2 => "capture failed: capture queue overflow; recover take".into(),
                 4 => "capture failed: recorder detach unconfirmed; recover take".into(),
                 5 => "capture failed: recording clock could not be saved; recover take".into(),
+                6 => "recording ended: disk full; take saved".into(),
+                7 => DISK_FULL.into(),
                 _ => "capture writer failed; recover take".into(),
             }
         });
@@ -1422,6 +1464,10 @@ impl RecorderService {
         self.last_frames = c.frames.load(Ordering::Relaxed);
         self.last_xruns = c.xruns.load(Ordering::Relaxed);
         if let Err(e) = result {
+            // The disk can turn out to be full at the very end.
+            if c.reason.load(Ordering::Acquire) == 7 {
+                self.last_error = Some(DISK_FULL.into());
+            }
             self.last_error.get_or_insert_with(|| e.to_string());
             return Err(e);
         }

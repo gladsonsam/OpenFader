@@ -1169,9 +1169,12 @@ async fn worker_with_config(
                                                 .await
                                             {
                                                 Ok(stopped) => {
-                                                    capture_error = stopped["stop_error"]
-                                                        .as_str()
-                                                        .map(str::to_owned);
+                                                    capture_error = capture_stop_error(&stopped)
+                                                        .or_else(|| {
+                                                            status["error"]
+                                                                .as_str()
+                                                                .map(str::to_owned)
+                                                        });
                                                     capture_status =
                                                         Some(stopped["status"].clone());
                                                 }
