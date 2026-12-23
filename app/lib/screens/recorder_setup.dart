@@ -416,7 +416,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
                             name,
                             weight: FontWeight.w600,
                             tone: tone,
-                            maxLines: 1,
+                            maxLines: 3,
                             overflow: TextOverflow.ellipsis,
                           ),
                           Row(

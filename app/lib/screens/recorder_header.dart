@@ -229,10 +229,18 @@ class RecorderStatusBar extends StatelessWidget {
     required this.device,
     required this.note,
     required this.dropouts,
+    this.format,
+    this.onDevice,
     this.monitor,
     this.onMonitor,
   });
   final String device;
+
+  /// Its channels and rate, where its name does not fit.
+  final String? format;
+
+  /// Opens the page that has the whole name.
+  final VoidCallback? onDevice;
   final String? note;
   final int dropouts;
 
@@ -247,37 +255,48 @@ class RecorderStatusBar extends StatelessWidget {
     return ConsoleSectionRow(
       children: [
         Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-            child: Row(
-              spacing: AppDesign.spaceMd,
-              children: [
-                // A phone has room for one of the two.
-                if (note == null || !narrow)
-                  Flexible(
-                    child: ConsoleText(
-                      device,
-                      tone: ConsoleTextTone.muted,
-                      weight: FontWeight.w600,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                if (note != null)
-                  Expanded(
-                    flex: 2,
-                    child: Tooltip(
-                      message: note!,
-                      child: ConsoleText(
-                        note!,
-                        role: ConsoleTextRole.caption,
-                        tone: ConsoleTextTone.muted,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+          child: InkWell(
+            onTap: onDevice,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesign.spaceMd,
+              ),
+              child: Row(
+                spacing: AppDesign.spaceMd,
+                children: [
+                  // A phone has room for one of the two.
+                  if (note == null || !narrow)
+                    Flexible(
+                      child: Semantics(
+                        label: device,
+                        excludeSemantics: true,
+                        child: ConsoleFitText(
+                          [device, ?format],
+                          style: consoleTextStyle(
+                            context,
+                            ConsoleTextRole.body,
+                            tone: ConsoleTextTone.muted,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                  if (note != null)
+                    Expanded(
+                      flex: 2,
+                      child: Tooltip(
+                        message: note!,
+                        child: ConsoleText(
+                          note!,
+                          role: ConsoleTextRole.caption,
+                          tone: ConsoleTextTone.muted,
+                          maxLines: narrow ? 2 : 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),

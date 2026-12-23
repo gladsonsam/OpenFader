@@ -1872,9 +1872,9 @@ class _RecorderPageState extends State<RecorderPage> {
           context,
           builder: (_) => ListenableBuilder(
             listenable: store,
-            builder: (context, _) => ConsoleDialog(
+            builder: (context, _) => ConsolePanelDialog(
               title: 'Web access',
-              content: _RemoteAdminPanel(store: store),
+              sections: [_WebHostingSettings(store: store)],
             ),
           ),
         );
@@ -2377,6 +2377,16 @@ class _RecorderPageState extends State<RecorderPage> {
       final deviceName = device != null
           ? '${device['name']}'
           : 'No audio interface';
+      final deviceFormat = device == null
+          ? null
+          : [
+              playbackView
+                  ? '${(device['output_channels'] as num?)?.toInt() ?? 0} out'
+                  : '${(device['input_channels'] as num?)?.toInt() ?? 0} in',
+              ?kHz,
+            ].join(' · ');
+      void openDevice() =>
+          showRecorderSetup(context, store, tab: RecorderSetupTab.interface);
       final dropouts = (s['xruns'] as num?)?.toInt() ?? 0;
       final Widget body;
       if (!playbackView) {
@@ -2409,6 +2419,8 @@ class _RecorderPageState extends State<RecorderPage> {
               ),
               RecorderStatusBar(
                 device: deviceName,
+                format: deviceFormat,
+                onDevice: store.connected ? openDevice : null,
                 note: note,
                 dropouts: dropouts,
                 monitor: recorderMonitorSupported(s) ? monitorState : null,
@@ -2426,6 +2438,8 @@ class _RecorderPageState extends State<RecorderPage> {
       } else {
         final status = RecorderStatusBar(
           device: deviceName,
+          format: deviceFormat,
+          onDevice: store.connected ? openDevice : null,
           note: null,
           dropouts: dropouts,
         );
@@ -2942,36 +2956,6 @@ class _PrepareTakeDialogState extends State<_PrepareTakeDialog> {
   );
 }
 
-class _RemoteAdminPanel extends StatelessWidget {
-  const _RemoteAdminPanel({required this.store});
-  final RecorderStore store;
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: AppDesign.dialogMaxWidth,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _WebHostingSettings(store: store),
-        const SizedBox(height: AppDesign.spaceSm),
-        ConsoleButton(
-          label: 'Access settings',
-          variant: ConsoleButtonVariant.quiet,
-          onPressed: () => showConsoleDialog<void>(
-            context,
-            builder: (_) => ListenableBuilder(
-              listenable: store,
-              builder: (context, _) => ConsoleDialog(
-                title: 'Access settings',
-                content: _RemoteAccessOptions(store: store),
-              ),
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
 class _RemoteAccessOptions extends StatefulWidget {
   const _RemoteAccessOptions({required this.store});
   final RecorderStore store;
@@ -2987,127 +2971,109 @@ class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
     super.dispose();
   }
 
+  Future<void> _setPassword() async {
+    final store = widget.store;
+    if (store.remotePending || password.text.isEmpty) return;
+    await store.remoteAction('password', password.text);
+    if (mounted && store.remoteError == null) password.clear();
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
-    final p = ConsolePalette.of(context);
+    final busy = store.remotePending;
     final enabled = store.remoteStatus['enabled'] == true;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final secured = store.remoteStatus['password_required'] == true;
+    return ConsoleSectionColumn(
       children: [
-        Text(
-          enabled
-              ? 'App connections enabled, port ${store.remoteStatus['port']}'
-              : 'App connections disabled',
-          style: TextStyle(color: p.mutedText),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          store.remoteStatus['password_required'] == true
-              ? 'Password required'
-              : 'No password required',
-          style: TextStyle(color: p.text),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: password,
-          obscureText: true,
-          enableSuggestions: false,
-          autocorrect: false,
-          enabled: !store.remotePending,
-          style: TextStyle(color: p.text),
-          decoration: const InputDecoration(
-            labelText: 'Server password',
-            helperText: 'Changing this removes every device.',
+        ConsolePreferenceRow(
+          label: 'App connections',
+          description: enabled ? 'Port ${store.remoteStatus['port']}' : null,
+          trailing: ConsoleSwitch(
+            label: 'App connections',
+            value: enabled,
+            onChanged: busy
+                ? null
+                : (on) => store.remoteAction(on ? 'enable' : 'disable'),
           ),
-          onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 20),
-        ConsoleActionGroup(
-          children: [
-            ConsoleButton(
-              onPressed: store.remotePending || password.text.isEmpty
-                  ? null
-                  : () async {
-                      await store.remoteAction('password', password.text);
-                      if (mounted && store.remoteError == null) {
-                        password.clear();
-                        setState(() {});
-                      }
-                    },
-              label: 'Set password',
+        ValueListenableBuilder(
+          valueListenable: password,
+          builder: (context, value, _) => ConsoleFieldRow(
+            label: 'Password',
+            hint: secured ? 'Set' : 'None',
+            controller: password,
+            obscure: true,
+            enabled: !busy,
+            onSubmitted: (_) => _setPassword(),
+            end: ConsoleSectionRow(
+              children: [
+                // Before the other key, which so keeps its place.
+                if (secured)
+                  ConsoleKey(
+                    label: 'Remove',
+                    semanticLabel: 'Remove password',
+                    section: true,
+                    width: AppDesign.touchTarget * 2,
+                    onPressed: busy
+                        ? null
+                        : () => store.remoteAction('password', ''),
+                  ),
+                ConsoleKey(
+                  label: 'Set',
+                  semanticLabel: 'Set password',
+                  section: true,
+                  width: AppDesign.touchTarget + AppDesign.spaceLg,
+                  onPressed: busy || value.text.isEmpty ? null : _setPassword,
+                  unavailableReason: busy ? null : 'Type a password first',
+                ),
+              ],
             ),
-            ConsoleButton(
-              onPressed:
-                  store.remotePending ||
-                      store.remoteStatus['password_required'] != true
-                  ? null
-                  : () => store.remoteAction('password', ''),
-              label: 'Remove password',
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (kIsWeb || !Platform.isMacOS)
-          Text(
-            'Microphone access is managed by the operating system and audio interface driver.',
-            style: TextStyle(color: p.mutedText),
           ),
+        ),
+        const ConsolePanelNote('A new password removes every device.'),
         if (store.recordingAccessHint case final hint?)
-          Text(hint, style: TextStyle(color: p.amber)),
-        ConsoleActionGroup(
-          children: [
-            if (!kIsWeb && Platform.isMacOS)
-              ConsoleButton(
-                onPressed: store.remotePending
-                    ? null
-                    : () => store.remoteAction('allowRecording'),
-                label: 'Allow recording',
-              ),
-            ConsoleButton(
-              onPressed: store.remotePending || enabled
-                  ? null
-                  : () => store.remoteAction('enable'),
-              label: 'Enable',
-            ),
-            ConsoleButton(
-              onPressed: store.remotePending || !enabled
-                  ? null
-                  : () => store.remoteAction('disable'),
-              label: 'Disable',
-            ),
-          ],
-        ),
-        const SizedBox(height: AppDesign.spaceMd),
-        Text(
-          'Joined devices',
-          style: AppDesign.text(color: p.text, weight: FontWeight.bold),
-        ),
+          ConsolePanelNote(hint, tone: ConsoleTextTone.warning),
+        if (!kIsWeb && Platform.isMacOS)
+          ConsoleKey(
+            label: 'Allow recording',
+            icon: Icons.mic_none,
+            section: true,
+            onPressed: busy ? null : () => store.remoteAction('allowRecording'),
+          ),
         if (store.remoteAccess case final view?)
           RemoteClientAccess(
             view: view,
-            busy: store.remotePending,
+            busy: busy,
+            section: true,
             onApply: store.setRemoteAccess,
             onRevoke: (id) => store.remoteAction('revoke', id),
           )
         else ...[
           if (store.remoteClients.isEmpty)
-            Text('No joined devices', style: TextStyle(color: p.mutedText)),
+            const ConsolePanelNote('No joined devices'),
           for (final client in store.remoteClients)
-            Row(
+            ConsoleSectionRow(
               children: [
                 Expanded(
-                  child: SelectableText(
-                    client,
-                    style: TextStyle(color: p.text),
+                  child: Container(
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppDesign.spaceMd,
+                    ),
+                    child: ConsoleText(
+                      client,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
-                ConsoleButton(
-                  variant: ConsoleButtonVariant.quiet,
-                  onPressed: store.remotePending
+                ConsoleIconKey(
+                  label: 'Remove $client',
+                  icon: Icons.delete_outline,
+                  onPressed: busy
                       ? null
                       : () => store.remoteAction('revoke', client),
-                  label: 'Remove',
                 ),
               ],
             ),
@@ -3173,34 +3139,31 @@ class _WebHostingSettingsState extends State<_WebHostingSettings> {
         const <String>[];
     final address = urls.firstOrNull;
     final reason = status['web_reason'] as String?;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return ConsoleSectionColumn(
       children: [
-        Tooltip(
-          message: !enabled && !available
+        ConsolePreferenceRow(
+          label: 'Browser access',
+          description: !enabled && !available
               ? reason ?? 'Browser app unavailable'
-              : 'Remembers your choice on this computer',
-          child: ConsoleButton(
-            label: store.remotePending
-                ? 'Please wait…'
-                : enabled
-                ? 'Stop web access'
-                : 'Start web access',
-            onPressed: store.remotePending || !enabled && !available
+              : null,
+          trailing: ConsoleSwitch(
+            label: 'Browser access',
+            value: enabled,
+            onChanged: store.remotePending || !enabled && !available
                 ? null
-                : () => store.remoteAction(
-                    enabled ? 'web_disable' : 'web_enable',
-                  ),
+                : (on) => store.remoteAction(on ? 'web_enable' : 'web_disable'),
           ),
         ),
-        const SizedBox(height: AppDesign.spaceSm),
-        SizedBox(
-          height: AppDesign.touchTarget,
-          child: Row(
-            children: [
-              Expanded(
+        ConsoleSectionRow(
+          children: [
+            Expanded(
+              child: Container(
+                alignment: Alignment.centerLeft,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceMd,
+                ),
                 child: ConsoleText(
-                  address ?? 'Browser address',
+                  address ?? 'No address yet',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   tone: address == null
@@ -3208,19 +3171,45 @@ class _WebHostingSettingsState extends State<_WebHostingSettings> {
                       : ConsoleTextTone.normal,
                 ),
               ),
-              ConsoleIconButton(
-                label: 'Copy browser address',
-                onPressed: address == null
-                    ? null
-                    : () async {
-                        await Clipboard.setData(ClipboardData(text: address));
-                        if (context.mounted) {
-                          showConsoleFeedback(context, 'Address copied');
-                        }
-                      },
-                child: const Icon(Icons.copy),
+            ),
+            ConsoleIconKey(
+              label: 'Copy browser address',
+              icon: Icons.copy,
+              onPressed: address == null
+                  ? null
+                  : () async {
+                      await Clipboard.setData(ClipboardData(text: address));
+                      if (context.mounted) {
+                        showConsoleFeedback(context, 'Address copied');
+                      }
+                    },
+              unavailableReason: 'Switch browser access on first',
+            ),
+          ],
+        ),
+        ConsoleKey(
+          label: 'Access settings',
+          icon: Icons.phonelink_lock,
+          section: true,
+          width: double.infinity,
+          trailing: const ConsoleEndIcon(Icons.chevron_right),
+          onPressed: () => showConsoleDialog<void>(
+            context,
+            builder: (_) => ListenableBuilder(
+              listenable: store,
+              builder: (context, _) => ConsolePanelDialog(
+                title: 'Access settings',
+                sections: [
+                  Flexible(
+                    child: ConsoleMoreBelow(
+                      child: SingleChildScrollView(
+                        child: _RemoteAccessOptions(store: store),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ],

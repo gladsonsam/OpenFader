@@ -14,8 +14,11 @@ class RemoteClientAccess extends StatelessWidget {
     required this.onApply,
     required this.onRevoke,
     this.onAskStrips,
+    this.section = false,
   });
 
+  /// Rows of the panel around it, instead of a panel.
+  final bool section;
   final RemoteAccessView view;
   final bool busy;
   final Future<void> Function(RemoteAccessEdit) onApply;
@@ -102,92 +105,89 @@ class RemoteClientAccess extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final note = TextStyle(color: p.mutedText);
-    // Every row has a picture of the same size, so all names start in line.
-    Widget picture(IconData icon) =>
-        Icon(icon, size: AppDesign.iconSize, color: p.mutedText);
-    return ConsoleSections(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppDesign.spaceMd,
-            vertical: AppDesign.spaceXs,
-          ),
-          child: Row(
-            spacing: AppDesign.spaceMd,
-            children: [
-              picture(Icons.person_add_alt),
-              Expanded(
-                child: Text(
-                  view.persistent
-                      ? 'New devices'
-                      : 'New devices · this session',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: note,
+    final rows = [
+      ConsoleSelectRow<RemoteRole>(
+        label: view.persistent ? 'New devices' : 'New this session',
+        labelWidth: AppDesign.touchTarget * 3 + AppDesign.spaceSm,
+        value: view.defaultRole,
+        options: [
+          for (final role in [RemoteRole.readOnly, RemoteRole.full])
+            (role, role.label),
+        ],
+        onChanged: busy ? null : (role) => _default(context, role),
+      ),
+      if (view.clients.isEmpty) const ConsolePanelNote('No joined devices'),
+      for (final client in view.clients)
+        ConsoleSectionRow(
+          height: _rowHeight,
+          children: [
+            Expanded(
+              child: InkWell(
+                onTap: busy ? null : () => _client(context, client),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDesign.spaceMd,
+                  ),
+                  child: Row(
+                    spacing: AppDesign.spaceMd,
+                    children: [
+                      Icon(
+                        client.device == null
+                            ? Icons.person_outline
+                            : Icons.phonelink,
+                        size: AppDesign.iconSize,
+                        color: p.mutedText,
+                      ),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            ConsoleText(
+                              client.name,
+                              role: ConsoleTextRole.controlLabel,
+                              weight: FontWeight.w600,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            ConsoleText(
+                              client.hold != null
+                                  ? 'Read only · ${client.hold!.label}'
+                                  : [
+                                      client.role.label,
+                                      if (client.connections == 0) 'Offline',
+                                      if (client.connections > 1)
+                                        '${client.connections} connections',
+                                    ].join(' · '),
+                              role: ConsoleTextRole.caption,
+                              tone: ConsoleTextTone.muted,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      ConsoleEndIcon(Icons.chevron_right, color: p.mutedText),
+                    ],
+                  ),
                 ),
               ),
-              ConsoleSelect<RemoteRole>(
-                label: 'New device access',
-                value: view.defaultRole,
-                options: [
-                  for (final role in [RemoteRole.readOnly, RemoteRole.full])
-                    (role, role.label),
-                ],
-                onChanged: busy ? null : (role) => _default(context, role),
-              ),
-            ],
-          ),
+            ),
+            ConsoleIconKey(
+              label: 'Remove ${client.name}',
+              icon: Icons.delete_outline,
+              height: _rowHeight,
+              onPressed: busy ? null : () => _remove(context, client),
+            ),
+          ],
         ),
-        if (view.clients.isEmpty)
-          Padding(
-            padding: AppDesign.fieldPadding,
-            child: Text('No joined devices', style: note),
-          ),
-        for (final client in view.clients)
-          ListTile(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: AppDesign.spaceMd,
-            ),
-            horizontalTitleGap: AppDesign.spaceMd,
-            minLeadingWidth: AppDesign.iconSize,
-            enabled: !busy,
-            leading: picture(
-              client.device == null ? Icons.person_outline : Icons.phonelink,
-            ),
-            title: Text(
-              client.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: Text(
-              client.hold != null
-                  ? 'Read only · ${client.hold!.label}'
-                  : [
-                      client.role.label,
-                      if (client.connections == 0) 'Offline',
-                      if (client.connections > 1)
-                        '${client.connections} connections',
-                    ].join(' · '),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            onTap: busy ? null : () => _client(context, client),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ConsoleButton(
-                  label: 'Remove',
-                  variant: ConsoleButtonVariant.quiet,
-                  onPressed: busy ? null : () => _remove(context, client),
-                ),
-                ConsoleEndIcon(Icons.chevron_right, color: p.mutedText),
-              ],
-            ),
-          ),
-      ],
-    );
+    ];
+    return section
+        ? ConsoleSectionColumn(children: rows)
+        : ConsoleSections(children: rows);
   }
+
+  static const _rowHeight = AppDesign.touchTarget + AppDesign.spaceMd;
 }
 
 class _RoleEditor extends StatefulWidget {

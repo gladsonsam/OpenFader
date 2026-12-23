@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +7,8 @@ import 'package:qr/qr.dart';
 
 import '../core/join_host.dart';
 import '../core/remote_access.dart';
+import '../mixer/components/toolbar.dart' show MixerBarFrame;
+import '../mixer/design.dart' show mixerType;
 import '../ui/console.dart';
 import '../widgets/remote_client_access.dart';
 
@@ -34,7 +37,9 @@ class JoinHostPage extends StatefulWidget {
 class _JoinHostPageState extends State<JoinHostPage> {
   bool _browser = false;
 
+  /// Least height of a choice, and the widest code on a large screen.
   static const _choiceHeight = AppDesign.controlHeight + AppDesign.spaceLg;
+  static const _widest = AppDesign.touchTarget * 9;
 
   JoinHostStore get store => widget.store;
 
@@ -98,95 +103,81 @@ class _JoinHostPageState extends State<JoinHostPage> {
         listenable: store,
         builder: (context, _) => Column(
           children: [
-            ConsoleControlBar(
-              startAir: AppDesign.keyAir,
-              endAir: AppDesign.keyAir,
-              verticalPadding: AppDesign.toolbarVerticalPadding,
-              child: Row(
-                spacing: AppDesign.spaceSm,
-                children: [
-                  ConsoleIconButton(
-                    label: 'Back',
-                    onPressed: () => Navigator.pop(context),
-                    child: const Icon(Icons.arrow_back),
-                  ),
-                  const Expanded(
-                    child: ConsoleText(
-                      'Add a device',
-                      role: ConsoleTextRole.sectionTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  ConsoleIconButton(
-                    label: 'Joined devices',
-                    onPressed: store.access == null ? null : _devices,
-                    child: const Icon(Icons.devices),
-                  ),
-                ],
-              ),
+            _Bar(
+              'Add a device',
+              actions: [
+                ConsoleIconButton(
+                  label: 'Joined devices',
+                  filled: true,
+                  onPressed: store.access == null ? null : _devices,
+                  child: const Icon(Icons.devices),
+                ),
+              ],
             ),
             Expanded(
               child: LayoutBuilder(
                 builder: (context, box) {
                   const gap = AppDesign.spaceMd;
+                  final room = box.maxHeight - 2 * gap;
                   final beside = box.maxWidth > box.maxHeight;
-                  final side = beside
-                      ? (box.maxHeight - 2 * gap - _CodeLine.height)
-                            .clamp(0.0, box.maxWidth / 2 - 2 * gap)
-                            .clamp(0.0, AppDesign.dialogMaxWidth)
-                      : (box.maxWidth - 2 * gap).clamp(
-                          0.0,
-                          (box.maxHeight - 2 * gap) * .55,
-                        );
-                  final code = SizedBox(
-                    width: side,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        SizedBox.square(dimension: side, child: _code()),
-                        _CodeLine(store: store, browser: _browser),
-                      ],
-                    ),
+                  final code = ConsoleSections(
+                    children: [
+                      Expanded(child: _code()),
+                      _CodeLine(store: store, browser: _browser),
+                    ],
                   );
-                  final choices = ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: AppDesign.dialogMaxWidth,
-                    ),
-                    child: _choices(context),
-                  );
+                  // Room for the code and the line under it.
+                  double around(double side) =>
+                      side.floorToDouble() + _CodeLine.height + 1;
                   if (beside) {
-                    return Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.all(gap),
-                          child: code,
-                        ),
-                        Flexible(
-                          child: SingleChildScrollView(
-                            padding: const EdgeInsets.fromLTRB(
-                              0,
-                              gap,
-                              gap,
-                              gap,
+                    // Both panels are as high as the code needs.
+                    final height = math.max(
+                      _choicesHeight(context, _choiceHeight),
+                      math.min(
+                        room.floorToDouble(),
+                        around(math.min(_widest, (box.maxWidth - 3 * gap) / 2)),
+                      ),
+                    );
+                    return SingleChildScrollView(
+                      padding: const EdgeInsets.all(gap),
+                      child: SizedBox(
+                        height: height,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: gap,
+                          children: [
+                            Expanded(child: code),
+                            Expanded(
+                              child: _choices(
+                                context,
+                                _choiceHeight +
+                                    (height -
+                                            _choicesHeight(
+                                              context,
+                                              _choiceHeight,
+                                            )) /
+                                        2,
+                              ),
                             ),
-                            child: choices,
-                          ),
+                          ],
                         ),
-                      ],
+                      ),
                     );
                   }
                   return SingleChildScrollView(
                     padding: const EdgeInsets.all(gap),
-                    child: Center(
-                      child: Column(
-                        children: [
-                          code,
-                          const SizedBox(height: AppDesign.spaceMd),
-                          choices,
-                        ],
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: gap,
+                      children: [
+                        SizedBox(
+                          height: around(
+                            math.min(box.maxWidth - 2 * gap, room * .55),
+                          ),
+                          child: code,
+                        ),
+                        _choices(context, _choiceHeight),
+                      ],
                     ),
                   );
                 },
@@ -242,7 +233,19 @@ class _JoinHostPageState extends State<JoinHostPage> {
     );
   }
 
-  Widget _choices(BuildContext context) {
+  /// Whether joining can change what other new devices get.
+  bool get _guards =>
+      store.access?.guardsNew == true &&
+      store.access?.defaultRole == RemoteRole.full;
+
+  /// Of the panel with two rows of choices that are [row] high.
+  double _choicesHeight(BuildContext context, double row) {
+    final low = ConsoleSectionRow.heightOf(context);
+    return 2 * row + 1 + (_guards ? 2 : 1) * (low + 1);
+  }
+
+  /// [row] is the height of a row of choices.
+  Widget _choices(BuildContext context, double row) {
     final p = ConsolePalette.of(context);
     final targets = store.access?.targets ?? const <RemoteControlTarget>[];
     final musician = store.role == RemoteRole.musician;
@@ -255,159 +258,158 @@ class _JoinHostPageState extends State<JoinHostPage> {
       String label,
       IconData icon,
       bool on,
-      VoidCallback onTap, {
-      bool visible = true,
+      VoidCallback? onTap, {
+      String? reason,
     }) => Expanded(
-      child: Visibility.maintain(
-        visible: visible,
-        child: ConsoleKey(
-          section: true,
-          label: label,
-          toggle: true,
-          on: on,
-          tone: ConsoleKeyTone.accent,
-          horizontalPadding: AppDesign.spaceSm,
-          height: _choiceHeight,
-          onPressed: onTap,
-          glyph: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            spacing: AppDesign.spaceXs,
-            children: [
-              Icon(icon, size: AppDesign.iconSize),
-              ConsoleFitText(
-                [label],
-                style: AppDesign.type(AppDesign.body, weight: FontWeight.w600),
-              ),
-            ],
-          ),
+      child: ConsoleKey(
+        section: true,
+        label: label,
+        toggle: true,
+        on: on,
+        tone: ConsoleKeyTone.accent,
+        horizontalPadding: AppDesign.spaceSm,
+        height: row,
+        onPressed: onTap,
+        unavailableReason: reason,
+        glyph: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          spacing: AppDesign.spaceXs,
+          children: [
+            Icon(icon, size: AppDesign.iconSize),
+            ConsoleFitText([
+              label,
+            ], style: AppDesign.type(AppDesign.body, weight: FontWeight.w600)),
+          ],
         ),
       ),
     );
-    final mix = _mixLabel;
-    final chosen = _sources.length;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: AppDesign.spaceMd,
+    Widget note(IconData icon, String text) => ConsoleSectionRow(
       children: [
-        ConsoleSections(
-          children: [
-            ConsoleSectionRow(
-              height: _choiceHeight,
-              children: [
-                big('App', Icons.phone_android, !_browser, () {
-                  setState(() => _browser = false);
-                }),
-                big('Browser', Icons.language, _browser, () {
-                  setState(() => _browser = true);
-                  // Only the app can be given that.
-                  if (store.role == RemoteRole.full) {
-                    store.choose(RemoteRole.readOnly);
-                  }
-                }),
-              ],
-            ),
-            ConsoleSectionRow(
-              height: _choiceHeight,
-              children: [
-                for (final (role, icon) in const [
-                  (RemoteRole.readOnly, Icons.visibility_outlined),
-                  (RemoteRole.musician, Icons.headphones),
-                  (RemoteRole.full, Icons.tune),
-                ])
-                  big(
-                    role.label,
-                    icon,
-                    store.role == role,
-                    () => _chooseRole(role),
-                    visible: !_browser || role != RemoteRole.full,
-                  ),
-              ],
-            ),
-          ],
-        ),
-        Visibility.maintain(
-          visible: musician,
-          child: ConsoleSections(
-            children: [
-              ConsoleSectionRow(
-                children: [
-                  Expanded(
-                    flex: 2,
-                    child: Builder(
-                      builder: (anchor) => ConsoleKey(
-                        section: true,
-                        width: double.infinity,
-                        label: mix ?? 'Mix',
-                        semanticLabel: 'Mix, ${mix ?? 'none'}',
-                        icon: Icons.speaker_outlined,
-                        trailing: ConsoleEndIcon(
-                          Icons.expand_more,
-                          color: p.mutedText,
-                        ),
-                        unavailableReason: 'No mix on this mixer',
-                        onPressed: mixes.isEmpty
-                            ? null
-                            : () => _pickMix(anchor, mixes),
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Builder(
-                      builder: (anchor) => ConsoleKey(
-                        section: true,
-                        width: double.infinity,
-                        label: '$chosen',
-                        semanticLabel: '$chosen channels',
-                        icon: Icons.mic_none,
-                        trailing: ConsoleEndIcon(
-                          widget.onStrips
-                              ? Icons.chevron_right
-                              : Icons.expand_more,
-                          color: p.mutedText,
-                        ),
-                        unavailableReason: 'No channels on this mixer',
-                        onPressed: sources.isEmpty
-                            ? null
-                            : widget.onStrips
-                            ? () => Navigator.pop(
-                                context,
-                                StripsAsked({
-                                  for (final t in sources) t.key,
-                                }, _sources),
-                              )
-                            : () => _pickChannels(anchor),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        Visibility.maintain(
-          visible: store.protectsNew,
+        Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
             child: Row(
               spacing: AppDesign.spaceSm,
               children: [
-                Icon(
-                  Icons.lock_outline,
-                  size: AppDesign.iconSize,
-                  color: p.mutedText,
-                ),
-                const Expanded(
+                Icon(icon, size: AppDesign.iconSize, color: p.mutedText),
+                Expanded(
                   child: ConsoleText(
-                    'Other new devices will start read only',
-                    role: ConsoleTextRole.body,
+                    text,
                     tone: ConsoleTextTone.muted,
                     maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ],
             ),
           ),
         ),
+      ],
+    );
+    final mix = _mixLabel;
+    final chosen = _sources.length;
+    return ConsoleSections(
+      children: [
+        ConsoleSectionRow(
+          height: row,
+          children: [
+            big('App', Icons.phone_android, !_browser, () {
+              setState(() => _browser = false);
+            }),
+            big('Browser', Icons.language, _browser, () {
+              setState(() => _browser = true);
+              // Only the app can be given that.
+              if (store.role == RemoteRole.full) {
+                store.choose(RemoteRole.readOnly);
+              }
+            }),
+          ],
+        ),
+        ConsoleSectionRow(
+          height: row,
+          children: [
+            for (final (role, icon) in const [
+              (RemoteRole.readOnly, Icons.visibility_outlined),
+              (RemoteRole.musician, Icons.headphones),
+              (RemoteRole.full, Icons.tune),
+            ])
+              big(
+                role.label,
+                icon,
+                store.role == role,
+                _browser && role == RemoteRole.full
+                    ? null
+                    : () => _chooseRole(role),
+                reason: 'Only the app can have full access',
+              ),
+          ],
+        ),
+        // One row for every role, so nothing moves.
+        if (!musician)
+          store.role == RemoteRole.full
+              ? note(Icons.edit_outlined, 'Can change everything')
+              : note(Icons.edit_off_outlined, 'Can look, not change')
+        else
+          ConsoleSectionRow(
+            children: [
+              Expanded(
+                flex: 2,
+                child: Builder(
+                  builder: (anchor) => ConsoleKey(
+                    section: true,
+                    width: double.infinity,
+                    label: mix ?? 'Mix',
+                    semanticLabel: 'Mix, ${mix ?? 'none'}',
+                    icon: Icons.speaker_outlined,
+                    trailing: ConsoleEndIcon(
+                      Icons.expand_more,
+                      color: p.mutedText,
+                    ),
+                    unavailableReason: 'No mix on this mixer',
+                    onPressed: mixes.isEmpty
+                        ? null
+                        : () => _pickMix(anchor, mixes),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Builder(
+                  builder: (anchor) => ConsoleKey(
+                    section: true,
+                    width: double.infinity,
+                    label: '$chosen',
+                    semanticLabel: '$chosen channels',
+                    icon: Icons.mic_none,
+                    trailing: ConsoleEndIcon(
+                      widget.onStrips ? Icons.chevron_right : Icons.expand_more,
+                      color: p.mutedText,
+                    ),
+                    unavailableReason: 'No channels on this mixer',
+                    onPressed: sources.isEmpty
+                        ? null
+                        : widget.onStrips
+                        ? () => Navigator.pop(
+                            context,
+                            StripsAsked({
+                              for (final t in sources) t.key,
+                            }, _sources),
+                          )
+                        : () => _pickChannels(anchor),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        if (_guards)
+          store.protectsNew
+              ? note(
+                  Icons.lock_outline,
+                  'Other new devices will start read only',
+                )
+              : note(
+                  Icons.lock_open_outlined,
+                  'Other new devices keep full access',
+                ),
       ],
     );
   }
@@ -486,10 +488,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
                     for (final t in sources) t.key,
                 }),
               ),
-              ColoredBox(
-                color: ConsolePalette.of(context).line,
-                child: const SizedBox(height: 1),
-              ),
+              const ConsoleSectionLine(),
               ConsoleChoiceGrid<String>(
                 options: [
                   for (final source in sources)
@@ -508,6 +507,50 @@ class _JoinHostPageState extends State<JoinHostPage> {
       },
     ),
   );
+}
+
+/// The bar of the other pages, with a way back.
+class _Bar extends StatelessWidget {
+  final String title;
+  final List<Widget> actions;
+  const _Bar(this.title, {this.actions = const []});
+
+  @override
+  Widget build(BuildContext context) {
+    final compact =
+        MediaQuery.sizeOf(context).width < AppDesign.compactToolbarBreakpoint;
+    void back() => Navigator.pop(context);
+    return MixerBarFrame(
+      compact: compact,
+      startsWithKey: true,
+      onHome: back,
+      homeLabel: 'Back',
+      readout: Row(
+        children: [
+          ConsoleIconButton(
+            label: 'Back',
+            onPressed: back,
+            child: const Icon(Icons.arrow_back),
+          ),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: mixerType(
+                context,
+                compact
+                    ? AppDesign.compactParameterValue
+                    : AppDesign.parameterValue,
+                weight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+      actions: actions,
+    );
+  }
 }
 
 /// The name, the time that is left, and the link to copy.
@@ -607,13 +650,8 @@ class _Empty extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    return Container(
-      padding: const EdgeInsets.all(AppDesign.spaceLg),
-      decoration: BoxDecoration(
-        color: p.panel,
-        borderRadius: AppDesign.radius,
-        border: Border.all(color: p.panelLine),
-      ),
+    return Padding(
+      padding: AppDesign.panelPadding,
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         spacing: AppDesign.spaceMd,
@@ -666,10 +704,7 @@ class _Joined extends StatelessWidget {
         child: Semantics(
           liveRegion: true,
           child: Container(
-            decoration: BoxDecoration(
-              color: p.accentFill,
-              borderRadius: AppDesign.radius,
-            ),
+            color: p.accentFill,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -744,10 +779,7 @@ class _QrPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRRect(
-      AppDesign.radius.toRRect(Offset.zero & size),
-      Paint()..color = paper,
-    );
+    canvas.drawRect(Offset.zero & size, Paint()..color = paper);
     final count = image.moduleCount;
     final module = size.shortestSide / (count + 2 * _edge);
     final start = Offset(
@@ -846,61 +878,33 @@ class _DevicesPageState extends State<_DevicesPage> {
           listenable: store,
           builder: (context, _) => Column(
             children: [
-              ConsoleControlBar(
-                startAir: AppDesign.keyAir,
-                verticalPadding: AppDesign.toolbarVerticalPadding,
-                child: Row(
-                  spacing: AppDesign.spaceSm,
-                  children: [
-                    ConsoleIconButton(
-                      label: 'Back',
-                      onPressed: () => Navigator.pop(context),
-                      child: const Icon(Icons.arrow_back),
-                    ),
-                    const Expanded(
-                      child: ConsoleText(
-                        'Joined devices',
-                        role: ConsoleTextRole.sectionTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              const _Bar('Joined devices'),
               Expanded(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.all(AppDesign.spaceMd),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(
-                        maxWidth: AppDesign.dialogMaxWidth,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: AppDesign.spaceMd,
-                        children: [
-                          if (store.access case final view?)
-                            RemoteClientAccess(
-                              view: view,
-                              busy: store.busy,
-                              onApply: store.applyAccess,
-                              onRevoke: store.removeDevice,
-                              onAskStrips: widget.onStrips ? _ask : null,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: AppDesign.spaceMd,
+                    children: [
+                      if (store.access case final view?)
+                        RemoteClientAccess(
+                          view: view,
+                          busy: store.busy,
+                          onApply: store.applyAccess,
+                          onRevoke: store.removeDevice,
+                          onAskStrips: widget.onStrips ? _ask : null,
+                        ),
+                      if (store.error case final error?)
+                        ConsoleSections(
+                          children: [
+                            ConsolePanelNote(
+                              error,
+                              icon: Icons.warning_amber_rounded,
+                              tone: ConsoleTextTone.warning,
                             ),
-                          if (store.error case final error?)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppDesign.spaceMd,
-                              ),
-                              child: Text(
-                                error,
-                                style: TextStyle(color: p.amber),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
+                          ],
+                        ),
+                    ],
                   ),
                 ),
               ),
