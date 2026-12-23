@@ -3,9 +3,10 @@
 use super::load_progress::LoadProgress;
 use super::*;
 
-/// Longest time one mixer load may hold back normal polling.
-const LOAD_LIMIT: Duration = Duration::from_secs(30);
-/// A load that ran this long stops once the mixer has gone quiet.
+/// Longest time for the levels of the masters.
+const MASTERS_LIMIT: Duration = Duration::from_secs(30);
+/// A load that ran this long stops once it gets no new values. It has no other
+/// limit, because a slow network can need long for a large mixer.
 const LOAD_PATIENCE: Duration = Duration::from_secs(5);
 const LOAD_QUIET: Duration = Duration::from_secs(4);
 /// Drivers limit each read themselves. This covers sections of many reads.
@@ -511,7 +512,6 @@ impl Engine {
         use futures::{future::BoxFuture, stream::FuturesUnordered, FutureExt, StreamExt};
         let driver = self.active_driver();
         let start = Instant::now();
-        let mut deadline = start + LOAD_LIMIT;
         let drv = self.drv(&driver);
         let hardware = drv.is_hardware();
         let mut list = self.static_poll_list(&driver);
@@ -529,7 +529,6 @@ impl Engine {
         let mut answered = start;
         // The last moment without a sign of the mixer.
         let mut silent: Option<Instant> = None;
-        let mut looked = start;
         let mut reads = 0usize;
         // What the waiting reads were sorted for, and how many were left.
         let mut ordered: Option<(Vec<u16>, Vec<String>, usize)> = None;
@@ -547,10 +546,8 @@ impl Engine {
                 }
                 silent = Some(now);
                 answered = now;
-                deadline += now - looked;
             }
-            looked = now;
-            if now >= deadline || (now - start >= LOAD_PATIENCE && now - answered >= LOAD_QUIET) {
+            if now - start >= LOAD_PATIENCE && now - answered >= LOAD_QUIET {
                 break;
             }
             if hardware && quiet < LOAD_SILENCE {
@@ -568,6 +565,7 @@ impl Engine {
                     return false;
                 }
                 let driver = driver.as_str();
+                let deadline = now + MASTERS_LIMIT;
                 running.push(
                     async move {
                         self.hydrate_master_levels(driver, generation, deadline).await;
@@ -646,15 +644,16 @@ impl Engine {
                 let mut left = read.leaves.clone();
                 match result {
                     Ok(values) => {
-                        answered = Instant::now();
+                        let received = Instant::now();
                         for (ch, id, value) in values {
                             let Some(at) = left.iter().position(|leaf| *leaf == (ch, id)) else {
                                 continue;
                             };
                             left.swap_remove(at);
+                            answered = received;
                             progress.settled(stage(id));
                             self.note_read_ok(&driver, ch, id);
-                            self.apply_initial_received(ch, id, &value, answered, started);
+                            self.apply_initial_received(ch, id, &value, received, started);
                             if !id.starts_with('_') {
                                 changed.entry(ch).or_default().insert(id);
                             }
