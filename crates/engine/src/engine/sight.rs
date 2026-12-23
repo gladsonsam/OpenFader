@@ -68,8 +68,6 @@ impl Hidden {
             | Event::LoadProgress { .. }
             | Event::NativeControlsInvalidated { .. }
             | Event::NativeControlsRead { .. }
-            | Event::Devices { .. }
-            | Event::Servers { .. }
             | Event::DeviceOperationComplete { .. }
             | Event::Link { .. }
             | Event::Info { .. } => Shown::Whole,
@@ -140,6 +138,8 @@ impl Hidden {
             | Event::ProcessorGroupResult { .. }
             | Event::LocalGroupResult { .. }
             | Event::MonitorGroupResult { .. } => Shown::Part,
+            // The other mixers and servers on the network.
+            Event::Devices { .. } | Event::Servers { .. } => Shown::Nothing,
             // Answers about the whole mixer, which a musician cannot ask for.
             Event::ConsoleControls { .. }
             | Event::ConsoleControlResult { .. }
