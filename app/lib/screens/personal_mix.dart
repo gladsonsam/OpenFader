@@ -331,6 +331,8 @@ class PersonalMixPage extends StatelessWidget {
     required this.onSettings,
     required this.onLeave,
     required this.readout,
+    this.away = false,
+    this.cover,
     this.tools = const [],
     required this.child,
   });
@@ -340,20 +342,26 @@ class PersonalMixPage extends StatelessWidget {
   final VoidCallback onLeave;
   final Widget readout;
 
+  /// The mixer is away. [child] shows the mix as it was, or says so.
+  final bool away;
+
+  /// Over the readout. The keys of the bar stay free.
+  final Widget? cover;
+
   /// Keys before the one for Settings.
   final List<Widget> tools;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    if (store.waiting) {
+    if (!away && store.waiting) {
       return ConsoleStatus(
         label: 'Reading your mix',
         loading: true,
         action: ConsoleButton(label: 'Choose mix', onPressed: onLeave),
       );
     }
-    if (!store.valid && store.halfMix) {
+    if (!away && !store.valid && store.halfMix) {
       return ConsoleStatus(
         label: _halfMix,
         detail: _halfMixHelp,
@@ -361,7 +369,7 @@ class PersonalMixPage extends StatelessWidget {
         action: ConsoleButton(label: 'Leave mix', onPressed: onLeave),
       );
     }
-    if (!store.valid) {
+    if (!away && !store.valid) {
       return ConsoleStatus(
         label: 'This mix is no longer available. Choose your mix again.',
         icon: Icons.headset_off,
@@ -370,26 +378,30 @@ class PersonalMixPage extends StatelessWidget {
     }
     return Column(
       children: [
-        ConsoleFocusArea(
-          place: ConsoleAreaPlace.bar,
-          child: MixerBarFrame(
-            compact:
-                MediaQuery.sizeOf(context).width <
-                AppDesign.compactToolbarBreakpoint,
-            onHome: onLeave,
-            homeLabel: 'Leave mix',
-            mark: store.prepared
-                ? PreparedShowMark(
-                    compact:
-                        MediaQuery.sizeOf(context).width <
-                        AppDesign.compactToolbarBreakpoint,
-                  )
-                : null,
-            readout: readout,
-            actions: [
-              ...tools,
-              MixerSettingsButton(onPressed: onSettings),
-            ],
+        ConsoleBarCover(
+          cover: cover ?? const SizedBox.shrink(),
+          child: ConsoleFocusArea(
+            place: ConsoleAreaPlace.bar,
+            child: MixerBarFrame(
+              compact:
+                  MediaQuery.sizeOf(context).width <
+                  AppDesign.compactToolbarBreakpoint,
+              onHome: onLeave,
+              homeLabel: 'Leave mix',
+              homeStays: true,
+              mark: store.prepared
+                  ? PreparedShowMark(
+                      compact:
+                          MediaQuery.sizeOf(context).width <
+                          AppDesign.compactToolbarBreakpoint,
+                    )
+                  : null,
+              readout: readout,
+              actions: [
+                ...tools,
+                MixerSettingsButton(onPressed: onSettings),
+              ],
+            ),
           ),
         ),
         Expanded(child: child),

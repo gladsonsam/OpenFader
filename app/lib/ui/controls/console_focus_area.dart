@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'console_focus.dart';
@@ -32,8 +33,13 @@ class ConsoleFocusArea extends StatefulWidget {
 
   static final _areas = <_ConsoleFocusAreaState>[];
 
+  /// The browser was given the key after the last area. When it comes back,
+  /// it starts from the other end.
+  static bool _left = false;
+
   /// Takes the keyboard to the next area, or the one before. False where there
-  /// is none, such as in a dialog.
+  /// is none, such as in a dialog. A browser has areas of its own after the
+  /// last one here, elsewhere it goes round.
   static bool step({required bool back}) {
     final open = [
       for (final area in _areas)
@@ -41,11 +47,19 @@ class ConsoleFocusArea extends StatefulWidget {
     ]..sort((a, b) => a.widget.place.index - b.widget.place.index);
     if (open.isEmpty) return false;
     final now = _of(FocusManager.instance.primaryFocus);
-    var at = now == null ? -1 : open.indexOf(now);
+    var at = now == null || _left ? -1 : open.indexOf(now);
+    _left = false;
     // From nowhere it goes to the first one, or to the last one.
     if (at < 0) at = back ? open.length : -1;
     for (var i = 0; i < open.length; i++) {
-      at = (at + (back ? -1 : 1)) % open.length;
+      at += back ? -1 : 1;
+      if (at < 0 || at >= open.length) {
+        if (kIsWeb) {
+          _left = true;
+          return false;
+        }
+        at %= open.length;
+      }
       if (open[at]._enter()) return true;
     }
     return false;
@@ -53,6 +67,7 @@ class ConsoleFocusArea extends StatefulWidget {
 
   /// Remembers where the keyboard is.
   static void note() {
+    _left = false;
     final node = FocusManager.instance.primaryFocus;
     final area = _of(node);
     if (node == null || area == null) return;

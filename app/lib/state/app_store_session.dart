@@ -150,6 +150,7 @@ mixin _AppStoreSession on _AppStoreContext {
   @override
   void _send(String json) {
     unawaited(_command(_clientId, json).then((_) {}, onError: (e) {
+      unawaited(_loseHost());
       _noteTransportError(e);
     }));
   }

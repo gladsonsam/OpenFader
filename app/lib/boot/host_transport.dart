@@ -63,6 +63,26 @@ mixin HostMailbox implements SessionEngineApi {
     return false;
   }
 
+  /// Commands are refused by then.
+  bool get _late => switch (_asked) {
+    final at? => _clock.elapsed - at >= const Duration(seconds: 1),
+    null => false,
+  };
+
+  bool _lossTold = true;
+
+  /// Called on each poll, before a new connection is made, which can take
+  /// some seconds. Throws as soon as the host is gone, so that the page is
+  /// not touched meanwhile. A lost connection is told once.
+  void tellHostLoss({required bool open}) {
+    if (open) {
+      if (_late) throw StateError('Host does not answer.');
+    } else if (!_lossTold) {
+      _lossTold = true;
+      throw StateError('Host disconnected.');
+    }
+  }
+
   /// The app shows again, or the network is another one. Finds out now whether
   /// the host is still there. [send] is null without a socket.
   void askHost(void Function(String json)? send) {
@@ -96,6 +116,7 @@ mixin HostMailbox implements SessionEngineApi {
     _noteHeard();
     _ready = false;
     _binary = true;
+    _lossTold = false;
     _frames.clear();
   }
 
@@ -140,10 +161,7 @@ mixin HostMailbox implements SessionEngineApi {
 
   void checkHostCommand(String json) {
     // An edit that waits in a dead socket could still arrive much later.
-    final asked = _asked;
-    final late =
-        asked != null &&
-        _clock.elapsed - asked >= const Duration(seconds: 1);
+    final late = _late;
     if (_ready && !late) return;
     // Boot and resume request metadata before the first poll. These
     // queries carry no mixer edits or stored configuration.

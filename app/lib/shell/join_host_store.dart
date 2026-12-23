@@ -109,7 +109,19 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
     if (role != RemoteRole.musician) return true;
     final targets = access?.targets ?? const [];
     return targets.any((t) => t.source && strips.contains(t.key)) &&
-        (mixes.isEmpty || mixes.any((t) => strips.contains(t.key)));
+        (_mixChosen || mixes.isEmpty && !targets.any((t) => t.mix));
+  }
+
+  bool get _mixChosen => mixes.any((t) => strips.contains(t.key));
+
+  /// The strips of the mix that is the only one. Empty while there can be more
+  /// that are not read yet.
+  Set<String> get _onlyMix {
+    if (mixes.length != 1) return const {};
+    final strips = mixStrips(mixes.single.key);
+    return access!.targets.every((t) => !t.mix || strips.contains(t.key))
+        ? strips
+        : const {};
   }
 
   @override
@@ -156,10 +168,7 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   void choose(RemoteRole role) {
     this.role = role;
     if (role == RemoteRole.musician && strips.isEmpty) {
-      strips = {
-        ..._allSources,
-        if (mixes.length == 1) ...mixStrips(mixes.single.key),
-      };
+      strips = {..._allSources, ..._onlyMix};
     }
     _choiceChanged();
   }
@@ -245,6 +254,10 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
         strips = role == RemoteRole.musician ? _allSources : const {};
         _drop();
         unawaited(_end());
+      }
+      // The mixes can be read later than the channels.
+      if (role == RemoteRole.musician && !_mixChosen) {
+        strips = {...strips, ..._onlyMix};
       }
       _count(status['paired']);
       if (!appAccess && webAddress == null) {

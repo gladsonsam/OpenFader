@@ -215,6 +215,7 @@ class _PageWindowShellState extends State<PageWindowShell>
         widget.store.engine,
         live: (_) => !_away,
         gone: widget.store.engine.linkState == 'offline',
+        hostLost: widget.store.hostLost,
         changed: () {
           if (mounted) setState(() {});
         },
@@ -230,6 +231,7 @@ class _PageWindowShellState extends State<PageWindowShell>
   bool get _away {
     final engine = widget.store.engine;
     return engine.strips.isEmpty ||
+        widget.store.hostLost ||
         !engine.connected && engine.driver != 'sim' ||
         _hold.waits(engine, _place);
   }
@@ -327,6 +329,11 @@ class _PageWindowShellState extends State<PageWindowShell>
     store: widget.store,
     mixerName: _mixer.connectionDisplayName,
     onReconnect: () => _ask('connect'),
+    barTells: () {
+      final store = widget.store;
+      return store.engine.driver != 'sim' &&
+          (store.losingHost || !store.engine.connected);
+    },
     child: ListenableBuilder(
       listenable: widget.store,
       builder: (context, _) {
