@@ -324,11 +324,11 @@ impl Engine {
             self.fx_refill_requested.store(true, Ordering::Release);
             return;
         }
-        self.read_fx_values(drv, generation, slot, effect).await;
+        self.read_whole_fx(drv, generation, slot, effect).await;
     }
 
     /// Read every value of an effect, unless the slot gets another one meanwhile.
-    async fn read_fx_values(&self, drv: &dyn DynDriver, generation: u64, slot: u8, effect: u8) {
+    async fn read_whole_fx(&self, drv: &dyn DynDriver, generation: u64, slot: u8, effect: u8) {
         let started = Instant::now();
         let Ok(values) = drv.read_fx_slot(slot, effect).await else {
             return;
@@ -538,7 +538,7 @@ impl Engine {
             return;
         }
         if open == Some(slot) && drv.reads_fx_together() {
-            return self.read_fx_values(drv.as_ref(), generation, slot, effect).await;
+            return self.read_whole_fx(drv.as_ref(), generation, slot, effect).await;
         }
         let index = {
             let cache = self.fx_cache.read().unwrap();
