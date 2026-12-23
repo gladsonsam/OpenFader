@@ -244,7 +244,7 @@ impl XAirDriver {
                 }
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
         self.refresh_output_misc(session, generation);
     }
 
@@ -263,7 +263,7 @@ impl XAirDriver {
         let active = self.connection_generation.clone();
         let guarded = self.known_model();
         let task = tokio::spawn(async move { hydrate(session, active, generation, guarded).await });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
     }
     pub(super) fn misc_controls(&self) -> Vec<DestinationControl> {
         let generation = self.connection_generation.load(Ordering::Acquire);

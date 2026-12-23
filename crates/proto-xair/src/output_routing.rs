@@ -581,7 +581,7 @@ impl XAirDriver {
                 }
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
 
         // One session-owned worker for initial hydration, resume and damaged
         // rows. Only missing ports are queried, with bounded read-only retries.
@@ -644,7 +644,7 @@ impl XAirDriver {
                 }
             }
         });
-        self.tasks.lock().unwrap().push(worker);
+        self.keep_task(worker);
         self.refresh_output_routing(generation);
     }
 

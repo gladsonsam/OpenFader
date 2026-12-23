@@ -757,7 +757,7 @@ impl XAirDriver {
                 }
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
     }
 
     pub(super) fn bus_link_controls(

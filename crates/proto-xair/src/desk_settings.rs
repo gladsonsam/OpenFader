@@ -206,7 +206,7 @@ impl XAirDriver {
                 let _ = refresh.query_timeout(address, TIMEOUT).await;
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
         let task = tokio::spawn(async move {
             loop {
                 let (at, msg) = match updates.recv().await {
@@ -239,7 +239,7 @@ impl XAirDriver {
                 }
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
     }
     pub(super) fn setting_controls(&self, spec: &SettingsSpec) -> Vec<DestinationControl> {
         let generation = self.connection_generation.load(Ordering::Acquire);

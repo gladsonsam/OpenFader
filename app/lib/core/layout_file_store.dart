@@ -45,6 +45,12 @@ abstract interface class LayoutFileStore {
   Future<void> renameSetup(LayoutSetup setup, String name);
   Future<void> deleteSetup(LayoutSetup setup);
 
+  /// All of them with their layouts, for a backup.
+  List<LayoutSetup> get backupSetups;
+
+  /// Adds setups of a backup beside the present ones.
+  Future<void> addSetups(List<LayoutSetup> setups);
+
   /// Kept by themselves before each change, newest first.
   List<LayoutBackup> get backups;
 }

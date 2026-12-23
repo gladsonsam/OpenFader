@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/channel_preset.dart';
+import 'beside.dart';
 
 const kChannelPresetStorageKey = 'openfader.channelPresets';
 const _maxCount = 128;
@@ -92,6 +93,13 @@ final class ChannelPresetLibrary {
         items[index] = after;
       }
     }
+    final data = _document(items);
+    check();
+    await _write(prefs, data);
+    check();
+  });
+
+  String _document(List<SavedChannelPreset> items) {
     if (!_unique(items)) throw StateError('Name already used.');
     final data = jsonEncode({
       'version': 1,
@@ -100,14 +108,32 @@ final class ChannelPresetLibrary {
     if (items.length > _maxCount || utf8.encode(data).length > _maxBytes) {
       throw StateError('Channel preset library full.');
     }
-    check();
+    return data;
+  }
+
+  Future<void> _write(SharedPreferencesAsync prefs, String data) async {
     _revision++;
     await prefs.setString(kChannelPresetStorageKey, data);
     if (await prefs.getString(kChannelPresetStorageKey) != data) {
       throw StateError('Channel preset save unconfirmed.');
     }
-    check();
-  });
+  }
+
+  /// Adds presets of a file beside the present ones. With [check] nothing is
+  /// written.
+  Future<void> addAll(List<SavedChannelPreset> added, {bool check = false}) =>
+      _ordered((prefs) async {
+        final data = _document(
+          besideOwn(
+            await _read(prefs),
+            added,
+            toJson: (preset) => {...preset.toJson()},
+            fromJson: SavedChannelPreset.fromJson,
+            scope: (preset) => (preset.driver, preset.family, preset.domain),
+          ),
+        );
+        if (!check) await _write(prefs, data);
+      });
 
   Future<void> save(SavedChannelPreset item, void Function() check) =>
       _change(null, item, check);

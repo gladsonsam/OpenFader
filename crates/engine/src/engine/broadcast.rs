@@ -191,6 +191,7 @@ impl Engine {
             self.policy_revisions.write().unwrap().remove(id);
             self.mix_drafts.revoke(id);
             self.live_edits.interrupt_client(id, true);
+            self.shown.write().unwrap().remove(id);
         }
         self.revoke_signals(id);
         self.retire_native_requests(id);

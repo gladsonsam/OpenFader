@@ -654,7 +654,7 @@ impl XAirDriver {
                 }
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
         // Learn physical baselines from matched replies in exact socket order.
         // Incidental queries may be the first evidence of a physical change.
         let mut source_updates = session.subscribe_updates_with_replies("/headamp/")?;
@@ -796,7 +796,7 @@ impl XAirDriver {
                 }
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
         let old_rta = self.rta.lock().unwrap().take();
         if let Some(old) = old_rta {
             let _ = old.target("", None, true).await;

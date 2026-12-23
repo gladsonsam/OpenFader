@@ -287,7 +287,7 @@ impl XAirDriver {
                 }
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
         self.refresh_automix_settings(session, generation);
     }
 
@@ -311,7 +311,7 @@ impl XAirDriver {
                 let _ = session.query_timeout(addr, TIMEOUT).await;
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
     }
 
     pub(super) fn automix_setting_controls(&self) -> Vec<DestinationControl> {

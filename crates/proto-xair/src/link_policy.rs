@@ -80,7 +80,7 @@ impl XAirDriver {
                 }
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
     }
 
     pub(super) fn link_policy_controls(&self) -> Vec<DestinationControl> {

@@ -207,6 +207,9 @@ impl Engine {
                     .await
             }
             Cmd::LocalLibraryStatus => Ok(Some(self.local_library_status_message())),
+            Cmd::LocalLibraryDocument { request_id } => {
+                Ok(Some(self.local_library_document(request_id).await))
+            }
             Cmd::LocalLibraryMutate {
                 request_id,
                 expected_revision,

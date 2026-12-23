@@ -40,9 +40,11 @@ Changes here affect the mixer itself. Mute the main output before you change the
 
 Local mixes are mix files stored on this device. Add one with **Import mix**, and use the export button on a mix to share it. Nothing in this section sends anything to the mixer.
 
-**Export backup** saves all local mixes to one file, and **Import backup** brings them back. Turn on **Back up changes automatically** to keep a backup on this device as you work.
+**Export backup** saves local mixes, shows, local snapshots, layouts and presets to one file. Open the mixer first to include its layouts. The file has no passcodes, join codes or network addresses in it.
 
-> Backups contain local mixes only. Scenes, shows and processing presets are not included.
+**Import backup** shows what is in the file. Choose what to add. Nothing is replaced: if a name is already in use, the added one gets a number. Layouts are added under **Setups**.
+
+Turn on **Back up changes automatically** to keep a copy of your local mixes on this device as you work. It does not include the rest.
 
 ## Access limits
 

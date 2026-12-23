@@ -163,6 +163,23 @@ class ShellLayoutFileStore implements LayoutFileStore {
   }
 
   @override
+  List<LayoutSetup> get backupSetups =>
+      _prefs.fullLayoutSetups(_mixer.mixerScope);
+
+  @override
+  Future<void> addSetups(List<LayoutSetup> setups) async {
+    _check();
+    await _prefs.addLayouts(_mixer.mixerScope, [
+      for (final setup in setups)
+        LayoutSetup(
+          setup.id,
+          setup.name,
+          LayoutFile(_fit(setup.file!.setup).setup),
+        ),
+    ]);
+  }
+
+  @override
   List<LayoutBackup> get backups => _prefs.layoutBackups(_mixer.mixerScope);
 
   /// Takes out the strips and buttons for what this mixer does not have.

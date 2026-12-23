@@ -583,6 +583,7 @@ impl Engine {
             | Cmd::SceneDelete { .. }
             | Cmd::SceneClear
             | Cmd::LocalLibraryStatus
+            | Cmd::LocalLibraryDocument { .. }
             | Cmd::LocalLibraryMutate { .. }) => {
                 self.apply_library(
                     cmd,

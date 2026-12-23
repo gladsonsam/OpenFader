@@ -343,7 +343,7 @@ impl XAirDriver {
         let task = tokio::spawn(async move {
             let _ = session.query_timeout(address, TIMEOUT).await;
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
     }
 
     /// The locked cache, live generation and strip members for

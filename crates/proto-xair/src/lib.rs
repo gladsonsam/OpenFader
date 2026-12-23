@@ -214,6 +214,14 @@ impl Default for XAirDriver {
 }
 
 impl XAirDriver {
+    /// Keep a task until the connection ends. Those that are done go: reads
+    /// that repeat would otherwise add up over a long show.
+    pub(crate) fn keep_task(&self, task: tokio::task::JoinHandle<()>) {
+        let mut tasks = self.tasks.lock().unwrap();
+        tasks.retain(|task| !task.is_finished());
+        tasks.push(task);
+    }
+
     pub fn new() -> Self {
         let (update_tx, _) = broadcast::channel(256);
         Self {

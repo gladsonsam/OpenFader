@@ -321,6 +321,10 @@ mixin _AppStorePoll on _AppStoreContext {
           _receiveMonitorGroup(e);
           continue;
         }
+        if (e['type'] == 'local_library_document') {
+          _receiveLibraryDocument(e);
+          continue;
+        }
         if (e['type'] == 'scene_file_result') {
           _receiveSceneFile(e);
           continue;
