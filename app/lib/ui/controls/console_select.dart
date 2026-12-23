@@ -57,7 +57,11 @@ class ConsoleSelect<T> extends StatelessWidget {
         child: CustomPaint(
           painter: RubberKeyPainter(
               skin: section
-                  ? RubberKeySkin(fill: palette.well, text: palette.text)
+                  ? RubberKeySkin(
+                      fill: onChanged == null
+                          ? palette.rowSurface
+                          : palette.sectionKey,
+                      text: palette.text)
                   : onChanged == null
                   ? RubberKeySkin.off(palette).disabled(palette)
                   : RubberKeySkin.off(palette)),

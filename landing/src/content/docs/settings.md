@@ -62,7 +62,7 @@ None of these change anything on the mixer.
 
 ## Appearance & controls
 
-- **Appearance:** Dark, Light or System.
+- **Appearance:** Dark or Light. Dark is the default. **High contrast** makes text and lines stronger in both.
 - **Accent color:** Lime, Ocean, Violet or Amber.
 - **Interface size:** Comfortable, Compact or Large.
 - **Keep screen awake:** stop the device sleeping while OpenFader is open. On by default.

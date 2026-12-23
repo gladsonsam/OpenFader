@@ -478,7 +478,9 @@ class _FxCard extends StatelessWidget {
             color: selected ? palette.selected : null,
             border: Border(
               bottom: BorderSide(
-                color: selected ? palette.processingPurple : Colors.transparent,
+                color: selected
+                    ? palette.readable(palette.processingPurple)
+                    : Colors.transparent,
                 width: 3,
               ),
             ),
@@ -494,8 +496,8 @@ class _FxCard extends StatelessWidget {
                       title == type ? '' : title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: AppDesign.minorText,
+                      style: AppDesign.text(
+                        size: AppDesign.minorText,
                         color: palette.mutedText,
                       ),
                     ),
@@ -509,8 +511,8 @@ class _FxCard extends StatelessWidget {
                       style: consoleTextStyle(context, ConsoleTextRole.micro)
                           .copyWith(
                             color: status == 'On' || status == 'Live'
-                                ? palette.meterGreen
-                                : palette.meterAmber,
+                                ? palette.success
+                                : palette.warningInk,
                           ),
                     ),
                   ),
@@ -533,8 +535,8 @@ class _FxCard extends StatelessWidget {
                   control!.valueLabel ?? 'Unavailable',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: AppDesign.minorText,
+                  style: AppDesign.text(
+                    size: AppDesign.minorText,
                     color: palette.mutedText,
                   ),
                 ),
@@ -575,10 +577,10 @@ class _RackTitle extends StatelessWidget {
               text,
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
+              style: AppDesign.text(
                 height: 1.12,
-                fontSize: size,
-                fontWeight: FontWeight.w700,
+                size: size,
+                weight: FontWeight.w700,
                 color: color,
               ),
             ),
@@ -640,7 +642,7 @@ class _FxMeter extends StatelessWidget {
                         : level >= .5
                         ? palette.meterAmber
                         : palette.meterGreen,
-                    backgroundColor: palette.control,
+                    backgroundColor: palette.groove(palette.control),
                   ),
                 ),
               ],
@@ -1083,8 +1085,8 @@ class _LegacyFxDetail extends StatelessWidget {
                 owners,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: AppDesign.minorText,
+                style: AppDesign.text(
+                  size: AppDesign.minorText,
                   color: palette.mutedText,
                 ),
               ),
@@ -1334,8 +1336,8 @@ class _KnobText extends StatelessWidget {
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: AppDesign.caption,
+          style: AppDesign.text(
+            size: AppDesign.caption,
             color: palette.mutedText,
           ),
         ),
@@ -1345,9 +1347,9 @@ class _KnobText extends StatelessWidget {
           textAlign: TextAlign.center,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: AppDesign.smallLabel,
-            fontWeight: FontWeight.w600,
+          style: AppDesign.text(
+            size: AppDesign.smallLabel,
+            weight: FontWeight.w600,
             color: palette.text,
           ),
         ),
@@ -1582,11 +1584,13 @@ class _FxKnobPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 5
       ..strokeCap = StrokeCap.round
-      ..color = palette.lineCtl;
+      ..color = palette.groove(palette.lineCtl);
     const start = math.pi * .75;
     const sweep = math.pi * 1.5;
     canvas.drawArc(rect, start, sweep, false, arc);
-    arc.color = palette.processingPurple;
+    arc
+      ..color = palette.processingPurple
+      ..strokeWidth -= palette.grooveEdge;
     canvas.drawArc(rect, start, sweep * fraction, false, arc);
     canvas.drawCircle(center, radius - 9, Paint()..color = palette.well);
     canvas.drawCircle(

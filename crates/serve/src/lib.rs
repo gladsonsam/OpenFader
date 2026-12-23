@@ -494,44 +494,37 @@ async fn handle_socket(
         let outbox = Arc::clone(&outbox);
         let notify = Arc::clone(&notify);
         let id = id.clone();
-        let mut rx = monitor_interrupt::Inbox::new(ws_rx);
+        let mut rx = monitor_interrupt::Inbox::new(ws_rx, Arc::clone(&engine), id.clone());
         gone = rx.gone();
         tokio::spawn(async move {
-            while let Some(msg) = rx.next().await {
-                match msg {
-                    Ok(Message::Text(text)) => {
-                        if active.as_ref().is_some_and(|rx| !*rx.borrow()) {
-                            break;
-                        }
-                        let refusal = sim_only
-                            .then(|| openfader_engine::parse_cmd(&text).ok())
-                            .flatten()
-                            .and_then(sim_only_refusal);
-                        if let Some(event) = refusal {
-                            outbox
-                                .lock()
-                                .await
-                                .control
-                                .push_back(openfader_engine::SharedEvent::new(event));
-                            notify.notify_one();
-                            continue;
-                        }
-                        if is_stats_request(&text) {
-                            if job_tx.send(SenderJob::Stats).await.is_err() {
-                                break;
-                            }
-                        } else {
-                            if !rx.dispatch(&engine, &id, &text).await {
-                                break;
-                            }
-                            let mut outbox = outbox.lock().await;
-                            outbox.binary = engine.client_binary_meters(&id);
-                            outbox.taps_binary = engine.client_taps(&id);
-                        }
+            while let Some(text) = rx.next().await {
+                if active.as_ref().is_some_and(|rx| !*rx.borrow()) {
+                    break;
+                }
+                let refusal = sim_only
+                    .then(|| openfader_engine::parse_cmd(&text).ok())
+                    .flatten()
+                    .and_then(sim_only_refusal);
+                if let Some(event) = refusal {
+                    outbox
+                        .lock()
+                        .await
+                        .control
+                        .push_back(openfader_engine::SharedEvent::new(event));
+                    notify.notify_one();
+                    continue;
+                }
+                if is_stats_request(&text) {
+                    if job_tx.send(SenderJob::Stats).await.is_err() {
+                        break;
                     }
-                    Ok(Message::Close(_)) => break,
-                    // Ignore binary/ping/pong frames and read errors.
-                    _ => {}
+                } else {
+                    if !rx.dispatch().await {
+                        break;
+                    }
+                    let mut outbox = outbox.lock().await;
+                    outbox.binary = engine.client_binary_meters(&id);
+                    outbox.taps_binary = engine.client_taps(&id);
                 }
             }
             engine.detach_client(&id).await;

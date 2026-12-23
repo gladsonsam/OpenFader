@@ -40,9 +40,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   bool _allowed(FxSlot? slot) =>
       app.accessFamilyAllowed(AccessFamily.fx) &&
       (slot == null ||
-          app.accessTargetAllowed(
-            slot.controlTarget ?? 'fx/${slot.slot.toString().padLeft(2, '0')}',
-          ));
+          app.accessTargetAllowed(slot.target));
 
   /// The effects a button can switch or tap, with the checks of the FX page.
   List<ButtonTarget> get buttonTargets {
@@ -291,8 +289,8 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
                 tap: app.outputMeterFor(target),
           },
           mode: modes[s.controlTarget],
-          presetTarget: s.guarded && _typeMetadata(s.type)?['number'] is int
-              ? s.controlTarget
+          presetTarget: _typeMetadata(s.type)?['number'] is int
+              ? s.target
               : null,
         ),
     ];
@@ -705,6 +703,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
     if (c == null ||
         guard != typeGuard ||
         !_globalAccessAllowed ||
+        app.fxPresetBusy(c.target) ||
         !engine.connected ||
         !typeOptions.contains(type)) {
       return 'FX slot changed. Reopen the picker.';
@@ -726,6 +725,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
     final c = _cur;
     if (c == null ||
         c.guarded ||
+        app.fxPresetBusy(c.target) ||
         !_globalAccessAllowed ||
         !engine.connected ||
         !value.isFinite ||

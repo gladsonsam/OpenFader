@@ -514,6 +514,10 @@ class FxSlot {
   final Object? guard;
   bool get guarded => guard != null;
 
+  /// How access rules and presets name this slot.
+  String get target =>
+      controlTarget ?? 'fx/${slot.toString().padLeft(2, '0')}';
+
   FxAlgorithm? get algorithm {
     if (guard case {
       'driver': final String driver,
@@ -749,14 +753,21 @@ class EngineState {
   List<Strip> strips = [];
   List<GuardedProcessorTargets>? guardedProcessorTargets;
   List<double> meters = [];
-  List<String> outputMeterTargets = const [];
+  List<String> get outputMeterTargets => _outputMeterTargets;
+  List<String> _outputMeterTargets = const [];
+  Set<String> _outputMeterTargetSet = const {};
+  set outputMeterTargets(List<String> targets) {
+    _outputMeterTargets = targets;
+    _outputMeterTargetSet = targets.toSet();
+  }
+
   final _outputTelemetry = OutputMeterTelemetry();
 
   /// Scalar strip levels for one shell poll, in the current topology order.
   /// Resolve membership once and use the known flat-meter indices rather than
   /// scanning the topology and allocating a mono OutputMeterVm for every strip.
   List<double> stripMeterPeaks() {
-    final targets = outputMeterTargets.toSet();
+    final targets = _outputMeterTargetSet;
     final now = connected && targets.isNotEmpty ? DateTime.now() : null;
     final peaks = List<double>.filled(strips.length, double.nan);
     for (var i = 0; i < strips.length; i++) {
@@ -778,7 +789,7 @@ class EngineState {
 
   OutputMeterVm outputMeter(String target) {
     if (!connected) return const OutputMeterVm();
-    if (outputMeterTargets.contains(target)) {
+    if (_outputMeterTargetSet.contains(target)) {
       final sample = _outputTelemetry.samples[target];
       return sample != null && sample.isFresh
           ? sample.meter
@@ -806,6 +817,18 @@ class EngineState {
       final count = (family['count'] as num?)?.toInt() ?? 0;
       if (ch >= first && ch < first + count) {
         return ch < first + connectedCount(family);
+      }
+    }
+    return true;
+  }
+
+  /// False for a strip that the mixer reports no level for.
+  bool hasMeter(int ch) {
+    for (final family in topology) {
+      final first = (family['first'] as num?)?.toInt() ?? 0;
+      final count = (family['count'] as num?)?.toInt() ?? 0;
+      if (ch >= first && ch < first + count) {
+        return ch < first + ((family['metered'] as num?)?.toInt() ?? count);
       }
     }
     return true;
@@ -1005,6 +1028,15 @@ class EngineState {
   int nativeProofRevision = 0;
   bool inputProcessorGuard = false;
   bool channelProcessingGuard = false;
+
+  /// The optional functions of the mixer. Null when the host does not say.
+  Set<String>? functions;
+
+  /// How many effect slots the mixer has.
+  int fxSlotCount = 0;
+
+  /// Whether the mixer has this optional function. What it lacks is not shown.
+  bool offers(String function) => functions?.contains(function) ?? true;
   final Map<int, Set<String>> knownValues = {};
 
   bool valueKnown(int ch, String field) =>
@@ -1073,6 +1105,8 @@ class EngineState {
     inputProcessorGuard = false;
     guardedProcessorTargets = null;
     channelProcessingGuard = false;
+    functions = null;
+    fxSlotCount = 0;
     supportedParams.clear();
     parameterMetadata = {};
     factoryProcessorPresets = const [];
@@ -1462,6 +1496,11 @@ class EngineState {
             : const [];
         inputProcessorGuard = e['input_processor_guard'] == true;
         channelProcessingGuard = e['channel_processing_guard'] == true;
+        final offered = e['functions'];
+        // Left out while the mixer is away. What was known then stays.
+        if (offered is List) {
+          functions = Set.unmodifiable(offered.whereType<String>());
+        }
         final nativeCaps = NativeSnapshotsVm.fromCaps(
           driver,
           e['native_snapshots'],
@@ -1490,7 +1529,17 @@ class EngineState {
         routingCaps = e['routing'] is Map<String, dynamic>
             ? e['routing'] as Map<String, dynamic>
             : {};
+        // A plane names the sources once that all its destinations share.
+        for (final plane in routingCaps['planes'] as List? ?? const []) {
+          final shared = plane is Map ? plane['source_groups'] : null;
+          if (shared is! List || shared.isEmpty) continue;
+          for (final destination in plane['destinations'] as List? ?? const []) {
+            if (destination is Map) destination['source_groups'] = shared;
+          }
+        }
         final types = e['fx'] is Map ? (e['fx'] as Map)['types'] : null;
+        final slots = e['fx'] is Map ? (e['fx'] as Map)['slots'] : null;
+        fxSlotCount = slots is num ? slots.toInt() : 0;
         fxStateControls =
             e['fx'] is Map && (e['fx'] as Map)['state_controls'] == true;
         fxTypes = [

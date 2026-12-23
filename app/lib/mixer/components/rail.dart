@@ -66,12 +66,13 @@ class _MixerRailState extends State<MixerRail> {
         ? AppDesign.spaceMd - AppDesign.spaceXs
         : 0.0;
     return Material(
-        color: palette.processingPanel,
+        color: palette.railSurface,
         child: Padding(padding: EdgeInsets.only(
             left: widget.left ? outer : 0,
             right: widget.left ? 0 : outer),
             child: LayoutBuilder(builder: (context, box) {
           final layout = controller.surface;
+          final sidebar = widget.actions.shown(layout.sidebar);
           final groups = layout.groups ? controller.muteGroupCount : 0;
           final pages = controller.shownPages;
           final selection = controller.selectionKey;
@@ -106,7 +107,7 @@ class _MixerRailState extends State<MixerRail> {
                   .floor()
                   .clamp(1, BarItem.values.length);
           final footer = math.min(
-                  footerRows, (layout.sidebar.length / 2).ceil()) *
+                  footerRows, (sidebar.length / 2).ceil()) *
               rowHeight;
           final buttons = [
             for (final button in layout.buttons)
@@ -131,7 +132,7 @@ class _MixerRailState extends State<MixerRail> {
           final outputsMin = listMin + (showFilter ? filterHeight : 0);
           // Two keys in a row; one alone has room for its name.
           final keys = widget.toolbar == null
-              ? pairs(layout.sidebar).take(footerRows).toList()
+              ? pairs(sidebar).take(footerRows).toList()
               : const <List<BarItem>>[];
           final spare = box.maxHeight -
               footer -

@@ -143,15 +143,34 @@ abstract final class AppDesign {
   static const compactSelectMaxWidth = 174.0;
   static const feedbackDuration = Duration(milliseconds: 40);
 
+  /// The usual text of the app: our font on a 1.15 line.
   static TextStyle type(
     double size, {
     Color? color,
     FontWeight weight = FontWeight.w400,
-  }) => TextStyle(
-    fontFamily: font,
+  }) => text(
+    family: font,
     height: 1.15,
+    size: size,
+    color: color,
+    weight: weight,
+  );
+
+  /// Every text size and weight passes here. What is left out comes from the
+  /// text around it.
+  static TextStyle text({
+    double? size,
+    FontWeight? weight,
+    Color? color,
+    double? height,
+    String? family,
+    List<FontFeature>? features,
+  }) => TextStyle(
+    fontFamily: family,
+    height: height,
     fontSize: size,
     color: color,
     fontWeight: weight,
+    fontFeatures: features,
   );
 }

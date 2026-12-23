@@ -120,6 +120,9 @@ impl MixerDriver for WingDriver {
     fn strip_count(&self) -> usize {
         STRIPS
     }
+    fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
+        self.key_listen_controls()
+    }
     fn topology(&self) -> Vec<StripFamily> {
         TOPOLOGY.to_vec()
     }
@@ -179,6 +182,9 @@ impl MixerDriver for WingDriver {
     fn meter_taps(&self) -> &'static [&'static str] {
         &["in", "post"]
     }
+    fn metered_strips(&self, family: &StripFamily) -> usize {
+        crate::lifecycle::metered_strips(family)
+    }
     fn poll_meters(&self) -> MeterFrame {
         self.meter_sample()
             .map(|s| MeterFrame {
@@ -206,6 +212,9 @@ impl MixerDriver for WingDriver {
         if param == source::MODE {
             return self.source_mode_value(strip).await.map(ParamValue::Text);
         }
+        if source::is_label(param) {
+            return self.source_label(strip, param).await.map(ParamValue::Text);
+        }
         if param == source::WRITABLE {
             return self.source_mode_writable(strip).await.map(ParamValue::Bool);
         }
@@ -219,6 +228,12 @@ impl MixerDriver for WingDriver {
             }));
         }
 
+        if let Some(gate) = crate::sidechain::listen(param) {
+            return self
+                .read_key_listen(strip, gate)
+                .await
+                .map(ParamValue::Bool);
+        }
         if param == "wing:eq_bands" {
             self.session()?;
             let (_, kind) = root(strip)?;
@@ -261,6 +276,8 @@ impl MixerDriver for WingDriver {
         }
         let m = if matches!(param, "gain" | "phantom") {
             self.preamp_mapping(strip, param).await?
+        } else if let Some(shown) = mapping::shown(strip, param) {
+            shown
         } else {
             mapping(strip, param)?
         };
@@ -359,6 +376,20 @@ impl MixerDriver for WingDriver {
         )
         .await
     }
+    async fn get_mute_group_name(&self, group: u8) -> anyhow::Result<String> {
+        ensure!(group < 8, "mute group out of range");
+        let name = self
+            .read(&Mapping {
+                path: format!("/mgrp/{}/name", group + 1),
+                kind: WireKind::Text(16),
+                model: None,
+            })
+            .await?;
+        let ParamValue::Text(name) = name else {
+            unreachable!()
+        };
+        Ok(name)
+    }
     async fn set_mute_group(&self, group: u8, v: bool) -> anyhow::Result<()> {
         ensure!(group < 8, "mute group out of range");
         self.session()?
@@ -423,7 +454,9 @@ impl MixerDriver for WingDriver {
             }
         }
         for row in &snapshot.strips {
-            self.set_name(row.id, &row.name).await?;
+            if !self.follows_source(row.id).await? {
+                self.set_name(row.id, &row.name).await?;
+            }
             self.set_fader(row.id, row.fader).await?;
             self.set_mute(row.id, row.mute).await?;
             if row.id.0 < 76 {

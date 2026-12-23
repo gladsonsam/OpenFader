@@ -196,7 +196,7 @@ class _FeedbackHintState extends State<_FeedbackHint> {
         size.height < AppDesign.touchTarget) {
       return const SizedBox.shrink();
     }
-    final palette = ConsolePalette.of(context);
+    final palette = ConsolePalette.of(context).display;
     final x = size.width * EqGraphGeom.xOf(_center) / EqGraphGeom.w;
     final rect = _badgeRect(x);
     final anchor = rect == null ? x : x.clamp(rect.left + 6, rect.right - 6);

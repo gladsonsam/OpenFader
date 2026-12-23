@@ -26,8 +26,8 @@ class ConsoleSections extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: corners,
         border: Border.all(
-          color: selected ? p.selectedLine : p.line,
-          width: selected ? 1.5 : 1,
+          color: selected ? p.selectedLine : p.panelLine,
+          width: selected ? p.selectedWidth : 1,
         ),
       ),
       child: Material(

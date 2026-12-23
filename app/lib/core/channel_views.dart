@@ -870,6 +870,20 @@ class ChannelDynamicsMetersVm {
       this.compIn,
       this.compReduction,
       this.compOut});
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChannelDynamicsMetersVm &&
+      gateIn == other.gateIn &&
+      gateReduction == other.gateReduction &&
+      gateOut == other.gateOut &&
+      compIn == other.compIn &&
+      compReduction == other.compReduction &&
+      compOut == other.compOut;
+
+  @override
+  int get hashCode => Object.hash(
+      gateIn, gateReduction, gateOut, compIn, compReduction, compOut);
 }
 
 /// Dynamics snapshot for one gate or comp section.
@@ -1120,6 +1134,27 @@ class ChannelSourceModeVm {
   String get label =>
       choices.where((choice) => choice.value == mode).firstOrNull?.label ??
       'Unavailable';
+}
+
+/// What the mixer keeps with the socket itself, shared by every channel that
+/// uses it. A part that is not read yet is null.
+class ChannelSourceSettingsVm {
+  final Object context;
+  final String target, sourceLabel;
+  final String? name;
+  final double? color;
+  final bool? muted;
+  final List<(double, String)> colors;
+  final bool editable;
+  const ChannelSourceSettingsVm(
+      {required this.context,
+      required this.target,
+      required this.sourceLabel,
+      required this.name,
+      required this.color,
+      required this.muted,
+      required this.colors,
+      required this.editable});
 }
 
 /// One coherent native delay snapshot, bound to strip, unit and live domain.

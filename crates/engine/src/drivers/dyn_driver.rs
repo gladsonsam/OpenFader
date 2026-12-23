@@ -202,6 +202,14 @@ pub trait DynDriver: Send + Sync {
     async fn changed_settings(&self, part: usize) -> anyhow::Result<Vec<(StripId, Option<&'static str>)>> {
         anyhow::bail!("part {part} has no change report")
     }
+    /// Values that only [`changed_settings`](Self::changed_settings) follows.
+    /// They are read one by one when that search does not work.
+    fn unsearched_parts(&self) -> usize {
+        0
+    }
+    async fn read_unsearched(&self, part: usize) -> anyhow::Result<()> {
+        anyhow::bail!("part {part} has no read of its own")
+    }
     /// Max concurrent poller queries for one tick.
     fn poll_inflight(&self) -> usize {
         // Rig-measured 2026-10-19 (XR18, routed LAN): 48 sequential
@@ -210,6 +218,13 @@ pub trait DynDriver: Send + Sync {
         // adaptive EMA still halves the batch while the desk is
         // saturated, so slow venue wifi backs off on its own.
         4
+    }
+    /// A setting that only its own page shows. The first load leaves it out, so
+    /// the mixer is ready sooner. It is read when its strip opens, and for the
+    /// other strips in the slow round through everything.
+    fn param_loads_later(&self, param: &str) -> bool {
+        let _ = param;
+        false
     }
     /// Reads in flight while a mixer loads after connecting. Nothing else
     /// polls during that time, so a provider can allow more than per tick.
@@ -270,6 +285,7 @@ pub trait DynDriver: Send + Sync {
     fn strip_count(&self) -> usize;
     fn topology(&self) -> Vec<StripFamily>;
     fn connected_inputs(&self) -> Option<usize>;
+    fn metered_strips(&self, family: &StripFamily) -> usize;
     fn stereo_pairs(&self) -> Vec<[u16; 2]> {
         Vec::new()
     }
@@ -1271,6 +1287,15 @@ pub trait DynDriver: Send + Sync {
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>>;
+    /// Read the outputs again where [`output_route`](Self::output_route) can be
+    /// some seconds old. True when it is up to date afterwards.
+    async fn refresh_output_routes(&self) -> anyhow::Result<bool> {
+        Ok(false)
+    }
+    /// The source of one output now, for a write that follows at once.
+    async fn read_output_route(&self, id: &str) -> anyhow::Result<openfader_core::routing::RouteState> {
+        self.output_route(id)
+    }
     fn output_route(&self, _id: &str) -> anyhow::Result<openfader_core::routing::RouteState> {
         anyhow::bail!("Output routing unsupported")
     }
@@ -1907,6 +1932,7 @@ macro_rules! impl_dyn_driver {
             strip_count() -> usize;
             topology() -> Vec<StripFamily>;
             connected_inputs() -> Option<usize>;
+            metered_strips(family: &StripFamily) -> usize;
             stereo_pairs() -> Vec<[u16; 2]>;
             capabilities() -> &'static [&'static str];
             param_defs() -> &'static [ParamDef];

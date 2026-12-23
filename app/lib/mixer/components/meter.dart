@@ -80,6 +80,14 @@ class _MixerMeterState extends State<MixerMeter> {
 class _MeterSignal extends ChangeNotifier {
   final ValueListenable<double> source;
   double peak = 0;
+
+  /// Places along the track, from 0 to 1, and the clip light.
+  ({bool measured, double level, double peak, bool clipped}) drawn = (
+    measured: false,
+    level: 0,
+    peak: 0,
+    clipped: false,
+  );
   DateTime _peakAt = DateTime.now();
   DateTime _tick = DateTime.now();
   _MeterSignal(this.source) {
@@ -91,7 +99,7 @@ class _MeterSignal extends ChangeNotifier {
     if (!source.value.isFinite) {
       peak = 0;
       _tick = now;
-      notifyListeners();
+      _draw((measured: false, level: 0, peak: 0, clipped: false));
       return;
     }
     final level = source.value.clamp(0.0, 1.0);
@@ -106,6 +114,20 @@ class _MeterSignal extends ChangeNotifier {
       );
     }
     _tick = now;
+    _draw((
+      measured: true,
+      level: MixerFaderScale.positionForLevel(source.value),
+      peak: MixerFaderScale.positionForLevel(peak),
+      clipped: (MeterTuning.holdClips ? peak : source.value) >= .99,
+    ));
+  }
+
+  /// The noise of an unused input moves below the scale. It paints nothing.
+  void _draw(
+    ({bool measured, double level, double peak, bool clipped}) next,
+  ) {
+    if (next == drawn) return;
+    drawn = next;
     notifyListeners();
   }
 
@@ -127,7 +149,8 @@ class _MeterPainter extends CustomPainter {
     : super(repaint: signal);
   @override
   void paint(Canvas c, Size s) {
-    if (!signal.source.value.isFinite) {
+    final (:measured, :level, :peak, :clipped) = signal.drawn;
+    if (!measured) {
       final center = s.center(Offset.zero);
       c.drawLine(
         center.translate(-3, 0),
@@ -146,11 +169,6 @@ class _MeterPainter extends CustomPainter {
     final warningY = yFor(_warning);
     final count = stereo ? 2 : 1;
     final w = (s.width - (count - 1) * 3) / count;
-    final clipped = MeterTuning.holdClips
-        ? signal.peak >= .99
-        : signal.source.value >= .99;
-    final level = MixerFaderScale.positionForLevel(signal.source.value);
-    final peak = MixerFaderScale.positionForLevel(signal.peak);
     final levelY = yFor(level);
     final peakY = yFor(peak);
     final (clipStart, clipEnd) = clip ?? (0.0, s.width);
@@ -189,6 +207,19 @@ class _MeterPainter extends CustomPainter {
           palette.meter,
           radius: 2,
         );
+        if (palette.meterSteps) {
+          for (final (from, to, color) in [
+            (warningY, unityY, palette.meterAmber),
+            (unityY, top, palette.meterRed),
+          ]) {
+            if (levelY >= from) continue;
+            mixerBox(
+              c,
+              Rect.fromLTRB(x, math.max(levelY, to), x + w, from),
+              color,
+            );
+          }
+        }
       }
       if (peak > 0) {
         mixerBox(

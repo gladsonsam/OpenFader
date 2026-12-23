@@ -456,10 +456,17 @@ impl Engine {
     ) -> Vec<LoadRead> {
         let drv = self.drv(driver);
         let inputs = drv.preamp_invalidation_fields(true);
+        // A page cannot show a control before the value that decides about it,
+        // such as the loaded processor model.
+        let mut deciding = HashSet::new();
+        for when in drv.param_presentations().iter().filter_map(|row| row.when) {
+            when.collect_ids(&mut deciding);
+        }
         // Routed input controls need a source and its guard before the
         // deeper processing sweep. Keep the initial fader bursts first.
         let phase = |id: &str| {
-            if inputs.contains(&id) { 3 } else { initial_load_priority(id) }
+            let phase = if inputs.contains(&id) { 3 } else { initial_load_priority(id) };
+            if deciding.contains(id) { phase.min(3) } else { phase }
         };
         let mut reads: Vec<LoadRead> = Vec::new();
         let mut sections = HashMap::<String, usize>::new();
@@ -527,6 +534,11 @@ impl Engine {
         let drv = self.drv(&driver);
         let hardware = drv.is_hardware();
         let mut list = self.static_poll_list(&driver);
+        // A strip that is open during a reload keeps all of its settings.
+        let open = self.visible.read().unwrap().first().copied();
+        let mut later = list.clone();
+        list.retain(|(ch, id)| open == Some(*ch) || !drv.param_loads_later(id));
+        later.retain(|(ch, id)| open != Some(*ch) && drv.param_loads_later(id));
         list.sort_by_key(|(ch, id)| (initial_load_priority(id), *ch));
         let mut waiting = self.load_reads(&driver, &list, |ch, id| self.fill_settled(&driver, ch, id));
         let inputs = self.drv(&driver).preamp_invalidation_fields(true);
@@ -596,6 +608,16 @@ impl Engine {
                 // page or a read that came back.
                 let shown = self.visible.read().unwrap().clone();
                 let first = self.read_first.read().unwrap().clone();
+                // A strip that opens during the load gets all of its settings.
+                if let Some(&open) = shown.first() {
+                    let own: Vec<_> = later.iter().filter(|(ch, _)| *ch == open).copied().collect();
+                    if !own.is_empty() {
+                        later.retain(|(ch, _)| *ch != open);
+                        waiting.extend(self.load_reads(&driver, &own, |ch, id| {
+                            self.fill_settled(&driver, ch, id)
+                        }));
+                    }
+                }
                 if ordered.as_ref() != Some(&(shown.clone(), first.clone(), waiting.len())) {
                     waiting.sort_by_cached_key(|read| std::cmp::Reverse(read.rank(&shown, &first)));
                 }

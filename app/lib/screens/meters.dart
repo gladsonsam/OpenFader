@@ -756,10 +756,10 @@ class _CollapsedGroup extends StatelessWidget {
           children: [
             Text(
               group.title,
-              style: TextStyle(
-                fontFamily: AppDesign.font,
-                fontSize: AppDesign.caption,
-                fontWeight: FontWeight.w600,
+              style: AppDesign.text(
+                family: AppDesign.font,
+                size: AppDesign.caption,
+                weight: FontWeight.w600,
                 color: palette.mutedText,
               ),
             ),
@@ -769,9 +769,9 @@ class _CollapsedGroup extends StatelessWidget {
                 reason,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: AppDesign.font,
-                  fontSize: AppDesign.minorText,
+                style: AppDesign.text(
+                  family: AppDesign.font,
+                  size: AppDesign.minorText,
                   color: palette.textSubtle,
                 ),
               ),
@@ -824,9 +824,9 @@ class _Ladder extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: AppDesign.font,
-              fontSize: width < 49 ? AppDesign.minorText : AppDesign.caption,
+            style: AppDesign.text(
+              family: AppDesign.font,
+              size: width < 49 ? AppDesign.minorText : AppDesign.caption,
               color: palette.text,
             ),
           ),
@@ -835,9 +835,9 @@ class _Ladder extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: AppDesign.font,
-              fontSize: AppDesign.minorText,
+            style: AppDesign.text(
+              family: AppDesign.font,
+              size: AppDesign.minorText,
               color: palette.mutedText,
             ),
           ),
@@ -873,7 +873,7 @@ class _LadderPainter extends CustomPainter {
 
     canvas.drawRect(
       Rect.fromLTWH(colL, colTop, colW, h),
-      Paint()..color = palette.chip,
+      Paint()..color = palette.groove(palette.chip),
     );
 
     if (db.isNaN) {
@@ -881,7 +881,7 @@ class _LadderPainter extends CustomPainter {
         Offset(colL, colTop + h / 2),
         Offset(colL + colW, colTop + h / 2),
         Paint()
-          ..color = palette.scaleTick
+          ..color = palette.display.scaleTick
           ..strokeWidth = 2,
       );
     }
@@ -925,7 +925,7 @@ class _LadderPainter extends CustomPainter {
       ).clamp(colTop, colTop + h - 2);
       canvas.drawRect(
         Rect.fromLTWH(colL, py, colW, 2),
-        Paint()..color = palette.peakLine,
+        Paint()..color = palette.display.peakLine,
       );
     }
 

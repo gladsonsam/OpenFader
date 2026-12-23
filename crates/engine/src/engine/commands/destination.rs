@@ -410,7 +410,16 @@ impl Engine {
                     [only] => openfader_core::fx::edit::Slot::deserialize(only).ok(),
                     _ => None,
                 };
+                let plain = match guard.as_slice() {
+                    [only] => openfader_core::fx::edit::PlainSlot::deserialize(only).ok(),
+                    _ => None,
+                };
                 let result: anyhow::Result<()> = async {
+                    if let Some(seen) = &plain {
+                        return self
+                            .load_plain_fx_slot(writer, &request_id, epoch, seen, values.as_ref())
+                            .await;
+                    }
                     if let Some(seen) = &slot {
                         return self
                             .load_fx_slot(writer, &request_id, epoch, &target, seen, values.as_ref())
@@ -467,7 +476,7 @@ impl Engine {
                     Ok(())
                 }
                 .await;
-                if slot.is_some() {
+                if slot.is_some() || plain.is_some() {
                     out.push(self.fx_message_cached());
                 }
                 self.request_destination_refresh();

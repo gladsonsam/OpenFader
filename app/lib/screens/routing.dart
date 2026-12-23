@@ -219,7 +219,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                       const Icon(Icons.arrow_forward, size: 18),
                       Text(
                         tile.label,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
+                        style: AppDesign.text(weight: FontWeight.w700),
                       ),
                     ],
                   ),
@@ -933,7 +933,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                   ),
                                   child: Material(
                                     color: tile.current
-                                        ? p.accent
+                                        ? p.accentFill
                                         : active
                                         ? p.selected
                                         : p.well,
@@ -970,10 +970,10 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                                   tile.label,
                                                   textAlign: TextAlign.center,
                                                   maxLines: 2,
-                                                  style: TextStyle(
-                                                    fontSize:
+                                                  style: AppDesign.text(
+                                                    size:
                                                         AppDesign.smallLabel,
-                                                    fontWeight: FontWeight.w600,
+                                                    weight: FontWeight.w600,
                                                     color: tile.current
                                                         ? p.onAccent
                                                         : p.text,
@@ -1156,9 +1156,9 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                       textAlign: TextAlign.center,
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: AppDesign.minorText,
-                        fontWeight: FontWeight.w600,
+                      style: AppDesign.text(
+                        size: AppDesign.minorText,
+                        weight: FontWeight.w600,
                       ),
                     ),
                   ),
@@ -1254,7 +1254,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
             Material(
               animationDuration: Duration.zero,
               color: connected
-                  ? p.accent
+                  ? p.accentFill
                   : highlighted || rowActive || columnActive
                   ? p.selected
                   : p.well,
@@ -1489,9 +1489,9 @@ class _RouteRow extends StatelessWidget {
                   child: Text(
                     '$number',
                     textAlign: TextAlign.center,
-                    style: TextStyle(
+                    style: AppDesign.text(
                       color: p.mutedText,
-                      fontSize: AppDesign.caption,
+                      size: AppDesign.caption,
                     ),
                   ),
                 ),

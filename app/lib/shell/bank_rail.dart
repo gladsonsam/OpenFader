@@ -3,6 +3,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../design.dart';
 import '../palette.dart';
 
 Map<String, Color> _bankTint(ConsolePalette palette) => {
@@ -114,9 +115,7 @@ class _Segment extends StatelessWidget {
     final tint = _bankTint(palette)[bank.key] ?? palette.text;
     final fg = active
         ? bank.text
-        : palette.isLight
-            ? Color.lerp(tint, palette.text, .55)!
-            : tint;
+        : palette.readable(tint);
     return GestureDetector(
       onTap: () => onSelect(bank.key),
       child: Container(
@@ -141,9 +140,9 @@ class _Segment extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: vertical ? 15 : 12,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+          style: AppDesign.text(
+            size: vertical ? 15 : 12,
+            weight: active ? FontWeight.w600 : FontWeight.w500,
             color: fg,
           ),
         ),

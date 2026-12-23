@@ -289,9 +289,17 @@ async fn input_balance_auto_selection_effective_mode_and_audio_width_use_distinc
         .await
         .is_err());
     for strip in [48, 64, 68, 76] {
-        assert!(mapping::mapping(StripId(strip), source::BALANCE).is_err());
         assert!(mapping::mapping(StripId(strip), source::AUTO).is_err());
     }
+    for (strip, root) in [(48, "/bus/1"), (64, "/main/1"), (68, "/mtx/1")] {
+        assert_eq!(
+            mapping::mapping(StripId(strip), source::BALANCE)
+                .unwrap()
+                .path,
+            format!("{root}/in/set/bal")
+        );
+    }
+    assert!(mapping::mapping(StripId(76), source::BALANCE).is_err());
     assert!(mapping::mapping(StripId(76), source::WIDTH).is_err());
     assert_eq!(desk.writes.lock().unwrap().len(), count);
     driver.disconnect().await.unwrap();

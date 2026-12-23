@@ -53,7 +53,7 @@ class _SectionRow extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Ink(
-          color: selected ? p.accent : null,
+          color: selected ? p.accentFill : null,
           padding: const EdgeInsets.symmetric(
             horizontal: AppDesign.spaceMd,
             vertical: AppDesign.spaceXs,
@@ -115,9 +115,9 @@ class _Note extends StatelessWidget {
       ),
       child: Text(
         text,
-        style: TextStyle(
-          fontFamily: AppDesign.font,
-          fontSize: wide ? 14 : 14,
+        style: AppDesign.text(
+          family: AppDesign.font,
+          size: wide ? 14 : 14,
           height: wide ? 1.5 : 22 / 15,
           color: ConsolePalette.of(context).panFill,
         ),
@@ -176,7 +176,11 @@ class _ActionRow extends StatelessWidget {
         child: ConsolePreferenceRow(
           label: label,
           description: desc,
-          foreground: danger ? ConsolePalette.of(context).mute : null,
+          foreground: danger
+              ? ConsolePalette.of(context).readable(
+                  ConsolePalette.of(context).mute,
+                )
+              : null,
           trailing: _EndIcon(icon),
         ),
       ),
@@ -196,12 +200,12 @@ class _ValueText extends StatelessWidget {
       text,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        fontFamily: AppDesign.font,
-        fontSize: wide ? 17 : 16,
+      style: AppDesign.text(
+        family: AppDesign.font,
+        size: wide ? 17 : 16,
         height: wide ? 1.3 : 24 / 18,
         color: ConsolePalette.of(context).mutedText,
-        fontFeatures: const [FontFeature.tabularFigures()],
+        features: const [FontFeature.tabularFigures()],
       ),
     );
   }

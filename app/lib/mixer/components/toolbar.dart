@@ -55,7 +55,9 @@ class MixerToolbar extends StatelessWidget {
   List<BarItem> _items(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
     return BarItem.fit(
-      controller.surface.bar(rail: BarMetrics.hasSidebar(size)),
+      actions.shown(
+        controller.surface.bar(rail: BarMetrics.hasSidebar(size)),
+      ),
       BarMetrics.room(size),
     );
   }
@@ -749,7 +751,9 @@ TextStyle _valueStyle(BuildContext context, bool compact) => mixerType(
 ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
 
 String _targetLabel(MixerChannel channel) =>
-    channel.master && channel.name == 'Main' ? 'Main LR' : channel.name;
+    channel.master && channel.name == 'Main' && channel.number == 'LR'
+    ? 'Main LR'
+    : channel.name;
 
 String _controlLabel(MixerReadoutControl control, {String? sendMix}) =>
     switch (control) {
@@ -1061,7 +1065,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
               vertical: _error == null ? AppDesign.spaceSm : 0,
               horizontal: AppDesign.spaceXs,
             ),
-            errorStyle: const TextStyle(fontSize: AppDesign.caption, height: 1),
+            errorStyle: AppDesign.text(size: AppDesign.caption, height: 1),
             hintText: text,
             errorText: _error,
           ),
@@ -1241,7 +1245,9 @@ class _PageButton extends StatelessWidget {
     final icon = Icon(
       full ? Icons.layers_outlined : Icons.layers,
       size: named ? AppDesign.removeIconSize : AppDesign.iconSize,
-      color: full ? p.mutedText : mixerPageColor(p, page) ?? p.accent,
+      color: full
+          ? p.mutedText
+          : p.readable(mixerPageColor(p, page) ?? p.accent),
     );
     return Semantics(
       button: true,

@@ -113,7 +113,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         const PopupMenuItem(value: -1, child: Text('New show')),
         if (emptyShow != null)
           PopupMenuItem(value: -2, child: Text('Delete empty show',
-              style: TextStyle(color: ConsolePalette.of(context).mute))),
+              style: TextStyle(color: ConsolePalette.of(context).readable(ConsolePalette.of(context).mute)))),
       ],
     ]);
     if (!mounted || index == null || !identical(widget.store, store)) return;
@@ -148,10 +148,11 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
           child: Text(unavailable != null
               ? 'Recall · $unavailable'
               : entry == null ? 'Recall scene' : 'Recall snapshot')),
-      PopupMenuItem(
-          enabled: store.canRecall,
-          value: 'inputs',
-          child: const Text('Selective recall…')),
+      if (store.selectiveRecallOffered)
+        PopupMenuItem(
+            enabled: store.canRecall,
+            value: 'inputs',
+            child: const Text('Selective recall…')),
       if (entry == null &&
           store.showOrderSupported &&
           store.showScenes.length > 1)
@@ -161,7 +162,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
       PopupMenuItem(
           value: 'delete',
           child: Text('Delete',
-              style: TextStyle(color: ConsolePalette.of(context).mute))),
+              style: TextStyle(color: ConsolePalette.of(context).readable(ConsolePalette.of(context).mute)))),
     ]);
     if (!mounted ||
         choice == null ||
@@ -260,9 +261,9 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                       child: Text(name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
+                          style: AppDesign.text(
                               color: palette.text,
-                              fontWeight: FontWeight.w500))),
+                              weight: FontWeight.w500))),
                   if (active)
                     Icon(Icons.check,
                         color: palette.accent,
@@ -323,9 +324,9 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                   child: Text(store.show ?? 'Choose show',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
+                                      style: AppDesign.text(
                                           color: ConsolePalette.of(context).text,
-                                          fontWeight: FontWeight.w600))),
+                                          weight: FontWeight.w600))),
                               if (choose)
                                 const Icon(Icons.arrow_drop_down,
                                     size: AppDesign.iconSize),
@@ -392,7 +393,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                 child: Text('Delete all',
                                     style: TextStyle(
                                         color:
-                                            ConsolePalette.of(anchor).mute))),
+                                            ConsolePalette.of(anchor).readable(ConsolePalette.of(anchor).mute)))),
                           ]);
                           if (mounted &&
                               clear == true &&
@@ -644,9 +645,9 @@ class _ScenePositionPickerState extends State<_ScenePositionPicker> {
               child: Text('Move “${widget.order[widget.from]}”',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+                  style: AppDesign.text(
                       color: ConsolePalette.of(context).text,
-                      fontWeight: FontWeight.w600))),
+                      weight: FontWeight.w600))),
           Flexible(child: LayoutBuilder(builder: (context, box) {
             final visible = (box.maxHeight / _height).floor().clamp(1, count);
             final start = (widget.from - visible ~/ 2).clamp(0, count - visible);
@@ -687,8 +688,8 @@ class _NativeSnapshotsSection extends StatelessWidget {
         padding: const EdgeInsets.symmetric(
             horizontal: AppDesign.spaceMd, vertical: AppDesign.spaceSm),
         child: Text(text,
-            style: TextStyle(
-                fontSize: AppDesign.caption, color: palette.mutedText)));
+            style: AppDesign.text(
+                size: AppDesign.caption, color: palette.mutedText)));
     return ConsoleSections(children: [
       if (view.error ?? message case final text?) line(text),
       if (ready) ...[
@@ -731,9 +732,9 @@ class _SectionTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Text(text,
-        style: TextStyle(
-            fontSize: AppDesign.caption,
-            fontWeight: FontWeight.w700,
+        style: AppDesign.text(
+            size: AppDesign.caption,
+            weight: FontWeight.w700,
             color: ConsolePalette.of(context).textSecondary));
   }
 }

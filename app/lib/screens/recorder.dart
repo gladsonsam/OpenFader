@@ -2229,7 +2229,7 @@ class _RecorderPageState extends State<RecorderPage> {
                 section: true,
                 size: ConsoleKeySize.hero,
                 height: keyHeight,
-                foreground: p.mute,
+                foreground: p.readable(p.mute),
                 width: keyWidth,
                 onPressed: canRecord ? _record : null,
                 unavailableReason: recordReason,
@@ -3051,7 +3051,7 @@ class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
         const SizedBox(height: AppDesign.spaceMd),
         Text(
           'Authorized clients',
-          style: TextStyle(color: p.text, fontWeight: FontWeight.bold),
+          style: AppDesign.text(color: p.text, weight: FontWeight.bold),
         ),
         if (store.remoteAccess case final view?)
           RemoteClientAccess(

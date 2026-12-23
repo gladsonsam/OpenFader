@@ -15,6 +15,7 @@ pub(crate) struct Link {
     pub(crate) session: Arc<OscSession>,
     pub(crate) info: MixerInfo,
     pub(crate) facts: &'static models::ModelFacts,
+    pub(crate) pair_links: Arc<crate::link::ReportedLinks>,
     pub(crate) updates: tokio::task::JoinHandle<()>,
     /// Meter subscribe/renew + drain tasks; aborted with the link so no
     /// stream task outlives its connection.
@@ -142,6 +143,8 @@ impl X32Driver {
         let mut source_updates = session.subscribe_updates();
         let tx = self.updates.clone();
         let last_control = self.last_control.clone();
+        let pair_links = Arc::new(crate::link::ReportedLinks::default());
+        let reported_links = pair_links.clone();
         // Session-scoped route hydration: pin one session Arc and its
         // route generation across every read. The maintenance worker owns
         // both; the push task below only sends refresh demand. Both task
@@ -160,11 +163,15 @@ impl X32Driver {
             loop {
                 let (at, msg, unsolicited) = tokio::select! {
                     value = received.recv() => match value {
-                        Ok((at, msg)) => (at, msg, false),
+                        Ok((at, msg)) => {
+                            reported_links.note(at, &msg);
+                            (at, msg, false)
+                        }
                         Err(broadcast::error::RecvError::Lagged(_)) => {
                             // Missed desk broadcasts make the route view
                             // suspect: drop it and re-read honestly rather
                             // than serving stale rows.
+                            reported_links.clear();
                             crate::routing::invalidate_all_routes(route_generation);
                             crate::solo::invalidate_all_solos(route_generation);
                             let _ = route_push_tx.send(crate::routing::RouteRefresh::All);
@@ -241,6 +248,7 @@ impl X32Driver {
             session: session.clone(),
             info,
             facts,
+            pair_links,
             updates,
             route_refresh: route_dirty_tx,
             solo_refresh: solo_dirty_tx,
@@ -284,7 +292,7 @@ impl X32Driver {
     pub async fn check_control_health(&self) -> anyhow::Result<()> {
         let session = self.session()?;
         session
-            .query_timeout(addrs::INFO, Duration::from_secs(2))
+            .query_health(addrs::INFO, Duration::from_secs(2), |_| true)
             .await?;
         self.ensure_current(&session)?;
         Ok(())
@@ -311,6 +319,12 @@ impl X32Driver {
         link.as_ref().map_or(1, |link| link.session.read_window())
     }
 
+    /// The same for the load, which takes more while the network carries them.
+    pub fn load_window(&self) -> usize {
+        let link = self.link.read().unwrap();
+        link.as_ref().map_or(1, |link| link.session.load_window())
+    }
+
     pub fn hold_writes(&self, hold: bool) {
         if let Some(link) = self.link.read().unwrap().as_ref() {
             link.session.hold_writes(hold);
@@ -320,7 +334,7 @@ impl X32Driver {
     pub async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> {
         let reply = self
             .session()?
-            .query_timeout(addrs::INFO, Duration::from_secs(1))
+            .query_health(addrs::INFO, Duration::from_secs(1), |_| true)
             .await?;
         let (model, firmware) = addrs::info_model_firmware(&osc::string_args(&reply));
         Ok(openfader_core::MixerIdentity { model, firmware })

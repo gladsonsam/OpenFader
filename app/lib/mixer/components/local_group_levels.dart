@@ -73,7 +73,7 @@ class _GroupLevelsState extends State<_GroupLevels> {
                   child: Icon(
                     Icons.volume_off_outlined,
                     size: 20,
-                    color: mute ? colors.mute : colors.mutedText,
+                    color: mute ? colors.readable(colors.mute) : colors.mutedText,
                   ),
                 ),
               Expanded(
@@ -124,7 +124,7 @@ class _GroupLevelsState extends State<_GroupLevels> {
     final moved = to != row.fader;
     final newlyMuted = muted && !row.muted;
     final accent = newlyMuted
-        ? colors.mute
+        ? colors.readable(colors.mute)
         : moved
         ? colors.accent
         : colors.text;
@@ -149,7 +149,7 @@ class _GroupLevelsState extends State<_GroupLevels> {
                 if (row.muted)
                   Padding(
                     padding: const EdgeInsets.only(right: 5),
-                    child: Icon(Icons.volume_off_outlined, size: 16, color: colors.mute),
+                    child: Icon(Icons.volume_off_outlined, size: 16, color: colors.readable(colors.mute)),
                   ),
                 Expanded(
                   flex: moved ? 2 : 3,

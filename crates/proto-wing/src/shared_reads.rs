@@ -21,8 +21,13 @@ struct Reply {
 #[derive(Default)]
 pub(crate) struct SharedReads {
     clock: AtomicU64,
-    last: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<Reply>>>>>,
+    last: Mutex<Slots>,
+    /// Edits share among themselves. A read of the load may hold its slot
+    /// while it waits for a place, and an edit must not wait for that.
+    edits: Mutex<Slots>,
 }
+
+type Slots = HashMap<String, Arc<tokio::sync::Mutex<Option<Reply>>>>;
 
 fn shared(path: &str) -> bool {
     ["/mdl", "/tags", "/altsrc"].iter().any(|end| path.ends_with(end)) || path.contains("/in/conn/")
@@ -38,8 +43,11 @@ impl SharedReads {
             return query(session, path).await;
         }
         let asked = self.clock.fetch_add(1, Ordering::AcqRel);
-        let slot = self
-            .last
+        let slots = match openfader_transport::edit::made() {
+            Some(_) => &self.edits,
+            None => &self.last,
+        };
+        let slot = slots
             .lock()
             .unwrap()
             .entry(path.to_string())
@@ -65,8 +73,11 @@ impl SharedReads {
 
 async fn query(session: &OscSession, path: &str) -> anyhow::Result<OscMessage> {
     session
-        .query_with_args_timeout(path, vec![], QUERY_TIMEOUT, |msg| {
-            !matches!(msg.args.as_slice(), [OscType::Blob(_)])
-        })
+        .query_with_args_timeout(path, vec![], QUERY_TIMEOUT, is_value)
         .await
+}
+
+/// Definitions share the address of their value.
+pub(crate) fn is_value(msg: &OscMessage) -> bool {
+    !matches!(msg.args.as_slice(), [OscType::Blob(_)])
 }

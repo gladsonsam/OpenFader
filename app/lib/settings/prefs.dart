@@ -195,7 +195,7 @@ class PrefsService extends ChangeNotifier {
       _set('openfader.talkbackMode', mode.name);
 
   // --- appearance -----------------------------------------------------------
-  static const _appearances = ['dark', 'light', 'system'];
+  static const _appearances = ['dark', 'light'];
   static const _accents = ['lime', 'ocean', 'violet'];
 
   /// Too close to the solo color. Whoever had it gets the first one.

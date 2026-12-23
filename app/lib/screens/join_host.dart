@@ -568,7 +568,7 @@ class _Joined extends StatelessWidget {
           liveRegion: true,
           child: Container(
             decoration: BoxDecoration(
-              color: p.accent,
+              color: p.accentFill,
               borderRadius: AppDesign.radius,
             ),
             child: Column(

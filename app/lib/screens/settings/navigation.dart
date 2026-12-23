@@ -83,10 +83,10 @@ class _OverviewBrand extends StatelessWidget {
             const SizedBox(width: AppDesign.spaceMd),
             Text(
               'OpenFader',
-              style: TextStyle(
-                fontFamily: AppDesign.font,
-                fontSize: AppDesign.controlLabel,
-                fontWeight: FontWeight.w600,
+              style: AppDesign.text(
+                family: AppDesign.font,
+                size: AppDesign.controlLabel,
+                weight: FontWeight.w600,
                 color: ConsolePalette.of(context).text,
               ),
             ),

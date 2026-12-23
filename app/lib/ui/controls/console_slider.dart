@@ -67,7 +67,7 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
 
   @override
   Widget build(BuildContext context) {
-    final color = widget.color ?? ConsolePalette.of(context).accent;
+    final color = widget.color ?? ConsolePalette.of(context).accentFill;
     final v = _drag ?? widget.value;
     final candidate =
         widget.resetValue ?? numericResetValue(widget.min, widget.max);
@@ -293,12 +293,12 @@ class _ConsoleSliderPainter extends CustomPainter {
     final bounds = Offset.zero & size;
     canvas.drawRRect(
       RRect.fromRectAndRadius(bounds, const Radius.circular(12)),
-      Paint()..color = palette.panel,
+      Paint()..color = palette.groove(palette.panel),
     );
     canvas.drawRRect(
       RRect.fromRectAndRadius(bounds.deflate(.5), const Radius.circular(12)),
       Paint()
-        ..color = palette.linePanel
+        ..color = palette.groove(palette.linePanel)
         ..style = PaintingStyle.stroke,
     );
     final x = 12 + (size.width - 24) * n;
@@ -323,7 +323,7 @@ class _ConsoleSliderPainter extends CustomPainter {
           ),
           const Radius.circular(6),
         ),
-        Paint()..color = solidFill ? color : color.withValues(alpha: .34),
+        Paint()..color = palette.sliderFill(color, solid: solidFill),
       );
     }
     final cap = RRect.fromRectAndRadius(
@@ -337,7 +337,7 @@ class _ConsoleSliderPainter extends CustomPainter {
         Offset(x + dx, 13),
         Offset(x + dx, 31),
         Paint()
-          ..color = palette.textSubtle
+          ..color = palette.sliderGrip
           ..strokeWidth = 2,
       );
     }

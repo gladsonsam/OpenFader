@@ -33,10 +33,10 @@ class _AboutDetail extends StatelessWidget {
                 const SizedBox(width: AppDesign.spaceMd),
                 Text(
                   'OpenFader',
-                  style: TextStyle(
-                    fontFamily: AppDesign.font,
-                    fontSize: AppDesign.pageTitle,
-                    fontWeight: FontWeight.w600,
+                  style: AppDesign.text(
+                    family: AppDesign.font,
+                    size: AppDesign.pageTitle,
+                    weight: FontWeight.w600,
                     color: ConsolePalette.of(context).text,
                   ),
                 ),
@@ -107,9 +107,9 @@ class _AboutDetail extends StatelessWidget {
                     children: [
                       Text(
                         'OpenFader is free and open source. The project repository contains the current licence and contributor information.',
-                        style: TextStyle(
-                          fontFamily: AppDesign.font,
-                          fontSize: AppDesign.rowLabel,
+                        style: AppDesign.text(
+                          family: AppDesign.font,
+                          size: AppDesign.rowLabel,
                           height: 1.5,
                           color: ConsolePalette.of(context).mutedText,
                         ),
@@ -117,9 +117,9 @@ class _AboutDetail extends StatelessWidget {
                       const SizedBox(height: AppDesign.spaceMd),
                       Text(
                         'Interface typeface: Barlow. Toolbar symbols and the OpenFader logo are vector artwork.',
-                        style: TextStyle(
-                          fontFamily: AppDesign.font,
-                          fontSize: AppDesign.rowLabel,
+                        style: AppDesign.text(
+                          family: AppDesign.font,
+                          size: AppDesign.rowLabel,
                           height: 1.5,
                           color: ConsolePalette.of(context).mutedText,
                         ),
@@ -130,10 +130,10 @@ class _AboutDetail extends StatelessWidget {
                             _runSettingsAction(context, () => _open(_repo)),
                         child: Text(
                           'Open project repository',
-                          style: TextStyle(
-                            fontFamily: AppDesign.font,
-                            fontSize: AppDesign.rowLabel,
-                            fontWeight: FontWeight.w600,
+                          style: AppDesign.text(
+                            family: AppDesign.font,
+                            size: AppDesign.rowLabel,
+                            weight: FontWeight.w600,
                             color: ConsolePalette.of(context).accent,
                           ),
                         ),
@@ -159,9 +159,9 @@ class _AboutDetail extends StatelessWidget {
           child: Text(
             'Made by Gladson Sam',
             textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: AppDesign.font,
-              fontSize: wide ? 18 : 13,
+            style: AppDesign.text(
+              family: AppDesign.font,
+              size: wide ? 18 : 13,
               height: wide ? 24 / 18 : 18 / 13,
               color: ConsolePalette.of(context).panFill,
             ),
@@ -226,9 +226,9 @@ class _HelpAccordionState extends State<_HelpAccordion> {
                   if (index > 0) const SizedBox(height: AppDesign.spaceMd),
                   Text(
                     paragraph,
-                    style: TextStyle(
-                      fontFamily: AppDesign.font,
-                      fontSize: AppDesign.body,
+                    style: AppDesign.text(
+                      family: AppDesign.font,
+                      size: AppDesign.body,
                       height: wide ? 1.5 : 22 / 15,
                       color: palette.mutedText,
                     ),

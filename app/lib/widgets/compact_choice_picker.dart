@@ -137,7 +137,7 @@ class _CompactChoicePickerState<T> extends State<CompactChoicePicker<T>> {
         child: InkWell(
           onTap: select == null ? null : () => select(choice),
           child: Ink(
-            color: selected ? p.accent : null,
+            color: selected ? p.accentFill : null,
             height: ConsoleSectionRow.heightOf(context),
             padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
             child: Row(

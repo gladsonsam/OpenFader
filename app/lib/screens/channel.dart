@@ -9,7 +9,7 @@ import '../widgets/key_listen.dart';
 import '../core/processor_presets.dart';
 
 import 'dart:async';
-import 'dart:convert' show jsonEncode;
+import 'dart:convert' show jsonEncode, utf8;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
@@ -176,6 +176,10 @@ abstract class ChannelStore extends ChangeNotifier
   ) {}
   ChannelSourceModeVm? get sourceMode => null;
   void setSourceMode(ChannelSourceModeVm snapshot, int mode) {}
+  ChannelSourceSettingsVm? get sourceSettings => null;
+  void setSourceName(ChannelSourceSettingsVm snapshot, String name) {}
+  void setSourceColor(ChannelSourceSettingsVm snapshot, double color) {}
+  void setSourceMuted(ChannelSourceSettingsVm snapshot, bool muted) {}
   void setSourceSelected(int selected);
   void setSendPan(int slot, double pan);
 
@@ -1032,7 +1036,7 @@ class _MenuRow extends StatelessWidget {
       ),
     );
     final picture = Opacity(
-      opacity: off && !palette.isLight ? 0.35 : 1,
+      opacity: off ? palette.dimmed(.35) : 1,
       child: _NavPreview(store: store, tab: tab),
     );
     return Semantics(
@@ -1163,10 +1167,10 @@ class _NavPreview extends StatelessWidget {
                     alignment: Alignment.centerRight,
                     child: Text(
                       '48V',
-                      style: TextStyle(
-                        fontFamily: AppDesign.font,
-                        fontSize: AppDesign.caption,
-                        fontWeight: FontWeight.w700,
+                      style: AppDesign.text(
+                        family: AppDesign.font,
+                        size: AppDesign.caption,
+                        weight: FontWeight.w700,
                         color: phantom ? palette.phantom : palette.textSubtle,
                       ),
                     ),
@@ -1180,10 +1184,12 @@ class _NavPreview extends StatelessWidget {
         final kind = tab == ChannelTab.gate ? DynKind.gate : DynKind.comp;
         final dyn = kind == DynKind.gate ? store.gate : store.comp;
         final color = kind == DynKind.gate
-            ? palette.accent
+            ? palette.display.accent
             : palette.processingPurple;
         return ListenableBuilder(
-          listenable: Listenable.merge([store.levelDb, store.dynamicsMeters]),
+          listenable: store.hasDynamicsMeters
+              ? store.dynamicsMeters
+              : store.levelDb,
           builder: (context, _) {
             final meters = store.dynamicsMeters.value;
             final db = store.hasDynamicsMeters
@@ -1208,7 +1214,7 @@ class _NavPreview extends StatelessWidget {
           child: ListenableBuilder(
             listenable: store.eqChanges,
             builder: (context, _) =>
-                CustomPaint(painter: _EqPreviewPainter(store.eq, palette)),
+                CustomPaint(painter: _EqPreviewPainter(store.eq, palette.display)),
           ),
         );
     }
@@ -1285,7 +1291,15 @@ class _BottomCell extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         child: Container(
-          color: active ? palette.processingSelected : palette.navigationTile,
+          color: active ? palette.navigationSelected : palette.navigationTile,
+          foregroundDecoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(
+                color: active ? palette.navigationMark : Colors.transparent,
+                width: AppDesign.spaceXs,
+              ),
+            ),
+          ),
           padding: const EdgeInsets.all(AppDesign.spaceSm),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -1294,17 +1308,17 @@ class _BottomCell extends StatelessWidget {
                 _tabLabels[tab]!,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: AppDesign.font,
-                  fontSize: AppDesign.body,
-                  fontWeight: FontWeight.w600,
+                style: AppDesign.text(
+                  family: AppDesign.font,
+                  size: AppDesign.body,
+                  weight: FontWeight.w600,
                   color: active ? palette.accent : palette.mutedText,
                 ),
               ),
               const SizedBox(height: AppDesign.spaceXs),
               Expanded(
                 child: Opacity(
-                  opacity: off && !palette.isLight ? 0.35 : 1,
+                  opacity: off ? palette.dimmed(.35) : 1,
                   child: _PhoneNavPreview(
                     store: store,
                     tab: tab,

@@ -44,7 +44,9 @@ class PageMark extends StatelessWidget {
         width: AppDesign.spaceXs,
         height: AppDesign.space2xl,
         decoration:
-            BoxDecoration(color: color, borderRadius: AppDesign.radius),
+            BoxDecoration(
+                color: ConsolePalette.of(context).readable(color),
+                borderRadius: AppDesign.radius),
       );
 }
 

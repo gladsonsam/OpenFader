@@ -99,7 +99,7 @@ typedef FxPresetSlot = ({
   int slot,
   String algorithm,
   int effect,
-  Object guard,
+  Object? guard, // null where the mixer keeps no revisions
   Map<String, double> params,
   List<String> fields,
 });
@@ -127,13 +127,16 @@ class FxPresetTarget {
   String get target => slot?.target ?? controls.first.target;
   int get epoch => slot?.epoch ?? controls.first.epoch;
 
+  /// Without revisions the mixer gives no default values either.
+  bool get canReset => slot == null || slot!.guard != null;
+
   /// What the engine compares with the mixer before it writes.
   List<Object?> get guard => switch (slot) {
     final slot? => [
       {
         'slot': slot.slot,
         'algorithm': slot.algorithm,
-        'guard': slot.guard,
+        'guard': ?slot.guard,
         'expected': slot.params,
       },
     ],

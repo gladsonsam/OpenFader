@@ -145,6 +145,13 @@ abstract class ChannelNameStore implements Listenable {
 
   /// Null after the backend accepts the write; this does not claim readback.
   Future<String?> colorChannel(ChannelNameTarget target, double value);
+
+  /// Whether the mixer shows the name and color of the source on this strip.
+  /// Null where it cannot, or as long as this is not known. An own name or
+  /// color ends it.
+  bool? followsSourceName(ChannelNameTarget target);
+  bool canFollowSourceName(ChannelNameTarget target);
+  void followSourceName(ChannelNameTarget target, bool follow);
   ChannelIconSelection iconForChannel(ChannelNameTarget target);
   ResolvedChannelIcon resolveChannelIcon(ChannelNameTarget target,
       [ChannelIconSelection? selection]);

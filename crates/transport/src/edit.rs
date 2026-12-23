@@ -121,8 +121,11 @@ pub struct EditWindow {
     refused: Arc<AtomicBool>,
     unanswered: Arc<AtomicBool>,
     contradicted: Arc<AtomicBool>,
+    shown: Arc<Mutex<Option<(Instant, f32)>>>,
     left: Arc<tokio::sync::Notify>,
     replaced: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// Woken by every newer move.
+    moved: Arc<tokio::sync::Notify>,
 }
 
 tokio::task_local! {
@@ -137,14 +140,21 @@ impl EditWindow {
             refused: Arc::default(),
             unanswered: Arc::default(),
             contradicted: Arc::default(),
+            shown: Arc::default(),
             left: Arc::default(),
             replaced: None,
+            moved: Arc::default(),
         }
     }
 
     /// Tell whether a newer move of the same control waits. After a pause of
-    /// the mixer only that one is sent.
-    pub fn replaced_when(mut self, replaced: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+    /// the mixer only that one is sent. `moved` wakes on every newer move.
+    pub fn replaced_when(
+        mut self,
+        moved: Arc<tokio::sync::Notify>,
+        replaced: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.moved = moved;
         self.replaced = Some(Arc::new(replaced));
         self
     }
@@ -186,6 +196,23 @@ impl EditWindow {
                 (Some(silence), Some(at)) => silence.around(at),
                 _ => false,
             }
+    }
+
+    /// When the last write of this edit left, if a reading after it showed
+    /// another value.
+    pub fn contradicted_since(&self) -> Option<Instant> {
+        let wrote = self.progress.lock().unwrap().wrote;
+        wrote.filter(|_| self.contradicted.load(Ordering::Acquire))
+    }
+
+    /// The level that the driver read back, if nobody took it.
+    pub fn take_shown(&self) -> Option<f32> {
+        self.shown.lock().unwrap().take().map(|(_, level)| level)
+    }
+
+    /// When the last write of this edit left.
+    pub fn wrote_at(&self) -> Option<Instant> {
+        self.progress.lock().unwrap().wrote
     }
 
     /// Whether the mixer was silent for too long since the edit was made.
@@ -255,6 +282,46 @@ pub(crate) async fn read<T>(
 pub fn contradicted() {
     if let Some(edit) = current() {
         edit.contradicted.store(true, Ordering::Release);
+    }
+}
+
+/// The driver has read this level back after its write. `asked` is when that
+/// read began. It may be another level than the one that was written.
+pub fn shown(asked: Instant, level: f32) {
+    if let Some(edit) = current() {
+        *edit.shown.lock().unwrap() = Some((asked, level));
+    }
+}
+
+/// What the driver has read back, so that nobody has to ask again.
+pub fn take_shown() -> Option<(Instant, f32)> {
+    current()?.shown.lock().unwrap().take()
+}
+
+/// Whether this edit has left and a newer move of the same control waits.
+pub(crate) fn replaced() -> bool {
+    current().is_some_and(|edit| edit.wrote() && edit.replaced.as_ref().is_some_and(|r| r()))
+}
+
+/// When the edit that this task works on was made.
+pub fn made() -> Option<Instant> {
+    current().map(|edit| edit.made)
+}
+
+/// Ends when a newer move of the same control waits. Call it only after the
+/// write of this edit left.
+pub async fn until_replaced() {
+    let Some(edit) = current().filter(|edit| edit.replaced.is_some()) else {
+        return std::future::pending().await;
+    };
+    loop {
+        let moved = edit.moved.notified();
+        tokio::pin!(moved);
+        moved.as_mut().enable();
+        if replaced() {
+            return;
+        }
+        moved.await;
     }
 }
 

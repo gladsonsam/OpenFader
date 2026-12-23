@@ -71,6 +71,7 @@ class RubberKeySkin {
   ) => RubberKeySkin(
     fill: fill,
     text: text,
+    border: p.keyEdge(fill),
   );
 
   factory RubberKeySkin.resolve(
@@ -81,7 +82,7 @@ class RubberKeySkin {
     if (!on) return RubberKeySkin.off(p);
     return switch (tone) {
       ConsoleKeyTone.neutral ||
-      ConsoleKeyTone.accent => RubberKeySkin.filled(p, p.accent, p.onAccent),
+      ConsoleKeyTone.accent => RubberKeySkin.filled(p, p.accentFill, p.onAccent),
       ConsoleKeyTone.danger ||
       ConsoleKeyTone.mute => RubberKeySkin.filled(p, p.mute, p.onDanger),
       ConsoleKeyTone.solo => RubberKeySkin.filled(p, p.solo, p.onSolo),
@@ -265,11 +266,14 @@ class ConsoleKey extends StatelessWidget {
     }
     final visual =
         height ?? (section ? ConsoleSectionRow.heightOf(context) : size.height);
-    if (section && !on) {
-      skin = RubberKeySkin(
-        fill: p.well,
-        text: toggle ? p.mutedText : skin.text,
-      );
+    // The lines of its section already stand around it.
+    if (section) {
+      skin = on
+          ? RubberKeySkin(fill: skin.fill, text: skin.text)
+          : RubberKeySkin(
+              fill: p.sectionKey,
+              text: toggle ? p.mutedText : skin.text,
+            );
     }
     final radius = section ? BorderRadius.zero : AppDesign.actionCorners;
     final name = semanticLabel ?? label;
@@ -324,7 +328,7 @@ class ConsoleKey extends StatelessWidget {
                           skin,
                           disabledSkin: section
                               ? RubberKeySkin(
-                                  fill: p.well,
+                                  fill: p.rowSurface,
                                   text: p.disabledText,
                                 )
                               : skin.disabled(p),

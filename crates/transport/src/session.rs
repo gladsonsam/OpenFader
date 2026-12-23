@@ -8,11 +8,11 @@ use openfader_core::MeterFrame;
 use rosc::{OscMessage, OscType};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::UdpSocket;
-use tokio::sync::{broadcast, oneshot, Mutex};
+use tokio::sync::{broadcast, oneshot, Mutex, Notify};
 use tokio::task::JoinHandle;
 
 pub const DEFAULT_QUERY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -47,6 +47,21 @@ const QUERY_WINDOW: usize = 128;
 const QUERY_WINDOW_NEAR: usize = 16;
 /// The round trip in microseconds from which on the whole window is open.
 const QUERY_WINDOW_FAR: u64 = 80_000;
+/// Over a round trip of at least this many microseconds the window grows up to
+/// `QUERY_WINDOW_MOST` times while no more replies get lost than before.
+const QUERY_WINDOW_GROWS: u64 = 10_000;
+const QUERY_WINDOW_MOST: u32 = 4;
+/// What the whole window is divided into.
+const QUERY_WINDOW_PARTS: usize = QUERY_WINDOW * QUERY_WINDOW_MOST as usize;
+/// Replies that one decision about the window is based on.
+const PACE_SAMPLE: u32 = 200;
+/// The share of lost replies above the usual one that makes the window shrink.
+const PACE_LOSS: f32 = 0.05;
+/// Replies this much later than with the usual window make it shrink too. The
+/// mixer or the network has a queue then, and an edit would wait in it.
+const PACE_WAIT: u64 = 30_000;
+/// Decisions without growth after the window had to shrink.
+const PACE_REST: u32 = 10;
 
 /// Nothing confirms a keepalive, and changes made on the mixer are missed
 /// without it. So it is sent more than once when the mixer is heard again.
@@ -55,6 +70,9 @@ const KEEPALIVE_AGAIN: [Duration; 2] = [Duration::from_millis(100), Duration::fr
 struct ReadRetry {
     enabled: AtomicBool,
     window: tokio::sync::Semaphore,
+    /// How many times the usual window is open.
+    growth: AtomicU32,
+    pace: std::sync::Mutex<Pace>,
     /// Smoothed round trip in microseconds, 0 before the first reply.
     round_trip: AtomicU64,
     /// The round trip without the time a request waits in a busy mixer, 0
@@ -68,6 +86,25 @@ struct ReadRetry {
     late: std::sync::Mutex<HashMap<String, Late>>,
     /// Optional addresses that this mixer has answered.
     answered: std::sync::Mutex<HashSet<String>>,
+}
+
+/// What the last replies say about the size of the window.
+#[derive(Default)]
+struct Pace {
+    answered: u32,
+    repeated: u32,
+    /// Replies whose round trip is known, and the sum of those in microseconds.
+    timed: u32,
+    trips: u64,
+    /// Replies to reads that left before the last change.
+    skip: u32,
+    rest: u32,
+    /// A read had to wait for the window.
+    full: bool,
+    /// The share of lost replies with the usual window.
+    usual: Option<f32>,
+    /// The average round trip with the usual window, in microseconds.
+    usual_trip: Option<u64>,
 }
 
 /// An address that was read more than once.
@@ -110,7 +147,9 @@ impl Default for ReadRetry {
     fn default() -> Self {
         Self {
             enabled: AtomicBool::default(),
-            window: tokio::sync::Semaphore::new(QUERY_WINDOW),
+            window: tokio::sync::Semaphore::new(QUERY_WINDOW_PARTS),
+            growth: AtomicU32::new(1),
+            pace: Default::default(),
             round_trip: AtomicU64::default(),
             network_trip: AtomicU64::default(),
             heard: AtomicU64::default(),
@@ -142,7 +181,8 @@ impl ReadRetry {
     /// queue would get even more reads.
     fn observe_network(&self, sample: u64) {
         let old = self.network_trip.load(Ordering::Relaxed);
-        let quiet = QUERY_WINDOW - self.window.available_permits() <= QUERY_WINDOW / 8;
+        let used = QUERY_WINDOW_PARTS - self.window.available_permits();
+        let quiet = used * self.growth.load(Ordering::Relaxed) as usize <= QUERY_WINDOW_PARTS / 8;
         let next = if old == 0 || sample < old {
             sample
         } else if quiet {
@@ -179,6 +219,14 @@ impl ReadRetry {
         same
     }
 
+    /// A reply may still come. The next read of the address waits for it.
+    fn drain(&self, addr: &str) {
+        let due = std::time::Instant::now() + RETRY_DRAIN.max(self.interval());
+        let mut draining = self.draining.lock().unwrap();
+        draining.retain(|_, at| at.elapsed().is_zero());
+        draining.insert(addr.to_string(), due);
+    }
+
     /// After a write, the old value is a change again.
     fn wrote(&self, addr: &str) {
         if let Some(late) = self.late.lock().unwrap().get_mut(addr) {
@@ -186,11 +234,91 @@ impl ReadRetry {
         }
     }
 
-    /// The part of the window that one read takes.
-    fn share(&self) -> u32 {
+    /// How much smaller than the whole usual window it is on this network.
+    fn narrowing(&self) -> u32 {
         let most = (QUERY_WINDOW / QUERY_WINDOW_NEAR) as u64;
         let trip = self.network_trip.load(Ordering::Relaxed).max(1);
         (QUERY_WINDOW_FAR / trip).clamp(1, most) as u32
+    }
+
+    /// The part of the window that one read takes.
+    fn share(&self) -> u32 {
+        self.narrowing() * QUERY_WINDOW_MOST / self.growth.load(Ordering::Relaxed)
+    }
+
+    async fn enter(&self) -> Result<tokio::sync::SemaphorePermit<'_>, tokio::sync::AcquireError> {
+        let share = self.share();
+        if self.window.available_permits() < share as usize {
+            self.pace.lock().unwrap().full = true;
+        }
+        self.window.acquire_many(share).await
+    }
+
+    /// Count a read that ended. The window doubles while it is used up and
+    /// loses no more replies than usual, and halves when it loses more or when
+    /// they come later. `trip` is the round trip, where it is known.
+    fn paced(&self, repeated: bool, trip: Option<Duration>) {
+        let mut pace = self.pace.lock().unwrap();
+        let growth = self.growth.load(Ordering::Relaxed);
+        if self.network_trip.load(Ordering::Relaxed) < QUERY_WINDOW_GROWS {
+            if growth != 1 {
+                self.growth.store(1, Ordering::Relaxed);
+                *pace = Pace::default();
+            }
+            return;
+        }
+        if pace.skip > 0 {
+            pace.skip -= 1;
+            return;
+        }
+        pace.answered += 1;
+        pace.repeated += u32::from(repeated);
+        if let Some(trip) = trip {
+            pace.timed += 1;
+            pace.trips += trip.as_micros() as u64;
+        }
+        if pace.answered < PACE_SAMPLE {
+            return;
+        }
+        let lost = pace.repeated as f32 / pace.answered as f32;
+        let trip = pace.trips.checked_div(u64::from(pace.timed));
+        let full = std::mem::take(&mut pace.full);
+        pace.answered = 0;
+        pace.repeated = 0;
+        pace.timed = 0;
+        pace.trips = 0;
+        // Only the usual window shows that the network itself got worse. A
+        // better one shows at any size, such as after an interruption.
+        if growth == 1 {
+            pace.usual = Some(lost);
+            pace.usual_trip = trip.or(pace.usual_trip);
+        } else {
+            pace.usual = Some(pace.usual.map_or(lost, |usual| usual.min(lost)));
+            pace.usual_trip = match (pace.usual_trip, trip) {
+                (Some(usual), Some(trip)) => Some(usual.min(trip)),
+                (usual, trip) => usual.or(trip),
+            };
+        }
+        let loses = pace.usual.is_some_and(|usual| lost > usual + PACE_LOSS);
+        let waits = matches!(
+            (pace.usual_trip, trip),
+            (Some(usual), Some(trip)) if trip > usual + PACE_WAIT
+        );
+        let next = if growth > 1 && (loses || waits) {
+            pace.rest = PACE_REST;
+            growth / 2
+        } else if pace.rest > 0 {
+            pace.rest -= 1;
+            growth
+        } else if full {
+            (growth * 2).min(QUERY_WINDOW_MOST)
+        } else {
+            growth
+        };
+        if next != growth {
+            pace.skip = QUERY_WINDOW as u32 / self.narrowing() * growth;
+            self.growth.store(next, Ordering::Relaxed);
+        }
     }
 
     fn interval(&self) -> Duration {
@@ -209,15 +337,48 @@ impl ReadRetry {
 /// them. There, addresses take turns in lanes, so a health check does not queue
 /// behind every read of a fill.
 #[derive(Default)]
-struct QueryLocks(std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>);
+struct QueryLocks(std::sync::Mutex<HashMap<String, Arc<Lane>>>);
+
+#[derive(Default)]
+struct Lane {
+    turn: Arc<Mutex<()>>,
+    /// Edits that wait for this lane.
+    urgent: AtomicUsize,
+    wanted: Notify,
+}
+
+struct Urgent<'a>(&'a Lane);
+
+impl Drop for Urgent<'_> {
+    fn drop(&mut self) {
+        self.0.urgent.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl Lane {
+    async fn urgent(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.urgent.fetch_add(1, Ordering::AcqRel);
+        let _waiting = Urgent(self);
+        self.wanted.notify_waiters();
+        self.turn.clone().lock_owned().await
+    }
+
+    /// Ends when an edit waits for this lane.
+    async fn wanted(&self) {
+        let notified = self.wanted.notified();
+        if self.urgent.load(Ordering::Acquire) == 0 {
+            notified.await;
+        }
+    }
+}
 
 impl QueryLocks {
     /// Idle locks are dropped above this count.
     const IDLE_LIMIT: usize = 512;
     /// More than the window, or reads would wait for each other by chance.
-    const LANES: u64 = 256;
+    const LANES: u64 = 4096;
 
-    async fn lock(&self, addr: &str, lanes: bool) -> tokio::sync::OwnedMutexGuard<()> {
+    fn of(&self, addr: &str, lanes: bool) -> Arc<Lane> {
         use std::hash::{Hash, Hasher};
         let key = if lanes {
             let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -226,16 +387,29 @@ impl QueryLocks {
         } else {
             addr.to_string()
         };
-        let lock = {
-            let mut locks = self.0.lock().unwrap();
-            if locks.len() >= Self::IDLE_LIMIT && !locks.contains_key(&key) {
-                locks.retain(|_, lock| Arc::strong_count(lock) > 1);
-            }
-            locks.entry(key).or_default().clone()
-        };
-        lock.lock_owned().await
+        let mut locks = self.0.lock().unwrap();
+        if locks.len() >= Self::IDLE_LIMIT && !locks.contains_key(&key) {
+            locks.retain(|_, lane| Arc::strong_count(lane) > 1 || Arc::strong_count(&lane.turn) > 1);
+        }
+        locks.entry(key).or_default().clone()
     }
 }
+
+/// How a query behaves on a session that repeats lost reads.
+#[derive(Clone, Copy, PartialEq)]
+enum Asks {
+    /// It may change something, or the mixer may not know it.
+    Once,
+    Again,
+    /// Whether the mixer still answers. It stands in no queue, and every wait
+    /// counts towards its timeout.
+    Health,
+}
+
+type Turn<'a> = (
+    Option<tokio::sync::SemaphorePermit<'a>>,
+    tokio::sync::OwnedMutexGuard<()>,
+);
 
 #[derive(Clone, Debug)]
 pub struct KeepaliveConfig {
@@ -594,7 +768,12 @@ impl OscSession {
     /// How many reads may be under way now: more of them over a long round
     /// trip, for the same number per second.
     pub fn read_window(&self) -> usize {
-        QUERY_WINDOW / self.retry.share() as usize
+        QUERY_WINDOW / self.retry.narrowing() as usize
+    }
+
+    /// The same for a long row of reads: more while the network carries them.
+    pub fn load_window(&self) -> usize {
+        QUERY_WINDOW_PARTS / self.retry.share() as usize
     }
 
     /// Repeat unanswered reads for as long as the mixer is still heard.
@@ -763,12 +942,27 @@ impl OscSession {
         let any = ReplyPredicate::Shape(|_| true);
         let known = self.retry.answered.lock().unwrap().contains(addr);
         let (_, message) = self
-            .query_received(addr, vec![], timeout, any, known)
+            .query_received(addr, vec![], timeout, any, if known { Asks::Again } else { Asks::Once })
             .await?;
         if !known {
             self.retry.answered.lock().unwrap().insert(addr.to_string());
         }
         Ok(message)
+    }
+
+    /// Ask whether the mixer still answers. Other reads never hold this up: a
+    /// silent mixer fails within the timeout, however much is being read. While
+    /// other packets still arrive, a lost reply gets more time.
+    pub async fn query_health(
+        &self,
+        addr: &str,
+        timeout: Duration,
+        accepts: fn(&OscMessage) -> bool,
+    ) -> anyhow::Result<OscMessage> {
+        let accepts = ReplyPredicate::Shape(accepts);
+        self.query_received(addr, vec![], timeout, accepts, Asks::Health)
+            .await
+            .map(|(_, message)| message)
     }
 
     /// Query through interleaved same-address notifications using a wire-value
@@ -850,7 +1044,7 @@ impl OscSession {
         let accepts = ReplyPredicate::Shape(accepts);
         crate::edit::read(
             &self.silence,
-            self.query_received(addr, args, timeout, accepts, true),
+            self.query_received(addr, args, timeout, accepts, Asks::Again),
         )
         .await
         .map(|(_, message)| message)
@@ -863,10 +1057,10 @@ impl OscSession {
         timeout: Duration,
         accepts: ReplyPredicate,
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
-        let repeat = args.is_empty();
+        let asks = if args.is_empty() { Asks::Again } else { Asks::Once };
         crate::edit::read(
             &self.silence,
-            self.query_received(addr, args, timeout, accepts, repeat),
+            self.query_received(addr, args, timeout, accepts, asks),
         )
         .await
     }
@@ -877,21 +1071,35 @@ impl OscSession {
         args: Vec<OscType>,
         timeout: Duration,
         accepts: ReplyPredicate,
-        repeat: bool,
+        asks: Asks,
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
         let repeats = self.retry.enabled.load(Ordering::Relaxed);
-        let read = repeats && repeat;
+        let read = repeats && asks != Asks::Once;
+        let begun = std::time::Instant::now();
         let bytes = osc::encode_message(addr, args)?;
-        let _guard = self.query_locks.lock(addr, repeats).await;
+        // The few reads of an edit do not queue behind a load or a poll.
+        let background = asks == Asks::Again && read && crate::edit::current().is_none();
+        let (_slot, _guard) = if background {
+            self.background_turn(addr).await?
+        } else {
+            let turn = self.query_locks.of(addr, repeats);
+            let turn = turn.urgent();
+            let guard = if asks == Asks::Health {
+                self.in_time(begun, timeout, turn).await
+            } else {
+                Some(turn.await)
+            };
+            let Some(guard) = guard else {
+                anyhow::bail!("{addr}: timed out after {timeout:?}");
+            };
+            (None, guard)
+        };
         // A new read must not take the second reply to an older one.
         let due = self.retry.draining.lock().unwrap().remove(addr);
         if let Some(due) = due {
             tokio::time::sleep_until(due.into()).await;
         }
-        let _slot = match read {
-            true => Some(self.retry.window.acquire_many(self.retry.share()).await?),
-            false => None,
-        };
+        let begun = if asks == Asks::Health { begun } else { std::time::Instant::now() };
         let (tx, rx) = oneshot::channel();
         self.pending
             .lock()
@@ -903,7 +1111,12 @@ impl OscSession {
             return Err(error.into());
         }
         let reply = if read {
-            self.await_read(addr, &bytes, timeout, rx).await
+            let reply = self.await_read(addr, &bytes, begun, timeout, rx).await;
+            // One that ended for a newer move of the control was not lost.
+            if reply.is_none() && !crate::edit::replaced() {
+                self.retry.paced(true, None);
+            }
+            reply
         } else {
             tokio::time::timeout(timeout, rx).await.ok()
         };
@@ -918,41 +1131,94 @@ impl OscSession {
         }
     }
 
+    /// The address and a place in the window. A read that still waits for its
+    /// place gives the address to an edit, and keeps its position.
+    async fn background_turn(&self, addr: &str) -> anyhow::Result<Turn<'_>> {
+        let lane = self.query_locks.of(addr, true);
+        let mut guard = lane.turn.clone().lock_owned().await;
+        let slot = self.retry.enter();
+        tokio::pin!(slot);
+        loop {
+            tokio::select! {
+                biased;
+                _ = lane.wanted() => {
+                    drop(guard);
+                    guard = lane.turn.clone().lock_owned().await;
+                }
+                slot = &mut slot => return Ok((Some(slot?), guard)),
+            }
+        }
+    }
+
+    /// How long a read that began then may take. More when the mixer was heard
+    /// since, because then only its reply got lost.
+    fn read_limit(&self, begun: std::time::Instant, timeout: Duration) -> Duration {
+        let since = (begun - self.started).as_micros() as u64;
+        let heard = self.retry.heard.load(Ordering::Relaxed);
+        if heard > since {
+            timeout.max(RETRY_LIMIT)
+        } else if heard + RETRY_RECENT.as_micros() as u64 > since {
+            timeout.max(RETRY_RECENT)
+        } else {
+            timeout
+        }
+    }
+
+    async fn in_time<T>(
+        &self,
+        begun: std::time::Instant,
+        timeout: Duration,
+        wait: impl std::future::Future<Output = T>,
+    ) -> Option<T> {
+        tokio::pin!(wait);
+        loop {
+            let limit = self.read_limit(begun, timeout);
+            let left = limit.checked_sub(begun.elapsed()).filter(|d| !d.is_zero())?;
+            if let Ok(done) = tokio::time::timeout(left, &mut wait).await {
+                return Some(done);
+            }
+        }
+    }
+
     /// Wait for the reply to a read that was just sent, repeating the read.
     async fn await_read(
         &self,
         addr: &str,
         bytes: &[u8],
+        begun: std::time::Instant,
         timeout: Duration,
         mut rx: oneshot::Receiver<(std::time::Instant, OscMessage)>,
     ) -> Option<Result<(std::time::Instant, OscMessage), oneshot::error::RecvError>> {
         let sent = std::time::Instant::now();
-        let since = (sent - self.started).as_micros() as u64;
         let mut interval = self.retry.interval();
         let mut repeated = false;
         // A late reply to an earlier repeat would look like a very short trip.
         let unclear = self.retry.maybe_late(addr);
         loop {
-            let heard = self.retry.heard.load(Ordering::Relaxed);
-            let limit = if heard > since {
-                timeout.max(RETRY_LIMIT)
-            } else if heard + RETRY_RECENT.as_micros() as u64 > since {
-                timeout.max(RETRY_RECENT)
-            } else {
-                timeout
+            let limit = self.read_limit(begun, timeout);
+            let left = limit.checked_sub(begun.elapsed()).filter(|d| !d.is_zero())?;
+            let reply = tokio::select! {
+                biased;
+                reply = tokio::time::timeout(interval.min(left), &mut rx) => reply.ok(),
+                () = crate::edit::until_replaced(), if repeated => None,
             };
-            let left = limit.checked_sub(sent.elapsed()).filter(|d| !d.is_zero())?;
-            if let Ok(reply) = tokio::time::timeout(interval.min(left), &mut rx).await {
-                self.retry.observe(sent.elapsed(), repeated || unclear);
+            if let Some(reply) = reply {
+                let trip = sent.elapsed();
+                let unclear = repeated || unclear;
+                self.retry.observe(trip, unclear);
+                self.retry.paced(repeated, (!unclear).then_some(trip));
                 if repeated {
-                    let due = std::time::Instant::now() + RETRY_DRAIN.max(self.retry.interval());
-                    let mut draining = self.retry.draining.lock().unwrap();
-                    draining.retain(|_, at| at.elapsed().is_zero());
-                    draining.insert(addr.to_string(), due);
+                    self.retry.drain(addr);
                 }
                 return Some(reply);
             }
-            if sent.elapsed() < limit {
+            // Only the newest move of a control has to be confirmed. It waits
+            // for this read to end.
+            if crate::edit::replaced() {
+                self.retry.drain(addr);
+                return None;
+            }
+            if begun.elapsed() < limit {
                 {
                     let now = std::time::Instant::now();
                     let mut late = self.retry.late.lock().unwrap();

@@ -233,7 +233,7 @@ class _PanPainter extends CustomPainter {
     mixerBox(
       c,
       Offset.zero & s,
-      palette.well,
+      palette.rowSurface,
       radius: AppDesign.actionRadius,
       border: held ? palette.selectedLine : null,
     );
@@ -264,6 +264,7 @@ class _PanPainter extends CustomPainter {
       Rect.fromLTWH(x - knobWidth / 2, 5, knobWidth, 34),
       palette.panKnob,
       radius: 6,
+      border: palette.panKnobEdge,
     );
     for (var n = 0; n < 3; n++) {
       mixerBox(

@@ -17,7 +17,7 @@ pub fn input_planes<D: DynDriver + ?Sized>(drv: &D) -> Vec<RoutingPlaneCaps> {
             } else {
                 format!("input/{}", target.key)
             };
-            RoutingPlaneCaps {
+            RoutingPlaneCaps { shared_sources: false, source_groups: Vec::new(),
                 unavailable: None,
                 key: plane.clone(),
                 label: target.label.to_string(),
@@ -67,7 +67,7 @@ pub fn output_ids(planes: Vec<RoutingPlaneCaps>) -> Vec<String> {
 pub fn output_planes(planes: Vec<openfader_core::routing::OutputPlane>) -> Vec<RoutingPlaneCaps> {
     planes
         .into_iter()
-        .map(|p| RoutingPlaneCaps {
+        .map(|p| RoutingPlaneCaps { shared_sources: false, source_groups: Vec::new(),
             unavailable: None,
             key: p.key.into(),
             label: p.label.into(),

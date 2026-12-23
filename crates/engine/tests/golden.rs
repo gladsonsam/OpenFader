@@ -129,6 +129,7 @@ fn examples() -> Vec<(String, Value)> {
                 dynamics_meter_channels: None,
                 console_controls: false,
                 shown_first: false,
+                functions: None,
                 driver: "sim".to_string(),
                 params: vec![
                     openfader_engine::protocol::ParamDef {
@@ -168,6 +169,7 @@ fn examples() -> Vec<(String, Value)> {
                     params_scope: vec!["in".to_string()],
                     strip_keys: vec![],
                     connected: None,
+                    metered: None,
                 }],
                 meter_taps: vec![
                     "in".to_string(),

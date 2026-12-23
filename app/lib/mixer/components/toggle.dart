@@ -311,11 +311,15 @@ class MixerToggle extends StatelessWidget {
                   _mark(ConsolePalette.of(context), button),
               // One letter where the word does not fit.
               child: ConsoleFitText([label, ?short, ?initial],
-                  style: TextStyle(fontSize: fontSize),
+                  style: AppDesign.text(size: fontSize),
                   leastSize: AppDesign.caption))))));
 
   RubberKeySkin _sectionSkin(ConsolePalette p) => RubberKeySkin(
-      fill: on ? activeColor : p.well,
+      fill: on
+          ? activeColor
+          : onPressed == null
+          ? p.rowSurface
+          : p.sectionKey,
       text: on
           ? activeForeground
           : onPressed == null

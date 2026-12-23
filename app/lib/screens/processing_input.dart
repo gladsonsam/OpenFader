@@ -243,6 +243,23 @@ class _InputTab extends StatelessWidget {
     }
   }
 
+  Future<void> _editSourceName(BuildContext context) async {
+    final snapshot = store.sourceSettings;
+    if (snapshot == null || !snapshot.editable) return;
+    final name = await showConsoleTextInput(
+      context,
+      title: 'Name of ${snapshot.sourceLabel}',
+      fieldLabel: 'Source name',
+      confirmLabel: 'Apply',
+      initialValue: snapshot.name ?? '',
+      validate: (value) =>
+          utf8.encode(value).length > 16 ? 'Use at most 16 characters' : null,
+    );
+    if (name != null && name != snapshot.name && context.mounted) {
+      store.setSourceName(snapshot, name);
+    }
+  }
+
   Future<void> _editSources(BuildContext context) async {
     final current = _sameStrip(store);
     await showAnchoredPopover<void>(
@@ -400,7 +417,7 @@ class _InputTab extends StatelessWidget {
     final preampReasons = {
       if (store.paramApplies('gain')) ?gainReason,
       if (store.paramApplies('phantom')) ?phantomReason,
-      if (reading) 'Reading the preamp',
+      if (reading && store.paramApplies('gain')) 'Reading the preamp',
     };
     final trimLabel = store.paramMetadata('trim')?['label'];
     final pair = preampScope?.gainPair;
@@ -434,7 +451,9 @@ class _InputTab extends StatelessWidget {
           'insert_on',
           'insert_sel',
           'provider:insert_position',
+          'provider:post_insert_on',
         ].any(store.paramApplies);
+    final twoInserts = store.paramApplies('provider:post_insert_on');
     final hasSignalPath =
         store.hasDelay || store.paramApplies('delay_ms') || hasInsert;
     final hasAssignments =
@@ -537,6 +556,71 @@ class _InputTab extends StatelessWidget {
               label: 'Source mode',
               value: _choiceText(store, 'provider:input_mode', '–'),
             ),
+        ],
+        if (store.sourceSettings case final socket?) ...[
+          const SizedBox(height: AppDesign.spaceSm),
+          _ProcessingButton(
+            label: 'Source name',
+            detail: socket.name == null
+                ? '–'
+                : socket.name!.isEmpty
+                ? 'No name'
+                : socket.name!,
+            semanticsLabel: 'Edit shared source name',
+            onTap: socket.editable && socket.name != null
+                ? () => _editSourceName(context)
+                : null,
+          ),
+          const SizedBox(height: AppDesign.spaceSm),
+          Row(
+            children: [
+              Expanded(
+                child: ConsoleText(
+                  'Source color',
+                  role: ConsoleTextRole.body,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: AppDesign.spaceSm),
+              Flexible(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: ConsoleSelect<double?>(
+                    label: 'Source color',
+                    value: socket.color,
+                    displayLabel: socket.color == null
+                        ? '–'
+                        : socket.colors
+                                  .where((choice) => choice.$1 == socket.color)
+                                  .firstOrNull
+                                  ?.$2 ??
+                              'Color ${socket.color!.toInt()}',
+                    options: socket.colors,
+                    onChanged: socket.editable && socket.color != null
+                        ? (color) {
+                            if (color != null) {
+                              store.setSourceColor(socket, color);
+                            }
+                          }
+                        : null,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppDesign.spaceSm),
+          _InputToggleRow(
+            label: 'Source mute',
+            value: socket.muted == true ? 'On' : 'Off',
+            active: socket.muted == true,
+            enabled: socket.editable && socket.muted != null,
+            onTap: () => store.setSourceMuted(socket, socket.muted != true),
+          ),
+        ],
+        if (store.paramApplies('provider:source_link')) ...[
+          const SizedBox(height: AppDesign.spaceSm),
+          onOffRow('provider:source_link', 'Follow source name'),
         ],
         if (store.paramApplies('provider:source_auto')) ...[
           const SizedBox(height: 8),
@@ -748,17 +832,25 @@ class _InputTab extends StatelessWidget {
           ),
         // Provider-labelled simple insert controls supplement the richer surface.
         if (store.inputInserts.isEmpty && store.paramApplies('insert_on')) ...[
-          onOffRow('insert_on', 'Insert'),
+          onOffRow('insert_on', twoInserts ? 'Pre insert' : 'Insert'),
           if (store.paramApplies('insert_sel') ||
               store.paramApplies('provider:insert_position'))
             const SizedBox(height: 8),
         ],
         if (store.inputInserts.isEmpty)
           for (final (leaf, label) in [
-            ('insert_sel', 'Insert source'),
+            ('insert_sel', twoInserts ? 'Pre insert effect' : 'Insert source'),
             ('provider:insert_position', 'Insert position'),
+            ('provider:post_insert_on', 'Post insert'),
+            ('provider:post_insert_mode', 'Post insert use'),
+            ('provider:post_insert_sel', 'Post insert effect'),
           ])
-            if (store.paramApplies(leaf) &&
+            if (leaf == 'provider:post_insert_on') ...[
+              if (twoInserts) ...[
+                onOffRow(leaf, label),
+                const SizedBox(height: 8),
+              ],
+            ] else if (store.paramApplies(leaf) &&
                 parameterChoices(store.paramMetadata(leaf)).isNotEmpty) ...[
               _ParameterChoices(
                 store: store,

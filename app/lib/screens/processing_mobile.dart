@@ -25,7 +25,7 @@ class _PhoneNavPreview extends StatelessWidget {
   Widget _preview(BuildContext context) => tab == ChannelTab.eq
       ? CustomPaint(
           size: Size.infinite,
-          painter: _EqPreviewPainter(store.eq, ConsolePalette.of(context)))
+          painter: _EqPreviewPainter(store.eq, ConsolePalette.of(context).display))
       : CustomPaint(
           size: Size.infinite,
           painter: _PhoneOverviewPainter(
@@ -101,12 +101,12 @@ class _PhoneOverviewPainter extends CustomPainter {
       }
       if (phantom case final on?) {
         text('48V', const Offset(51, 85), 20,
-            on ? palette.phantom : palette.mutedText);
+            on ? palette.phantom : palette.offMark);
       }
       if (invert case final inverted?) {
         final center = Offset(phantom == null ? 75 : 113, gain == null ? 60 : 85);
         box(Rect.fromCenter(center: center, width: 40, height: 34),
-            palette.chip, radius: 10);
+            inverted ? palette.chipOn : palette.chip, radius: 10);
         text('Ø', center, 22, inverted ? palette.accent : palette.mutedText);
       }
     } else {
@@ -140,7 +140,7 @@ class _PhoneOverviewPainter extends CustomPainter {
             ..strokeWidth = 5
             ..strokeCap = StrokeCap.round
             ..strokeJoin = StrokeJoin.round);
-      box(const Rect.fromLTWH(124, 10, 18, 100), palette.well,
+      box(const Rect.fromLTWH(124, 10, 18, 100), palette.groove(palette.well),
           edge: palette.lineCtl);
       final amount = (-(reduction ?? 0) / 20).clamp(0.0, 1.0);
       if (amount > 0) {

@@ -392,7 +392,10 @@ class _PagesTab extends StatelessWidget {
                 child: Icon(
                   page.color == null ? Icons.palette_outlined : Icons.palette,
                   size: AppDesign.iconSize,
-                  color: mixerPageColor(palette, page),
+                  color: switch (mixerPageColor(palette, page)) {
+                    final color? => palette.readable(color),
+                    null => null,
+                  },
                 ),
               ),
             ),
@@ -660,7 +663,13 @@ class _BarsTab extends StatelessWidget {
   final MixerController controller;
   final LayoutGestures gestures;
   final Map<BarItem, String> unavailable;
-  const _BarsTab(this.controller, this.gestures, this.unavailable);
+  final Set<BarItem> absent;
+  const _BarsTab(
+    this.controller,
+    this.gestures,
+    this.unavailable,
+    this.absent,
+  );
 
   Future<void> _pin(BuildContext anchor) async {
     final pins = controller.surface.pins;
@@ -732,7 +741,7 @@ class _BarsTab extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: AppDesign.spaceXs),
-        _BarZones(controller, gestures, unavailable),
+        _BarZones(controller, gestures, unavailable, absent),
         const SizedBox(height: AppDesign.spaceMd),
         _SurfacePicture(controller, gestures),
         const _Heading('Meters of all channels'),
@@ -1081,7 +1090,7 @@ class _SurfacePictureState extends State<_SurfacePicture> {
             Expanded(
               child: Container(
                 height: AppDesign.spaceXs + i * 5 % 9,
-                color: palette.meterGreen,
+                color: palette.readable(palette.meterGreen),
               ),
             ),
         ],

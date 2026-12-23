@@ -22,10 +22,22 @@ pub const ROUTING_GROUPS: &[(&str, &str, u8)] = &[
     ("AES", "AES/EBU", 2),
     ("USR", "User signals", 48),
     ("OSC", "Oscillator", 2),
-    ("BUS", "Bus", 16),
-    ("MAIN", "Main", 4),
-    ("MTX", "Matrix", 8),
+    // Left and right of these have a number each.
+    ("BUS", "Bus", 32),
+    ("MAIN", "Main", 8),
+    ("MTX", "Matrix", 16),
 ];
+
+/// Names for the numbers of a source group that counts left and right.
+pub fn side_names(group: &str, label: &str, count: usize) -> Vec<String> {
+    if !matches!(group, "BUS" | "MAIN" | "MTX") {
+        return Vec::new();
+    }
+    (0..count)
+        .map(|n| format!("{label} {} {}", n / 2 + 1, ["L", "R"][n % 2]))
+        .collect()
+}
+
 /// Numeric source: group position times 1000 plus the socket.
 fn source_number(label: &str) -> anyhow::Result<f32> {
     if label == "-" {

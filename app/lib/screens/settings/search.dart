@@ -125,6 +125,7 @@ List<_Found> _findSettings(String query, SettingsStore store, bool desktop) {
             (row != 'Go back to previous layout' ||
                 store.layouts.hasPrevious) &&
             (row != 'Earlier layouts' || store.layouts.backups.isNotEmpty) &&
+            (row != 'Stored LAN settings' || store.storedLan.lanOffered) &&
             (row != 'Exclusive solo' || store.exclusiveSoloScope != null))
           (section: section, row: row, words: words),
       // What this mixer itself can set.
