@@ -198,21 +198,22 @@ impl OfflineDesk {
         }
     }
 
-    fn write(&self, strip: StripId, param: &str, value: ParamValue) -> anyhow::Result<()> {
+    /// Whether a strip can have this value, as far as this model tells.
+    fn check(&self, strip: StripId, param: &str, value: &ParamValue) -> anyhow::Result<&ParamDef> {
         let (def, family) = self.def(strip, param)?;
         anyhow::ensure!(
             !self.plan.param_read_only(def.id),
             "{param} cannot be changed"
         );
-        self.registry.validate(def.id, &value)?;
+        self.registry.validate(def.id, value)?;
         if let ParamValue::Float(number) = value {
             let (min, max) = self.range(def, family);
             anyhow::ensure!(
-                (min..=max).contains(&number),
+                (min..=max).contains(number),
                 "{param} {number} out of range {min}..={max}"
             );
         }
-        if let (ParamValue::Text(text), Some(rules)) = (&value, self.plan.param_text_rules(def.id))
+        if let (ParamValue::Text(text), Some(rules)) = (value, self.plan.param_text_rules(def.id))
         {
             anyhow::ensure!(
                 rules.max_utf8_bytes.is_none_or(|max| text.len() <= max),
@@ -220,6 +221,69 @@ impl OfflineDesk {
                 self.model.label
             );
         }
+        Ok(def)
+    }
+
+    /// The work without what a file can say but this model cannot have.
+    /// Returns the places of what is left out.
+    pub fn sound(&self, mut work: OfflineWork) -> (OfflineWork, Vec<OfflineKey>, Vec<u8>) {
+        let mut keys = std::collections::BTreeSet::new();
+        let mut slots = std::collections::BTreeSet::new();
+        for values in [&mut work.taken, &mut work.edited] {
+            values.params.retain(|(strip, id), value| {
+                let strip = StripId(*strip);
+                // A mixer can answer with a rounded end of the range.
+                if let (ParamValue::Float(number), Ok((def, family))) =
+                    (&mut *value, self.def(strip, id)) {
+                    let (min, max) = self.range(def, family);
+                    let end = number.clamp(min, max.max(min));
+                    if (*number - end).abs() <= (max - min).abs() * 1e-3 {
+                        *number = end;
+                    }
+                }
+                // What only decides about others is known, but never sent.
+                let kept = self.plan.param_read_only(id) && self.def(strip, id).is_ok()
+                    || self.check(strip, id, value).is_ok();
+                if !kept {
+                    keys.insert((strip.0, id.clone()));
+                }
+                kept
+            });
+            values.effects.retain(|slot, effect| {
+                let caps = self.effect_named(*slot, &effect.fx_type);
+                let kept = caps.is_some_and(|caps| {
+                    effect.params.iter().all(|(id, value)| {
+                        (0. ..=1.).contains(value) && caps.params.iter().any(|param| param.id == *id)
+                    })
+                });
+                if !kept {
+                    slots.insert(*slot);
+                }
+                kept
+            });
+        }
+        (work, keys.into_iter().collect(), slots.into_iter().collect())
+    }
+
+    /// What to call a strip and a setting of this model.
+    pub fn strip_label(&self, strip: u16) -> Option<String> {
+        let at = usize::from(strip);
+        let family = self.families.iter().find(|family| family.contains(at))?;
+        Some(match family.count {
+            1 => family.name_prefix.to_string(),
+            _ => format!("{} {}", family.name_prefix, at - family.first + 1),
+        })
+    }
+
+    pub fn param_label(&self, param: &str) -> Option<String> {
+        let own = self.plan.param_label_overrides();
+        let own = own.into_iter().find(|(id, _)| *id == param);
+        own.map(|(_, label)| label)
+            .or_else(|| Some(self.registry.find(param)?.label.to_string()))
+    }
+
+    fn write(&self, strip: StripId, param: &str, value: ParamValue) -> anyhow::Result<()> {
+        let def = self.check(strip, param, &value)?;
         let mut work = self.work.lock().unwrap();
         // The same switch under a second name moves with it.
         for &other in self.plan.param_dependents(def.id) {
@@ -582,6 +646,7 @@ impl_dyn_driver!(OfflineDesk {
     // ---- FX ----
     fn fx_flavor(&self) -> FxFlavor { self.plan.fx_flavor() }
     fn fx_slot_count(&self) -> usize { self.plan.fx_slot_count() }
+    fn fx_return_strips(&self, slot: u8) -> Vec<String> { self.plan.fx_return_strips(slot) }
     fn fx_type_caps(&self) -> Vec<crate::protocol::FxTypeCaps> {
         // The key that takes an effect out needs the strips it is used on.
         self.effects.iter().cloned().map(|mut effect| {

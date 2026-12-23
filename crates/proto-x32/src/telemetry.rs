@@ -180,6 +180,17 @@ impl Telemetry {
 /// Effect slots, each with a stereo input and a stereo output meter.
 const FX_SLOTS: u8 = 8;
 
+/// The first four effects come back on two strips each, left and right.
+pub fn fx_return_strips(slot: u8) -> Vec<String> {
+    let slot = u16::from(slot);
+    match slot {
+        1..=4 => [2 * slot - 1, 2 * slot]
+            .map(|strip| openfader_core::strip_key("fxrtn", strip))
+            .into(),
+        _ => Vec::new(),
+    }
+}
+
 /// The name of an effect, which its meters start with.
 pub fn fx_target(slot: u8) -> Option<String> {
     (1..=FX_SLOTS)

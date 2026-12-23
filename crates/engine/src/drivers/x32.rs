@@ -390,6 +390,9 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
     fn fx_flavor(&self) -> FxFlavor { FxFlavor::Numbered }
     fn fx_slot_count(&self) -> usize { 8 }
+    fn fx_return_strips(&self, slot: u8) -> Vec<String> {
+        openfader_proto_x32::fx_return_strips(slot)
+    }
     fn fx_control_target(&self, slot: u8) -> Option<String> {
         openfader_proto_x32::fx_target(slot)
     }

@@ -694,6 +694,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn fx_slot_count(&self) -> usize {
         usize::from(openfader_proto_xair::fx::SLOT_MAX)
     }
+    fn fx_return_strips(&self, slot: u8) -> Vec<String> {
+        self.fx_return_targets().filter(|(at, _)| *at == slot).map(|(_, key)| key).collect()
+    }
     fn fx_control_target(&self, slot: u8) -> Option<String> {
         self.fx_slot_target(slot)
     }

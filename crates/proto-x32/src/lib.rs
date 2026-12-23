@@ -30,7 +30,7 @@ pub(crate) mod telemetry;
 pub use addrs::{X32_STRIPS, X32_TOPOLOGY};
 pub use driver::send_level_agrees;
 pub use stereo_link::STEREO_PAIRS;
-pub use telemetry::fx_target;
+pub use telemetry::{fx_return_strips, fx_target};
 
 use lifecycle::Link;
 use openfader_core::ParamUpdate;

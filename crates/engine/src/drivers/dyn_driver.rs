@@ -1413,6 +1413,10 @@ pub trait DynDriver: Send + Sync {
     fn fx_slot_count(&self) -> usize {
         0
     }
+    /// Keys of the strips that always bring back the sound of this effect.
+    fn fx_return_strips(&self, _slot: u8) -> Vec<String> {
+        Vec::new()
+    }
     /// Explicit association for supplemental controls on a numbered rack.
     fn fx_control_target(&self, _slot: u8) -> Option<String> {
         None
