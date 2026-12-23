@@ -1060,6 +1060,9 @@ class EngineState {
     });
   }
 
+  /// The mixer is about to be gone, and no level may stay as if it were live.
+  void dropMeterSamples() => _clearMeterSamples();
+
   void _clearMeterSamples() {
     meters = [];
     taps.clear();

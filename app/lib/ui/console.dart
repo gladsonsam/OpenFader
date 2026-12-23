@@ -12,6 +12,7 @@ export 'controls/console_check_row.dart';
 export 'controls/console_drag_area.dart';
 export 'controls/console_field_row.dart';
 export 'controls/console_focus.dart';
+export 'controls/console_focus_area.dart';
 export 'controls/console_key.dart';
 export 'controls/console_action_group.dart';
 export 'controls/console_icon_button.dart';

@@ -25,6 +25,7 @@ import 'button_targets.dart';
 import 'closed_keys.dart';
 import 'control_notices.dart';
 import 'fx_store.dart';
+import 'held_page.dart';
 import 'scenes_store.dart';
 import 'shell.dart';
 import 'undo_keys.dart';
@@ -87,6 +88,10 @@ class _PageWindowShellState extends State<PageWindowShell>
   late final SharedSelection _sharedSelection;
   late final UndoKeys _undoKeys;
   final _pointers = HeldPointers();
+
+  /// The page as it was, while the mixer is away.
+  final _hold = PageHold();
+  static const _place = 'mixer';
   Timer? _loop;
   String _title = '';
 
@@ -105,6 +110,7 @@ class _PageWindowShellState extends State<PageWindowShell>
     )..addListener(_showTitle);
     _sharedSelection = SharedSelection(store, _mixer, away: () => false);
     store.fingersDown = () => _pointers.any;
+    store.beforeLoss = _holdPage;
     _undoKeys = UndoKeys(
       store,
       allowed: () =>
@@ -126,6 +132,8 @@ class _PageWindowShellState extends State<PageWindowShell>
     PrefsService.instance.removeListener(_onPrefs);
     WidgetsBinding.instance.removeObserver(this);
     widget.store.fingersDown = null;
+    widget.store.beforeLoss = null;
+    _hold.dispose();
     _undoKeys.dispose();
     _pointers.dispose();
     _sharedSelection.dispose();
@@ -201,10 +209,35 @@ class _PageWindowShellState extends State<PageWindowShell>
     try {
       unawaited(_tellQuiet());
       await widget.store.pollMeters();
-      if (mounted) _fx.syncMeters();
+      if (!mounted) return;
+      _fx.syncMeters();
+      if (_hold.follow(
+        widget.store.engine,
+        live: (_) => !_away,
+        gone: widget.store.engine.linkState == 'offline',
+        changed: () {
+          if (mounted) setState(() {});
+        },
+      )) {
+        setState(() {});
+      }
     } catch (_) {
       // The next one tries again.
     }
+  }
+
+  /// There is no mixer, or it is back and its page would be half empty.
+  bool get _away {
+    final engine = widget.store.engine;
+    return engine.strips.isEmpty ||
+        !engine.connected && engine.driver != 'sim' ||
+        _hold.waits(engine, _place);
+  }
+
+  Future<void> _holdPage() async {
+    await _hold.take(_away ? null : _place, widget.store.engine);
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _pointers.release());
   }
 
   void _showTitle() {
@@ -262,18 +295,29 @@ class _PageWindowShellState extends State<PageWindowShell>
   }
 
   Widget _toolbar({bool side = false}) => ConsoleBarCover(
-    cover: SceneRecallBar(store: _scenes, showSuccess: false),
-    child: ListenableBuilder(
-      listenable: Listenable.merge([_mixer, _fx]),
-      builder: (context, _) => MixerToolbar(
-        controller: _mixer,
-        side: side,
-        compact:
-            MediaQuery.sizeOf(context).width <
-            AppDesign.compactToolbarBreakpoint,
-        actions: _actions(context),
-        onHome: () => _ask(null),
-        homeLabel: 'Main window',
+    cover: _away
+        ? LinkLostBar(
+            stopped: const {
+              'offline',
+              'disconnected',
+            }.contains(widget.store.engine.linkState),
+            onConnections: () => _ask('connect'),
+          )
+        : SceneRecallBar(store: _scenes, showSuccess: false),
+    child: ConsoleFocusArea(
+      place: ConsoleAreaPlace.bar,
+      child: ListenableBuilder(
+        listenable: Listenable.merge([_mixer, _fx]),
+        builder: (context, _) => MixerToolbar(
+          controller: _mixer,
+          side: side,
+          compact:
+              MediaQuery.sizeOf(context).width <
+              AppDesign.compactToolbarBreakpoint,
+          actions: _actions(context),
+          onHome: () => _ask(null),
+          homeLabel: 'Main window',
+        ),
       ),
     ),
   );
@@ -286,9 +330,8 @@ class _PageWindowShellState extends State<PageWindowShell>
     child: ListenableBuilder(
       listenable: widget.store,
       builder: (context, _) {
-        final engine = widget.store.engine;
-        if (engine.strips.isEmpty ||
-            !engine.connected && engine.driver != 'sim') {
+        final away = _away;
+        if (away && !_hold.has(context, _place)) {
           return const U4Shell(
             header: SizedBox.shrink(),
             child: Center(
@@ -303,13 +346,19 @@ class _PageWindowShellState extends State<PageWindowShell>
         return U4Shell(
           header: side ? const SizedBox.shrink() : _toolbar(),
           bottomSafeArea: false,
-          child: MixerPage(
-            controller: _mixer,
-            embedded: true,
-            sideToolbar: side ? _toolbar(side: true) : null,
-            onHome: () => _ask(null),
-            onNavigate: _navigate,
-            bar: _actions(context),
+          child: _hold.over(
+            context,
+            _place,
+            name: 'Mixer',
+            waiting: away,
+            child: () => MixerPage(
+              controller: _mixer,
+              embedded: true,
+              sideToolbar: side ? _toolbar(side: true) : null,
+              onHome: () => _ask(null),
+              onNavigate: _navigate,
+              bar: _actions(context),
+            ),
           ),
         );
       },

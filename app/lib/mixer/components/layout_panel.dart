@@ -172,7 +172,7 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
       onPressed: edit.stopPointing,
       child: const Icon(Icons.close),
     );
-    final undoPoint = step('Undo', Icons.undo, edit.canUndoPoint, edit.undo);
+    final undoPoint = step('Undo', Icons.undo, edit.canUndo, edit.undo);
     final list = Builder(
       builder: (anchor) => ConsoleIconButton(
         label: 'Choose from a list',

@@ -367,17 +367,20 @@ class PersonalMixPage extends StatelessWidget {
     }
     return Column(
       children: [
-        MixerBarFrame(
-          compact:
-              MediaQuery.sizeOf(context).width <
-              AppDesign.compactToolbarBreakpoint,
-          onHome: onLeave,
-          homeLabel: 'Leave mix',
-          readout: readout,
-          actions: [
-            ...tools,
-            MixerSettingsButton(onPressed: onSettings),
-          ],
+        ConsoleFocusArea(
+          place: ConsoleAreaPlace.bar,
+          child: MixerBarFrame(
+            compact:
+                MediaQuery.sizeOf(context).width <
+                AppDesign.compactToolbarBreakpoint,
+            onHome: onLeave,
+            homeLabel: 'Leave mix',
+            readout: readout,
+            actions: [
+              ...tools,
+              MixerSettingsButton(onPressed: onSettings),
+            ],
+          ),
         ),
         Expanded(child: child),
       ],

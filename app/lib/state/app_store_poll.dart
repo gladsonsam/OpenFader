@@ -6,6 +6,7 @@ part of 'app_store.dart';
 abstract interface class _AppStorePollContract {
   Future<void> pollMeters();
   void Function(Map<String, dynamic> frame)? get onFrame;
+  Future<void> Function()? get beforeLoss;
 }
 
 mixin _AppStorePoll on _AppStoreContext {
@@ -28,6 +29,18 @@ mixin _AppStorePoll on _AppStoreContext {
       rethrow;
     } finally {
       _polling = false;
+    }
+  }
+
+  /// The mixer went away by itself.
+  static bool _losesLink(Object frame) {
+    if (frame is! String || !frame.contains('"link"')) return false;
+    try {
+      final e = jsonDecode(frame);
+      return e is Map && e['type'] == 'link' &&
+          const {'reconnecting', 'disconnected'}.contains(e['state']);
+    } on FormatException {
+      return false;
     }
   }
 
@@ -248,6 +261,16 @@ mixin _AppStorePoll on _AppStoreContext {
     final touchedEq = <(int, String)>{};
     final touchedValues = <(int, String)>{};
     final transport = _api;
+    if (beforeLoss case final before?
+        when engine.connected &&
+            engine.driver != 'sim' &&
+            (transport is SessionEngineApi &&
+                    _hostSession != null &&
+                    transport.polledSession != _hostSession ||
+                frames.any(_losesLink))) {
+      _emptyMeters();
+      await before();
+    }
     if (transport is SessionEngineApi &&
         transport.polledSession != _hostSession) {
       final replacement = _hostSession != null;

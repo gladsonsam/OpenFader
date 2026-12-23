@@ -21,7 +21,7 @@ Tap **Tools**, then **Settings**. On a tablet or computer the gear in the top ba
 
 ## Layouts
 
-The layouts are in **Mixes & backups**. The keys there save and bring back whole layouts.
+The layouts are in **Mixes & layouts**. The keys there save and bring back whole layouts.
 
 - **Setups:** keep several layouts by name, for example one per person or venue.
 - **Save to a file**, **Share** and **Open a file:** take a layout to another device.
@@ -36,15 +36,17 @@ Settings that live on the connected mixer, such as clock rate, USB audio channel
 
 Changes here affect the mixer itself. Mute the main output before you change the sample rate.
 
-## Mixes & backups
+## Mixes & layouts
 
 Local mixes are mix files stored on this device. Add one with **Import mix**, and use the export button on a mix to share it. Nothing in this section sends anything to the mixer.
+
+Turn on **Back up changes automatically** to keep a copy of your local mixes on this device as you work.
+
+## Backup
 
 **Export backup** saves local mixes, shows, local snapshots, layouts and presets to one file. Open the mixer first to include its layouts. The file has no passcodes, join codes or network addresses in it.
 
 **Import backup** shows what is in the file. Choose what to add. Nothing is replaced: if a name is already in use, the added one gets a number. Layouts are added under **Setups**.
-
-Turn on **Back up changes automatically** to keep a copy of your local mixes on this device as you work. It does not include the rest.
 
 ## Access limits
 

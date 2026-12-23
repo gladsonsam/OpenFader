@@ -17,7 +17,6 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   }
 
   String? _show;
-  bool _newShow = false;
   bool _busy = false;
   int _runId = 0;
   int _surfaceRevision = 0;
@@ -32,7 +31,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
 
   Object get _mixer => (engine.session, engine.syncEpoch, engine.driver,
       engine.clientId, app.controlAccessEpoch);
-  Object get _context => (engine.session, _show, _newShow);
+  Object get _context => (engine.session, _show);
   bool get _canRun => !isDisposed && !_busy && !nativeBusy && online && app.libraryWritable;
 
   @override
@@ -368,16 +367,35 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   }
 
   @override
-  void protect(Set<String> keys, Object captured) {
-    final selected = show;
-    if (selected == null || !validateActionContext(captured)) return;
+  Object? get protectedShow => switch (show) {
+        final name? => (name: name, mixer: _mixer),
+        null => null,
+      };
+
+  @override
+  void protect(Map<String, bool> changes, Object show) {
+    if (isDisposed || show is! ({String name, Object mixer})) return;
+    if (show.mixer != _mixer) {
+      return _tell('The connection changed. Nothing was saved.');
+    }
+    if (!engine.shows.containsKey(show.name)) {
+      return _tell('“${show.name}” is gone. Nothing was saved.');
+    }
+    if (!_canRun) return _tell('The library is busy. Nothing was saved.');
+    final before = engine.protectedStrips[show.name] ?? const <String>{};
+    final keys = {
+      ...before.where((key) => changes[key] != false),
+      for (final MapEntry(:key, value: on) in changes.entries)
+        if (on) key,
+    };
+    if (keys.length == before.length && keys.containsAll(before)) return;
     final here = {for (final strip in engine.strips) strip.key};
     unawaited(_mutate(
-        LocalLibraryAction.protect(selected, [
+        LocalLibraryAction.protect(show.name, [
           for (final strip in engine.strips)
             if (keys.contains(strip.key)) strip.key,
           // Those of another mixer stay in the show.
-          for (final key in engine.protectedStrips[selected] ?? const <String>{})
+          for (final key in keys)
             if (!here.contains(key)) key,
         ])));
   }
@@ -426,11 +444,9 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   }
 
   @override
-  String? get show => _newShow
-      ? null
-      : engine.shows.containsKey(_show)
-          ? _show
-          : engine.shows.keys.firstOrNull;
+  String? get show => engine.shows.containsKey(_show)
+      ? _show
+      : engine.shows.keys.firstOrNull;
 
   // Each shows event already includes all scene names. Switching between
   // these lists neither queries the mixer nor grants permission to recall.
@@ -556,15 +572,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
         !engine.shows.containsKey(show)) {
       return;
     }
-    _newShow = false;
     _show = show;
-    notifyListeners();
-  }
-
-  @override
-  void beginShow() {
-    if (isDisposed || _busy) return;
-    _newShow = true;
     notifyListeners();
   }
 
@@ -573,13 +581,11 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
       engine.shows[inShow]?.contains(name) ?? false;
 
   @override
-  void captureShow(String name) {
+  void captureShow(String name, {required String inShow}) {
     name = name.trim();
-    if (!_canRun || name.isEmpty) return;
-    final selected = show ?? name;
-    _newShow = false;
-    _show = selected;
-    unawaited(_mutate(LocalLibraryAction.capture(selected, name)));
+    if (!_canRun || name.isEmpty || inShow.isEmpty) return;
+    _show = inShow;
+    unawaited(_mutate(LocalLibraryAction.capture(inShow, name)));
   }
 
   @override

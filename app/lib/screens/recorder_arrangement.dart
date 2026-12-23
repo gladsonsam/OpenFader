@@ -95,6 +95,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   }
 
   void _mixTrack(int track, {required bool solo}) {
+    if (!mounted) return;
     final take = widget.previewTakeId;
     if (take == null || !_canMix || !widget.store.connected) return;
     _changeMix(
@@ -109,6 +110,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   }
 
   void _hearAll() {
+    if (!mounted) return;
     final take = widget.previewTakeId;
     if (take == null || !_canMix || !widget.store.connected) return;
     _changeMix(() {
@@ -123,6 +125,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
 
   /// Also called when the recorder is done with something else.
   Future<void> _sendMix() async {
+    // A tap from before the connection was lost does nothing after it.
+    if (_mixTaps.isNotEmpty && !widget.store.connected) {
+      _changeMix(_mixTaps.clear);
+    }
     if (_sendingMix) return;
     _sendingMix = true;
     try {
@@ -141,7 +147,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
         if (!mounted) return;
         // The page tells what went wrong.
         _changeMix(
-          () => store.error == null ? _mixTaps.removeAt(0) : _mixTaps.clear(),
+          () => store.error == null ? _mixTaps.remove(tap) : _mixTaps.clear(),
         );
       }
     } finally {
@@ -151,10 +157,19 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
 
   /// Where the keys want the take to play, until the recorder is there.
   double? _seekTo;
+  Object? _seekTake;
   bool _seeking = false;
 
   /// Keys come faster than the recorder answers: only the last place counts.
   Future<void> _sendSeek() async {
+    final state = widget.store.state;
+    if (_seekTo != null &&
+        (!widget.store.connected ||
+            state['selected_take_id'] != _seekTake ||
+            // Playback was left before the recorder had time for it.
+            !'${state['input_mode']}'.toLowerCase().contains('soundcheck'))) {
+      setState(() => _seekTo = null);
+    }
     if (_seeking || _seekTo == null) return;
     _seeking = true;
     try {
@@ -162,9 +177,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
         final to = _seekTo;
         if (to == null) return;
         final store = widget.store;
-        if (store.connected) {
-          await store.command('seek', {'position_frames': to.round()});
-        }
+        await store.command('seek', {'position_frames': to.round()});
         if (!mounted) return;
         if (_seekTo == to || store.error != null || !store.connected) {
           setState(() => _seekTo = null);
@@ -179,7 +192,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   void _seekByKey(double at, double frames) {
     if (!widget.store.connected) return;
     final to = at.clamp(0.0, frames);
-    setState(() => _seekTo = to);
+    setState(() {
+      _seekTo = to;
+      _seekTake = widget.store.state['selected_take_id'];
+    });
     _scrollAfterLayout((position) {
       final x =
           to / frames * (position.maxScrollExtent + position.viewportDimension);
@@ -197,21 +213,34 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   }
 
   void _openMix(BuildContext lane, int track, String title) {
+    final take = widget.previewTakeId;
     showAnchoredPopover<void>(
       lane,
       width: AppDesign.touchTarget * 6,
       (_) => ListenableBuilder(
         listenable: Listenable.merge([widget.store, _mixShown]),
-        builder: (context, _) => _TrackMixPanel(
-          title: title,
-          muted: _mixed(false).contains(track),
-          solo: _mixed(true).contains(track),
-          onMute: () => _mixTrack(track, solo: false),
-          onSolo: () => _mixTrack(track, solo: true),
-          onAll: _mixed(false).isEmpty && _mixed(true).isEmpty
-              ? null
-              : _hearAll,
-        ),
+        builder: (context, _) {
+          // It belongs to this track of this take, and closes with them.
+          if (!mounted || widget.previewTakeId != take) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (context.mounted &&
+                  ModalRoute.of(context)?.isCurrent == true) {
+                Navigator.pop(context);
+              }
+            });
+            return const SizedBox.shrink();
+          }
+          return _TrackMixPanel(
+            title: title,
+            muted: _mixed(false).contains(track),
+            solo: _mixed(true).contains(track),
+            onMute: () => _mixTrack(track, solo: false),
+            onSolo: () => _mixTrack(track, solo: true),
+            onAll: _mixed(false).isEmpty && _mixed(true).isEmpty
+                ? null
+                : _hearAll,
+          );
+        },
       ),
     );
   }
