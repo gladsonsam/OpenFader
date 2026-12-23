@@ -141,9 +141,31 @@ class PrefsService extends ChangeNotifier {
     await _saveAccess(accessPolicy.copyWith(locked: true));
   }
 
+  /// After a few wrong passcodes in a row each further one has to wait.
+  void _requirePasscode(String passcode) {
+    const free = 5, pause = Duration(seconds: 30);
+    if (_wrongPasscodes >= free && _wrongPasscode.elapsed < pause) {
+      final left = (pause - _wrongPasscode.elapsed).inSeconds + 1;
+      throw StateError('Too many wrong passcodes. Wait $left s.');
+    }
+    try {
+      accessPolicy.requirePasscode(passcode);
+    } catch (_) {
+      _wrongPasscodes++;
+      _wrongPasscode
+        ..reset()
+        ..start();
+      rethrow;
+    }
+    _wrongPasscodes = 0;
+  }
+
+  int _wrongPasscodes = 0;
+  final _wrongPasscode = Stopwatch();
+
   Future<void> unlockAccess(String passcode) async {
     await ensureInitialized();
-    accessPolicy.requirePasscode(passcode);
+    _requirePasscode(passcode);
     await _saveAccess(accessPolicy.copyWith(locked: false));
   }
 
@@ -154,7 +176,7 @@ class PrefsService extends ChangeNotifier {
   ) async {
     await ensureInitialized();
     requireAccessEditable();
-    accessPolicy.requirePasscode(current);
+    _requirePasscode(current);
     AccessPolicy.validatePasscode(next, confirmation);
     await _saveAccess(accessPolicy.copyWith(passcode: next));
   }
@@ -162,7 +184,7 @@ class PrefsService extends ChangeNotifier {
   Future<void> removeAccessPasscode(String current) async {
     await ensureInitialized();
     requireAccessEditable();
-    accessPolicy.requirePasscode(current);
+    _requirePasscode(current);
     await _saveAccess(accessPolicy.copyWith(passcode: ''));
   }
 
