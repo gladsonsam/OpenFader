@@ -27,14 +27,21 @@ class ConsoleGroup extends StatelessWidget {
   Widget build(BuildContext context) => ConsoleSections(
     children: [
       Padding(
-        padding: AppDesign.panelPadding,
+        // A switch or key is taller than the name and brings room of its own,
+        // so the names of all groups keep the same place.
+        padding: end == null
+            ? AppDesign.panelPadding
+            : AppDesign.panelPadding.copyWith(top: AppDesign.spaceXs),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: AppDesign.spaceSm,
           children: [
             ConsoleGroupTitle(title, note: note, end: end),
-            ...children,
+            for (final (index, child) in children.indexed) ...[
+              if (index > 0 || end == null)
+                const SizedBox(height: AppDesign.spaceSm),
+              child,
+            ],
           ],
         ),
       ),

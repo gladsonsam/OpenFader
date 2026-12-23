@@ -165,7 +165,11 @@ class _ProcessorFrame extends StatelessWidget {
   Widget _head(BuildContext context) => SizedBox(
     height: _headHeight(context),
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
+      // In line with the panels below. The icons bring room of their own.
+      padding: const EdgeInsets.only(
+        left: AppDesign.spaceMd,
+        right: AppDesign.spaceXs,
+      ),
       child: Row(
         children: [
           Expanded(

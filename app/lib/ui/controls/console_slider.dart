@@ -541,9 +541,10 @@ class _LevelPainter extends CustomPainter {
     canvas.clipRRect(
       RRect.fromRectAndRadius(bar, const Radius.circular(height / 2)),
     );
-    canvas.drawRect(bar, Paint()..color = palette.groove(palette.panel));
     final now = level.value;
-    if (!now.isFinite) return;
+    // Without a signal an empty groove looks like a second track.
+    if (!now.isFinite || now <= _floor) return;
+    canvas.drawRect(bar, Paint()..color = palette.groove(palette.panel));
     final colors = [palette.meterGreen, palette.meterAmber, palette.meterRed];
     var from = _floor;
     double x(double db) => bar.left + bar.width * (1 - db / _floor);
