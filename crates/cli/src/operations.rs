@@ -23,6 +23,7 @@ pub const RECORDER_ACTIONS: &[&str] = &[
     "pause",
     "seek",
     "set_loop",
+    "set_track_mix",
     "rebind_recovery",
     "return_live",
     "enter_soundcheck",

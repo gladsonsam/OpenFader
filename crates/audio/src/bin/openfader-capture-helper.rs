@@ -250,6 +250,14 @@ fn main() {
                         seq,
                     ))?;
                 }
+                Some("set_audible") if playback => {
+                    let tracks: Vec<bool> = serde_json::from_value(request["tracks"].clone())?;
+                    service.set_audible_tracks(&tracks)?;
+                    send(with_seq(
+                        json!({"state":"AUDIBLE_SET","generation":generation,"status":service.status()}),
+                        seq,
+                    ))?;
+                }
                 Some("configure_monitor") | Some("start_monitor") | Some("stop_monitor")
                     if !playback =>
                 {
