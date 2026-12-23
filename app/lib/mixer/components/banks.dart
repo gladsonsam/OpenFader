@@ -580,15 +580,18 @@ Future<void> showMixerMuteGroups(
                 box.maxWidth >= AppDesign.touchTarget * 2 + AppDesign.spaceSm
                 ? 2
                 : 1;
-            final keyWidth =
-                (box.maxWidth - AppDesign.spaceSm * (columns - 1)) / columns;
-            return ConsoleActionGroup(
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (final g in controller.openMuteGroups)
-                  SizedBox(
-                    width: keyWidth,
-                    child: _sheetGroup(context, controller, g),
-                  ),
+                const ConsolePopoverTitle('Mute groups'),
+                ConsoleKeyGrid(
+                  columns: columns,
+                  children: [
+                    for (final g in controller.openMuteGroups)
+                      _sheetGroup(context, controller, g),
+                  ],
+                ),
               ],
             );
           },

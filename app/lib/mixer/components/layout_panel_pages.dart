@@ -440,13 +440,10 @@ class _PageTile extends StatelessWidget {
   final MixerLayer page;
   final bool selected;
 
-  /// In a list to choose from, joined with the others.
-  final bool flat;
   final VoidCallback onTap;
   const _PageTile(
     this.controller,
     this.page, {
-    this.flat = false,
     required this.selected,
     required this.onTap,
   });
@@ -459,7 +456,6 @@ class _PageTile extends StatelessWidget {
       label: page.hidden ? '${page.name}, hidden' : page.name,
       caption: page.name,
       height: _pageTileHeight,
-      flat: flat,
       padding: const EdgeInsets.all(AppDesign.spaceSm),
       selected: selected,
       on: page.hidden ? false : null,
@@ -479,15 +475,19 @@ class _PageTile extends StatelessWidget {
 
 const _pageTileHeight = AppDesign.touchTarget * 2;
 
-/// The pages of a list to choose from, edge to edge.
-Widget _pageList(List<Widget> tiles) => SingleChildScrollView(
+/// The pages of a list to choose from.
+Widget _pageList(String title, List<Widget> tiles) => SingleChildScrollView(
   primary: false,
-  child: LayoutBuilder(
-    builder: (context, box) => ConsoleSectionGrid(
-      columns: _columns(box.maxWidth, AppDesign.touchTarget * 2).$1,
-      height: _pageTileHeight,
-      children: tiles,
-    ),
+  padding: AppDesign.panelPadding,
+  child: Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      ConsolePopoverTitle(title),
+      _Tiles(
+        least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
+        children: tiles,
+      ),
+    ],
   ),
 );
 
@@ -546,7 +546,7 @@ Future<bool> showMixerPages(
     anchor,
     (popup) => ListenableBuilder(
       listenable: controller,
-      builder: (context, _) => _pageList([
+      builder: (context, _) => _pageList('Pages', [
         for (final (:key, :page) in controller.shownPages)
           _WindowCorner(
             page.name,
@@ -560,7 +560,6 @@ Future<bool> showMixerPages(
             child: _PageTile(
               controller,
               page,
-              flat: true,
               selected: key == controller.selectionKey,
               onTap: () {
                 controller.openPage(key);
@@ -573,7 +572,6 @@ Future<bool> showMixerPages(
             label: 'New page',
             caption: 'New page',
             height: _pageTileHeight,
-            flat: true,
             padding: const EdgeInsets.all(AppDesign.spaceSm),
             onTap: () {
               fresh = true;
@@ -596,12 +594,11 @@ Future<void> showPutOnPage(
   String channel,
 ) => showAnchoredPopover<void>(
   anchor,
-  (popup) => _pageList([
+  (popup) => _pageList('Put on page', [
     for (final (:key, :page) in controller.pages)
       _PageTile(
         controller,
         page,
-        flat: true,
         selected: controller.edit.isOnPage(key, channel),
         onTap: () {
           controller.edit.putOnPage(key, channel);
