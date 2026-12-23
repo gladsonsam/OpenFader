@@ -1871,10 +1871,8 @@ async fn worker_with_config(
                                     close_meter!();
                                     json!({"ok":true,"request_id":id,"error":null})
                                 };
-                                requests.insert(
-                                    id.to_owned(),
-                                    (cmd.clone(), response.clone(), permit.clone()),
-                                );
+                                // Asked every few seconds and safe to repeat, so
+                                // the answer is not kept.
                                 let _ = reply.send(response);
                                 continue;
                             }

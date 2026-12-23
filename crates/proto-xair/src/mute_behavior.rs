@@ -65,7 +65,7 @@ impl XAirDriver {
                     .await;
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
     }
     pub(super) fn mute_behavior_controls(&self) -> Vec<DestinationControl> {
         if !self.known_model() || !self.connected.load(Ordering::Acquire) {
