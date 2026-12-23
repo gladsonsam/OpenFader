@@ -71,6 +71,15 @@ class ChannelToolbar extends StatelessWidget {
         final palette = ConsolePalette.of(context);
         final labelStyle =
             AppDesign.type(compact ? 12 : 14, color: palette.mutedText);
+        // On a phone a small line over a name, as in the bar of the mixer.
+        final (overStyle, captionStyle) = compact && !stacked
+            ? (
+                AppDesign.type(AppDesign.minorText, color: palette.mutedText)
+                    .copyWith(height: 1),
+                AppDesign.type(AppDesign.body,
+                    color: palette.text, weight: palette.weight(FontWeight.w600)),
+              )
+            : (labelStyle, labelStyle);
         final target = store.captureNameTarget();
         final identity = store.stripKey == 'main'
             ? 'Main LR'
@@ -120,25 +129,26 @@ class ChannelToolbar extends StatelessWidget {
                                           crossAxisAlignment: stacked
                                               ? CrossAxisAlignment.center
                                               : CrossAxisAlignment.start,
+                                          spacing: compact && !stacked ? AppDesign.spaceXs / 2 : 0,
                                           children: [
                                             ConsoleShrink(child: Text(
                                                 heading,
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
-                                                style: labelStyle)),
+                                                style: overStyle)),
                                             LayoutBuilder(
                                                 builder: (context, room) => ConsoleShrink(child: Text(
                                                     consoleTextFits(
                                                             context,
                                                             caption,
-                                                            labelStyle,
+                                                            captionStyle,
                                                             room.maxWidth)
                                                         ? caption
                                                         : shortCaption,
                                                     maxLines: 1,
                                                     overflow:
                                                         TextOverflow.ellipsis,
-                                                    style: labelStyle))),
+                                                    style: captionStyle))),
                                           ])))));
         Widget value(Alignment alignment) => focus == null
             ? _FaderValue(
@@ -432,7 +442,8 @@ class _FocusedValueState extends State<_FocusedValue> {
                 // Smaller rather than cut.
                 child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: Text(text, maxLines: 1, style: style)))),
+                    child: Text(text,
+                        maxLines: 1, style: style.copyWith(height: 1))))),
       ),
     );
   }
