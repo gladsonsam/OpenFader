@@ -254,48 +254,47 @@ class _TakeRow extends StatelessWidget {
     return Semantics(
       container: true,
       selected: current,
-      child: Ink(
-        color: current ? p.selected : p.well,
-        child: ConsoleSectionRow(
-          height: heightOf(context),
-          children: [
-            Expanded(
-              child: InkWell(
-                onTap: onSelect,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppDesign.spaceMd,
-                  ),
-                  // A line around the take shows the chosen one.
-                  foregroundDecoration: current
-                      ? BoxDecoration(
-                          borderRadius: AppDesign.radius,
-                          border: Border.all(
-                            color: p.selectedLine,
-                            width: p.selectedWidth,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        // A line around the row shows the chosen take.
+        decoration: BoxDecoration(
+          border: current
+              ? Border.all(color: p.selectedLine, width: p.selectedWidth)
+              : null,
+        ),
+        child: Material(
+          color: current ? p.selected : p.well,
+          child: ConsoleSectionRow(
+            height: heightOf(context),
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: onSelect,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppDesign.spaceMd,
+                    ),
+                    child: Row(
+                      spacing: AppDesign.spaceMd,
+                      children: [
+                        Expanded(
+                          child: RecorderTitle(
+                            title: name,
+                            detail: detail.isEmpty ? null : detail,
                           ),
-                        )
-                      : null,
-                  child: Row(
-                    spacing: AppDesign.spaceMd,
-                    children: [
-                      Expanded(
-                        child: RecorderTitle(
-                          title: name,
-                          detail: detail.isEmpty ? null : detail,
                         ),
-                      ),
-                      ConsoleText(
-                        duration,
-                        role: ConsoleTextRole.parameterValue,
-                      ),
-                    ],
+                        ConsoleText(
+                          duration,
+                          role: ConsoleTextRole.parameterValue,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            ?action,
-          ],
+              ?action,
+            ],
+          ),
         ),
       ),
     );
