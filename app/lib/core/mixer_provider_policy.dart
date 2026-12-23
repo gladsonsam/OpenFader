@@ -91,7 +91,6 @@ abstract class MixerProviderPolicy {
   ({String target, String guard, String observed})? inputRouteStage(
           String field) =>
       null;
-  bool get meterSpectrumTarget => false;
   bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => false;
   String get channelSpectrumUnavailableReason => 'No analyzer data for this channel.';
   bool get masterChannelProcessing => false;
@@ -303,8 +302,6 @@ class XairProviderPolicy extends MixerProviderPolicy {
         _ => null,
       };
   @override
-  bool get meterSpectrumTarget => true;
-  @override
   bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) =>
       controls.any((row) => row.surface == 'output_rta' && row.target == 'rta');
   @override
@@ -436,8 +433,6 @@ class WingProviderPolicy extends MixerProviderPolicy {
   bool get masterChannelProcessing => true;
   @override
   bool get directMuteGroupSwitches => true;
-  @override
-  bool get meterSpectrumTarget => true;
   @override
   bool get hpfInResponse => false;
   static const _sourceCodes = ['M', 'ST', 'M/S'];
@@ -613,8 +608,6 @@ class SimProviderPolicy extends MixerProviderPolicy {
   // parameters. The fallback still needs an actual target strip to open it.
   @override
   bool get masterChannelProcessing => true;
-  @override
-  bool get meterSpectrumTarget => true;
   @override
   bool get syntheticSpectrum => true;
   @override

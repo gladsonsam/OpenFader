@@ -4,7 +4,7 @@ use super::{
     all_route_ids,
     cache::{
         generation_for_session, invalidate_all_routes, proof_stamp, remember_output_controls,
-        renew_route, stale_route_ids, unread_route_ids, with_proof,
+        renew_route, rest_routes, stale_route_ids, unread_route_ids, with_proof,
     },
     destination_fits, route_addr, route_source_label, route_src_addr, RouteAddr,
 };
@@ -12,6 +12,7 @@ use crate::{
     addrs,
     mapping::{Mapping, WireKind},
     models::ModelFacts,
+    observed::REST_RENEW_AFTER,
 };
 use openfader_core::routing::RouteState;
 
@@ -271,7 +272,9 @@ pub(crate) async fn route_maintenance_task(
     generation: u64,
     model: &'static ModelFacts,
     mut dirty: tokio::sync::mpsc::UnboundedReceiver<RouteRefresh>,
+    mut resting: tokio::sync::watch::Receiver<bool>,
 ) {
+    let mut rested = false;
     let mut unanswered = UnansweredRoutes::new();
     hydrate_core_routes(&session, model, generation).await;
     unanswered.poll(&session, model, generation);
@@ -281,6 +284,8 @@ pub(crate) async fn route_maintenance_task(
     ticker.tick().await;
     loop {
         tokio::select! {
+            // Somebody looks again, and old values are read at once.
+            Ok(()) = resting.changed() => ticker.reset_immediately(),
             msg = dirty.recv() => {
                 let Some(first) = msg else { break };
                 // Coalesce bursts: drain what's already queued.
@@ -311,9 +316,18 @@ pub(crate) async fn route_maintenance_task(
                 }
             }
             _ = ticker.tick() => {
-                let stale = stale_route_ids(generation, ROUTE_RENEW_AFTER);
+                let rest = *resting.borrow();
+                let mut after = ROUTE_RENEW_AFTER;
+                if rest {
+                    rest_routes(generation, true);
+                    after = REST_RENEW_AFTER;
+                }
+                let stale = stale_route_ids(generation, after);
                 if !stale.is_empty() {
                     refresh_ids(&session, generation, &stale).await;
+                }
+                if std::mem::replace(&mut rested, rest) && !rest {
+                    rest_routes(generation, false);
                 }
                 unanswered.poll(&session, model, generation);
             }

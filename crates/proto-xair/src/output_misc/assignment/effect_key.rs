@@ -13,15 +13,16 @@ struct Holder {
 }
 
 impl Matrix {
-    /// Which strips hold an effect. None while some of it is unknown, because
-    /// an unknown strip could be one of them.
+    /// Which strips hold an effect. None while it is unknown what a strip
+    /// holds, because that could be this effect, or while the switch of one
+    /// that holds it is unknown.
     fn holders(&self, slot: u8) -> Option<Vec<Holder>> {
         let inserted = *self.values.get(&format!("/fx/{slot}/insert"))? == 1;
         let mut found = Vec::new();
         for (target, name, root) in targets() {
             let effect = *self.values.get(&insert::insert_sel(&root))?;
-            let on = *self.values.get(&insert::insert_on(&root))? == 1;
             if inserted && effect != 0 && slot_for(&root, effect) == slot {
+                let on = *self.values.get(&insert::insert_on(&root))? == 1;
                 let name = name.replace("Channel ", "Ch ");
                 found.push(Holder { target, name, on });
             }

@@ -145,7 +145,23 @@ impl XAirDriver {
     ) -> anyhow::Result<String> {
         let target = source.preamp(self.model_facts()).ok();
         if self.known_model() && target.is_some() {
-            let scope = self.display_preamp_scope(strip, source).await?;
+            let scope = match self.display_preamp_scope(strip, source).await {
+                Ok(scope) => scope,
+                Err(error) => match error.downcast_ref::<scope::Unanswered>() {
+                    Some(gap) if gap.again => {
+                        let reason = format!("Channel {} does not answer", gap.channel);
+                        return Ok(serde_json::json!({
+                            "gain_reason": reason,
+                            "phantom_reason": reason,
+                            "source": source.label(self.model_facts()),
+                            "gain_available": false,
+                            "phantom_available": false,
+                        })
+                        .to_string());
+                    }
+                    _ => return Err(error),
+                },
+            };
             let mut values = Vec::new();
             if scope.gain && scope.heads.len() > 1 {
                 let session = self.session().await?.as_ref().unwrap().clone();

@@ -755,6 +755,9 @@ pub enum Cmd {
     /// events, one per line.
     /// `"quiet":true`: nobody looks at this client now. It gets no meters
     /// until it sends `"quiet":false`. Everything else still arrives.
+    /// `"spectrum":false`: the client shows no analyzer now. It gets no
+    /// `spectrum` or `audio_spectrum` until it sends `"spectrum":true`.
+    /// Without it a client gets them.
     Hello {
         binary_meters: Option<bool>,
         #[serde(default)]
@@ -773,6 +776,8 @@ pub enum Cmd {
         joined_params: Option<bool>,
         #[serde(default)]
         quiet: Option<bool>,
+        #[serde(default)]
+        spectrum: Option<bool>,
     },
     /// Provider-backed complete-block capture or guarded input recall step.
     InputProcessor {

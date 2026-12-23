@@ -84,7 +84,7 @@ use cache::*;
 use discovery::{device_row, push_row};
 pub use discovery::{DeviceScanner, RealScanner};
 use library_status::*;
-use mailbox::{rt_slot_key, ClientEntry, RtSlots};
+use mailbox::{rt_slot_key, ClientEntry, RtSlot, RtSlots};
 pub use mailbox::{ClientHandle, ClientMailbox};
 pub use models::{
     check_filename, now_unix, param_scope_group, validate_scene_n, EngineConfig, LinkState,
@@ -292,6 +292,8 @@ pub struct Engine {
     native_lane: Mutex<()>,
     /// The levels of a recall that are still on their way.
     glide: std::sync::Mutex<Option<Arc<scene_recall::Glide>>>,
+    /// The mutes that somebody pressed since the last recall began.
+    presses: std::sync::Mutex<Option<Arc<scene_recall::Presses>>>,
     fx_preset_stops: commands::FxPresetStops,
     processor_groups: commands::ProcessorGroups,
     local_groups: commands::LocalGroups,
@@ -393,8 +395,8 @@ pub struct Engine {
     /// Lane splitter tick: alternates the background reservation (see
     /// [`Engine::poll_tick`]).
     lane_tick: AtomicU64,
-    /// Counts the poller ticks while every client is quiet.
-    quiet_tick: AtomicU64,
+    /// Told when somebody looks at a client again.
+    looked_at: Notify,
     /// R2 poller pipelining: max concurrent driver queries per tick
     /// (`None` in config = per-driver default).
     poll_inflight: Option<usize>,
@@ -571,6 +573,7 @@ impl Engine {
             lib_lock: Mutex::new(()),
             native_lane: Mutex::new(()),
             glide: Default::default(),
+            presses: Default::default(),
             fx_preset_stops: Default::default(),
             processor_groups: Default::default(),
             local_groups: Default::default(),
@@ -619,7 +622,7 @@ impl Engine {
             prio_taken: AtomicU64::new(0),
             prio_armed: AtomicBool::new(false),
             lane_tick: AtomicU64::new(0),
-            quiet_tick: AtomicU64::new(0),
+            looked_at: Notify::new(),
             poll_inflight: config.poll_inflight,
             rtt_ema_us: AtomicU64::new(0),
             scanner,

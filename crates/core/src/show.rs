@@ -91,7 +91,7 @@ impl Scene {
     /// Recall this scene onto `driver`, ramping faders over `fade_ms`.
     ///
     /// Order: pre-unmute strips whose target is unmuted (so the fade is
-    /// audible), ramp faders, snap to exact targets, apply target mutes,
+    /// audible, and never above a lower target), ramp faders, snap to exact targets, apply target mutes,
     /// apply extra params, then the main fader. `fade_ms == 0` jumps.
     /// Drivers without `get_fader` jump straight to targets.
     pub async fn recall_to<D: MixerDriver + Sync + ?Sized>(
@@ -126,6 +126,11 @@ pub trait FadeDriver {
     async fn fade_set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()>;
     async fn fade_get_fader(&self, strip: StripId) -> anyhow::Result<f32>;
     async fn fade_set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()>;
+    /// Whether this strip can be muted now. Then it goes down to a lower
+    /// target before it opens. False when the driver opens strips by itself.
+    async fn fade_may_be_muted(&self, _strip: StripId) -> bool {
+        false
+    }
 }
 
 impl<T: MixerDriver + Sync + ?Sized> FadeDriver for T {
@@ -140,11 +145,16 @@ impl<T: MixerDriver + Sync + ?Sized> FadeDriver for T {
     async fn fade_set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
         MixerDriver::set_fader(self, strip, value).await
     }
+
+    async fn fade_may_be_muted(&self, strip: StripId) -> bool {
+        MixerDriver::get_mute(self, strip).await.unwrap_or(true)
+    }
 }
 
 /// Shared fader fade for every scene mechanism: pre-unmute strips whose
 /// target is unmuted (so the fade is audible), ramp faders over `fade_ms`,
 /// snap to exact targets (no float residue), then apply target mutes.
+/// A muted strip that is louder than its target goes down before it opens.
 /// `fade_ms == 0` jumps. A strip whose readback fails starts at its target
 /// (jumps that strip).
 pub async fn fade_strips<D: FadeDriver + Sync + ?Sized>(
@@ -152,8 +162,13 @@ pub async fn fade_strips<D: FadeDriver + Sync + ?Sized>(
     targets: &[(StripId, f32, bool)],
     fade_ms: u64,
 ) -> anyhow::Result<()> {
-    for (strip, _, mute) in targets {
+    for (strip, fader, mute) in targets {
         if !mute {
+            if driver.fade_may_be_muted(*strip).await
+                && !matches!(driver.fade_get_fader(*strip).await, Ok(now) if now <= *fader)
+            {
+                driver.fade_set_fader(*strip, *fader).await?;
+            }
             driver.fade_set_mute(*strip, false).await?;
         }
     }

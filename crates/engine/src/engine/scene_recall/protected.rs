@@ -223,6 +223,7 @@ impl Engine {
     ) -> (Vec<u16>, bool) {
         let drv = self.drv(driver);
         let drv = drv.as_ref();
+        let presses = self.recall_presses();
         let mut left: Vec<_> = wanted.to_vec();
         let mut silent = false;
         for look in 0..LOOKS {
@@ -256,12 +257,18 @@ impl Engine {
             left = left
                 .into_iter()
                 .zip(reads)
-                .filter(|((_, fader, muted), read)| match read {
+                .filter(|((strip, fader, muted), read)| match read {
                     Ok((level, mute)) => {
+                        if let Some(mute) = mute {
+                            presses.look(*strip, *mute);
+                        }
+                        // Who muted it during the recall wanted that.
+                        let theirs = *mute == Some(true) && presses.by_hand(*strip);
                         fader
+                            .filter(|_| !presses.levels.taken(*strip))
                             .zip(*level)
                             .is_some_and(|(a, b)| (a - b).abs() > ROUNDED)
-                            || mute != muted
+                            || (mute != muted && !theirs)
                     }
                     Err(error) => is_timeout_error(error),
                 })

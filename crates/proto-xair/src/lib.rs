@@ -224,7 +224,7 @@ impl XAirDriver {
     }
 
     pub fn new() -> Self {
-        let (update_tx, _) = broadcast::channel(256);
+        let (update_tx, _) = broadcast::channel(2048);
         Self {
             receive_since: std::sync::Arc::new(std::sync::Mutex::new(std::time::Instant::now())),
             tasks: std::sync::Mutex::new(Vec::new()),

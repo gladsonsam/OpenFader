@@ -256,8 +256,9 @@ impl Hidden {
                     .retain(|row| !row.members.iter().any(|key| self.keys.contains(key)));
                 fx_reset_targets.retain(|target| !self.keys.contains(target));
             }
-            // Only one from before the strips were hidden. It counts more rows
-            // than the client has by then, which makes it ask for all of them.
+            // The places are right already, see [`Self::own_changes`]. One from
+            // before the strips were hidden counts more rows than the client
+            // has by then, which makes it ask for all of them.
             Event::DestinationChanges { rows, .. } => {
                 rows.retain(|(_, row)| row_shown(row));
                 rows.iter_mut().for_each(|(_, row)| control(row));
@@ -375,13 +376,49 @@ impl Hidden {
         else {
             return false;
         };
+        self.control_shown(target, surface, row["gesture"].as_str())
+    }
+
+    fn control_shown(&self, target: &str, surface: &str, gesture: Option<&str>) -> bool {
         !self.keys.contains(target)
             && surface != SURFACE
-            && !matches!(row["gesture"].as_str(), Some(SIGNAL | "talkback"))
+            && !matches!(gesture, Some(SIGNAL | "talkback"))
             && !self
                 .page
                 .iter()
                 .any(|(part, on)| part == target && on == surface)
+    }
+
+    /// The changed rows that are for this client, each with its place among
+    /// the `controls` that it has. `None` when there is none.
+    pub(super) fn own_changes(
+        &self,
+        changed: &Event,
+        controls: &[openfader_core::destinations::DestinationControl],
+    ) -> Option<Event> {
+        let Event::DestinationChanges { epoch, rows, .. } = changed else {
+            return None;
+        };
+        let mut count = 0;
+        let places: Vec<Option<usize>> = controls
+            .iter()
+            .map(|control| {
+                self.control_shown(&control.target, &control.surface, control.gesture)
+                    .then(|| {
+                        count += 1;
+                        count - 1
+                    })
+            })
+            .collect();
+        let rows: Vec<_> = rows
+            .iter()
+            .filter_map(|(at, row)| Some(((*places.get(*at)?)?, row.clone())))
+            .collect();
+        (!rows.is_empty()).then_some(Event::DestinationChanges {
+            epoch: *epoch,
+            count,
+            rows,
+        })
     }
 
     fn plain(&self, message: &mut Option<String>) {
@@ -533,19 +570,6 @@ impl ClientEntry {
 
     pub(super) fn sight(&self) -> Option<Arc<Hidden>> {
         self.rt.lock().unwrap().hidden.clone()
-    }
-
-    pub(super) fn sees_part(&self) -> bool {
-        self.sight().is_some()
-    }
-
-    /// Whether none of the changed rows is for this client.
-    pub(super) fn misses(&self, changed: &Event) -> bool {
-        let Event::DestinationChanges { rows, .. } = changed else {
-            return false;
-        };
-        self.sight()
-            .is_some_and(|hidden| !rows.iter().any(|(_, row)| hidden.row_shown(row)))
     }
 
     /// For the client itself, so that it leaves no empty places for them.

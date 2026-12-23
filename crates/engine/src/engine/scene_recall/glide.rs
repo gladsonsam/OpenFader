@@ -2,29 +2,17 @@
 //! first, in the usual time. Then the levels move on their own, without any
 //! lock, so that nobody has to wait for them. A fader that somebody takes
 //! leaves the fade and stays where the hand puts it.
+use super::hands::{same, Hand, RESTS, SAME};
 use super::*;
 use std::collections::BTreeSet;
 
 const STEP: Duration = Duration::from_millis(50);
 /// How often clients see a level on its way.
 const SHOWN: Duration = Duration::from_millis(90);
-/// How long a report of an own step can take. The hand needs less than this
-/// to leave the way again.
-const REMEMBERED: Duration = Duration::from_secs(2);
-/// How long the report of the last step can still come after a hand.
-const CROSSED: Duration = Duration::from_millis(300);
-/// A mixer rounds a level to its own steps.
-const SAME: f32 = 0.002;
 /// The coarsest step it may round to.
 const ROUNDED: f32 = 0.01;
 /// Mixer writes at the same time.
 const AT_ONCE: usize = 8;
-/// After its last report, a hand rests.
-const RESTS: Duration = Duration::from_millis(200);
-
-fn same(a: f32, b: f32) -> bool {
-    (a - b).abs() <= SAME
-}
 
 /// One level on its way.
 pub(in crate::engine) struct Row {
@@ -45,16 +33,8 @@ pub(in crate::engine) struct Row {
 
 #[derive(Default)]
 struct State {
-    sent: VecDeque<(Instant, f32)>,
+    hand: Hand,
     shown: Option<Instant>,
-    taken: Option<Taken>,
-}
-
-struct Taken {
-    /// Where the mixer last reported the fader.
-    seen: Option<f32>,
-    at: Instant,
-    settled: bool,
 }
 
 impl Row {
@@ -71,7 +51,7 @@ impl Row {
             members.push(strip);
         }
         let state = State {
-            sent: [(Instant::now(), start)].into(),
+            hand: Hand::from(start),
             ..Default::default()
         };
         Self {
@@ -88,80 +68,31 @@ impl Row {
     }
 
     fn taken(&self) -> bool {
-        self.state.lock().unwrap().taken.is_some()
+        self.state.lock().unwrap().hand.taken()
     }
 
     fn take(&self, seen: Option<f32>) {
-        let mut state = self.state.lock().unwrap();
-        if state.taken.is_none() {
-            state.taken = Some(Taken {
-                seen,
-                at: Instant::now(),
-                settled: seen.is_none(),
-            });
-        }
+        self.state.lock().unwrap().hand.take(seen);
     }
 
-    /// Note a step that goes out now, unless the fader was taken.
     fn sends(&self, value: f32) -> bool {
-        let mut state = self.state.lock().unwrap();
-        if state.taken.is_some() {
-            return false;
-        }
-        let now = Instant::now();
-        while state.sent.len() > 1 && now.duration_since(state.sent[0].0) > REMEMBERED {
-            state.sent.pop_front();
-        }
-        state.sent.push_back((now, value));
-        true
+        self.state.lock().unwrap().hand.sends(value)
     }
 
-    /// Whether a report of this level is that of an own step.
     fn sent(&self, value: f32) -> bool {
-        let state = self.state.lock().unwrap();
-        let taken = state.taken.is_some();
-        state
-            .sent
-            .iter()
-            .any(|(at, step)| same(*step, value) && (!taken || at.elapsed() < CROSSED))
+        self.state.lock().unwrap().hand.sent(value)
     }
 
-    /// A hand moved the fader here.
     fn moved(&self, value: f32) {
-        let mut state = self.state.lock().unwrap();
-        // Nothing crossed a hand that this engine moves the fader for.
-        if state
-            .taken
-            .as_ref()
-            .is_some_and(|taken| taken.seen.is_none())
-        {
-            return;
-        }
-        state.taken = Some(Taken {
-            seen: Some(value),
-            at: Instant::now(),
-            settled: false,
-        });
+        self.state.lock().unwrap().hand.moved(value);
     }
 
-    /// Where a hand left the fader a moment ago, once.
     fn rests(&self) -> Option<f32> {
-        let mut state = self.state.lock().unwrap();
-        let taken = state.taken.as_mut()?;
-        if taken.settled || taken.at.elapsed() < RESTS {
-            return None;
-        }
-        taken.settled = true;
-        taken.seen
+        self.state.lock().unwrap().hand.rests()
     }
 
     fn last_sent(&self) -> Option<f32> {
-        self.state
-            .lock()
-            .unwrap()
-            .sent
-            .back()
-            .map(|(_, step)| *step)
+        self.state.lock().unwrap().hand.last_sent()
     }
 
     fn due_to_show(&self) -> bool {
@@ -184,7 +115,13 @@ pub(in crate::engine) struct Glide {
 }
 
 impl Glide {
-    pub(in crate::engine) fn new(rows: BTreeMap<u16, Row>) -> Arc<Self> {
+    pub(super) fn begin(rows: BTreeMap<u16, Row>, levels: &Levels) -> Arc<Self> {
+        for row in rows.values() {
+            // Somebody was faster than the rest of the recall.
+            if row.members.iter().any(|member| levels.taken(*member)) {
+                row.take(None);
+            }
+        }
         Arc::new(Self {
             rows,
             began: Instant::now(),
@@ -347,13 +284,16 @@ impl ScopedSceneFade<'_> {
 }
 
 impl Engine {
-    /// The strip whose fader this value is.
-    fn fader_strip(&self, ch: u16, param: &str) -> Option<u16> {
-        let family = match param {
-            "fader" => return Some(ch),
-            "_bus_fader" => "bus",
-            "_subgroup_fader" => "subgroup",
-            "_main_fader" => {
+    /// The strip whose fader or mute this value is.
+    pub(super) fn master_strip(&self, ch: u16, param: &str) -> Option<u16> {
+        let master = ["fader", "mute"]
+            .into_iter()
+            .find_map(|field| param.strip_suffix(field))?;
+        let family = match master {
+            "" => return Some(ch),
+            "_bus_" => "bus",
+            "_subgroup_" => "subgroup",
+            "_main_" => {
                 let topology = self.driver_topology(&self.active_driver());
                 let main = topology
                     .iter()
@@ -374,6 +314,7 @@ impl Engine {
         ch: u16,
         param: &str,
         value: &ParamValue,
+        received: Instant,
         asked: Option<Instant>,
     ) {
         if !param.ends_with("fader") {
@@ -382,21 +323,41 @@ impl Engine {
         let ParamValue::Float(value) = value else {
             return;
         };
-        let Some(glide) = self.glide.lock().unwrap().clone() else {
-            return;
-        };
-        if asked.is_some_and(|at| at < glide.began) {
+        let glide = self.glide.lock().unwrap().clone();
+        let glide = glide.filter(|glide| asked.is_none_or(|at| at >= glide.began));
+        let recall = asked.is_none() && self.pressed_during_recall().is_some();
+        if glide.is_none() && !recall {
             return;
         }
-        let Some(strip) = self.fader_strip(ch, param) else {
+        let Some(strip) = self.master_strip(ch, param) else {
             return;
         };
-        glide.reported(strip, *value);
+        if let Some(glide) = glide {
+            glide.reported(strip, *value);
+        }
+        if recall {
+            self.note_hand((ch, param), strip, *value, received);
+        }
+    }
+
+    /// The levels start on their way. A fader that somebody takes from now on
+    /// leaves it, and one that somebody took during the recall stays.
+    pub(in crate::engine) fn begin_glide(&self, rows: BTreeMap<u16, Row>) -> Arc<Glide> {
+        let presses = self.recall_presses();
+        let mut running = self.glide.lock().unwrap();
+        let glide = Glide::begin(rows, &presses.levels);
+        // The glide looks after the hands from here.
+        presses.levels.follow(false);
+        *running = Some(glide.clone());
+        glide
     }
 
     /// Somebody moves these faders now. The fade lets them go, and no step of
     /// it reaches the mixer after this.
     pub(in crate::engine) async fn take_levels(&self, strips: &[StripId]) {
+        if let Some(presses) = self.pressed_during_recall() {
+            presses.levels.take(strips).await;
+        }
         let Some(glide) = self.glide.lock().unwrap().clone() else {
             return;
         };
@@ -410,7 +371,7 @@ impl Engine {
 
     /// The same for a master that has its own command.
     pub(in crate::engine) async fn take_master(&self, ch: u16, param: &str) {
-        if let Some(strip) = self.fader_strip(ch, param) {
+        if let Some(strip) = self.master_strip(ch, param) {
             self.take_levels(&[StripId(strip)]).await;
         }
     }

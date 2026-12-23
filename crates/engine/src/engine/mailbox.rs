@@ -420,6 +420,9 @@ pub(super) struct ClientEntry {
     /// Nobody looks at this client, so it gets no meters. Set by
     /// `hello {"quiet":true}`; default off.
     pub(super) quiet: bool,
+    /// It shows an analyzer, or never said. Without it no spectrum is sent.
+    /// Set by `hello {"spectrum":false}`; default on.
+    pub(super) spectrum: bool,
     /// No full `state` after a name, fader or mute write. Set by
     /// `hello {"strip_params":true}`; default off.
     pub(super) strip_params: bool,

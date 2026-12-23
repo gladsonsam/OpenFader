@@ -279,11 +279,13 @@ impl X32Driver {
                 route_generation,
                 facts,
                 route_dirty_rx,
+                self.telemetry.resting(),
             )),
             tokio::spawn(crate::solo::solo_maintenance_task(
                 session.clone(),
                 route_generation,
                 solo_dirty_rx,
+                self.telemetry.resting(),
             )),
         ];
         // A connection that only reads offers nothing to change.

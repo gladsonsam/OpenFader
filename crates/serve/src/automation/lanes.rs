@@ -7,6 +7,9 @@ use std::sync::Weak;
 const TOGETHER: Duration = Duration::from_millis(250);
 /// The longest that such a press waits for the writes of its recall.
 const HELD: Duration = Duration::from_secs(1);
+/// Presses that wait longer than this come faster than they can be done. Then
+/// only the last ones of each control are done.
+const BEHIND: Duration = Duration::from_millis(500);
 /// How long a recall may take to stop.
 const STOPS: Duration = Duration::from_secs(5);
 
@@ -41,6 +44,82 @@ fn kind(request: &Value) -> Kind {
             _ => Kind::Other,
         },
         _ => Kind::Other,
+    }
+}
+
+/// The control that a press moves.
+#[derive(PartialEq)]
+enum Control {
+    Strip(String, String),
+    Group(u64),
+}
+
+/// What a press does to its control.
+#[derive(PartialEq)]
+enum Move {
+    /// Nothing before it matters any more.
+    Sets,
+    /// Turns this state into the other one, and only this one.
+    Turns(bool),
+}
+
+/// `None` for a press that has to be done in any case, or is not valid.
+fn moves(request: &Value) -> Option<(Control, Move)> {
+    if request.get("expected_epoch").is_some() {
+        return None;
+    }
+    let args = &request["args"];
+    let strip = |field: &str| {
+        let target = args["target"].as_str()?;
+        Some(Control::Strip(target.to_owned(), field.to_owned()))
+    };
+    let group = || Some(Control::Group(args["group"].as_u64()?));
+    let sets = |valid: bool| valid.then_some(Move::Sets);
+    let turns = || args["expected_muted"].as_bool().map(Move::Turns);
+    let level = |value: &Value| value.as_f64().is_some_and(|v| (0.0..=1.0).contains(&v));
+    Some(match request["action"].as_str()? {
+        "mute" => (strip("mute")?, sets(args["muted"].is_boolean())?),
+        "mute_toggle" => (strip("mute")?, turns()?),
+        "mute_group" => (group()?, sets(args["muted"].is_boolean())?),
+        "mute_group_toggle" => (group()?, turns()?),
+        "fader" => (strip("fader")?, sets(level(&args["value"]))?),
+        "param" => (
+            strip(args["field"].as_str()?)?,
+            sets(args["value"].is_number())?,
+        ),
+        _ => return None,
+    })
+}
+
+/// When presses come faster than they are done, leave out those at the front
+/// that later ones of the same control make up for. The last one stays.
+fn leave_out(waiting: &mut VecDeque<Placed>) {
+    while let Some(first) = waiting.front() {
+        if first.made.elapsed() < BEHIND {
+            return;
+        }
+        let Some((control, does)) = moves(&first.job.request) else {
+            return;
+        };
+        let later: Vec<(usize, Move)> = waiting
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter_map(|(at, placed)| {
+                let (other, does) = moves(&placed.job.request)?;
+                (other == control).then_some((at, does))
+            })
+            .collect();
+        // One turn and the turn back make up for each other.
+        let back = match (&does, &later[..]) {
+            _ if later.iter().any(|(_, does)| *does == Move::Sets) => None,
+            (Move::Turns(from), [(at, Move::Turns(to)), _, ..]) if from != to => Some(*at),
+            _ => return,
+        };
+        let back = back.and_then(|at| waiting.remove(at));
+        for placed in waiting.pop_front().into_iter().chain(back) {
+            placed.job.reject(REPLACED);
+        }
     }
 }
 
@@ -133,7 +212,21 @@ impl Lanes {
         let (urgent, mut urgent_rx) = watch::channel(clock());
         let host = engine.clone();
         tokio::spawn(async move {
-            while let Some(mut placed) = press_rx.recv().await {
+            let mut waiting = VecDeque::new();
+            loop {
+                if waiting.is_empty() {
+                    let Some(placed) = press_rx.recv().await else {
+                        break;
+                    };
+                    waiting.push_back(placed);
+                }
+                while let Ok(placed) = press_rx.try_recv() {
+                    waiting.push_back(placed);
+                }
+                leave_out(&mut waiting);
+                let Some(mut placed) = waiting.pop_front() else {
+                    continue;
+                };
                 let made = placed.made;
                 for ahead in &mut placed.ahead {
                     if ahead.link {

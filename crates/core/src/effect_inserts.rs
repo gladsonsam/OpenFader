@@ -24,6 +24,8 @@ const LOOK: Duration = Duration::from_secs(5);
 const REREAD: Duration = Duration::from_secs(60);
 /// A value counts as confirmed for a few of its own rounds.
 const CONFIRMED: Duration = Duration::from_secs(190);
+/// How long a change waits for strips that never said what they hold.
+const ASK_AGAIN: Duration = Duration::from_secs(1);
 /// A lost packet must not leave a switch as it was.
 const ROUNDS: usize = 3;
 
@@ -172,6 +174,8 @@ struct Cell {
     changed: Instant,
     /// Its switch is being changed from here.
     changing: bool,
+    /// The mixer was asked and did not answer.
+    silent: bool,
 }
 
 impl Cell {
@@ -195,16 +199,25 @@ struct State {
 }
 
 impl State {
-    /// The strips that hold an effect. None while some strip is still unknown,
-    /// because it could be one of them.
+    /// The strips that hold an effect. None until every strip was asked,
+    /// because one that was not could be one of them. An effect on a strip
+    /// whose switch did not answer is left out, and a strip that did not say
+    /// what it holds hides no other effect.
     fn holders(&self) -> Option<HashMap<u8, Vec<(usize, bool)>>> {
         let mut held: HashMap<u8, Vec<(usize, bool)>> = HashMap::new();
+        let mut hidden = Vec::new();
         for (index, cell) in self.cells.iter().enumerate() {
-            let seen = cell.seen()?;
-            if let Some(slot) = seen.slot {
-                held.entry(slot).or_default().push((index, seen.on));
+            match cell.seen() {
+                Some(Insert { slot, on }) => {
+                    if let Some(slot) = slot {
+                        held.entry(slot).or_default().push((index, on));
+                    }
+                }
+                None if cell.silent => hidden.extend(cell.slot.flatten()),
+                None => return None,
             }
         }
+        held.retain(|slot, _| !hidden.contains(slot));
         Some(held)
     }
 
@@ -286,6 +299,7 @@ impl EffectInserts {
             at: None,
             changed: Instant::now(),
             changing: false,
+            silent: false,
         };
         state.cells = points.into_iter().map(cell).collect();
     }
@@ -313,6 +327,15 @@ impl EffectInserts {
             cell.at = Some(Instant::now());
         }
         state.settle();
+    }
+
+    /// The mixer did not answer for this insert.
+    fn unanswered(&self, index: usize) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(cell) = state.cells.get_mut(index) {
+            cell.silent = true;
+            state.settle();
+        }
     }
 
     /// The effects that a strip holds, by slot.
@@ -349,10 +372,13 @@ impl EffectInserts {
                         return;
                     };
                     let asked = Instant::now();
-                    if let Ok(insert) = rack.read(&point).await {
-                        if self.state.lock().unwrap().generation == generation {
-                            self.note(index, Some(insert.slot), Some(insert.on), asked);
-                        }
+                    let answer = rack.read(&point).await;
+                    if self.state.lock().unwrap().generation != generation {
+                        return;
+                    }
+                    match answer {
+                        Ok(insert) => self.note(index, Some(insert.slot), Some(insert.on), asked),
+                        Err(_) => self.unanswered(index),
                     }
                 }
             };
@@ -399,6 +425,40 @@ impl EffectInserts {
                 .collect();
             (state.generation, slot, holders)
         };
+        // One that never said what it holds may do so now.
+        let unknown: Vec<(usize, Point)> = {
+            let state = self.state.lock().unwrap();
+            let cells = state.cells.iter().enumerate();
+            cells
+                .filter(|(_, cell)| cell.slot.is_none())
+                .map(|(index, cell)| (index, cell.point.clone()))
+                .collect()
+        };
+        if !unknown.is_empty() {
+            let indices: Vec<usize> = unknown.iter().map(|(index, _)| *index).collect();
+            let next = Mutex::new(unknown.into_iter());
+            let read = || async {
+                loop {
+                    let Some((index, point)) = next.lock().unwrap().next() else {
+                        return;
+                    };
+                    let asked = Instant::now();
+                    if let Ok(now) = rack.read(&point).await {
+                        self.note(index, Some(now.slot), Some(now.on), asked);
+                    }
+                }
+            };
+            let all = async { tokio::join!(read(), read(), read()) };
+            let _ = tokio::time::timeout(ASK_AGAIN, all).await;
+            let state = self.state.lock().unwrap();
+            ensure!(state.generation == generation, "Connection changed");
+            ensure!(
+                !indices
+                    .iter()
+                    .any(|index| state.cells[*index].slot == Some(Some(slot))),
+                "Insert changed on the mixer"
+            );
+        }
         // Another strip may have it by now, or somebody used its own switch.
         for (index, point, was) in &holders {
             let asked = Instant::now();
