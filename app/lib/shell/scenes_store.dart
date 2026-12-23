@@ -373,8 +373,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
           // Those of another mixer stay in the show.
           for (final key in engine.protectedStrips[selected] ?? const <String>{})
             if (!here.contains(key)) key,
-        ]),
-        'Saving…'));
+        ])));
   }
 
   @override
