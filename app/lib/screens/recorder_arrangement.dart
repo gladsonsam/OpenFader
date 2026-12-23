@@ -1245,7 +1245,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                     },
                   ),
                 ),
-              if (laneCount > 0)
+              // The tracks need the room more. The zoom keys stay.
+              if (laneCount > 0 && !short)
                 SizedBox(
                   height: ConsoleDensity.of(context).largeTargets ? 72 : 64,
                   child: LayoutBuilder(
@@ -1279,6 +1280,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                 _peakError!,
                                 role: ConsoleTextRole.caption,
                                 tone: ConsoleTextTone.warning,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                             ConsoleButton(
