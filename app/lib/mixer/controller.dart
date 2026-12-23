@@ -489,6 +489,7 @@ class MixerController extends ChangeNotifier {
   /// Whether a page is there to choose in the open mix.
   bool hasContentNow(String key, MixerLayer page) =>
       !store.sendsOnFaders ||
+      store.engine.clientPolicy?.waiting == true ||
       edit.active ||
       key == selectionKey ||
       hasContent(page);

@@ -13,6 +13,7 @@ typedef KnownNames = ({
 // This contract exposes only state and hooks needed by other responsibilities.
 // Private access stays inside the AppStore library; screens use store contracts.
 abstract interface class _AppStoreStripsContract {
+  bool controlLocked(int ch, String field);
   bool get exclusiveSoloEnabled;
   void _soloStateChanged();
   Map<String, DestinationControlVm> get _ownedManualSolos;
@@ -1319,6 +1320,7 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   /// Whether access is what keeps this device from [field]. [ch] below zero is
   /// the master.
+  @override
   bool controlLocked(int ch, String field) {
     if (engine.clientPolicy?.waiting == true) return false;
     if (ch < 0) {
@@ -1329,7 +1331,9 @@ mixin _AppStoreStrips on _AppStoreContext {
     final send = field == 'mute' && _mutesSend(ch)
         ? _mixerSendLevel(ch)?.replaceFirst('_level', '_on')
         : null;
-    return !_levelsAllowed(ch) || !_accessParamAllowed(ch, send ?? field);
+    return !_levelsAllowed(ch) ||
+        send != null && !_stripParamApplies(ch, send) ||
+        !_accessParamAllowed(ch, send ?? field, lasting: true);
   }
 
   /// Why this fader cannot be moved, when access is the reason and not the

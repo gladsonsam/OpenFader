@@ -79,8 +79,13 @@ class _ButtonNow {
 
   static _ButtonNow _read(MixerController controller, ButtonAction action) {
     final store = controller.store;
-    _ButtonNow missing(String reason) =>
-        _ButtonNow(action.name, reason: reason, gone: store.engine.capsReady);
+    final engine = store.engine;
+    final policy = engine.clientPolicy;
+    // Until the mixer and the rights are known, nothing counts as missing.
+    final known =
+        engine.capsReady && engine.strips.isNotEmpty && policy?.waiting != true;
+    _ButtonNow missing(String reason, {bool read = true}) =>
+        _ButtonNow(action.name, reason: reason, gone: known && read);
     switch (action.kind) {
       case ButtonKind.mute || ButtonKind.solo:
         final (ch, reason) = controller.buttonStrip(action.target);
@@ -106,7 +111,7 @@ class _ButtonNow {
             ch.name,
             on: controller.soloNoteOf(at).value,
             reason: ready & 8 != 0 ? null : store.soloUnavailableReason(at),
-            gone: ready & 8 == 0 && !open && store.engine.capsReady,
+            gone: ready & 8 == 0 && !open && known,
             review: store.soloReview(at),
             act: () {
               controller.toggleSolo(ch);
@@ -131,7 +136,7 @@ class _ButtonNow {
                     ? 'Mute locked. Hold Mute on the strip to unlock.'
                     : null
               : 'Mute unavailable',
-          gone: !can && !open && store.engine.capsReady,
+          gone: !can && !open && known,
           act: () {
             controller.toggleMute(
               ch,
@@ -194,15 +199,25 @@ class _ButtonNow {
           ButtonKind.tap ||
           ButtonKind.scene ||
           ButtonKind.snapshot:
-        final target = controller.buttonTargets?.targets
+        final library =
+            action.kind == ButtonKind.scene ||
+            action.kind == ButtonKind.snapshot;
+        final targets = controller.buttonTargets?.targets ?? const [];
+        final target = targets
             .where((t) => t.kind == action.kind && t.key == action.target)
             .firstOrNull;
         if (target == null) {
           return missing(
-            action.kind == ButtonKind.scene ||
-                    action.kind == ButtonKind.snapshot
-                ? 'No longer in the library'
-                : 'Not on this mixer now',
+            library ? 'No longer in the library' : 'Not on this mixer now',
+            // The library and the effects arrive after the mixer itself.
+            read: library
+                ? engine.localLibrary != null
+                : engine.fxSlotCount == 0 && engine.fx.isEmpty ||
+                      targets.any(
+                        (t) =>
+                            t.kind == ButtonKind.effect ||
+                            t.kind == ButtonKind.tap,
+                      ),
           );
         }
         return _ButtonNow(

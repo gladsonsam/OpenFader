@@ -7,8 +7,10 @@ abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
   bool _mixViewAllowed(String id);
   bool? reviewedInputAllowed(Map? route);
   (String, String?)? _sendDestination(int slot);
-  bool _accessParamAllowed(int ch, String field, {Map? command});
-  bool _accessDestinationAllowed(DestinationControlVm control);
+  bool _accessParamAllowed(int ch, String field,
+      {Map? command, bool lasting = false});
+  bool _accessDestinationAllowed(DestinationControlVm control,
+      {bool lasting = false});
   bool _destinationOpen(DestinationControlVm control);
   bool _directEditAllowed(int ch);
   bool _choosesInput(String field);
@@ -327,6 +329,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     String target,
     String? master, {
     required bool active,
+    required bool lasting,
     Map? command,
   }) {
     final fx = target.startsWith('fx/');
@@ -349,6 +352,7 @@ mixin _AppStoreAccess on _AppStoreContext {
         if (key == null || _targetBlocked(_targetKey(key))) return false;
       }
     }
+    if (lasting) return true;
     if (engine.locks.isNotEmpty) {
       bool locked(int member) {
         final owner = engine.locks[member];
@@ -436,14 +440,20 @@ mixin _AppStoreAccess on _AppStoreContext {
         row?['read_only'] != true;
   }
 
+  /// With [lasting] only the rights of this device count, and not what can pass
+  /// in a moment: a lock of another device, a value that is not confirmed or a
+  /// link that is not read yet. What is hidden is decided by that.
   @override
   bool _accessParamAllowed(int ch, String field,
-      {bool active = true, Map? command}) {
-    if (field.startsWith('send') && !engine.outputRelationshipsValid) {
+      {bool active = true, Map? command, bool lasting = false}) {
+    if (!lasting &&
+        field.startsWith('send') &&
+        !engine.outputRelationshipsValid) {
       return false;
     }
     final output = _paramOutputTarget(ch, field);
-    if (field.startsWith('send') &&
+    if (!lasting &&
+        field.startsWith('send') &&
         output == null &&
         engine.outputRelationships.isNotEmpty) {
       return false;
@@ -454,7 +464,9 @@ mixin _AppStoreAccess on _AppStoreContext {
       return false;
     }
     if (output != null &&
-        _captureOutputEdit(output, _paramOutputFamily(field)) == null) {
+        !(lasting
+            ? _outputOpen(output, _paramOutputFamily(field))
+            : _captureOutputEdit(output, _paramOutputFamily(field)) != null)) {
       return false;
     }
     final policy = engine.clientPolicy;
@@ -512,6 +524,7 @@ mixin _AppStoreAccess on _AppStoreContext {
             destination.$1,
             destination.$2,
             active: active,
+            lasting: lasting,
             command: command,
           )) {
         return false;
@@ -541,7 +554,8 @@ mixin _AppStoreAccess on _AppStoreContext {
       }..removeAll(['link', 'solo']);
       if ((pair ?? [ch]).any(
         (member) => copiedFields.any(
-          (field) => !_accessParamAllowed(member, field, active: false),
+          (field) => !_accessParamAllowed(member, field,
+              active: false, lasting: lasting),
         ),
       )) {
         return false;
@@ -562,7 +576,9 @@ mixin _AppStoreAccess on _AppStoreContext {
       // Raw legacy solo commands must respect the same canonical scope and
       // aliases as target buttons (notably VCA/DCA and FX returns).
       final solo = _targetSolo(ch) ?? _inputSoloDescriptor(ch);
-      if (solo != null && !_accessDestinationAllowed(solo)) return false;
+      if (solo != null && !_accessDestinationAllowed(solo, lasting: lasting)) {
+        return false;
+      }
     }
     if (field == 'solo' && !accessFamilyAllowed(AccessFamily.channelSolo)) {
       return false;
@@ -590,7 +606,12 @@ mixin _AppStoreAccess on _AppStoreContext {
   }
 
   @override
-  bool _accessDestinationAllowed(DestinationControlVm control) {
+  bool _accessDestinationAllowed(DestinationControlVm control,
+      {bool lasting = false}) {
+    bool free(int ch) =>
+        lasting ||
+        engine.locks[ch] == null ||
+        engine.locks[ch] == engine.clientId;
     if (control.surface == 'mute_group') {
       if (!control.guardedMuteGroup ||
           engine.clientPolicy?.allowMain == false ||
@@ -602,9 +623,8 @@ mixin _AppStoreAccess on _AppStoreContext {
         if (strip == null ||
             !_directEditAllowed(strip.ch) ||
             !accessTargetAllowed(key) ||
-            !_accessParamAllowed(strip.ch, 'mute') ||
-            (engine.locks[strip.ch] != null &&
-                engine.locks[strip.ch] != engine.clientId)) {
+            !_accessParamAllowed(strip.ch, 'mute', lasting: lasting) ||
+            !free(strip.ch)) {
           return false;
         }
       }
@@ -623,8 +643,7 @@ mixin _AppStoreAccess on _AppStoreContext {
         if (strip == null ||
             !_directEditAllowed(strip.ch) ||
             !accessTargetAllowed(key) ||
-            (engine.locks[strip.ch] != null &&
-                engine.locks[strip.ch] != engine.clientId)) {
+            !free(strip.ch)) {
           return false;
         }
         final kind = _presetFamily(strip.ch)?['kind'];
@@ -653,9 +672,7 @@ mixin _AppStoreAccess on _AppStoreContext {
           accessTargetAllowed(control.target) &&
           control.members.every(accessTargetAllowed) &&
           !engine.strips.any((strip) =>
-              control.members.contains(strip.key) &&
-              engine.locks.containsKey(strip.ch) &&
-              engine.locks[strip.ch] != engine.clientId);
+              control.members.contains(strip.key) && !free(strip.ch));
     }
     if (control.surface == 'exclusive_solo') {
       return control.exclusiveSolo &&
@@ -708,15 +725,14 @@ mixin _AppStoreAccess on _AppStoreContext {
           ? AccessFamily.inputDsp
           : AccessFamily.masterDsp;
       return accessFamilyAllowed(family) &&
-          control.authority == 'verified' &&
+          (lasting || control.authority == 'verified') &&
           control.members.contains(control.target) &&
           control.members.every((key) {
             final strip = engine.strips.where((s) => s.key == key).singleOrNull;
             return strip != null &&
                 _directEditAllowed(strip.ch) &&
                 accessTargetAllowed(key) &&
-                (engine.locks[strip.ch] == null ||
-                    engine.locks[strip.ch] == engine.clientId);
+                free(strip.ch);
           });
     }
     // Provider descriptor identifies main_return separately from FX globals.

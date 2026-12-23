@@ -150,6 +150,10 @@ abstract final class AppDesign {
   /// stands level with the icon beside it.
   static const lineHeight = 1.05;
 
+  /// The whole height of our font, for one line with accents or in another
+  /// script. A text that is cut off is also cut at its [lineHeight].
+  static const fullHeight = 1.2;
+
   /// For text that runs over more lines.
   static const textHeight = 1.15;
 

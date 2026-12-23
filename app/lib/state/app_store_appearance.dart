@@ -98,9 +98,12 @@ mixin _AppStoreAppearance on _AppStoreContext {
         engine.clientPolicy?.waiting == true) {
       return true;
     }
-    if (!_accessParamAllowed(target.channel, field)) return false;
+    // Mute on the strip can be the one of the open mix.
+    if (field == 'mute') return !controlLocked(target.channel, field);
+    if (!_accessParamAllowed(target.channel, field, lasting: true)) {
+      return false;
+    }
     return switch (field) {
-      'mute' => true,
       // An icon can be kept in the app alone.
       'icon' => PrefsService.instance.channelIcons != null,
       'link' =>

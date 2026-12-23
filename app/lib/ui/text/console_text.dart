@@ -73,6 +73,9 @@ TextStyle consoleTextStyle(
       : style;
 }
 
+/// A letter outside plain Latin, not a dash, an arrow or another sign.
+bool _tall(int unit) => unit > 0xBF && (unit < 0x2000 || unit > 0x2BFF);
+
 class ConsoleText extends StatelessWidget {
   final String text;
   final ConsoleTextRole role;
@@ -96,12 +99,14 @@ class ConsoleText extends StatelessWidget {
   Widget build(BuildContext context) {
     final line = Text(
       text,
-      style: consoleTextStyle(
-        context,
-        role,
-        tone: tone,
-        weight: weight,
-      ).copyWith(height: maxLines == 1 ? null : AppDesign.textHeight),
+      style: consoleTextStyle(context, role, tone: tone, weight: weight)
+          .copyWith(
+            height: maxLines != 1
+                ? AppDesign.textHeight
+                : text.codeUnits.any(_tall)
+                ? AppDesign.fullHeight
+                : null,
+          ),
       maxLines: maxLines,
       overflow: overflow,
       textAlign: textAlign,
