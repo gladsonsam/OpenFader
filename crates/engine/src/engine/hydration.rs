@@ -15,6 +15,12 @@ const LOAD_TICK: Duration = Duration::from_millis(100);
 /// With reads under way, a mixer that sends nothing for this long is gone for
 /// now. What it did not answer meanwhile is asked again.
 const LOAD_SILENCE: Duration = Duration::from_millis(500);
+/// A read without an answer for this long, while the mixer answers others, may
+/// never get one. The levels count as read without it, and another read may
+/// start beside it.
+const LOAD_LATE: Duration = Duration::from_millis(1500);
+/// So many of those may wait beside the others.
+const LOAD_MOST_LATE: usize = 16;
 
 type Leaf = (u16, &'static str);
 
@@ -26,6 +32,17 @@ pub(super) struct LoadRead {
     section: Option<String>,
     pub(super) leaves: Vec<Leaf>,
     retried: bool,
+    /// Its values are counted in the progress already.
+    counted: bool,
+}
+
+/// A read of the initial load that is under way.
+struct Asked {
+    at: Instant,
+    phase: u8,
+    leaves: Vec<Leaf>,
+    counted: bool,
+    late: bool,
 }
 
 pub(super) enum LoadStep {
@@ -42,14 +59,19 @@ impl LoadRead {
             section: None,
             leaves: vec![leaf],
             retried: false,
+            counted: false,
         }
     }
 
     /// Levels, mutes and names of every strip come first, with the values
     /// behind the faders on screen right after the levels, then the rest of
-    /// the strips on screen, then the rest of the mixer.
+    /// the strips on screen, then the rest of the mixer. What the mixer did not
+    /// answer before comes last.
     fn rank(&self, visible: &[u16], first: &[String]) -> (u8, bool, u8, u16) {
         let ch = self.leaves[0].0;
+        if self.retried {
+            return (4, false, self.phase, ch);
+        }
         if self.phase > 0 && self.leaves.iter().any(|(_, id)| first.iter().any(|f| f == id)) {
             return (1, false, 0, ch);
         }
@@ -148,7 +170,16 @@ impl Engine {
             return;
         }
         let identity = async {
-            if let Ok(info) = self.info_message().await {
+            let Ok(info) = self.info_message().await else {
+                return;
+            };
+            let known = !matches!(&info, Event::Info { sample_rate: 0, .. });
+            self.broadcast(info);
+            if known || !self.active_drv().is_hardware() {
+                return;
+            }
+            // The sample rate may only have got lost.
+            if let Ok(info @ Event::Info { sample_rate: 1.., .. }) = self.info_message().await {
                 self.broadcast(info);
             }
         };
@@ -553,6 +584,7 @@ impl Engine {
                 section,
                 leaves: vec![(ch, id)],
                 retried: false,
+                counted: false,
             });
         }
         reads
@@ -610,12 +642,14 @@ impl Engine {
             inputs,
         );
         let mut running = FuturesUnordered::<BoxFuture<'_, LoadStep>>::new();
-        let mut levels = waiting.iter().filter(|read| read.phase == 0).count();
+        let mut asked = HashMap::<Leaf, Asked>::new();
         let mut masters_asked = false;
         let mut fx_asked = None;
         let mut answered = start;
         // The last moment without a sign of the mixer.
         let mut silent: Option<Instant> = None;
+        // The last moment when reads had to wait.
+        let mut held: Option<Instant> = None;
         let mut reads = 0usize;
         // Not there now, such as the settings of a model that is not loaded.
         let mut refused = HashSet::<Leaf>::new();
@@ -634,17 +668,31 @@ impl Engine {
                     return false;
                 }
                 silent = Some(now);
+                held = Some(now);
                 answered = now;
             }
             if now - start >= LOAD_PATIENCE && now - answered >= LOAD_QUIET {
                 break;
+            }
+            // Nothing is late that waited for a silent mixer or for a write.
+            for read in asked.values_mut().filter(|read| {
+                !read.late && now - read.at >= LOAD_LATE && held.is_none_or(|held| held < read.at)
+            }) {
+                read.late = true;
+                if !std::mem::replace(&mut read.counted, true) {
+                    read.leaves
+                        .iter()
+                        .for_each(|(_, id)| progress.settled(stage(id)));
+                }
             }
             if hardware && quiet < LOAD_SILENCE {
                 if let Some(event) = progress.event(generation, None) {
                     self.publish_initial(generation, event, start);
                 }
             }
-            if levels == 0 && !masters_asked {
+            let levels_read = !waiting.iter().any(|read| read.phase == 0 && !read.counted)
+                && !asked.values().any(|read| read.phase == 0 && !read.counted);
+            if levels_read && !masters_asked {
                 masters_asked = true;
                 openfader_core::diagnostic!(
                     "engine: {driver} initial levels ready in {:?}",
@@ -681,8 +729,12 @@ impl Engine {
             }
             // A write in progress goes first. Reads already sent still finish.
             let yields = Self::poller_yields(self.writes_in_flight.load(Ordering::Relaxed));
+            if yields {
+                held = Some(now);
+            }
             // Follows the round trip, which is known better after a while.
-            let inflight = self.load_inflight(&driver);
+            let late = asked.values().filter(|read| read.late).count();
+            let inflight = self.load_inflight(&driver) + late.min(LOAD_MOST_LATE);
             if !yields && running.len() < inflight && !waiting.is_empty() {
                 // The next read is at the end. Sort again only for another
                 // page or a read that came back.
@@ -718,16 +770,23 @@ impl Engine {
                     // The mixer may have sent some of these by itself.
                     read.leaves.retain(|&(ch, id)| {
                         let settled = self.fill_settled(&driver, ch, id);
-                        if settled {
+                        if settled && !read.counted {
                             progress.settled(stage(id));
                         }
                         !settled
                     });
-                    if read.leaves.is_empty() {
-                        levels -= usize::from(read.phase == 0);
+                    let Some(&key) = read.leaves.first() else {
                         continue;
-                    }
+                    };
                     reads += 1;
+                    let under_way = Asked {
+                        at: Instant::now(),
+                        phase: read.phase,
+                        leaves: read.leaves.clone(),
+                        counted: read.counted,
+                        late: false,
+                    };
+                    asked.insert(key, under_way);
                     running.push(self.load_read(&driver, read).boxed());
                 }
                 ordered = Some((shown, first, waiting.len()));
@@ -752,9 +811,11 @@ impl Engine {
             }
             let mut changed = BTreeMap::<u16, HashSet<&str>>::new();
             for step in ready {
-                let LoadStep::Read(read, started, result) = step else {
+                let LoadStep::Read(mut read, started, result) = step else {
                     continue;
                 };
+                let was = asked.remove(&read.leaves[0]);
+                read.counted |= was.is_some_and(|was| was.counted);
                 if self.connection_gen.load(Ordering::Acquire) != generation {
                     return false;
                 }
@@ -765,7 +826,11 @@ impl Engine {
                         started.elapsed()
                     );
                 }
-                levels -= usize::from(read.phase == 0);
+                let mut settled = |id: &str| {
+                    if !read.counted {
+                        progress.settled(stage(id));
+                    }
+                };
                 let mut left = read.leaves.clone();
                 match result {
                     Ok(values) => {
@@ -776,7 +841,7 @@ impl Engine {
                             };
                             left.swap_remove(at);
                             answered = received;
-                            progress.settled(stage(id));
+                            settled(id);
                             self.note_read_ok(&driver, ch, id);
                             self.apply_initial_received(ch, id, &value, received, started);
                             if !id.starts_with('_') {
@@ -787,21 +852,37 @@ impl Engine {
                     Err(e) if is_timeout_error(&e) => {
                         // Not refused: the mixer was away while this waited.
                         let away = silent.is_some_and(|at| at >= started);
-                        if read.retried && !away {
-                            left.iter().for_each(|(_, id)| progress.settled(stage(id)));
-                            if let [(ch, id)] = *left {
-                                self.note_read_error(&driver, ch, id, &e);
+                        if away {
+                            waiting.push(read);
+                            continue;
+                        }
+                        left.iter().for_each(|(_, id)| settled(id));
+                        match *left {
+                            // The poller must not wait for it at once.
+                            [(ch, id)] if read.retried => {
+                                refused.insert((ch, id));
+                                self.rest_read(&driver, ch, id);
                             }
-                        } else {
-                            levels += usize::from(read.phase == 0);
-                            let retried = read.retried || !away;
-                            waiting.push(LoadRead { retried, ..read });
+                            // A mixer may answer values, but not the section.
+                            _ if read.retried => {
+                                waiting.extend(left.into_iter().map(|leaf| LoadRead {
+                                    section: None,
+                                    leaves: vec![leaf],
+                                    counted: true,
+                                    ..read
+                                }));
+                            }
+                            _ => waiting.push(LoadRead {
+                                retried: true,
+                                counted: true,
+                                ..read
+                            }),
                         }
                         continue;
                     }
                     Err(e) => {
                         if let [(ch, id)] = *left {
-                            progress.settled(stage(id));
+                            settled(id);
                             refused.insert((ch, id));
                             self.note_read_error(&driver, ch, id, &e);
                             continue;
@@ -809,12 +890,12 @@ impl Engine {
                     }
                 }
                 // What a section did not hold is read value by value.
-                levels += if read.phase == 0 { left.len() } else { 0 };
                 waiting.extend(left.into_iter().map(|leaf| LoadRead {
                     phase: read.phase,
                     section: None,
                     leaves: vec![leaf],
                     retried: false,
+                    counted: read.counted,
                 }));
             }
             if !self.publish_params(generation, &changed) {
@@ -822,6 +903,12 @@ impl Engine {
             }
         }
         drop(running);
+        for read in asked.values().filter(|read| read.late) {
+            if let [(ch, id)] = *read.leaves {
+                refused.insert((ch, id));
+                self.rest_read(&driver, ch, id);
+            }
+        }
         // Individual reads already stream. This also covers clients that
         // attached during the load.
         if !self.replay_initial_params(generation, start) {

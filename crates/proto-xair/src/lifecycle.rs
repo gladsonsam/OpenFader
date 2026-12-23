@@ -2,22 +2,65 @@
 use super::*;
 use openfader_transport::read_only::{Access, Traffic};
 
+/// The mixer that answered, the session with it, and its `/info` reply.
+type Opened = (SocketAddr, std::sync::Arc<OscSession>, OscMessage);
+
 impl XAirDriver {
-    /// Connect-time port sweep for a bare host (no `:port`): ping `/info`
-    /// on 10024, then the 10023 fallback, each bounded by
-    /// [`addrs::CONNECT_PROBE_TIMEOUT`](crate::addrs::CONNECT_PROBE_TIMEOUT);
-    /// dial the first responder, preferring 10024. If neither answers,
-    /// dial 10024 anyway — venue wifi may drop the ping but pass the
-    /// session (same best-effort posture as the old unconditional dial).
-    pub(super) async fn sweep_peer(host: &str) -> anyhow::Result<SocketAddr> {
+    /// Open a session with the mixer at `peer` and return its `/info` reply. A
+    /// UDP "connect" always succeeds, so only that reply proves a mixer.
+    async fn open_session(peer: SocketAddr, access: Access) -> anyhow::Result<Opened> {
+        // A mixer reports its changes to a few clients only, so a check takes
+        // none of their places.
+        let changes = (access == Access::Full).then(KeepaliveConfig::xremote);
+        let session = std::sync::Arc::new(OscSession::connect_as(peer, changes, access).await?);
+        session.retry_reads();
+        let timeout = openfader_transport::session::CONNECT_TIMEOUT;
+        let reply = session.query_timeout(addrs::INFO, timeout).await.map_err(|_| {
+            anyhow::anyhow!(
+                "no reply from {peer} - check the desk is powered, on this network, and the IP is correct"
+            )
+        })?;
+        Ok((peer, session, reply))
+    }
+
+    /// The same for an address without a port. The usual port is dialed at
+    /// once. Meanwhile the other one is asked, and used only if the usual one
+    /// stays silent.
+    async fn open_host(host: &str, access: Access) -> anyhow::Result<Opened> {
         use openfader_transport::session::resolve_peer;
-        if probe_port(host, addrs::PORT).await {
-            return resolve_peer(host, addrs::PORT);
+        let usual = Self::open_session(resolve_peer(host, addrs::PORT)?, access);
+        let other = async {
+            if !probe_port(host, addrs::FALLBACK_PORT).await {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::pin!(usual, other);
+        let failed = tokio::select! {
+            biased;
+            opened = &mut usual => match opened {
+                Ok(opened) => return Ok(opened),
+                Err(error) => Some(error),
+            },
+            () = &mut other => None,
+        };
+        match failed {
+            Some(error) => {
+                if tokio::time::timeout(addrs::CONNECT_PROBE_TIMEOUT, other)
+                    .await
+                    .is_err()
+                {
+                    return Err(error);
+                }
+            }
+            None => {
+                if let Ok(Ok(opened)) =
+                    tokio::time::timeout(addrs::CONNECT_PROBE_TIMEOUT, usual).await
+                {
+                    return Ok(opened);
+                }
+            }
         }
-        if probe_port(host, addrs::FALLBACK_PORT).await {
-            return resolve_peer(host, addrs::FALLBACK_PORT);
-        }
-        resolve_peer(host, addrs::PORT)
+        Self::open_session(resolve_peer(host, addrs::FALLBACK_PORT)?, access).await
     }
 
     /// Map a raw `/info` reply to [`MixerInfo`]. Hardware order (baseline
@@ -43,46 +86,13 @@ impl XAirDriver {
         addr: &str,
         access: Access,
     ) -> anyhow::Result<std::sync::Arc<Traffic>> {
-        // Connect-time port sweep: bare hosts try 10024 then the 10023
-        // fallback (sub-second probes each); an explicit `:port` is dialed
-        // as-is with no sweep. Neither path touches the steady-state 2 s
-        // query timeout.
-        let peer = if has_explicit_port(addr) {
-            openfader_transport::session::resolve_peer(addr, addrs::PORT)?
+        let (peer, session, reply) = if has_explicit_port(addr) {
+            let peer = openfader_transport::session::resolve_peer(addr, addrs::PORT)?;
+            Self::open_session(peer, access).await?
         } else {
-            Self::sweep_peer(addr).await?
+            Self::open_host(addr, access).await?
         };
-        // A mixer reports its changes to a few clients only, so a check takes
-        // none of their places.
-        let changes = (access == Access::Full).then(KeepaliveConfig::xremote);
-        let session = std::sync::Arc::new(OscSession::connect_as(peer, changes, access).await?);
         let traffic = session.traffic();
-        session.retry_reads();
-        // Authoritative discovery ping: a UDP "connect" always succeeds, so
-        // without this a silent desk would link as connected and then time
-        // out every query (phantom link, tap-to-connect looks dead with no
-        // message). Two attempts absorb one lost datagram on flaky venue
-        // wifi; a desk that answers nothing fails fast with the address in
-        // the message so the UI can offer a retry. Attempts use the
-        // connect-burst budget (not the steady-state 2 s query timeout).
-        let mut verified = None;
-        for _ in 0..2 {
-            if let Ok(reply) = session
-                .query_timeout(
-                    addrs::INFO,
-                    openfader_transport::session::CONNECT_BURST_TIMEOUT,
-                )
-                .await
-            {
-                verified = Some(reply);
-                break;
-            }
-        }
-        let Some(reply) = verified else {
-            anyhow::bail!(
-                "no reply from {peer} - check the desk is powered, on this network, and the IP is correct"
-            );
-        };
         // The 10023 fallback can reach an X32 or M32, which answers `/info` the
         // same way. A model missing from the table has unknown connectors and
         // ranges, so it gets no controls, even when its name looks related.

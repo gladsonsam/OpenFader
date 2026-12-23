@@ -2,12 +2,30 @@
 
 use super::*;
 
+/// A read that failed rests this long before the mixer is asked again.
+const READ_REST: Duration = Duration::from_secs(15);
+
+/// Longer each time the mixer leaves the same read without an answer.
+fn read_rest(strikes: u8) -> Duration {
+    READ_REST * (1u32 << strikes.saturating_sub(POLL_TIMEOUT_STRIKES).min(2))
+}
+
 impl Engine {
     pub(super) fn note_read_ok(&self, driver: &str, ch: u16, param: &str) {
         self.read_failures
             .write()
             .unwrap()
             .remove(&(driver.to_string(), ch, param.to_string()));
+    }
+
+    /// The mixer answered others, but not this one however often it was asked.
+    /// It rests, so that the reads after it do not wait for it.
+    pub(super) fn rest_read(&self, driver: &str, ch: u16, param: &str) {
+        let mut failures = self.read_failures.write().unwrap();
+        let key = (driver.to_string(), ch, param.to_string());
+        let (strikes, retry) = failures.entry(key).or_insert((0, Instant::now()));
+        *strikes = strikes.saturating_add(1).max(POLL_TIMEOUT_STRIKES);
+        *retry = Instant::now() + read_rest(*strikes);
     }
 
     pub(super) fn note_read_error(
@@ -36,9 +54,14 @@ impl Engine {
             return;
         }
         if !is_timeout_error(error) || *strikes >= POLL_TIMEOUT_STRIKES {
-            *retry = Instant::now() + Duration::from_secs(15);
+            let rest = if is_timeout_error(error) {
+                read_rest(*strikes)
+            } else {
+                READ_REST
+            };
+            *retry = Instant::now() + rest;
             openfader_core::diagnostic!(
-                "engine: {driver} strip {ch} {param}: {error}; retry in 15s (capability retained)"
+                "engine: {driver} strip {ch} {param}: {error}; retry in {rest:?} (capability retained)"
             );
         }
     }

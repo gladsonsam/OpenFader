@@ -1,6 +1,9 @@
 //! Bounded connect-time host/port probing.
 use super::*;
 
+/// One lost packet must not hide a mixer.
+const PROBE_TRIES: usize = 3;
+
 /// True when `addr` carries an explicit `:port` (or parses as a full
 /// `SocketAddr`): the connect sweep leaves those alone and dials as-is.
 /// Mirrors [`openfader_transport::session::resolve_peer`]'s host/port split
@@ -16,9 +19,9 @@ pub(super) fn has_explicit_port(addr: &str) -> bool {
     false
 }
 
-/// One connect-time `/info` ping to `host:port`: any datagram back counts
-/// as alive. Bounded by [`addrs::CONNECT_PROBE_TIMEOUT`]; never used on
-/// the steady-state path.
+/// Ask `host:port` for `/info` up to [`PROBE_TRIES`] times: any datagram back
+/// counts as alive. Each try waits [`addrs::CONNECT_PROBE_TIMEOUT`]; never used
+/// on the steady-state path.
 pub(super) async fn probe_port(host: &str, port: u16) -> bool {
     use openfader_transport::session::resolve_peer;
     let peer = match resolve_peer(host, port) {
@@ -36,14 +39,17 @@ pub(super) async fn probe_port(host: &str, port: u16) -> bool {
         Ok(b) => b,
         Err(_) => return false,
     };
-    if sock.send(&bytes).await.is_err() {
-        return false;
-    }
     let mut buf = vec![0u8; 65535];
-    matches!(
-        tokio::time::timeout(addrs::CONNECT_PROBE_TIMEOUT, sock.recv(&mut buf)).await,
-        Ok(Ok(_))
-    )
+    for _ in 0..PROBE_TRIES {
+        if sock.send(&bytes).await.is_err() {
+            return false;
+        }
+        let reply = tokio::time::timeout(addrs::CONNECT_PROBE_TIMEOUT, sock.recv(&mut buf));
+        if let Ok(reply) = reply.await {
+            return reply.is_ok();
+        }
+    }
+    false
 }
 
 impl XAirDriver {
