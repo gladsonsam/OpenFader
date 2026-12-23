@@ -192,6 +192,22 @@ class OwnPageState extends State<OwnPage> {
     position.jumpTo(to);
   }
 
+  Duration _wheeled = Duration.zero;
+
+  /// One step of a wheel turns one page.
+  void _wheel(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || event.scrollDelta.dy == 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      if (controller.faderTouchActive.value ||
+          gestures.dragging ||
+          event.timeStamp - _wheeled < const Duration(milliseconds: 150)) {
+        return;
+      }
+      _wheeled = event.timeStamp;
+      _goTo(math.max(0, _at.round() + event.scrollDelta.dy.sign.toInt()));
+    });
+  }
+
   /// Brings [screen] into view after the next layout, if it is not.
   void _reveal(int screen) => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!mounted || _position == null) return;
@@ -342,15 +358,18 @@ class OwnPageState extends State<OwnPage> {
         },
         child: ValueListenableBuilder<bool>(
           valueListenable: controller.faderTouchActive,
-          builder: (context, touched, _) => PageView.custom(
-            key: ObjectKey(_pages),
-            controller: _pages,
-            padEnds: false,
-            // A finger on a fader never turns the page.
-            physics: touched && !editing
-                ? const NeverScrollableScrollPhysics()
-                : null,
-            childrenDelegate: screens,
+          builder: (context, touched, _) => Listener(
+            onPointerSignal: _wheel,
+            child: PageView.custom(
+              key: ObjectKey(_pages),
+              controller: _pages,
+              padEnds: false,
+              // A finger on a fader never turns the page.
+              physics: touched && !editing
+                  ? const NeverScrollableScrollPhysics()
+                  : null,
+              childrenDelegate: screens,
+            ),
           ),
         ),
       ),

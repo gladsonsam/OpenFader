@@ -135,6 +135,9 @@ class StripEditOverlay extends StatelessWidget {
         if (snap) share = 0;
         if (snap && !snapped) hapticTick();
         snapped = snap;
+        gestures.size.value = snap
+            ? 'Automatic'
+            : '${(height / automatic * 100).round()} %';
         final next = by.abs() < 1
             ? before
             : ((share + fader) / _sizeStep).round() * _sizeStep;

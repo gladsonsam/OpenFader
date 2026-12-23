@@ -139,7 +139,6 @@ extension OwnPageEdit on OwnPageState {
   LayoutDrag? _carry(PagePiece tile, int? index, Offset at) {
     final from = layout;
     final slot = 'piece:${index ?? from.tiles.length}';
-    final still = MediaQuery.disableAnimationsOf(context);
     final start = index == null ? _screenRect(0) : _tileRect(tile);
     final size = index == null
         ? OwnPageState._rect(tile, start.size).size
@@ -150,13 +149,11 @@ extension OwnPageEdit on OwnPageState {
     PagePiece? target;
     bool? removes;
     var last = at;
-    void ghost(Rect rect, {bool settling = false}) =>
-        gestures.ghost.value = LayoutGhost(
-          slot,
-          rect.shift(-origin),
-          removes == true ? _RemoveGhost(tile, index != null) : picture,
-          settling: settling,
-        );
+    void ghost(Rect rect) => gestures.ghost.value = LayoutGhost(
+      slot,
+      rect.shift(-origin),
+      removes == true ? _RemoveGhost(tile, index != null) : picture,
+    );
     void move(Offset now) {
       if (!mounted) return;
       last = now;
@@ -205,25 +202,16 @@ extension OwnPageEdit on OwnPageState {
       move: move,
       end: () {
         _turn(null, () {});
-        if (removes != false || still || !mounted) {
-          gestures.ghost.value = null;
-          return;
-        }
+        gestures.ghost.value = null;
+        if (removes != false || !mounted) return;
+        // Its tools are there after the drop.
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || gestures.dragging) return;
           final place = index ?? from.tiles.length;
-          if (!editing || place >= layout.tiles.length) {
-            gestures.ghost.value = null;
-            return;
-          }
-          _chosen.value = place;
-          final rect = _tileRect(layout.tiles[place]);
-          final now = gestures.ghost.value;
-          if (now == null ||
-              (now.rect.topLeft + origin - rect.topLeft).distance < 1) {
-            gestures.ghost.value = null;
-          } else {
-            ghost(rect, settling: true);
+          if (mounted &&
+              !gestures.dragging &&
+              editing &&
+              place < layout.tiles.length) {
+            _chosen.value = place;
           }
         });
       },
@@ -277,6 +265,7 @@ extension OwnPageEdit on OwnPageState {
                 width: w,
                 height: h,
               );
+        gestures.size.value ??= '$width × $height';
         final by = corner == _Corner.bottomRight ? 1 : -1;
         final w = (tile.width + dx * by).clamp(
           least,
@@ -302,6 +291,7 @@ extension OwnPageEdit on OwnPageState {
         if (nextWidth == width && nextHeight == height) return;
         width = nextWidth;
         height = nextHeight;
+        gestures.size.value = '$width × $height';
         hapticTick();
         final next = sized(width, height);
         edit.attempt(

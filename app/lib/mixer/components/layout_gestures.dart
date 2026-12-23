@@ -44,10 +44,7 @@ class LayoutGhost {
   /// In the coordinates of the page.
   final Rect rect;
   final Widget child;
-
-  /// On the way to its place after the drop.
-  final bool settling;
-  const LayoutGhost(this.slot, this.rect, this.child, {this.settling = false});
+  const LayoutGhost(this.slot, this.rect, this.child);
 }
 
 /// Every drag of an edit. One at a time: a second finger neither starts
@@ -69,6 +66,15 @@ class LayoutGestures with WidgetsBindingObserver {
     if (at != null && at != stop.value) hapticTick();
     stop.value = at;
   }
+
+  /// The size under a held edge, in words.
+  final size = ValueNotifier<String?>(null);
+
+  /// Stays the same while a drag passes over other things.
+  final cursor = ValueNotifier<MouseCursor?>(null);
+
+  /// The list of the open part of the panel.
+  final panelList = ScrollController();
 
   /// How far the strips are drawn from where the scroll position puts them,
   /// so the strip being sized stays under the pointer at either end.
@@ -120,6 +126,9 @@ class LayoutGestures with WidgetsBindingObserver {
     _menus++;
     menuOf.dispose();
     shift.dispose();
+    size.dispose();
+    cursor.dispose();
+    panelList.dispose();
   }
 
   // --- one pointer ------------------------------------------------------------
@@ -144,6 +153,14 @@ class LayoutGestures with WidgetsBindingObserver {
     void begin(Offset at) {
       _touch = touch;
       _begin(event.pointer, at, start);
+      if (_pointer != event.pointer) return;
+      cursor.value = !handle
+          ? SystemMouseCursors.grabbing
+          : switch (axis) {
+              Axis.horizontal => SystemMouseCursors.resizeColumn,
+              Axis.vertical => SystemMouseCursors.resizeRow,
+              null => SystemMouseCursors.resizeUpLeftDownRight,
+            };
     }
 
     final recognizers = <GestureRecognizer>[
@@ -249,6 +266,8 @@ class LayoutGestures with WidgetsBindingObserver {
     stop.value = null;
     page.value = null;
     shift.value = 0;
+    size.value = null;
+    cursor.value = null;
     drag?.end?.call();
   }
 
@@ -566,40 +585,96 @@ class LiftedCard extends StatelessWidget {
   }
 }
 
-/// Draws the strip or tile that is under the pointer.
+/// Draws the strip or tile that is under the pointer, and the size of what is
+/// being sized.
 class LayoutGhostLayer extends StatelessWidget {
   final LayoutGestures gestures;
-  const LayoutGhostLayer(this.gestures, {super.key});
+
+  /// Where the size is shown, below the toolbar.
+  final double top;
+  const LayoutGhostLayer(this.gestures, {super.key, required this.top});
 
   @override
-  Widget build(BuildContext context) => IgnorePointer(
-    child: ExcludeSemantics(
-      child: ValueListenableBuilder<LayoutGhost?>(
-        valueListenable: gestures.ghost,
-        builder: (context, ghost, _) => Stack(
-          children: [
-            if (ghost != null)
-              AnimatedPositioned.fromRect(
-                rect: ghost.rect,
-                duration: ghost.settling ? ConsoleMotion.press : Duration.zero,
-                curve: Curves.easeOutCubic,
-                onEnd: () {
-                  if (gestures.ghost.value?.settling == true) {
-                    gestures.ghost.value = null;
-                  }
-                },
-                child: LiftedCard(
-                  raised: !ghost.settling,
-                  by: gestures.raise,
-                  child: ClipRRect(
-                    borderRadius: AppDesign.radius,
-                    child: ghost.child,
-                  ),
+  Widget build(BuildContext context) => Stack(
+    children: [
+      Positioned.fill(
+        child: ValueListenableBuilder(
+          valueListenable: gestures.cursor,
+          builder: (context, cursor, _) => cursor == null
+              ? const SizedBox.shrink()
+              : MouseRegion(
+                  opaque: false,
+                  hitTestBehavior: HitTestBehavior.translucent,
+                  cursor: cursor,
                 ),
-              ),
-          ],
         ),
       ),
-    ),
+      Positioned.fill(
+        child: IgnorePointer(
+          child: ExcludeSemantics(
+            child: Stack(
+              children: [
+                ValueListenableBuilder(
+                  valueListenable: gestures.ghost,
+                  builder: (context, ghost, _) => ghost == null
+                      ? const SizedBox.shrink()
+                      : Positioned.fromRect(
+                          rect: ghost.rect,
+                          child: LiftedCard(
+                            by: gestures.raise,
+                            child: ClipRRect(
+                              borderRadius: AppDesign.radius,
+                              child: ghost.child,
+                            ),
+                          ),
+                        ),
+                ),
+                Positioned(
+                  top: top + AppDesign.spaceLg,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: ValueListenableBuilder(
+                      valueListenable: gestures.size,
+                      builder: (context, size, _) => size == null
+                          ? const SizedBox.shrink()
+                          : _SizeLabel(size),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ],
   );
+}
+
+class _SizeLabel extends StatelessWidget {
+  final String text;
+  const _SizeLabel(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    return Container(
+      constraints: const BoxConstraints(
+        minWidth: AppDesign.touchTarget * 3,
+        minHeight: AppDesign.touchTarget,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
+      decoration: BoxDecoration(
+        color: palette.panel,
+        borderRadius: AppDesign.radius,
+        border: Border.all(color: palette.accent, width: 2),
+        boxShadow: kElevationToShadow[8],
+      ),
+      child: Center(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: ConsoleText(text, weight: FontWeight.w600, maxLines: 1),
+      ),
+    );
+  }
 }
