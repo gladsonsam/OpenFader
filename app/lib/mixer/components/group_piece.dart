@@ -217,48 +217,23 @@ Future<List<String>> chooseGroupMembers(
     anchor,
     (_) => SingleChildScrollView(
       primary: false,
-      child: Padding(
-        padding: AppDesign.panelPadding,
-        child: StatefulBuilder(
-          builder: (context, setState) => LayoutBuilder(
-            builder: (context, box) {
-              const columns = 3;
-              final width =
-                  (box.maxWidth - AppDesign.spaceSm * (columns - 1)) / columns;
-              return Wrap(
-                spacing: AppDesign.spaceSm,
-                runSpacing: AppDesign.spaceSm,
-                children: [
-                  for (final channel in channels)
-                    SizedBox(
-                      width: width,
-                      child: ConsoleKey(
-                        label: channel.name,
-                        toggle: true,
-                        on: chosen.any((key) => stripOf(key) == channel.key),
-                        tone: ConsoleKeyTone.accent,
-                        expand: true,
-                        horizontalPadding: AppDesign.spaceSm,
-                        height: AppDesign.touchTarget,
-                        onPressed: () => setState(() {
-                          final before = chosen.length;
-                          chosen.removeWhere(
-                            (key) => stripOf(key) == channel.key,
-                          );
-                          // The last one stays: a group is never empty.
-                          if (chosen.isEmpty) {
-                            chosen.add(channel.key);
-                          } else if (chosen.length == before &&
-                              before < MusicianLayout.maxActions) {
-                            chosen.add(channel.key);
-                          }
-                        }),
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
+      child: StatefulBuilder(
+        builder: (context, setState) => ConsoleChoiceGrid<String>(
+          options: [
+            for (final channel in channels) (channel.key, channel.name),
+          ],
+          isOn: (strip) => chosen.any((key) => stripOf(key) == strip),
+          onTap: (strip) => setState(() {
+            final before = chosen.length;
+            chosen.removeWhere((key) => stripOf(key) == strip);
+            // The last one stays: a group is never empty.
+            if (chosen.isEmpty) {
+              chosen.add(strip);
+            } else if (chosen.length == before &&
+                before < MusicianLayout.maxActions) {
+              chosen.add(strip);
+            }
+          }),
         ),
       ),
     ),

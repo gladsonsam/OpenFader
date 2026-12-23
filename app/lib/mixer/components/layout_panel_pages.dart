@@ -519,7 +519,7 @@ class _WindowCorner extends StatelessWidget {
                     padding: const EdgeInsets.all(AppDesign.spaceXs),
                     child: Icon(
                       Icons.open_in_new,
-                      size: AppDesign.controlLabel,
+                      size: AppDesign.removeIconSize,
                       color: ConsolePalette.of(context).text,
                     ),
                   ),

@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
 import '../../palette.dart';
+import '../layout/console_sections.dart';
+import '../text/console_text.dart';
 import 'console_key.dart';
 
 class ConsoleSelect<T> extends StatelessWidget {
@@ -87,4 +89,53 @@ class ConsoleSelect<T> extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A [ConsoleSelect] behind its name, as one row of [ConsoleSections].
+class ConsoleSelectRow<T> extends StatelessWidget {
+  final String label;
+  final double labelWidth;
+  final T value;
+  final List<(T, String)> options;
+  final ValueChanged<T>? onChanged;
+
+  /// A key behind it.
+  final Widget? end;
+  const ConsoleSelectRow({
+    super.key,
+    required this.label,
+    this.labelWidth = AppDesign.touchTarget * 2,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+    this.end,
+  });
+
+  @override
+  Widget build(BuildContext context) => ConsoleSectionRow(
+    children: [
+      Container(
+        width: labelWidth,
+        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+        alignment: Alignment.centerLeft,
+        child: ConsoleText(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+      Expanded(
+        child: ConsoleSelect<T>(
+          section: true,
+          label: label,
+          expand: true,
+          maxWidth: double.infinity,
+          value: value,
+          options: options,
+          onChanged: onChanged,
+        ),
+      ),
+      ?end,
+    ],
+  );
 }

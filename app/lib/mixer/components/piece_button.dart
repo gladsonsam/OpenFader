@@ -51,6 +51,8 @@ class _PieceButtonDialogState extends State<_PieceButtonDialog> {
   late List<LayerTarget> _steps = widget.tile?.actions ?? const [];
   LayerActionMenu? _menu;
 
+  static const _nameWidth = AppDesign.touchTarget * 3;
+
   @override
   void initState() {
     super.initState();
@@ -117,29 +119,35 @@ class _PieceButtonDialogState extends State<_PieceButtonDialog> {
               ),
               onChanged: (_) => setState(() {}),
             ),
-            ConsoleSelect<String>(
-              label: 'Opens mix',
-              expand: true,
-              value: _mix,
-              options: [
-                for (final MapEntry(:key, :value) in mixes.entries)
-                  (key, value.name),
+            ConsoleSections(
+              children: [
+                ConsoleSelectRow<String>(
+                  label: 'Opens mix',
+                  labelWidth: _nameWidth,
+                  value: _mix,
+                  options: [
+                    for (final MapEntry(:key, :value) in mixes.entries)
+                      (key, value.name),
+                  ],
+                  onChanged: (mix) => setState(() {
+                    _mix = mix;
+                    if (mixes[mix]?.sources.contains(_strip) != true) {
+                      _strip = '';
+                    }
+                  }),
+                ),
+                ConsoleSelectRow<String>(
+                  label: 'Selects channel',
+                  labelWidth: _nameWidth,
+                  value: _strip,
+                  options: [
+                    ('', 'None'),
+                    for (final key in mixes[_mix]?.sources ?? const <String>{})
+                      (key, names[key] ?? key),
+                  ],
+                  onChanged: (strip) => setState(() => _strip = strip),
+                ),
               ],
-              onChanged: (mix) => setState(() {
-                _mix = mix;
-                if (mixes[mix]?.sources.contains(_strip) != true) _strip = '';
-              }),
-            ),
-            ConsoleSelect<String>(
-              label: 'Selects channel',
-              expand: true,
-              value: _strip,
-              options: [
-                ('', 'None'),
-                for (final key in mixes[_mix]?.sources ?? const <String>{})
-                  (key, names[key] ?? key),
-              ],
-              onChanged: (strip) => setState(() => _strip = strip),
             ),
             LayerStepEditor(
               main: mixes['main']?.name ?? 'Main',

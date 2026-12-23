@@ -379,7 +379,7 @@ class _SharedSettingsBarState extends State<SharedSettingsBar> {
       final others = choice.count - 1;
       return Container(
         color: p.selectionFill,
-        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
+        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
         child: Row(
           spacing: AppDesign.spaceXs,
           children: [
