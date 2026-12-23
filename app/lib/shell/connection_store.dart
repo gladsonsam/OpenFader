@@ -155,6 +155,23 @@ class ShellConnectionStore extends ShellStoreAdapter
     }
   }
 
+  /// The attempts of [_recovery] are used up. The shell looks for the mixer from
+  /// then on and calls [checkConnection] when it is back.
+  bool get recoveryStopped => _recovery.exhausted;
+
+  /// Finds out now whether the mixer still answers: the app shows again, or the
+  /// network is another one. If it does not, a new connection starts at once.
+  void checkConnection() {
+    if (engine.driver == 'sim' || !_maySwitch) return;
+    _recovery.hurry();
+    if (engine.connected || engine.linkState == 'reconnecting') requestInfo();
+  }
+
+  /// Coming back to the app asks for the connection, whatever the preference is.
+  bool get _mayRecover =>
+      _maySwitch &&
+      (PrefsService.instance.reconnectLast || _recovery.hurried);
+
   void _recoveryChanged() {
     if (!isDisposed) notifyListeners();
   }
@@ -186,7 +203,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     _watchRefill();
     _watchProgress();
     _recovery.tick(
-      enabled: _maySwitch && PrefsService.instance.reconnectLast,
+      enabled: _mayRecover,
       busy: _probing,
       connected: engine.connected,
       state: engine.linkState,
@@ -199,9 +216,8 @@ class ShellConnectionStore extends ShellStoreAdapter
     final run = _connectionRun;
     final ready = await WifiNet.prepareConnection(target.host);
     if (isDisposed ||
-        !_maySwitch ||
+        !_mayRecover ||
         run != _connectionRun ||
-        !PrefsService.instance.reconnectLast ||
         _probing ||
         engine.driver != target.driver ||
         engine.linkIp.isNotEmpty && engine.linkIp != target.host) {

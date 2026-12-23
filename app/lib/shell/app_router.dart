@@ -182,11 +182,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   // Soft-close resume: host stashed while backgrounded, verdict after return.
   final _pointers = HeldPointers();
-  Timer? _resumeVerdict;
-  int _resumeGen = 0;
-  String? _resumeHost;
-  int? _resumeConnection;
-  double _resumeWallMs = 0;
+
+  /// The app is not on the screen.
+  bool _away = false;
+
+  /// Nor was it, until now.
+  bool _wasAway = false;
 
   // Where Settings Close returns.
   AppTab _prevTab = AppTab.mixer;
@@ -515,7 +516,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         // otherwise reconnects automatically when its WebSocket closes.
         _desktopQuitting = true;
         _shellLoop?.cancel();
-        _resumeVerdict?.cancel();
         _pageWindows?.closeAll();
         if (!await _recorder.quitHost()) {
           throw StateError(
@@ -525,7 +525,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       } else {
         _desktopQuitting = true;
         _shellLoop?.cancel();
-        _resumeVerdict?.cancel();
         // A remote host belongs to another computer and must remain running.
         if (api is RemoteHost) {
           await api.disconnect();
@@ -1115,13 +1114,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (event.state == ViewFocusState.unfocused) _settings.cancelTalkback();
   }
 
-  // Soft-close resume: iOS suspends the process, killing sockets and desk
-  // subscriptions. Returning is an explicit intent to keep mixing, so a
-  // previously live hardware session re-establishes itself without asking.
-  // Healthy sessions are untouched (traffic since resume proves it); only a
-  // stale or dropped link re-probes. Explicit disconnects never retry.
-  // The verdict wait is short on purpose: a dead link should redial in
-  // under a second, and the traffic check below still guards healthy ones.
+  // A phone in a pocket sleeps, and the system may close the sockets. Coming
+  // back means to go on mixing, so the mixer is asked at once whether it is
+  // still there. A connection that lives goes on, and one that does not is made
+  // again under the page that is open. One that was ended by hand stays ended.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // This applies to remote and desktop writers too, before resume probing.
@@ -1141,71 +1137,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       widget.store.sendWaitingEdits();
     }
     if (state == AppLifecycleState.resumed) _conn.resumeDiscovery();
-    _rest(switch (state) {
+    _away = switch (state) {
       AppLifecycleState.resumed || AppLifecycleState.inactive => false,
       _ => true,
-    });
+    };
+    _rest(_away);
     if (state == AppLifecycleState.paused) {
       unawaited(_saveView());
     }
-    if (widget.desktop != null || widget.api is RemoteHost) return;
-    if (state == AppLifecycleState.paused) {
-      _resumeVerdict?.cancel();
-      _resumeGen++;
-      _resumeConnection = _conn.connectionRun;
-      final engine = widget.store.engine;
-      if (engine.connected &&
-          engine.driver != 'sim' &&
-          engine.linkIp.isNotEmpty) {
-        _resumeHost = engine.linkIp;
-        _resumeWallMs = DateTime.now().microsecondsSinceEpoch / 1000.0;
-      } else {
-        _resumeHost = null;
+    if (_away) {
+      _wasAway = true;
+    } else if (state == AppLifecycleState.resumed && _wasAway) {
+      _wasAway = false;
+      if (widget.desktop == null && widget.api is! RemoteHost) {
+        _conn.checkConnection();
       }
-      return;
     }
-    if (state != AppLifecycleState.resumed) return;
-    final host = _resumeHost;
-    _resumeHost = null;
-    if (host == null ||
-        host.isEmpty ||
-        !mounted ||
-        _resumeConnection != _conn.connectionRun) {
-      return;
-    }
-    if (widget.store.engine.driver == 'sim') return;
-    // Cheap liveness probe through the normal command path first.
-    _conn.requestInfo();
-    final gen = ++_resumeGen;
-    final resumeWall = _resumeWallMs;
-    _resumeVerdict?.cancel();
-    _resumeVerdict = Timer(
-      const Duration(milliseconds: 800),
-      () => _verdictResume(gen, host, resumeWall),
-    );
-  }
-
-  void _verdictResume(int gen, String host, double resumeWall) {
-    if (!mounted || gen != _resumeGen) return;
-    final store = widget.store;
-    if (_conn.probing ||
-        _conn.recovering ||
-        _resumeConnection != _conn.connectionRun ||
-        store.engine.linkIp != host ||
-        store.engine.linkState == 'disconnected' ||
-        store.engine.linkState == 'offline') {
-      return;
-    }
-    // Traffic since resume proves the session survived suspension untouched.
-    if (store.engine.connected && store.lastTrafficMs >= resumeWall) return;
-    final mixing = _frontOfHouseRun == _conn.connectionRun;
-    _conn.probe(
-      host,
-      mixerType: MixerType.fromDriver(store.engine.driver),
-      keepMix: _lastView?.store ?? store,
-    );
-    // The same mix goes on. The role was chosen already.
-    if (mixing) _frontOfHouseRun = _conn.connectionRun;
   }
 
   // Meter cadence and peak behavior follow the Appearance prefs.
@@ -1310,12 +1257,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       _conn.look(
         enabled:
-            _lastView != null &&
-            _viewFailed &&
+            (_lastView != null && _viewFailed || _conn.recoveryStopped) &&
             (lifecycle == null ||
                 lifecycle == AppLifecycleState.resumed ||
                 lifecycle == AppLifecycleState.inactive),
-        found: _retryView,
+        found: () =>
+            _conn.recoveryStopped ? _conn.checkConnection() : _retryView(),
       );
       _lookForHost();
       if (widget.api is HostTransport) {
@@ -1337,7 +1284,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _pointers.dispose();
     widget.store.removeListener(_watchColdReconnect);
-    _resumeVerdict?.cancel();
     _shellLoop?.cancel();
     PrefsService.instance.removeListener(_onPrefs);
     widget.store.removeListener(_syncChannelFocus);
