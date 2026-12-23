@@ -228,7 +228,6 @@ pub fn definitions(bytes: &[u8]) -> anyhow::Result<Vec<Definition>> {
 }
 
 use crate::{WingDriver, QUERY_TIMEOUT};
-use rosc::OscType;
 use std::time::Instant;
 impl WingDriver {
     pub async fn parameter_definition(&self, path: &str) -> anyhow::Result<Definition> {

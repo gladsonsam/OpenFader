@@ -477,7 +477,7 @@ impl Engine {
                 self.reads_suspended.store(true, Ordering::Release);
                 let generation = self.invalidate_connection();
                 drop(handoff);
-                drop(lease);
+                drop(lane);
                 let _ = self.active_drv().disconnect().await;
                 self.param_cache.write().unwrap().clear();
                 self.fx_cache.write().unwrap().clear();

@@ -45,7 +45,7 @@ impl Engine {
                 };
                 drop(routes);
                 drop(handoff);
-                drop(lease);
+                drop(lane);
                 self.health_strikes.store(0, Ordering::Release);
                 self.post_switch(writer, out, true).await?;
                 Ok(None)

@@ -276,7 +276,7 @@ pub struct Engine {
     /// R2 link state behind the `link` event.
     link: Arc<RwLock<LinkState>>,
     /// Talkback, oscillator and key listen that a client turned on.
-    signals: Signals,
+    signals: commands::Signals,
     /// R2 numbered scene library (slot -> scene) + current slot marker.
     /// Persisted as `scenes.json` under `data_dir` when configured, through
     /// the durable kernel (`crate::local_library`): strict whole-document
@@ -548,7 +548,7 @@ impl Engine {
             devices: RwLock::new(Vec::new()),
             scanned_at: AtomicU64::new(0),
             link: Arc::new(RwLock::new(LinkState::default())),
-            signals: Signals::default(),
+            signals: Default::default(),
             scenes_lib: RwLock::new(scenes_lib),
             scenes_current: RwLock::new(None),
             routing_mutation: Arc::new(Mutex::new(())),
