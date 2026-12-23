@@ -1643,13 +1643,11 @@ class _BankRow extends StatelessWidget {
             spacing: AppDesign.spaceSm,
             children: [
               Expanded(
-                child: ConsoleShrink(
-                  child: ConsoleText(
-                    label,
-                    role: ConsoleTextRole.controlLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                child: ConsoleText(
+                  label,
+                  role: ConsoleTextRole.controlLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               if (acts)
