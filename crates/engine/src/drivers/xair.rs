@@ -574,7 +574,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                     clearable: selector.clearable, source_groups: groups.clone(),
                 }
             }).collect();
-            RoutingPlaneCaps { key: plane, label: selector.label.into(), destinations, unavailable: None }
+            RoutingPlaneCaps { shared_sources: false, source_groups: Vec::new(), key: plane, label: selector.label.into(), destinations, unavailable: None }
         }).collect();
         planes.extend(xair_returns::planes(self));
         planes.extend(crate::engine::providers::xair_routes::outputs(self));

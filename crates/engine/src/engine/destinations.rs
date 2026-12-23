@@ -31,7 +31,10 @@ impl Engine {
         let supported = planes.iter().any(|p| !p.destinations.is_empty());
         let per_strip = !groups.is_empty();
         crate::protocol::RoutingCaps {
-            planes,
+            planes: planes
+                .into_iter()
+                .map(crate::protocol::RoutingPlaneCaps::without_repeats)
+                .collect(),
             epoch: Some(self.connection_gen.load(Ordering::Acquire)),
             targets: self
                 .drv(driver)

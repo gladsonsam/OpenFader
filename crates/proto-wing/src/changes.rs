@@ -5,7 +5,7 @@
 //! It needs no subscription, which the console grants to one client only.
 use crate::{
     mapping::{mapping, root, STRIPS},
-    source, WingDriver, QUERY_TIMEOUT,
+    outputs, source, WingDriver, QUERY_TIMEOUT,
 };
 use anyhow::Context;
 use openfader_core::{StripId, StripKind};
@@ -49,6 +49,7 @@ enum Part {
     Strip(StripId),
     Source(&'static str),
     MuteGroups,
+    Outputs(usize),
 }
 impl Part {
     fn at(part: usize) -> Option<Self> {
@@ -57,7 +58,10 @@ impl Part {
         }
         match SOURCES.get(part - STRIPS) {
             Some(group) => Some(Self::Source(group)),
-            None => (part == STRIPS + SOURCES.len()).then_some(Self::MuteGroups),
+            None => match part - STRIPS - SOURCES.len() {
+                0 => Some(Self::MuteGroups),
+                n => (n <= outputs::PARTS).then(|| Self::Outputs(n - 1)),
+            },
         }
     }
     fn path(&self) -> anyhow::Result<String> {
@@ -65,6 +69,7 @@ impl Part {
             Self::Strip(strip) => root(*strip)?.0,
             Self::Source(group) => format!("/io/in/{group}"),
             Self::MuteGroups => "/mgrp".into(),
+            Self::Outputs(group) => outputs::node(*group).context("WING: no such outputs")?,
         })
     }
 }
@@ -126,7 +131,16 @@ async fn node_text(session: &OscSession, path: &str) -> anyhow::Result<String> {
 
 impl WingDriver {
     pub fn change_parts(&self) -> usize {
-        STRIPS + SOURCES.len() + 1
+        STRIPS + SOURCES.len() + 1 + outputs::PARTS
+    }
+
+    /// Read the sources of one output group. False when some are missing.
+    pub(crate) async fn read_output_group(&self, group: usize) -> anyhow::Result<bool> {
+        let session = self.session()?;
+        let text = node_text(&session, &Part::Outputs(group).path()?).await?;
+        self.ensure_current(&session)?;
+        let settings = settings(&text).context("WING: unreadable outputs")?;
+        Ok(self.learn_outputs(&session, group, &settings))
     }
 
     /// Look at one part and tell what differs from the last look at it.
@@ -158,6 +172,13 @@ impl WingDriver {
             Part::MuteGroups => (0..MUTE_GROUPS)
                 .map(|group| (StripId(group), Some("_mute_group")))
                 .collect(),
+            // The text says it all, so nothing has to be read again.
+            Part::Outputs(group) => {
+                if let Some(settings) = settings(&text) {
+                    self.learn_outputs(&session, group, &settings);
+                }
+                Vec::new()
+            }
         })
     }
 

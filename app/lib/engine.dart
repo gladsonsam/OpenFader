@@ -1490,6 +1490,17 @@ class EngineState {
         routingCaps = e['routing'] is Map<String, dynamic>
             ? e['routing'] as Map<String, dynamic>
             : {};
+        // A plane names the sources once that all its destinations share.
+        for (final plane in routingCaps['planes'] as List? ?? const []) {
+          final shared = plane is Map ? plane['source_groups'] : null;
+          if (shared is! List || shared.isEmpty) continue;
+          for (final destination in plane['destinations'] as List? ?? const []) {
+            if (destination is Map &&
+                (destination['source_groups'] as List?)?.isEmpty != false) {
+              destination['source_groups'] = shared;
+            }
+          }
+        }
         final types = e['fx'] is Map ? (e['fx'] as Map)['types'] : null;
         fxStateControls =
             e['fx'] is Map && (e['fx'] as Map)['state_controls'] == true;

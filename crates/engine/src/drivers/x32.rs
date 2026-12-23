@@ -217,7 +217,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                 source_groups: groups.clone(),
             });
         }
-        let mut planes = vec![RoutingPlaneCaps {
+        let mut planes = vec![RoutingPlaneCaps { shared_sources: false, source_groups: Vec::new(),
             key: "input".into(),
             label: "Input source".into(),
             destinations,
@@ -229,7 +229,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         // (`INS`, `MIX1..16`, `M/C`) ride the caps `options` list so the
         // shared `{Group} {index}` capture/recall path parses them
         // without a model branch.
-        planes.push(RoutingPlaneCaps {
+        planes.push(RoutingPlaneCaps { shared_sources: false, source_groups: Vec::new(),
             key: "fx/source".into(),
             label: "FX source".into(),
             unavailable: None,
@@ -269,7 +269,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                 .collect(),
         });
         for bank in openfader_proto_x32::routing::BANK_PLANES {
-            planes.push(RoutingPlaneCaps {
+            planes.push(RoutingPlaneCaps { shared_sources: false, source_groups: Vec::new(),
                 key: bank.key.into(),
                 label: bank.label.into(),
                 unavailable: None,

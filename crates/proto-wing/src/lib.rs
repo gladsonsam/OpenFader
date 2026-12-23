@@ -18,6 +18,7 @@ mod lifecycle;
 pub mod mapping;
 pub mod models;
 pub mod native;
+pub mod outputs;
 mod presentation;
 mod processors;
 mod routing;
@@ -48,6 +49,7 @@ pub struct WingDriver {
     lifecycle: tokio::sync::Mutex<()>,
     shared_reads: shared_reads::SharedReads,
     changes: changes::Changes,
+    outputs: outputs::Outputs,
     /// Held alone by a change that other strips depend on, and shared by the
     /// plain settings, which only exclude others on the same strip.
     writes: tokio::sync::RwLock<()>,
@@ -71,6 +73,7 @@ impl WingDriver {
             lifecycle: tokio::sync::Mutex::new(()),
             shared_reads: Default::default(),
             changes: Default::default(),
+            outputs: Default::default(),
             writes: tokio::sync::RwLock::new(()),
             strip_writes: (0..mapping::STRIPS).map(|_| Default::default()).collect(),
             updates: broadcast::channel(2048).0,

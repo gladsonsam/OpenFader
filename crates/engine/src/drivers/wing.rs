@@ -34,6 +34,11 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn poll_bg_share(&self, _inflight: usize, _tick: u64, remaining: usize) -> usize { remaining.min(1) }
     fn change_parts(&self) -> usize { Self::change_parts(self) }
     async fn changed_settings(&self, part: usize) -> anyhow::Result<Vec<(StripId, Option<&'static str>)>> { Self::changed_settings(self, part).await }
+    fn unsearched_parts(&self) -> usize { self.output_ids().len() }
+    async fn read_unsearched(&self, part: usize) -> anyhow::Result<()> {
+        let id = self.output_ids().get(part).cloned().ok_or_else(|| anyhow::anyhow!("WING: no such output"))?;
+        self.read_output(&id).await.map(drop)
+    }
     fn essentials_extra_ids(&self, _kind: StripKind) -> &'static [&'static str] { &["solo"] }
     fn static_extra_rows(&self, _topo: &[StripFamily]) -> Vec<(u16, &'static str)> { (0..8).map(|n| (n, "_mute_group")).collect() }
 
@@ -112,6 +117,33 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         Ok(RoutingPatch { param: Some(self.patched_source(target, &label)?), label })
     }
     fn routing_param_ids(&self) -> &'static [&'static str] { &["source_select"] }
+    fn routing_planes(&self) -> Vec<crate::protocol::RoutingPlaneCaps> {
+        let mut planes = crate::drivers::routing::input_planes(self);
+        let outputs = crate::drivers::routing::output_planes(self.output_planes());
+        planes.extend(outputs.into_iter().map(|mut plane| {
+            // Every output of a group can play the same sources.
+            plane.shared_sources = true;
+            for group in plane.destinations.iter_mut().flat_map(|d| &mut d.source_groups) {
+                // Left and right of these have a number each.
+                if matches!(group.key.as_str(), "BUS" | "MAIN" | "MTX") {
+                    group.options = (0..group.count)
+                        .map(|n| format!("{} {} {}", group.label, n / 2 + 1, ["L", "R"][n % 2]))
+                        .collect();
+                }
+            }
+            plane
+        }));
+        planes
+    }
+
+    // ---- Output routing ----
+    fn output_destination_ids(&self) -> Vec<String> { self.output_ids() }
+    async fn refresh_output_routes(&self) -> anyhow::Result<bool> { self.refresh_outputs().await.map(|()| true) }
+    async fn read_output_route(&self, id: &str) -> anyhow::Result<openfader_core::routing::RouteState> { self.read_output(id).await }
+    fn output_route(&self, id: &str) -> anyhow::Result<openfader_core::routing::RouteState> { Self::output_route(self, id) }
+    async fn set_output_route(&self, id: &str, source: &str, expected: &openfader_core::routing::RouteState, context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<()> {
+        Self::set_output_route(self, id, source, expected, context).await
+    }
     fn routing_strip_kind(&self, kind: StripKind) -> bool { matches!(kind, StripKind::In | StripKind::Ret) }
 
     // ---- FX ----

@@ -117,7 +117,7 @@ pub(crate) fn planes(driver: &XAirDriver) -> Vec<RoutingPlaneCaps> {
                 }],
             });
         }
-        planes.push(RoutingPlaneCaps {
+        planes.push(RoutingPlaneCaps { shared_sources: false, source_groups: Vec::new(),
             key: plane,
             label: selector.label.into(),
             destinations,
