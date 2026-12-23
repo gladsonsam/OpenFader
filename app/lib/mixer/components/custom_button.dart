@@ -1051,7 +1051,12 @@ bool hasButtonTarget(MixerController controller, CustomButton button) =>
         ButtonKind.mix => controller.store.busRows.any(
           (row) => row.id == action.target,
         ),
-        _ =>
+        ButtonKind.undo => true,
+        ButtonKind.effect ||
+        ButtonKind.tap ||
+        ButtonKind.scene ||
+        ButtonKind.sceneStep ||
+        ButtonKind.snapshot =>
           controller.buttonTargets?.targets.any(
                 (t) => t.kind == action.kind && t.key == action.target,
               ) ??
