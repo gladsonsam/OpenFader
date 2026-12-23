@@ -50,7 +50,7 @@ void toggleStripMute(
   int ready,
 ) {
   if (ready & 2 == 0) {
-    _showUnavailable(context, _muteUnavailable(controller, ch));
+    _showUnavailable(context, controller, ch, 2, _muteUnavailable(controller, ch));
   } else if (controller.muteLocked(ch)) {
     showMuteLocked(context);
   } else {
@@ -66,6 +66,9 @@ void toggleStripSolo(
 ) => ready & 8 == 0
     ? _showUnavailable(
         context,
+        controller,
+        ch,
+        8,
         controller.store.soloUnavailableReason(
           ch.master ? -1 : ch.channel ?? -1,
         ),
@@ -77,15 +80,28 @@ String _muteUnavailable(MixerController controller, MixerChannel ch) =>
     ? 'Mute is not open to you'
     : 'Mute unavailable';
 
-void _showUnavailable(BuildContext context, String? reason) =>
-    showConsoleNotice(
-      context,
-      ConsoleNotice(
-        reason ?? 'Not possible now.',
-        icon: Icons.block,
-        problem: true,
-      ),
-    );
+/// Until the strip can do what [bit] stands for.
+void _showUnavailable(
+  BuildContext context,
+  MixerController controller,
+  MixerChannel ch,
+  int bit,
+  String? reason,
+) {
+  final ready = controller.store.controlReadyNote(
+    ch.master ? -1 : ch.channel ?? -1,
+  );
+  showConsoleNotice(
+    context,
+    ConsoleNotice(
+      reason ?? 'Not possible now.',
+      icon: Icons.block,
+      problem: true,
+    ),
+    on: ready,
+    until: () => ready.value & bit != 0,
+  );
+}
 
 /// Strip-level mute or solo row. The cell owns the live notifier so a tap
 /// rebuilds one strip, not the shell or its siblings.

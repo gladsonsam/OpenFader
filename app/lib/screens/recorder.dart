@@ -49,6 +49,9 @@ abstract class RecorderStore extends ChangeNotifier {
   Future<void> remoteAction(String action, [String? value]);
   bool get connected;
   bool get pending;
+
+  /// Whether a recording that was asked for takes long to begin.
+  bool get startIsSlow;
   String? get error;
   String? get recordingAccessHint => null;
   Map<String, dynamic> get state;
@@ -106,6 +109,16 @@ int recorderChannelCount(dynamic value) {
   }
   return 0;
 }
+
+/// What the interface delivered, from the host's `capture_sample_format` of a
+/// running recording or a take. Null where nobody noted it.
+String? recorderBits(dynamic format) => switch (format) {
+  'I8' || 'U8' => '8-bit',
+  'I16' || 'U16' => '16-bit',
+  // The file holds 24 bits of the larger ones.
+  String() => '24-bit',
+  _ => null,
+};
 
 /// A name that no take has yet, also after some were deleted.
 String nextTakeName(List<Map<String, dynamic>> takes) {
@@ -569,6 +582,8 @@ class _RecorderPageState extends State<RecorderPage> {
   RecorderStore get store => widget.store;
   String? _draftId, _draftName, _draftDeviceId;
   bool _startingRecord = false, _stoppingRecord = false;
+  String? _startingId;
+  bool _cancelledStart = false;
   int? _loopStart, _loopEnd;
   Object? _loopTake;
   String? _previewTakeId;
@@ -1471,6 +1486,8 @@ class _RecorderPageState extends State<RecorderPage> {
     final name = _draftName ?? nextTakeName(store.takes);
     setState(() {
       _startingRecord = true;
+      _startingId = id;
+      _cancelledStart = false;
       _draftId = id;
       _draftName = name;
       _draftDeviceId = deviceId;
@@ -1480,8 +1497,10 @@ class _RecorderPageState extends State<RecorderPage> {
     if (!mounted) return;
     setState(() {
       _startingRecord = false;
-      if (store.error != null &&
-          !store.pending &&
+      if (_cancelledStart && _previewTakeId == id && !_takeAvailable(id)) {
+        _previewTakeId = null;
+      }
+      if ((_cancelledStart || store.error != null && !store.pending) &&
           store.state['transport'] == 'stopped') {
         // What was begun of this take may lie on the disk already.
         if (named) {
@@ -1492,6 +1511,13 @@ class _RecorderPageState extends State<RecorderPage> {
       }
     });
     _observeCapture();
+  }
+
+  /// Gives up a start that hangs. Only that take ends with it.
+  Future<void> _cancelStart() async {
+    if (!_startingRecord || _cancelledStart) return;
+    setState(() => _cancelledStart = true);
+    await store.command('stop', {'only_take': _startingId});
   }
 
   Future<void> _stopRecord() async {
@@ -1586,6 +1612,9 @@ class _RecorderPageState extends State<RecorderPage> {
                   Text(
                     'Manifest: ${manifest['frames']} frames, ${manifest['sample_rate']} Hz, ${manifest['channels']} channels, complete ${manifest['complete']}',
                   ),
+                  if (recorderBits(manifest['capture_sample_format'])
+                      case final bits?)
+                    Text('Recorded from the interface in $bits'),
                   for (final h in data['wav_headers'] as List)
                     Text(
                       'WAV ${h['file']}: ${h['channels']} channels, ${h['bits_per_sample']} bit, ${h['sample_rate']} Hz, ${h['frames']} frames',
@@ -2092,7 +2121,7 @@ class _RecorderPageState extends State<RecorderPage> {
           : null;
       final format = [
         ?kHz,
-        '24-bit',
+        ?recorderBits(s['capture_sample_format']),
         if (channels > 0) '$channels ch',
       ].join(', ');
       final remaining = recorderRemainingLabel(
@@ -2291,7 +2320,9 @@ class _RecorderPageState extends State<RecorderPage> {
                 Expanded(
                   child: RecorderTitle(
                     title: recordTitle,
-                    detail: cramped && remaining != null
+                    detail: _startingRecord && store.startIsSlow
+                        ? 'Waiting for the interface…'
+                        : cramped && remaining != null
                         ? '$remaining left, $format'
                         : format,
                   ),
@@ -2333,9 +2364,24 @@ class _RecorderPageState extends State<RecorderPage> {
         final keyWidth = tight ? null : _recordKeyWidth;
         // While it starts or stops the key says so. A second tap does nothing,
         // so tapping twice never ends a take that was just begun.
-        final record = _startingRecord || _stoppingRecord
+        final record = _startingRecord && store.startIsSlow && !_cancelledStart
             ? ConsoleKey(
-                label: _startingRecord ? 'Starting…' : 'Stopping…',
+                label: 'Cancel',
+                semanticLabel: 'Cancel recording start',
+                size: ConsoleKeySize.hero,
+                height: keyHeight,
+                expand: tight,
+                width: keyWidth,
+                onPressed: store.canOperate ? _cancelStart : null,
+                unavailableReason: 'Recording requires full access.',
+              )
+            : _startingRecord || _stoppingRecord
+            ? ConsoleKey(
+                label: _cancelledStart && _startingRecord
+                    ? 'Cancelling…'
+                    : _startingRecord
+                    ? 'Starting…'
+                    : 'Stopping…',
                 size: ConsoleKeySize.hero,
                 height: keyHeight,
                 expand: tight,

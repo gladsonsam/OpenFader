@@ -268,6 +268,48 @@ struct MonitorHandoff {
     error: Option<String>,
 }
 
+/// A take whose recording has been asked for and has not begun.
+struct OpeningTake {
+    id: String,
+    /// Its folder, when this start is the one that makes it.
+    dir: Option<PathBuf>,
+    ended: Option<oneshot::Receiver<()>>,
+}
+impl OpeningTake {
+    fn new(root: &Path, id: &str, ended: Option<oneshot::Receiver<()>>) -> Self {
+        let plain = Path::new(id).file_name() == Some(std::ffi::OsStr::new(id));
+        Self {
+            id: id.to_owned(),
+            dir: Some(root.join(id)).filter(|dir| plain && dir.symlink_metadata().is_err()),
+            ended,
+        }
+    }
+    /// Take away what a start that came to nothing has made of the take, once
+    /// its helper is gone. A take with audio stays.
+    async fn discard(self) {
+        let (Some(dir), Some(mut ended)) = (self.dir, self.ended) else {
+            return;
+        };
+        let clean = move || {
+            if dir.symlink_metadata().is_ok() {
+                if let Err(e) = openfader_audio::discard_unstarted(&dir) {
+                    eprintln!("the take that did not start stays: {e}");
+                }
+            }
+        };
+        if tokio::time::timeout(Duration::from_secs(1), &mut ended)
+            .await
+            .is_ok()
+        {
+            clean();
+        } else {
+            tokio::spawn(async move {
+                let _ = ended.await;
+                clean();
+            });
+        }
+    }
+}
 async fn release_monitor_for_playback(c: crate::capture_client::CaptureClient) -> MonitorHandoff {
     let result: Result<Value, String> = async {
         let status = c.status().await?;
@@ -699,6 +741,7 @@ async fn worker_with_config(
         tokio::task::JoinHandle<Result<(crate::capture_client::CaptureClient, Value), String>>,
     );
     let mut pending: Option<Pending> = None;
+    let mut opening_take: Option<OpeningTake> = None;
     let mut client: Option<crate::capture_client::CaptureClient> = None;
     let mut capture_status: Option<Value> = None;
     let mut capture_error: Option<String> = None;
@@ -1035,11 +1078,13 @@ async fn worker_with_config(
             queued = async { queued_stops.remove(0) }, if backend_task.is_none() && !queued_stops.is_empty() => (queued.0, queued.1, None),
             completion = async { (&mut pending.as_mut().unwrap().3).await }, if pending.is_some() => {
                 let (id, cmd, replies, _) = pending.take().unwrap();
+                let begun = opening_take.take();
                 let response = match completion {
                     Ok(Ok((c, status))) => { client = Some(c); capture_status = Some(status); capture_error = None; json!({"ok":true,"request_id":id,"error":null}) },
                     other => {
                         let error = format!("capture failed: {}", match other { Ok(Err(e)) => e, Err(e) => e.to_string(), _ => unreachable!() });
                         capture_error = Some(error.clone());
+                        if let Some(begun) = begun { begun.discard().await; }
                         json!({"ok":false,"request_id":id,"error":error})
                     },
                 };
@@ -2792,7 +2837,7 @@ async fn worker_with_config(
                                         let opening = if client.is_none() {
                                             helper.clone().filter(|p| p.is_file()).map(|path| {
                                                 generation = generation.wrapping_add(1);
-                                                let prep =
+                                                let mut prep =
                                                     crate::capture_client::CaptureClient::prepare(
                                                         path,
                                                         device,
@@ -2800,6 +2845,11 @@ async fn worker_with_config(
                                                         generation,
                                                         asked + Duration::from_secs(30),
                                                     );
+                                                opening_take = Some(OpeningTake::new(
+                                                    &root,
+                                                    take,
+                                                    prep.take_ended(),
+                                                ));
                                                 (generation, prep)
                                             })
                                         } else {
@@ -2942,8 +2992,33 @@ async fn worker_with_config(
                                     }
                                 }
                                 "stop" => {
+                                    // Meant for the start of one take only: nothing
+                                    // else that runs by now may end with it.
+                                    if let Some(only) = args["only_take"].as_str() {
+                                        let opening = pending.is_some()
+                                            && opening_take.as_ref().is_some_and(|o| o.id == only);
+                                        let recording =
+                                            capture_status.as_ref().is_some_and(|status| {
+                                                status["transport"] == "recording"
+                                                    && status["selected_take_id"] == only
+                                            });
+                                        if !opening && !recording {
+                                            let response =
+                                                json!({"ok":true,"request_id":id,"error":null});
+                                            requests.insert(
+                                                id.to_owned(),
+                                                (cmd.clone(), response.clone(), permit.clone()),
+                                            );
+                                            let _ = reply.send(response);
+                                            continue;
+                                        }
+                                    }
                                     if let Some((id, cmd, replies, task)) = pending.take() {
                                         task.abort();
+                                        // Before the answer, so that no list shows it.
+                                        if let Some(begun) = opening_take.take() {
+                                            begun.discard().await;
+                                        }
                                         let response = json!({"ok":false,"request_id":id,"error":"capture cancelled"});
                                         requests.insert(id, (cmd, response.clone(), None));
                                         for reply in replies {

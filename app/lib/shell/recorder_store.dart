@@ -61,6 +61,10 @@ class ShellRecorderStore extends RecorderStore {
   Future<bool>? _refreshing;
   int _stateGeneration = 0;
   final _progressAge = Stopwatch();
+  final _startAge = Stopwatch();
+  bool _startIsSlow = false;
+  @override
+  bool get startIsSlow => _startIsSlow;
   String? _error;
   String? _recordingAccessHint;
   @override
@@ -339,6 +343,10 @@ class ShellRecorderStore extends RecorderStore {
       _lastCanOperate = allowed;
       _notify();
     }
+    if (!_startIsSlow && _startAge.elapsed >= const Duration(seconds: 5)) {
+      _startIsSlow = true;
+      _notify();
+    }
     if (workspaceOpen && !_workspaceOpen) {
       // Make a full refresh due even if a status request is still in flight.
       _lastRefresh = _remoteLastRefresh = DateTime.fromMillisecondsSinceEpoch(0);
@@ -537,6 +545,7 @@ class ShellRecorderStore extends RecorderStore {
     final automatic = action == 'enter_soundcheck';
     final owner = automatic ? automaticOwner : null;
     final epoch = ++_playbackEpoch;
+    final starting = action == 'start_recording';
     return _gate.run(action, () async {
       if (_disposed) {
         return;
@@ -557,7 +566,7 @@ class ShellRecorderStore extends RecorderStore {
       var stopped = false;
       try {
         if (!kIsWeb &&
-            action == 'start_recording' &&
+            starting &&
             host?.supportsAdministration == true &&
             Platform.isMacOS) {
           final status = await _microphonePermission(request: true);
@@ -568,7 +577,10 @@ class ShellRecorderStore extends RecorderStore {
             // A pending system prompt never starts a recording on its own.
             return;
           }
+          // Cancelled while the system asked.
+          if (epoch != _playbackEpoch) return;
         }
+        if (starting) _startAge.start();
         // Includes Stop and callbacks returning from a previously opened
         // dialog. Recorder commands use HTTP rather than the mixer socket.
         if (!canOperate) {
@@ -620,6 +632,13 @@ class ShellRecorderStore extends RecorderStore {
             result['error'] == 'Verification cancelled') {
           return;
         }
+        // Cancelled here, so it is no news.
+        if (starting &&
+            epoch != _playbackEpoch &&
+            result['request_id'] == id &&
+            result['error'] == 'capture cancelled') {
+          return;
+        }
         if (result['request_id'] != id || result['ok'] != true) {
           throw StateError(
               '${result['error'] ?? 'Command was not acknowledged'}');
@@ -649,6 +668,12 @@ class ShellRecorderStore extends RecorderStore {
             : recorderError(e, action);
       } finally {
         _transferring = false;
+        if (starting) {
+          _startAge
+            ..stop()
+            ..reset();
+          _startIsSlow = false;
+        }
         if (verification != null && identical(verification, _verification)) {
           _verification = null;
         }

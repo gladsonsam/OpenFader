@@ -165,22 +165,33 @@ class _ConsoleNoticeSlotState extends State<ConsoleNoticeSlot> {
 final _shown = Expando<VoidCallback>();
 
 /// Shows [notice] for a few seconds in the place of the toolbar. A new one
-/// takes the place of the one before. The result closes it.
-VoidCallback showConsoleNotice(BuildContext context, ConsoleNotice notice) {
+/// takes the place of the one before. The result closes it. With [until] it
+/// also goes as soon as [until] says so, asked again on each change of [on].
+VoidCallback showConsoleNotice(
+  BuildContext context,
+  ConsoleNotice notice, {
+  Listenable? on,
+  bool Function()? until,
+}) {
   final overlay = Overlay.of(context, rootOverlay: true);
   _shown[overlay]?.call();
   Timer? timer;
   var closed = false;
   late final OverlayEntry entry;
+  late final VoidCallback check;
   void dismiss() {
     if (closed) return;
     closed = true;
     timer?.cancel();
+    on?.removeListener(check);
     entry.remove();
     entry.dispose();
     _shown[overlay] = null;
   }
 
+  check = () {
+    if (until?.call() ?? false) dismiss();
+  };
   entry = OverlayEntry(
     builder: (context) => ValueListenableBuilder(
       valueListenable: ConsoleNoticeSlot._moved,
@@ -220,13 +231,14 @@ VoidCallback showConsoleNotice(BuildContext context, ConsoleNotice notice) {
     );
   }
   overlay.insert(entry);
+  on?.addListener(check);
   timer = Timer(Duration(seconds: notice.onAction == null ? 6 : 10), dismiss);
   return dismiss;
 }
 
 /// Says why a grey control cannot be used when it is tapped, for as long as
 /// that is so.
-class ConsoleReasonTap extends StatefulWidget {
+class ConsoleReasonTap extends StatelessWidget {
   final String? reason;
   final Widget child;
   const ConsoleReasonTap({
@@ -236,14 +248,33 @@ class ConsoleReasonTap extends StatefulWidget {
   });
 
   @override
-  State<ConsoleReasonTap> createState() => _ConsoleReasonTapState();
+  Widget build(BuildContext context) => ConsoleReason(
+    reason: reason,
+    builder: (context, say) => GestureDetector(
+      excludeFromSemantics: true,
+      behavior: say == null ? null : HitTestBehavior.opaque,
+      onTap: say,
+      child: child,
+    ),
+  );
 }
 
-class _ConsoleReasonTapState extends State<ConsoleReasonTap> {
+/// The same for a control with a tap of its own: it gets what says [reason],
+/// or null without one.
+class ConsoleReason extends StatefulWidget {
+  final String? reason;
+  final Widget Function(BuildContext context, VoidCallback? say) builder;
+  const ConsoleReason({super.key, required this.reason, required this.builder});
+
+  @override
+  State<ConsoleReason> createState() => _ConsoleReasonState();
+}
+
+class _ConsoleReasonState extends State<ConsoleReason> {
   VoidCallback? _dismiss;
 
   @override
-  void didUpdateWidget(ConsoleReasonTap oldWidget) {
+  void didUpdateWidget(ConsoleReason oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.reason != widget.reason) _close();
   }
@@ -262,16 +293,14 @@ class _ConsoleReasonTapState extends State<ConsoleReasonTap> {
   @override
   Widget build(BuildContext context) {
     final reason = widget.reason;
-    return GestureDetector(
-      excludeFromSemantics: true,
-      behavior: reason == null ? null : HitTestBehavior.opaque,
-      onTap: reason == null
+    return widget.builder(
+      context,
+      reason == null
           ? null
           : () => _dismiss = showConsoleNotice(
               context,
               ConsoleNotice(reason, icon: Icons.block, problem: true),
             ),
-      child: widget.child,
     );
   }
 }

@@ -256,7 +256,7 @@ const WITHOUT_AUDIO: [&str; 5] = [
 /// Remove the folder of a take that could not start. Only for a folder that
 /// the caller has just made. It stays as it is when it holds audio, a link or
 /// anything else that a start does not write.
-pub(crate) fn discard_unstarted(dir: &Path) -> io::Result<()> {
+pub fn discard_unstarted(dir: &Path) -> io::Result<()> {
     transfer::reject_link(dir)?;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -478,6 +478,13 @@ impl TakeWriter {
             f.seek(SeekFrom::End(0))?;
         }
         publish(&self.dir, &self.manifest)
+    }
+    /// What the interface delivered. The file is 24-bit whatever that was.
+    /// Written with the next publish of the manifest.
+    pub fn note_capture_format(&mut self, format: &str) {
+        self.manifest
+            .metadata
+            .insert("capture_sample_format".into(), format.into());
     }
     /// Persist capture provenance before the first audio frame is committed.
     pub fn set_capture_sources(&mut self, sources: &[String]) -> io::Result<()> {
