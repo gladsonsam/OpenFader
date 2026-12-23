@@ -68,6 +68,8 @@ class _OverviewBrand extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     button: true,
     label: 'Open Connections home',
+    onTap: onHome,
+    excludeSemantics: true,
     child: ConsoleFocus(
       onTap: onHome,
       child: GestureDetector(

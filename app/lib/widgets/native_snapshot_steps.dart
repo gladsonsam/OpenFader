@@ -373,7 +373,7 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
                             tilePadding: EdgeInsets.zero,
                             shape: const Border(),
                             collapsedShape: const Border(),
-                            title: const Text('Details'),
+                            title: Semantics(button: true, child: const Text('Details')),
                             children: [Text(_detail!)],
                           ),
                       ],

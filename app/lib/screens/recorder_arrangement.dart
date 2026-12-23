@@ -215,6 +215,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   void _openMix(BuildContext lane, int track, String title) {
     final take = widget.previewTakeId;
     showAnchoredPopover<void>(
+      label: title,
       lane,
       width: AppDesign.touchTarget * 6,
       (_) => ListenableBuilder(

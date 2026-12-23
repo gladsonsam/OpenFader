@@ -884,13 +884,16 @@ class _FxSignalPath extends StatelessWidget {
           Expanded(
             child: Row(
               children: [
-                Text(
-                  tap.key,
-                  style: consoleTextStyle(context, ConsoleTextRole.minor)
-                      .copyWith(
-                        color: palette.mutedText,
-                        fontWeight: FontWeight.w600,
-                      ),
+                // The meter tells it.
+                ExcludeSemantics(
+                  child: Text(
+                    tap.key,
+                    style: consoleTextStyle(context, ConsoleTextRole.minor)
+                        .copyWith(
+                          color: palette.mutedText,
+                          fontWeight: FontWeight.w600,
+                        ),
+                  ),
                 ),
                 const SizedBox(width: AppDesign.spaceSm),
                 Expanded(

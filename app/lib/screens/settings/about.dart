@@ -282,6 +282,8 @@ class _HelpAccordionState extends State<_HelpAccordion> {
           button: true,
           expanded: _expanded,
           label: widget.title,
+          excludeSemantics: true,
+          onTap: () => setState(() => _expanded = !_expanded),
           child: InkWell(
             onTap: () => setState(() => _expanded = !_expanded),
             child: ConsolePreferenceRow(

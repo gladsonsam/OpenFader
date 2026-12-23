@@ -523,7 +523,12 @@ class _AdvancedDynamics extends StatelessWidget {
     return ConsoleSections(children: [ExpansionTile(
             shape: const Border(),
             key: PageStorageKey(('advanced-dynamics', store.stripKey, kind)),
-            title: Row(children: [
+            title: Semantics(
+                button: true,
+                label: 'Advanced',
+                value: summary,
+                excludeSemantics: true,
+                child: Row(children: [
               const ConsoleText('Advanced',
                   role: ConsoleTextRole.sectionTitle),
               if (summary.isNotEmpty) ...[
@@ -534,7 +539,7 @@ class _AdvancedDynamics extends StatelessWidget {
                         style: consoleTextStyle(
                             context, ConsoleTextRole.body))),
               ],
-            ]),
+            ])),
             tilePadding:
                 const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
             childrenPadding: const EdgeInsets.fromLTRB(

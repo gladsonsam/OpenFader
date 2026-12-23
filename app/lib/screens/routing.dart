@@ -132,12 +132,13 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     final box = context.findRenderObject() as RenderBox?;
     final focused = FocusManager.instance.primaryFocus?.context;
     if (_popupPoint == null && focused != null && focused.mounted) {
-      return showAnchoredPopover<T>(focused, builder, width: width, room: room);
+      return showAnchoredPopover<T>(label: 'Sources', focused, builder, width: width, room: room);
     }
     final point = box != null && _popupPoint != null
         ? box.globalToLocal(_popupPoint!)
         : Offset.zero;
     return showAnchoredPopover<T>(
+      label: 'Sources',
       context,
       builder,
       anchorBounds: Rect.fromLTWH(point.dx, point.dy, 0, 0),
@@ -872,6 +873,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
             button: true,
             enabled: onTap != null,
             selected: tile.current,
+            excludeSemantics: true,
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -1744,10 +1746,14 @@ class _RouteRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    return MergeSemantics(
-      child: Semantics(
-        button: true,
-        child: InkWell(
+    return Semantics(
+      container: true,
+      button: true,
+      label: '$number, ${strip.name}',
+      value: strip.sourceDetail,
+      onTap: onTap,
+      excludeSemantics: true,
+      child: InkWell(
           onTap: onTap,
           child: SizedBox(
             height: ConsoleSectionRow.heightOf(context),
@@ -1793,7 +1799,6 @@ class _RouteRow extends StatelessWidget {
             ),
           ),
         ),
-      ),
     );
   }
 }

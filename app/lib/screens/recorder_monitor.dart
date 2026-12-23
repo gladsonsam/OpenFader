@@ -409,6 +409,7 @@ class RecorderMonitorPanel extends StatelessWidget {
               label: 'Show',
               semanticLabel: 'Show diagnostics',
               onPressed: () => showAnchoredPopover<void>(
+                label: 'Diagnostics',
                 anchor,
                 (_) => _DiagnosticsPopover(store: controller.store),
                 width: 260,

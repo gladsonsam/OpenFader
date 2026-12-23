@@ -171,18 +171,19 @@ class RecorderKey extends StatelessWidget {
       unavailableReason: unavailableReason,
     );
     if (selected == null) return key;
-    return Semantics(
-      container: true,
-      selected: selected,
-      child: DecoratedBox(
-        position: DecorationPosition.foreground,
-        decoration: BoxDecoration(
-          borderRadius: AppDesign.actionCorners,
-          border: selected!
-              ? Border.all(color: p.selectedLine, width: p.selectedWidth)
-              : null,
+    return MergeSemantics(
+      child: Semantics(
+        selected: selected,
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            borderRadius: AppDesign.actionCorners,
+            border: selected!
+                ? Border.all(color: p.selectedLine, width: p.selectedWidth)
+                : null,
+          ),
+          child: key,
         ),
-        child: key,
       ),
     );
   }

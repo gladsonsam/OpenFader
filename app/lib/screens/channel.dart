@@ -579,6 +579,8 @@ class _ChannelPageState extends State<ChannelPage> {
     if (step == null) return widget.mixerControls ?? const SizedBox.shrink();
     return Semantics(
       container: true,
+      explicitChildNodes: true,
+      label: 'Channel strip',
       customSemanticsActions: {
         const CustomSemanticsAction(label: 'Next channel'): () => step(1),
         const CustomSemanticsAction(label: 'Previous channel'): () => step(-1),

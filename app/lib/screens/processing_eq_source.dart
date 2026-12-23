@@ -11,7 +11,7 @@ void _showSourcePicker(
 ) {
   if (!anchor.mounted || !current()) return;
   final options = store.spectrumSourceOptions(view, owner: owner);
-  showAnchoredPopover<void>(anchor, width: 304, (context) {
+  showAnchoredPopover<void>(label: 'Analyzer source', anchor, width: 304, (context) {
     final palette = ConsolePalette.of(context);
     bool valid() => current() && view == store.spectrumSource(owner);
     void choose({SpectrumSourceOption? pin, bool? priority}) {

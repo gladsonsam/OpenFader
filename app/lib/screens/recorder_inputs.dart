@@ -532,7 +532,7 @@ class _InputGridState extends State<_InputGrid> {
     if (device == null || index >= monitor.inputCount) return;
     final surface = _surface.currentContext;
     if (surface == null) return;
-    showAnchoredPopover<void>(
+    showAnchoredPopover<void>(label: 'Input ${index + 1}', 
       surface,
       (_) => _InputEditor(monitor: monitor, index: index, device: device),
       anchorBounds: _rect(index),

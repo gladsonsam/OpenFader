@@ -107,19 +107,16 @@ class MixerEntry extends StatelessWidget {
         ),
       if (!store.none)
         Builder(
-          builder: (anchor) => Semantics(
-            hint: reason ?? 'Change only your own mix',
-            child: ConsoleNavigationTile(
-              label: 'Musician',
-              detail: reason ?? 'Change only your own mix',
-              leading: symbol(
-                Icons.headphones,
-                reason == null ? palette.bus : palette.mutedText,
-              ),
-              trailing: const ConsoleSelectArrow(),
-              outlined: true,
-              onTap: reason == null ? () => _pick(anchor) : null,
+          builder: (anchor) => ConsoleNavigationTile(
+            label: 'Musician',
+            detail: reason ?? 'Change only your own mix',
+            leading: symbol(
+              Icons.headphones,
+              reason == null ? palette.bus : palette.mutedText,
             ),
+            trailing: const ConsoleSelectArrow(),
+            outlined: true,
+            onTap: reason == null ? () => _pick(anchor) : null,
           ),
         ),
     ];

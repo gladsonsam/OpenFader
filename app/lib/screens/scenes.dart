@@ -226,7 +226,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         final order = List<String>.unmodifiable(store.showScenes);
         final from = order.indexOf(name);
         if (from < 0) return;
-        final to = await showAnchoredPopover<int>(
+        final to = await showAnchoredPopover<int>(label: 'Move $name', 
             anchor, (_) => _ScenePositionPicker(order: order, from: from));
         if (mounted && identical(widget.store, store) && to != null) {
           store.moveScene(name, to, captured);

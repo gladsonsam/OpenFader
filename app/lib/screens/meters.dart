@@ -466,6 +466,7 @@ class _LadderGroup extends StatelessWidget {
     buildLadders: (width, height) => [
       for (final ladder in group.ladders)
         Tooltip(
+          excludeFromSemantics: true,
           message: [
             ladder.sub,
             if (ladder.label != null) ladder.label,
@@ -485,7 +486,8 @@ class _LadderGroup extends StatelessWidget {
 
   Widget _opens(BridgeLadder ladder, Widget child) =>
       switch (openChannel?.call(ladder.ch)) {
-        final open? => Semantics(
+        final open? => MergeSemantics(
+          child: Semantics(
           button: true,
           onTap: open,
           child: ConsoleFocus(onTap: open, child: GestureDetector(
@@ -494,7 +496,7 @@ class _LadderGroup extends StatelessWidget {
             onTap: open,
             child: MouseRegion(cursor: SystemMouseCursors.click, child: child),
           ),),
-        ),
+        )),
         null => child,
       };
 }
@@ -612,7 +614,22 @@ class _Ladder extends StatelessWidget {
         : null;
     final name = numbered?[1] ?? ladder.label ?? '-';
     final number = numbered?[2] ?? ladder.sub;
-    return SizedBox(
+    // The level moves too fast to be told, but not that it was too high.
+    return ValueListenableBuilder(
+      valueListenable: tap.clip,
+      builder: (context, clip, child) => Semantics(
+        container: true,
+        label: [
+          ladder.label ?? '',
+          ladder.sub,
+        ].where((part) => part.isNotEmpty).join(', ')
+            .replaceAll('—', 'unavailable')
+            .replaceAll('?', 'unverified'),
+        value: clip ? 'Clipped' : null,
+        excludeSemantics: true,
+        child: child,
+      ),
+      child: SizedBox(
       width: width,
       child: Column(
         children: [
@@ -654,6 +671,7 @@ class _Ladder extends StatelessWidget {
             ),
           )),
         ],
+      ),
       ),
     );
   }

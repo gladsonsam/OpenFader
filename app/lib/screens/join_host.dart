@@ -510,6 +510,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
   }
 
   void _pickChannels(BuildContext anchor) => showAnchoredPopover<void>(
+    label: 'Channels',
     anchor,
     (_) => ListenableBuilder(
       listenable: store,
