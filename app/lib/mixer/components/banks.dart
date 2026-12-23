@@ -268,18 +268,15 @@ Future<void> showMixerBuses(
     // Destinations can arrive separately after recovery. Keep taps attached
     // to their original destination if a row appears above the pointer.
     final rows = store.busRows;
-    final palette = ConsolePalette.of(panel);
     Widget toolKey(String label, IconData icon, VoidCallback onPressed) =>
-        Expanded(
-            child: ConsoleKey(
-                key: ValueKey(label),
-                label: label,
-                icon: icon,
-                section: true,
-                height: AppDesign.controlHeight,
-                horizontalPadding: AppDesign.spaceSm,
-                foreground: palette.mutedText,
-                onPressed: onPressed));
+        ConsoleKey(
+            key: ValueKey(label),
+            label: label,
+            icon: icon,
+            expand: true,
+            height: short ? AppDesign.touchTarget : AppDesign.controlHeight,
+            horizontalPadding: AppDesign.spaceSm,
+            onPressed: onPressed);
     final tools = [
       if (store.gainFadersAvailable)
         toolKey('Gain', Icons.mic_none,
@@ -317,10 +314,10 @@ Future<void> showMixerBuses(
                     ],
                   ]))),
       // Not another mix.
-      if (tools.isNotEmpty) ...[
-        const ConsoleSectionLine(),
-        ConsoleSectionRow(height: AppDesign.controlHeight, children: tools),
-      ],
+      if (tools.isNotEmpty)
+        Padding(
+            padding: AppDesign.panelPadding.copyWith(top: 0),
+            child: ConsoleKeys(columns: tools.length, children: tools)),
     ]);
   }
 

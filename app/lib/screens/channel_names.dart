@@ -75,51 +75,40 @@ class _ChannelNamesPageState extends State<ChannelNamesPage> {
         ),
         child: CustomScrollView(
           slivers: [
-            for (final group in groups) ...[
+            for (final group in groups)
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppDesign.spaceMd,
-                  AppDesign.spaceMd,
-                  AppDesign.spaceMd,
-                  AppDesign.spaceXs,
-                ),
-                sliver: SliverToBoxAdapter(
-                  child: ConsoleText(
-                    group.title,
-                    role: ConsoleTextRole.sectionTitle,
+                padding: AppDesign.panelPadding.copyWith(bottom: 0),
+                sliver: ConsoleGroupSliver(
+                  title: group.title,
+                  sliver: SliverGrid.builder(
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 480,
+                          mainAxisExtent:
+                              AppDesign.touchTarget + AppDesign.spaceXs,
+                          mainAxisSpacing: AppDesign.spaceXs,
+                          crossAxisSpacing: AppDesign.spaceXl,
+                        ),
+                    itemCount: group.strips.length,
+                    itemBuilder: (context, index) {
+                      final strip = group.strips[index];
+                      final target = targets[strip.channel];
+                      if (target == null) return const SizedBox();
+                      return _Row(
+                        key: ValueKey((target.session, target.key)),
+                        store: store,
+                        strip: strip,
+                        target: target,
+                        colors: colors,
+                        icons: icons,
+                        focus: _nameOf(strip.channel),
+                        onNext: () => next(strip.channel),
+                        last: strip.channel == order.last,
+                      );
+                    },
                   ),
                 ),
               ),
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceSm,
-                ),
-                sliver: SliverGrid.builder(
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 480,
-                    mainAxisExtent: AppDesign.touchTarget + AppDesign.spaceSm,
-                    crossAxisSpacing: AppDesign.spaceLg,
-                  ),
-                  itemCount: group.strips.length,
-                  itemBuilder: (context, index) {
-                    final strip = group.strips[index];
-                    final target = targets[strip.channel];
-                    if (target == null) return const SizedBox();
-                    return _Row(
-                      key: ValueKey((target.session, target.key)),
-                      store: store,
-                      strip: strip,
-                      target: target,
-                      colors: colors,
-                      icons: icons,
-                      focus: _nameOf(strip.channel),
-                      onNext: () => next(strip.channel),
-                      last: strip.channel == order.last,
-                    );
-                  },
-                ),
-              ),
-            ],
             const SliverToBoxAdapter(
               child: SizedBox(height: AppDesign.spaceMd),
             ),
@@ -268,7 +257,6 @@ class _RowState extends State<_Row> {
             tone: ConsoleTextTone.muted,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
           ),
         ),
         if (widget.icons) ...[

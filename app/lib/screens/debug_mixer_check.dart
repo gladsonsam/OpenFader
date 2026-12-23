@@ -24,106 +24,71 @@ class DebugMixerCheck extends StatelessWidget {
     final check = this.check;
     final running = check?.running ?? false;
     final result = check != null && !running;
-    return ConsoleSections(
+    return ConsoleGroup(
+      title: 'Check this mixer',
       children: [
-        Stack(
+        Row(
+          spacing: AppDesign.spaceSm,
           children: [
-            Padding(
-              padding: AppDesign.panelPadding,
-              child: Row(
-                spacing: AppDesign.spaceMd,
-                children: [
-                  if (result)
-                    Icon(
-                      check.passed
-                          ? Icons.check_circle_outline
-                          : Icons.warning_amber_rounded,
-                      size: AppDesign.iconSize,
-                      color: consoleTextColor(
-                        context,
-                        check.passed
-                            ? ConsoleTextTone.success
-                            : ConsoleTextTone.warning,
-                      ),
-                    ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const ConsoleText(
-                          'Check this mixer',
-                          role: ConsoleTextRole.controlLabel,
-                          weight: FontWeight.w600,
-                        ),
-                        Semantics(
-                          liveRegion: result,
-                          child: ConsoleText(
-                            switch (check) {
-                              null => 'Only reads. Nothing on it changes.',
-                              MixerCheck(running: true, total: 0) =>
-                                'Connecting',
-                              MixerCheck(
-                                running: true,
-                                :final done,
-                                :final total,
-                              ) =>
-                                '$done of $total settings',
-                              MixerCheck(:final summary) => summary,
-                            },
-                            tone: ConsoleTextTone.muted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+            if (result)
+              Icon(
+                check.passed
+                    ? Icons.check_circle_outline
+                    : Icons.warning_amber_rounded,
+                size: AppDesign.iconSize,
+                color: consoleTextColor(
+                  context,
+                  check.passed
+                      ? ConsoleTextTone.success
+                      : ConsoleTextTone.warning,
+                ),
               ),
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: ConsoleBusyBar(busy: running, value: check?.progress),
+            Expanded(
+              child: Semantics(
+                liveRegion: result,
+                child: ConsoleText(switch (check) {
+                  null => 'Only reads. Nothing on it changes.',
+                  MixerCheck(running: true, total: 0) => 'Connecting',
+                  MixerCheck(running: true, :final done, :final total) =>
+                    '$done of $total settings',
+                  MixerCheck(:final summary) => summary,
+                }, tone: ConsoleTextTone.muted),
+              ),
             ),
           ],
         ),
+        ConsoleBusyBar(busy: running, value: check?.progress),
         if (check != null && check.affected.isNotEmpty)
-          Padding(
-            padding: AppDesign.panelPadding,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final line in check.affected.take(_shownFunctions))
-                  ConsoleText(line, role: ConsoleTextRole.body),
-                if (check.affected.length > _shownFunctions)
-                  ConsoleText(
-                    'and ${check.affected.length - _shownFunctions} more in the saved result',
-                    role: ConsoleTextRole.body,
-                  ),
-              ],
-            ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final line in check.affected.take(_shownFunctions))
+                ConsoleText(line, role: ConsoleTextRole.body),
+              if (check.affected.length > _shownFunctions)
+                ConsoleText(
+                  'and ${check.affected.length - _shownFunctions} more in the saved result',
+                  role: ConsoleTextRole.body,
+                ),
+            ],
           ),
-        ConsoleSectionRow(
+        ConsoleKeys(
+          columns: check?.report == null ? 1 : 2,
           children: [
-            Expanded(
-              child: ConsoleKey(
-                label: running
-                    ? 'Stop'
-                    : result
-                    ? 'Check again'
-                    : 'Check',
-                section: true,
-                onPressed: running ? onStop : onStart,
-              ),
+            ConsoleKey(
+              label: running
+                  ? 'Stop'
+                  : result
+                  ? 'Check again'
+                  : 'Check',
+              expand: true,
+              onPressed: running ? onStop : onStart,
             ),
             if (check?.report != null)
-              Expanded(
-                child: ConsoleKey(
-                  label: 'Save result',
-                  icon: Icons.download_outlined,
-                  section: true,
-                  onPressed: () => _save(context),
-                ),
+              ConsoleKey(
+                label: 'Save result',
+                icon: Icons.download_outlined,
+                expand: true,
+                onPressed: () => _save(context),
               ),
           ],
         ),

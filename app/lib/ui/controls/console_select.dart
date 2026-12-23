@@ -96,7 +96,8 @@ class ConsoleSelect<T> extends StatelessWidget {
   }
 }
 
-/// A [ConsoleSelect] behind its name, as one row of [ConsoleSections].
+/// A [ConsoleSelect] behind its name, as one row of [ConsoleSections] or of a
+/// group.
 class ConsoleSelectRow<T> extends StatelessWidget {
   final String label;
   final double labelWidth;
@@ -106,6 +107,9 @@ class ConsoleSelectRow<T> extends StatelessWidget {
 
   /// A key behind it.
   final Widget? end;
+
+  /// False in a group: the select has a body of its own.
+  final bool section;
   const ConsoleSelectRow({
     super.key,
     required this.label,
@@ -114,10 +118,40 @@ class ConsoleSelectRow<T> extends StatelessWidget {
     required this.options,
     required this.onChanged,
     this.end,
+    this.section = true,
   });
 
   @override
-  Widget build(BuildContext context) => ConsoleSectionRow(
+  Widget build(BuildContext context) => section
+      ? _row()
+      : Row(
+          spacing: AppDesign.spaceSm,
+          children: [
+            SizedBox(
+              width: AppDesign.inlineLabelWidth,
+              child: ConsoleText(
+                label,
+                tone: ConsoleTextTone.muted,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            Expanded(child: _select()),
+            ?end,
+          ],
+        );
+
+  Widget _select() => ConsoleSelect<T>(
+    section: section,
+    label: label,
+    expand: true,
+    maxWidth: double.infinity,
+    value: value,
+    options: options,
+    onChanged: onChanged,
+  );
+
+  Widget _row() => ConsoleSectionRow(
     children: [
       Container(
         width: labelWidth,
@@ -129,17 +163,7 @@ class ConsoleSelectRow<T> extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
         ),
       ),
-      Expanded(
-        child: ConsoleSelect<T>(
-          section: true,
-          label: label,
-          expand: true,
-          maxWidth: double.infinity,
-          value: value,
-          options: options,
-          onChanged: onChanged,
-        ),
-      ),
+      Expanded(child: _select()),
       ?end,
     ],
   );

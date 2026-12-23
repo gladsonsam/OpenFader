@@ -37,6 +37,7 @@ class LayerStepEditor extends StatelessWidget {
     final name = _label(step.strip);
     return Row(
       key: ValueKey(step.strip),
+      spacing: AppDesign.spaceSm,
       children: [
         Expanded(
           child: Text(
@@ -46,101 +47,130 @@ class LayerStepEditor extends StatelessWidget {
             style: mixerType(context, 14, color: valid ? p.text : p.amber),
           ),
         ),
-        const SizedBox(width: AppDesign.spaceSm),
-        if (choices.isEmpty)
-          Text('–', style: mixerType(context, 13, color: p.amber))
-        else
-          SizedBox(
-            width: 142,
-            child: DropdownButton<LayerTarget>(
-              isExpanded: true,
-              value: valid ? step : null,
-              hint: const Text('Choose'),
-              items: [
-                for (final option in choices)
-                  DropdownMenuItem(
-                    value: option,
-                    child: Row(
-                      children: [
-                        Icon(
-                          option.field == LayerField.fader
-                              ? Icons.tune
-                              : option.target.value == true
-                              ? Icons.volume_off_outlined
-                              : Icons.volume_up_outlined,
-                          size: AppDesign.removeIconSize,
-                          color: option.target.value == false ? p.amber : p.bus,
-                          semanticLabel: option.field == LayerField.fader ? '$main strip fader' : null,
-                        ),
-                        const SizedBox(width: AppDesign.spaceSm),
-                        Flexible(
-                          child: Text(
-                            option.target.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: mixerType(context, 14),
+        Builder(
+          builder: (anchor) => ConsoleKey(
+            label: valid ? step.target.label : 'Choose',
+            semanticLabel: '$name, ${valid ? step.target.label : 'choose'}',
+            width: AppDesign.touchTarget * 3,
+            icon: valid ? _icon(step) : null,
+            horizontalPadding: AppDesign.spaceSm,
+            trailing: const Icon(
+              Icons.arrow_drop_down,
+              size: AppDesign.iconSize,
+            ),
+            unavailableReason: 'Not available',
+            onPressed: choices.isEmpty
+                ? null
+                : () async {
+                    final next = await showAnchoredMenu<LayerTarget>(anchor, [
+                      for (final option in choices)
+                        PopupMenuItem(
+                          value: option,
+                          child: Row(
+                            spacing: AppDesign.spaceSm,
+                            children: [
+                              Icon(
+                                _icon(option),
+                                size: AppDesign.iconSize,
+                                color: option == step ? p.accent : p.mutedText,
+                                semanticLabel: option.field == LayerField.fader
+                                    ? '$main strip fader'
+                                    : null,
+                              ),
+                              Expanded(
+                                child: Text(
+                                  option.target.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (option == step)
+                                Icon(
+                                  Icons.check,
+                                  size: AppDesign.iconSize,
+                                  color: p.accent,
+                                ),
+                            ],
                           ),
                         ),
-                      ],
-                    ),
-                  ),
-              ],
-              onChanged: (next) {
-                if (next == null) return;
-                onChanged(orderedSteps([for (final old in steps) old == step ? next : old]));
-              },
-            ),
+                    ]);
+                    if (next == null) return;
+                    onChanged(
+                      orderedSteps([
+                        for (final old in steps) old == step ? next : old,
+                      ]),
+                    );
+                  },
           ),
+        ),
         ConsoleIconButton(
           label: 'Remove $name',
-          onPressed: () => onChanged(orderedSteps(steps.where((other) => step != other))),
-          child: const Icon(Icons.remove_circle_outline, size: AppDesign.iconSize),
+          filled: true,
+          onPressed: () =>
+              onChanged(orderedSteps(steps.where((other) => step != other))),
+          child: const Icon(Icons.close, size: AppDesign.iconSize),
         ),
       ],
     );
   }
 
+  static IconData _icon(LayerTarget option) =>
+      option.field == LayerField.fader
+      ? Icons.tune
+      : option.target.value == true
+      ? Icons.volume_off_outlined
+      : Icons.volume_up_outlined;
+
   @override
   Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
     final options = menu;
     if (options == null) {
-      // As high as the row that takes its place.
-      return const SizedBox(
-        height: 56,
-        child: Center(child: ConsoleBusyBar(busy: true)),
+      // As high as the key that takes its place.
+      return const ConsoleGroup(
+        title: 'Actions',
+        children: [
+          SizedBox(
+            height: AppDesign.touchTarget,
+            child: Center(child: ConsoleBusyBar(busy: true)),
+          ),
+        ],
       );
     }
-    final available = options.strips.difference(steps.map((s) => s.strip).toSet());
-    final reason = options.unavailable;
-    if (reason != null && steps.isEmpty) {
-      return Text(reason, style: mixerType(context, 13, color: p.mutedText));
+    // This mixer has none.
+    if (options.unavailable != null && steps.isEmpty) {
+      return const SizedBox.shrink();
     }
-    return ExpansionTile(
-      tilePadding: EdgeInsets.zero,
-      initiallyExpanded: steps.isNotEmpty,
-      leading: Icon(Icons.playlist_play, color: p.bus),
-      title: Text(
-        steps.isEmpty ? 'Actions' : 'Actions · ${steps.length}',
-        style: mixerType(context, 15),
-      ),
+    final available = options.strips.difference(
+      steps.map((s) => s.strip).toSet(),
+    );
+    return ConsoleGroup(
+      title: 'Actions',
       children: [
         for (final step in steps) _step(context, options, step),
         if (steps.length < options.maxSteps && available.isNotEmpty)
-          DropdownButton<String>(
-            hint: const Text('Add strip'),
-            isExpanded: true,
-            items: [
-              for (final strip in available)
-                DropdownMenuItem(
-                  value: strip,
-                  child: Text(_label(strip), maxLines: 1, overflow: TextOverflow.ellipsis),
-                ),
-            ],
-            onChanged: (strip) {
-              if (strip == null) return;
-              onChanged(orderedSteps([...steps, options.choices(strip).first]));
-            },
+          Builder(
+            builder: (anchor) => ConsoleKey(
+              label: 'Add strip',
+              icon: Icons.add,
+              expand: true,
+              onPressed: () async {
+                final strip = await showAnchoredMenu<String>(anchor, [
+                  for (final strip in available)
+                    PopupMenuItem(
+                      value: strip,
+                      child: Text(
+                        _label(strip),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ]);
+                if (strip == null) return;
+                onChanged(
+                  orderedSteps([...steps, options.choices(strip).first]),
+                );
+              },
+            ),
           ),
       ],
     );
