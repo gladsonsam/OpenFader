@@ -122,7 +122,13 @@ abstract class ScenesStore extends ChangeNotifier
 
   /// How many of them [show] leaves as they are on this mixer.
   int protectedIn(String show) => 0;
-  void protect(Set<String> keys, Object captured) {}
+
+  /// The open show on this mixer, for [protect].
+  Object? get protectedShow => null;
+
+  /// Takes the strips in [changes] into what [show] leaves as it is, or out of
+  /// it. What others changed in it meanwhile stays.
+  void protect(Map<String, bool> changes, Object show) {}
 
   LocalRecallNotice? get recallNotice => null;
   void dismissRecallNotice() {}

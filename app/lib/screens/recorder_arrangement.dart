@@ -162,9 +162,12 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
 
   /// Keys come faster than the recorder answers: only the last place counts.
   Future<void> _sendSeek() async {
+    final state = widget.store.state;
     if (_seekTo != null &&
         (!widget.store.connected ||
-            widget.store.state['selected_take_id'] != _seekTake)) {
+            state['selected_take_id'] != _seekTake ||
+            // Playback was left before the recorder had time for it.
+            !'${state['input_mode']}'.toLowerCase().contains('soundcheck'))) {
       setState(() => _seekTo = null);
     }
     if (_seeking || _seekTo == null) return;
