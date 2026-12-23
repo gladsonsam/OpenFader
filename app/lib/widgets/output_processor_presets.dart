@@ -12,8 +12,14 @@ import '../core/processor_presets.dart';
 class OutputProcessorPresetActions extends StatelessWidget {
   final OutputProcessingStore store;
   final String surface;
+
+  /// Keys beside these.
+  final List<Widget> more;
   const OutputProcessorPresetActions(
-      {super.key, required this.store, required this.surface});
+      {super.key,
+      required this.store,
+      required this.surface,
+      this.more = const []});
 
   @override
   Widget build(BuildContext context) =>
@@ -24,10 +30,12 @@ class OutputProcessorPresetActions extends StatelessWidget {
     final listen = surface == 'output_comp' && target != null
         ? store.keyListenFor(target, gate: false)
         : null;
-    return ConsoleActionGroup(children: [
-      ConsoleButton(
+    final keys = ConsoleKeys(leastWidth: AppDesign.touchTarget * 2, children: [
+      ConsoleKey(
+          expand: true,
           icon: Icons.folder_open,
-          label: 'Presets / Paste',
+          label: 'Presets',
+          semanticLabel: 'Presets and paste',
           onPressed: () {
             final target = store.captureOutputPresetTarget(surface);
             if (target == null) {
@@ -41,9 +49,11 @@ class OutputProcessorPresetActions extends StatelessWidget {
                 builder: (_) =>
                     _OutputPresetLibrary(store: store, target: target));
           }),
-      ConsoleButton(
+      ConsoleKey(
+          expand: true,
           icon: Icons.copy,
-          label: 'Copy processor',
+          label: 'Copy',
+          semanticLabel: 'Copy processor',
           onPressed: () {
             final target = store.captureOutputPresetTarget(surface);
             final error = target == null
@@ -54,8 +64,23 @@ class OutputProcessorPresetActions extends StatelessWidget {
                 error ??
                     'Processor copied. Bypass states and global temperature stay unchanged.');
           }),
-      if (listen != null) KeyListenButton(store: store, control: listen),
+      ...more,
     ]);
+    if (listen == null) return keys;
+    return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: AppDesign.spaceSm,
+        children: [
+          keys,
+          Row(children: [
+            const Expanded(
+                child: ExcludeSemantics(
+                    child: ConsoleText('Key listen',
+                        tone: ConsoleTextTone.muted))),
+            KeyListenButton(store: store, control: listen),
+          ]),
+        ]);
   }
 }
 

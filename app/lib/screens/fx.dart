@@ -991,7 +991,7 @@ class _NativeFxDetail extends StatelessWidget {
               for (final control in switches)
                 Tooltip(
                   message: control.description,
-                  child: control.isSwitch
+                  child: control.isOffOn
                       ? ConsoleSwitchRow(
                           label: name(control),
                           value: control.value == control.choices.last.value,

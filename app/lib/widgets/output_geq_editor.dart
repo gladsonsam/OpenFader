@@ -33,7 +33,8 @@ class OutputGeqDraftActions extends StatelessWidget {
   Widget build(BuildContext context) =>
       InlineFeedbackScope(expand: false, builder: _build);
 
-  Widget _build(BuildContext context) => ConsoleButton(
+  Widget _build(BuildContext context) => ConsoleKey(
+        expand: true,
         onPressed: () => _open(context),
         icon: Icons.gesture,
         label: 'Draw',

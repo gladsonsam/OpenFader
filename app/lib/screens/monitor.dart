@@ -159,14 +159,6 @@ class _Part extends StatelessWidget {
   static const _mostKeys = 4;
   static const _talkHeight = 72.0;
 
-  static bool _switch(DestinationControlVm control) =>
-      control.isSwitch ||
-      control.choices.length == 2 &&
-          control.choices.first.value == 0 &&
-          control.choices.first.label == 'Off' &&
-          control.choices.last.value == 1 &&
-          control.choices.last.label == 'On';
-
   /// Without the name of the part, which stands over it.
   String _label(DestinationControlVm control) {
     if (const {'enable', 'power'}.contains(control.id)) return 'On';
@@ -195,13 +187,13 @@ class _Part extends StatelessWidget {
         .where(
           (control) =>
               const {'enable', 'power'}.contains(control.id) &&
-              _switch(control) &&
+              control.isOffOn &&
               !control.readOnly,
         )
         .firstOrNull;
     final switches = [
       for (final control in rest)
-        if (control != power && _switch(control) && !control.readOnly) control,
+        if (control != power && control.isOffOn && !control.readOnly) control,
     ];
     final level = rest.where((control) => control.id == 'level').firstOrNull;
     return ConsoleGroup(
