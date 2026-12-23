@@ -24,6 +24,10 @@ const MAGIC: &[u8; 8] = b"OFPEAK01";
 const HEADER: u64 = 16;
 const EMPTY: [i32; 2] = [i32::MAX, i32::MIN];
 
+/// Whether `name` is one of the files kept here.
+pub(crate) fn owns(name: &std::ffi::OsStr) -> bool {
+    LEVELS.iter().any(|(level, _)| name == *level)
+}
 pub(crate) fn discard(dir: &Path) {
     for (name, _) in LEVELS {
         let _ = std::fs::remove_file(dir.join(name));

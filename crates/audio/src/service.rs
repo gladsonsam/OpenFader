@@ -336,8 +336,11 @@ impl CaptureWriter {
         }
         let ended_full = full && worker_reason.load(Ordering::Acquire) == 6;
         if worker_failed.load(Ordering::Acquire) && !ended_full {
+            // Recovery cuts a take at its last checkpoint. Nothing comes before
+            // this one, so that all that was heard is kept.
+            let kept = writer.checkpoint();
             crate::annotations::record_capture_failure(&waveform_dir,"Capture callback, device or recorder failed; audio continuity beyond saved checkpoint is unknown",durable_frames.load(Ordering::Acquire))?;
-            writer.checkpoint()?;
+            kept?;
             return Err(error("capture interrupted; recover take"));
         }
         if worker_frames.load(Ordering::Acquire) == 0 {
@@ -1266,6 +1269,12 @@ impl RecorderService {
             .take()
             .ok_or_else(|| error("capture not prepared"))?;
         let layout = ChannelLayout::new(channels as u16)?;
+        let input_signal = self
+            .session
+            .as_ref()
+            .ok_or_else(|| error("capture session unavailable"))?
+            .signal
+            .clone();
         progress("creating_take_manifest");
         let mut writer = TakeWriter::create_with_layout_name_and_channels(
             self.root.join(id),
@@ -1279,7 +1288,13 @@ impl RecorderService {
                 None
             },
         )?;
-        writer.set_capture_sources(&self.capture_sources)?;
+        // From here on the folder is this start's own.
+        let waveform_dir = self.root.join(id);
+        if let Err(e) = writer.set_capture_sources(&self.capture_sources) {
+            drop(writer);
+            let _ = crate::discard_unstarted(&waveform_dir);
+            return Err(e);
+        }
         let signal = Arc::new(InputSignal::new());
         let done = Arc::new(AtomicBool::new(false));
         let failed = Arc::new(AtomicBool::new(false));
@@ -1294,13 +1309,6 @@ impl RecorderService {
         let worker_frames = frames.clone();
         let worker_peaks = peaks.clone();
         let worker_signal = signal.clone();
-        let waveform_dir = self.root.join(id);
-        let input_signal = self
-            .session
-            .as_ref()
-            .ok_or_else(|| error("capture session unavailable"))?
-            .signal
-            .clone();
         let worker_reason = reason.clone();
         let clock = Arc::new(crate::annotations::SampleClock::default());
         let worker_clock = clock.clone();
@@ -1354,6 +1362,11 @@ impl RecorderService {
             reason.store(4, Ordering::Release);
             done.store(true, Ordering::Release);
             let _ = worker.join();
+            if frames.load(Ordering::Acquire) == 0 {
+                if let Err(e) = crate::discard_unstarted(&self.root.join(id)) {
+                    eprintln!("the take that did not start stays: {e}");
+                }
+            }
             return Err(e);
         }
         self.take = Some(id.to_owned());
