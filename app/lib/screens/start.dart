@@ -6,7 +6,8 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, ValueListenable, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart' show Clipboard;
 import 'package:material_ui/material_ui.dart';
 
@@ -473,11 +474,8 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                     hint: hint,
                     onOpen: _store.openDiscoverySettings,
                   ),
-                // On a phone that has no mixer of its own yet.
-                if (!kIsWeb &&
-                    own.isEmpty &&
-                    MediaQuery.sizeOf(context).shortestSide <
-                        AppDesign.phoneBreakpoint)
+                // On a phone or a tablet that has no mixer of its own yet.
+                if (_carried && own.isEmpty)
                   _JoinComputer(onPaste: busy ? null : _pasteLink),
               ],
             );
@@ -799,7 +797,13 @@ class _Brand extends StatelessWidget {
   );
 }
 
-/// How this phone joins a computer that runs the mixer.
+/// A phone or a tablet, which has a camera for the code of a computer.
+bool get _carried =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS);
+
+/// How this device joins a computer that runs the mixer.
 class _JoinComputer extends StatelessWidget {
   final VoidCallback? onPaste;
   const _JoinComputer({required this.onPaste});
