@@ -55,7 +55,13 @@ class MixerToolbar extends StatelessWidget {
   });
 
   ValueChanged<MixerDestination> get onNavigate => actions.onNavigate;
-  BarActivity? get activity => actions.activity;
+
+  /// What goes on in the background, at the end of the readout. The keys show it
+  /// where that has no room.
+  Widget? get _lane =>
+      compact || actions.activity == null && actions.access == null
+      ? null
+      : _ActivityLane(actions.activity, actions.access);
   String? get pageTitle => actions.pageTitle;
 
   Widget _key(BarItem item) => BarKey(
@@ -316,12 +322,21 @@ class MixerToolbar extends StatelessWidget {
                   color: ConsolePalette.of(context).line,
                 ),
               ],
-              Expanded(child: _level(context, focus, beside: true)),
+              Expanded(flex: 7, child: _level(context, focus, beside: true)),
+              if (_lane case final lane?) Expanded(flex: 3, child: lane),
             ],
           );
         }
-        return readoutContent ??
-            (pageTitle != null
+        if (readoutContent case final content?) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(flex: 7, child: content),
+              if (_lane case final lane?) Expanded(flex: 3, child: lane),
+            ],
+          );
+        }
+        return pageTitle != null
                 ? Row(
                     children: [
                       Expanded(
@@ -341,7 +356,9 @@ class MixerToolbar extends StatelessWidget {
                           )),
                         ),
                       ),
-                      if (!compact && !controller.demo)
+                      if (_lane case final lane?)
+                        Expanded(child: lane)
+                      else if (!compact && !controller.demo)
                         Expanded(
                           child: Align(
                             alignment: Alignment.centerRight,
@@ -404,10 +421,15 @@ class MixerToolbar extends StatelessWidget {
                         ),
                       ),
                       Expanded(
-                        child: controller.error.isNotEmpty
-                            ? Align(
-                                alignment: Alignment.centerRight,
-                                child: _issue(context),
+                        child: controller.error.isNotEmpty || _lane != null
+                            ? Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  if (controller.error.isNotEmpty)
+                                    _issue(context),
+                                  if (_lane case final lane?)
+                                    Flexible(child: lane),
+                                ],
                               )
                             : !compact &&
                                   controller.connected &&
@@ -437,7 +459,7 @@ class MixerToolbar extends StatelessWidget {
                             : const SizedBox.shrink(),
                       ),
                     ],
-                  ));
+                  );
       },
     );
     if (side) return _side(context);
@@ -456,15 +478,6 @@ class MixerToolbar extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           readout,
-          if (activity != null && !compact)
-            Align(
-              alignment: Alignment.centerRight,
-              child: FractionallySizedBox(
-                widthFactor: .3,
-                heightFactor: 1,
-                child: _ActivityLane(activity!),
-              ),
-            ),
           if (_silent)
             MixerSilentLane(
               compact: compact,
@@ -835,33 +848,66 @@ class MixerSilentLane extends StatelessWidget {
   }
 }
 
-/// In place of the connection at the end of the readout.
+/// In place of the connection at the end of the readout. What waits for somebody
+/// is before what goes on, and has its name while it is alone.
 class _ActivityLane extends StatelessWidget {
-  final BarActivity activity;
-  const _ActivityLane(this.activity);
+  final BarActivity? activity, access;
+  const _ActivityLane(this.activity, this.access);
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: ConsolePalette.of(context).panel,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        if (access case final access?)
+          if (activity == null) Flexible(child: _named(access)) else _key(access),
+        if (activity case final activity?)
+          if (access != null && box.maxWidth < AppDesign.touchTarget * 4)
+            _key(activity)
+          else
+            Flexible(child: _named(activity)),
+      ],
+    ),
+  );
+
+  Widget _key(BarActivity activity) => ConsoleIconButton(
+    label: activity.label,
+    onPressed: activity.onOpen,
+    child: Icon(
+      activity.icon,
+      size: AppDesign.removeIconSize,
+      color: activity.color,
+    ),
+  );
+
+  Widget _named(BarActivity activity) => Semantics(
+    button: true,
     child: InkWell(
       onTap: activity.onOpen,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        spacing: AppDesign.spaceSm,
-        children: [
-          Icon(
-            activity.icon,
-            size: AppDesign.removeIconSize,
-            color: activity.color,
-          ),
-          Flexible(
-            child: ConsoleText(
-              activity.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minWidth: AppDesign.touchTarget,
+          minHeight: double.infinity,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.end,
+          spacing: AppDesign.spaceSm,
+          children: [
+            Icon(
+              activity.icon,
+              size: AppDesign.removeIconSize,
+              color: activity.color,
             ),
-          ),
-        ],
+            Flexible(
+              child: ConsoleText(
+                activity.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
       ),
     ),
   );

@@ -27,6 +27,10 @@ class RemoteClientAccess extends StatelessWidget {
   /// Set where the channels are chosen on their strips.
   final ValueChanged<StripsAsked>? onAskStrips;
 
+  /// What view only means for new devices, wherever it is set.
+  static const _newLook =
+      'New devices can only look until you give them access. Known devices keep theirs.';
+
   Future<void> _default(BuildContext context, RemoteRole role) async {
     if (role == view.defaultRole) return;
     final full = role == RemoteRole.full;
@@ -36,8 +40,8 @@ class RemoteClientAccess extends StatelessWidget {
           ? 'Give new devices full access?'
           : 'Start new devices view only?',
       message: full
-          ? 'A device that signs in again gets it too. Connected devices keep their access.'
-          : 'New devices can only look until you give them access. Connected devices keep theirs.',
+          ? 'Any device that connects can then change the mixer. Known devices keep their access.'
+          : _newLook,
       confirmLabel: full ? 'Allow full access' : 'Set view only',
       danger: full,
     );
@@ -79,7 +83,7 @@ class RemoteClientAccess extends StatelessWidget {
             : 'Restrict this device?',
         message: full
             ? 'It can then change the whole mixer, scenes and recordings.'
-            : 'New devices will start view only. Other devices keep their access.',
+            : _newLook,
         confirmLabel: full ? 'Allow full access' : 'Apply',
         danger: full,
       );
@@ -300,7 +304,9 @@ class _RoleEditorState extends State<_RoleEditor> {
         view.targets.any((t) => t.source && selected.contains(t.key)) &&
             (hasMix || !mixes);
     return ConsoleDialog(
-      title: client.device ?? 'Device ${client.name}',
+      title: (client.device ?? client.label) == null
+          ? 'Device ${client.name}'
+          : client.name,
       content: SizedBox(
         width: AppDesign.dialogMaxWidth,
         child: Column(

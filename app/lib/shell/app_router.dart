@@ -548,7 +548,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _pageWindows?.closeAll();
         if (!await _recorder.quitHost()) {
           throw StateError(
-            _recorder.error ?? 'The recorder host could not confirm shutdown.',
+            _recorder.error ?? 'The recorder could not confirm that it stopped.',
           );
         }
       } else {
@@ -1173,7 +1173,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         : reached
         ? 'Connecting takes long'
         : _joining || widget.store.transportError.isNotEmpty
-        ? 'Host not answering'
+        ? 'Computer not answering'
         : 'Mixer not answering';
     _setViewStatus(
       BarStatus(
@@ -1439,6 +1439,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _recorder.tick(workspaceOpen: !_showStart && _tab == AppTab.recorder);
       }
       _joinHost?.tick();
+      _tellWaiting();
       if (mounted && _tab == AppTab.debug) _debug.captureFrame();
       if (mounted && _tab == AppTab.consoleControls) _consoleControls.poll();
     } catch (_) {
@@ -1519,9 +1520,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         final trust = await showConsoleDialog<bool>(
           context,
           builder: (context) => ConsoleDialog(
-            title: 'Server identity changed',
+            title: 'Computer identity changed',
             content: SelectableText(
-              'The server at ${server.endpoint.host} has a different TLS identity. Verify that you are connecting to the intended server before continuing.\n\nPrevious: ${server.previousFingerprint}\n\nCurrent: ${server.fingerprint}',
+              'The computer at ${server.endpoint.host} has a different TLS identity. Check that it is the right one before continuing.\n\nPrevious: ${server.previousFingerprint}\n\nCurrent: ${server.fingerprint}',
             ),
             actions: [
               ConsoleButton(
@@ -1531,7 +1532,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 onPressed: () => Navigator.pop(context, false),
               ),
               ConsoleButton(
-                label: 'Trust this server',
+                label: 'Trust this computer',
                 variant: ConsoleButtonVariant.destructive,
                 size: ConsoleButtonSize.regular,
                 onPressed: () => Navigator.pop(context, true),
@@ -1565,7 +1566,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (!left()) {
         setState(
           () => _serverConnectionError =
-              'Could not connect to server. ${plainError(error)}',
+              'Could not connect. ${plainError(error)}',
         );
       }
     } finally {
@@ -1596,7 +1597,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _endJoining();
     setState(
       () => _serverConnectionError =
-          'The server removed this device. Join it again.',
+          'The computer removed this device. Join again.',
     );
   }
 
@@ -1621,7 +1622,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         RemoteHost.pinKey(endpoint),
         host.fingerprint,
       )) {
-        throw StateError('Could not save server identity');
+        throw StateError('Could not save the identity of the computer');
       }
       final id = await host.boot();
       remoteStore = AppStore(host, id);
@@ -1638,10 +1639,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (!mounted || left?.call() == true) return null;
       final prefsService = PrefsService.instance;
       final saved = RecentMixers.instance.items.any(
-        (entry) => entry.addr == endpoint.toString() && entry.name.isNotEmpty,
+        (entry) => entry.addr == endpoint.toString() &&
+            entry.name.isNotEmpty &&
+            entry.name != 'OpenFader server',
       );
       await RecentMixers.instance.remember(
-        host.name.isEmpty && !saved ? 'OpenFader server' : host.name,
+        host.name.isEmpty && !saved ? MixerType.server.label : host.name,
         endpoint.toString(),
         driver: MixerType.server.driver,
       );
@@ -1831,45 +1834,104 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final name => name,
   };
 
-  int _waitingDevices = 0;
+  /// The devices that the user was told about. One that sleeps and comes back
+  /// is not told again.
+  final _toldDevices = <String>{};
 
-  /// Whether the user of this computer can decide about devices that wait.
-  bool get _devicesWait => _onAddDevice != null && _joinHost!.waiting > 0;
+  /// The connected devices that the user of this computer can decide about.
+  List<WaitingDevice> get _waitingHere => _onAddDevice == null
+      ? const []
+      : [
+          for (final device in _joinHost!.waiting)
+            if (device.connected) device,
+        ];
 
+  List<WaitingDevice> _seenWaiting = const [];
   void _deviceWaits() {
-    final before = _waitingDevices, now = _joinHost?.waiting ?? 0;
-    if (now == before || !mounted) return;
-    setState(() => _waitingDevices = now);
-    if (now < before || !_devicesWait) return;
+    final now = _joinHost?.waiting ?? const [];
+    if (!mounted || listEquals(now, _seenWaiting)) return;
+    setState(() => _seenWaiting = now);
+  }
+
+  /// From the shell loop, so that what came under a page or a dialog is told
+  /// once that has closed.
+  void _tellWaiting() {
+    final host = _joinHost;
+    if (host == null || !mounted) return;
+    if (host.waiting.isEmpty && _toldDevices.isEmpty) return;
+    _toldDevices.retainAll([for (final device in host.waiting) device.id]);
+    final here = _waitingHere;
+    final fresh = [
+      for (final device in here)
+        if (!_toldDevices.contains(device.id)) device,
+    ];
     // Not over the page that has the list, or over a dialog.
-    if (ModalRoute.of(context)?.isCurrent == false) return;
+    if (fresh.isEmpty ||
+        _reviewing ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    _toldDevices.addAll([for (final device in fresh) device.id]);
     showConsoleNotice(
       context,
       ConsoleNotice(
-        'A device waits for access.',
+        here.length == 1
+            ? '${here.single.name ?? 'A device'} waits for access.'
+            : '${here.length} devices wait for access.',
         icon: Icons.phonelink_lock,
         action: 'Choose',
-        onAction: _reviewDevice,
+        onAction: () => _reviewDevices(fresh.first.id),
       ),
     );
   }
 
-  /// Opens what the first device that waits may do.
-  Future<void> _reviewDevice() async {
+  bool _reviewing = false;
+
+  /// Opens what a device that waits may do, [first] before the others. The next
+  /// one follows until one is left undecided.
+  Future<void> _reviewDevices([String? first]) async {
     final host = _joinHost;
-    if (host == null || !_devicesWait) return;
-    final view = await host.readAccess();
-    if (!mounted) return;
-    final client = view?.clients
-        .where((client) => client.waiting && client.connections > 0)
-        .firstOrNull;
-    if (view != null && client != null) {
-      await RemoteClientAccess.edit(
-        context,
-        view,
-        client,
-        onApply: host.applyAccess,
-      );
+    if (host == null || _reviewing) return;
+    _reviewing = true;
+    try {
+      for (var any = false; mounted; any = true) {
+        final view = await host.readAccess();
+        if (!mounted || view == null) break;
+        final waiting = [
+          for (final client in view.clients)
+            if (client.waiting && client.connections > 0) client,
+        ];
+        if (waiting.isEmpty) {
+          if (!any) {
+            showConsoleNotice(
+              context,
+              const ConsoleNotice(
+                'No device is waiting now.',
+                icon: Icons.phonelink_lock,
+              ),
+            );
+          }
+          return;
+        }
+        final client = waiting.firstWhere(
+          (client) => client.id == first,
+          orElse: () => waiting.first,
+        );
+        _toldDevices.add(client.id);
+        var decided = false;
+        await RemoteClientAccess.edit(
+          context,
+          view,
+          client,
+          onApply: (edit) async {
+            await host.applyAccess(edit);
+            decided = host.error == null;
+          },
+        );
+        if (!decided) break;
+      }
+    } finally {
+      _reviewing = false;
     }
     if (!mounted) return;
     if (host.error case final error?) {
@@ -1889,12 +1951,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// What waits for somebody: a device here, or this one at its host.
   BarActivity? _access(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    if (_devicesWait) {
+    final waiting = _waitingHere;
+    if (waiting.isNotEmpty) {
       return (
-        label: 'Device waiting',
+        label: waiting.length == 1
+            ? 'Device waiting'
+            : '${waiting.length} devices waiting',
         icon: Icons.phonelink_lock,
         color: palette.amber,
-        onOpen: _reviewDevice,
+        onOpen: _reviewDevices,
       );
     }
     final host = _givesAccess;
@@ -2012,7 +2077,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             return PopScope(
               canPop: !pending,
               child: ConsoleDialog(
-                title: 'Server password',
+                title: 'Password',
                 content: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -2107,11 +2172,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     try {
       if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-        throw StateError('Could not open the server in a browser.');
+        throw StateError('Could not open the browser.');
       }
     } catch (_) {
       if (mounted) {
-        showConsoleFeedback(context, 'Could not open the server in a browser.');
+        showConsoleFeedback(context, 'Could not open the browser.');
       }
     }
   }
@@ -2562,7 +2627,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onOpen: open,
       );
     }
-    if (mode != 'soundcheck') return _access(context);
+    if (mode != 'soundcheck') return null;
     return (
       label: 'Playback',
       icon: Icons.play_arrow,
@@ -2989,13 +3054,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (widget.api is RemoteHost) ...[
         if (kIsWeb && widget.store.transportError.isNotEmpty)
           SettingsLink(
-            'Server sign in',
+            'Sign in',
             Icons.login,
             row: SettingsLinkPlace.last,
             onOpen: reloadBrowserSession,
           ),
         SettingsLink(
-          kIsWeb ? 'Sign out' : 'Disconnect server',
+          kIsWeb ? 'Sign out' : 'Disconnect computer',
           Icons.logout,
           row: SettingsLinkPlace.last,
           onOpen: () => unawaited(_leaveServer()),
@@ -3145,6 +3210,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       onEditLayout: _editLayout,
       onEditKey: _needsMixer(AppTab.mixer) ? null : _editLayout,
       activity: _activity(context),
+      access: _access(context),
       talkback: _talkback,
       absent: _absentKeys(),
       unavailable: {

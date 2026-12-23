@@ -8,6 +8,9 @@ import '../core/join_host.dart';
 import '../core/join_link.dart';
 import '../core/remote_access.dart';
 
+/// A device that looks on until the owner decides what it may do.
+typedef WaitingDevice = ({String id, String? name, bool connected});
+
 /// Asks the server of this computer. The shell loop drives it.
 class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   ShellJoinHostStore(
@@ -31,8 +34,12 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   int? _paired;
   Map<String, dynamic> _status = const {};
 
-  /// How many devices look on until the owner decides what they may do.
-  int waiting = 0;
+  /// Also those that are away now.
+  List<WaitingDevice> waiting = const [];
+
+  /// What [waiting] was read at, while no other device can connect.
+  (String, int)? _closedAt;
+  (String, int) get _now => (_host.instanceId, _host.adminChanges);
 
   @override
   RemoteAccessView? access;
@@ -233,7 +240,7 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
     final age = DateTime.now().difference(_polled);
     if (_open) {
       if (age >= const Duration(seconds: 1)) unawaited(_poll());
-    } else if (age >= const Duration(seconds: 3)) {
+    } else if (age >= const Duration(seconds: 3) && _closedAt != _now) {
       unawaited(_look());
     }
   }
@@ -243,24 +250,27 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
     if (_polling || _disposed) return;
     _polling = true;
     _polled = DateTime.now();
-    final before = waiting;
+    final before = waiting, asked = _now;
     try {
       _seen(await _host.remoteAdminRequest('status'));
+      _closedAt = appAccess || webAddress != null ? null : asked;
     } catch (_) {
       // The next look can answer.
     } finally {
       _polling = false;
     }
     if (_open) return _poll();
-    if (waiting != before) _notify();
+    if (!listEquals(waiting, before)) _notify();
   }
 
   void _seen(Map<String, dynamic> status) {
     _status = status;
-    waiting = switch (status['waiting']) {
-      final int count => count,
-      _ => 0,
-    };
+    waiting = [
+      if (status['waiting'] case final List rows)
+        for (final row in rows)
+          if (row case {'id': final String id, 'connected': final bool here})
+            (id: id, name: row['name'] as String?, connected: here),
+    ];
   }
 
   /// Reads the joined devices for an editor outside the page.

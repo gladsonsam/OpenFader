@@ -32,6 +32,9 @@ class BarActions {
   final ValueChanged<BarItem>? onEditKey;
   final BarActivity? activity;
 
+  /// What waits for somebody, or that this device can only look on.
+  final BarActivity? access;
+
   /// Null when the mixer has no talkback to switch.
   final Talkback? talkback;
 
@@ -54,6 +57,7 @@ class BarActions {
     this.onEditLayout,
     this.onEditKey,
     this.activity,
+    this.access,
     this.talkback,
     this.unavailable = const {},
     this.absent = const {},
@@ -163,7 +167,8 @@ class BarKey extends StatelessWidget {
   final MixerController controller;
   final BarActions actions;
 
-  /// Marks what goes on in the background on the Tools key.
+  /// Marks what goes on in the background on the Tools key: an activity at its
+  /// end, access at its start.
   final bool badge;
 
   /// With its name, over the full width it is given.
@@ -265,6 +270,7 @@ class BarKey extends StatelessWidget {
         : item.label;
     final marked = badge && item == BarItem.tools;
     final activity = marked ? actions.activity : null;
+    final access = marked ? actions.access : null;
     // Where it can be cleared, the toolbar has a key for it.
     final hiddenSolo =
         marked && controller.hasSolo && actions.absent.contains(BarItem.solo);
@@ -272,6 +278,7 @@ class BarKey extends StatelessWidget {
       name,
       if (hiddenSolo) 'a channel is soloed',
       ?activity?.label,
+      ?access?.label,
     ].join(', ');
     // Nothing to clear is no question; what a mixer lacks is.
     final tap = reason == null
@@ -322,6 +329,14 @@ class BarKey extends StatelessWidget {
     );
     // The key itself dims when it cannot be tapped at all.
     if (reason != null && tap != null) icon = ConsoleDimmed(child: icon);
+    if (access != null) {
+      icon = Badge(
+        backgroundColor: access.color,
+        smallSize: AppDesign.spaceSm,
+        alignment: AlignmentDirectional.topStart,
+        child: icon,
+      );
+    }
     final key = ConsoleIconButton(
       label: reason == null ? label : '$label. $reason',
       selected: open || on,
