@@ -120,20 +120,17 @@ class ConsoleBarCover extends InheritedWidget {
   bool updateShouldNotify(ConsoleBarCover old) => old.cover != cover;
 }
 
-/// Marks the place where notices appear: over a toolbar, so they move nothing
-/// and never cover a fader. The last one shown wins.
+/// Marks the place where notices appear: over the readout or the name in a
+/// toolbar, so they move nothing and cover neither a fader nor a key that is
+/// needed meanwhile. The last one shown wins.
 class ConsoleNoticeSlot extends StatefulWidget {
   final Widget child;
-
-  /// False where a smaller part of it shows a [ConsoleBarCover].
-  final bool covers;
 
   /// Of the notice, where the place has round corners.
   final BorderRadius corners;
   const ConsoleNoticeSlot({
     super.key,
     this.corners = BorderRadius.zero,
-    this.covers = true,
     required this.child,
   });
 
@@ -192,9 +189,8 @@ class _ConsoleNoticeSlotState extends State<ConsoleNoticeSlot> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.covers
-      ? ConsoleBarCover.over(context, widget.child, corners: widget.corners)
-      : widget.child;
+  Widget build(BuildContext context) =>
+      ConsoleBarCover.over(context, widget.child, corners: widget.corners);
 }
 
 final _shown = Expando<VoidCallback>();
@@ -282,6 +278,14 @@ class _NoticeView extends StatelessWidget {
     required this.dismiss,
   });
 
+  /// As many lines as [height] has room for.
+  static int _lines(BuildContext context, double height) =>
+      (height /
+              MediaQuery.textScalerOf(context)
+                  .scale(AppDesign.smallLabel * 1.2))
+          .floor()
+          .clamp(1, 9);
+
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
@@ -335,15 +339,36 @@ class _NoticeView extends StatelessWidget {
               side: BorderSide(color: p.line),
             ),
       child: LayoutBuilder(
-        builder: (context, box) => box.maxWidth < AppDesign.touchTarget * 6
+        builder: (context, box) =>
+            box.maxWidth < AppDesign.touchTarget * 6 &&
+                box.maxHeight >= AppDesign.touchTarget * 1.8
             ? Padding(
                 padding: const EdgeInsets.all(AppDesign.spaceXs),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(children: [icon, const Spacer(), close]),
-                    Expanded(child: SingleChildScrollView(child: text(9))),
-                    ?action,
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, room) =>
+                            text(_lines(context, room.maxHeight)),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: action == null
+                                ? icon
+                                : FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: action,
+                                  ),
+                          ),
+                        ),
+                        close,
+                      ],
+                    ),
                   ],
                 ),
               )
@@ -352,16 +377,11 @@ class _NoticeView extends StatelessWidget {
                 child: Row(
                   spacing: AppDesign.spaceSm,
                   children: [
-                    icon,
+                    if (action == null ||
+                        box.maxWidth >= AppDesign.touchTarget * 6)
+                      icon,
                     Expanded(
-                      child: text(
-                        // As many lines as the place has room for.
-                        (box.maxHeight /
-                                MediaQuery.textScalerOf(context)
-                                    .scale(AppDesign.smallLabel * 1.2))
-                            .floor()
-                            .clamp(1, 3),
-                      ),
+                      child: text(_lines(context, box.maxHeight).clamp(1, 3)),
                     ),
                     ?action,
                     close,

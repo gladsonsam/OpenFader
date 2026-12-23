@@ -152,21 +152,16 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
       padding: ConsoleButtonPadding.tight,
       onPressed: _saving ? null : _done,
     );
-    final open = edit.tab != null;
-    // Opens the panel where it was.
-    final layout = _OpenKey(
-      label: 'Layout',
-      semanticLabel: open ? 'Close the layout panel' : 'Open the layout panel',
-      icon: open && !widget.side
-          ? Icons.expand_more
-          : Icons.dashboard_customize_outlined,
-      open: open,
-      onPressed: () => edit.open(open ? null : edit.lastTab),
-    );
-    // The next tap says what a button does.
+    // The next taps say what a button does. Its keys stay in the bar, so what
+    // was chosen can be seen, taken back and kept.
     final pointing = edit.pointing;
+    final chosen = edit.pointed;
     final hint = ConsoleText(
-      edit.pointsAtStrip ? 'Tap a strip' : 'Tap what it does',
+      chosen.isNotEmpty
+          ? chosen.map(buttonActionLabel).join(', ')
+          : edit.pointsAtStrip
+          ? 'Tap a strip'
+          : 'Tap what it does',
       weight: FontWeight.w600,
       textAlign: widget.side ? TextAlign.center : null,
       maxLines: 2,
@@ -177,57 +172,93 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
       onPressed: edit.stopPointing,
       child: const Icon(Icons.close),
     );
+    final undoPoint = step('Undo', Icons.undo, edit.canUndoPoint, edit.undo);
     final list = Builder(
-      builder: (anchor) => ConsoleButton(
-        label: 'List',
-        size: ConsoleButtonSize.regular,
-        padding: ConsoleButtonPadding.tight,
+      builder: (anchor) => ConsoleIconButton(
+        label: 'Choose from a list',
         onPressed: edit.pointsAtStrip
             ? null
             : () => showButtonActions(anchor, widget.controller),
+        child: const Icon(Icons.format_list_bulleted),
       ),
+    );
+    final keep = ConsoleButton(
+      label: 'OK',
+      variant: ConsoleButtonVariant.primary,
+      size: ConsoleButtonSize.regular,
+      padding: ConsoleButtonPadding.tight,
+      onPressed: chosen.isEmpty ? null : edit.endPointing,
     );
     if (widget.side) {
       Widget pair(Widget a, Widget b) => Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [a, b],
       );
-      return ConsoleNoticeSlot(
-        child: Container(
-          color: palette.panel,
-          // Three rows of keys fill the height of the toolbar below.
-          padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: AppDesign.spaceXs,
-            children: pointing
-                ? [pair(stop, list), hint]
-                : [pair(cancel, done), pair(undo, redo), layout],
-          ),
+      return Container(
+        color: palette.panel,
+        padding: const EdgeInsets.all(AppDesign.spaceXs),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: AppDesign.spaceXs,
+          children: pointing
+              ? [
+                  pair(stop, keep),
+                  // As tall as the readout it lies over.
+                  Expanded(
+                    child: ConsoleNoticeSlot(
+                      child: Column(
+                        children: [
+                          pair(undoPoint, list),
+                          Expanded(child: Center(child: hint)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ]
+              : [pair(cancel, done), pair(undo, redo)],
         ),
       );
     }
-    return ConsoleNoticeSlot(
-      child: ConsoleControlBar(
-        verticalPadding: AppDesign.toolbarVerticalPadding,
-        minHeight: widget.compact
-            ? AppDesign.toolbarCompactHeight
-            : AppDesign.toolbarHeight,
-        startAir: AppDesign.keyAir,
-        decoration: BoxDecoration(
-          color: palette.panel,
-          border: Border(bottom: BorderSide(color: palette.accent)),
-        ),
-        child: Row(
-          spacing: AppDesign.spaceXs,
-          children: pointing
-              ? [stop, Expanded(child: hint), list]
-              : [
-                  cancel,
+    // A notice leaves Undo and Done free.
+    Widget first(Widget key, List<Widget> rest) => Expanded(
+      child: ConsoleNoticeSlot(
+        corners: AppDesign.radius,
+        child: Row(spacing: AppDesign.spaceXs, children: [key, ...rest]),
+      ),
+    );
+    return ConsoleControlBar(
+      verticalPadding: AppDesign.toolbarVerticalPadding,
+      minHeight: widget.compact
+          ? AppDesign.toolbarCompactHeight
+          : AppDesign.toolbarHeight,
+      startAir: AppDesign.keyAir,
+      decoration: BoxDecoration(
+        color: palette.panel,
+        border: Border(bottom: BorderSide(color: palette.accent)),
+      ),
+      child: Row(
+        spacing: AppDesign.spaceXs,
+        children: pointing
+            ? [
+                first(stop, [Expanded(child: hint)]),
+                undoPoint,
+                list,
+                keep,
+              ]
+            : [
+                first(cancel, [
+                  // Which page this changes. Its parts are at the lower edge.
                   if (widget.compact)
-                    Expanded(child: layout)
+                    Expanded(
+                      child: ConsoleText(
+                        edit.page.name,
+                        weight: FontWeight.w600,
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    )
                   else
                     for (final tab in EditTab.values)
                       Expanded(
@@ -239,10 +270,70 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
                               edit.open(tab == edit.tab ? null : tab),
                         ),
                       ),
-                  undo,
-                  redo,
-                  done,
-                ],
+                ]),
+                undo,
+                redo,
+                done,
+              ],
+      ),
+    );
+  }
+}
+
+/// The parts of the edit in the sidebar of a phone on its side, under the keys
+/// of the edit. A tap on the open one closes it.
+class LayoutEditColumn extends StatelessWidget {
+  final MixerController controller;
+  final Widget toolbar;
+  final double width;
+  final bool left;
+  const LayoutEditColumn({
+    super.key,
+    required this.controller,
+    required this.toolbar,
+    required this.width,
+    required this.left,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final edit = controller.edit;
+    return Material(
+      color: ConsolePalette.of(context).processingPanel,
+      child: SizedBox(
+        width: width,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            toolbar,
+            Expanded(
+              child: ConsoleNoticeSlot(
+                child: SingleChildScrollView(
+                  primary: false,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDesign.spaceXs,
+                  ),
+                  child: Column(
+                    spacing: AppDesign.spaceXs,
+                    children: [
+                      for (final option in EditTab.values)
+                        _OpenKey(
+                          label: _tabLabel(option, controller),
+                          icon: option != edit.tab
+                              ? _tabIcon(option, controller)
+                              : left
+                              ? Icons.chevron_left
+                              : Icons.chevron_right,
+                          open: option == edit.tab,
+                          onPressed: () =>
+                              edit.open(option == edit.tab ? null : option),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -302,12 +393,17 @@ class LayoutPanel extends StatelessWidget {
         label: _tabLabel(option, controller),
         height: AppDesign.controlHeight,
         caption: _tabLabel(option, controller),
-        selected: option == tab,
-        onTap: () => edit.open(option),
-        child: Icon(_tabIcon(option, controller), size: AppDesign.iconSize),
+        selected: option == edit.tab,
+        // A tap on the open one closes it.
+        onTap: () => edit.open(option == edit.tab ? null : option),
+        child: Icon(
+          option == edit.tab ? Icons.expand_more : _tabIcon(option, controller),
+          size: AppDesign.iconSize,
+        ),
       ),
     );
     final body = InlineFeedbackScope(
+      key: gestures.away,
       expand: true,
       builder: (context) => SingleChildScrollView(
         key: PageStorageKey(('layout-panel', tab)),
@@ -334,34 +430,11 @@ class LayoutPanel extends StatelessWidget {
       ),
     );
     if (toolbar case final toolbar?) {
-      final column = SizedBox(
+      final column = LayoutEditColumn(
+        controller: controller,
+        toolbar: toolbar,
         width: toolbarWidth,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            toolbar,
-            Expanded(
-              child: SingleChildScrollView(
-                primary: false,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceXs,
-                ),
-                child: Column(
-                  spacing: AppDesign.spaceXs,
-                  children: [
-                    for (final option in EditTab.values)
-                      _OpenKey(
-                        label: _tabLabel(option, controller),
-                        icon: _tabIcon(option, controller),
-                        open: option == tab,
-                        onPressed: () => edit.open(option),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
+        left: toolbarLeft,
       );
       return Material(
         color: palette.processingPanel,
@@ -389,9 +462,10 @@ class LayoutPanel extends StatelessWidget {
                 children: [for (final option in EditTab.values) choice(option)],
               ),
             ),
-          if (overlay)
-            SizedBox(height: height, child: body)
-          else
+          if (overlay) ...[
+            // Closed, only the tabs are there.
+            if (edit.tab != null) SizedBox(height: height, child: body),
+          ] else
             Expanded(child: body),
         ],
       ),
@@ -403,13 +477,11 @@ class LayoutPanel extends StatelessWidget {
 /// switched on by it.
 class _OpenKey extends StatelessWidget {
   final String label;
-  final String? semanticLabel;
   final IconData icon;
   final bool open;
   final VoidCallback onPressed;
   const _OpenKey({
     required this.label,
-    this.semanticLabel,
     required this.icon,
     required this.open,
     required this.onPressed,
@@ -425,7 +497,6 @@ class _OpenKey extends StatelessWidget {
           children: [
             ConsoleKey(
               label: label,
-              semanticLabel: semanticLabel,
               icon: icon,
               foreground: open ? p.text : p.mutedText,
               expand: true,

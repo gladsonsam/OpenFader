@@ -111,11 +111,9 @@ class ChoiceBar extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => ConsoleNoticeSlot(
-    child: ListenableBuilder(
-      listenable: Listenable.merge([controller, controller.choice]),
-      builder: (context, _) => _bar(context),
-    ),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([controller, controller.choice]),
+    builder: (context, _) => _bar(context),
   );
 
   Widget _bar(BuildContext context) {
@@ -269,8 +267,16 @@ class ChoiceBar extends StatelessWidget {
     return _keys(p, keys);
   }
 
+  /// A notice lies over all but the last two keys, which end the choice.
   Widget _keys(ConsolePalette p, List<Widget> keys) {
     if (side) {
+      final rows = [
+        for (var i = 0; i < keys.length; i += 2)
+          Row(
+            spacing: AppDesign.spaceXs,
+            children: keys.skip(i).take(2).toList(),
+          ),
+      ];
       return Container(
         color: p.panel,
         // Four rows of keys fill the height of the toolbar below.
@@ -280,11 +286,14 @@ class ChoiceBar extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           spacing: AppDesign.spaceXs,
           children: [
-            for (var i = 0; i < keys.length; i += 2)
-              Row(
+            ConsoleNoticeSlot(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 spacing: AppDesign.spaceXs,
-                children: keys.skip(i).take(2).toList(),
+                children: rows.sublist(0, rows.length - 1),
               ),
+            ),
+            rows.last,
           ],
         ),
       );
@@ -298,7 +307,18 @@ class ChoiceBar extends StatelessWidget {
         color: p.panel,
         border: Border(bottom: BorderSide(color: p.accent)),
       ),
-      child: Row(spacing: AppDesign.spaceXs, children: keys),
+      child: Stack(
+        children: [
+          Row(spacing: AppDesign.spaceXs, children: keys),
+          Positioned.fill(
+            child: FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: (keys.length - 2) / keys.length,
+              child: const ConsoleNoticeSlot(child: SizedBox.expand()),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
