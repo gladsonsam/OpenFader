@@ -1,4 +1,4 @@
-import 'dart:async' show scheduleMicrotask;
+import 'dart:async' show Timer, scheduleMicrotask;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show setEquals;
@@ -16,6 +16,7 @@ import 'custom_buttons.dart';
 import 'strip_layout.dart';
 import 'geometry.dart';
 import 'mixer_layers.dart';
+import 'page_fit.dart';
 import 'page_layout.dart';
 import 'surface_layout.dart';
 import '../screens/channel.dart' show ChannelTab;
@@ -147,6 +148,69 @@ class _MixerPageState extends State<MixerPage> {
   })?
   _onScreen;
 
+  // --- the size of the window -------------------------------------------------
+
+  static const _rest = Duration(milliseconds: 300);
+
+  /// Further than this in one step is a turned phone or a split screen, not
+  /// an edge that is being dragged.
+  static const _jump = AppDesign.touchTarget * 2;
+  Size? _window;
+  PageFit? _fitNext;
+  Timer? _fitting;
+
+  /// What pages built from pieces have to fit. Only the window counts, not a
+  /// keyboard, a notice or a panel over it. While a finger is down nothing is
+  /// arranged anew.
+  void _fitPages(BuildContext context, {required double above}) {
+    final controller = widget.controller;
+    final window = MediaQuery.sizeOf(context), last = _window;
+    final next = PageFit(
+      PageSize.of(window, controller.pageFit?.size),
+      height:
+          window.height -
+          MediaQuery.viewPaddingOf(context).vertical -
+          above -
+          AppDesign.spaceLg,
+      target: ConsoleDensity.of(context).largeTargets
+          ? AppDesign.controlHeight
+          : AppDesign.touchTarget,
+      text: MediaQuery.textScalerOf(context).scale(10) / 10,
+    );
+    _window = window;
+    if (next == controller.pageFit) {
+      _fitting?.cancel();
+      _fitNext = null;
+      return;
+    }
+    final jumped =
+        last == null ||
+        (window.width - last.width).abs() > _jump ||
+        (window.height - last.height).abs() > _jump;
+    if (controller.pageFit == null || jumped && !_busy) {
+      _fitting?.cancel();
+      _fitNext = null;
+      controller.pageFit = next;
+    } else if (next != _fitNext || window != last) {
+      _fitNext = next;
+      _fitting?.cancel();
+      _fitting = Timer(_rest, _fitRested);
+    }
+  }
+
+  bool get _busy => widget.controller.touched || _gestures.dragging;
+
+  void _fitRested() {
+    final next = _fitNext;
+    if (!mounted || next == null) return;
+    if (_busy) {
+      _fitting = Timer(_rest, _fitRested);
+      return;
+    }
+    _fitNext = null;
+    widget.controller.fitPages(next);
+  }
+
   void _reportShown() {
     final shown = _onScreen;
     final view = _viewport;
@@ -210,6 +274,7 @@ class _MixerPageState extends State<MixerPage> {
   @override
   void dispose() {
     widget.controller.clearTouches();
+    _fitting?.cancel();
     _gestures.dispose();
     if (!widget.personalMix) {
       widget.controller.scrollOffset = _scroll.hasClients ? _scroll.offset : 0;
@@ -967,9 +1032,6 @@ class _MixerPageState extends State<MixerPage> {
                 });
               }
               final layer = controller.stripLayer;
-              final arrangement = widget.personalMix
-                  ? null
-                  : controller.pageLayout;
               final editing = !widget.personalMix && controller.edit.active;
               final pageChannels = widget.personalMix
                   ? controller.personalChannels
@@ -1008,6 +1070,25 @@ class _MixerPageState extends State<MixerPage> {
               final buttonRow = hasButtons && !column
                   ? CustomButtonMetrics.rowHeight
                   : 0.0;
+              if (!widget.personalMix) {
+                _fitPages(
+                  context,
+                  above:
+                      meterRow +
+                      (column || buttons.isEmpty
+                          ? 0
+                          : CustomButtonMetrics.rowHeight) +
+                      (widget.sideToolbar != null
+                          ? 0
+                          : constraints.maxWidth >=
+                                AppDesign.compactToolbarBreakpoint
+                          ? AppDesign.toolbarHeight
+                          : AppDesign.toolbarCompactHeight),
+                );
+              }
+              final arrangement = widget.personalMix
+                  ? null
+                  : controller.pageLayout;
               final barWidth = sideRail
                   ? MixerGeometry.mixerRailWidth(constraints.maxWidth)
                   : 0.0;

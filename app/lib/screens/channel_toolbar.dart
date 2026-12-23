@@ -545,6 +545,7 @@ class _ToolButton extends StatelessWidget {
       onTap: semanticTap ? onPressed : null,
       child: Tooltip(
           message: tooltip ?? label,
+          excludeFromSemantics: true,
           child: SizedBox(
               width: 44,
               height: 44,

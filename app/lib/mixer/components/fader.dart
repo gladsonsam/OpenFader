@@ -427,20 +427,21 @@ class _MixerFaderState extends State<MixerFader> {
             ? '${ch.name}, linked level ${ch.number}'
             : '${ch.name} ${widget.noun}',
         value: label,
-        hint: native != null
-            ? 'Tap for single steps'
-            : [
-                if (fineEnabled) 'Hold and drag for fine control',
-                if (canUnity) 'Double-tap fader cap for unity',
-              ].join('. '),
-        customSemanticsActions: fineEnabled && native == null
-            ? {
-                const CustomSemanticsAction(label: 'Fine increase'): () =>
-                    _nudge(true),
-                const CustomSemanticsAction(label: 'Fine decrease'): () =>
-                    _nudge(false),
-              }
-            : null,
+        hint: native != null ? 'Tap for single steps' : null,
+        customSemanticsActions: native != null
+            ? null
+            : {
+                if (fineEnabled) ...{
+                  const CustomSemanticsAction(label: 'Fine increase'): () =>
+                      _nudge(true),
+                  const CustomSemanticsAction(label: 'Fine decrease'): () =>
+                      _nudge(false),
+                },
+                if (canUnity)
+                  const CustomSemanticsAction(label: 'Set to unity'): () {
+                    if (_canUnity) widget.onUnity?.call();
+                  },
+              },
         increasedValue: adjacent(true),
         decreasedValue: adjacent(false),
         slider: level.isFinite,

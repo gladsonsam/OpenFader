@@ -226,7 +226,11 @@ class _MixerRailState extends State<MixerRail> {
                   }));
 
           /// Each key in a place of its own.
-          Widget grid(List<Widget> keys, int cols) => Padding(
+          Widget grid(List<Widget> keys, int cols) => Semantics(
+              // Read row by row.
+              container: true,
+              explicitChildNodes: true,
+              child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
               child: Column(children: [
                 for (var i = 0; i < keys.length; i += cols)
@@ -239,7 +243,7 @@ class _MixerRailState extends State<MixerRail> {
                               : const SizedBox()),
                     ],
                   ]),
-              ]));
+              ])));
 
           // Each kind of output under its name. Main stands first and has the
           // one for all of them.
@@ -390,7 +394,7 @@ class _MixerRailState extends State<MixerRail> {
   }
 
   Future<void> _moreButtons(BuildContext anchor, List<PlacedButton> buttons) =>
-      showAnchoredPopover<void>(
+      showAnchoredPopover<void>(label: 'More buttons', 
           anchor,
           (_) => ConstrainedBox(
               constraints:

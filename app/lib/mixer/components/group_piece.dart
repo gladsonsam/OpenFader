@@ -217,6 +217,7 @@ Future<List<String>> chooseGroupMembers(
   // A linked channel is the strip of its pair.
   String stripOf(String key) => controller.pieceStrip(key)?.key ?? key;
   await showAnchoredPopover<void>(
+    label: 'Group',
     anchor,
     (_) => SingleChildScrollView(
       primary: false,

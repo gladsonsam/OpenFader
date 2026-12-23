@@ -171,31 +171,39 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Widget _fields(Map<LayerField, List<SavedInput>> inputs) => Wrap(
-    spacing: 8,
-    children: [
-      for (final option in LayerField.values)
-        ChoiceChip(
-          label: Text(option.title),
-          showCheckmark: false,
-          selected: option == field,
-          tooltip: inputs.containsKey(option) ? null : 'No eligible inputs',
-          onSelected: !inputs.containsKey(option)
-              ? null
-              : (chosen) {
-                  if (!chosen || field == option) return;
-                  setState(() {
-                    field = option;
-                    if (remap == null) {
-                      selected.clear();
-                    } else {
-                      mapping.clear();
-                    }
-                  });
-                },
-        ),
-    ],
-  );
+  /// Only what the scene has inputs for.
+  Widget _fields(Map<LayerField, List<SavedInput>> inputs) {
+    final options = LayerField.values.where(inputs.containsKey).toList();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
+      child: ConsoleKeys(
+        fill: true,
+        columns: options.length,
+        children: [
+          for (final option in options)
+            ConsoleKey(
+              label: option.title,
+              on: option == field,
+              toggle: true,
+              outlined: true,
+              expand: true,
+              horizontalPadding: AppDesign.spaceSm,
+              onPressed: () {
+                if (field == option) return;
+                setState(() {
+                  field = option;
+                  if (remap == null) {
+                    selected.clear();
+                  } else {
+                    mapping.clear();
+                  }
+                });
+              },
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _picker(SceneRecallMenu options, ConsolePalette p) {
     final inputs = options.inputs[field]!;
@@ -446,7 +454,11 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
         backgroundColor: p.panel,
         insetPadding: AppDesign.panelPadding,
         shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-        child: LayoutBuilder(
+        child: Semantics(
+          namesRoute: true,
+          explicitChildNodes: true,
+          label: 'Review $label',
+          child: LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
             child: Container(
               width: 424,
@@ -509,7 +521,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                       Flexible(child: ConsoleMoreBelow(child: _picker(options!, p))),
                     ] else
                       Flexible(
-                        child: ConsoleMoreBelow(child: _RemapPicker(
+                        child: ConsoleSections(children: [Flexible(child: ConsoleMoreBelow(surface: p.well, child: _RemapPicker(
                           menu: mapped,
                           field: field,
                           mapping: mapping,
@@ -530,7 +542,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                               }
                             });
                           },
-                        )),
+                        )))]),
                       ),
                   ],
                   if (excluded.isNotEmpty) _RemapExclusions(excluded),
@@ -589,6 +601,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
               ),
             ),
           ),
+        ),
         ),
       ),
     );

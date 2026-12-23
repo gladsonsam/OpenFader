@@ -64,14 +64,17 @@ class ConsoleCheckRow extends StatelessWidget {
                   color: iconColor ?? (on ? p.accent : p.mutedText),
                 ),
                 Expanded(
-                  child: ConsoleText(
-                    label,
-                    role: ConsoleTextRole.controlLabel,
-                    tone: onTap == null
-                        ? ConsoleTextTone.muted
-                        : ConsoleTextTone.normal,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  child: ExcludeSemantics(
+                    excluding: semanticLabel != null,
+                    child: ConsoleText(
+                      label,
+                      role: ConsoleTextRole.controlLabel,
+                      tone: onTap == null
+                          ? ConsoleTextTone.muted
+                          : ConsoleTextTone.normal,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
                 ...marks,

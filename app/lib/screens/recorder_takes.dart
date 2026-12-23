@@ -129,6 +129,7 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                       child: ConsoleText(
                         noRecorderTakes,
                         tone: ConsoleTextTone.muted,
+                        textAlign: TextAlign.center,
                       ),
                     ),
                   )
@@ -253,38 +254,47 @@ class _TakeRow extends StatelessWidget {
     return Semantics(
       container: true,
       selected: current,
-      child: Material(
-        color: current ? p.selected : p.well,
-        child: ConsoleSectionRow(
-          height: heightOf(context),
-          children: [
-            Expanded(
-              child: InkWell(
-                onTap: onSelect,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppDesign.spaceMd,
-                  ),
-                  child: Row(
-                    spacing: AppDesign.spaceMd,
-                    children: [
-                      Expanded(
-                        child: RecorderTitle(
-                          title: name,
-                          detail: detail.isEmpty ? null : detail,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        // A line around the row shows the chosen take.
+        decoration: BoxDecoration(
+          border: current
+              ? Border.all(color: p.selectedLine, width: p.selectedWidth)
+              : null,
+        ),
+        child: Material(
+          color: current ? p.selected : p.well,
+          child: ConsoleSectionRow(
+            height: heightOf(context),
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: onSelect,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppDesign.spaceMd,
+                    ),
+                    child: Row(
+                      spacing: AppDesign.spaceMd,
+                      children: [
+                        Expanded(
+                          child: RecorderTitle(
+                            title: name,
+                            detail: detail.isEmpty ? null : detail,
+                          ),
                         ),
-                      ),
-                      ConsoleText(
-                        duration,
-                        role: ConsoleTextRole.parameterValue,
-                      ),
-                    ],
+                        ConsoleText(
+                          duration,
+                          role: ConsoleTextRole.parameterValue,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            ?action,
-          ],
+              ?action,
+            ],
+          ),
         ),
       ),
     );

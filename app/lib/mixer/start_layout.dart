@@ -7,7 +7,8 @@ import 'surface_layout.dart';
 /// no mixer and no channel.
 enum StartLayout {
   frontOfHouse('Front of house'),
-  monitors('Monitors');
+  monitors('Monitors'),
+  broadcast('Broadcast');
 
   final String label;
   const StartLayout(this.label);
@@ -19,6 +20,9 @@ enum StartLayout {
     // main strip has its mix picker. All strips have the same rows, so their
     // faders line up.
     monitors => _monitors,
+    // One mix that is watched and recorded: its keys first in the toolbar, and
+    // the mixes above the pages. The strips show their EQ and dynamics.
+    broadcast => _broadcast,
   };
 
   static final _monitors = () {
@@ -30,6 +34,24 @@ enum StartLayout {
         surfaces: {
           scope: SurfaceLayout(
             sections: RailSection.order(const [RailSection.outputs]),
+          ),
+        },
+      ).share(scope),
+    );
+  }();
+
+  static final _broadcast = () {
+    const scope = 'any';
+    return LayoutFile(
+      MixerSetup(
+        surfaces: {
+          scope: SurfaceLayout(
+            sections: RailSection.order(const [RailSection.outputs]),
+            toolbar: const [
+              BarItem.meters,
+              BarItem.recorder,
+              ...SurfaceLayout.defaultToolbar,
+            ],
           ),
         },
       ).share(scope),

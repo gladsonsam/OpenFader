@@ -195,7 +195,9 @@ class ConsoleButton extends StatelessWidget {
                     : BorderSide.none,
               ),
             ),
-        child: Row(
+        child: Semantics(
+          selected: selected ? true : null,
+          child: Row(
           mainAxisSize: alignment == MainAxisAlignment.spaceBetween
               ? MainAxisSize.max
               : MainAxisSize.min,
@@ -248,6 +250,7 @@ class ConsoleButton extends StatelessWidget {
               trailing!,
             ],
           ],
+        ),
         ),
       ),
     );

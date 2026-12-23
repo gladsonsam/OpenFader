@@ -101,7 +101,7 @@ Future<void> showChannelNameEditor(
             ),
         ]
       : <ProcessorPresetTarget>[];
-  return showAnchoredPopover<void>(
+  return showAnchoredPopover<void>(label: 'Channel', 
     context,
     (_) => _NameEditor(
         store: store, target: target, presets: presets, processing: processing, icons: icons,
@@ -968,6 +968,7 @@ class _NameEditorState extends State<_NameEditor> {
         selected: selected,
         child: Tooltip(
             message: label,
+            excludeFromSemantics: true,
             child: InkWell(
                 onTap: onTap,
                 borderRadius: BorderRadius.circular(AppDesign.fieldRadius),

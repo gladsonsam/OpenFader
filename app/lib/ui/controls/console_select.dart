@@ -83,7 +83,7 @@ class ConsoleSelect<T> extends StatelessWidget {
     final change = onChanged;
     // A menu takes null for closed without a choice. In a record, null is a
     // choice like any other.
-    return PopupMenuButton<(T,)>(
+    final menu = PopupMenuButton<(T,)>(
       tooltip: label,
       initialValue: (value,),
       enabled: onChanged != null,
@@ -104,6 +104,9 @@ class ConsoleSelect<T> extends StatelessWidget {
       child: Semantics(
         button: true,
         enabled: onChanged != null,
+        label: label,
+        value: selectedLabel,
+        excludeSemantics: true,
         child: CustomPaint(
           painter: RubberKeyPainter(
               radius: section ? BorderRadius.zero : AppDesign.actionCorners,
@@ -137,6 +140,11 @@ class ConsoleSelect<T> extends StatelessWidget {
           ]),
         )),
       ),
+    );
+    // The name is told already.
+    return TooltipTheme(
+      data: TooltipTheme.of(context).copyWith(excludeFromSemantics: true),
+      child: menu,
     );
   }
 }
@@ -174,11 +182,13 @@ class ConsoleSelectRow<T> extends StatelessWidget {
           children: [
             SizedBox(
               width: AppDesign.inlineLabelWidth,
-              child: ConsoleText(
-                label,
-                tone: ConsoleTextTone.muted,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
+              child: ExcludeSemantics(
+                child: ConsoleText(
+                  label,
+                  tone: ConsoleTextTone.muted,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ),
             Expanded(child: _select()),
@@ -202,10 +212,12 @@ class ConsoleSelectRow<T> extends StatelessWidget {
         width: labelWidth,
         padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
         alignment: Alignment.centerLeft,
-        child: ConsoleText(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        child: ExcludeSemantics(
+          child: ConsoleText(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
       ),
       Expanded(child: _select()),

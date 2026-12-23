@@ -211,17 +211,14 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
       return SizedBox(
         width: width,
         child: MergeSemantics(
-          child: Semantics(
+          child: ConsoleButton(
+            label: section.label,
             selected: selected,
-            child: ConsoleButton(
-              label: section.label,
-              selected: selected,
-              padding: ConsoleButtonPadding.tight,
-              onPressed: () => setState(() {
-                _error = _message = null;
-                selected ? _chosen.remove(section) : _chosen.add(section);
-              }),
-            ),
+            padding: ConsoleButtonPadding.tight,
+            onPressed: () => setState(() {
+              _error = _message = null;
+              selected ? _chosen.remove(section) : _chosen.add(section);
+            }),
           ),
         ),
       );

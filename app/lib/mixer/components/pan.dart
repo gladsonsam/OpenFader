@@ -3,6 +3,7 @@ import '../../design.dart';
 import '../../palette.dart';
 import '../../ui/controls/console_drag_area.dart';
 
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:material_ui/material_ui.dart';
 
 import '../../u4law.dart';
@@ -148,6 +149,12 @@ class _MixerPanState extends State<MixerPan> {
       onDecrease: widget.onChanged == null
           ? null
           : () => widget.onChanged!(_nudge(-1)),
+      customSemanticsActions: widget.onChanged == null
+          ? null
+          : {
+              const CustomSemanticsAction(label: 'Center'): () =>
+                  widget.onChanged!(0),
+            },
       child: ConsoleFocus(onStep: widget.onChanged == null ? null : (up) => widget.onChanged!(_nudge(up ? 1 : -1)), child: Tooltip(
         message: widget.onChanged == null
             ? 'Pan unavailable'

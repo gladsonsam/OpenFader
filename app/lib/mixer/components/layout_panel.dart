@@ -12,12 +12,14 @@ import '../../state/app_store.dart' show StripParts;
 import '../controller.dart';
 import '../custom_buttons.dart';
 import '../mixer_layers.dart';
+import '../page_fit.dart';
 import '../page_layout.dart';
 import '../strip_layout.dart';
 import '../surface_layout.dart';
 import 'banks.dart' show showMixerGroupMembership, showMixerMuteGroups;
 import 'bar_keys.dart';
 import 'custom_button.dart';
+import 'hold_to_edit.dart';
 import 'layout_gestures.dart';
 import 'layout_pictures.dart';
 import 'nameplate.dart';
@@ -31,6 +33,7 @@ part 'layout_panel_channels.dart';
 part 'layout_panel_monitor.dart';
 part 'layout_panel_pages.dart';
 part 'layout_panel_pieces.dart';
+part 'layout_panel_sizes.dart';
 
 /// Leaves the edit without saving, and asks first if that loses something.
 Future<void> cancelLayoutEdit(
@@ -143,8 +146,10 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
           onPressed: can && !_saving ? action : null,
           child: Icon(icon),
         );
-    final undo = step('Undo', Icons.undo, edit.canUndo, edit.undo);
-    final redo = step('Redo', Icons.redo, edit.canRedo, edit.redo);
+    // A size that is only looked at has nothing to take back.
+    final changes = !edit.looking;
+    final undo = step('Undo', Icons.undo, changes && edit.canUndo, edit.undo);
+    final redo = step('Redo', Icons.redo, changes && edit.canRedo, edit.redo);
     final done = ConsoleButton(
       label: 'Done',
       variant: ConsoleButtonVariant.primary,
@@ -271,6 +276,20 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
                         ),
                       ),
                 ]),
+                if (widget.controller.pageLayout != null)
+                  if (MediaQuery.sizeOf(context).width >=
+                      AppDesign.settingsSidebarBreakpoint)
+                    _SizeKeys(widget.controller)
+                  else
+                    Builder(
+                      builder: (anchor) => _SizeKey(
+                        size: edit.size,
+                        label: 'Page sizes, ${edit.size.label}',
+                        open: true,
+                        onPressed: () =>
+                            unawaited(_showSizes(anchor, widget.controller)),
+                      ),
+                    ),
                 undo,
                 redo,
                 done,
@@ -316,6 +335,16 @@ class LayoutEditColumn extends StatelessWidget {
                   child: Column(
                     spacing: AppDesign.spaceXs,
                     children: [
+                      if (controller.pageLayout != null)
+                        Builder(
+                          builder: (anchor) => _OpenKey(
+                            label: 'Size',
+                            icon: _sizeIcon(edit.size),
+                            open: false,
+                            onPressed: () =>
+                                unawaited(_showSizes(anchor, controller)),
+                          ),
+                        ),
                       for (final option in EditTab.values)
                         _OpenKey(
                           label: _tabLabel(option, controller),

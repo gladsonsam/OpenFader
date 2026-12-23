@@ -161,7 +161,7 @@ class MixerToolbar extends StatelessWidget {
                       content
                     else if (pageTitle case final title?)
                       Center(
-                        child: ConsoleFitText(
+                        child: Semantics(header: true, child: ConsoleFitText(
                           [title],
                           wrap: true,
                           style: mixerType(
@@ -169,7 +169,7 @@ class MixerToolbar extends StatelessWidget {
                             AppDesign.controlLabel,
                             weight: FontWeight.w600,
                           ),
-                        ),
+                        )),
                       )
                     else
                       ValueListenableBuilder<MixerReadoutFocus>(
@@ -399,7 +399,7 @@ class MixerToolbar extends StatelessWidget {
                       Expanded(
                         child: Align(
                           alignment: Alignment.centerLeft,
-                          child: ConsoleShrink(child: Text(
+                          child: Semantics(header: true, child: ConsoleShrink(child: Text(
                             pageTitle!,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -410,7 +410,7 @@ class MixerToolbar extends StatelessWidget {
                                   : AppDesign.parameterValue,
                               weight: FontWeight.w600,
                             ),
-                          )),
+                          ))),
                         ),
                       ),
                       if (!compact && !controller.demo)
@@ -439,8 +439,9 @@ class MixerToolbar extends StatelessWidget {
                       if (controller.spill case final spill?)
                         Expanded(child: _SpillButton(controller, spill))
                       else
+                        // The level beside it tells the same names.
                         Expanded(
-                          child: GestureDetector(
+                          child: ExcludeSemantics(child: GestureDetector(
                             onTap: channel == null || channel.master
                                 ? null
                                 : () {
@@ -463,7 +464,7 @@ class MixerToolbar extends StatelessWidget {
                               ),
                               compact,
                             ),
-                          ),
+                          )),
                         ),
                       Expanded(
                         child: Center(
@@ -488,6 +489,9 @@ class MixerToolbar extends StatelessWidget {
                                 button: true,
                                 label:
                                     'Connected to ${controller.connectionDisplayName}',
+                                onTap: () =>
+                                    onNavigate(MixerDestination.connect),
+                                excludeSemantics: true,
                                 child: Tooltip(
                                   message: controller.connectionDisplayName,
                                   child: InkWell(
@@ -1629,8 +1633,9 @@ class SelectedControlReadout extends StatelessWidget {
         ? CrossAxisAlignment.stretch
         : CrossAxisAlignment.center,
     children: [
+      // The value tells the same names.
       Expanded(
-        child: compact && !stacked
+        child: ExcludeSemantics(child: compact && !stacked
             ? _readoutName(context, data.target, data.label)
             : _readoutLabels(
                 context,
@@ -1638,7 +1643,7 @@ class SelectedControlReadout extends StatelessWidget {
                 data.label,
                 compact,
                 centered: stacked,
-              ),
+              )),
       ),
       Expanded(
         child: Semantics(

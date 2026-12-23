@@ -54,6 +54,7 @@ class ConsoleTile extends StatelessWidget {
         [label, ?detail].join(': '),
         ?reason,
       ].join('. '),
+      onTap: onTap,
       excludeSemantics: true,
       child: Material(
         type: MaterialType.transparency,

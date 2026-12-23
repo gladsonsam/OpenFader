@@ -2131,6 +2131,10 @@ class _RecorderPageState extends State<RecorderPage> {
       final wordless =
           size.width < AppDesign.phoneBreakpoint && consoleLargeText(context);
       final tight = size.width < AppDesign.phoneBreakpoint && !low;
+      // A small phone with large text. Lines give way there, so that a few
+      // tracks stay in view.
+      final cramped =
+          tight && wordless && RecorderClockWell.shortWindow(context);
       final deviceFormat = device == null
           ? null
           : [
@@ -2168,6 +2172,9 @@ class _RecorderPageState extends State<RecorderPage> {
                 (low || device != null || s['device_restore_reason'] != null)
           ? recordReason
           : null;
+      final audioNote = cramped && dropouts > 0
+          ? ['Dropouts $dropouts', ?note].join('. ')
+          : note;
 
       final soundcheckKey = RecorderKey(
         label: low
@@ -2306,9 +2313,21 @@ class _RecorderPageState extends State<RecorderPage> {
               spacing: AppDesign.spaceMd,
               children: [
                 Expanded(
-                  child: RecorderTitle(title: recordTitle, detail: format),
+                  child: RecorderTitle(
+                    title: recordTitle,
+                    detail: cramped && remaining != null
+                        ? '$remaining left, $format'
+                        : format,
+                  ),
                 ),
-                if (remaining != null)
+                if (cramped)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: AppDesign.touchTarget * 3,
+                    ),
+                    child: clock,
+                  )
+                else if (remaining != null)
                   Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.end,
@@ -2370,7 +2389,7 @@ class _RecorderPageState extends State<RecorderPage> {
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       spacing: AppDesign.spaceSm,
-                      children: [title, clock, record],
+                      children: [title, if (!cramped) clock, record],
                     )
                   : Row(
                       spacing: AppDesign.spaceMd,
@@ -2439,6 +2458,7 @@ class _RecorderPageState extends State<RecorderPage> {
         final title = RecorderTitle(
           title: take != null ? _takeName(take) : 'No take open',
           detail: switch (_takeDate(take?['id'])) {
+            _ when cramped => null,
             '' => null,
             final date => date,
           },
@@ -2489,7 +2509,9 @@ class _RecorderPageState extends State<RecorderPage> {
               Expanded(
                 child: RecorderTitle(
                   title: 'Soundcheck',
-                  detail: recovery
+                  detail: cramped && !recovery
+                      ? null
+                      : recovery
                       ? 'Routing needs recovery'
                       : soundcheck
                       ? 'The mixer hears the take'
@@ -2525,7 +2547,7 @@ class _RecorderPageState extends State<RecorderPage> {
 
       final tracks = ConsoleSections(
         children: [
-          if (!low)
+          if (!low && !cramped)
             Padding(
               padding: AppDesign.panelPadding,
               child: ConsoleGroupTitle(
@@ -2583,7 +2605,8 @@ class _RecorderPageState extends State<RecorderPage> {
           device: device == null ? null : '${device['name']}',
           format: deviceFormat,
           onDevice: openDevice,
-          note: note,
+          note: audioNote,
+          oneLine: cramped && playbackView,
           monitor: monitorState == null
               ? null
               : RecorderMonitorSummary.fromState(store.state),
@@ -2903,7 +2926,6 @@ class _PrepareTakeDialogState extends State<_PrepareTakeDialog> {
     listenable: widget.store,
     builder: (context, _) {
       final store = widget.store;
-      final p = ConsolePalette.of(context);
       final devices = store.devices
           .where((d) => (d['input_channels'] as num? ?? 0) > 0)
           .toList();
@@ -2933,62 +2955,50 @@ class _PrepareTakeDialogState extends State<_PrepareTakeDialog> {
                     if (device != null) _prepare();
                   },
                 ),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<String>(
-                  key: ValueKey(
-                    '${_deviceId}_${devices.map((d) => d['id']).join(',')}',
-                  ),
-                  initialValue: device == null ? null : _deviceId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Capture interface',
-                  ),
-                  hint: const Text('Choose an audio interface'),
-                  items: [
-                    for (final d in devices)
-                      DropdownMenuItem(
-                        value: '${d['id']}',
-                        child: Text(
-                          '${d['name']}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+                const SizedBox(height: AppDesign.spaceMd),
+                ConsoleSelect<String?>(
+                  label: 'Audio interface',
+                  displayLabel: device == null ? 'Choose an interface' : null,
+                  value: device == null ? null : _deviceId,
+                  expand: true,
+                  maxWidth: double.infinity,
+                  options: [
+                    for (final d in devices) ('${d['id']}', '${d['name']}'),
                   ],
-                  onChanged: busy
+                  onChanged: busy || devices.isEmpty
                       ? null
                       : (id) => setState(() => _deviceId = id),
                 ),
-                if (device != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      'Records all ${device['input_channels']} inputs, ${device['sample_rate']} Hz',
-                      style: TextStyle(color: p.mutedText),
+                const SizedBox(height: AppDesign.spaceSm),
+                Row(
+                  spacing: AppDesign.spaceSm,
+                  children: [
+                    Expanded(
+                      child: ConsoleText(
+                        device != null
+                            ? 'Records all ${device['input_channels']} inputs, ${device['sample_rate']} Hz'
+                            : devices.isNotEmpty
+                            ? ''
+                            : store.state['device_scan_pending'] == true
+                            ? 'Searching for interfaces'
+                            : '${store.state['device_scan_error'] ?? noRecorderInterface}',
+                        tone: ConsoleTextTone.muted,
+                      ),
                     ),
-                  ),
-                if (devices.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      store.state['device_scan_pending'] == true
-                          ? 'Scanning audio interfaces…'
-                          : '${store.state['device_scan_error'] ?? 'No capture interfaces found. Connect an interface, then refresh.'}',
-                      style: TextStyle(color: p.mutedText),
+                    ConsoleKey(
+                      label: 'Refresh',
+                      semanticLabel: 'Refresh interfaces',
+                      icon: Icons.refresh,
+                      horizontalPadding: AppDesign.spaceSm,
+                      onPressed:
+                          busy || store.state['device_scan_pending'] == true
+                          ? null
+                          : store.refreshDevices,
+                      unavailableReason: 'Wait for the current operation.',
                     ),
-                  ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: ConsoleButton(
-                    variant: ConsoleButtonVariant.quiet,
-                    onPressed:
-                        busy || store.state['device_scan_pending'] == true
-                        ? null
-                        : store.refreshDevices,
-                    icon: Icons.refresh,
-                    label: 'Refresh interfaces',
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: AppDesign.spaceSm),
                 ConsoleText(
                   'Recording starts when you press Record.',
                   tone: ConsoleTextTone.muted,

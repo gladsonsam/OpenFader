@@ -219,16 +219,13 @@ class _TapChoices extends StatelessWidget {
     Widget tap(int index) {
       final active = index == base;
       final variant = withMute && index + 1 < choices.length ? index + 1 : index;
-      return Semantics(
+      return ConsoleButton(
+        label: choices[index].label,
+        variant: ConsoleButtonVariant.quiet,
         selected: active,
-        child: ConsoleButton(
-          label: choices[index].label,
-          variant: ConsoleButtonVariant.quiet,
-          selected: active,
-          alignment: MainAxisAlignment.start,
-          trailing: active ? const Icon(Icons.check, size: 18) : null,
-          onPressed: select == null ? null : () => select(choices[variant]),
-        ),
+        alignment: MainAxisAlignment.start,
+        trailing: active ? const Icon(Icons.check, size: 18) : null,
+        onPressed: select == null ? null : () => select(choices[variant]),
       );
     }
 

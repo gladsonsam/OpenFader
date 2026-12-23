@@ -12,7 +12,13 @@ enum EditTab {
 }
 
 /// The change that led to [setup] was made on page [from] and left [page] open.
-typedef _EditState = ({MixerSetup setup, String from, String page});
+/// [size] is the one that was changed.
+typedef _EditState = ({
+  MixerSetup setup,
+  String from,
+  String page,
+  PageSize? size,
+});
 
 /// What an edit was opened at: a row of one strip, or a key of the bars.
 typedef EditSpot = ({String? channel, StripElement? row, BarItem? key});
@@ -130,10 +136,13 @@ class LayoutEdit {
         _scope != scope ||
         _states[_at].setup.encode() != prefs.layoutOf(scope).encode()) {
       final page = _mixer.selectionKey;
-      _states = [(setup: prefs.layoutOf(scope), from: page, page: page)];
+      _states = [
+        (setup: prefs.layoutOf(scope), from: page, page: page, size: null),
+      ];
       _at = 0;
     }
     _scope = scope;
+    _size = null;
     _start = (states: _states, at: _at, page: _mixer.selectionKey);
     tab = open;
     lastTab = open ?? lastTab;
@@ -209,6 +218,8 @@ class LayoutEdit {
     _pointing = null;
     _spot = null;
     _atPiece = null;
+    // What is in the panel changes the size of this window.
+    if (next != null && looking) _size = null;
     tab = next;
     lastTab = next ?? lastTab;
     _mixer._editChanged();
@@ -284,7 +295,7 @@ class LayoutEdit {
     final saved = PrefsService.instance.layoutOf(_mixer.mixerScope);
     if (identical(saved, _setup) || saved.encode() == _setup.encode()) return;
     final page = _mixer.selectionKey;
-    _states = [(setup: saved, from: page, page: page)];
+    _states = [(setup: saved, from: page, page: page, size: null)];
     _at = 0;
     _start = (states: _states, at: 0, page: page);
     if (!pointing) return;
@@ -317,7 +328,15 @@ class LayoutEdit {
     }
     final held = _held;
     final before = (held?.states ?? _states).take((held?.at ?? _at) + 1);
-    final states = [...before, (setup: next, from: from, page: page ?? from)];
+    final states = [
+      ...before,
+      (
+        setup: next,
+        from: from,
+        page: page ?? from,
+        size: _mixer.pageLayout == null ? null : size,
+      ),
+    ];
     if (states.length > _limit) states.removeAt(0);
     _states = states;
     _at = states.length - 1;
@@ -328,15 +347,17 @@ class LayoutEdit {
   void undo() {
     if (!canUndo) return;
     if (holding) return revert();
-    final page = _states[_at].from;
+    final (:from, :size, page: _, setup: _) = _states[_at];
     _at--;
-    _show(page);
+    _turnTo(size);
+    _show(from);
     _mixer._layersChanged();
   }
 
   void redo() {
     if (!canRedo) return;
     _at++;
+    _turnTo(_states[_at].size);
     _show(_states[_at].page);
     _mixer._layersChanged();
   }
@@ -705,7 +726,11 @@ class LayoutEdit {
               ),
             );
       if (piece == null) return;
-      final next = layout.withTiles([...layout.tiles, piece]);
+      final next = layout.changedOn(
+        layout.madeOn,
+        layout,
+        layout.withTiles([...layout.tiles, piece]),
+      );
       return _putPage(
         at.withArrangement(endpoint!, next).copyWith(channelKeys: next.strips),
       );
@@ -887,6 +912,50 @@ class LayoutEdit {
 
   // --- a page built from pieces -----------------------------------------------
 
+  /// Null is the one of the window.
+  PageSize? _size;
+  PageSize get _window => _mixer.pageFit?.size ?? PageSize.computer;
+
+  /// The size this edit shows and changes.
+  PageSize get size => _size ?? _window;
+
+  /// A larger size is too small to touch on a phone, and is only looked at.
+  bool get looking =>
+      _active && size != _window && _window != PageSize.computer;
+
+  /// Another size than the one of this window is drawn in a frame.
+  bool get framed => _active && !pointing && !looking && size != _window;
+
+  void showSize(PageSize next) {
+    if (!_active || holding || pointing || next == size) return;
+    _turnTo(next);
+    _atPiece = null;
+    if (looking) tab = null;
+    _mixer._editChanged();
+  }
+
+  void _turnTo(PageSize? next) {
+    if (next != null) _size = next == _window ? null : next;
+  }
+
+  PageLayout? get _page => page.arrangementFor(_mixer.layerEndpoint);
+
+  /// Whether someone arranged the open page for this size.
+  bool get ownSize => !looking && (_page?.sizes.containsKey(size) ?? false);
+
+  /// The open page as [size] shows it.
+  PageLayout? pageOn(PageSize size) {
+    final page = _page;
+    return page == null ? null : _mixer.pageFit?.on(size).show(page);
+  }
+
+  /// Let the page arrange itself on this size again.
+  void arrangeItself() {
+    final endpoint = _mixer.layerEndpoint, layout = _page;
+    if (endpoint == null || layout == null || !ownSize) return;
+    _putPage(page.withArrangement(endpoint, layout.withSize(size, null)));
+  }
+
   /// Whether a page can be built from pieces on this mixer now.
   bool get canBuild => _mixer.layerEndpoint != null;
 
@@ -917,7 +986,10 @@ class LayoutEdit {
         strips: page?.strips ?? const {},
         buttons: page?.buttons ?? const {},
         color: page?.color,
-      ).withArrangement(endpoint, layout),
+      ).withArrangement(
+        endpoint,
+        PageLayout(layout.tiles, madeOn: strips ? PageSize.computer : _window),
+      ),
     );
   }
 
@@ -945,11 +1017,13 @@ class LayoutEdit {
 
   void putPieces(PageLayout layout) {
     final endpoint = _mixer.layerEndpoint;
-    if (endpoint == null || page.builtIn) return;
+    final now = _page, shown = _mixer.pageLayout;
+    if (endpoint == null || page.builtIn || looking) return;
+    final next = now == null || shown == null
+        ? layout
+        : now.changedOn(size, shown, layout);
     _putPage(
-      page
-          .withArrangement(endpoint, layout)
-          .copyWith(channelKeys: layout.strips),
+      page.withArrangement(endpoint, next).copyWith(channelKeys: next.strips),
     );
   }
 
@@ -992,6 +1066,11 @@ class LayoutEdit {
       : _mixer.pageLayout?.tiles
             .where((tile) => '$_piece${tile.button?.id}' == place.strip)
             .firstOrNull;
+
+  /// Pages of the mixer that were changed here. A text has only own pages.
+  int get unsharedPages => _setup.pages
+      .where((page) => page.builtIn && page.scope == _mixer.mixerScope)
+      .length;
 
   /// Text with every own page, for another device.
   String get sharedPages => MixerLayer.encodeList([

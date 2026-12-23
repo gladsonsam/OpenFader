@@ -291,8 +291,9 @@ double _ladderHeight(
         (row.length == 1 ? _MeterRow.rowsOf(row.single.lanes, width) : 1),
   );
   final names =
-      AppDesign.spaceMd +
-      scale.scale(AppDesign.caption + AppDesign.minorText) * 1.3;
+      AppDesign.spaceXs +
+      _Ladder.nameHeight(scale) +
+      scale.scale(AppDesign.minorText) * 1.3;
   final around =
       AppDesign.spaceMd * 2 +
       banks.length *
@@ -465,6 +466,7 @@ class _LadderGroup extends StatelessWidget {
     buildLadders: (width, height) => [
       for (final ladder in group.ladders)
         Tooltip(
+          excludeFromSemantics: true,
           message: [
             ladder.sub,
             if (ladder.label != null) ladder.label,
@@ -484,7 +486,8 @@ class _LadderGroup extends StatelessWidget {
 
   Widget _opens(BridgeLadder ladder, Widget child) =>
       switch (openChannel?.call(ladder.ch)) {
-        final open? => Semantics(
+        final open? => MergeSemantics(
+          child: Semantics(
           button: true,
           onTap: open,
           child: ConsoleFocus(onTap: open, child: GestureDetector(
@@ -493,7 +496,7 @@ class _LadderGroup extends StatelessWidget {
             onTap: open,
             child: MouseRegion(cursor: SystemMouseCursors.click, child: child),
           ),),
-        ),
+        )),
         null => child,
       };
 }
@@ -598,6 +601,10 @@ class _Ladder extends StatelessWidget {
     required this.height,
   });
 
+  /// Two lines for every name, so that the numbers stay on one line.
+  static double nameHeight(TextScaler scale) =>
+      scale.scale(AppDesign.caption) * 2.2;
+
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
@@ -607,7 +614,22 @@ class _Ladder extends StatelessWidget {
         : null;
     final name = numbered?[1] ?? ladder.label ?? '-';
     final number = numbered?[2] ?? ladder.sub;
-    return SizedBox(
+    // The level moves too fast to be told, but not that it was too high.
+    return ValueListenableBuilder(
+      valueListenable: tap.clip,
+      builder: (context, clip, child) => Semantics(
+        container: true,
+        label: [
+          ladder.label ?? '',
+          ladder.sub,
+        ].where((part) => part.isNotEmpty).join(', ')
+            .replaceAll('—', 'unavailable')
+            .replaceAll('?', 'unverified'),
+        value: clip ? 'Clipped' : null,
+        excludeSemantics: true,
+        child: child,
+      ),
+      child: SizedBox(
       width: width,
       child: Column(
         children: [
@@ -620,18 +642,23 @@ class _Ladder extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: AppDesign.spaceMd),
-          ConsoleShrink(child: Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: AppDesign.text(
-              family: AppDesign.font,
-              size: width < 49 ? AppDesign.minorText : AppDesign.caption,
-              color: palette.text,
+          const SizedBox(height: AppDesign.spaceXs),
+          Container(
+            height: nameHeight(MediaQuery.textScalerOf(context)),
+            alignment: Alignment.bottomCenter,
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppDesign.spaceXs / 2,
             ),
-          )),
+            child: ConsoleFitText(
+              [name],
+              wrap: true,
+              style: AppDesign.text(
+                family: AppDesign.font,
+                size: width < 49 ? AppDesign.minorText : AppDesign.caption,
+                color: palette.text,
+              ),
+            ),
+          ),
           ConsoleShrink(child: Text(
             number.isEmpty ? " " : number,
             maxLines: 1,
@@ -644,6 +671,7 @@ class _Ladder extends StatelessWidget {
             ),
           )),
         ],
+      ),
       ),
     );
   }
