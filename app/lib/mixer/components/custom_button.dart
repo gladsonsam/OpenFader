@@ -563,6 +563,10 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
               label: now.name,
               semanticLabel: spoken,
               on: now.on ?? false,
+              outlined: const {
+                ButtonKind.page,
+                ButtonKind.mix,
+              }.contains(_action.kind),
               toggle: _action.kind.switches,
               tone: switch (_action.kind) {
                 ButtonKind.mute || ButtonKind.muteGroup => ConsoleKeyTone.mute,

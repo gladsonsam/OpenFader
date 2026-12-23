@@ -247,7 +247,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
           label: label,
           toggle: true,
           on: on,
-          tone: ConsoleKeyTone.accent,
+          outlined: true,
           horizontalPadding: AppDesign.spaceSm,
           height: _choiceHeight,
           onPressed: onTap,

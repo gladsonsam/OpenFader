@@ -246,6 +246,7 @@ mixin _AppStorePoll on _AppStoreContext {
     // channel, so repeated echoes in this drain need just one refresh each.
     final touchedStrips = <int>{};
     final touchedEq = <(int, String)>{};
+    final touchedValues = <(int, String)>{};
     final transport = _api;
     if (transport is SessionEngineApi &&
         transport.polledSession != _hostSession) {
@@ -382,7 +383,6 @@ mixin _AppStorePoll on _AppStoreContext {
         if (e['type'] == 'native_controls_invalidated' && frameDirty) {
           const reason = 'Console settings changed. Reopen this control.';
           _invalidatePresetOperations(reason);
-          _interruptDestinationEdits(reason);
           _interruptAssignmentEdit(reason);
           _failNameEdits(reason);
           _coalescer.clear();
@@ -497,6 +497,11 @@ mixin _AppStorePoll on _AppStoreContext {
               if (ch is num && field is String && _eqHotField.hasMatch(field)) {
                 touchedEq.add((ch.toInt(), field));
               }
+              if (ch is num &&
+                  field is String &&
+                  _movesAlone(ch.toInt(), field)) {
+                touchedValues.add((ch.toInt(), field));
+              }
             }
           }
         } else if (frameDirty) {
@@ -531,6 +536,7 @@ mixin _AppStorePoll on _AppStoreContext {
       dirty = true;
     }
     _pollGainFaders();
+    if (_pollValues(_nowMs())) dirty = true;
     if (_online && engine.strips.isNotEmpty) {
       _demo = engine.driver == 'sim';
     }
@@ -555,6 +561,9 @@ mixin _AppStorePoll on _AppStoreContext {
       if (channelRead) _notifyOpenChannel();
       for (final (ch, field) in touchedEq) {
         _noteEq(ch, field);
+      }
+      for (final (ch, field) in touchedValues) {
+        _noteValue(ch, field);
       }
     }
   }
@@ -603,22 +612,25 @@ mixin _AppStorePoll on _AppStoreContext {
   }
 
   bool _controlOnlyFrame(Map<String, dynamic> e) {
+    final ch = e['ch'];
+    bool isHot(String field) =>
+        _isHotControlField(field) ||
+        _isMeterField(field) ||
+        ch is num && _movesAlone(ch.toInt(), field);
     switch (e['type']) {
       case 'group_mutes':
         return true;
       case 'param':
         final field = e['field'] as String?;
         if (field == 'mute' || field == 'muted') _busRowsCache = null;
-        return field != null &&
-            (_isHotControlField(field) || _isMeterField(field));
+        return field != null && isHot(field);
       case 'params':
         final values = e['values'];
         if (values is! Map || values.isEmpty) return false;
         if (values.containsKey('mute') || values.containsKey('muted')) {
           _busRowsCache = null;
         }
-        return values.keys.every((k) =>
-            k is String && (_isHotControlField(k) || _isMeterField(k)));
+        return values.keys.every((k) => k is String && isHot(k));
       case 'master':
       case 'main':
       case 'bus':

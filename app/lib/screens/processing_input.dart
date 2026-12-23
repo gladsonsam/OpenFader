@@ -210,6 +210,7 @@ class _InputTab extends StatelessWidget {
                       child: _ProcessingButton(
                         label: choice.label,
                         active: selected == choice.value,
+                        choice: true,
                         onTap: current()
                             ? () => setLocalState(() => selected = choice.value)
                             : null,
@@ -370,6 +371,7 @@ class _InputTab extends StatelessWidget {
         semanticLabel: 'Activate source $label',
         toggle: true,
         on: src.selected == index,
+        outlined: true,
         expand: true,
         unavailableReason: 'Source selection is unavailable on this device.',
         onPressed: store.supports('source_select') && src.selected != null
@@ -1243,7 +1245,12 @@ class _InputPreampControl extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: store.valueChangesOf(leaf),
+    builder: (context, _) => _control(context),
+  );
+
+  Widget _control(BuildContext context) {
     final palette = ConsolePalette.of(context);
     // The cap stays where it was left until the mixer answers.
     final sent = store.sentParam(leaf);

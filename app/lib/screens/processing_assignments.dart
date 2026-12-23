@@ -348,6 +348,7 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
                         label: choice.label,
                         semanticsLabel: 'Automix ${choice.label}',
                         active: selected == index,
+                        choice: true,
                         enabled: enabled,
                         onTap: !enabled
                             ? null
@@ -364,6 +365,7 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
                         semanticLabel: 'Automix settings',
                         toggle: true,
                         on: _expanded,
+                        outlined: true,
                         onPressed: () =>
                             setState(() => _expanded = !_expanded))),
             ]),

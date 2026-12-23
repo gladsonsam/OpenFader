@@ -174,10 +174,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
   Widget _body(BuildContext context) {
     final unavailable = _monitor.unavailableReason;
     return switch (_tab) {
-      RecorderSetupTab.inputs => SingleChildScrollView(
-        padding: AppDesign.panelPadding,
-        child: RecorderInputsTab(monitor: _monitor),
-      ),
+      RecorderSetupTab.inputs => RecorderInputsTab(monitor: _monitor),
       RecorderSetupTab.monitor when unavailable != null => ConsoleStatus(
         icon: Icons.headset_off,
         label: 'Monitor output unavailable',

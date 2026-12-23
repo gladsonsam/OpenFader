@@ -49,6 +49,7 @@ mixin _AppStoreSession on _AppStoreContext {
     _interruptGain();
     _ownedSolo = null;
     _ownedManualSolos.clear();
+    _soloWanted.clear();
     _interruptScopedSends();
     _interruptRouteStep();
     _interruptInputLink();
@@ -179,6 +180,7 @@ mixin _AppStoreSession on _AppStoreContext {
     _interruptGain();
     _ownedSolo = null;
     _ownedManualSolos.clear();
+    _soloWanted.clear();
     _interruptScopedSends();
     _interruptRouteStep();
     _interruptInputLink();

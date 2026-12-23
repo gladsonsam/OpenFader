@@ -57,10 +57,16 @@ class ConsoleGroup extends StatelessWidget {
 /// A [ConsoleGroup] in a page that builds a long list as it scrolls.
 class ConsoleGroupSliver extends StatelessWidget {
   final String title;
+
+  /// As in [ConsoleGroup].
+  final String? note;
+  final Widget? end;
   final Widget sliver;
   const ConsoleGroupSliver({
     super.key,
     required this.title,
+    this.note,
+    this.end,
     required this.sliver,
   });
 
@@ -74,12 +80,18 @@ class ConsoleGroupSliver extends StatelessWidget {
         border: Border.all(color: p.panelLine),
       ),
       sliver: SliverPadding(
-        padding: AppDesign.panelPadding,
+        padding: end == null
+            ? AppDesign.panelPadding
+            : AppDesign.panelPadding.copyWith(top: AppDesign.spaceXs),
         sliver: SliverMainAxisGroup(
           slivers: [
             SliverPadding(
-              padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-              sliver: SliverToBoxAdapter(child: ConsoleGroupTitle(title)),
+              padding: EdgeInsets.only(
+                bottom: end == null ? AppDesign.spaceSm : 0,
+              ),
+              sliver: SliverToBoxAdapter(
+                child: ConsoleGroupTitle(title, note: note, end: end),
+              ),
             ),
             sliver,
           ],

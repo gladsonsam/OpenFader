@@ -58,6 +58,7 @@ extension _SoloControls on _AppStoreContext {
     final result = setDestinationControlWithReceipt(row, next);
     _syncControlNotes();
     unawaited(result.then((receipt) {
+      final wanted = _soloWanted.remove(row.target);
       if (_presetDisposed ||
           owner != (_clientId, engine.session, engine.syncEpoch)) {
         return;
@@ -66,6 +67,7 @@ extension _SoloControls on _AppStoreContext {
         _reportControlNotice(receipt.error!);
       } else {
         _ownedSolo = next == 1 ? receipt.applied : null;
+        if (wanted != null && wanted != next) _toggleExclusiveSolo(ch);
       }
       _soloStateChanged();
     }));

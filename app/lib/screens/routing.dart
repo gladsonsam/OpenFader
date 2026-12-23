@@ -445,6 +445,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       expand: true,
       toggle: true,
       on: strip.isRoutedFrom(mode),
+      outlined: !mode.normal,
       onColor: mode.normal ? p.selected : null,
       foreground: mode.normal ? p.text : null,
       label: mode.label,
@@ -772,6 +773,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     final target = store.target;
     final operation = store.operationKey;
     final gridKey = GlobalKey();
+    final scroll = ScrollController();
     RouteSrcTile? preview;
     // Finish the picker before opening any editor. A successful write
     // changes the operation key and must retire this picker's old selection.
@@ -801,13 +803,15 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                     if (box == null) return;
                     final point = box.globalToLocal(global);
                     final col = (point.dx / (box.size.width / 4)).floor();
-                    final row = (point.dy / 72).floor();
+                    // From the place, as only the tiles in view are built.
+                    final row = ((point.dy + scroll.offset) / 72).floor();
                     final i = row * 4 + col;
                     update(
                       () => preview =
                           point.dx >= 0 &&
                               point.dx < box.size.width &&
                               point.dy >= 0 &&
+                              point.dy < box.size.height &&
                               col >= 0 &&
                               col < 4 &&
                               i >= 0 &&
@@ -920,110 +924,108 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                           ),
                         ),
                       Expanded(
-                        child: SingleChildScrollView(
-                          child: GestureDetector(
-                            onLongPressStart: valid
-                                ? (d) => drag(d.globalPosition)
-                                : null,
-                            onLongPressMoveUpdate: valid
-                                ? (d) => drag(d.globalPosition)
-                                : null,
-                            onLongPressCancel: () =>
-                                update(() => preview = null),
-                            onLongPressEnd: valid
-                                ? (_) {
-                                    if (preview != null && !preview!.current) {
-                                      Navigator.pop(sheetContext, preview);
-                                    }
+                        child: GestureDetector(
+                          onLongPressStart: valid
+                              ? (d) => drag(d.globalPosition)
+                              : null,
+                          onLongPressMoveUpdate: valid
+                              ? (d) => drag(d.globalPosition)
+                              : null,
+                          onLongPressCancel: () =>
+                              update(() => preview = null),
+                          onLongPressEnd: valid
+                              ? (_) {
+                                  if (preview != null && !preview!.current) {
+                                    Navigator.pop(sheetContext, preview);
                                   }
-                                : null,
-                            child: GridView.builder(
-                              key: gridKey,
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: 4,
-                                    mainAxisExtent: 72,
+                                }
+                              : null,
+                          child: GridView.builder(
+                            key: gridKey,
+                            controller: scroll,
+                            padding: EdgeInsets.zero,
+                            gridDelegate:
+                                const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 4,
+                                  mainAxisExtent: 72,
+                                ),
+                            itemCount: tiles.length,
+                            itemBuilder: (context, index) {
+                              final tile = tiles[index];
+                              final active = _sameSource(preview, tile);
+                              return Padding(
+                                // Inside the cell, which counts as a whole.
+                                padding: const EdgeInsets.all(
+                                  AppDesign.spaceXs,
+                                ),
+                                child: Material(
+                                  animationDuration: Duration.zero,
+                                  clipBehavior: Clip.antiAlias,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: AppDesign.actionCorners,
+                                    side: active
+                                        ? BorderSide(
+                                            color: p.accent,
+                                            width: 2,
+                                          )
+                                        : BorderSide(color: p.keyBorder),
                                   ),
-                              itemCount: tiles.length,
-                              itemBuilder: (context, index) {
-                                final tile = tiles[index];
-                                final active = _sameSource(preview, tile);
-                                return Padding(
-                                  // Inside the cell, which counts as a whole.
-                                  padding: const EdgeInsets.all(
-                                    AppDesign.spaceXs,
-                                  ),
-                                  child: Material(
-                                    animationDuration: Duration.zero,
-                                    clipBehavior: Clip.antiAlias,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: AppDesign.actionCorners,
-                                      side: active
-                                          ? BorderSide(
-                                              color: p.accent,
-                                              width: 2,
-                                            )
-                                          : BorderSide(color: p.keyBorder),
-                                    ),
-                                    color: tile.current
-                                        ? p.accentFill
-                                        : active
-                                        ? p.selected
-                                        : p.keyFill,
-                                    child: InkWell(
-                                      onTap: valid && !tile.current
-                                          ? () => Navigator.pop(
-                                              sheetContext,
-                                              tile,
-                                            )
-                                          : null,
-                                      child: Semantics(
-                                        label: tile.label,
-                                        button: true,
-                                        enabled: valid && !tile.current,
-                                        selected: tile.current,
-                                        child: Center(
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              if (tile.current)
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        right: 4,
-                                                      ),
-                                                  child: Icon(
-                                                    Icons.check,
-                                                    size: 16,
-                                                    color: p.onAccent,
-                                                  ),
-                                                ),
-                                              Flexible(
-                                                child: Text(
-                                                  tile.label,
-                                                  textAlign: TextAlign.center,
-                                                  maxLines: 2,
-                                                  style: AppDesign.text(
-                                                    size:
-                                                        AppDesign.smallLabel,
-                                                    weight: FontWeight.w600,
-                                                    color: tile.current
-                                                        ? p.onAccent
-                                                        : p.text,
-                                                  ),
+                                  color: tile.current
+                                      ? p.accentFill
+                                      : active
+                                      ? p.selected
+                                      : p.keyFill,
+                                  child: InkWell(
+                                    onTap: valid && !tile.current
+                                        ? () => Navigator.pop(
+                                            sheetContext,
+                                            tile,
+                                          )
+                                        : null,
+                                    child: Semantics(
+                                      label: tile.label,
+                                      button: true,
+                                      enabled: valid && !tile.current,
+                                      selected: tile.current,
+                                      child: Center(
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (tile.current)
+                                              Padding(
+                                                padding:
+                                                    const EdgeInsets.only(
+                                                      right: 4,
+                                                    ),
+                                                child: Icon(
+                                                  Icons.check,
+                                                  size: 16,
+                                                  color: p.onAccent,
                                                 ),
                                               ),
-                                            ],
-                                          ),
+                                            Flexible(
+                                              child: Text(
+                                                tile.label,
+                                                textAlign: TextAlign.center,
+                                                maxLines: 2,
+                                                style: AppDesign.text(
+                                                  size:
+                                                      AppDesign.smallLabel,
+                                                  weight: FontWeight.w600,
+                                                  color: tile.current
+                                                      ? p.onAccent
+                                                      : p.text,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
                                     ),
                                   ),
-                                );
-                              },
-                            ),
+                                ),
+                              );
+                            },
                           ),
                         ),
                       ),
@@ -1036,6 +1038,8 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
         ),
       ),
     );
+    // It is still in place in this frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) => scroll.dispose());
     _pickingSource = false;
     if (!mounted || source == null) return;
     if (store.target != target ||

@@ -40,19 +40,24 @@ class _DynTab extends StatelessWidget {
         store.paramApplies('${kind.name}_$prop') &&
         !store.supports('${kind.name}_$prop');
     final ratioSteps = parameterChoices(knobMetadata['ratio']);
-    final ratioDraggable = ratioSteps.isEmpty ||
+    bool ratioDraggable(ChannelDynVm d) => ratioSteps.isEmpty ||
         (ratioSteps.length > 1 && parameterStepIndex(ratioSteps, d.ratio) >= 0);
-    final ratioText = kind == DynKind.comp && store.supports('comp_ratio')
+    String ratioText() => kind == DynKind.comp && store.supports('comp_ratio')
         ? _dynLiveText(store, kind, 'ratio')
         : '–';
-    final kneeRange = d.ranges['knee'];
-    final knee = kind == DynKind.comp &&
-            store.supports('comp_knee') &&
-            knobMetadata['knee']?['hidden'] != true &&
-            kneeRange != null
-        ? _KnobDef('Knee', 'knee', d.knee, kneeRange.first, kneeRange.last,
-            _dynLiveText(store, kind, 'knee'))
-        : null;
+    _KnobDef? kneeKnob(ChannelDynVm d) {
+      final range = d.ranges['knee'];
+      return kind == DynKind.comp &&
+              store.supports('comp_knee') &&
+              knobMetadata['knee']?['hidden'] != true &&
+              range != null
+          ? _KnobDef('Knee', 'knee', d.knee, range.first, range.last,
+              _dynLiveText(store, kind, 'knee'))
+          : null;
+    }
+
+    final knee = kneeKnob(d);
+    ChannelDynVm read() => kind == DynKind.gate ? store.gate : store.comp;
     final target = (
       store.connectionEpoch,
       store.controlAccessEpoch,
@@ -161,7 +166,7 @@ class _DynTab extends StatelessWidget {
           onChangeEnd: release ? choose : null);
     }
 
-    Widget control(_KnobDef k) {
+    Widget controlNow(_KnobDef k) {
       if (awaiting(k.prop)) {
         return _InputReadout(
             label: k.label,
@@ -177,7 +182,7 @@ class _DynTab extends StatelessWidget {
       return ConsoleSlider(
           key: ValueKey((target, k.prop, edit)),
           label: k.label,
-          text: k.prop == 'ratio' ? ratioText : controlText(k),
+          text: k.prop == 'ratio' ? ratioText() : controlText(k),
           value: k.value,
           resetValue: numericResetValue(k.min, k.max,
               nativeDefault: knobMetadata[k.prop]?['default']),
@@ -193,6 +198,17 @@ class _DynTab extends StatelessWidget {
           onChangeEnd: edit == null ? null : commit);
     }
 
+    // A drag moves its own row and the graph, not the page.
+    Widget control(_KnobDef k) => ListenableBuilder(
+        listenable: store.valueChangesOf('${kind.name}_${k.prop}'),
+        builder: (context, _) {
+          final d = read();
+          final now = k.prop == 'knee'
+              ? kneeKnob(d)
+              : _dynKnobs(kind, d).where((v) => v.prop == k.prop).firstOrNull;
+          return controlNow(now ?? k);
+        });
+
     return LayoutBuilder(builder: (context, bounds) {
       final kneeMeta = store.paramMetadata('comp_knee');
       final hasKnee = kind == DynKind.comp &&
@@ -205,7 +221,10 @@ class _DynTab extends StatelessWidget {
         if (!kneeChoices && (knee != null || awaiting('knee')))
           knee ?? _KnobDef('Knee', 'knee', 0, 0, 1, '–'),
       ];
-      final plot = AnimatedBuilder(
+      final plot = ListenableBuilder(listenable: store.valueChanges, builder: (context, _) {
+        final d = read();
+        final ratioNow = ratioText();
+        return AnimatedBuilder(
               // Only what the graph shows below.
               animation: store.hasDynamicsMeters
                   ? store.dynamicsMeters
@@ -222,7 +241,7 @@ class _DynTab extends StatelessWidget {
                     key: graphKey,
                     dyn: d,
                     ratioSteps: ratioSteps,
-                    ratioText: ratioText,
+                    ratioText: ratioNow,
                     ratioLimit: limit is num ? limit : null,
                     releaseControls: releaseControls,
                     measured: store.hasDynamicsMeters,
@@ -237,7 +256,7 @@ class _DynTab extends StatelessWidget {
                     enabled: (prop) =>
                         d.ranges[prop] != null &&
                         visibleKnobProps.contains(prop) &&
-                        (prop != 'ratio' || ratioDraggable),
+                        (prop != 'ratio' || ratioDraggable(d)),
                     onFocus: (prop) {
                       final knob = knobByProp[prop];
                       if (knob != null) focus(knob);
@@ -247,6 +266,7 @@ class _DynTab extends StatelessWidget {
                       if (knob != null) apply(knob, v);
                     });
               });
+      });
       return _ProcessorFrame(
           store: store,
           title: title,
@@ -303,17 +323,19 @@ class _DynTab extends StatelessWidget {
                   ),
                   const SizedBox(width: AppDesign.spaceSm),
                   Expanded(
-                    child: _ChoiceKey(
-                        store: store,
-                        leaf: 'comp_knee',
-                        label: 'Knee',
-                        onChanged: (value) {
-                          if (current() &&
-                              stillCurrent('knee') &&
-                              store.supports('comp_knee')) {
-                            store.setDynParam(DynKind.comp, 'knee', value);
-                          }
-                        }),
+                    child: ListenableBuilder(
+                        listenable: store.valueChangesOf('comp_knee'),
+                        builder: (context, _) => _ChoiceKey(
+                            store: store,
+                            leaf: 'comp_knee',
+                            label: 'Knee',
+                            onChanged: (value) {
+                              if (current() &&
+                                  stillCurrent('knee') &&
+                                  store.supports('comp_knee')) {
+                                store.setDynParam(DynKind.comp, 'knee', value);
+                              }
+                            })),
                   ),
                 ])),
                     ]);
@@ -463,12 +485,15 @@ class _AdvancedDynamics extends StatelessWidget {
         store.cmdParam(leaf, grid?.snap(v) ?? v);
         focus();
       }
-      controls.add(ConsoleSlider(
+      controls.add(ListenableBuilder(
+          listenable: store.valueChangesOf(leaf),
+          builder: (context, _) => ConsoleSlider(
               key: ValueKey(current),
               label: label,
               text: readout(),
               trailing: edit?.paired == true ? const _LinkedEditIcon() : null,
-              value: store.sentParam(leaf)?.value ?? value,
+              value: store.sentParam(leaf)?.value ??
+                  store.paramNum(leaf) ?? value,
               sent: store.sentParam(leaf) != null,
               resetValue: numericResetValue(range.first, range.last,
                   nativeDefault: metadata?['default']),
@@ -482,7 +507,7 @@ class _AdvancedDynamics extends StatelessWidget {
               onFocus: focus,
               // A linked edit commits once on release to every reviewed input.
               onChanged: edit == null ? commit : (_) {},
-              onChangeEnd: edit == null ? null : commit));
+              onChangeEnd: edit == null ? null : commit)));
     }
     if (controls.isEmpty) return const SizedBox.shrink();
     final summary = [

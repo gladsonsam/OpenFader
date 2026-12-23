@@ -164,8 +164,6 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                             ? ConsoleKey(
                                 label: 'Open',
                                 semanticLabel: 'Open $name',
-                                on: current,
-                                tone: ConsoleKeyTone.accent,
                                 section: true,
                                 height: _TakeRow.heightOf(context),
                                 width: 96,

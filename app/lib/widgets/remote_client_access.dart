@@ -128,6 +128,7 @@ class RemoteClientAccess extends StatelessWidget {
                       semanticLabel: '$fresh, ${role.label}',
                       toggle: true,
                       on: role == view.defaultRole,
+                      outlined: true,
                       onPressed: busy ? null : () => _default(context, role),
                     ),
                 ],

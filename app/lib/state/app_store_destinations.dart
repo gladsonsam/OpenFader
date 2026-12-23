@@ -9,6 +9,7 @@ abstract interface class _AppStoreDestinationsContract {
   double? _destinationAwaited(DestinationControlVm control);
   bool get _soloChangePending;
   bool _soloPendingFor(DestinationControlVm row);
+  _DestinationEdit? _soloEditOf(DestinationControlVm row);
   Future<String?> _sendInTurn(
     DestinationControlVm control,
     double value, {
@@ -252,6 +253,21 @@ mixin _AppStoreDestinations on _AppStoreContext {
                     row.surface == 'solo_clear' ||
                     edit.target.members.any(row.members.contains)),
       );
+
+  /// The change of this very switch, or of the other side of its pair.
+  @override
+  _DestinationEdit? _soloEditOf(DestinationControlVm row) =>
+      _destinationEdits.values
+          .where(
+            (edit) =>
+                edit.recalledValue != null &&
+                edit.target.surface == row.surface &&
+                (edit.target.target == row.target ||
+                    edit.target.guardedSolo &&
+                        edit.target.members.length == 2 &&
+                        edit.target.members.contains(row.target)),
+          )
+          .firstOrNull;
 
   @override
   Future<String?> _sendDestinationControl(

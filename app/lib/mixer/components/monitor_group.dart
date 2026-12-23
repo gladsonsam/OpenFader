@@ -563,8 +563,6 @@ class _GroupsState extends State<_Groups> {
           expand: true,
           label: 'On faders',
           semanticLabel: 'Show the group on the faders',
-          on: true,
-          tone: ConsoleKeyTone.accent,
           onPressed: enabled && capture != null
               ? () => Navigator.pop(context, target)
               : null,

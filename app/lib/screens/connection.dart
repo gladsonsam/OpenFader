@@ -257,6 +257,7 @@ class ConnDevice {
   final String id;
   final String name;
   final String sub; // model, ip, fw
+  final String model;
   final String state;
   final bool connected;
   final MixerType mixerType;
@@ -266,6 +267,7 @@ class ConnDevice {
     required this.id,
     required this.name,
     required this.sub,
+    this.model = '',
     this.state = '',
     this.connected = false,
     this.mixerType = MixerType.automatic,
