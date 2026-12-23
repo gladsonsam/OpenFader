@@ -17,8 +17,12 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
   final low = text.toLowerCase();
   bool has(List<String> words) => words.any(low.contains);
   if (low.startsWith('no reply')) {
-    return 'The mixer did not answer. Check that it is on and that this '
-        'device is on the same network.';
+    return 'The mixer did not answer. Check that it is on, that this device '
+        'is on the same Wi-Fi, and that the address is right.';
+  }
+  if (low.contains('too many devices')) {
+    return 'There is no room for another device. Remove one from the joined '
+        'devices of the host.';
   }
   if (has(const ['network is unreachable', 'errno = 101', 'network is down'])) {
     return 'This device is not on a network.';

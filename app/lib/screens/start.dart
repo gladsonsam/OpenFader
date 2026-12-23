@@ -216,7 +216,8 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
     if (_store.probing || _store.connectError != null) _lastError = err;
     if (err != null && err.isNotEmpty && err != _lastError) {
       _lastError = err;
-      _showFeedback(err);
+      // An empty list says it in its own place.
+      if (_rows().any((row) => row.discovered)) _showFeedback(err);
     }
     final probing = _store.probing;
     if (_pending != null && !probing) {
@@ -386,7 +387,12 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                               : _store.opening
                         : null,
                   );
-            final message = _store.connectError ?? _store.progressHint;
+            final message = _entering || server != null
+                ? 'Opening the mixer'
+                : _store.connectError ??
+                      (_store.progressHint.isNotEmpty
+                          ? _store.progressHint
+                          : _store.progressStep);
             // A found mixer is saved as it opens. It stays where it is.
             bool isFound(_Row row) =>
                 _entering && aimed(row) ? _enteredFound : row.discovered;
@@ -398,10 +404,12 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
               for (final row in rows)
                 if (isFound(row)) row,
             ];
+            // With one mixer there is one thing to do.
+            final single = rows.length == 1;
             String about(List<_Row> rows) =>
                 rows.any((row) => row.key == aim?.row) ? message : '';
             List<Widget> list(List<_Row> rows) => [
-              for (final row in rows) _mixer(row, aim, busy),
+              for (final row in rows) _mixer(row, aim, busy, one: single),
             ];
             return StartFrame(
               corner: [
@@ -450,16 +458,12 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                   ),
                 MixerList(
                   title: 'Mixers found',
-                  empty: _store.scanning
-                      ? 'Looking on the network'
-                      : _store.lastScan == 'never'
-                      ? 'Not searched yet'
-                      : own.isEmpty
-                      ? 'None found'
-                      : 'No others found',
+                  empty: noMixers(_store, others: own.isNotEmpty),
                   end: MixerSearchKey(
                     searching: _store.scanning,
                     onSearch: _store.scan,
+                    primary:
+                        rows.isEmpty && _store.discoveryPermissionHint == null,
                   ),
                   rows: list(found),
                   message: about(found),
@@ -477,7 +481,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
     );
   }
 
-  Widget _mixer(_Row row, _Aim? aim, bool busy) {
+  Widget _mixer(_Row row, _Aim? aim, bool busy, {required bool one}) {
     final name = row.name != row.addr
         ? row.name
         : row.model.isNotEmpty
@@ -501,6 +505,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
         reachable: !failed && row.reachable,
         progress: aim.progress,
         action: failed ? 'Try again' : 'Cancel',
+        primary: failed,
         onAction: failed
             ? _retryConnection
             : _entering || widget.openingServer != null
@@ -515,6 +520,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
       detail: detail,
       current: row.connected,
       reachable: row.connected || row.reachable,
+      primary: one,
       action: row.opensBrowser
           ? 'Browser'
           : row.connected
@@ -556,9 +562,20 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
 
   void _showManualAdd() {
     if (_store.probing) return;
+    // One that did not answer is there to be corrected.
+    final failed = _store.connectError == null ? null : _store.lastProbe;
+    final typed =
+        failed != null &&
+        !_rows().any(
+          (row) =>
+              _store.canonicalHost(row.addr) == _store.canonicalHost(failed),
+        );
     showConsoleDialog<void>(
       context,
       builder: (context) => _ManualAddDialog(
+        address: typed ? failed : '',
+        name: typed && _store.targetName != failed ? _store.targetName : '',
+        mixerType: typed ? _store.lastMixerType : MixerType.automatic,
         onConnectServer: widget.onConnectServer,
         onSubmit: (addr, name, mixerType) {
           if (_store.probing) return;
@@ -829,16 +846,24 @@ bool _validHost(String v) {
 class _ManualAddDialog extends StatefulWidget {
   final void Function(String addr, String name, MixerType mixerType) onSubmit;
   final ValueChanged<String>? onConnectServer;
-  const _ManualAddDialog({required this.onSubmit, this.onConnectServer});
+  final String address, name;
+  final MixerType mixerType;
+  const _ManualAddDialog({
+    required this.onSubmit,
+    this.onConnectServer,
+    this.address = '',
+    this.name = '',
+    this.mixerType = MixerType.automatic,
+  });
 
   @override
   State<_ManualAddDialog> createState() => _ManualAddDialogState();
 }
 
 class _ManualAddDialogState extends State<_ManualAddDialog> {
-  final _addr = TextEditingController();
-  final _name = TextEditingController();
-  MixerType _mixerType = MixerType.automatic;
+  late final _addr = TextEditingController(text: widget.address);
+  late final _name = TextEditingController(text: widget.name);
+  late MixerType _mixerType = widget.mixerType;
 
   /// Why this cannot be added yet. Told when the key is used, over the dialog,
   /// so nothing in it moves.
@@ -897,7 +922,7 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
                 ),
                 ConsoleFieldRow(
                   label: 'Address',
-                  hint: 'IP, name or join link',
+                  hint: '192.168.1.20 or a join link',
                   controller: _addr,
                   keyboardType: TextInputType.url,
                   onSubmitted: submit,
@@ -916,7 +941,7 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
         ValueListenableBuilder(
           valueListenable: _addr,
           builder: (context, _, _) => ConsoleKey(
-            label: 'Add mixer',
+            label: 'Connect',
             section: true,
             onPressed: _problem == null ? _submit : null,
             unavailableReason: _problem,

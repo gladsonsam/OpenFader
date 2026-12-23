@@ -30,19 +30,21 @@ enum MixerType {
 class MixerList extends StatelessWidget {
   final String title;
 
-  /// Under the name while there is nothing in the list.
-  final String empty;
+  /// In the place of the first mixer while there is none: what is going on,
+  /// and what to do.
+  final (String, String) empty;
 
   /// At the right of the name.
   final Widget? end;
   final List<Widget> rows;
 
-  /// About one of the rows: why it takes long, or why it failed.
+  /// About one of the rows: what is being done, why it takes long, or why it
+  /// failed. All have the same room, so nothing moves from one to the next.
   final String message;
   const MixerList({
     super.key,
     required this.title,
-    this.empty = '',
+    this.empty = ('', ''),
     this.end,
     required this.rows,
     this.message = '',
@@ -57,27 +59,83 @@ class MixerList extends StatelessWidget {
             ? AppDesign.panelPadding
             : AppDesign.panelPadding.copyWith(
                 top: AppDesign.spaceXs,
-                bottom: rows.isEmpty ? null : AppDesign.spaceXs,
+                bottom: AppDesign.spaceXs,
               ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ConsoleGroupTitle(title, end: end),
-            if (rows.isEmpty)
-              Semantics(
-                liveRegion: true,
-                child: ConsoleText(empty, tone: ConsoleTextTone.muted),
-              ),
-          ],
-        ),
+        child: ConsoleGroupTitle(title, end: end),
       ),
+      if (rows.isEmpty)
+        Semantics(
+          liveRegion: true,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: ConsoleSectionRow.twoLinesOf(context),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesign.spaceMd,
+                vertical: AppDesign.spaceXs,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ConsoleText(empty.$1, role: ConsoleTextRole.controlLabel),
+                  if (empty.$2.isNotEmpty)
+                    ConsoleText(
+                      empty.$2,
+                      role: ConsoleTextRole.caption,
+                      tone: ConsoleTextTone.muted,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ...rows,
       if (message.isNotEmpty)
         Padding(
           padding: AppDesign.panelPadding,
-          child: Semantics(liveRegion: true, child: ConsoleText(message)),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight:
+                  ConsoleStatusLine.heightOf(context, ConsoleTextRole.body) * 3,
+            ),
+            child: Semantics(liveRegion: true, child: ConsoleText(message)),
+          ),
         ),
     ],
+  );
+}
+
+/// What to say where no mixer was found. [others] is for a list beside the
+/// mixers that are known already.
+(String, String) noMixers(ConnectionStore store, {bool others = false}) {
+  if (store.scanning) return ('Searching', 'For mixers on this network');
+  if (store.searchRefused) {
+    return ('Searching is not allowed yet', 'Tap Search, then choose Allow');
+  }
+  if (store.discoveryPermissionHint != null) {
+    return ('Searching is not allowed', 'Allow it in the app settings');
+  }
+  if (!store.probing && store.connectError == null) {
+    if (store.scanError case final error? when error.isNotEmpty) {
+      final end = error.indexOf('. ');
+      return end < 0
+          ? (error, 'Tap Search to try again')
+          : (error.substring(0, end), error.substring(end + 2));
+    }
+  }
+  if (store.lastScan == 'never') {
+    return ('Not searched yet', 'Join the Wi-Fi of the mixer, then search');
+  }
+  if (others) return ('No others found', '');
+  return (
+    'No mixer found',
+    // The system does not tell the app that this was refused.
+    defaultTargetPlatform == TargetPlatform.iOS
+        ? 'Turn it on, and allow Local Network in Settings'
+        : 'Turn it on, and join the same Wi-Fi',
   );
 }
 
@@ -85,10 +143,14 @@ class MixerList extends StatelessWidget {
 class MixerSearchKey extends StatelessWidget {
   final bool searching;
   final VoidCallback onSearch;
+
+  /// The one thing to do on the page.
+  final bool primary;
   const MixerSearchKey({
     super.key,
     required this.searching,
     required this.onSearch,
+    this.primary = false,
   });
 
   @override
@@ -96,6 +158,8 @@ class MixerSearchKey extends StatelessWidget {
     label: searching ? 'Searching' : 'Search',
     semanticLabel: searching ? 'Searching for mixers' : 'Search for mixers',
     icon: Icons.search,
+    on: primary && !searching,
+    tone: ConsoleKeyTone.accent,
     // The same for both words, and as wide as the keys of the rows.
     width: MixerRow.actionWidth,
     horizontalPadding: AppDesign.spaceSm,
@@ -120,6 +184,9 @@ class MixerRow extends StatelessWidget {
   final VoidCallback? onAction;
   final String? unavailableReason;
 
+  /// [action] is the one thing to do on the page.
+  final bool primary;
+
   /// How far it is while it is being connected. A line along the lower edge
   /// shows it.
   final ValueListenable<double>? progress;
@@ -133,6 +200,7 @@ class MixerRow extends StatelessWidget {
     this.action,
     this.onAction,
     this.unavailableReason,
+    this.primary = false,
   });
 
   /// One for all rows, so the keys stand under each other.
@@ -184,6 +252,8 @@ class MixerRow extends StatelessWidget {
               ConsoleKey(
                 label: label,
                 semanticLabel: '$label, $name',
+                on: primary && onAction != null,
+                tone: ConsoleKeyTone.accent,
                 width: actionWidth,
                 horizontalPadding: AppDesign.spaceSm,
                 onPressed: onAction,
@@ -323,6 +393,9 @@ abstract class ConnectionStore extends ChangeNotifier {
   /// Why the current step takes long and what to do, or empty.
   String get progressHint;
 
+  /// What is being done to reach the mixer, or empty.
+  String get progressStep;
+
   /// How far the mixer is that was asked for, from 0 to 1.
   ValueListenable<double> get opening;
 
@@ -336,6 +409,9 @@ abstract class ConnectionStore extends ChangeNotifier {
   void requestInfo();
   Future<void> scanIfAllowed();
   String? get discoveryPermissionHint;
+
+  /// The system asked, and the answer was no. It may ask again.
+  bool get searchRefused;
   Future<void> openDiscoverySettings();
 }
 
@@ -464,11 +540,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
               ),
               MixerList(
                 title: 'Mixers found',
-                empty: store.scanning
-                    ? 'Looking on the network'
-                    : store.lastScan == 'never'
-                    ? 'Not searched yet'
-                    : 'None found',
+                empty: noMixers(store),
                 end: MixerSearchKey(
                   searching: store.scanning,
                   onSearch: store.scan,
@@ -514,7 +586,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                           ConsoleTextRole.controlLabel,
                         ),
                         decoration: const InputDecoration(
-                          hintText: 'IP, name or join link',
+                          hintText: '192.168.1.20 or a join link',
                           isDense: true,
                         ),
                         onSubmitted: probe,
