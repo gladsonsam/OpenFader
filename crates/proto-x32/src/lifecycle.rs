@@ -284,7 +284,7 @@ impl X32Driver {
     pub async fn check_control_health(&self) -> anyhow::Result<()> {
         let session = self.session()?;
         session
-            .query_timeout(addrs::INFO, Duration::from_secs(2))
+            .query_health(addrs::INFO, Duration::from_secs(2), |_| true)
             .await?;
         self.ensure_current(&session)?;
         Ok(())
@@ -320,7 +320,7 @@ impl X32Driver {
     pub async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> {
         let reply = self
             .session()?
-            .query_timeout(addrs::INFO, Duration::from_secs(1))
+            .query_health(addrs::INFO, Duration::from_secs(1), |_| true)
             .await?;
         let (model, firmware) = addrs::info_model_firmware(&osc::string_args(&reply));
         Ok(openfader_core::MixerIdentity { model, firmware })

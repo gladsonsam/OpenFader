@@ -65,8 +65,11 @@ impl SharedReads {
 
 async fn query(session: &OscSession, path: &str) -> anyhow::Result<OscMessage> {
     session
-        .query_with_args_timeout(path, vec![], QUERY_TIMEOUT, |msg| {
-            !matches!(msg.args.as_slice(), [OscType::Blob(_)])
-        })
+        .query_with_args_timeout(path, vec![], QUERY_TIMEOUT, is_value)
         .await
+}
+
+/// Definitions share the address of their value.
+pub(crate) fn is_value(msg: &OscMessage) -> bool {
+    !matches!(msg.args.as_slice(), [OscType::Blob(_)])
 }
