@@ -4,6 +4,8 @@ import 'layout_panel.dart';
 import '../../core/selected_control_readout.dart';
 import '../../core/channel_views.dart' show ParameterStepValues;
 
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../controller.dart';
@@ -64,6 +66,27 @@ class MixerToolbar extends StatelessWidget {
   static bool _paged(BuildContext context) =>
       MediaQuery.sizeOf(context).width < AppDesign.mixerRailBreakpoint;
 
+  /// Room for the longest page name, whichever page is open.
+  double _pageWidth(BuildContext context, double room) {
+    final pages = controller.pages.where((entry) => !entry.page.hidden);
+    final marked = pages.any((entry) => entry.page.color != null);
+    final style = _pageStyle(context);
+    var width = 0.0;
+    for (final entry in pages) {
+      width = math.max(
+        width,
+        consoleTextWidth(context, entry.page.name, style),
+      );
+    }
+    width +=
+        AppDesign.spaceXs +
+        AppDesign.removeIconSize +
+        (marked ? 2 * AppDesign.spaceXs : 0);
+    return width
+        .clamp(AppDesign.touchTarget, math.max(AppDesign.touchTarget, room * .4))
+        .ceilToDouble();
+  }
+
   Widget _side(BuildContext context) {
     final palette = ConsolePalette.of(context);
     Widget pair(Widget a, Widget b) =>
@@ -122,12 +145,16 @@ class MixerToolbar extends StatelessWidget {
       controller.connected && controller.store.engine.mixerSilent;
 
   Widget _page() => switch (controller.spill) {
-    final spill? => _SpillButton(controller, spill),
+    final spill? => _SpillButton(controller, spill, narrow: true),
     null => _PageButton(controller),
   };
 
   /// The value in use under its name, or what is wrong.
-  Widget _level(BuildContext context, MixerReadoutFocus focus) {
+  Widget _level(
+    BuildContext context,
+    MixerReadoutFocus focus, {
+    bool beside = false,
+  }) {
     if (controller.error.isNotEmpty) return _issue(context);
     final channel = controller.readoutChannel;
     return _SelectedLevel(
@@ -135,6 +162,7 @@ class MixerToolbar extends StatelessWidget {
       channel: channel,
       control: focus.control,
       compact: true,
+      beside: beside,
       caption: channel == null
           ? null
           : focus.control == MixerReadoutControl.volume
@@ -201,22 +229,24 @@ class MixerToolbar extends StatelessWidget {
       builder: (context, focus, _) {
         final channel = controller.readoutChannel;
         if (readoutContent == null && pageTitle == null && _paged(context)) {
-          return Row(
-            children: [
-              Expanded(child: _page()),
-              Container(
-                width: 1,
-                height: AppDesign.space2xl,
-                margin: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceXs,
+          return LayoutBuilder(
+            builder: (context, room) => Row(
+              children: [
+                SizedBox(
+                  width: _pageWidth(context, room.maxWidth),
+                  child: _page(),
                 ),
-                color: ConsolePalette.of(context).line,
-              ),
-              SizedBox(
-                width: AppDesign.touchTarget + AppDesign.spaceMd,
-                child: _level(context, focus),
-              ),
-            ],
+                Container(
+                  width: 1,
+                  height: AppDesign.space2xl,
+                  margin: const EdgeInsets.symmetric(
+                    horizontal: AppDesign.spaceXs,
+                  ),
+                  color: ConsolePalette.of(context).line,
+                ),
+                Expanded(child: _level(context, focus, beside: true)),
+              ],
+            ),
           );
         }
         return readoutContent ??
@@ -488,7 +518,10 @@ class _ActivityLane extends StatelessWidget {
 class _SpillButton extends StatelessWidget {
   final MixerController controller;
   final MonitorSpill spill;
-  const _SpillButton(this.controller, this.spill);
+
+  /// Without the group icon.
+  final bool narrow;
+  const _SpillButton(this.controller, this.spill, {this.narrow = false});
 
   @override
   Widget build(BuildContext context) {
@@ -510,22 +543,20 @@ class _SpillButton extends StatelessWidget {
             child: Row(
               children: [
                 const SizedBox(width: AppDesign.spaceXs),
-                Icon(
-                  Icons.groups_outlined,
-                  size: AppDesign.removeIconSize,
-                  color: p.accent,
-                ),
-                const SizedBox(width: AppDesign.spaceXs),
+                if (!narrow) ...[
+                  Icon(
+                    Icons.groups_outlined,
+                    size: AppDesign.removeIconSize,
+                    color: p.accent,
+                  ),
+                  const SizedBox(width: AppDesign.spaceXs),
+                ],
                 Expanded(
                   child: Text(
                     spill.group.name,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: mixerType(
-                      context,
-                      AppDesign.caption,
-                      weight: FontWeight.w600,
-                    ),
+                    style: _pageStyle(context),
                   ),
                 ),
                 const Icon(Icons.close, size: AppDesign.removeIconSize),
@@ -708,8 +739,12 @@ class _SelectedLevel extends StatefulWidget {
 
   /// What the value belongs to, over it, and shorter forms of that.
   final List<String>? caption;
+
+  /// The caption stands left of the value where there is room for both.
+  final bool beside;
   const _SelectedLevel({
     this.caption,
+    this.beside = false,
     required this.controller,
     required this.channel,
     required this.control,
@@ -1024,44 +1059,97 @@ class _SelectedLevelState extends State<_SelectedLevel> {
             minWidth: AppDesign.touchTarget,
             minHeight: AppDesign.touchTarget,
           ),
-          child: Center(
-            widthFactor: 1,
-            heightFactor: 1,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (widget.caption case final caption?)
-                  ConsoleFitText(
-                    caption,
-                    leastSize: AppDesign.microText,
-                    style: mixerType(
-                      context,
-                      AppDesign.caption,
-                      color: ConsolePalette.of(context).mutedText,
-                    ),
+          child: widget.beside
+              ? LayoutBuilder(
+                  builder: (context, room) => _lanes(
+                    context,
+                    text,
+                    style,
+                    beside: room.maxWidth >= AppDesign.touchTarget * 3,
                   ),
-                // Sized for the longest value, so it does not change with it.
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Visibility.maintain(
-                        visible: false,
-                        child: Text('-88.8 dB', style: style),
-                      ),
-                      Text(text, maxLines: 1, style: style),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
+                )
+              : _lanes(context, text, style, beside: false),
         ),
       ),
     );
   }
+
+  /// The caption and the value, each in a place that neither of them moves.
+  Widget _lanes(
+    BuildContext context,
+    String text,
+    TextStyle style, {
+    required bool beside,
+  }) {
+    final p = ConsolePalette.of(context);
+    // Sized for the longest value, so it does not change with it.
+    final value = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Stack(
+        alignment: beside ? Alignment.centerRight : Alignment.center,
+        children: [
+          Visibility.maintain(
+            visible: false,
+            child: Text('-88.8 dB', style: style),
+          ),
+          Text(text, maxLines: 1, style: style),
+        ],
+      ),
+    );
+    final caption = widget.caption;
+    if (beside) {
+      return Row(
+        children: [
+          const SizedBox(width: AppDesign.spaceXs),
+          Expanded(
+            child: caption == null
+                ? const SizedBox.shrink()
+                : Align(
+                    alignment: Alignment.centerLeft,
+                    child: ConsoleFitText(
+                      [caption.first],
+                      leastSize: AppDesign.caption,
+                      wrap: true,
+                      textAlign: TextAlign.start,
+                      style: mixerType(
+                        context,
+                        AppDesign.body,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+          ),
+          const SizedBox(width: AppDesign.spaceSm),
+          value,
+          const SizedBox(width: AppDesign.spaceXs),
+        ],
+      );
+    }
+    return Center(
+      widthFactor: 1,
+      heightFactor: 1,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (caption != null)
+            ConsoleFitText(
+              caption,
+              leastSize: AppDesign.microText,
+              style: mixerType(
+                context,
+                AppDesign.caption,
+                color: p.mutedText,
+              ),
+            ),
+          value,
+        ],
+      ),
+    );
+  }
 }
+
+TextStyle _pageStyle(BuildContext context) =>
+    mixerType(context, AppDesign.caption, weight: FontWeight.w600);
 
 /// Names the open page and opens the others.
 class _PageButton extends StatelessWidget {
@@ -1100,11 +1188,7 @@ class _PageButton extends StatelessWidget {
                     name,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: mixerType(
-                      context,
-                      AppDesign.caption,
-                      weight: FontWeight.w600,
-                    ),
+                    style: _pageStyle(context),
                   ),
                 ),
                 Icon(

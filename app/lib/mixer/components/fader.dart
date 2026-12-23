@@ -38,6 +38,7 @@ class MixerFader extends StatefulWidget {
   final bool compact;
   final bool showMeter;
   final bool showScale;
+  final bool framed;
   final ValueChanged<double> onPosition;
   final ValueChanged<double> Function()? beginPositionEdit;
   final VoidCallback onSelect;
@@ -60,6 +61,7 @@ class MixerFader extends StatefulWidget {
     this.compact = false,
     this.showMeter = true,
     this.showScale = true,
+    this.framed = true,
     required this.onPosition,
     this.beginPositionEdit,
     required this.onSelect,
@@ -97,7 +99,11 @@ class _MixerFaderState extends State<MixerFader> {
   void _levelChanged() {
     // While held, the finger owns the cap. The toolbar still follows the
     // live note. Release rebuilds once with the latest confirmed/pending value.
-    if (_held && _level.isFinite) return;
+    if (_held && _level.isFinite) {
+      // A fine move sets the level itself; the cap follows it.
+      if (_fine != null) _drag.value = _positionOf(_level);
+      return;
+    }
     setState(() {
       if (_held) _endHold();
     });
@@ -346,8 +352,6 @@ class _MixerFaderState extends State<MixerFader> {
       final position = _held ? _drag.value : _positionOf(level);
       final label = native?.value ?? '${fmtDb(level)} dB';
       final canUnity = _canUnity;
-      // Enlarge only while held; selection keeps only its outline.
-      final scale = _held ? geometry.heldScale : 1.0;
       String? adjacent(bool up) {
         if (!level.isFinite) return null;
         if (native != null) return up ? native.higher : native.lower;
@@ -396,19 +400,10 @@ class _MixerFaderState extends State<MixerFader> {
         onIncrease: adjacent(true) == null ? null : () => adjust(true),
         onDecrease: adjacent(false) == null ? null : () => adjust(false),
         child: Container(
-          decoration: BoxDecoration(
-            color: ConsolePalette.of(context).well,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          foregroundDecoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: ch.selected || _held
-                  ? ConsolePalette.of(context).selectedLine
-                  : ConsolePalette.of(context).line,
-              width: ch.selected || _held ? 1.5 : 1,
-            ),
-          ),
+          decoration: widget.framed ? MixerPanel.surface(palette) : null,
+          foregroundDecoration: widget.framed
+              ? MixerPanel.outline(palette, selected: ch.selected || _held)
+              : null,
           child: RepaintBoundary(
             child: Stack(
               clipBehavior: Clip.none,
@@ -428,14 +423,17 @@ class _MixerFaderState extends State<MixerFader> {
                   ),
                 ),
                 Positioned(
-                  left:
-                      box.maxWidth * (widget.compact ? 22 / 96.2 : 45 / 178.2),
+                  left: geometry.meterLeft,
                   top: geometry.top - MixerMeter.scaleInset,
                   width:
                       box.maxWidth * (widget.compact ? 20 / 96.2 : 36 / 178.2),
                   bottom: geometry.bottom,
                   child: widget.showMeter
-                      ? MixerMeter(level: ch.meter, stereo: ch.master)
+                      ? MixerMeter(
+                          level: ch.meter,
+                          stereo: ch.master,
+                          clip: geometry.clip,
+                        )
                       : const SizedBox.shrink(),
                 ),
                 if (_fine != null || native != null && _held)
@@ -461,7 +459,8 @@ class _MixerFaderState extends State<MixerFader> {
                               child: ValueListenableBuilder<double>(
                                 valueListenable: _drag,
                                 builder: (context, drag, _) => Text(
-                                  native?.describe(drag) ?? 'Fine  $label',
+                                  native?.describe(drag) ??
+                                      'Fine  ${fmtDb(_level)} dB',
                                   style: AppDesign.type(
                                     AppDesign.caption,
                                     color: palette.onAccent,
@@ -525,13 +524,33 @@ class _MixerFaderState extends State<MixerFader> {
                             onPointerCancel: _cancel,
                             child: Padding(
                               padding: EdgeInsets.all(geometry.touchPad),
-                              child: AnimatedScale(
-                                scale: scale,
+                              // Enlarge only while held; selection keeps only
+                              // its outline.
+                              child: TweenAnimationBuilder<double>(
+                                tween: Tween(end: _held ? 1 : 0),
                                 duration:
                                     MediaQuery.disableAnimationsOf(context)
                                     ? Duration.zero
                                     : const Duration(milliseconds: 40),
                                 curve: Curves.easeOutCubic,
+                                builder: (_, held, cap) =>
+                                    ValueListenableBuilder<double>(
+                                      valueListenable: _drag,
+                                      builder: (_, drag, cap) =>
+                                          Transform.scale(
+                                            scale:
+                                                1 +
+                                                held *
+                                                    (geometry.heldScaleAt(
+                                                          _held
+                                                              ? drag
+                                                              : position,
+                                                        ) -
+                                                        1),
+                                            child: cap,
+                                          ),
+                                      child: cap,
+                                    ),
                                 child: RepaintBoundary(
                                   child: CustomPaint(
                                     painter: MixerCapPainter(
@@ -621,6 +640,9 @@ class MixerFaderCell extends StatelessWidget {
   final bool compact;
   final bool showMeter;
   final bool showScale;
+
+  /// Whether the fader draws its own surface, not the strip around it.
+  final bool framed;
   final ValueChanged<MixerReadoutControl>? onControlFocus;
   const MixerFaderCell({
     super.key,
@@ -631,6 +653,7 @@ class MixerFaderCell extends StatelessWidget {
     this.compact = false,
     this.showMeter = true,
     this.showScale = true,
+    this.framed = true,
     this.onControlFocus,
   });
 
@@ -681,6 +704,7 @@ class MixerFaderCell extends StatelessWidget {
                         compact: compact,
                         showMeter: showMeter,
                         showScale: showScale,
+                        framed: framed,
                         beginFine:
                             faderScope == null || personalMixValid != null
                             ? null
@@ -783,27 +807,73 @@ class MixerFaderCell extends StatelessWidget {
   }
 }
 
+/// The surface a fader sits on, alone or with the keys of its strip.
+abstract final class MixerPanel {
+  static const corner = Radius.circular(AppDesign.spaceMd);
+
+  static BoxDecoration surface(ConsolePalette palette) => BoxDecoration(
+    color: palette.well,
+    borderRadius: const BorderRadius.all(corner),
+  );
+
+  static BoxDecoration outline(
+    ConsolePalette palette, {
+    required bool selected,
+  }) => BoxDecoration(
+    borderRadius: const BorderRadius.all(corner),
+    border: Border.all(
+      color: selected ? palette.selectedLine : palette.line,
+      width: selected ? 1.5 : 1,
+    ),
+  );
+}
+
+/// Around a row that is a section of the strip's panel. It needs no surface or
+/// outline of its own.
+class PanelSection extends InheritedWidget {
+  const PanelSection({super.key, required super.child});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PanelSection>() != null;
+
+  @override
+  bool updateShouldNotify(PanelSection oldWidget) => false;
+}
+
 class _FaderGeometry {
   final Size size;
   final bool compact;
   final bool largeTargets;
   const _FaderGeometry(this.size, this.compact, this.largeTargets);
 
-  /// Held enlargement. The end clearance reserves the scaled cap, not just the
-  /// resting one, so the feedback stays inside the well at both limits.
-  double get heldScale => compact ? 1.5 : 1.55;
+  /// Distance from the well edge to the cap centre at the first/last dB. The
+  /// resting cap reaches almost to the edge there; see [heldScaleAt].
+  double get bottom => capHeight / 2 + AppDesign.spaceXs / 2;
+  double get top => math.max(bottom, MixerMeter.scaleInset);
 
-  /// Distance from the well edge to the cap centre at the first/last dB.
-  /// Reserve the held cap, not the resting cap plus a row gap: that extra gap
-  /// was dead space above and below the scale on short strips.
-  double get endClearance => math.max(
-    capHeight * heldScale / 2 + AppDesign.spaceXs,
-    capHeight / 2 + touchPad,
+  /// Enlargement of a held cap. It grows with the distance from an end, so it
+  /// covers neither the well edge nor the clip light and always marks its level.
+  double heldScaleAt(double position) {
+    final room = math.min(
+      (1 - position) * travel + top - clipBottom,
+      position * travel + bottom,
+    );
+    return ((room - AppDesign.spaceXs / 2) * 2 / capHeight).clamp(
+      1.0,
+      compact ? 1.5 : 1.55,
+    );
+  }
+
+  double get clipBottom =>
+      top - MixerMeter.scaleInset + MixerMeter.clipHeight;
+
+  /// Room for the clip light, from the left of the meter: beside the cap at the
+  /// top of its travel.
+  (double, double) get clip => (
+    AppDesign.spaceXs - meterLeft,
+    x - capWidth / 2 - AppDesign.spaceXs / 2 - meterLeft,
   );
-
-  double get top =>
-      math.max(endClearance, MixerMeter.scaleInset + AppDesign.spaceXs);
-  double get bottom => endClearance;
+  double get meterLeft => size.width * (compact ? 22 / 96.2 : 45 / 178.2);
   double get travel => math.max(1, size.height - top - bottom);
   double get x => math.min(
     size.width * (compact ? 57 / 96.2 : 101 / 178.2),

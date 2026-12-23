@@ -15,6 +15,22 @@ bool consoleTextFits(
   BoxConstraints(maxWidth: width),
 );
 
+/// The width of [text] on one line, at the reader's text size.
+double consoleTextWidth(BuildContext context, String text, TextStyle style) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: text,
+      style: DefaultTextStyle.of(context).style.merge(style),
+    ),
+    textDirection: TextDirection.ltr,
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: 1,
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
+}
+
 bool _fits(
   String text,
   TextStyle style,

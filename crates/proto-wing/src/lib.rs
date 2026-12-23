@@ -13,6 +13,7 @@ mod driver;
 pub mod filters;
 pub mod fx;
 pub mod groups;
+mod inserts;
 mod lifecycle;
 pub mod mapping;
 pub mod models;

@@ -100,6 +100,9 @@ class MixerToggleCell extends StatelessWidget {
   final int ready;
   final bool Function()? personalMixValid;
   final double visualHeight;
+
+  /// The corners it has as a section of the fader panel, or null for a key.
+  final BorderRadius? section;
   const MixerToggleCell({
     super.key,
     required this.channel,
@@ -108,6 +111,7 @@ class MixerToggleCell extends StatelessWidget {
     required this.ready,
     this.personalMixValid,
     required this.visualHeight,
+    this.section,
   });
 
   @override
@@ -171,6 +175,7 @@ class MixerToggleCell extends StatelessWidget {
                     ? 'Channel muted'
                     : null),
             visualHeight: visualHeight,
+            section: section,
             fontSize: fontSize,
             channelName:
                 isMaster || !ownMute || controller.sendsOnFadersBusName == null
@@ -205,6 +210,7 @@ class MixerToggleCell extends StatelessWidget {
                     isMaster ? -1 : chIndex ?? -1,
                   ),
             visualHeight: visualHeight,
+            section: section,
             fontSize: fontSize,
             channelName: ch.name,
             // Active monitoring remains visible to observers.
@@ -241,6 +247,7 @@ class MixerToggle extends StatelessWidget {
   final Color activeColor, activeForeground;
   final double visualHeight, fontSize;
   final VoidCallback? onPressed;
+  final BorderRadius? section;
   const MixerToggle(
       {super.key,
       required this.label,
@@ -255,6 +262,7 @@ class MixerToggle extends StatelessWidget {
       this.onLock,
       this.visualHeight = AppDesign.touchTarget,
       this.fontSize = AppDesign.sectionTitle,
+      this.section,
       required this.activeColor,
       required this.activeForeground,
       required this.onPressed});
@@ -287,7 +295,10 @@ class MixerToggle extends StatelessWidget {
               child: ConsoleKeyBody(
               onPressed: onPressed,
               onLongPress: onLock,
-              skin: on
+              flat: section,
+              skin: section != null
+                  ? _sectionSkin(ConsolePalette.of(context))
+                  : on
                   ? RubberKeySkin.filled(
                       ConsolePalette.of(context), activeColor, activeForeground)
                   : onPressed == null
@@ -303,26 +314,38 @@ class MixerToggle extends StatelessWidget {
                   style: TextStyle(fontSize: fontSize),
                   leastSize: AppDesign.caption))))));
 
+  RubberKeySkin _sectionSkin(ConsolePalette p) => RubberKeySkin(
+      fill: on ? activeColor : p.well,
+      text: on
+          ? activeForeground
+          : onPressed == null
+          ? p.disabledText
+          : p.mutedText,
+      highlight: p.keyHighlight);
+
   /// Marks sit on the upper corners, above the height of the word, so nothing
   /// moves or is covered when one appears.
   Widget _mark(ConsolePalette p, Widget button) {
     final locked = this.locked || (on || reserved) && onPressed == null;
     if (mutedBy == null && !locked) return button;
     // The key can be lower than the room it takes taps in.
-    final above = math.max(0.0, (AppDesign.touchTarget - visualHeight) / 2);
     const lock = AppDesign.spaceMd, dot = AppDesign.spaceSm;
-    return Stack(children: [
+    final side = section == null ? 0.0 : AppDesign.spaceXs;
+    final above = section == null
+        ? math.max(0.0, (AppDesign.touchTarget - visualHeight) / 2)
+        : side + lock / 2;
+    return Stack(fit: section == null ? StackFit.loose : StackFit.expand, children: [
         button,
         if (locked)
           Positioned(
               top: math.max(0, above - lock / 2),
-              left: 0,
+              left: side,
               child: IgnorePointer(
                   child: const MixerLockMark())),
         if (mutedBy != null)
           Positioned(
               top: math.max(0, above - dot / 2),
-              right: 0,
+              right: side,
               child: IgnorePointer(
                   child: DecoratedBox(
                       decoration: BoxDecoration(

@@ -506,18 +506,7 @@ mixin _AppStoreInput on _AppStoreContext {
         source.srcName != '${decoded.group} ${decoded.port}') {
       return null;
     }
-    var label = '${decoded.group} ${decoded.port}';
-    final groups = engine.routingCaps['groups'];
-    if (groups is List) {
-      for (final group in groups) {
-        if (group is Map &&
-            group['key'] == decoded.group &&
-            group['label'] is String) {
-          label = '${group['label']} ${decoded.port}';
-          break;
-        }
-      }
-    }
+    final label = _socketLabel(decoded.group, decoded.port);
     final choices = mixerProviderPolicy(engine.driver).sourceModeChoices;
     if (!choices.any((choice) => choice.value == decoded.mode)) return null;
     final editable = choices.isNotEmpty &&
@@ -541,6 +530,71 @@ mixin _AppStoreInput on _AppStoreContext {
         choices: choices,
         editable: editable);
   }
+
+  String _socketLabel(String key, String port) {
+    final groups = engine.routingCaps['groups'];
+    if (groups is List) {
+      for (final group in groups) {
+        if (group is Map && group['key'] == key && group['label'] is String) {
+          return '${group['label']} $port';
+        }
+      }
+    }
+    return '$key $port';
+  }
+
+  @override
+  ChannelSourceSettingsVm? get sourceSettings {
+    final policy = mixerProviderPolicy(engine.driver);
+    ProviderSourceSetting? read(String leaf) {
+      final setting = policy.decodeSourceSetting(ps.optimisticValue(
+          _maps, _channel, _providerLeaf(engine, 'provider:source_$leaf')));
+      return setting != null &&
+              source.srcName == '${setting.group} ${setting.port}'
+          ? setting
+          : null;
+    }
+
+    final name = read('name'), color = read('color'), mute = read('mute');
+    final any = name ?? color ?? mute;
+    if (any == null) return null;
+    return ChannelSourceSettingsVm(
+        context: (engine.session, controlAccessEpoch, _channel, any.target),
+        target: any.target,
+        sourceLabel: _socketLabel(any.group, any.port),
+        name: name?.value,
+        color: double.tryParse(color?.value ?? ''),
+        muted: switch (mute?.value) { '0' => false, '1' => true, _ => null },
+        colors: [
+          for (final choice
+              in channelColorChoices(engine.parameterMetadata['color']))
+            (choice.value, choice.label)
+        ],
+        editable: supports('provider:source_name'));
+  }
+
+  void _setSourceSetting(
+      ChannelSourceSettingsVm snapshot, String leaf, String value) {
+    final current = sourceSettings;
+    if (current == null ||
+        !current.editable ||
+        current.context != snapshot.context) {
+      return;
+    }
+    final encoded = mixerProviderPolicy(engine.driver)
+        .encodeSourceSetting(snapshot.target, value);
+    if (encoded != null) cmdParam('provider:source_$leaf', encoded);
+  }
+
+  @override
+  void setSourceName(ChannelSourceSettingsVm snapshot, String name) =>
+      _setSourceSetting(snapshot, 'name', name);
+  @override
+  void setSourceColor(ChannelSourceSettingsVm snapshot, double color) =>
+      _setSourceSetting(snapshot, 'color', '${color.toInt()}');
+  @override
+  void setSourceMuted(ChannelSourceSettingsVm snapshot, bool muted) =>
+      _setSourceSetting(snapshot, 'mute', muted ? '1' : '0');
 
   @override
   void setSourceMode(ChannelSourceModeVm snapshot, int mode) {

@@ -351,7 +351,7 @@ class _EqTabState extends State<_EqTab> {
         max: range?.last ?? 1,
         color: color,
         enabled: range != null,
-        unavailableReason: 'Not available on this mixer',
+        unavailableReason: 'Not available now',
         onFocus: () {
           _pick(band.band);
           widget.onFocus(eqFreqFocus(widget.store, band.band));
@@ -383,7 +383,7 @@ class _EqTabState extends State<_EqTab> {
         bipolar: min < 0 && max > 0,
         color: color,
         enabled: range != null,
-        unavailableReason: 'Not available on this mixer',
+        unavailableReason: 'Not available now',
         resetValue: range != null && min <= 0 && max >= 0 ? 0 : null,
         onFocus: () {
           _pick(band.band);
@@ -418,7 +418,7 @@ class _EqTabState extends State<_EqTab> {
         enabled: range != null && !unused,
         unavailableReason: unused
             ? 'Fixed for this shape'
-            : 'Not available on this mixer',
+            : 'Not available now',
         resetValue: nativeDefault is num && nativeDefault.isFinite
             ? nativeDefault.toDouble()
             : null,
@@ -565,12 +565,16 @@ class _EqTabState extends State<_EqTab> {
                 _shapeKeys(band, color, large: large)
               else if (reserveShapes)
                 const SizedBox(height: AppDesign.touchTarget),
-              const SizedBox(height: AppDesign.spaceSm),
-              _freqTile(band, color),
-              const SizedBox(height: AppDesign.spaceSm),
-              _gainTile(band, color),
-              const SizedBox(height: AppDesign.spaceSm),
-              _qTile(band, color),
+              for (final (range, leaf, tile) in [
+                (band.fRange, 'f', _freqTile),
+                (band.gRange, 'g', _gainTile),
+                (band.qRange, 'q', _qTile),
+              ])
+                if (range != null ||
+                    widget.store.paramApplies('eq${band.band}_$leaf')) ...[
+                  const SizedBox(height: AppDesign.spaceSm),
+                  tile(band, color),
+                ],
             ]));
   }
 
@@ -609,7 +613,7 @@ class _EqTabState extends State<_EqTab> {
                   max: range?.last ?? 1,
                   color: color,
                   enabled: range != null,
-                  unavailableReason: 'Not available on this mixer',
+                  unavailableReason: 'Not available now',
                   onFocus: () {
                     _pick(0);
                     widget.onFocus(eqFreqFocus(store, 0));
