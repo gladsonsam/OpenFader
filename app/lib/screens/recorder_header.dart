@@ -104,19 +104,23 @@ class RecorderTitle extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      ConsoleText(
-        title,
-        role: ConsoleTextRole.sectionTitle,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      if (detail != null)
-        ConsoleText(
-          detail!,
-          role: ConsoleTextRole.caption,
-          tone: ConsoleTextTone.muted,
+      ConsoleShrink(
+        child: ConsoleText(
+          title,
+          role: ConsoleTextRole.sectionTitle,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
+        ),
+      ),
+      if (detail != null)
+        ConsoleShrink(
+          child: ConsoleText(
+            detail!,
+            role: ConsoleTextRole.caption,
+            tone: ConsoleTextTone.muted,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
     ],
   );

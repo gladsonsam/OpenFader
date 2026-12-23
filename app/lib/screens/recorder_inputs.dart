@@ -772,9 +772,9 @@ class _InputTile extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(
-              AppDesign.spaceMd,
+              AppDesign.spaceSm,
               AppDesign.spaceXs,
-              AppDesign.spaceXs,
+              AppDesign.spaceSm,
               AppDesign.spaceXs + AppDesign.valueBarHeight,
             ),
             child: Column(
@@ -801,21 +801,25 @@ class _InputTile extends StatelessWidget {
                       ),
                   ],
                 ),
-                ConsoleText(
-                  name,
-                  role: ConsoleTextRole.smallLabel,
-                  weight: FontWeight.w600,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (source != null)
-                  ConsoleText(
-                    source!,
-                    role: ConsoleTextRole.minor,
-                    tone: ConsoleTextTone.subtle,
+                ConsoleShrink(
+                  child: ConsoleText(
+                    name,
+                    role: ConsoleTextRole.smallLabel,
                     weight: FontWeight.w600,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (source != null)
+                  ConsoleShrink(
+                    child: ConsoleText(
+                      source!,
+                      role: ConsoleTextRole.minor,
+                      tone: ConsoleTextTone.subtle,
+                      weight: FontWeight.w600,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
               ],
             ),

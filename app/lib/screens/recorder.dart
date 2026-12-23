@@ -2903,7 +2903,6 @@ class _PrepareTakeDialogState extends State<_PrepareTakeDialog> {
     listenable: widget.store,
     builder: (context, _) {
       final store = widget.store;
-      final p = ConsolePalette.of(context);
       final devices = store.devices
           .where((d) => (d['input_channels'] as num? ?? 0) > 0)
           .toList();
@@ -2933,62 +2932,50 @@ class _PrepareTakeDialogState extends State<_PrepareTakeDialog> {
                     if (device != null) _prepare();
                   },
                 ),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<String>(
-                  key: ValueKey(
-                    '${_deviceId}_${devices.map((d) => d['id']).join(',')}',
-                  ),
-                  initialValue: device == null ? null : _deviceId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Capture interface',
-                  ),
-                  hint: const Text('Choose an audio interface'),
-                  items: [
-                    for (final d in devices)
-                      DropdownMenuItem(
-                        value: '${d['id']}',
-                        child: Text(
-                          '${d['name']}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+                const SizedBox(height: AppDesign.spaceMd),
+                ConsoleSelect<String?>(
+                  label: 'Audio interface',
+                  displayLabel: device == null ? 'Choose an interface' : null,
+                  value: device == null ? null : _deviceId,
+                  expand: true,
+                  maxWidth: double.infinity,
+                  options: [
+                    for (final d in devices) ('${d['id']}', '${d['name']}'),
                   ],
-                  onChanged: busy
+                  onChanged: busy || devices.isEmpty
                       ? null
                       : (id) => setState(() => _deviceId = id),
                 ),
-                if (device != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      'Records all ${device['input_channels']} inputs, ${device['sample_rate']} Hz',
-                      style: TextStyle(color: p.mutedText),
+                const SizedBox(height: AppDesign.spaceSm),
+                Row(
+                  spacing: AppDesign.spaceSm,
+                  children: [
+                    Expanded(
+                      child: ConsoleText(
+                        device != null
+                            ? 'Records all ${device['input_channels']} inputs, ${device['sample_rate']} Hz'
+                            : devices.isNotEmpty
+                            ? ''
+                            : store.state['device_scan_pending'] == true
+                            ? 'Searching for interfaces'
+                            : '${store.state['device_scan_error'] ?? noRecorderInterface}',
+                        tone: ConsoleTextTone.muted,
+                      ),
                     ),
-                  ),
-                if (devices.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(
-                      store.state['device_scan_pending'] == true
-                          ? 'Scanning audio interfaces…'
-                          : '${store.state['device_scan_error'] ?? 'No capture interfaces found. Connect an interface, then refresh.'}',
-                      style: TextStyle(color: p.mutedText),
+                    ConsoleKey(
+                      label: 'Refresh',
+                      semanticLabel: 'Refresh interfaces',
+                      icon: Icons.refresh,
+                      horizontalPadding: AppDesign.spaceSm,
+                      onPressed:
+                          busy || store.state['device_scan_pending'] == true
+                          ? null
+                          : store.refreshDevices,
+                      unavailableReason: 'Wait for the current operation.',
                     ),
-                  ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: ConsoleButton(
-                    variant: ConsoleButtonVariant.quiet,
-                    onPressed:
-                        busy || store.state['device_scan_pending'] == true
-                        ? null
-                        : store.refreshDevices,
-                    icon: Icons.refresh,
-                    label: 'Refresh interfaces',
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: AppDesign.spaceSm),
                 ConsoleText(
                   'Recording starts when you press Record.',
                   tone: ConsoleTextTone.muted,

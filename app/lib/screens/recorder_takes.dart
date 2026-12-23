@@ -129,6 +129,7 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                       child: ConsoleText(
                         noRecorderTakes,
                         tone: ConsoleTextTone.muted,
+                        textAlign: TextAlign.center,
                       ),
                     ),
                   )
@@ -253,7 +254,7 @@ class _TakeRow extends StatelessWidget {
     return Semantics(
       container: true,
       selected: current,
-      child: Material(
+      child: Ink(
         color: current ? p.selected : p.well,
         child: ConsoleSectionRow(
           height: heightOf(context),
@@ -261,10 +262,20 @@ class _TakeRow extends StatelessWidget {
             Expanded(
               child: InkWell(
                 onTap: onSelect,
-                child: Padding(
+                child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppDesign.spaceMd,
                   ),
+                  // A line around the take shows the chosen one.
+                  foregroundDecoration: current
+                      ? BoxDecoration(
+                          borderRadius: AppDesign.radius,
+                          border: Border.all(
+                            color: p.selectedLine,
+                            width: p.selectedWidth,
+                          ),
+                        )
+                      : null,
                   child: Row(
                     spacing: AppDesign.spaceMd,
                     children: [
