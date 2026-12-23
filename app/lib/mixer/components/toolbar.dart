@@ -1175,11 +1175,21 @@ class _SelectedLevelState extends State<_SelectedLevel> {
         children: [
           Expanded(
             child: channel == null
-                ? const SizedBox.shrink()
+                ? ConsoleFitText(
+                    [widget.page ?? ''],
+                    textAlign: TextAlign.start,
+                    style: mixerType(
+                      context,
+                      AppDesign.body,
+                      weight: FontWeight.w600,
+                    ),
+                  )
                 : _readoutName(context, over, _targetLabel(channel)),
           ),
-          const SizedBox(width: AppDesign.spaceSm),
-          value,
+          if (channel != null) ...[
+            const SizedBox(width: AppDesign.spaceSm),
+            value,
+          ],
         ],
       );
     }
