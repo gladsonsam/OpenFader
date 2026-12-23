@@ -112,6 +112,14 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         "lr_assign" => &["send25_on"], "send25_on" => &["lr_assign"], _ => &[],
     } }
     async fn set_param_guarded(&self, strip: StripId, param: &str, value: ParamValue, expected: &BTreeMap<String, ParamValue>) -> anyhow::Result<()> { self.set_guarded(strip, param, value, expected).await }
+    async fn set_param_guarded_checked(&self, strip: StripId, param: &str, value: ParamValue, expected: &BTreeMap<String, ParamValue>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
+        if matches!(param, "gain" | "phantom") {
+            return self.set_preamp_checked(strip, param, value, expected, check).await;
+        }
+        check(&[strip])?;
+        self.set_guarded(strip, param, value, expected).await
+    }
+    fn guarded_preamp_writes(&self) -> bool { true }
 
     // ---- Sends and mixes ----
     fn send_destination(&self, slot: u16) -> Option<SendDestination> {

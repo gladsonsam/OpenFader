@@ -3,6 +3,7 @@ use crate::{
     delay,
     groups::{self, group_assignment, tag_mapping},
     mapping::{self, mapping, root, Mapping, WireKind, STRIPS},
+    preamp_users::Check,
     routing::ROUTING_GROUPS,
     shared_reads::RENEW,
     source, WingDriver,
@@ -164,6 +165,35 @@ impl WingDriver {
         value: ParamValue,
         expected: &std::collections::BTreeMap<String, ParamValue>,
     ) -> anyhow::Result<()> {
+        self.set_admitted(strip, param, value, expected, None).await
+    }
+
+    /// The same for a setting of a preamp. The check gets every strip that goes
+    /// by it, right before the write.
+    pub async fn set_preamp_checked(
+        &self,
+        strip: StripId,
+        param: &str,
+        value: ParamValue,
+        expected: &std::collections::BTreeMap<String, ParamValue>,
+        check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        ensure!(
+            matches!(param, "gain" | "phantom"),
+            "WING: {param} is no preamp setting"
+        );
+        self.set_admitted(strip, param, value, expected, Some(check))
+            .await
+    }
+
+    async fn set_admitted(
+        &self,
+        strip: StripId,
+        param: &str,
+        value: ParamValue,
+        expected: &std::collections::BTreeMap<String, ParamValue>,
+        check: Option<Check<'_>>,
+    ) -> anyhow::Result<()> {
         if matches!(param, "source_a" | "source_b") {
             let ParamValue::Float(value) = value else {
                 anyhow::bail!("WING: source requires numeric source ID")
@@ -319,6 +349,9 @@ impl WingDriver {
                 self.preamp_mapping(strip, param).await?.path == m.path,
                 "Input source changed; reopen the control."
             );
+            if let Some(check) = check {
+                self.check_preamp(&session, strip, &m.path, check).await?;
+            }
         }
         let rounds = self.write_rounds(&session);
         let seen = match rounds {

@@ -79,7 +79,7 @@ impl Part {
 
 /// The settings in a node text: a leading dot goes up one level, other dots go
 /// down. `None` when a free text, such as a name, makes that ambiguous.
-fn settings(text: &str) -> Option<BTreeMap<String, &str>> {
+pub(crate) fn settings(text: &str) -> Option<BTreeMap<String, &str>> {
     let mut at: Vec<&str> = Vec::new();
     let mut found = BTreeMap::new();
     for token in text.split(',').filter(|token| !token.is_empty()) {
