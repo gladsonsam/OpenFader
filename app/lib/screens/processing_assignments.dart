@@ -597,11 +597,12 @@ class _AutomixSwitchState extends State<_AutomixSwitch> {
       spacing: AppDesign.spaceXs,
       children: [
         if (own)
-          _InputToggleRow(
+          ConsoleSwitchRow(
             label: name,
-            active: control.value == 1,
-            enabled: open && control.value != null,
-            onTap: () => _set(control, control.value != 1),
+            value: control.value == 1,
+            onChanged: open && control.value != null
+                ? (_) => _set(control, control.value != 1)
+                : null,
           ),
         if (off)
           Row(
