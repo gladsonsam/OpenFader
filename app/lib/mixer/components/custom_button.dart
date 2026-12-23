@@ -272,6 +272,7 @@ class _ButtonNow {
 /// A change that lasts as long as a button is held. It outlives the button, so
 /// a page that closes under the finger does not leave the change behind.
 class _Held {
+  final Object button;
   final MixerController controller;
   final ButtonAction action;
   final bool to;
@@ -282,7 +283,7 @@ class _Held {
   Timer? _patience;
   bool _done = false;
 
-  _Held(this.controller, this.action, this.to)
+  _Held(this.button, this.controller, this.action, this.to)
     : _ofMix = action.kind == ButtonKind.mute,
       _changes = _ButtonNow.changes(controller, action) {
     if (_ofMix) controller.store.beforeMixChange.add(_leaveMix);
@@ -306,7 +307,7 @@ class _Held {
     final now = _ButtonNow.of(controller, action);
     if (!now.holds || now.on != to) return;
     _finish();
-    now.act?.call();
+    controller.store.asOneChange(button, () => now.act?.call());
   }
 
   void _giveUp() {
@@ -369,7 +370,9 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
   /// The step that is running.
   int? _step;
 
-  Future<void> _run() async {
+  Future<void> _run() => widget.controller.store.asOneChange(this, _act);
+
+  Future<void> _act() async {
     if (widget.button.many) return _runSteps();
     final now = _now;
     if (now.reason case final reason?) return _say(reason);
@@ -518,7 +521,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
   void _press() {
     final now = _now;
     if (!now.holds) return unawaited(_run());
-    _held = _Held(widget.controller, _action, !now.on!);
+    _held = _Held(this, widget.controller, _action, !now.on!);
     unawaited(_run());
   }
 
@@ -1098,7 +1101,10 @@ Future<void> runButtonAction(
     await _confirm(context, action, review);
     return;
   }
-  final error = await now.act?.call();
+  final error = await controller.store.asOneChange(
+    Object(),
+    () async => await now.act?.call(),
+  );
   if (error != null && context.mounted) say(error);
 }
 
