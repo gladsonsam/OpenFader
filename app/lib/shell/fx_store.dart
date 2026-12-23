@@ -569,6 +569,9 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
             ? hall.position(normalized) / hall.steps
             : c.params[id]!.clamp(0.0, 1.0),
         text: _parameterText(normalized, meta),
+        textAt: (at) => hall != null
+            ? hall.text((at * hall.steps).round())
+            : _parameterText(at, meta),
         entryMin: hall?.min ?? min,
         entryMax: hall?.max ?? max,
         entryValue: value,

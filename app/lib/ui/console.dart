@@ -14,6 +14,7 @@ export 'controls/console_field_row.dart';
 export 'controls/console_key.dart';
 export 'controls/console_action_group.dart';
 export 'controls/console_icon_button.dart';
+export 'controls/console_rows.dart';
 export 'controls/console_select.dart';
 export 'controls/console_segmented.dart';
 export 'controls/console_slider.dart';

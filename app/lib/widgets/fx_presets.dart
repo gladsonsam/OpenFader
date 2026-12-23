@@ -9,14 +9,10 @@ import 'inline_feedback.dart';
 class FxPresetActions extends StatelessWidget {
   final FxPresetStore store;
   final String target;
-
-  /// Part of a section row instead of a button of its own.
-  final bool section;
   const FxPresetActions({
     super.key,
     required this.store,
     required this.target,
-    this.section = false,
   });
 
   Future<void> _open(BuildContext anchor) async {
@@ -160,19 +156,13 @@ class FxPresetActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Builder(
-    builder: (anchor) => section
-        ? ConsoleKey(
-            section: true,
-            label: 'Presets',
-            icon: Icons.folder_open,
-            horizontalPadding: AppDesign.spaceSm,
-            onPressed: () => _open(anchor),
-          )
-        : ConsoleButton(
-            label: 'Presets',
-            icon: Icons.folder_open,
-            onPressed: () => _open(anchor),
-          ),
+    builder: (anchor) => ConsoleKey(
+      label: 'Presets',
+      icon: Icons.folder_open,
+      expand: true,
+      horizontalPadding: AppDesign.spaceSm,
+      onPressed: () => _open(anchor),
+    ),
   );
 }
 

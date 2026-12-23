@@ -34,6 +34,12 @@ class ConsoleSlider extends StatefulWidget {
   /// Called once when a drag, reset or step finishes.
   final ValueChanged<double>? onChangeEnd;
 
+  /// Called instead of [onChangeEnd] when the system takes a drag away.
+  final VoidCallback? onChangeCancel;
+
+  /// What one step of a screen reader moves, as a part of the travel.
+  final double increment;
+
   /// A value row: the name at the left, the value at the right and a thin bar
   /// under both, as wide as the control. The whole row can be dragged.
   final bool headed;
@@ -66,6 +72,8 @@ class ConsoleSlider extends StatefulWidget {
     required this.text,
     required this.onChanged,
     this.onChangeEnd,
+    this.onChangeCancel,
+    this.increment = .01,
     this.fontSize = 14,
     this.trailing,
     this.onFocus,
@@ -87,6 +95,16 @@ class ConsoleSlider extends StatefulWidget {
     this.sent = false,
     this.color,
   });
+
+  /// Of a [headed] row on two lines.
+  static double rowHeight(BuildContext context) =>
+      (ConsoleDensity.of(context).largeTargets
+          ? AppDesign.space2xl
+          : AppDesign.spaceXl) +
+      MediaQuery.textScalerOf(context).scale(AppDesign.parameterValue) *
+          AppDesign.textHeight +
+      AppDesign.spaceMd;
+
   @override
   State<ConsoleSlider> createState() => _ConsoleSliderState();
 }
@@ -104,6 +122,23 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
     final last = _drag;
     setState(() => _drag = null);
     if (last != null) widget.onChangeEnd?.call(last);
+  }
+
+  @override
+  void didUpdateWidget(ConsoleSlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The rest of a drag no longer comes in.
+    if (_drag != null && (!widget.enabled || widget.sent)) {
+      _drag = null;
+      widget.onChangeCancel?.call();
+    }
+  }
+
+  void _cancelDrag() {
+    final cancel = widget.onChangeCancel;
+    if (cancel == null) return _endDrag();
+    setState(() => _drag = null);
+    cancel();
   }
 
   @override
@@ -167,10 +202,10 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
       label: widget.semanticLabel ?? widget.label,
       value: widget.text,
       hint: usable && reset != null ? 'Double-tap to reset to $reset' : null,
-      increasedValue: usable ? moved(v, .01).toStringAsFixed(2) : null,
-      decreasedValue: usable ? moved(v, -.01).toStringAsFixed(2) : null,
-      onIncrease: usable ? () => nudge(.01) : null,
-      onDecrease: usable ? () => nudge(-.01) : null,
+      increasedValue: usable ? moved(v, widget.increment).toStringAsFixed(2) : null,
+      decreasedValue: usable ? moved(v, -widget.increment).toStringAsFixed(2) : null,
+      onIncrease: usable ? () => nudge(widget.increment) : null,
+      onDecrease: usable ? () => nudge(-widget.increment) : null,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: usable ? _focusControl : null,
@@ -198,7 +233,7 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
                 }
               : null,
           onEnd: usable ? (_) => _endDrag() : null,
-          onCancel: usable ? _endDrag : null,
+          onCancel: usable ? _cancelDrag : null,
           child: Opacity(opacity: lit ? 1 : .45, child: child),
         ),
       ),
@@ -304,12 +339,7 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
         );
         final height = single
             ? AppDesign.touchTarget
-            : (ConsoleDensity.of(context).largeTargets
-                      ? AppDesign.space2xl
-                      : AppDesign.spaceXl) +
-                  large.scale(AppDesign.parameterValue) *
-                      AppDesign.textHeight +
-                  AppDesign.spaceMd;
+            : ConsoleSlider.rowHeight(context);
         return SizedBox(
           height: height,
           child: draggable(
