@@ -43,6 +43,7 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
   /// A code that was turned down does not work a second time.
   bool _refused = false;
   String? _error;
+  bool _details = false;
 
   @override
   void dispose() {
@@ -119,33 +120,60 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
               ),
               if (widget.leaving case final leaving?)
                 line(Icons.logout, 'You leave $leaving'),
-              TextField(
-                controller: _name,
-                enabled: !_joining && !_refused,
-                maxLength: 40,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  labelText: 'Your name',
-                  counterText: '',
-                ),
-                onChanged: (_) => setState(() {}),
+              // The progress lies over the field, so that nothing moves.
+              Stack(
+                alignment: Alignment.bottomCenter,
+                children: [
+                  TextField(
+                    controller: _name,
+                    enabled: !_joining && !_refused,
+                    maxLength: 40,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Your name',
+                      counterText: '',
+                    ),
+                    onChanged: (_) => setState(() {}),
+                  ),
+                  if (_joining)
+                    const Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: LinearProgressIndicator(),
+                    ),
+                ],
               ),
-              // One line for where it is, how it goes and what went wrong.
-              Semantics(
-                liveRegion: true,
-                child: Stack(
-                  alignment: Alignment.bottomCenter,
-                  children: [
-                    if (_error case final error?)
-                      line(Icons.error_outline, error, tone: p.onErrorContainer)
-                    else
-                      line(Icons.lan_outlined, link.hosts.join(', ')),
-                    if (_joining)
-                      const Positioned.fill(
-                        child: Center(child: LinearProgressIndicator()),
-                      ),
-                  ],
+              if (_error case final error?)
+                Semantics(
+                  liveRegion: true,
+                  child: line(
+                    Icons.error_outline,
+                    error,
+                    tone: p.onErrorContainer,
+                  ),
                 ),
+              ConsoleSections(
+                children: [
+                  ConsoleKey(
+                    label: 'Technical details',
+                    semanticLabel: _details
+                        ? 'Hide technical details'
+                        : 'Show technical details',
+                    icon: Icons.info_outline,
+                    section: true,
+                    width: double.infinity,
+                    trailing: ConsoleEndIcon(
+                      _details ? Icons.expand_less : Icons.expand_more,
+                    ),
+                    onPressed: () => setState(() => _details = !_details),
+                  ),
+                  if (_details)
+                    Padding(
+                      padding: AppDesign.controlPadding,
+                      child: line(Icons.lan_outlined, link.hosts.join(', ')),
+                    ),
+                ],
               ),
             ],
           ),
