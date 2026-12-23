@@ -43,6 +43,9 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   String? get deviceToken => _joined ? _token : null;
   bool _joined = false;
 
+  /// Of a plain sign-in, or null.
+  String? get signInToken => _joined ? null : _token;
+
   /// Turns true when the host has removed this joined device.
   final ValueNotifier<bool> removed = ValueNotifier(false);
 
@@ -136,6 +139,11 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   static String deviceKey(String fingerprint) =>
       'remote_server_device_$fingerprint';
 
+  /// Where the token of the last sign-in to that host is kept. It gives this
+  /// device the same rights at the next sign-in.
+  static String signInKey(String fingerprint) =>
+      'remote_server_sign_in_$fingerprint';
+
   /// What the host calls this device in its list.
   static String get deviceName => switch (Platform.localHostname) {
     '' || 'localhost' => switch (Platform.operatingSystem) {
@@ -170,16 +178,18 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         challenge['password_required'] as bool);
   }
 
+  /// [kept] is the [signInToken] of the last sign-in to this server.
   static Future<RemoteHost> connect(RemoteServer server,
       {String? password,
       String? name,
+      String? kept,
       bool trustIdentityChange = false}) async {
     if (server.identityChanged && !trustIdentityChange) {
       throw const HandshakeException('Server identity changed');
     }
     final result = await _request(
         server.endpoint, server.fingerprint, '/connect',
-        body: {'password': ?password, 'device': ?name});
+        body: {'password': ?password, 'device': ?name, 'kept': kept ?? ''});
     if (result['client_id'] is! String ||
         (result['client_id'] as String).isEmpty ||
         result['token'] is! String ||

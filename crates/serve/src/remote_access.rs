@@ -3,8 +3,8 @@
 //!
 //! Storage must protect the private key from other users and atomically
 //! initialize an identity across processes. A client that signed in has to do so
-//! again after a restart. One that joined keeps its token until it is removed;
-//! only a hash of that is stored. A listener must use
+//! again after a restart. One that joined, or whose rights the owner chose, keeps
+//! its token until it is removed; only a hash of that is stored. A listener must use
 //! TLS, authenticate every remote request, and close active connections when a
 //! client is revoked or remote access is disabled.
 
@@ -180,13 +180,22 @@ impl PartialEq for RecorderPermit {
     }
 }
 
+/// Where a client that signs in keeps its token for the next time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Keeper {
+    App,
+    Browser,
+}
+
 struct Client {
     recorder_grant: Arc<()>,
     token_hash: [u8; 32],
-    /// The name of a device that joined and that a restart keeps.
+    /// The name of a device that a restart keeps.
     device: Option<String>,
-    /// It joined in a browser, which keeps its token in a cookie.
+    /// A browser that is kept has its token in a cookie.
     browser: bool,
+    /// Set for a sign-in that is kept once the owner has chosen its rights.
+    keeper: Option<Keeper>,
     grant: openfader_engine::engine::HostGrant,
     /// The owner has not decided yet what it may do.
     waiting: bool,
@@ -207,12 +216,22 @@ impl Client {
             token_hash,
             device,
             browser: false,
+            keeper: None,
             grant,
             waiting: false,
             label: None,
             actors: Default::default(),
             active: tokio::sync::watch::channel(true).0,
         }
+    }
+    /// Whether it is the client that [keeper] has [token] of.
+    fn is_kept_by(&self, keeper: Keeper, token: &str) -> bool {
+        let own = match &self.device {
+            Some(_) if self.browser => Some(Keeper::Browser),
+            Some(_) => Some(Keeper::App),
+            None => self.keeper,
+        };
+        own == Some(keeper) && self.has_token(token)
     }
     fn has_token(&self, token: &str) -> bool {
         bool::from(self.token_hash.ct_eq(&hash_token(token)))
@@ -358,14 +377,17 @@ impl RemoteAccess {
         }
     }
     pub fn connect(&self, password: &str) -> anyhow::Result<ClientCredential> {
-        self.connect_from(None, password, None)
+        self.connect_from(None, password, None, None)
     }
-    /// A wrong password makes only its own [address] wait.
+    /// A wrong password makes only its own [address] wait. A client that sends
+    /// the token it was given before goes on as the same one. A name proves
+    /// nothing.
     pub(crate) fn connect_from(
         &self,
         address: Option<IpAddr>,
         password: &str,
         name: Option<&str>,
+        kept: Option<(Keeper, &str)>,
     ) -> anyhow::Result<ClientCredential> {
         const PAUSE: Duration = Duration::from_secs(1);
         anyhow::ensure!(password.len() <= 1024, "invalid password");
@@ -397,6 +419,15 @@ impl RemoteAccess {
             "invalid password"
         );
         anyhow::ensure!(state.enabled, "remote access disabled");
+        if let Some((keeper, token)) = kept {
+            let mut clients = state.clients.iter();
+            if let Some((id, _)) = clients.find(|(_, client)| client.is_kept_by(keeper, token)) {
+                return Ok(ClientCredential {
+                    client_id: id.clone(),
+                    bearer_token: token.to_owned(),
+                });
+            }
+        }
         let client_id = random_hex(16)?;
         let bearer_token = random_hex(32)?;
         let grant = state.initial_grant();
@@ -406,6 +437,7 @@ impl RemoteAccess {
         client.label = name
             .filter(|n| !n.trim().is_empty())
             .map(devices::plain_name);
+        client.keeper = kept.map(|(keeper, _)| keeper);
         state.clients.insert(client_id.clone(), client);
         Ok(ClientCredential {
             client_id,
@@ -422,8 +454,8 @@ impl RemoteAccess {
     pub fn is_enabled(&self) -> bool {
         self.state.lock().unwrap().enabled
     }
-    /// Disabling closes every connection, ends the sign-ins and invalidates any
-    /// pending pairing. Joined devices are kept.
+    /// Disabling closes every connection, ends the sign-ins that nobody decided
+    /// about and invalidates any pending pairing. Kept devices stay.
     pub fn set_enabled(&self, enabled: bool) {
         let mut state = self.state.lock().unwrap();
         state.enabled = enabled;
@@ -540,7 +572,7 @@ impl RemoteAccess {
             bearer_token,
         })
     }
-    /// The clients that joined in a browser.
+    /// The browsers that are kept.
     pub(crate) fn browsers(&self) -> std::collections::HashSet<String> {
         let state = self.state.lock().unwrap();
         let joined = state.clients.iter().filter(|(_, client)| client.browser);

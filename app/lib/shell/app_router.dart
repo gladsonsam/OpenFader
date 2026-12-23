@@ -1818,7 +1818,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       name: name,
     );
     await PrefsService.instance.setJoinName(name).catchError((_) {});
-    if (host.deviceToken case final token?) await prefs.setString(key, token);
+    if (host.deviceToken case final token?) {
+      await prefs.setString(key, token);
+      await prefs.remove(RemoteHost.signInKey(link.fingerprint));
+    }
     return host..name = link.name;
   }
 
@@ -1957,14 +1960,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       ? null
       : _addDevice;
 
+  /// Signs in as the same device as the last time, so its rights stay.
+  Future<RemoteHost> _signIn(RemoteServer server, [String? password]) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = RemoteHost.signInKey(server.fingerprint);
+    final host = await RemoteHost.connect(
+      server,
+      password: password,
+      name: _deviceName,
+      kept: prefs.getString(key),
+      trustIdentityChange: server.identityChanged,
+    );
+    if (host.signInToken case final token?) await prefs.setString(key, token);
+    return host;
+  }
+
   Future<RemoteHost?> _authenticateServer(RemoteServer server) async {
-    if (!server.passwordRequired) {
-      return RemoteHost.connect(
-        server,
-        name: _deviceName,
-        trustIdentityChange: server.identityChanged,
-      );
-    }
+    if (!server.passwordRequired) return _signIn(server);
     final password = TextEditingController();
     var pending = false;
     String? error;
@@ -1981,12 +1993,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 error = null;
               });
               try {
-                final host = await RemoteHost.connect(
-                  server,
-                  password: password.text,
-                  name: _deviceName,
-                  trustIdentityChange: server.identityChanged,
-                );
+                final host = await _signIn(server, password.text);
                 if (dialogContext.mounted) {
                   Navigator.pop(dialogContext, host);
                 } else {

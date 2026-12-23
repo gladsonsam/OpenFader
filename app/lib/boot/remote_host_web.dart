@@ -39,6 +39,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   String get publicSessionCode => remoteClientCode(clientId);
   String get fingerprint => '';
   String? get deviceToken => null;
+  String? get signInToken => null;
   final ValueNotifier<bool> removed = ValueNotifier(false);
 
   /// The name in the code it was joined with, or empty.
@@ -76,6 +77,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   static Future<RemoteHost> connect(RemoteServer server,
       {String? password,
       String? name,
+      String? kept,
       bool trustIdentityChange = false}) async {
     final response = await _request(server.endpoint, '/web/connect',
         body: {'password': ?password, 'device': ?name});
@@ -87,6 +89,8 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   }
 
   static String deviceKey(String fingerprint) => 'remote_server_device_web';
+
+  static String signInKey(String fingerprint) => 'remote_server_sign_in_web';
 
   static String get deviceName => '';
 

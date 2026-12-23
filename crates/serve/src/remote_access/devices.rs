@@ -1,5 +1,5 @@
-//! Devices that joined with a one-time secret. Each keeps its own token and
-//! role until the owner removes it. Only a hash of the token is on disk.
+//! Devices that joined with a one-time secret, and those that signed in and got
+//! their rights from the owner. Each keeps its own token and role until the owner removes it. Only a hash of the token is on disk.
 
 use super::{hex, random_hex, Client, RemoteAccess, State};
 use openfader_engine::engine::HostGrant;
@@ -51,11 +51,14 @@ fn read(row: &Value) -> Option<(String, Client)> {
     for (i, byte) in token_hash.iter_mut().enumerate() {
         *byte = u8::from_str_radix(&hash[2 * i..2 * i + 2], 16).ok()?;
     }
-    // A role that cannot be read gives no rights.
-    let grant = HostGrant::from_saved(&row["grant"]).unwrap_or_else(HostGrant::read_only);
+    // A role that cannot be read gives no rights until the owner decides.
+    let grant = HostGrant::from_saved(&row["grant"]);
+    let waiting = grant.is_none() || row["waiting"] == true;
+    let grant = grant.unwrap_or_else(HostGrant::read_only);
     let name = plain_name(row["name"].as_str()?);
     let mut client = Client::new(token_hash, grant, Some(name));
     client.browser = row["browser"] == true;
+    client.waiting = waiting;
     Some((
         row["id"].as_str().filter(|id| !id.is_empty())?.to_owned(),
         client,
@@ -93,7 +96,7 @@ impl RemoteAccess {
                 let name = client.device.as_ref()?;
                 Some(
                     json!({"id":id, "name":name, "token_sha256":hex(&client.token_hash),
-                    "grant":client.grant.saved(), "browser":client.browser}),
+                    "grant":client.grant.saved(), "browser":client.browser, "waiting":client.waiting}),
                 )
             })
             .collect();
