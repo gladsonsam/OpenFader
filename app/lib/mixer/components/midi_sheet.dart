@@ -179,9 +179,7 @@ class _MidiSheetState extends State<_MidiSheet> {
         builder: (context, box) => ConsoleSectionGrid(
           columns: (box.maxWidth ~/ (AppDesign.touchTarget * 2)).clamp(1, 8),
           height: ConsoleSectionRow.heightOf(context),
-          children: [
-            for (final (target, name) in targets) _key(target, name),
-          ],
+          children: [for (final (target, name) in targets) _key(target, name)],
         ),
       ),
     ],
