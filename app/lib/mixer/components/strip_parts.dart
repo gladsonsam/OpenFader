@@ -387,7 +387,7 @@ class _SendState extends State<_Send> {
             decreasedValue: editable ? after(-.02) : null,
             onIncrease: editable ? () => _nudge(level, .02) : null,
             onDecrease: editable ? () => _nudge(level, -.02) : null,
-            child: GestureDetector(
+            child: ConsoleFocus(onTap: widget.onTap, onStep: editable ? (up) => _nudge(level, up ? .02 : -.02) : null, child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: widget.onTap,
               child: ConsoleDragArea(
@@ -441,7 +441,7 @@ class _SendState extends State<_Send> {
                   ),
                 ),
               ),
-            ),
+            ),),
           );
         },
       ),

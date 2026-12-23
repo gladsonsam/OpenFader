@@ -138,18 +138,24 @@ class _AboutDetail extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(height: AppDesign.spaceLg),
-                              GestureDetector(
+                              ConsoleFocus(
                                 onTap: () => _runSettingsAction(
                                   context,
                                   () => _open(_repo),
                                 ),
-                                child: Text(
-                                  'Open project repository',
-                                  style: AppDesign.text(
-                                    family: AppDesign.font,
-                                    size: AppDesign.rowLabel,
-                                    weight: FontWeight.w600,
-                                    color: ConsolePalette.of(context).accent,
+                                child: GestureDetector(
+                                  onTap: () => _runSettingsAction(
+                                    context,
+                                    () => _open(_repo),
+                                  ),
+                                  child: Text(
+                                    'Open project repository',
+                                    style: AppDesign.text(
+                                      family: AppDesign.font,
+                                      size: AppDesign.rowLabel,
+                                      weight: FontWeight.w600,
+                                      color: ConsolePalette.of(context).accent,
+                                    ),
                                   ),
                                 ),
                               ),

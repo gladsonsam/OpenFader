@@ -1063,6 +1063,8 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: ConsolePalette.of(context).page,
     body: Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
       onKeyEvent: (_, _) {
         _popupPoint = null;
         return KeyEventResult.ignored;

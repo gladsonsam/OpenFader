@@ -68,25 +68,28 @@ class _OverviewBrand extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     button: true,
     label: 'Open Connections home',
-    child: GestureDetector(
+    child: ConsoleFocus(
       onTap: onHome,
-      behavior: HitTestBehavior.opaque,
-      child: Padding(
-        padding: const EdgeInsets.only(left: AppDesign.spaceSm),
-        child: Row(
-          children: [
-            BrandLogo(size: 54, semanticsLabel: 'OpenFader'),
-            const SizedBox(width: AppDesign.spaceMd),
-            Text(
-              'OpenFader',
-              style: AppDesign.text(
-                family: AppDesign.font,
-                size: AppDesign.controlLabel,
-                weight: FontWeight.w600,
-                color: ConsolePalette.of(context).text,
+      child: GestureDetector(
+        onTap: onHome,
+        behavior: HitTestBehavior.opaque,
+        child: Padding(
+          padding: const EdgeInsets.only(left: AppDesign.spaceSm),
+          child: Row(
+            children: [
+              BrandLogo(size: 54, semanticsLabel: 'OpenFader'),
+              const SizedBox(width: AppDesign.spaceMd),
+              Text(
+                'OpenFader',
+                style: AppDesign.text(
+                  family: AppDesign.font,
+                  size: AppDesign.controlLabel,
+                  weight: FontWeight.w600,
+                  color: ConsolePalette.of(context).text,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     ),
