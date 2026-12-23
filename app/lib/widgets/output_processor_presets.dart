@@ -12,8 +12,14 @@ import '../core/processor_presets.dart';
 class OutputProcessorPresetActions extends StatelessWidget {
   final OutputProcessingStore store;
   final String surface;
+
+  /// Keys beside these.
+  final List<Widget> more;
   const OutputProcessorPresetActions(
-      {super.key, required this.store, required this.surface});
+      {super.key,
+      required this.store,
+      required this.surface,
+      this.more = const []});
 
   @override
   Widget build(BuildContext context) =>
@@ -24,10 +30,12 @@ class OutputProcessorPresetActions extends StatelessWidget {
     final listen = surface == 'output_comp' && target != null
         ? store.keyListenFor(target, gate: false)
         : null;
-    return ConsoleActionGroup(children: [
-      ConsoleButton(
+    final keys = ConsoleKeys(leastWidth: AppDesign.touchTarget * 2, children: [
+      ConsoleKey(
+          expand: true,
           icon: Icons.folder_open,
-          label: 'Presets / Paste',
+          label: 'Presets',
+          semanticLabel: 'Presets and paste',
           onPressed: () {
             final target = store.captureOutputPresetTarget(surface);
             if (target == null) {
@@ -41,9 +49,11 @@ class OutputProcessorPresetActions extends StatelessWidget {
                 builder: (_) =>
                     _OutputPresetLibrary(store: store, target: target));
           }),
-      ConsoleButton(
+      ConsoleKey(
+          expand: true,
           icon: Icons.copy,
-          label: 'Copy processor',
+          label: 'Copy',
+          semanticLabel: 'Copy processor',
           onPressed: () {
             final target = store.captureOutputPresetTarget(surface);
             final error = target == null
@@ -54,8 +64,23 @@ class OutputProcessorPresetActions extends StatelessWidget {
                 error ??
                     'Processor copied. Bypass states and global temperature stay unchanged.');
           }),
-      if (listen != null) KeyListenButton(store: store, control: listen),
+      ...more,
     ]);
+    if (listen == null) return keys;
+    return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: AppDesign.spaceSm,
+        children: [
+          keys,
+          Row(children: [
+            const Expanded(
+                child: ExcludeSemantics(
+                    child: ConsoleText('Key listen',
+                        tone: ConsoleTextTone.muted))),
+            KeyListenButton(store: store, control: listen),
+          ]),
+        ]);
   }
 }
 
@@ -146,6 +171,16 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
         }
       });
 
+  Future<void> _more(BuildContext anchor, ProcessorPreset preset) async {
+    final action = await showAnchoredMenu<Future<void> Function()>(anchor, [
+      PopupMenuItem(
+          value: () => _rename(preset), child: const Text('Rename')),
+      PopupMenuItem(
+          value: () => _delete(preset), child: const Text('Delete')),
+    ]);
+    if (mounted) await action?.call();
+  }
+
   Future<void> _rename(ProcessorPreset preset) => _run(() async {
         final name = await showConsoleNameDialog(context,
             title: 'Rename preset',
@@ -224,49 +259,46 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
                             ConsoleButton(
                                 label: 'Save current',
                                 onPressed: enabled ? _save : null),
-                            ConsoleButton(
-                                label: 'Paste processor',
-                                onPressed: enabled &&
-                                        widget.store.hasOutputProcessorClipboard
-                                    ? () => _recall(null)
-                                    : null),
+                            if (widget.store.hasOutputProcessorClipboard)
+                              ConsoleButton(
+                                  label: 'Paste processor',
+                                  onPressed:
+                                      enabled ? () => _recall(null) : null),
                           ]),
-                          if (_presets.isEmpty && !_busy)
-                            const Text(
-                                'No local presets saved for this processor.'),
-                          for (final preset in _presets)
-                            Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  ListTile(
-                                      contentPadding: EdgeInsets.zero,
-                                      title: Text(preset.name),
-                                      subtitle: Text(
-                                          '${preset.values.length} settings')),
-                                  ConsoleActionGroup(children: [
-                                    ConsoleButton(
-                                        label: 'Recall',
-                                        onPressed: enabled
-                                            ? () => _recall(preset.id)
-                                            : null),
-                                    PopupMenuButton<String>(
-                                        popUpAnimationStyle:
-                                            AnimationStyle.noAnimation,
-                                        enabled: enabled,
-                                        onSelected: (action) =>
-                                            action == 'rename'
-                                                ? _rename(preset)
-                                                : _delete(preset),
-                                        itemBuilder: (_) => const [
-                                              PopupMenuItem(
-                                                  value: 'rename',
-                                                  child: Text('Rename')),
-                                              PopupMenuItem(
-                                                  value: 'delete',
-                                                  child: Text('Delete'))
-                                            ]),
-                                  ]),
-                                ]),
+                          if (_presets.isNotEmpty) ...[
+                            const SizedBox(height: AppDesign.spaceMd),
+                            ConsoleSections(children: [
+                              for (final preset in _presets)
+                                Padding(
+                                  padding: AppDesign.controlPadding,
+                                  child: Row(
+                                      spacing: AppDesign.spaceSm,
+                                      children: [
+                                        Expanded(
+                                            child: ConsoleText(preset.name,
+                                                maxLines: 2,
+                                                overflow:
+                                                    TextOverflow.ellipsis)),
+                                        ConsoleKey(
+                                            label: 'Recall',
+                                            semanticLabel:
+                                                'Recall ${preset.name}',
+                                            onPressed: enabled
+                                                ? () => _recall(preset.id)
+                                                : null),
+                                        Builder(
+                                            builder: (anchor) => ConsoleKey(
+                                                label: 'More',
+                                                semanticLabel:
+                                                    'More for ${preset.name}',
+                                                onPressed: enabled
+                                                    ? () =>
+                                                        _more(anchor, preset)
+                                                    : null)),
+                                      ]),
+                                ),
+                            ]),
+                          ],
                         ]))),
                 actions: [
                   if (_recalling)

@@ -92,10 +92,17 @@ class ConsoleGroupTitle extends StatelessWidget {
 /// Each child fills the width it is given.
 class ConsoleKeys extends StatelessWidget {
   /// Below this a name gets too little room.
-  static const leastWidth = AppDesign.touchTarget * 3;
+  final double leastWidth;
 
+  /// In one row.
+  final int most;
   final List<Widget> children;
-  const ConsoleKeys({super.key, required this.children});
+  const ConsoleKeys({
+    super.key,
+    this.leastWidth = AppDesign.touchTarget * 3,
+    this.most = 4,
+    required this.children,
+  });
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -104,7 +111,7 @@ class ConsoleKeys extends StatelessWidget {
       final fit =
           ((box.maxWidth + AppDesign.spaceSm) / (least + AppDesign.spaceSm))
               .floor()
-              .clamp(1, 4);
+              .clamp(1, most);
       final rows = (children.length / fit).ceil();
       // Four keys where three fit are two rows of two.
       final columns = rows == 0 ? 1 : (children.length / rows).ceil();

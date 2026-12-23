@@ -107,6 +107,12 @@ class ConsoleChoicesRow<T> extends StatelessWidget {
   final List<(T, String)> options;
   final T? selected;
   final Color? onColor;
+
+  /// Told on a tap while nothing can be chosen.
+  final String? unavailableReason;
+
+  /// What a screen reader calls it, where [label] needs its surroundings.
+  final String? semanticLabel;
   final ValueChanged<T>? onSelected;
   const ConsoleChoicesRow({
     super.key,
@@ -115,6 +121,8 @@ class ConsoleChoicesRow<T> extends StatelessWidget {
     required this.selected,
     required this.onSelected,
     this.onColor,
+    this.unavailableReason,
+    this.semanticLabel,
   });
 
   @override
@@ -130,7 +138,9 @@ class ConsoleChoicesRow<T> extends StatelessWidget {
             on: value == selected,
             onColor: onColor,
             label: name,
-            semanticLabel: '$label, $name',
+            semanticLabel: '${semanticLabel ?? label}, $name',
+            unavailableReason: unavailableReason,
+            tone: ConsoleKeyTone.accent,
             horizontalPadding: AppDesign.spaceXs,
             onPressed: switch (onSelected) {
               final change? => () {

@@ -28,7 +28,7 @@ class OutputLevelMeter extends StatelessWidget {
           final palette = ConsolePalette.of(context);
           return Padding(
             padding: const EdgeInsets.symmetric(
-                horizontal: AppDesign.spaceMd, vertical: AppDesign.spaceSm),
+                vertical: AppDesign.spaceXs),
             child: Tooltip(
               message: 'Output level',
               child: Column(

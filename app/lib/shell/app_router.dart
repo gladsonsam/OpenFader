@@ -2897,8 +2897,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 stripStore: store,
                 controlFocus: _channelFocus,
                 store: store,
-                onClose: () => _go(AppTab.mixer),
-                embedded: true,
               )
             : _withShared(ChannelPage(
                 key: ValueKey((
