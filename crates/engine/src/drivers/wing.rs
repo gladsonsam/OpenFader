@@ -235,6 +235,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         crate::engine::providers::wing_scene_fit::fit(self, scene, scope, topo).await
     }
     fn scene_reads_first(&self) -> bool { true }
+    fn fades_scene_levels(&self) -> bool { true }
     fn reports_changes(&self) -> bool { false }
     fn scene_strips_at_once(&self) -> usize { self.blocks_at_once() }
     async fn scene_link_state(&self) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {

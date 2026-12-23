@@ -87,6 +87,7 @@ impl_dyn_driver!(openfader_proto_dl32s::Dl32sDriver {
 
     // ---- Sends and mixes ----
     fn guarded_send_writes(&self) -> bool { true }
+    fn fades_scene_levels(&self) -> bool { true }
     fn canonical_send_field<'a>(&self, field: &'a str) -> std::borrow::Cow<'a, str> {
         // Native capability aliases normalize without changing the original
         // destination; linked right aliases fail closed unless explicitly mapped.

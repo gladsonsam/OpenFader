@@ -22,12 +22,12 @@ pub fn words(name: &str, table: &Words) -> String {
 }
 
 /// The words for the choices of a parameter. A number stays as it is, except where
-/// 0 and 1 are all there is.
+/// 0 and 1 are all there is, or it is a frequency with a k in it.
 ///
 /// ```
 /// use openfader_core::fx::words::choices;
 /// assert_eq!(choices(&["0", "1"], &[]), ["Off", "On"]);
-/// assert_eq!(choices(&["LP", "NOTCH", "1k5"], &[("LP", "Low pass")]), ["Low pass", "Notch", "1k5"]);
+/// assert_eq!(choices(&["LP", "NOTCH", "1k5"], &[("LP", "Low pass")]), ["Low pass", "Notch", "1.5 kHz"]);
 /// ```
 pub fn choices(names: &[&str], table: &Words) -> Vec<String> {
     if names == ["0", "1"] {
@@ -37,7 +37,11 @@ pub fn choices(names: &[&str], table: &Words) -> Vec<String> {
 }
 
 fn choice(name: &str, table: &Words) -> String {
-    known(name, table).unwrap_or_else(|| {
+    let kilo = || {
+        let number = name.strip_suffix(" Hz").unwrap_or(name);
+        band(number).filter(|_| number.contains('k'))
+    };
+    known(name, table).or_else(kilo).unwrap_or_else(|| {
         // Names of rooms and the like are written out already.
         if name.chars().any(|c| c.is_lowercase() || c.is_ascii_digit()) {
             name.to_string()

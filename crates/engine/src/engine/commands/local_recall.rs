@@ -181,6 +181,8 @@ impl Engine {
         let mut revision = self.lib_revision.load(Ordering::Acquire);
         let result: Result<Recalled> = async {
             self.policy_of(writer).allow_recall()?;
+            let fade_ms = req.fade_ms.unwrap_or(DEFAULT_FADE_MS);
+            ensure!(fade_ms <= 60_000, "Scene fade must not exceed 60000 ms");
             self.check_scene_recall(&access)
                 .context("Mixer or access changed. Review again.")?;
             ensure!(
@@ -206,14 +208,7 @@ impl Engine {
             let (scene, strips) = self.reviewed_scene(&req.scene, &req.driver)?;
             let applied: Result<Recalled> = async {
                 let locks = self
-                    .recall_transaction(
-                        &scene,
-                        DEFAULT_FADE_MS,
-                        None,
-                        &access,
-                        out,
-                        Some(&progress),
-                    )
+                    .recall_transaction(&scene, fade_ms, None, &access, out, Some(&progress))
                     .await?;
                 self.check_scene_recall(&access)?;
                 ensure!(active(), "Recall stopped");

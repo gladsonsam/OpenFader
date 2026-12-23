@@ -438,9 +438,31 @@ class MidiControls extends ChangeNotifier {
     MidiTarget target, {
     MidiTarget? Function(MidiTarget target)? next,
   }) {
-    _learning = target;
+    final old = _targets.values.where((old) => old == target).firstOrNull;
+    // A recall that has a control keeps how it was set up.
+    _learning = old?.action?.ask == false
+        ? MidiTarget.action(target.action!.withAsk(false))
+        : target;
     _next = next;
     _learned.clear();
+    _changed();
+  }
+
+  /// Whether the recall that is learned asks before it starts. Null for
+  /// everything else.
+  bool? get learningAsks => switch (_learning?.action) {
+    final action? when action.kind.recalls => action.ask,
+    _ => null,
+  };
+
+  void setLearningAsks(bool ask) {
+    final action = _learning?.action;
+    if (action == null || !action.kind.recalls) return;
+    final target = _learning = MidiTarget.action(action.withAsk(ask));
+    if (addressOf(target) case final address?) {
+      _targets[address] = target;
+      _save();
+    }
     _changed();
   }
 

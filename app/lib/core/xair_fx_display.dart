@@ -151,7 +151,7 @@ class XairHallScale implements FxPositionScale {
   String text(int p) {
     final value = display(p);
     if (format == 'kilo') {
-      // Edit rounds in Hz before switching to a k separator and one
+      // Edit rounds in Hz before switching to kHz and one
       // extra digit. Numeric entry always stays in the original Hz.
       final rounded = value + _f32(0.5 / math.pow(10, precision));
       if (rounded >= 1000) {
@@ -161,8 +161,10 @@ class XairHallScale implements FxPositionScale {
             .truncate()
             .toString()
             .padLeft(digits, '0');
-        return '${kilo.truncate()}k$fraction $unit';
+        return '${kilo.truncate()}.$fraction k$unit';
       }
+    } else if (unit == 'Hz' && value >= 1000) {
+      return '${(value / 1000).toStringAsFixed(value < 10000 ? 2 : 1)} kHz';
     }
     final prefix = format == 'signed' && !value.isNegative ? '+' : '';
     final number = '$prefix${value.toStringAsFixed(precision)}';

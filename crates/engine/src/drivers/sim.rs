@@ -14,6 +14,7 @@ impl_dyn_driver!(openfader_sim::SimDriver {
 
     // ---- Polling and readback proof ----
     fn retains_offline_edits(&self) -> bool { true }
+    fn fades_scene_levels(&self) -> bool { true }
 
     // ---- Strips and parameter catalogue ----
     fn scope_restrictions(&self) -> Vec<(&'static str, &'static [StripKind])> { openfader_sim::strip_schema::scopes() }

@@ -365,7 +365,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     final now = _now;
     if (now.reason case final reason?) return _say(reason);
     if (now.review case final review?) {
-      await reviewMixerAction(context, review);
+      await _confirm(context, _action, review);
       return;
     }
     final error = await now.act?.call();
@@ -432,7 +432,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     if (to != null && now.on == to) {
       // Asked for just now. Only the answer is missing.
     } else if (now.review case final review?) {
-      if (!screen.mounted || !await reviewMixerAction(screen, review)) {
+      if (!screen.mounted || !await _confirm(screen, step, review)) {
         return 'Not confirmed';
       }
       if (await now.result?.call() case final error?) return error;
@@ -862,6 +862,18 @@ Future<void> showButtonOptions(
         on: button.hold,
       ),
     ],
+    if (!button.many && button.action.kind.recalls)
+      item(
+        'Ask first',
+        () => edit.changeButton(
+          place,
+          button.id,
+          (other) => other.copyWith(
+            actions: [button.action.withAsk(!button.action.ask)],
+          ),
+        ),
+        on: button.action.ask,
+      ),
     if (!button.many) item('Change', () => edit.point(place, replaces: button)),
     if (index > 0)
       item('Move back', () => edit.sortButton(place, button.id, index - 1)),
@@ -974,6 +986,16 @@ Future<void> showButtonSteps(
                       horizontalPadding: 0,
                       onPressed: () => put([...steps]..[i] = step.withTo(!to)),
                     ),
+                  if (step.kind.recalls)
+                    ConsoleKey(
+                      label: 'Ask first',
+                      semanticLabel: 'Ask before ${step.name}',
+                      toggle: true,
+                      on: step.ask,
+                      horizontalPadding: AppDesign.spaceSm,
+                      onPressed: () =>
+                          put([...steps]..[i] = step.withAsk(!step.ask)),
+                    ),
                   ConsoleIconButton(
                     label: 'Move step ${i + 1} up',
                     onPressed: i == 0
@@ -1045,11 +1067,22 @@ Future<void> runButtonAction(
   final now = _ButtonNow.of(controller, action);
   if (now.reason case final reason?) return say('${now.name}: $reason');
   if (now.review case final review?) {
-    await reviewMixerAction(context, review);
+    await _confirm(context, action, review);
     return;
   }
   final error = await now.act?.call();
   if (error != null && context.mounted) say(error);
+}
+
+/// Asks first, unless the button was set up to go at once.
+Future<bool> _confirm(
+  BuildContext context,
+  ButtonAction action,
+  MixerActionReview review,
+) async {
+  if (action.ask) return reviewMixerAction(context, review);
+  review.confirm();
+  return true;
 }
 
 /// Everything a button can do that is not a strip, by kind. A kind that this

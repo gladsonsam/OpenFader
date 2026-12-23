@@ -250,6 +250,14 @@ class _MidiSheetState extends State<_MidiSheet> {
             ),
           ),
           if (learning != null) ...[
+            if (midi.learningAsks case final ask?)
+              ConsoleKey(
+                label: 'Ask first',
+                toggle: true,
+                on: ask,
+                horizontalPadding: AppDesign.spaceSm,
+                onPressed: () => midi.setLearningAsks(!ask),
+              ),
             if (midi.addressOf(learning) != null)
               ConsoleButton(
                 label: 'Clear',

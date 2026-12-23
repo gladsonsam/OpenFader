@@ -25,13 +25,17 @@ Use a show for one service or one band, for example.
 
 Tap a scene for **Recall scene**, **Selective recall…**, **Move…** and **Delete**. Capturing with a name that already exists asks before replacing it.
 
-**Previous** and **Next** recall the scene before or after the last one you recalled, after asking. Each key has the name of its scene, and a check mark shows where you are. To do this from the mixer or from a MIDI control, add **Previous scene** or **Next scene** as a button.
+**Previous** and **Next** recall the scene before or after the last one you recalled, after asking. Each key has the name of its scene, and a check mark shows where you are. To do this from the mixer or from a MIDI control, add **Previous scene** or **Next scene** as a button. A button or MIDI control that recalls asks first. Turn off **Ask first** for that button, or for that control in the MIDI settings, to recall at once.
 
 ## Local snapshots
 
 Tap **Save snapshot** to save the mix in the next free number, from 001 to 999. Tap a snapshot for **Recall snapshot**, **Selective recall…**, **Rename** and **Delete**. **Delete all** removes every local snapshot, after asking.
 
 **Selective recall…** lets you choose what comes back.
+
+## Fade
+
+**Fade** sets how long the faders take to reach their new places when you recall a whole scene or snapshot, from **At once** to **10 s**. It applies to shows and local snapshots recalled from this device, and is shown only where the mixer supports it. Mutes, sends and everything else change at once. On some mixers a channel that opens does so at the end of the fade. **Stop recall** ends it where it is.
 
 ## Mixer snapshots
 

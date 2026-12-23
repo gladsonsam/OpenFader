@@ -18,6 +18,8 @@ use crate::{clamp_fader, MixerDriver, MixerSnapshot, ParamValue, StripId};
 /// Fade used by convenience wrappers (ms).
 pub const DEFAULT_FADE_MS: u64 = 400;
 pub const DEFAULT_FADE_STEPS: usize = 20;
+/// A longer fade gets more steps, so that none of them can be heard.
+const FADE_STEP_MS: u64 = 50;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneStrip {
@@ -165,7 +167,7 @@ pub async fn fade_strips<D: FadeDriver + Sync + ?Sized>(
             // Unsupported readback -> start at target (jump that strip).
             starts.push(driver.fade_get_fader(*strip).await.unwrap_or(*fader));
         }
-        let steps = DEFAULT_FADE_STEPS;
+        let steps = DEFAULT_FADE_STEPS.max((fade_ms / FADE_STEP_MS) as usize);
         let step_ms = fade_ms / steps as u64;
         let started = std::time::Instant::now();
         let mut step = 0;
@@ -175,6 +177,10 @@ pub async fn fade_strips<D: FadeDriver + Sync + ?Sized>(
             step = (step + 1).max(due as usize).min(steps);
             let t = step as f32 / steps as f32;
             for ((strip, fader, _), start) in targets.iter().zip(starts.iter()) {
+                // One that stays is only set at the end.
+                if start == fader {
+                    continue;
+                }
                 driver
                     .fade_set_fader(*strip, clamp_fader(start + (fader - start) * t))
                     .await?;
