@@ -299,6 +299,9 @@ impl WingDriver {
             // Advance the barrier under the cache lock before dispatch, so
             // earlier in-flight definition reads cannot restore old proof.
             self.invalidate_native();
+            if req.path.starts_with("/$ctl/lib/") {
+                self.show_library.lock().unwrap().changes += 1;
+            }
             session.send(&req.path, vec![arg]).await?;
             self.shared_reads.forget_recent();
             let after = self
