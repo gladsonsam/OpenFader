@@ -186,6 +186,9 @@ const QUESTIONS: [&str; 4] = ["/info", "/xinfo", "/status", "/?"];
 /// subscription of a WING. No setting has them in its address.
 const MARKS: [char; 9] = ['*', '%', '?', '[', ']', '{', '}', ',', ' '];
 
+/// The byte that asks for the definition of a node instead of its values.
+const DESCRIBE: [u8; 1] = [0xdd];
+
 /// True only for packets that are known to change nothing.
 fn only_reads(packet: &[u8]) -> bool {
     let Ok(OscPacket::Message(message)) = osc::decode_packet(packet) else {
@@ -206,6 +209,8 @@ fn only_reads(packet: &[u8]) -> bool {
     let setting = path.contains('/') && !path.split('/').any(acts);
     match message.args.as_slice() {
         [] => QUESTIONS.contains(&address) || setting,
+        // Asks a WING what the settings of a node look like.
+        [OscType::Blob(request)] => setting && request.as_slice() == DESCRIBE,
         [OscType::String(stream), rest @ ..] => {
             address == "/meters"
                 && stream.starts_with("/meters/")

@@ -99,6 +99,10 @@ impl ReadOnlyMixer {
             for strip in family.first..family.first + family.count {
                 let strip = strip as u16;
                 for id in self.driver.capabilities() {
+                    // It comes with the meters, and nothing can ask for it.
+                    if self.driver.automix_gain_param() == Some(*id) {
+                        continue;
+                    }
                     let Some(def) = registry.find(id) else {
                         continue;
                     };
