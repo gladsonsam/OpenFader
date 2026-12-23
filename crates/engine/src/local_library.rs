@@ -240,9 +240,8 @@ pub fn load_library(data_dir: Option<&Path>) -> LoadOutcome {
     };
     if raw.len() > MAX_FILE_BYTES {
         return fail(format!(
-            "local library {} too large ({} bytes > {MAX_FILE_BYTES})",
-            path.display(),
-            raw.len()
+            "The file with shows and snapshots is too large, the limit is {} MB",
+            MAX_FILE_BYTES >> 20
         ));
     }
     let doc: Value = match serde_json::from_slice(&raw) {
@@ -1677,8 +1676,8 @@ pub fn commit_file(
         serde_json::to_vec_pretty(&doc).map_err(|e| format!("library serialize failed: {e}"))?;
     if bytes.len() > MAX_FILE_BYTES {
         return Err(format!(
-            "library candidate too large ({} bytes > {MAX_FILE_BYTES})",
-            bytes.len()
+            "Shows and snapshots together are too large to keep, the limit is {} MB",
+            MAX_FILE_BYTES >> 20
         ));
     }
     if let Err(e) = std::fs::create_dir_all(data_dir) {
