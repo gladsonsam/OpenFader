@@ -2491,7 +2491,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               AppDesign.compactToolbarBreakpoint,
           data: SelectedControlReadoutData(
             target: 'My mix · $mix',
-            label: selected.master ? 'Bus master' : selected.name,
+            label: selected.master ? 'Mix level' : selected.name,
             value: ready.value & 1 != 0 && level.value.isFinite
                 ? '${fmtDb(level.value)} dB'
                 : 'Unavailable',

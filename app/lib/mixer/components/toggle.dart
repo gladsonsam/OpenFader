@@ -150,8 +150,9 @@ class MixerToggleCell extends StatelessWidget {
             locked: locked,
             onLock: ready & 2 != 0 ? lock : null,
             key: ValueKey(layer),
-            label: send ? 'Send mute' : 'Mute',
-            short: send ? 'Mute' : null,
+            // A musician has no other mute.
+            label: send && personalMixValid == null ? 'Send mute' : 'Mute',
+            short: send && personalMixValid == null ? 'Mute' : null,
             initial: 'M',
             unavailableReason: ready & 2 != 0
                 ? null
