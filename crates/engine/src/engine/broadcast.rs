@@ -240,7 +240,8 @@ impl Engine {
         if !self.clients.read().unwrap().contains_key(id) {
             return;
         }
-        if let Ok(lease) = self.key_listen.try_lock() {
+        let lease = self.key_listen.try_lock();
+        if let Some(lease) = lease.ok().filter(|_| !self.holds_signal(id)) {
             if lease.as_ref().is_none_or(|(epoch, owner)| {
                 *epoch != self.connection_gen.load(Ordering::Acquire) || owner != id
             }) {

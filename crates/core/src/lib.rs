@@ -47,6 +47,7 @@ pub mod output_relationships;
 pub mod params;
 pub mod routing;
 pub mod setup_action;
+pub mod shared_controls;
 pub mod solo;
 pub mod soundcheck_selectors;
 pub use output_meters::{OutputMeterFrame, OutputMeterSnapshot};

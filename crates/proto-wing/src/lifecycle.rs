@@ -23,12 +23,16 @@ pub(crate) struct Link {
     pub(crate) info: MixerInfo,
     pub(crate) facts: &'static models::ModelFacts,
     pub(crate) updates: JoinHandle<()>,
+    pub(crate) shared: Option<JoinHandle<()>>,
     pub(crate) meters: Option<openfader_transport::wing::WingMeterSession>,
     pub(crate) gate_scales: crate::gain_reduction::GateScales,
 }
 impl Drop for Link {
     fn drop(&mut self) {
         self.updates.abort();
+        if let Some(shared) = &self.shared {
+            shared.abort();
+        }
     }
 }
 
@@ -120,6 +124,7 @@ impl WingDriver {
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.link.write().unwrap().take();
         self.key_listen.reset();
+        self.shared.end();
         *self.last_control.lock().unwrap() = None;
     }
     /// Connect over a session that refuses everything but reads.
@@ -155,6 +160,7 @@ impl WingDriver {
         let facts = models::facts(&model)
             .with_context(|| openfader_core::unsupported_model("WING", &model))?;
         // A refused mixer must not end the session that is in use.
+        self.stop_signals().await;
         self.drop_link();
         let fields: Vec<_> = raw.split(',').collect();
         let info = MixerInfo {
@@ -169,6 +175,7 @@ impl WingDriver {
         let firmware = info.firmware.clone();
         let gate_scales = crate::gain_reduction::GateScales::default();
         let reported_gates = gate_scales.clone();
+        let note_shared = self.note_shared();
         let updates = tokio::spawn(async move {
             let told = told_by_address(&firmware);
             loop {
@@ -178,6 +185,7 @@ impl WingDriver {
                     Err(_) => break,
                 };
                 reported_gates.note(&msg);
+                note_shared(at, &msg);
                 for (strip, id, m) in told.get(&msg.addr).into_iter().flatten() {
                     if let Ok(value) = m.decode(&msg) {
                         *last_control.lock().unwrap() = Some(at);
@@ -204,11 +212,21 @@ impl WingDriver {
                 None
             }
         };
+        let generation = self
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        self.shared.begin(generation, &info.addr);
+        // A connection that only reads offers nothing to change.
+        let shared = (access == Access::Full).then(|| {
+            let desk = crate::shared::SharedDesk::new(session.clone(), self.shared_defs.clone());
+            tokio::spawn(self.shared.clone().follow(desk, generation))
+        });
         *self.link.write().unwrap() = Some(Link {
             session,
             info,
             facts,
             updates,
+            shared,
             meters,
             gate_scales,
         });
@@ -240,6 +258,7 @@ impl WingDriver {
     }
     pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
+        self.stop_signals().await;
         self.drop_link();
         Ok(())
     }

@@ -128,6 +128,7 @@ fn examples() -> Vec<(String, Value)> {
                 dynamics_meters: false,
                 dynamics_meter_channels: None,
                 console_controls: false,
+                monitor_page: None,
                 shown_first: false,
                 functions: None,
                 driver: "sim".to_string(),

@@ -70,7 +70,10 @@ impl Engine {
         // more can wait while nobody looks.
         if batch.is_empty()
             && self.all_quiet()
-            && self.quiet_tick.fetch_add(1, Ordering::Relaxed) % QUIET_POLL_EVERY != 0
+            && !self
+                .quiet_tick
+                .fetch_add(1, Ordering::Relaxed)
+                .is_multiple_of(QUIET_POLL_EVERY)
         {
             return;
         }

@@ -170,6 +170,9 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn group_assign_caps(&self) -> (bool, bool) { (true, false) }
 
     // ---- Solo and monitoring ----
+    fn monitor_page(&self) -> openfader_core::shared_controls::MonitorPage {
+        openfader_proto_x32::console_controls::monitor_page()
+    }
     async fn solo_bank(&self, channels: usize) -> anyhow::Result<Vec<bool>> {
         self.solo_bank_states(channels).await
     }

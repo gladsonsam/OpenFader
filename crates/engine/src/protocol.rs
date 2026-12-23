@@ -1792,6 +1792,9 @@ pub enum Event {
         /// The mixer has controls of its own to browse.
         #[serde(default)]
         console_controls: bool,
+        /// What a page for monitor, talkback and oscillator shows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        monitor_page: Option<openfader_core::shared_controls::MonitorPage>,
         /// Faders on screen are read first, so a client says which with
         /// [`Cmd::Shown`].
         #[serde(default, skip_serializing_if = "is_false")]

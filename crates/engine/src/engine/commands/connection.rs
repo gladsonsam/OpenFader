@@ -471,6 +471,7 @@ impl Engine {
                 let had_parameter_labels = !self.active_drv().param_label_overrides().is_empty();
                 // A missing readback cannot prevent local disconnect cleanup.
                 let _ = self.active_drv().set_spectrum_target("", None).await;
+                self.finish_signals(None).await;
                 let mut lease = self.key_listen.lock().await;
                 self.finish_key_listen(&mut lease, None).await;
                 let handoff = self.live_edits.handoff().await;

@@ -1929,6 +1929,11 @@ pub trait DynDriver: Send + Sync {
     }
 
     // ---- Console controls ----
+    /// Which destination controls are the monitor, the talkback and the
+    /// oscillator of this mixer.
+    fn monitor_page(&self) -> openfader_core::shared_controls::MonitorPage {
+        Default::default()
+    }
     fn console_controls_capability(
         &self,
     ) -> openfader_core::console_controls::ConsoleControlsCapability;

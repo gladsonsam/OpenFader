@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'core/client_policy.dart';
 import 'core/master_updates.dart';
 import 'core/mixer_check.dart';
+import 'core/monitor_page.dart';
 import 'core/provider_diagnostics.dart';
 
 import 'core/output_meters.dart';
@@ -993,6 +994,9 @@ class EngineState {
 
   /// The mixer has controls of its own to browse.
   bool consoleControls = false;
+
+  /// What a page for monitor, talkback and oscillator shows.
+  MonitorPageCaps monitorPage = MonitorPageCaps.none;
   Set<int>? dynamicsMeterChannels;
   Map<int, Map<String, double>> dynamicsMeters = {};
   Map<int, double> grGate = {};
@@ -1261,6 +1265,7 @@ class EngineState {
     shownFirst = false;
     shownStrips = null;
     consoleControls = false;
+    monitorPage = MonitorPageCaps.none;
     dynamicsMeterChannels = null;
     automixGain.clear();
     _automixGainAt.clear();
@@ -1690,6 +1695,7 @@ class EngineState {
         shownFirst = e['shown_first'] == true;
         // An older host does not say.
         consoleControls = e['console_controls'] != false;
+        monitorPage = MonitorPageCaps.fromCaps(e['monitor_page']);
         final dynamicsChannels = e['dynamics_meter_channels'];
         dynamicsMeterChannels = dynamicsChannels is List
             ? dynamicsChannels.whereType<int>().where((ch) => ch >= 0).toSet()

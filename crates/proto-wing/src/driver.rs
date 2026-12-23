@@ -121,7 +121,21 @@ impl MixerDriver for WingDriver {
         STRIPS
     }
     fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
-        self.key_listen_controls()
+        let mut rows = self.key_listen_controls();
+        rows.extend(self.shared.controls());
+        rows
+    }
+    async fn set_destination_control_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+    ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
+        self.write_shared(target, control, value, expected, snapshot)
+            .await
+            .map(Some)
     }
     fn topology(&self) -> Vec<StripFamily> {
         TOPOLOGY.to_vec()

@@ -67,6 +67,9 @@ use tokio::sync::{mpsc, Mutex, Notify};
 
 pub use openfader_engine::{LOCK_TTL, PARAM_POLL_INTERVAL};
 
+/// How often a client that holds a signal is asked for an answer.
+const PROBE: Duration = Duration::from_secs(1);
+
 #[derive(Clone, Debug)]
 pub struct ServeOptions {
     /// Load the full mixer surface for an interactive app on connection.
@@ -623,6 +626,7 @@ async fn handle_socket(
         let mut job_rx = job_rx;
         tokio::spawn(async move {
             let mut tx = ws_tx;
+            let mut probed: Option<Instant> = None;
             // Runs until the socket fails or everything is drained.
             let sent = async {
                 loop {
@@ -662,16 +666,30 @@ async fn handle_socket(
                             None => std::future::pending().await,
                         }
                     };
+                    // Who holds talkback or the oscillator has to answer.
+                    let holds = engine.probe_signal(&id);
+                    if holds && probed.is_none_or(|at| at.elapsed() >= PROBE) {
+                        probed = Some(Instant::now());
+                        tx.send(Message::Ping(Default::default())).await?;
+                    }
+                    let probe = async {
+                        match probed.filter(|_| holds) {
+                            Some(at) => tokio::time::sleep_until((at + PROBE).into()).await,
+                            None => std::future::pending().await,
+                        }
+                    };
                     let job = if job_rx.is_closed() {
                         tokio::select! {
                             _ = notify.notified() => {}
                             _ = due => {}
+                            _ = probe => {}
                         }
                         None
                     } else {
                         tokio::select! {
                             _ = notify.notified() => None,
                             _ = due => None,
+                            _ = probe => None,
                             res = job_rx.recv() => res,
                         }
                     };
