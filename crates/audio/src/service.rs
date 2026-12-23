@@ -336,8 +336,11 @@ impl CaptureWriter {
         }
         let ended_full = full && worker_reason.load(Ordering::Acquire) == 6;
         if worker_failed.load(Ordering::Acquire) && !ended_full {
+            // Recovery cuts a take at its last checkpoint. Nothing comes before
+            // this one, so that all that was heard is kept.
+            let kept = writer.checkpoint();
             crate::annotations::record_capture_failure(&waveform_dir,"Capture callback, device or recorder failed; audio continuity beyond saved checkpoint is unknown",durable_frames.load(Ordering::Acquire))?;
-            writer.checkpoint()?;
+            kept?;
             return Err(error("capture interrupted; recover take"));
         }
         if worker_frames.load(Ordering::Acquire) == 0 {
