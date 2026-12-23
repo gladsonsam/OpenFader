@@ -2,7 +2,6 @@
 // this directory or rebuild a native ZIP from its interpreted index.
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -93,41 +92,20 @@ class NativeArchiveFiles {
     }
   }
 
-  static Future<void> share(File file) async {
+  /// False when the person closed the dialog or the share sheet.
+  static Future<bool> share(File file) async {
     _requireLocalStorage();
     if (!Platform.isAndroid && !Platform.isIOS) {
-      final bytes = await file.readAsBytes();
-      final path = await saveDialog(
-        () => FilePicker.saveFile(
-          dialogTitle: 'Save mixer file',
-          fileName: file.uri.pathSegments.last,
-          mimeType: 'application/zip',
-          bytes: bytes,
-        ),
-      );
-      if (path != null) return;
-      throw StateError(
-        'Export not confirmed; preserved archive remains on disk.',
+      return saveFileAs(
+        title: 'Save mixer file',
+        name: file.uri.pathSegments.last,
+        mimeType: 'application/zip',
+        bytes: await file.readAsBytes(),
       );
     }
-    final view = PlatformDispatcher.instance.views.first;
-    final size = view.physicalSize / view.devicePixelRatio;
-    final result = await SharePlus.instance.share(
-      ShareParams(
-        files: [XFile(file.path)],
-        subject: 'OpenFader native stored-show archive (restore unverified)',
-        sharePositionOrigin: Rect.fromLTWH(
-          size.width / 2,
-          size.height / 2,
-          1,
-          1,
-        ),
-      ),
+    return shareFiles(
+      [XFile(file.path)],
+      subject: 'OpenFader native stored-show archive (restore unverified)',
     );
-    if (result.status != ShareResultStatus.success) {
-      throw StateError(
-        'Export not confirmed; preserved archive remains on disk.',
-      );
-    }
   }
 }

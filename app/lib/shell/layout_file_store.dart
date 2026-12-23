@@ -1,12 +1,8 @@
-import 'dart:io' show File, Platform;
+import 'dart:io' show Platform;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/painting.dart' show Rect;
-import 'package:flutter/widgets.dart' show WidgetsBinding;
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../core/file_dialog.dart';
 import '../core/layout_file_store.dart';
@@ -51,41 +47,16 @@ class ShellLayoutFileStore implements LayoutFileStore {
   }
 
   @override
-  Future<bool> save() async {
-    final bytes = _bytes();
-    final path = await saveDialog(
-      () => FilePicker.saveFile(
-        dialogTitle: 'Save layout',
-        fileName: _fileName,
-        mimeType: 'application/json',
-        bytes: bytes,
-      ),
-    );
-    return path != null;
-  }
+  Future<bool> save() async => saveFileAs(
+    title: 'Save layout',
+    name: _fileName,
+    mimeType: 'application/json',
+    bytes: _bytes(),
+  );
 
   @override
-  Future<bool> share() async {
-    final bytes = _bytes();
-    final folder = await getTemporaryDirectory();
-    final file = File('${folder.path}/$_fileName');
-    await file.writeAsBytes(bytes);
-    // A tablet needs a place on screen for the sheet to point at.
-    final view = WidgetsBinding.instance.platformDispatcher.views.first;
-    final size = view.physicalSize / view.devicePixelRatio;
-    final result = await SharePlus.instance.share(
-      ShareParams(
-        files: [XFile(file.path, mimeType: 'application/json')],
-        sharePositionOrigin: Rect.fromLTWH(
-          size.width / 2,
-          size.height / 2,
-          1,
-          1,
-        ),
-      ),
-    );
-    return result.status == ShareResultStatus.success;
-  }
+  Future<bool> share() async =>
+      shareBytes(_bytes(), name: _fileName, mimeType: 'application/json');
 
   @override
   Future<PickedLayout?> pick() async {
