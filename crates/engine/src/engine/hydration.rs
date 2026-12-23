@@ -612,6 +612,8 @@ impl Engine {
         // The last moment without a sign of the mixer.
         let mut silent: Option<Instant> = None;
         let mut reads = 0usize;
+        // Not there now, such as the settings of a model that is not loaded.
+        let mut refused = HashSet::<Leaf>::new();
         // What the waiting reads were sorted for, and how many were left.
         let mut ordered: Option<(Vec<u16>, Vec<String>, usize)> = None;
         loop {
@@ -770,6 +772,7 @@ impl Engine {
                     Err(e) => {
                         if let [(ch, id)] = *left {
                             progress.settled(stage(id));
+                            refused.insert((ch, id));
                             self.note_read_error(&driver, ch, id, &e);
                             continue;
                         }
@@ -797,6 +800,8 @@ impl Engine {
         // Do not strand unfilled EQ behind a strip-major background sweep.
         // Preserve explicit focus ahead of this continuation and deduplicate
         // against it. The regular poll budget/fairness/write priority applies.
+        // A value whose reply got lost goes before those the mixer refused.
+        list.sort_by_key(|leaf| refused.contains(leaf));
         let sync = self.sync_state.lock().unwrap();
         if self.connection_gen.load(Ordering::Acquire) != generation
             || self.reads_suspended.load(Ordering::Acquire)
