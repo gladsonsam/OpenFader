@@ -95,6 +95,10 @@ class _MixerPageState extends State<MixerPage> {
   final _built = <String, (Object, Widget)>{};
   Object? _builtFrom;
 
+  /// Rows without a use on the open page. They stay as they are while the
+  /// mixer is away.
+  Set<StripElement> _emptyRows = const {};
+
   /// The strip built before when nothing it shows has changed. A new
   /// selection then costs the two strips it moves between, not all of them.
   Widget _keepStrip(MixerChannel ch, bool mobile, Widget Function() build) {
@@ -1173,6 +1177,19 @@ class _MixerPageState extends State<MixerPage> {
               if (!setEquals(names, _names.names)) {
                 _names = ConsoleSharedFit(names);
               }
+              if (controller.store.engine.capsReady) {
+                _emptyRows = controller.emptyRows([
+                  if (hasMain) output,
+                  if (arrangement == null) ...[
+                    ...pinned,
+                    ...channels,
+                  ] else ...[
+                    for (final tile in arrangement.tiles)
+                      if (tile.control == PieceKind.strip)
+                        ?controller.pieceStrip(tile.strip!),
+                  ],
+                ], personal: widget.personalMix);
+              }
               Widget master() => SizedBox(
                 key: const ValueKey('fixed-master'),
                 width: stripWidth,
@@ -1238,22 +1255,10 @@ class _MixerPageState extends State<MixerPage> {
                 child: ClipRect(
                   child: ValueListenableBuilder<double>(
                     valueListenable: _gestures.shift,
-                    builder: (context, shift, child) =>
-                        TweenAnimationBuilder<double>(
-                          tween: Tween(end: shift),
-                          duration:
-                              _gestures.dragging ||
-                                  MediaQuery.disableAnimationsOf(context)
-                              ? Duration.zero
-                              : ConsoleMotion.page,
-                          curve: Curves.easeOutCubic,
-                          child: child,
-                          builder: (context, shift, child) =>
-                              Transform.translate(
-                                offset: Offset(shift, 0),
-                                child: child,
-                              ),
-                        ),
+                    builder: (context, shift, child) => Transform.translate(
+                      offset: Offset(shift, 0),
+                      child: child,
+                    ),
                     // Keeps its place during an edit and while the mixer
                     // reconnects.
                     child: KeyedSubtree(
@@ -1359,144 +1364,153 @@ class _MixerPageState extends State<MixerPage> {
                         stripWidth,
                         output.selected,
                       ),
-                child: Stack(
-                  children: [
-                    Column(
-                      children: [
-                        if (!widget.embedded && !widget.personalMix)
-                          MixerToolbar(
-                            controller: controller,
-                            actions: _bar,
-                            onHome: widget.onHome,
-                            compact:
-                                constraints.maxWidth <
-                                AppDesign.compactToolbarBreakpoint,
-                          ),
-                        if (meters == MeterBarPlace.top)
-                          MeterBar(controller: controller),
-                        if (buttonRow > 0) buttonStrip(Axis.horizontal),
-                        Expanded(
-                          child: withPanel(
-                            !widget.personalMix &&
-                                    controller.store.engine.strips.isEmpty &&
-                                    !editing
-                                ? Row(
-                                    children: [
-                                      Expanded(child: emptyState()),
-                                      if (widget.sideToolbar != null) rail(),
-                                    ],
-                                  )
-                                : Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      if (showSide && layout.railLeft) rail(),
-                                      if (showColumn && layout.railLeft)
-                                        buttonStrip(Axis.vertical),
-                                      Expanded(
-                                        child: Listener(
-                                          key: _strips,
-                                          onPointerDown: !editing
-                                              ? null
-                                              : (event) {
-                                                  _gestures.finger(event);
-                                                  if (event.kind ==
-                                                      PointerDeviceKind.mouse) {
-                                                    _gestures.press(
-                                                      context,
-                                                      event,
-                                                      _dragScroll,
-                                                      axis: Axis.horizontal,
-                                                    );
-                                                  }
-                                                },
-                                          onPointerPanZoomUpdate: editing
-                                              ? _gestures.trackpad
-                                              : null,
-                                          onPointerPanZoomEnd: editing
-                                              ? _gestures.trackpadEnd
-                                              : null,
-                                          child: Row(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.stretch,
-                                            children: [
-                                              if (layout.masterLeft && hasMain)
-                                                master(),
-                                              for (final ch in pinned)
-                                                SizedBox(
-                                                  key: ValueKey(
-                                                    'pin:${ch.key}',
+                child: StripRows(
+                  empty: _emptyRows,
+                  child: Stack(
+                    children: [
+                      Column(
+                        children: [
+                          if (!widget.embedded && !widget.personalMix)
+                            MixerToolbar(
+                              controller: controller,
+                              actions: _bar,
+                              onHome: widget.onHome,
+                              compact:
+                                  constraints.maxWidth <
+                                  AppDesign.compactToolbarBreakpoint,
+                            ),
+                          if (meters == MeterBarPlace.top)
+                            MeterBar(controller: controller),
+                          if (buttonRow > 0) buttonStrip(Axis.horizontal),
+                          Expanded(
+                            child: withPanel(
+                              !widget.personalMix &&
+                                      controller.store.engine.strips.isEmpty &&
+                                      !editing
+                                  ? Row(
+                                      children: [
+                                        Expanded(child: emptyState()),
+                                        if (widget.sideToolbar != null) rail(),
+                                      ],
+                                    )
+                                  : Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        if (showSide && layout.railLeft) rail(),
+                                        if (showColumn && layout.railLeft)
+                                          buttonStrip(Axis.vertical),
+                                        Expanded(
+                                          child: Listener(
+                                            key: _strips,
+                                            onPointerDown: !editing
+                                                ? null
+                                                : (event) {
+                                                    _gestures.finger(event);
+                                                    if (event.kind ==
+                                                        PointerDeviceKind
+                                                            .mouse) {
+                                                      _gestures.press(
+                                                        context,
+                                                        event,
+                                                        _dragScroll,
+                                                        axis: Axis.horizontal,
+                                                      );
+                                                    }
+                                                  },
+                                            onPointerPanZoomUpdate: editing
+                                                ? _gestures.trackpad
+                                                : null,
+                                            onPointerPanZoomEnd: editing
+                                                ? _gestures.trackpadEnd
+                                                : null,
+                                            child: Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.stretch,
+                                              children: [
+                                                if (layout.masterLeft &&
+                                                    hasMain)
+                                                  master(),
+                                                for (final ch in pinned)
+                                                  SizedBox(
+                                                    key: ValueKey(
+                                                      'pin:${ch.key}',
+                                                    ),
+                                                    width: stripWidth,
+                                                    child: held(
+                                                      'pin:${ch.key}',
+                                                      strip(ch),
+                                                    ),
                                                   ),
-                                                  width: stripWidth,
-                                                  child: held(
-                                                    'pin:${ch.key}',
-                                                    strip(ch),
-                                                  ),
+                                                Expanded(
+                                                  child: arrangement != null
+                                                      ? StripNames(
+                                                          fit: _names,
+                                                          child: OwnPage(
+                                                            key: _ownKey(
+                                                              page.id,
+                                                            ),
+                                                            controller:
+                                                                controller,
+                                                            gestures: _gestures,
+                                                            layout: arrangement,
+                                                            body: _body,
+                                                            panel: _panel,
+                                                            strip:
+                                                                (
+                                                                  ch, {
+                                                                  required plain,
+                                                                }) => plain
+                                                                ? newStrip(
+                                                                    ch,
+                                                                    plain: true,
+                                                                  )
+                                                                : strip(ch),
+                                                            open: (ch, tab) =>
+                                                                _open(ch, tab),
+                                                          ),
+                                                        )
+                                                      : (editing
+                                                                    ? pageChannels
+                                                                    : channels)
+                                                                .isEmpty &&
+                                                            (editing ||
+                                                                pinned.isEmpty)
+                                                      ? emptyState()
+                                                      : list(),
                                                 ),
-                                              Expanded(
-                                                child: arrangement != null
-                                                    ? StripNames(
-                                                        fit: _names,
-                                                        child: OwnPage(
-                                                          key: _ownKey(page.id),
-                                                          controller:
-                                                              controller,
-                                                          gestures: _gestures,
-                                                          layout: arrangement,
-                                                          body: _body,
-                                                          panel: _panel,
-                                                          strip:
-                                                              (
-                                                                ch, {
-                                                                required plain,
-                                                              }) => plain
-                                                              ? newStrip(
-                                                                  ch,
-                                                                  plain: true,
-                                                                )
-                                                              : strip(ch),
-                                                          open: (ch, tab) =>
-                                                              _open(ch, tab),
-                                                        ),
-                                                      )
-                                                    : (editing
-                                                                  ? pageChannels
-                                                                  : channels)
-                                                              .isEmpty &&
-                                                          (editing ||
-                                                              pinned.isEmpty)
-                                                    ? emptyState()
-                                                    : list(),
-                                              ),
-                                              if (!layout.masterLeft && hasMain)
-                                                master(),
-                                            ],
+                                                if (!layout.masterLeft &&
+                                                    hasMain)
+                                                  master(),
+                                              ],
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                      if (showColumn && !layout.railLeft)
-                                        buttonStrip(Axis.vertical),
-                                      if (showSide && !layout.railLeft) rail(),
-                                    ],
-                                  ),
-                          ),
-                        ),
-                        if (meters == MeterBarPlace.bottom)
-                          MeterBar(controller: controller),
-                        // The system gesture area belongs to no channel.
-                        if (bottomInset > 0)
-                          SizedBox(
-                            width: double.infinity,
-                            height: bottomInset,
-                            child: ColoredBox(
-                              color: ConsolePalette.of(context).page,
+                                        if (showColumn && !layout.railLeft)
+                                          buttonStrip(Axis.vertical),
+                                        if (showSide && !layout.railLeft)
+                                          rail(),
+                                      ],
+                                    ),
                             ),
                           ),
-                      ],
-                    ),
-                    if (editing)
-                      Positioned.fill(child: LayoutGhostLayer(_gestures)),
-                  ],
+                          if (meters == MeterBarPlace.bottom)
+                            MeterBar(controller: controller),
+                          // The system gesture area belongs to no channel.
+                          if (bottomInset > 0)
+                            SizedBox(
+                              width: double.infinity,
+                              height: bottomInset,
+                              child: ColoredBox(
+                                color: ConsolePalette.of(context).page,
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (editing)
+                        Positioned.fill(child: LayoutGhostLayer(_gestures)),
+                    ],
+                  ),
                 ),
               );
             },
