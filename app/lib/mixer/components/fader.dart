@@ -453,7 +453,13 @@ class _MixerFaderState extends State<MixerFader> {
           foregroundDecoration: widget.framed
               ? MixerPanel.outline(palette, selected: ch.selected || _held)
               : null,
-          child: RepaintBoundary(
+          // A tap beside the cap selects. The cap takes its own touches, and a
+          // swipe goes to what scrolls.
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: level.isFinite && native == null ? widget.onSelect : null,
+            child: RepaintBoundary(
             child: Stack(
               clipBehavior: Clip.none,
               children: [
@@ -685,7 +691,7 @@ class _MixerFaderState extends State<MixerFader> {
                     ),
               ],
             ),
-          ),
+          ),),
         ),
       ),);
       if (native == null) return track;
