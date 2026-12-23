@@ -776,7 +776,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         !widget.store.engine.connected) {
       return;
     }
-    final asked = role.isEmpty || _personalMix.active || !_choosingRole;
+    final asked = role.isEmpty || _personalMix.active || !_roleOpen;
     if (!asked && role != 'front') {
       final choice = _personalMix.choices
           .where((choice) => choice.id == role)
@@ -2250,6 +2250,24 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   bool _openingMix = false;
   void _openOnlyMix() {
+    // Without a mix of its own there is nothing to ask a musician.
+    bool none() =>
+        !_personalMix.active &&
+        _choosingRole &&
+        _hostRole == null &&
+        widget.api is RemoteHost &&
+        widget.store.engine.clientPolicy?.role == 'musician' &&
+        _personalMix.none;
+    if (!_openingMix && none()) {
+      _openingMix = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _openingMix = false;
+        if (mounted && none()) {
+          setState(() => _frontOfHouseRun = _conn.connectionRun);
+        }
+      });
+      return;
+    }
     bool only() =>
         !_personalMix.active &&
         _choosingRole &&
@@ -2266,8 +2284,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     });
   }
 
-  bool get _choosingRole =>
+  /// Whether nobody has said in this connection how this device mixes.
+  bool get _roleOpen =>
       _tab == AppTab.mixer && _frontOfHouseRun != _conn.connectionRun;
+
+  /// One that only looks at the mixer is not asked before it has access.
+  bool get _choosingRole =>
+      _roleOpen &&
+      (widget.api is! RemoteHost ||
+          widget.store.engine.clientPolicy?.viewOnly != true);
 
   void _leaveRoleChoice() => widget.api is RemoteHost
       ? unawaited(_leaveServer())
