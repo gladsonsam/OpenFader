@@ -367,16 +367,35 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   }
 
   @override
-  void protect(Set<String> keys, Object captured) {
-    final selected = show;
-    if (selected == null || !validateActionContext(captured)) return;
+  Object? get protectedShow => switch (show) {
+        final name? => (name: name, mixer: _mixer),
+        null => null,
+      };
+
+  @override
+  void protect(Map<String, bool> changes, Object show) {
+    if (isDisposed || show is! ({String name, Object mixer})) return;
+    if (show.mixer != _mixer) {
+      return _tell('The connection changed. Nothing was saved.');
+    }
+    if (!engine.shows.containsKey(show.name)) {
+      return _tell('“${show.name}” is gone. Nothing was saved.');
+    }
+    if (!_canRun) return _tell('The library is busy. Nothing was saved.');
+    final before = engine.protectedStrips[show.name] ?? const <String>{};
+    final keys = {
+      ...before.where((key) => changes[key] != false),
+      for (final MapEntry(:key, value: on) in changes.entries)
+        if (on) key,
+    };
+    if (keys.length == before.length && keys.containsAll(before)) return;
     final here = {for (final strip in engine.strips) strip.key};
     unawaited(_mutate(
-        LocalLibraryAction.protect(selected, [
+        LocalLibraryAction.protect(show.name, [
           for (final strip in engine.strips)
             if (keys.contains(strip.key)) strip.key,
           // Those of another mixer stay in the show.
-          for (final key in engine.protectedStrips[selected] ?? const <String>{})
+          for (final key in keys)
             if (!here.contains(key)) key,
         ])));
   }
