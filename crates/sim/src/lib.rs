@@ -8,8 +8,8 @@
 //! | 0..32   | ch     | in    | Ch 1-32   | CH01.. (per preset) | green 2 |
 //! | 32..40  | mix    | bus   | Mix 1-8   | BUS1.. / preset     | cyan 6 |
 //! | 40..56  | ch2    | in    | Ch 33-48  | CH33..CH48 (spares) | green 2 |
-//! | 56..60  | fxret  | ret   | FxRet 1-4 | FXR1..FXR4          | cyan 6 |
-//! | 60..64  | fxsnd  | fxsnd | FxSnd 1-4 | FXS1..FXS4          | blue 4 |
+//! | 56..60  | fxret  | ret   | FX returns 1-4 | FXR1..FXR4          | cyan 6 |
+//! | 60..64  | fxsnd  | fxsnd | FX sends 1-4 | FXS1..FXS4          | blue 4 |
 //! | 64..72  | mtx    | mtx   | Mtx 1-8   | MTX1..MTX8          | mag 11 |
 //! | 72..73  | main   | main  | Main LR   | MAIN                | mag 11 |
 //! | 73..79  | dca    | dca   | VCA 1-6   | VCA1..VCA6          | red 0 |
@@ -93,19 +93,19 @@ pub const SIM_TOPOLOGY: [StripFamily; 9] = [
     StripFamily {
         key: "fxret",
         kind: StripKind::Ret,
-        label: "FxRet 1-4",
+        label: "FX returns 1-4",
         first: 56,
         count: SIM_RETS,
-        name_prefix: "FxRet",
+        name_prefix: "FX",
         color_default: 6,
     },
     StripFamily {
         key: "fxsnd",
         kind: StripKind::FxSnd,
-        label: "FxSnd 1-4",
+        label: "FX sends 1-4",
         first: 60,
         count: SIM_FXSNDS,
-        name_prefix: "FxSnd",
+        name_prefix: "FX send",
         color_default: 4,
     },
     StripFamily {

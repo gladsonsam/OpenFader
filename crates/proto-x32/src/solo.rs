@@ -200,7 +200,7 @@ pub fn solo_target(index: u8) -> anyhow::Result<(String, String)> {
         }
         41..=48 => {
             let n = index - 40;
-            (format!("fxrtn/{n:02}"), format!("FxRtn {n:02}"))
+            (format!("fxrtn/{n:02}"), format!("FX {n}"))
         }
         49..=64 => {
             let n = index - 48;

@@ -177,7 +177,7 @@ pub struct StripFamily {
     pub first: usize,
     /// Strip count in this family.
     pub count: usize,
-    /// Name prefix for default scribbles (`Ch`, `FxRet`, `Mix`, `Grp`, `FxSnd`, `Mtx`, `Main`, `DCA`).
+    /// Name prefix for default scribbles (`Ch`, `FX`, `Mix`, `Grp`, `FX send`, `Mtx`, `Main`, `DCA`).
     pub name_prefix: &'static str,
     /// Default desk channel colour (0..=15 enum, bank colour).
     pub color_default: u8,
