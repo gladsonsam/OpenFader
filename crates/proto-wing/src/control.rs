@@ -267,11 +267,10 @@ impl WingDriver {
         );
         if matches!(param, "name" | "color") && self.follows_source(strip).await? {
             // A recall restores the source and the link, which decide this.
-            ensure!(
-                self.write_rounds(&session) > 1,
-                "This {param} follows the source. Change it there, or turn off Follow source name."
-            );
-            return Ok(());
+            if self.write_rounds(&session) > 1 {
+                return Ok(());
+            }
+            return self.stop_following(&session, strip, param, &value).await;
         }
         let arg = m.encode(value.clone())?;
         for (id, wanted) in expected {
@@ -295,19 +294,67 @@ impl WingDriver {
         if rounds == 1 || matches!(param, "fader" | "mute") {
             return session.send(&m.path, vec![arg]).await;
         }
-        let before = self.read(&m).await?;
-        if same_step(&before, &value) {
+        self.write_confirmed(&session, &m, &value, rounds).await
+    }
+    /// Send a value until a read shows that it arrived.
+    async fn write_confirmed(
+        &self,
+        session: &openfader_transport::OscSession,
+        m: &Mapping,
+        value: &ParamValue,
+        rounds: usize,
+    ) -> anyhow::Result<()> {
+        let arg = m.encode(value.clone())?;
+        let before = self.read(m).await?;
+        if same_step(&before, value) {
             return Ok(());
         }
         for _ in 0..rounds {
             session.send(&m.path, vec![arg.clone()]).await?;
             // The mixer rounds to its own steps, so any other value than the
             // one before the write shows that it arrived.
-            if self.read(&m).await? != before {
+            if self.read(m).await? != before {
                 return Ok(());
             }
         }
         anyhow::bail!("the mixer did not take this setting")
+    }
+    /// Give a strip that follows its source a name or color of its own. It
+    /// keeps the rest of what it shows, and the source stays as it is. The
+    /// link goes off last, so nothing changes until all of it has arrived.
+    async fn stop_following(
+        &self,
+        session: &openfader_transport::OscSession,
+        strip: StripId,
+        param: &str,
+        value: &ParamValue,
+    ) -> anyhow::Result<()> {
+        const ROUNDS: usize = 3;
+        let other = if param == "name" { "color" } else { "name" };
+        let shown = mapping::shown(strip, other).context("WING: no shown name")?;
+        let icon = |leaf: &str| -> anyhow::Result<Mapping> {
+            Ok(Mapping {
+                path: format!("{}/{leaf}", root(strip)?.0),
+                kind: WireKind::Int(0, 999),
+                model: None,
+            })
+        };
+        let shown_icon = icon("$icon")?;
+        let (look, picture) = futures::join!(self.read(&shown), self.read(&shown_icon));
+        self.write_confirmed(session, &mapping(strip, param)?, value, ROUNDS)
+            .await?;
+        // What cannot be read must not keep the strip from getting its name.
+        if let Ok(look) = look {
+            self.write_confirmed(session, &mapping(strip, other)?, &look, ROUNDS)
+                .await?;
+        }
+        if let Ok(picture) = picture {
+            self.write_confirmed(session, &icon("icon")?, &picture, ROUNDS)
+                .await?;
+        }
+        let link = mapping(strip, source::LINK)?;
+        self.write_confirmed(session, &link, &ParamValue::Bool(false), ROUNDS)
+            .await
     }
     /// How often a write may go out. Only a recall confirms and repeats them:
     /// a hand on a control sends the next value anyway.

@@ -106,7 +106,8 @@ fn split(param: &str) -> Option<(bool, &str)> {
     .then_some((gate, leaf))
 }
 
-pub fn is_sidechain(param: &str) -> bool {
+/// Only the page of the gate or the compressor shows these.
+pub fn loads_later(param: &str) -> bool {
     split(param).is_some()
 }
 

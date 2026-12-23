@@ -71,7 +71,8 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         "wing:delay_unit" => &["wing:delay_value", "wing:delay_state"],
         "wing:delay_value" | "delay_on" => &["wing:delay_state"],
         "source_select" | "source_a" | "source_b" | "wing:source_auto" => &["source_select", "source", "gain", "phantom", "wing:source_mode", "wing:source_mode_writable", "wing:input_mode", "wing:source_name", "wing:source_color", "wing:source_mute", "name", "color"],
-        "wing:source_link" => &["name", "color"], "wing:source_name" => &["name"], "wing:source_color" => &["color"],
+        "wing:source_link" => &["name", "color"], "name" => &["wing:source_link", "color"], "color" => &["wing:source_link", "name"],
+        "wing:source_name" => &["name"], "wing:source_color" => &["color"],
         "wing:source_mode" => &["wing:input_mode", "wing:source_mode_writable"],
         "lr_assign" => &["send25_on"], "send25_on" => &["lr_assign"], _ => &[],
     } }
