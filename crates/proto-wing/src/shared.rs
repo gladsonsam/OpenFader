@@ -11,11 +11,12 @@ use openfader_core::{
     shared_controls::{log_law, Desk, MonitorPage, Part, Setting},
 };
 use openfader_transport::OscSession;
-use rosc::OscType;
+use rosc::{OscMessage, OscType};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     sync::{atomic::Ordering, Arc, Mutex},
+    time::Instant,
 };
 
 /// A setting, by any of its native names. Firmware versions differ.
@@ -67,6 +68,8 @@ const GROUPS: &[Group] = &[
         OSCILLATOR,
     ),
 ];
+
+const ROOTS: [&str; 2] = ["/cfg/", "/io/in/OSC/"];
 
 /// Where talkback goes: a switch for each strip, by the family of its key.
 const DESTINATIONS: [(&str, &str, &str, usize); 3] = [
@@ -274,6 +277,21 @@ pub fn monitor_page() -> MonitorPage {
 }
 
 impl WingDriver {
+    /// Follow what the mixer reports by itself.
+    pub(crate) fn note_shared(&self) -> impl Fn(Instant, &OscMessage) + Send + 'static {
+        let (shared, defs) = (self.shared.clone(), self.shared_defs.clone());
+        move |at, msg| {
+            if !ROOTS.iter().any(|root| msg.addr.starts_with(root)) || !shared.knows(&msg.addr) {
+                return;
+            }
+            let def = defs.lock().unwrap().get(&msg.addr).cloned();
+            let value = def.and_then(|def| number(&def, &value_of(&def, msg).ok()?).ok());
+            if let Some(value) = value {
+                shared.note(&msg.addr, value, at);
+            }
+        }
+    }
+
     /// Turn off talkback if it was turned on from here.
     pub(crate) async fn stop_signals(&self) {
         if let Ok(session) = self.session() {

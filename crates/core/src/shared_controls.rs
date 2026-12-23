@@ -254,6 +254,16 @@ impl State {
         }
     }
 
+    /// A signal is turned on from here.
+    fn start(&mut self, path: &str) {
+        self.forget_started(path);
+        self.started.push(Started {
+            mixer: self.mixer.clone(),
+            path: path.into(),
+            generation: Some(self.generation),
+        });
+    }
+
     fn forget_started(&mut self, path: &str) {
         let mixer = self.mixer.clone();
         self.started.retain(|s| s.mixer != mixer || s.path != path);
@@ -438,13 +448,7 @@ impl SharedControls {
             );
             if setting.is_signal() && value != 0. {
                 // Before the change, so that a lost answer turns it off as well.
-                let mixer = state.mixer.clone();
-                state.forget_started(path);
-                state.started.push(Started {
-                    mixer,
-                    path: path.into(),
-                    generation: Some(generation),
-                });
+                state.start(path);
             }
             let revision = state.next();
             for entry in state.entries.iter_mut().filter(|e| e.setting.path == path) {
@@ -467,6 +471,10 @@ impl SharedControls {
             }
         };
         state.observe(path, read, Instant::now());
+        if setting.is_signal() && value != 0. {
+            // An older answer may have come in meanwhile and said that it is off.
+            state.start(path);
+        }
         let revision = state.next();
         let entry = state.find(&setting);
         let entry = entry.ok_or_else(|| anyhow::anyhow!("Connection changed"))?;

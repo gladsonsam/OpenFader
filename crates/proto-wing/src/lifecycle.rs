@@ -175,6 +175,7 @@ impl WingDriver {
         let firmware = info.firmware.clone();
         let gate_scales = crate::gain_reduction::GateScales::default();
         let reported_gates = gate_scales.clone();
+        let note_shared = self.note_shared();
         let updates = tokio::spawn(async move {
             let told = told_by_address(&firmware);
             loop {
@@ -184,6 +185,7 @@ impl WingDriver {
                     Err(_) => break,
                 };
                 reported_gates.note(&msg);
+                note_shared(at, &msg);
                 for (strip, id, m) in told.get(&msg.addr).into_iter().flatten() {
                     if let Ok(value) = m.decode(&msg) {
                         *last_control.lock().unwrap() = Some(at);
