@@ -105,6 +105,7 @@ import 'fx_store.dart';
 import 'join_host_store.dart';
 import 'debug_store.dart';
 import 'console_controls_store.dart';
+import 'stop_over_dialogs.dart';
 import 'undo_keys.dart';
 
 /// Takes the place of a last view without a movement.
@@ -2200,34 +2201,38 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final plugins = _plugins;
     if (plugins == null) return screen;
     final recorderHasKey = RecorderPage.hasStopKey(context);
-    return ListenableBuilder(
-      // Every change of the personal mix comes with one of the connection or a
-      // rebuild of the shell.
-      listenable: Listenable.merge([plugins.live, _mixer, _conn]),
-      child: Expanded(child: screen),
-      builder: (context, screen) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (plugins.live.value &&
-              !_toolbarOpen &&
-              !(recorderHasKey && _recorderOpen))
-            Material(
-              key: const ValueKey('stop live inserts'),
-              color: ConsolePalette.of(context).background,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppDesign.spaceMd,
-                  AppDesign.spaceSm,
-                  AppDesign.spaceMd,
-                  0,
+    return StopOverDialogs(
+      live: plugins.live,
+      stopKey: plugins.stopKey,
+      child: ListenableBuilder(
+        // Every change of the personal mix comes with one of the connection or a
+        // rebuild of the shell.
+        listenable: Listenable.merge([plugins.live, _mixer, _conn]),
+        child: Expanded(child: screen),
+        builder: (context, screen) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (plugins.live.value &&
+                !_toolbarOpen &&
+                !(recorderHasKey && _recorderOpen))
+              Material(
+                key: const ValueKey('stop live inserts'),
+                color: ConsolePalette.of(context).background,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppDesign.spaceMd,
+                    AppDesign.spaceSm,
+                    AppDesign.spaceMd,
+                    0,
+                  ),
+                  child: plugins.stopBar(),
                 ),
-                child: plugins.stopBar(),
-              ),
-            )
-          else
-            const SizedBox.shrink(key: ValueKey('stop live inserts')),
-          screen!,
-        ],
+              )
+            else
+              const SizedBox.shrink(key: ValueKey('stop live inserts')),
+            screen!,
+          ],
+        ),
       ),
     );
   }
@@ -2243,10 +2248,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       !_personalMix.active &&
       !_choosingRole &&
       _tab != AppTab.recorder &&
-      (_tab != AppTab.mixer ||
-          !_mixer.edit.active &&
-              !_mixer.choice.active &&
-              (_lastView == null || !_needsMixer(_tab)));
+      // Other keys take the place of the toolbar then, on every page.
+      !_mixer.edit.active &&
+      !_mixer.choice.active &&
+      (_tab != AppTab.mixer || _lastView == null || !_needsMixer(_tab));
 
   Widget _screen(BuildContext context) {
     final store = widget.store;
@@ -2842,7 +2847,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             if (_monitor.offered) OscillatorStopKey(_monitor),
           ],
         ),
-        alert: _plugins?.live.value == true ? _plugins?.stopKey() : null,
+        alert: _toolbarOpen && _plugins?.live.value == true
+            ? _plugins?.stopKey()
+            : null,
         compact: compact,
         actions: _barActions(context),
         onHome: () =>

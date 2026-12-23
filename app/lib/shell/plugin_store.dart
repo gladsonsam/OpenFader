@@ -11,11 +11,12 @@ import 'live_insert_store.dart';
 /// Reads and changes the plugins on the audio host, over the connection of
 /// the recorder. It owns no timer: the loop of the shell calls [tick].
 class ShellPluginStore extends PluginStore {
-  ShellPluginStore(this._host, this._recorder);
+  ShellPluginStore(this._host, this._recorder, {required bool owner})
+    : inserts = ShellLiveInserts(_host, _recorder, owner);
   final HostTransport _host;
   final RecorderStore _recorder;
   @override
-  late final ShellLiveInserts inserts = ShellLiveInserts(_host, _recorder);
+  final ShellLiveInserts inserts;
 
   /// While a plugin screen is open, and otherwise.
   static const _often = Duration(milliseconds: 400);

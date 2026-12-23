@@ -16,9 +16,11 @@ class _NoAnswer extends PluginFailure {
 /// Live inserts over the connection of the recorder. Its commands do not go
 /// through the queue of the recorder, and "all off" through none at all.
 class ShellLiveInserts extends LiveInserts {
-  ShellLiveInserts(this._host, this._recorder);
+  /// [_owner] is false in a further window of an app that runs already.
+  ShellLiveInserts(this._host, this._recorder, this._owner);
   final HostTransport _host;
   final RecorderStore _recorder;
+  final bool _owner;
 
   /// The service can outlive the app. Once in the life of this program, and
   /// only on the computer of the service, what was left on is turned off.
@@ -33,6 +35,9 @@ class ShellLiveInserts extends LiveInserts {
   /// Opening the interface alone may take 30 s.
   static const _startLimit = Duration(seconds: 60);
   static const _answerLimit = Duration(seconds: 20);
+
+  /// They are off long before that; only the answer can wait for others.
+  static const _offLimit = Duration(seconds: 6);
   static const _levelPause = Duration(milliseconds: 50);
 
   final _random = Random.secure();
@@ -59,7 +64,7 @@ class ShellLiveInserts extends LiveInserts {
   int? _levelSent;
   bool _sending = false;
 
-  bool get _mayShow => !_host.supportsAdministration || _cleared;
+  bool get _mayShow => !_owner || !_host.supportsAdministration || _cleared;
 
   @override
   LiveInsertState? get state => _mayShow ? _state : null;
@@ -111,13 +116,12 @@ class ShellLiveInserts extends LiveInserts {
   /// at any time, also of those somebody else turned on.
   void tick({required bool watched}) {
     if (_disposed) return;
-    if (!_mayShow) {
-      if (!_clearing &&
-          (!_sinceCleared.isRunning || _sinceCleared.elapsed >= _seldom)) {
-        unawaited(_clear());
-      }
-      return;
+    if (!_mayShow &&
+        !_clearing &&
+        (!_sinceCleared.isRunning || _sinceCleared.elapsed >= _seldom)) {
+      unawaited(_clear());
     }
+    // Also before that has worked: what is on needs the key to stop it.
     if (_reading > 0) return;
     final wait = watched && active
         ? _often
@@ -134,8 +138,9 @@ class ShellLiveInserts extends LiveInserts {
       // Any answer will do: the service acts before it answers.
       await _request('inserts_off', const {}, _answerLimit);
       _cleared = true;
+      _notify();
     } catch (_) {
-      // Tried again. Nothing about live inserts is shown before.
+      // Tried again. Until then there is the key to stop them, and no more.
     } finally {
       _clearing = false;
       _sinceCleared
@@ -157,8 +162,11 @@ class ShellLiveInserts extends LiveInserts {
     try {
       final answer = await _host.recorderRequest('state');
       if (_disposed || number < _shown) return false;
+      final next = LiveInsertState.read(answer['inserts']);
+      // An error in place of the state does not mean that nothing is on.
+      if (next == null && answer['input_mode'] == null) return false;
       _shown = number;
-      _take(LiveInsertState.read(answer['inserts']));
+      _take(next);
       return true;
     } catch (_) {
       // What was on is still shown, with the way to turn it off.
@@ -345,7 +353,7 @@ class ShellLiveInserts extends LiveInserts {
     _waiting.clear();
     _moving.clear();
     try {
-      await _command('inserts_off', const {});
+      await _command('inserts_off', const {}, _offLimit);
     } on _NoAnswer {
       _uncertain = true;
       _notify();

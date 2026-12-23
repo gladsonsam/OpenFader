@@ -33,6 +33,8 @@ const GRACE: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_millis(100);
 /// An audio thread that does not stop in this time is stuck in a plugin.
 const STUCK: Duration = Duration::from_secs(2);
+/// Time for the window system to answer at the start.
+const STARTING: Duration = Duration::from_secs(20);
 const LONGEST_LINE: u64 = 4 << 20;
 
 /// The real stdin and stdout. Afterwards plugins find nothing at the one, and
@@ -349,6 +351,14 @@ struct Host {
 pub fn run(loader: Loader) -> ! {
     crash_silently();
     link::clean_left_overs();
+    // Nobody notices that the parent is gone before the event loop is there.
+    // Should the window system not answer, this process must not stay.
+    let (ready, waited) = mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if waited.recv_timeout(STARTING) == Err(mpsc::RecvTimeoutError::Timeout) {
+            end(1)
+        }
+    });
     let started = take_stdio().and_then(|io| Ok((io, EventLoop::new()?)));
     let ((input, output), (mut events, poker)) = match started {
         Ok(parts) => parts,
@@ -357,6 +367,7 @@ pub fn run(loader: Loader) -> ! {
             end(1)
         }
     };
+    drop(ready);
     let (sender, requests) = mpsc::channel();
     std::thread::spawn(move || {
         read_lines(input, |line| {

@@ -1884,7 +1884,10 @@ async fn worker_with_config(
                             };
                             inserts["available"] = json!(refusal.is_none());
                             inserts["reason"] = json!(refusal);
-                            inserts["pending"] = json!(arming);
+                            // Every client keeps the way to turn them off while
+                            // the helper has not said whether one is on.
+                            let unknown = insert_client.is_some() && insert_status.is_none();
+                            inserts["pending"] = json!(arming || unknown);
                             o.insert("inserts".into(), inserts);
                             o.insert("monitor_config_error".into(), json!(monitor_config_error));
                             o.insert("disk_free_bytes".into(), json!(disk_free_bytes));

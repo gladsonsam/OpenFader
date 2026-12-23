@@ -80,7 +80,7 @@ class LiveInsertState {
   final bool available;
   final String? reason;
 
-  /// One is being turned on.
+  /// One is being turned on, or the host cannot tell whether one is on.
   final bool pending;
 
   /// Why all of them ended.
