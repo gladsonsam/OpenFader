@@ -1,0 +1,22 @@
+//! Audio plugins in processes of their own.
+//!
+//! `openfader-plugin-host` loads plugins and runs one chain per process.
+//! The process that owns the audio exchanges blocks with it through [`link`].
+//! A plugin that crashes or hangs therefore takes down one chain only.
+#![cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+
+pub mod fallback;
+pub mod link;
+pub mod model;
+pub mod protocol;
+
+#[cfg(feature = "host")]
+pub mod chain;
+#[cfg(feature = "host")]
+pub mod format;
+#[cfg(feature = "host")]
+pub mod host;
+#[cfg(feature = "host")]
+pub mod render;
+#[cfg(feature = "host")]
+pub mod scan;
