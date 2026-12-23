@@ -299,7 +299,7 @@ pub struct StoredRoute {
 }
 
 /// Outcome of a serialized library commit (see
-/// [`Engine::commit_locked`]): memory was swapped in both cases —
+/// [`Engine::commit_with_capture_guard`]): memory was swapped in both cases —
 /// committed durably, or renamed-but-unproven. Callers publish success
 /// frames only on `Committed`.
 pub(super) enum CommitDisposition {

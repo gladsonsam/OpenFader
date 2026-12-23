@@ -21,8 +21,8 @@
 //!   any other load failure.
 //! - Commits are atomic: build the candidate, validate it, write a sibling
 //!   temp file (`create_new` + `write_all` + `flush` + `sync_all`), rename
-//!   it over the library, sync the directory where supported — and only
-//!   then swap the in-memory libraries and publish success. Pre-replace
+//!   it over the library and swap the in-memory libraries, sync the
+//!   directory where supported — and only then publish success. Pre-replace
 //!   failures preserve disk and memory; a post-replace directory-sync/stat
 //!   failure swaps memory (the rename landed) but latches `uncertain` and
 //!   blocks further writes: never a silent rollback, never a silent reset.
@@ -222,6 +222,7 @@ pub fn load_library(data_dir: Option<&Path>) -> LoadOutcome {
     let Some(path) = library_file(data_dir) else {
         return empty(LibraryMode::Memory);
     };
+    data_dir.into_iter().for_each(remove_left_over);
     let fail = |error: String| LoadOutcome {
         numbered: HashMap::new(),
         shows: Vec::new(),
@@ -1661,15 +1662,116 @@ pub enum CommitResult {
     Uncertain { error: String },
 }
 
-/// Atomic durable commit of a validated candidate (device mode only;
-/// memory mode swaps without I/O). Pre-replace failures return `Err` with
-/// disk and memory untouched.
-pub fn commit_file(
+/// A complete library beside the current one, not in use yet. Dropped before
+/// `replace`, it removes its file.
+pub struct PreparedFile {
+    temp: Option<PathBuf>,
+    target: PathBuf,
+}
+
+/// Remove a temp file. Returns what to add to an error message.
+fn remove_temp(temp: &Path) -> String {
+    match std::fs::remove_file(temp) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            format!("; temp cleanup {} failed: {e}", temp.display())
+        }
+        _ => String::new(),
+    }
+}
+
+impl Drop for PreparedFile {
+    fn drop(&mut self) {
+        if let Some(temp) = self.temp.take() {
+            let failed = remove_temp(&temp);
+            if !failed.is_empty() {
+                openfader_core::diagnostic!("engine: library not saved{failed}");
+            }
+        }
+    }
+}
+
+impl PreparedFile {
+    /// Put the file in the place of the library. This only renames it. On an
+    /// error the library is untouched.
+    pub fn replace(&mut self) -> Result<(), String> {
+        let Some(temp) = self.temp.take() else {
+            return Err("library already saved".to_string());
+        };
+        std::fs::rename(&temp, &self.target).map_err(|e| {
+            let tail = remove_temp(&temp);
+            format!(
+                "library rename {} -> {} failed: {e}{tail}",
+                temp.display(),
+                self.target.display()
+            )
+        })
+    }
+
+    /// Make the replaced library durable.
+    pub fn confirm(&self) -> CommitResult {
+        let dir = self.target.parent().unwrap_or(Path::new("."));
+        if let Err(e) = sync_dir(dir) {
+            return CommitResult::Uncertain {
+                error: format!("library dir sync {} failed: {e}", dir.display()),
+            };
+        }
+        match std::fs::metadata(&self.target) {
+            Ok(_) => CommitResult::Committed,
+            Err(e) => CommitResult::Uncertain {
+                error: format!("library stat {} failed: {e}", self.target.display()),
+            },
+        }
+    }
+}
+
+/// How old an unfinished file has to be before it counts as left over. A
+/// running save is over long before.
+const LEFT_OVER: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// Remove the unfinished files of saves that never ended, for example when
+/// the app was closed. Others keep theirs: the name has to be exactly one
+/// that `prepare_file` gives.
+fn remove_left_over(dir: &Path) {
+    let ours = |name: &str| {
+        let Some(rest) = name
+            .strip_prefix('.')
+            .and_then(|name| name.strip_prefix(LIBRARY_FILE_NAME))
+            .and_then(|name| name.strip_prefix(".tmp-"))
+        else {
+            return false;
+        };
+        let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        rest.split('-').count() == 3 && rest.split('-').all(number)
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_str().is_some_and(ours) {
+            continue;
+        }
+        let old = entry.metadata().is_ok_and(|file| {
+            let age = file.modified().ok().and_then(|at| at.elapsed().ok());
+            file.is_file() && age.is_some_and(|age| age > LEFT_OVER)
+        });
+        if old {
+            let failed = remove_temp(&entry.path());
+            if !failed.is_empty() {
+                openfader_core::diagnostic!("engine: old file kept{failed}");
+            }
+        }
+    }
+}
+
+/// Validate a candidate and write it to a synced file beside the library
+/// (device mode only; memory mode swaps without I/O). On an error disk and
+/// memory are untouched.
+pub fn prepare_file(
     data_dir: &Path,
     numbered: &HashMap<u16, StoredScene>,
     shows: &[Show],
     temp_id: u64,
-) -> Result<CommitResult, String> {
+) -> Result<PreparedFile, String> {
     validate_candidate(numbered, shows)?;
     let doc = build_library_doc(numbered, shows);
     let bytes =
@@ -1686,7 +1788,6 @@ pub fn commit_file(
             data_dir.display()
         ));
     }
-    let target = data_dir.join(LIBRARY_FILE_NAME);
     let mut temp_path: Option<PathBuf> = None;
     for attempt in 0..8u64 {
         let candidate = data_dir.join(format!(
@@ -1714,14 +1815,6 @@ pub fn commit_file(
     let Some(temp) = temp_path else {
         return Err("library temp file not creatable (name collision)".to_string());
     };
-    let remove_temp = |temp: &Path| {
-        if let Err(e) = std::fs::remove_file(temp) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                return format!("; temp cleanup {} failed: {e}", temp.display());
-            }
-        }
-        String::new()
-    };
     if let Err(e) = (|| -> std::io::Result<()> {
         use std::io::Write as _;
         let mut f = std::fs::OpenOptions::new().write(true).open(&temp)?;
@@ -1736,25 +1829,10 @@ pub fn commit_file(
             temp.display()
         ));
     }
-    if let Err(e) = std::fs::rename(&temp, &target) {
-        let tail = remove_temp(&temp);
-        return Err(format!(
-            "library rename {} -> {} failed: {e}{tail}",
-            temp.display(),
-            target.display()
-        ));
-    }
-    if let Err(e) = sync_dir(data_dir) {
-        return Ok(CommitResult::Uncertain {
-            error: format!("library dir sync {} failed: {e}", data_dir.display()),
-        });
-    }
-    match std::fs::metadata(&target) {
-        Ok(_) => Ok(CommitResult::Committed),
-        Err(e) => Ok(CommitResult::Uncertain {
-            error: format!("library stat {} failed: {e}", target.display()),
-        }),
-    }
+    Ok(PreparedFile {
+        temp: Some(temp),
+        target: data_dir.join(LIBRARY_FILE_NAME),
+    })
 }
 
 #[cfg(unix)]
