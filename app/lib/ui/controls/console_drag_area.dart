@@ -1,7 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
-/// Changes a value by dragging along one [axis], without taking a swipe that
+/// Changes a value by dragging sideways, without taking a swipe that
 /// was meant for something else. Where the page behind it scrolls along the
 /// same axis, a finger that moves at once scrolls the page; one that rests
 /// for a moment first changes the value. Where the page cannot follow, the
@@ -14,7 +14,6 @@ class ConsoleDragArea extends StatefulWidget {
   /// A drag that the system takes away this soon was meant for the system.
   static const taken = Duration(seconds: 1);
 
-  final Axis axis;
   final GestureDragStartCallback? onStart;
   final GestureDragUpdateCallback? onUpdate;
   final GestureDragEndCallback? onEnd;
@@ -25,7 +24,6 @@ class ConsoleDragArea extends StatefulWidget {
   final Widget child;
   const ConsoleDragArea({
     super.key,
-    this.axis = Axis.horizontal,
     this.onStart,
     this.onUpdate,
     this.onEnd,
@@ -39,7 +37,7 @@ class ConsoleDragArea extends StatefulWidget {
 
 class _ConsoleDragAreaState extends State<ConsoleDragArea> {
   bool _allowed(PointerDownEvent event) {
-    if (event.kind != PointerDeviceKind.touch || widget.axis == Axis.vertical) {
+    if (event.kind != PointerDeviceKind.touch) {
       return true;
     }
     final edge = MediaQuery.systemGestureInsetsOf(context);
@@ -50,7 +48,7 @@ class _ConsoleDragAreaState extends State<ConsoleDragArea> {
   /// Whether the page behind can follow a finger that went [by]. At its end,
   /// and where everything fits, it cannot.
   bool _scrolls(double by) {
-    final page = Scrollable.maybeOf(context, axis: widget.axis)?.position;
+    final page = Scrollable.maybeOf(context, axis: Axis.horizontal)?.position;
     if (page == null ||
         !page.hasContentDimensions ||
         !page.physics.shouldAcceptUserOffset(page)) {
@@ -75,16 +73,10 @@ class _ConsoleDragAreaState extends State<ConsoleDragArea> {
     excludeFromSemantics: true,
     gestures: {
       if (widget.onUpdate != null)
-        if (widget.axis == Axis.horizontal)
-          _Horizontal: GestureRecognizerFactoryWithHandlers<_Horizontal>(
-            () => _Horizontal(this),
-            (drag) => _bind(drag, drag),
-          )
-        else
-          _Vertical: GestureRecognizerFactoryWithHandlers<_Vertical>(
-            () => _Vertical(this),
-            (drag) => _bind(drag, drag),
-          ),
+        _Horizontal: GestureRecognizerFactoryWithHandlers<_Horizontal>(
+          () => _Horizontal(this),
+          (drag) => _bind(drag, drag),
+        ),
     },
     child: widget.child,
   );
@@ -92,23 +84,6 @@ class _ConsoleDragAreaState extends State<ConsoleDragArea> {
 
 class _Horizontal extends HorizontalDragGestureRecognizer with _Patient {
   _Horizontal(this.area);
-  @override
-  final _ConsoleDragAreaState area;
-
-  @override
-  bool hasSufficientGlobalDistanceToAccept(
-    PointerDeviceKind pointerDeviceKind,
-    double? deviceTouchSlop,
-  ) =>
-      super.hasSufficientGlobalDistanceToAccept(
-        pointerDeviceKind,
-        deviceTouchSlop,
-      ) &&
-      _may(globalDistanceMoved);
-}
-
-class _Vertical extends VerticalDragGestureRecognizer with _Patient {
-  _Vertical(this.area);
   @override
   final _ConsoleDragAreaState area;
 

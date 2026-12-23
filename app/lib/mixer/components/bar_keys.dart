@@ -367,18 +367,12 @@ class BarKey extends StatelessWidget {
 }
 
 class MixerSettingsButton extends StatelessWidget {
-  const MixerSettingsButton({
-    super.key,
-    required this.onPressed,
-    this.active = false,
-  });
+  const MixerSettingsButton({super.key, required this.onPressed});
   final VoidCallback onPressed;
-  final bool active;
 
   @override
   Widget build(BuildContext context) => ConsoleIconButton(
     label: 'Settings',
-    selected: active,
     filled: true,
     onPressed: onPressed,
     child: Icon(

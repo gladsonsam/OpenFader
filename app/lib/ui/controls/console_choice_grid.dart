@@ -11,7 +11,6 @@ class ConsoleChoiceGrid<T> extends StatelessWidget {
   final List<(T, String)> options;
   final bool Function(T option) isOn;
   final ValueChanged<T> onTap;
-  final int columns;
 
   /// Around the keys. None in a group, which has it already.
   final double inset;
@@ -20,7 +19,6 @@ class ConsoleChoiceGrid<T> extends StatelessWidget {
     required this.options,
     required this.isOn,
     required this.onTap,
-    this.columns = 3,
     this.inset = AppDesign.spaceSm,
   });
 
@@ -28,7 +26,7 @@ class ConsoleChoiceGrid<T> extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: EdgeInsets.all(inset),
     child: ConsoleKeys(
-      columns: columns,
+      columns: 3,
       children: [
         for (final (option, name) in options)
           ConsoleKey(

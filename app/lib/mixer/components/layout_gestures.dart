@@ -555,22 +555,16 @@ class EmptySlot extends StatelessWidget {
 /// that stays in sight around it.
 class LiftedCard extends StatelessWidget {
   final Widget child;
-  final bool raised;
 
   /// How far above its place it is drawn.
   final double by;
-  const LiftedCard({
-    super.key,
-    required this.child,
-    this.raised = true,
-    this.by = 0,
-  });
+  const LiftedCard({super.key, required this.child, this.by = 0});
 
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: raised ? 1 : 0),
+      tween: Tween(begin: 0, end: 1),
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
           : ConsoleMotion.press,
@@ -582,13 +576,13 @@ class LiftedCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: palette.panel,
           borderRadius: AppDesign.radius,
-          boxShadow: raised ? kElevationToShadow[8] : null,
+          boxShadow: kElevationToShadow[8],
         ),
         child: DecoratedBox(
           position: DecorationPosition.foreground,
           decoration: BoxDecoration(
             borderRadius: AppDesign.radius,
-            border: Border.all(color: palette.accent, width: raised ? 2 : 1),
+            border: Border.all(color: palette.accent, width: 2),
           ),
           child: child,
         ),

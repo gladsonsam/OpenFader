@@ -81,9 +81,6 @@ class ConsoleButton extends StatelessWidget {
   final Color? accent;
   final IconData? icon;
 
-  /// On-colour used when the button is filled; defaults to the palette's.
-  final Color? foreground;
-
   /// Custom widget before the label (alternative to [icon]).
   final Widget? leading;
 
@@ -91,12 +88,6 @@ class ConsoleButton extends StatelessWidget {
   final Widget? trailing;
   final ConsoleButtonPadding padding;
   final MainAxisAlignment alignment;
-
-  /// Below 1 for a label that is not confirmed yet.
-  final double labelOpacity;
-
-  /// Optional muted second line under the label.
-  final String? subtitle;
   const ConsoleButton({
     super.key,
     required this.label,
@@ -106,13 +97,10 @@ class ConsoleButton extends StatelessWidget {
     this.selected = false,
     this.accent,
     this.icon,
-    this.foreground,
     this.leading,
     this.trailing,
     this.padding = ConsoleButtonPadding.standard,
     this.alignment = MainAxisAlignment.center,
-    this.subtitle,
-    this.labelOpacity = 1,
   }) : assert(icon == null || leading == null);
 
   @override
@@ -134,11 +122,11 @@ class ConsoleButton extends StatelessWidget {
     final own = accent == p.accent ? null : accent;
     final fill = danger ? p.mute : own ?? p.accentFill;
     final textColor = filled
-        ? (foreground ?? (danger
+        ? danger
               ? p.onDanger
               : own == null
               ? p.onAccent
-              : p.onFill(fill)))
+              : p.onFill(fill)
         : quiet && (selected || accent != null)
         ? active
         : p.text;
@@ -211,39 +199,16 @@ class ConsoleButton extends StatelessWidget {
               const SizedBox(width: AppDesign.spaceSm),
             ],
             Flexible(
-              child: subtitle == null
-                  ? Opacity(
-                      opacity: labelOpacity,
-                      child: ConsoleShrink(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: alignment == MainAxisAlignment.start
-                              ? TextAlign.start
-                              : TextAlign.center,
-                        ),
-                      ),
-                    )
-                  : Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: alignment == MainAxisAlignment.start
-                          ? CrossAxisAlignment.start
-                          : CrossAxisAlignment.center,
-                      children: [
-                        ConsoleShrink(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
-                        ConsoleShrink(child: Text(
-                          subtitle!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppDesign.type(
-                            AppDesign.minorText,
-                            color: filled ? textColor : p.mutedText,
-                            weight: FontWeight.w400,
-                          ),
-                        )),
-                      ],
-                    ),
+              child: ConsoleShrink(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: alignment == MainAxisAlignment.start
+                      ? TextAlign.start
+                      : TextAlign.center,
+                ),
+              ),
             ),
             if (trailing != null) ...[
               const SizedBox(width: AppDesign.spaceSm),

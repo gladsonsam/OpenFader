@@ -371,7 +371,6 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
                         key: const ValueKey('inputs'),
                         monitor: monitor,
                         query: _finding ? _find.text.trim().toLowerCase() : '',
-                        namesBusy: _busy,
                       ),
                     ],
                   ),
@@ -418,12 +417,10 @@ class _InputGrid extends StatefulWidget {
     super.key,
     required this.monitor,
     required this.query,
-    required this.namesBusy,
   });
 
   final RecorderMonitorController monitor;
   final String query;
-  final bool namesBusy;
 
   @override
   State<_InputGrid> createState() => _InputGridState();

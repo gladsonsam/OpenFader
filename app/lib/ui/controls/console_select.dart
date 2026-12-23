@@ -25,18 +25,14 @@ class ConsoleSelectArrow extends StatelessWidget {
 class ConsoleSelectFace extends StatelessWidget {
   final String text;
 
-  /// Before the text, such as a small picture of the choice.
-  final Widget? leading;
-
   /// Before the arrow.
   final Widget? mark;
-  const ConsoleSelectFace(this.text, {super.key, this.leading, this.mark});
+  const ConsoleSelectFace(this.text, {super.key, this.mark});
 
   @override
   Widget build(BuildContext context) => Row(
     spacing: AppDesign.spaceSm,
     children: [
-      ?leading,
       Expanded(
         child: Align(
           alignment: Alignment.centerLeft,

@@ -25,7 +25,6 @@ acyclic and avoid accidentally coupling primitives to the whole library.
   of at least 44 points around the smaller painted body. `selected` marks a
   toggle on state. `padding: ConsoleButtonPadding.tight/none` for fixed
   slots, `leading`/`trailing` widgets (glyph, drop-down arrow), `alignment`,
-  `subtitle` (muted second line), `foreground` (on-colour when filled) and
   `accent` (also the text colour of `quiet`). Icon-only: `ConsoleIconButton`.
 - One thing on a page: `ConsoleGroup` (a surface with its name, `end` for a
   switch, `children` below). Stack groups with `AppDesign.spaceMd` between
