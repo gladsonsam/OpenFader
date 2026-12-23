@@ -714,6 +714,12 @@ impl MixerDriver for XAirDriver {
             return Ok(members);
         }
         if matches!(param, "gain" | "phantom") {
+            // The write asks for itself and checks all members again.
+            if param == "gain" {
+                if let Some(members) = self.recent_gain_members(strip).await {
+                    return Ok(members);
+                }
+            }
             return self.preamp_control_members(strip).await;
         }
         self.renew_channel_link(strip, param).await;
