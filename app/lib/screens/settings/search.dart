@@ -99,6 +99,7 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
       ('Request a feature', 'support idea'),
       ('Export diagnostics', 'log support'),
       ('Connection help', 'reconnect appear problem'),
+      ('Keyboard', 'keys shortcuts'),
       ('Source code', 'project'),
       ('Contributors', 'project'),
       ('Licences & credits', 'license project'),
@@ -172,6 +173,7 @@ List<_Found> _findSettings(
             (row != 'Go back to previous layout' ||
                 store.layouts.hasPrevious) &&
             (row != 'Earlier layouts' || store.layouts.backups.isNotEmpty) &&
+            (row != 'Keyboard' || _KeyboardKeys.useful) &&
             (row != 'Saved mixers' || store.recents.items.isNotEmpty) &&
             (row != 'Stored LAN settings' || store.storedLan.lanOffered) &&
             (row != 'Exclusive solo' || store.exclusiveSoloScope != null))
