@@ -148,7 +148,16 @@ impl Engine {
             return;
         }
         let identity = async {
-            if let Ok(info) = self.info_message().await {
+            let Ok(info) = self.info_message().await else {
+                return;
+            };
+            let known = !matches!(&info, Event::Info { sample_rate: 0, .. });
+            self.broadcast(info);
+            if known || !self.active_drv().is_hardware() {
+                return;
+            }
+            // The sample rate may only have got lost.
+            if let Ok(info @ Event::Info { sample_rate: 1.., .. }) = self.info_message().await {
                 self.broadcast(info);
             }
         };
