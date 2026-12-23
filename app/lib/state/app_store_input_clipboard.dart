@@ -212,8 +212,21 @@ extension _InputPresetLabels on _AppStoreContext {
       return '$processor $setting';
     }
     final label = engine.parameterMetadata[field]?['label'];
-    return label is String && label.isNotEmpty
-        ? label
-        : field.replaceAll('_', ' ');
+    if (label is String && label.isNotEmpty) return label;
+    if (RegExp(r'^send(\d+)_(\w+)$').firstMatch(field) case final send?) {
+      final slot = int.parse(send[1]!);
+      final to = _sendDestination(slot);
+      final strip = engine.strips
+          .where((s) => s.key == (to?.$2 ?? to?.$1))
+          .firstOrNull;
+      final mix = strip?.shownName ?? 'mix $slot';
+      return switch (send[2]) {
+        'level' => 'send to $mix',
+        'on' => 'mute to $mix',
+        'tap' => 'send position to $mix',
+        final other => '$other to $mix',
+      };
+    }
+    return field.replaceAll('_', ' ');
   }
 }

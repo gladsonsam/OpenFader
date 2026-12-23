@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show Listenable, listEquals;
 
+import 'plain_key.dart';
 import 'send_receipt.dart';
 
 typedef MixCopyFields = ({String level, String? pan});
@@ -64,7 +65,7 @@ class MixCopyMenu {
   });
 
   String title(List<String> members) =>
-      members.map((key) => labels[key] ?? key).join(' + ');
+      members.map((key) => labels[key] ?? plainKey(key)).join(' + ');
 
   String shortTitle(List<String> members) {
     if (!members.every(uniqueNames.containsKey)) return title(members);

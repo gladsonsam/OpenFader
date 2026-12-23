@@ -146,7 +146,7 @@ mixin _AppStoreSetupAction on _AppStoreContext {
       'confirmed' => message is String && message.isNotEmpty ? message : 'Done.',
       'sent' =>
         message is String && message.isNotEmpty
-            ? message
+            ? plainMessage(message)
             : 'Sent. The mixer does not confirm this.',
       _ => throw const SetupException(
         'Result unknown. Check the mixer before trying again.',
@@ -213,7 +213,7 @@ mixin _AppStoreSetupAction on _AppStoreContext {
     if (const {'refused', 'uncertain'}.contains(frame['status'])) {
       request.done.completeError(
         message is String && message.isNotEmpty
-            ? SetupException(message)
+            ? SetupException(plainMessage(message))
             : request.interrupted,
       );
       return;
@@ -246,7 +246,7 @@ mixin _AppStoreSetupAction on _AppStoreContext {
     final strip = engine.strips.where((s) => s.key == key).firstOrNull;
     if (strip != null && !engine.hasConnector(strip.ch)) return null;
     final target = strip == null ? null : captureNameTarget(strip.ch);
-    if (target == null) return strip?.name ?? key;
+    if (target == null) return strip?.shownName ?? plainKey(key);
     return [
       target.label,
       if (target.name?.trim().isNotEmpty == true) target.name!,

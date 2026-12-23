@@ -1,3 +1,5 @@
+import 'plain_error.dart';
+
 /// Local buttons and selective scene recalls share the read-only review
 /// and single-use step flow. Only the exact published review can run.
 abstract interface class LayerActionHandle {
@@ -385,7 +387,7 @@ class LayerReview {
   static String failure(Map<String, dynamic> result) {
     final reason = result['message'];
     return reason is String && reason.trim().isNotEmpty && reason.length <= 180
-        ? reason
+        ? plainMessage(reason)
         : 'Review unavailable. Check the mixer.';
   }
 }

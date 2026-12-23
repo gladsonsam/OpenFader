@@ -216,7 +216,7 @@ mixin _AppStoreSendEdits on _AppStoreContext {
           _sendErrorRevision = _errorRevision;
           _finishSend(
             entry.key,
-            frame['message'] as String? ?? 'Send unavailable',
+            plainMessage(frame['message'] as String? ?? 'Send unavailable'),
           );
         }
       }

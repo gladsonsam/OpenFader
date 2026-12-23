@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/mix_draft.dart';
+import '../../core/plain_key.dart';
 import '../../ui/console.dart';
 import '../design.dart';
 
@@ -510,6 +511,7 @@ class _DraftViewState extends State<_DraftView> {
             headed: true,
             label: row.source,
             text: draft.labelAt(tick),
+            spoken: (v) => draft.labelAt(v.round()),
             showValue: false,
             value: tick.toDouble(),
             min: 0,
@@ -594,7 +596,7 @@ class _DraftViewState extends State<_DraftView> {
         _identity(Icons.tune, preview.destinationLabel, 'Connected mixer'),
         for (final row in preview.rows) ...[
           Divider(height: 1, thickness: 1, color: p.line),
-          _resumeRow(draft, preview, row, locations[row.key] ?? row.key),
+          _resumeRow(draft, preview, row, locations[row.key] ?? plainKey(row.key)),
         ],
       ],
     );

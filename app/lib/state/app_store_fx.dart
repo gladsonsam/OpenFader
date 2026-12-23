@@ -255,6 +255,12 @@ mixin _AppStoreFx on _AppStoreContext {
     }
   }
 
+  static String? _fxMessage(Map<String, dynamic> frame) =>
+      switch (frame['message']) {
+        null => null,
+        final message => plainMessage('$message'),
+      };
+
   @override
   void _receiveFxResult(Map<String, dynamic> frame) {
     final id = frame['request_id'];
@@ -269,7 +275,7 @@ mixin _AppStoreFx on _AppStoreContext {
           revision <= edit.before.revision) {
         _finishFxType(
           id,
-          frame['message']?.toString() ?? 'FX type unconfirmed.',
+          _fxMessage(frame) ?? 'FX type unconfirmed.',
         );
       } else {
         edit.revision = revision;
@@ -290,7 +296,7 @@ mixin _AppStoreFx on _AppStoreContext {
         frame['paired_revision'] != edit.pairedRevision) {
       _finishFx(
         id,
-        error: frame['message']?.toString() ?? 'FX change unconfirmed.',
+        error: _fxMessage(frame) ?? 'FX change unconfirmed.',
       );
       return;
     }

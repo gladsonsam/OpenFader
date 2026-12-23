@@ -271,7 +271,7 @@ mixin _AppStoreMonitorGroups
     if (!identical(_groupMenu, menu) || result['status'] != 'captured') {
       throw MonitorGroupException(
         result['message'] is String
-            ? result['message'] as String
+            ? plainMessage(result['message'] as String)
             : 'Could not read this group.',
       );
     }

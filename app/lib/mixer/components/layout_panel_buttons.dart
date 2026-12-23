@@ -113,7 +113,7 @@ class _ButtonsTab extends StatelessWidget {
                       _tile(
                         (sidebar: false, strip: strip),
                         button,
-                        on: names[strip] ?? strip,
+                        on: names[strip] ?? plainKey(strip),
                       ),
                 _add('Add to a strip', null),
               ],

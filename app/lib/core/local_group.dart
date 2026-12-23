@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show Listenable, listEquals;
 import 'channel_views.dart' show DynKind, ParameterGrid;
 import 'layer_action.dart';
 import 'monitor_group.dart';
+import 'plain_key.dart';
 
 export 'monitor_group.dart' show MonitorGroup, MonitorGroupException;
 
@@ -41,7 +42,7 @@ class LocalGroupMenu {
   String unitLabel(String key) {
     final keys = unit(key);
     if (keys.length == 1) return label(key);
-    final ids = keys.map((k) => identities[k] ?? k).join(' + ');
+    final ids = keys.map((k) => identities[k] ?? plainKey(k)).join(' + ');
     final namesShown = <String>{};
     for (final k in keys) {
       final name = names[k]?.trim() ?? '';
@@ -73,7 +74,7 @@ class LocalGroupMenu {
       listEquals(selection(group.strips), group.pairs);
 
   String label(String key, {Map<String, String>? observed}) {
-    final id = identities[key] ?? key;
+    final id = identities[key] ?? plainKey(key);
     final name = (observed?[key] ?? names[key] ?? '').trim();
     return name.isEmpty || name.toLowerCase() == id.toLowerCase()
         ? id

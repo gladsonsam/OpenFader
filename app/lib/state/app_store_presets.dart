@@ -741,7 +741,7 @@ mixin _AppStorePresets on _AppStoreContext {
       final message = frame['message'];
       if (message is String || snapshot is! Map<String, dynamic>) {
         recall.stop(message is String
-            ? message
+            ? plainMessage(message)
             : 'No verified processor result arrived; result uncertain.');
       } else {
         try {

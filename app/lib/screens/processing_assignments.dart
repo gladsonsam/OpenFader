@@ -532,6 +532,7 @@ class _AutomixWeight extends StatelessWidget {
           min: low,
           max: high,
           text: text(),
+          spoken: (v) => format(increment?.snap(v) ?? v),
           resetValue: reset,
           onFocus: focus,
           onChanged: release ? (_) {} : commit,
@@ -800,6 +801,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                 max: dbToPos(maxDb.toDouble()),
                 onFocus: focusSend,
                 text: levelText(db, minDb),
+                spoken: (v) => levelText(posToDb(v), minDb),
                 onChanged: (v) {
                   if (!current()) return;
                   store.setSendLevel(send.slot, v);
@@ -871,6 +873,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                       min: minPan / 100,
                       max: maxPan / 100,
                       text: panText(pan),
+                      spoken: panText,
                       headed: true,
                       oneLine: true,
                       trailing: endsRoom(inlineSelectors),

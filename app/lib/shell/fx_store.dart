@@ -695,6 +695,11 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
     ];
     FxKnobVm makeKnob(String id) {
       final meta = definitions[id];
+      // A setting that the list of this effect does not name.
+      final number = RegExp(r'^[a-z_]*?0*(\d+)$').firstMatch(id)?[1];
+      final name =
+          meta?['label'] as String? ??
+          (number == null ? id.replaceAll('_', ' ') : 'Setting $number');
       final normalized = c.params[id]!.clamp(0.0, 1.0);
       final choices = (meta?['choices'] as List? ?? const [])
           .whereType<Map>()
@@ -744,12 +749,12 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
         revision: (before, pair, _editEpoch),
         enabled: !c.guarded || edit != null,
         edit: edit,
-        label: definitions[id]?['label'] as String? ?? id,
+        label: name,
         nativeLabel: definitions[id]?['native_label'] as String?,
         entryTitle: hall != null && hall.unit.isNotEmpty
-            ? '${definitions[id]?['label'] as String? ?? id} (${hall.unit})'
+            ? '$name (${hall.unit})'
             : choices.isEmpty && valid && '${meta?['unit'] ?? ''}'.isNotEmpty
-            ? '${meta?['label'] ?? id} (${meta?['unit']})'
+            ? '$name (${meta?['unit']})'
             : null,
         min: 0,
         max: 1,

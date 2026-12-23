@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/plain_key.dart';
 import '../../ui/console.dart';
 import '../controller.dart';
 import '../page_layout.dart';
@@ -140,7 +141,7 @@ class _PieceButtonDialogState extends State<_PieceButtonDialog> {
                   options: [
                     ('', 'None'),
                     for (final key in mixes[_mix]?.sources ?? const <String>{})
-                      (key, names[key] ?? key),
+                      (key, names[key] ?? plainKey(key)),
                   ],
                   onChanged: (strip) => setState(() => _strip = strip),
                 ),

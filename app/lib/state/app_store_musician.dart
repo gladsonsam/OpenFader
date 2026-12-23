@@ -58,7 +58,8 @@ extension MusicianSurface on AppStore {
       _processingTargetForAccessBus(row.id);
 
   String musicianMixName(String key) =>
-      busRows.where((r) => _musicianTarget(r) == key).firstOrNull?.name ?? key;
+      busRows.where((r) => _musicianTarget(r) == key).firstOrNull?.name ??
+      plainKey(key);
 
   MixerBusRow? _musicianBus(String key) {
     if (!accessTargetAllowed(key)) return null;

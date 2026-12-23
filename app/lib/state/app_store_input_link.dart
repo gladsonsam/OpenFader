@@ -238,7 +238,9 @@ mixin _AppStoreInputLink on _AppStoreContext {
     if (frame['status'] == 'refused') {
       final message = frame['message'];
       _finishPair(
-        message is String && message.isNotEmpty ? message : 'Pair refused.',
+        message is String && message.isNotEmpty
+            ? plainMessage(message)
+            : 'Pair refused.',
       );
       return;
     }

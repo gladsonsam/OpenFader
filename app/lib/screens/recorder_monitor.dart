@@ -510,6 +510,7 @@ class MonitorDbSlider extends StatelessWidget {
       min: _min,
       max: _max,
       text: text,
+      spoken: (v) => '${v.toStringAsFixed(1)} dB',
       inline: true,
       fillFromStart: true,
       resetEnabled: canResetLevelToUnity(
@@ -552,6 +553,7 @@ class MonitorPanSlider extends StatelessWidget {
       min: -1,
       max: 1,
       text: text,
+      spoken: _panLabel,
       inline: true,
       pan: true,
       resetValue: 0,

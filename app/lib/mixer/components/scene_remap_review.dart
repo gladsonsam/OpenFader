@@ -1,7 +1,7 @@
 part of 'layer_action_review.dart';
 
 String _identity(SceneRemapTarget input) =>
-    [input.strip, if (input.name.trim().isNotEmpty) input.name, input.source].join(', ');
+    [plainKey(input.strip), if (input.name.trim().isNotEmpty) input.name, input.source].join(', ');
 
 /// A name with its value beside it, and where it comes from under it.
 Widget _inputLabel(
@@ -23,7 +23,7 @@ Widget _inputLabel(
           Flexible(
             child: ConsoleShrink(
               child: Text(
-                name.isEmpty ? input.strip : name,
+                name.isEmpty ? plainKey(input.strip) : name,
                 style: mixerType(
                   context,
                   AppDesign.controlLabel,
@@ -53,7 +53,7 @@ Widget _inputLabel(
       ),
       ConsoleShrink(
         child: ConsoleText(
-          name.isEmpty ? input.source : '${input.strip} · ${input.source}',
+          name.isEmpty ? input.source : '${plainKey(input.strip)} · ${input.source}',
           role: ConsoleTextRole.caption,
           tone: ConsoleTextTone.muted,
           maxLines: 1,
@@ -259,7 +259,7 @@ class _RemapExclusions extends StatelessWidget {
   Widget build(BuildContext context) {
     final reasons = <String, List<String>>{};
     for (final row in excluded.entries) {
-      (reasons[row.value] ??= []).add(row.key);
+      (reasons[row.value] ??= []).add(plainKey(row.key));
     }
     final detail = reasons.entries.map((e) => '${e.key} · ${e.value.join(', ')}').join('\n');
     return Tooltip(

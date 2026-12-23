@@ -39,6 +39,9 @@ class _EqValueTile extends StatefulWidget {
   final String name;
   final String label, text, unit;
 
+  /// A value with its unit, for a screen reader.
+  final String Function(double value) spoken;
+
   /// The highest value is at the left.
   final bool reversed;
 
@@ -61,6 +64,7 @@ class _EqValueTile extends StatefulWidget {
       required this.label,
       required this.text,
       required this.unit,
+      required this.spoken,
       required this.value,
       required this.min,
       required this.max,
@@ -133,10 +137,10 @@ class _EqValueTileState extends State<_EqValueTile> {
             label: widget.label,
             value: enabled ? '${widget.text} ${widget.unit}'.trim() : null,
             increasedValue: enabled
-                ? stepped(v, step, min: widget.min, max: widget.max).toStringAsPrecision(3)
+                ? widget.spoken(stepped(v, step, min: widget.min, max: widget.max))
                 : null,
             decreasedValue: enabled
-                ? stepped(v, -step, min: widget.min, max: widget.max).toStringAsPrecision(3)
+                ? widget.spoken(stepped(v, -step, min: widget.min, max: widget.max))
                 : null,
             hint: enabled ? null : widget.unavailableReason,
             customSemanticsActions: enabled && reset != null

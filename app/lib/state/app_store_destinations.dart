@@ -484,7 +484,7 @@ mixin _AppStoreDestinations on _AppStoreContext {
     _finishDestinationEdit(
       id,
       message is String
-          ? message
+          ? plainMessage(message)
           : frame['accepted'] == true
           ? null
           : 'The mixer rejected this change.',
