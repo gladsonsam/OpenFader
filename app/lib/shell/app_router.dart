@@ -825,6 +825,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           engine,
           live: (place) =>
               !_needsMixer(place is AppTab ? place : AppTab.mixer),
+          hostLost: widget.store.hostLost,
           gone:
               _showStart ||
               (_hold.place == _ownMix) != _personalMix.active ||
@@ -854,7 +855,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final waiting = _needsMixer(_tab);
     if (waiting
         ? !_hold.has(context, _placeOf(_tab))
-        : engine.connected) {
+        : engine.connected && !widget.store.hostLost) {
       return null;
     }
     final stopped = _linkStopped;
@@ -876,6 +877,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final engine = widget.store.engine;
     // A host that is back tells about its mixer in a moment.
     final asking =
+        widget.store.hostLost ||
         _personalMix.rightsUnknown ||
         widget.api is RemoteHost && engine.linkState.isEmpty;
     return !engine.connected &&
@@ -2215,6 +2217,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       store: store,
       mixerName: _mixer.connectionDisplayName,
       onReconnect: _personalMix.active ? null : () => _go(AppTab.connect),
+      barTells: () =>
+          store.engine.driver != 'sim' &&
+          (store.losingHost || !store.engine.connected) &&
+          (_personalMix.active ||
+              !_choosingRole &&
+                  _tab != AppTab.connect &&
+                  _tab != AppTab.recorder),
       child: ListenableBuilder(
         // The connection adapter forwards store changes and also releases the
         // waiting screen once the previous mix has been independently resolved.
@@ -2255,7 +2264,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       away:
                           away &&
                           (_hold.has(context, _ownMix) ||
-                              !store.engine.connected),
+                              !store.engine.connected ||
+                              store.hostLost),
                       cover: _linkLost(),
                       tools: [
                         if (!store.accessLocked) MonitorChannelsButton(_mixer),
@@ -2336,7 +2346,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   /// Instead of a mix that is away and was not on the screen before.
   Widget _mixAway() {
-    final reading = widget.store.engine.connected;
+    final reading = widget.store.engine.connected && !widget.store.hostLost;
     final stopped = _linkStopped;
     final again = _tryAgain;
     return ConsoleStatus(
@@ -2565,6 +2575,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     final place = _placeOf(tab);
     return (!engine.connected ||
+            widget.store.hostLost ||
             _conn.waitingForView ||
             (tab != AppTab.mixer || _lastView == null) &&
                 _hold.waits(engine, place) ||

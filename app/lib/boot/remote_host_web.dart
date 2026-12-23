@@ -259,6 +259,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   @override
   Future<List<Object>> poll(String clientId, int cap) async {
     if (_socket case final socket? when hostGone(socket.sink.add)) _drop();
+    tellHostLoss(open: _socket != null);
     await _connect();
     return drainHostFrames(cap);
   }

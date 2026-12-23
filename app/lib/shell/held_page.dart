@@ -109,11 +109,13 @@ class PageHold {
   }
 
   /// Called after each poll. [live] when the page of [place] can be shown
-  /// again, [gone] when it is not to come back. True when something changed.
+  /// again, [gone] when it is not to come back. With [hostLost] the values in
+  /// [engine] are old. True when something changed.
   bool follow(
     EngineState engine, {
     required bool Function(Object place) live,
     required bool gone,
+    required bool hostLost,
     required VoidCallback changed,
   }) {
     final held = _held;
@@ -127,7 +129,7 @@ class PageHold {
       _drop();
       return true;
     }
-    if (!engine.connected || engine.mixerSilent) {
+    if (hostLost || !engine.connected || engine.mixerSilent) {
       _wait
         ..stop()
         ..reset();

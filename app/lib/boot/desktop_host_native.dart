@@ -430,6 +430,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
 
   @override
   Future<List<Object>> poll(String clientId, int cap) async {
+    tellHostLoss(open: _socket != null);
     if (_socket == null || _stopping) await _connect();
     return drainHostFrames(cap);
   }

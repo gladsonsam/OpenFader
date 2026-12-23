@@ -12,12 +12,16 @@ class ControlNotices extends StatefulWidget {
 
   /// Opens Connections. Null where that is not open to the user.
   final VoidCallback? onReconnect;
+
+  /// Whether the bar of the open page says itself that the host is away.
+  final bool Function() barTells;
   final Widget child;
   const ControlNotices({
     super.key,
     required this.store,
     required this.mixerName,
     required this.onReconnect,
+    required this.barTells,
     required this.child,
   });
 
@@ -70,7 +74,7 @@ class _ControlNoticesState extends State<ControlNotices> {
   void _changed() {
     final store = widget.store;
     final lost = store.transportError.isNotEmpty;
-    if (lost && !_lost) {
+    if (lost && !_lost && !widget.barTells()) {
       _show(
         ConsoleNotice.connectionLost(
           widget.mixerName,
