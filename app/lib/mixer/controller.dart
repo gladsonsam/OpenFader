@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection' show UnmodifiableMapView;
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -670,8 +671,22 @@ class MixerController extends ChangeNotifier {
   /// The strip of a piece, or null when it has none here. A linked channel is
   /// the strip of its pair.
   MixerChannel? pieceStrip(String key) {
-    final strip = stripsOf(edit._withPeer(key)).firstOrNull;
-    return strip?.unavailable == null ? strip : null;
+    final strip = _pieceStrip(key);
+    return strip == null ? null : _channel(strip);
+  }
+
+  /// Looks only at the strips it is about. A page asks for each of its pieces
+  /// every time it is built.
+  Strip? _pieceStrip(String key) {
+    final engine = store.engine;
+    for (final name in edit._withPeer(key)) {
+      if (name == 'main') continue;
+      final strip = engine.strips.where((s) => s.key == name).firstOrNull;
+      if (strip == null || !store.accessTargetAllowed(name)) continue;
+      if (!engine.hasConnector(strip.ch)) return null;
+      if (store.isMixerStripVisible(strip)) return strip;
+    }
+    return null;
   }
 
   /// The strip with this key for a button, or why there is none. The main strip
@@ -1032,7 +1047,7 @@ class MixerController extends ChangeNotifier {
     eqStrip: monitor ? null : s.ch,
     params: monitor
         ? const {}
-        : Map.unmodifiable({
+        : UnmodifiableMapView({
             ...?store.engine.params[s.ch],
             // Gain edits are optimistic; engine snapshots lag behind the drag.
             if (store.channelIndex == s.ch && store.paramNum('gain') != null)
