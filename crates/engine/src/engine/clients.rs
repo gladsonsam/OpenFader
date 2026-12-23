@@ -5,9 +5,9 @@ use super::*;
 /// What a newcomer is here for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Joins {
-    ToStay,
-    ToRead,
-    ToCommand,
+    Stay,
+    Read,
+    Command,
 }
 
 impl Engine {
@@ -58,21 +58,21 @@ impl Engine {
     /// async detach. Starts the background poller/sweeper/meter tasks on
     /// first call (requires a Tokio runtime).
     pub async fn attach(self: &Arc<Self>, label: Option<String>) -> ClientHandle {
-        self.attach_with_policy(label, Policy::admin(), Joins::ToStay)
+        self.attach_with_policy(label, Policy::admin(), Joins::Stay)
             .await
     }
 
     /// For somebody who reads the snapshot and goes. The others are not told,
     /// and the mixer is not asked for anything.
     pub async fn attach_to_read(self: &Arc<Self>, label: Option<String>) -> ClientHandle {
-        self.attach_with_policy(label, Policy::admin(), Joins::ToRead)
+        self.attach_with_policy(label, Policy::admin(), Joins::Read)
             .await
     }
 
     /// For somebody who sends a command and goes. The snapshot has only the
     /// strips, the scenes, the link and what the mixer can do.
     pub async fn attach_to_command(self: &Arc<Self>, label: Option<String>) -> ClientHandle {
-        self.attach_with_policy(label, Policy::admin(), Joins::ToCommand)
+        self.attach_with_policy(label, Policy::admin(), Joins::Command)
             .await
     }
 
@@ -90,7 +90,7 @@ impl Engine {
     /// Remote sockets start without edit authority until the trusted
     /// host binds the authenticated identity to this attachment.
     pub async fn attach_remote(self: &Arc<Self>, label: Option<String>) -> ClientHandle {
-        self.attach_with_policy(label, Policy::musician([]), Joins::ToStay)
+        self.attach_with_policy(label, Policy::musician([]), Joins::Stay)
             .await
     }
 
@@ -100,7 +100,7 @@ impl Engine {
         policy: Policy,
         joins: Joins,
     ) -> ClientHandle {
-        let whole = joins != Joins::ToCommand;
+        let whole = joins != Joins::Command;
         self.ensure_tasks();
         let (id, clean) = self.alloc_client(label.as_deref());
         let (tx, rx) = mpsc::unbounded_channel();
@@ -263,7 +263,7 @@ impl Engine {
                 self.record_native_view();
             }
             // Siblings learn about the join; the newcomer already has it.
-            let stays = joins == Joins::ToStay;
+            let stays = joins == Joins::Stay;
             if stays {
                 self.broadcast_except(self.clients_message(), &id);
             }
