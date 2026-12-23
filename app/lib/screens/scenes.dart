@@ -1,6 +1,7 @@
 // Snapshot library plus named show capture and recall.
 // Local transactions and guarded provider operations keep separate authorities.
 // Screens stay constructor-injected so Area A can implement the store.
+import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../engine.dart' show NativeSnapshotsVm, NativeSnapshotsStatus;
@@ -457,6 +458,34 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     );
   }
 
+  /// The mixer as tall as it is, and the libraries in the rest of the page.
+  /// Where that is too little for a list, the page scrolls as a whole.
+  Widget _page(BuildContext context) {
+    final store = widget.store;
+    return CustomScrollView(primary: false, slivers: [
+      SliverToBoxAdapter(child: _mixer(context)),
+      SliverToBoxAdapter(
+          child: SizedBox(
+              height: AppDesign.spaceMd,
+              child: Center(
+                  child: ConsoleBusyBar(
+                      busy: store.busy &&
+                          !store.nativeBusy &&
+                          store.recallNotice?.pending != true)))),
+      SliverLayoutBuilder(
+          builder: (context, page) => SliverToBoxAdapter(
+              child: SizedBox(
+                  height: math.max(
+                      _leastLibrary,
+                      page.viewportMainAxisExtent -
+                          page.precedingScrollExtent),
+                  child: _libraries(context)))),
+    ]);
+  }
+
+  /// The title, its keys and a few rows of a list.
+  static const _leastLibrary = AppDesign.touchTarget * 7;
+
   @override
   Widget build(BuildContext context) => Scaffold(
       resizeToAvoidBottomInset: false,
@@ -474,29 +503,13 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                       constraints: const BoxConstraints(maxWidth: 1080),
                       child: Padding(
                           padding: const EdgeInsets.all(AppDesign.spaceMd),
-                          child: LayoutBuilder(builder: (context, box) {
-                            // Keep the mixer accessible above long shows.
-                            // Large status reports scroll within their own area.
-                            return Column(
+                          child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  ConstrainedBox(
-                                      constraints: BoxConstraints(
-                                          maxHeight: box.maxHeight * .4),
+                                  Expanded(
                                       child: ConsoleMoreBelow(
                                           surface: ConsolePalette.of(context).page,
-                                          child: SingleChildScrollView(
-                                              primary: false,
-                                              child: _mixer(context)))),
-                                  SizedBox(
-                                      height: AppDesign.spaceMd,
-                                      child: Center(
-                                          child: ConsoleBusyBar(
-                                              busy: store.busy &&
-                                                  !store.nativeBusy &&
-                                                  store.recallNotice?.pending !=
-                                                      true))),
-                                  Expanded(child: _libraries(context)),
+                                          child: _page(context))),
                                   // Below the lists, so nothing above moves
                                   // when an outcome comes in.
                                   if (status != null && status.isNotEmpty) ...[
@@ -507,8 +520,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                           padding: AppDesign.panelPadding),
                                     ]),
                                   ],
-                                ]);
-                          }))));
+                                ]))));
               })));
 }
 
