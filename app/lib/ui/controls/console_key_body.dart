@@ -24,6 +24,10 @@ class ConsoleKeyBody extends StatefulWidget {
 
   /// Adds marks around the body. They move with it when it is pressed.
   final Widget Function(Widget body)? decorate;
+
+  /// Part of a larger surface with these corners: flat, and as large as the
+  /// space it is given.
+  final BorderRadius? flat;
   final Widget child;
   const ConsoleKeyBody({
     super.key,
@@ -33,6 +37,7 @@ class ConsoleKeyBody extends StatefulWidget {
     required this.height,
     required this.textStyle,
     this.decorate,
+    this.flat,
     required this.child,
   });
 
@@ -85,9 +90,11 @@ class _ConsoleKeyBodyState extends State<ConsoleKeyBody> {
 
   @override
   Widget build(BuildContext context) {
-    final body = Center(
-      child: CustomPaint(
-        painter: _KeyBodyPainter(skin: widget.skin, pressed: _pressed),
+    final flat = widget.flat;
+    final painted = CustomPaint(
+        painter: flat == null
+            ? _KeyBodyPainter(skin: widget.skin, pressed: _pressed)
+            : _FlatKeyPainter(widget.skin.fill, flat, _pressed),
         child: ConstrainedBox(
           constraints: BoxConstraints(
             minWidth: double.infinity,
@@ -108,8 +115,8 @@ class _ConsoleKeyBodyState extends State<ConsoleKeyBody> {
             ),
           ),
         ),
-      ),
     );
+    final body = flat == null ? Center(child: painted) : painted;
     return Focus(
       canRequestFocus: _enabled,
       includeSemantics: false,
@@ -124,7 +131,7 @@ class _ConsoleKeyBodyState extends State<ConsoleKeyBody> {
           onTap: _enabled ? _tap : null,
           onLongPress: widget.onLongPress == null ? null : _hold,
           child: ConsolePressFeedback(
-            enabled: widget.onPressed != null,
+            enabled: widget.onPressed != null && flat == null,
             child: SizedBox(
               height: math.max(AppDesign.touchTarget, widget.height),
               width: double.infinity,
@@ -135,6 +142,28 @@ class _ConsoleKeyBodyState extends State<ConsoleKeyBody> {
       ),
     );
   }
+}
+
+class _FlatKeyPainter extends CustomPainter {
+  final Color fill;
+  final BorderRadius corners;
+  final bool pressed;
+  const _FlatKeyPainter(this.fill, this.corners, this.pressed);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final shade = fill.computeLuminance() < .05
+        ? const Color(0xffffffff)
+        : const Color(0xff000000);
+    canvas.drawRRect(
+      corners.toRRect(Offset.zero & size),
+      Paint()..color = pressed ? Color.lerp(fill, shade, .15)! : fill,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_FlatKeyPainter old) =>
+      old.fill != fill || old.corners != corners || old.pressed != pressed;
 }
 
 /// The corners of these keys are cut a little rounder than their outline.

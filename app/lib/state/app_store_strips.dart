@@ -650,6 +650,12 @@ mixin _AppStoreStrips on _AppStoreContext {
     return field != null && (_nativeInputReady(ch, field) ?? _mixRange(ch, field) != null);
   }
 
+  /// Whether the mix on the faders has a pan for this strip, ready or not.
+  bool surfacePanOffered(int ch) {
+    final field = sendsOnFaders ? _mixerSendPan(ch) : 'pan';
+    return field != null && _stripParamApplies(ch, field);
+  }
+
   MixerPanScale? mixerPanScale(int ch) {
     final field = sendsOnFaders ? _mixerSendPan(ch) : 'pan';
     if (field == null || !_stripParamApplies(ch, field)) return null;

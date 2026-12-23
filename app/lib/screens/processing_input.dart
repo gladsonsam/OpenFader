@@ -887,23 +887,28 @@ class _InputTab extends StatelessWidget {
       ],
     );
 
+    final hasSends =
+        store.sends.isNotEmpty || store.supports('provider:send_tap');
+    final hasPrimary =
+        hasSource || hasPreamp || hasSignalPath || hasAssignments;
+    if (!hasSends) {
+      return hasPrimary
+          ? primary
+          : const Padding(
+              padding: EdgeInsets.all(AppDesign.spaceLg),
+              child: ConsoleText(
+                'Only a fader on this channel',
+                role: ConsoleTextRole.body,
+                tone: ConsoleTextTone.muted,
+                textAlign: TextAlign.center,
+              ),
+            );
+    }
     final sends = _InputSection(
       title: 'Sends',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (store.sends.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text(
-                'No sends available',
-                style: consoleTextStyle(
-                  context,
-                  ConsoleTextRole.body,
-                  tone: ConsoleTextTone.muted,
-                ),
-              ),
-            ),
           if (store.supports('provider:send_tap')) ...[
             _ParameterChoices(
               store: store,
