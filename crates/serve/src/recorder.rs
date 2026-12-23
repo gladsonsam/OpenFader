@@ -2794,7 +2794,19 @@ async fn worker_with_config(
                                             } else {
                                                 (Vec::new(), Vec::new())
                                             };
-                                        active_capture_names = automatic_names;
+                                        // A take needs a name for each input, also where the
+                                        // mixer has none.
+                                        active_capture_names = automatic_names
+                                            .into_iter()
+                                            .enumerate()
+                                            .map(|(index, name)| {
+                                                if name.trim().is_empty() {
+                                                    format!("Channel {}", index + 1)
+                                                } else {
+                                                    name
+                                                }
+                                            })
+                                            .collect();
                                         if active_capture_names.is_empty() {
                                             descriptor_reason = Some("Fresh capture mapping could not be verified for the selected interface at record start".into());
                                         }
