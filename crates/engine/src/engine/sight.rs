@@ -15,7 +15,13 @@ pub(super) struct Hidden {
     keys: HashSet<String>,
     /// Target and surface of each part of the monitor page.
     page: HashSet<(String, String)>,
+    /// Part of the layout number of the output levels that this client gets,
+    /// so names of before never belong to the rows it has now.
+    stamp: u16,
 }
+
+/// The last [`Hidden::stamp`].
+static STAMP: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
 
 /// What a client with hidden strips gets of one event.
 enum Shown {
@@ -109,6 +115,7 @@ impl Hidden {
             | Event::Meters { .. }
             | Event::Taps { .. }
             | Event::OutputMeters { .. }
+            | Event::OutputLevels { .. }
             | Event::DynamicsMeters { .. }
             | Event::GrBatch { .. }
             | Event::AutomixGainBatch { .. }
@@ -132,11 +139,8 @@ impl Hidden {
             | Event::ProcessorGroupResult { .. }
             | Event::LocalGroupResult { .. }
             | Event::MonitorGroupResult { .. } => Shown::Part,
-            // Levels without names: nobody can tell which are hidden. Such a
-            // client gets `output_meters`.
-            Event::OutputLevels { .. }
             // Answers about the whole mixer, which a musician cannot ask for.
-            | Event::ConsoleControls { .. }
+            Event::ConsoleControls { .. }
             | Event::ConsoleControlResult { .. }
             | Event::FxPresetResult { .. }
             | Event::FxParamResult { .. }
@@ -194,6 +198,36 @@ impl Hidden {
                 }
             }
             Event::OutputMeters { frames, .. } => frames.retain(target),
+            Event::OutputLevels {
+                layout,
+                targets,
+                levels,
+                reduction_db,
+                names,
+                ..
+            } => {
+                // Where each row goes. A row without a name is not sent.
+                let mut left = 0usize;
+                let places: Vec<Option<usize>> = (0..levels.len())
+                    .map(|row| {
+                        names.get(row).filter(|name| !self.keys.contains(*name))?;
+                        left += 1;
+                        Some(left - 1)
+                    })
+                    .collect();
+                let stays = |row: usize| places.get(row).copied().flatten();
+                let mut row = 0..;
+                levels.retain(|_| row.next().and_then(stays).is_some());
+                if let Some(targets) = targets {
+                    let mut row = 0..;
+                    targets.retain(|_| row.next().and_then(stays).is_some());
+                }
+                *reduction_db = std::mem::take(reduction_db)
+                    .into_iter()
+                    .filter_map(|(row, db)| Some((stays(row)?, db)))
+                    .collect();
+                *layout = (u64::from(self.stamp) << 16) | (*layout & 0xffff);
+            }
             Event::DynamicsMeters { frames } => frames.retain(|row| {
                 row["ch"]
                     .as_u64()
@@ -554,6 +588,7 @@ impl Engine {
             .chain(page.oscillator);
         let mut hidden = Hidden {
             page: parts.map(|part| (part.target, part.surface)).collect(),
+            stamp: STAMP.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
             ..Hidden::default()
         };
         for family in &topology {
@@ -578,11 +613,14 @@ impl Engine {
     /// Before the policy is told. True when [`Self::show_again`] is needed.
     pub(super) fn apply_sight(&self, id: &str, grant: Option<&HostGrant>) -> bool {
         let hidden = grant.and_then(|grant| self.hidden_by(grant));
-        self.clients
+        let grew = self
+            .clients
             .read()
             .unwrap()
             .get(id)
-            .is_some_and(|client| client.hide(hidden))
+            .is_some_and(|client| client.hide(hidden));
+        self.name_outputs();
+        grew
     }
 
     /// The layout of another driver has other strip numbers. Everything of it
@@ -595,7 +633,13 @@ impl Engine {
                 .as_ref()
                 .and_then(|grant| self.hidden_by(grant)),
         );
+        self.name_outputs();
         before != client.hidden_strips()
+    }
+
+    /// The next output levels come with their names again.
+    fn name_outputs(&self) {
+        self.meters_wanted.fetch_add(1, Ordering::Relaxed);
     }
 
     /// What is known of every strip, for a client that may see more of them

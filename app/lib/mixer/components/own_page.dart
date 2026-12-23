@@ -316,6 +316,16 @@ class OwnPageState extends State<OwnPage> {
 
   Widget _screens(int count) {
     final editing = this.editing;
+    // The same for every finger on a fader, so that builds no piece again.
+    final screens = SliverChildBuilderDelegate(
+      (context, screen) => LayoutBuilder(
+        builder: (context, box) => StripNames(
+          fit: _namesFor(box.maxWidth),
+          child: _screen(context, screen, box.biggest),
+        ),
+      ),
+      childCount: count,
+    );
     return ScrollConfiguration(
       behavior: const MaterialScrollBehavior().copyWith(
         scrollbars: false,
@@ -336,7 +346,7 @@ class OwnPageState extends State<OwnPage> {
         },
         child: ValueListenableBuilder<bool>(
           valueListenable: controller.faderTouchActive,
-          builder: (context, touched, _) => PageView.builder(
+          builder: (context, touched, _) => PageView.custom(
             key: ObjectKey(_pages),
             controller: _pages,
             padEnds: false,
@@ -344,13 +354,7 @@ class OwnPageState extends State<OwnPage> {
             physics: touched && !editing
                 ? const NeverScrollableScrollPhysics()
                 : null,
-            itemCount: count,
-            itemBuilder: (context, screen) => LayoutBuilder(
-              builder: (context, box) => StripNames(
-                fit: _namesFor(box.maxWidth),
-                child: _screen(context, screen, box.biggest),
-              ),
-            ),
+            childrenDelegate: screens,
           ),
         ),
       ),
@@ -439,7 +443,7 @@ class OwnPageState extends State<OwnPage> {
                 rect: _rect(tile, size),
                 child: editing
                     ? _held(index, tile)
-                    : _live(tile, _rect(tile, size).height),
+                    : _live(index, tile, _rect(tile, size).height),
               ),
           if (editing) _handles(size, pieces),
         ],
@@ -482,11 +486,40 @@ class OwnPageState extends State<OwnPage> {
         : _names = _PageNames(rooms);
   }
 
-  Widget _live(PagePiece tile, double height) {
+  /// Pieces of the last build by place, with everything they were built from.
+  final _built = <int, (Object, Widget)>{};
+
+  /// The piece built before when nothing it shows has changed. A new selection
+  /// then costs the pieces it moves between, not the whole screen.
+  Widget _keepPiece(int index, PagePiece tile, MixerChannel? channel) {
+    final kept =
+        channel != null &&
+        (tile.control == PieceKind.fader ||
+            tile.control == PieceKind.meter ||
+            tile.control == PieceKind.eq);
+    if (!kept) return _PieceView(page: this, tile: tile, plain: false);
+    final now = (
+      controller,
+      controller.contentRevision,
+      tile,
+      channel.key,
+      channel.selected,
+      controller.store.channelIndex == channel.channel,
+      controller.stripLayer,
+      controller.faderScope(channel),
+    );
+    final last = _built[index];
+    if (last != null && last.$1 == now) return last.$2;
+    final piece = _PieceView(page: this, tile: tile, plain: false);
+    _built[index] = (now, piece);
+    return piece;
+  }
+
+  Widget _live(int index, PagePiece tile, double height) {
     final channel = tile.strip == null
         ? null
         : controller.pieceStrip(tile.strip!);
-    final view = _PieceView(page: this, tile: tile, plain: false);
+    final view = _keepPiece(index, tile, channel);
     final piece = switch (tile.control) {
       // Only to look at. On the others a hand rests, so they are held by the
       // name, and buttons can act while they are held.

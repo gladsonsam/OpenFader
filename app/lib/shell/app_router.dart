@@ -1136,7 +1136,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _onPrefs() {
     if (!mounted) return;
     _applyMeterTuning();
-    _restartLoop();
+    // Most choices do not change it, and a new timer puts off the next look at
+    // the mixer.
+    if (_loopMs != _loopEvery) _restartLoop();
     setState(() {});
   }
 
@@ -1187,12 +1189,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
+  int? _loopMs;
+  int get _loopEvery => _resting
+      ? 1000
+      : (1000 / PrefsService.instance.meterRate).round().clamp(16, 250);
+
   void _restartLoop() {
     _shellLoop?.cancel();
     if (_desktopQuitting) return;
-    final ms = _resting
-        ? 1000
-        : (1000 / PrefsService.instance.meterRate).round().clamp(16, 250);
+    final ms = _loopMs = _loopEvery;
     _shellLoop = Timer.periodic(Duration(milliseconds: ms), (_) => _tick());
   }
 

@@ -1742,6 +1742,10 @@ pub enum Event {
         levels: Vec<Vec<f64>>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         reduction_db: Vec<(usize, Vec<f64>)>,
+        /// The name of every row, also when `targets` is not sent. Only for
+        /// the engine, which takes out what a client is not told about.
+        #[serde(skip)]
+        names: std::sync::Arc<Vec<String>>,
     },
     DynamicsMeters {
         frames: Vec<serde_json::Value>,
@@ -2508,6 +2512,7 @@ impl Event {
             targets: None,
             levels,
             reduction_db,
+            ..
         } = self
         else {
             return None;

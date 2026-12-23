@@ -54,17 +54,15 @@ impl Engine {
         meters: impl FnOnce() -> Event,
     ) {
         let clients = self.clients.read().unwrap();
-        // Without the names nobody can tell which levels are hidden.
-        let short = |e: &ClientEntry| e.output_levels && !e.sees_part();
         for (wanted, event) in [
             (true, Box::new(levels) as Box<dyn FnOnce() -> Event>),
             (false, Box::new(meters)),
         ] {
-            if !clients.values().any(|e| short(e) == wanted) {
+            if !clients.values().any(|e| e.output_levels == wanted) {
                 continue;
             }
             let shared = SharedEvent::new(event());
-            for entry in clients.values().filter(|e| short(e) == wanted) {
+            for entry in clients.values().filter(|e| e.output_levels == wanted) {
                 Self::push_to(entry, shared.clone());
             }
         }

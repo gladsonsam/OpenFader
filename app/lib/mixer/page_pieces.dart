@@ -175,7 +175,7 @@ extension PagePieces on MixerController {
   String? pieceMissing(PagePiece piece) {
     const absent = 'Not on this mixer';
     if (piece.strip case final key?) {
-      final strip = pieceStrip(key);
+      final strip = _pieceStrip(key);
       if (strip == null) {
         return store.engine.strips.any((s) => s.key == key) &&
                 !store.accessTargetAllowed(key)
@@ -183,19 +183,21 @@ extension PagePieces on MixerController {
             : absent;
       }
       final has = switch (piece.control) {
-        PieceKind.eq => hasProcessor(strip, ChannelTab.eq),
+        PieceKind.eq => store.stripHasProcessor(strip.ch, ChannelTab.eq),
         PieceKind.meter =>
-          strip.metered &&
+          store.engine.hasMeter(strip.ch) &&
               store.groups.any(
                 (group) =>
-                    group.ladders.any((lane) => lane.ch == strip.channel),
+                    group.ladders.any((lane) => lane.ch == strip.ch),
               ),
         _ => true,
       };
       if (!has) return absent;
     }
     if (piece.control == PieceKind.group) {
-      return groupMembers(piece.members).isEmpty ? absent : null;
+      return piece.members.every((key) => _pieceStrip(key) == null)
+          ? absent
+          : null;
     }
     return piece.control.ofMix ? store.musicianMissing(piece) : null;
   }
