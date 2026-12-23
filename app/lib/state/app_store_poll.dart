@@ -383,6 +383,7 @@ mixin _AppStorePoll on _AppStoreContext {
           _maps.confirmed.clear();
           _maps.pending.clear();
           _presetVerifiedFields.clear();
+          _forgetReviewed();
           _confirmedFader.clear();
           _confirmedMute.clear();
         }
@@ -398,7 +399,10 @@ mixin _AppStorePoll on _AppStoreContext {
         if (e['type'] == 'link' && engine.linkName != previousMixerName) {
           _observeMixerNameChange();
         }
-        if (e['type'] == 'caps') _observeInputPresetCatalogue();
+        if (e['type'] == 'caps') {
+          _forgetReviewed();
+          _observeInputPresetCatalogue();
+        }
         _observeOutputProcessingContext();
         if (e['type'] == 'input_processor_result') {
           _receiveInputProcessorResult(e);

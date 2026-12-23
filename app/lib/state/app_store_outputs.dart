@@ -164,6 +164,7 @@ mixin _AppStoreOutputs on _AppStoreContext {
         !outputTargets.containsKey(target)) {
       return;
     }
+    _forgetReviewed(settled: true);
     final strip = engine.strips.where((s) => s.key == target).singleOrNull;
     final needsStrip = strip != null &&
         _stripParamApplies(strip.ch, 'eq_on') &&

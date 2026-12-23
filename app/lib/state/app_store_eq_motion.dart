@@ -18,6 +18,9 @@ abstract interface class _AppStoreEqMotionContract {
   bool _retryLinkedEdit(Map<String, dynamic> frame);
   void _pollLinkedMotions();
   void _releaseLinkedMotions();
+
+  /// Forget what this device changed, on every strip or on settled ones.
+  void _forgetReviewed({bool settled = false});
 }
 
 class _BlockedEqGesture implements EqGesture {
@@ -561,7 +564,38 @@ mixin _AppStoreEqMotion on _AppStoreContext {
   }
 
   @override
+  void _forgetReviewed({bool settled = false}) {
+    if (_reviewed.isEmpty) return;
+    if (!settled) return _reviewed.clear();
+    final moving = {for (final motion in _linkedMotions) '${motion.ch}'};
+    _reviewed.removeWhere((key, _) => !moving.contains(key.$1));
+  }
+
+  /// A value that this device did not set, or that somebody else reports,
+  /// is a change that every open control has to see.
+  void _reviewReport(Map<String, dynamic> frame) {
+    final values = switch (frame['type']) {
+      'param' => {frame['field']: frame['value']},
+      'params' => frame['values'],
+      _ => null,
+    };
+    if (values is! Map) return;
+    final member = '${frame['ch']}';
+    final by = frame['by'];
+    final writer = engine.clientId.isEmpty ? _clientId : engine.clientId;
+    final foreign = by != null && by != writer;
+    _reviewed.removeWhere((key, known) {
+      if (key.$1 != member || !values.containsKey(key.$2)) return false;
+      final value = values[key.$2];
+      return foreign ||
+          value is! Object ||
+          !known.$2.any((own) => _sameValue(value, own));
+    });
+  }
+
+  @override
   void _observeLinkedMotions(Map<String, dynamic> frame) {
+    if (_reviewed.isNotEmpty) _reviewReport(frame);
     for (final motion in _linkedMotions.toList()) {
       motion.observe(frame);
     }

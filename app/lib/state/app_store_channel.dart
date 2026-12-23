@@ -59,6 +59,7 @@ mixin _AppStoreChannel on _AppStoreContext {
   // Select the open channel on shell navigation.
 
   void openChannel(int ch) {
+    _forgetReviewed(settled: true);
     final wasOutput = outputProcessingTarget != null;
     _outputProcessingTarget = null;
     if (!wasOutput && _channel == ch) return;
