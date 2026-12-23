@@ -8,17 +8,21 @@ typedef PreparedModel = ({
   int edits,
   bool taken,
   bool open,
+
+  /// What is wrong with the saved show, in plain words.
+  String? problem,
 });
 
 /// The parts of a show that go to a mixer together.
 enum PreparedPart {
-  names('Names and colors', usual: true),
-  processing('EQ and dynamics', usual: true),
-  sends('Sends', usual: true),
-  effects('Effects', usual: true),
-  levels('Channel levels and mutes', alone: true),
-  main('Main level and mute', alone: true),
+  names('Names, colors and icons', usual: true),
+  processing('Channel EQ and dynamics', usual: true),
+  levels('Levels and mutes', alone: true),
   preamp('Preamp gain and input', alone: true),
+  sends('Sends'),
+  effects('Effects'),
+  mixes('Mixes and groups', alone: true),
+  main('Main mix', alone: true),
   other('Other settings');
 
   final String label;
@@ -36,28 +40,36 @@ enum PreparedPart {
 typedef PreparedDifference = ({
   int id,
   PreparedPart part,
-  String strip,
+
+  /// The [PreparedPlace] it is listed under.
+  String place,
+
+  /// Every strip that it changes, by name.
+  String title,
   String setting,
   String from,
   String to,
 
-  /// The mixes a send goes to, by strip.
-  List<String> into,
-
   /// The other differences without which this one means something else.
   List<int> needs,
+
+  /// The protected strips it would change, by key.
+  List<String> reaches,
 });
 
 /// An effect slot with other contents than in the show. [on] is set where the
-/// effect gets heard, or is no longer heard. [strips] hold it as an insert.
+/// effect gets heard, or is no longer heard.
 typedef PreparedEffect = ({
   int slot,
   String from,
   String to,
   int values,
   bool? on,
-  Set<String> strips,
+  List<String> reaches,
 });
+
+/// A strip, or the strips that the mixer changes together.
+typedef PreparedPlace = ({String id, String label, List<String> keys});
 
 /// What of a comparison goes to the mixer.
 class PreparedChoice {
@@ -70,11 +82,19 @@ class PreparedChoice {
 
   /// Chosen, but not sent without the one it needs, which nobody chose.
   final List<({PreparedDifference row, PreparedDifference needs})> held;
+
+  /// Chosen, but not sent because they change something protected.
+  final List<PreparedDifference> kept;
+
+  /// The protected strips that nobody opened.
+  final Set<String> closed;
   const PreparedChoice({
     required this.rows,
     required this.effects,
     required this.along,
     required this.held,
+    required this.kept,
+    required this.closed,
   });
 
   int get count => rows.length + effects.length;
@@ -93,8 +113,8 @@ class PreparedReview {
   /// Settings that are the same already.
   final int same;
 
-  /// The names of the strips in [rows], in their order.
-  final Map<String, String> strips;
+  /// Where [rows] are, in their order.
+  final List<PreparedPlace> places;
   const PreparedReview({
     required this.id,
     required this.label,
@@ -102,31 +122,34 @@ class PreparedReview {
     required this.effects,
     required this.lacks,
     required this.same,
-    required this.strips,
+    required this.places,
   });
 
   bool get empty => rows.isEmpty && effects.isEmpty;
 
-  Set<PreparedPart> get parts => {
-    for (final row in rows) row.part,
-    if (effects.isNotEmpty) PreparedPart.effects,
-  };
+  /// In the order of [PreparedPart].
+  List<PreparedPart> get parts => [
+    for (final part in PreparedPart.values)
+      if (count(part) > 0) part,
+  ];
 
   int count(PreparedPart part) => part == PreparedPart.effects
       ? effects.length
       : rows.where((row) => row.part == part).length;
 
-  /// What is sent of [parts] on [strips], without sends into [closed] mixes.
+  /// What is sent of [parts] in [places], without what changes a [closed]
+  /// strip.
   PreparedChoice choose({
     required Set<PreparedPart> parts,
-    required Set<String> strips,
+    required Set<String> places,
     required Set<int> slots,
     required Set<String> closed,
   }) {
     final byId = {for (final row in rows) row.id: row};
-    bool open(PreparedDifference row) => !row.into.any(closed.contains);
-    bool chosen(PreparedDifference row) =>
-        parts.contains(row.part) && strips.contains(row.strip) && open(row);
+    bool open(PreparedDifference row) => !row.reaches.any(closed.contains);
+    bool wanted(PreparedDifference row) =>
+        parts.contains(row.part) && places.contains(row.place);
+    bool chosen(PreparedDifference row) => wanted(row) && open(row);
     final sent = <int>{};
     final along = <int>{};
     final held = <({PreparedDifference row, PreparedDifference needs})>[];
@@ -153,13 +176,19 @@ class PreparedReview {
       effects: [
         if (parts.contains(PreparedPart.effects))
           for (final row in effects)
-            if (slots.contains(row.slot)) row.slot,
+            if (slots.contains(row.slot) && !row.reaches.any(closed.contains))
+              row.slot,
       ],
       along: [
         for (final row in rows)
           if (along.contains(row.id)) row,
       ],
       held: held,
+      kept: [
+        for (final row in rows)
+          if (wanted(row) && !open(row)) row,
+      ],
+      closed: closed,
     );
   }
 }
@@ -177,6 +206,9 @@ class PreparedOutcome {
 
   /// Strips that somebody else held.
   final int overrode;
+
+  /// It brings back what a show had replaced.
+  final bool undone;
   final bool canUndo;
   const PreparedOutcome({
     required this.review,
@@ -184,12 +216,13 @@ class PreparedOutcome {
     required this.missing,
     required this.message,
     required this.overrode,
+    required this.undone,
     required this.canUndo,
   });
 }
 
-/// What taking a show from the mixer gave. [taken] is false where earlier
-/// changes would be lost.
+/// What taking a show from the mixer gave. [taken] is false where an earlier
+/// show would be lost.
 typedef PreparedTaken = ({
   bool taken,
   String label,
@@ -215,14 +248,25 @@ abstract interface class PreparedShowStore implements Listenable {
   Future<List<PreparedModel>> discardPrepared(PreparedModel show);
   Future<PreparedTaken> takeShow({bool replace = false});
 
-  /// With [whole] also what was taken and never changed.
+  /// With [whole] also what was taken and never changed. The answer names what
+  /// changes one of the [protected] strips.
   Future<PreparedReview> comparePrepared(
     PreparedModel show, {
     bool whole = false,
+    List<String> protected = const [],
   });
   Future<PreparedOutcome> putPrepared(
     PreparedReview review,
     PreparedChoice choice,
   );
+
+  /// The last show that was put on this mixer, while it can be taken back.
+  int? get preparedUndo;
   Future<PreparedOutcome> undoPrepared(int review);
+
+  /// End what is being read or sent. The answer to that says how far it came.
+  void stopPrepared();
+
+  /// Have the open show written to its file now.
+  void savePrepared();
 }

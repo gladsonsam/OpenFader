@@ -642,7 +642,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _offlineWait = Stopwatch();
 
   /// The model that was asked for with [_prepareShow].
-  ({String driver, String model})? _offlineShow;
+  ({String driver, String model, String label})? _offlineShow;
 
   void _openOffline() {
     if (!_offlineWait.isRunning) return;
@@ -660,7 +660,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (!ready && _offlineWait.elapsed < limit) return;
     _offlineWait.stop();
     // The page of another mixer is not the one that was asked for.
-    if (!ready && show != null) return;
+    if (!ready && show != null) {
+      if (_showStart && !_conn.probing) {
+        showConsoleNotice(
+          context,
+          ConsoleNotice(
+            'The show for the ${show.label} did not open. Try again.',
+            icon: Icons.block,
+            problem: true,
+          ),
+        );
+      }
+      return;
+    }
     if (_showStart && !_conn.probing) _enterMixer();
   }
 
@@ -669,12 +681,35 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (picked == null || !mounted || !_showStart || _conn.probing) return;
     final (:show, :fresh) = picked;
     if (show.open && _conn.showOpen && !fresh) return _enterMixer();
-    _offlineShow = (driver: show.driver, model: show.model);
+    if (_conn.isConnected && !_mixer.noMixer) {
+      final leave = await showConsoleConfirmation(
+        context,
+        title: 'Disconnect from ${_mixer.connectionDisplayName}?',
+        message: 'A show is prepared without a mixer.',
+        confirmLabel: 'Disconnect',
+      );
+      if (!leave || !mounted || !_showStart || _conn.probing) return;
+    }
+    _offlineShow = (
+      driver: show.driver,
+      model: show.model,
+      label: show.label,
+    );
     _conn.openShow(show.driver, show.model, fresh: fresh);
     _offlineWait
       ..reset()
       ..start();
   }
+
+  void _openPrepared({bool undo = false}) => unawaited(
+    showPreparedTransfer(
+      context,
+      widget.store,
+      protected: () => _scenes.protectable,
+      preparesHere: widget.api is! RemoteHost,
+      undo: undo,
+    ),
+  );
 
   void _enterMixer() {
     setState(() {
@@ -1263,6 +1298,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         state == AppLifecycleState.paused) {
       _pointers.release();
       widget.store.sendWaitingEdits();
+      widget.store.savePrepared();
     }
     if (state == AppLifecycleState.resumed) _conn.resumeDiscovery();
     _away = switch (state) {
@@ -3158,9 +3194,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         store: _scenes,
         onSteps: _mixer.midi.release,
         onOpenSceneFile: _openSceneFile,
-        onPreparedShows: store.canPrepareMixer
-            ? () => unawaited(showPreparedTransfer(context, store,
-                protected: () => _scenes.protectable))
+        onPreparedShows: store.canPrepareMixer ? _openPrepared : null,
+        onUndoPrepared: store.canPrepareMixer && store.preparedUndo != null
+            ? () => _openPrepared(undo: true)
             : null,
       ),
       AppTab.fx => U4FxPage(

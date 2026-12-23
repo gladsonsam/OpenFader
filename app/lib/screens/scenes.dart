@@ -23,6 +23,9 @@ class U4ScenesPage extends StatefulWidget {
   /// Null where the mixer takes no show that was made without it.
   final VoidCallback? onPreparedShows;
 
+  /// Null where no prepared show can be taken back from the mixer.
+  final VoidCallback? onUndoPrepared;
+
   /// Runs before a snapshot step, which can change what is under a finger.
   final VoidCallback onSteps;
 
@@ -31,7 +34,8 @@ class U4ScenesPage extends StatefulWidget {
       required this.store,
       required this.onSteps,
       this.onOpenSceneFile,
-      this.onPreparedShows});
+      this.onPreparedShows,
+      this.onUndoPrepared});
 
   @override
   State<U4ScenesPage> createState() => _U4ScenesPageState();
@@ -511,6 +515,13 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                   expand: true,
                   unavailableReason: store.heldReason,
                   onPressed: store.busy ? null : widget.onPreparedShows),
+            if (widget.onUndoPrepared != null)
+              ConsoleKey(
+                  label: 'Undo prepared show',
+                  icon: Icons.undo,
+                  expand: true,
+                  unavailableReason: store.heldReason,
+                  onPressed: store.busy ? null : widget.onUndoPrepared),
           ]),
       ]),
     );

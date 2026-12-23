@@ -55,6 +55,15 @@ Future<({PreparedModel show, bool fresh})?> choosePreparedShow(
   ]);
   if (index == null || !anchor.mounted) return null;
   final show = models[index];
+  if (show.problem case final problem?) {
+    final sure = await showConsoleConfirmation(
+      anchor,
+      title: show.label,
+      message: problem,
+      confirmLabel: 'Open',
+    );
+    if (!sure || !anchor.mounted) return null;
+  }
   if (show.edits == 0 && !show.taken) return (show: show, fresh: false);
   final fresh = await showConsoleChoice<bool>(
     anchor,
@@ -89,16 +98,23 @@ Future<void> showPreparedTransfer(
   BuildContext context,
   PreparedShowStore store, {
   required List<ProtectedStrip> Function() protected,
+
+  /// This device can open a show without a mixer.
+  required bool preparesHere,
+
+  /// Take back what was sent last, instead of anything new.
+  bool undo = false,
 }) => showConsoleDialog<void>(
   context,
   barrierDismissible: false,
-  builder: (_) => _TransferView(store, protected),
+  builder: (_) => _TransferView(store, protected, preparesHere, undo),
 );
 
 class _TransferView extends StatefulWidget {
   final PreparedShowStore store;
   final List<ProtectedStrip> Function() protected;
-  const _TransferView(this.store, this.protected);
+  final bool preparesHere, undo;
+  const _TransferView(this.store, this.protected, this.preparesHere, this.undo);
 
   @override
   State<_TransferView> createState() => _TransferViewState();
@@ -112,23 +128,22 @@ class _TransferViewState extends State<_TransferView> {
   bool _whole = false;
   PreparedReview? _review;
   PreparedOutcome? _outcome;
-  bool _undone = false;
   final _parts = <PreparedPart>{};
-  final _strips = <String>{};
+  final _places = <String>{};
   final _slots = <int>{};
 
-  /// Protected strips, and which mixes of them get no sends.
-  Set<String> _protected = const {};
-  Set<String> _protectedMixes = const {};
-  bool _mixesOpen = false;
-
-  /// The names of the protected strips that the show would change.
-  List<String> _protectedNames = const [];
+  /// What the open scene show protects and this show would change. Nothing of
+  /// it is sent before somebody opens it here.
+  List<ProtectedStrip> _protected = const [];
+  final _opened = <String>{};
 
   bool _busy = false;
 
   /// Settings are on their way to the mixer.
   bool _writing = false;
+
+  /// The work was asked to stop, and has not ended yet.
+  bool _stopping = false;
   String? _note;
   bool _problem = false;
 
@@ -136,7 +151,7 @@ class _TransferViewState extends State<_TransferView> {
   void initState() {
     super.initState();
     store.addListener(_followMixer);
-    unawaited(_load());
+    unawaited(_begin());
   }
 
   @override
@@ -160,6 +175,13 @@ class _TransferViewState extends State<_TransferView> {
     });
   }
 
+  Future<void> _begin() async {
+    if (widget.undo) {
+      if (store.preparedUndo case final review?) return _undo(review);
+    }
+    await _load();
+  }
+
   void _say(String? note, {bool problem = false}) {
     _note = note;
     _problem = problem;
@@ -173,6 +195,7 @@ class _TransferViewState extends State<_TransferView> {
     setState(() {
       _busy = true;
       _writing = writing;
+      _stopping = false;
       _say(null);
     });
     try {
@@ -181,13 +204,19 @@ class _TransferViewState extends State<_TransferView> {
       if (mounted) _say(plainError(error), problem: true);
     }
     if (!mounted) return;
-    setState(() => _busy = _writing = false);
+    setState(() => _busy = _writing = _stopping = false);
+  }
+
+  void _stop() {
+    if (!_busy || _stopping) return;
+    setState(() => _stopping = true);
+    store.stopPrepared();
   }
 
   void _keep(List<PreparedModel> all) => _shows = [
     for (final show in all)
       if (show.driver == store.preparedDriver &&
-          (show.edits > 0 || show.taken))
+          (show.edits > 0 || show.taken || show.problem != null))
         show,
   ];
 
@@ -200,8 +229,9 @@ class _TransferViewState extends State<_TransferView> {
       final replace = await showConsoleConfirmation(
         context,
         title: 'Replace show?',
-        message:
-            '${_changes(taken.edits)} for the ${taken.label} will be deleted.',
+        message: taken.edits > 0
+            ? '${_changes(taken.edits)} for the ${taken.label} will be deleted.'
+            : 'The show taken from the ${taken.label} before will be deleted.',
         confirmLabel: 'Replace',
         danger: true,
       );
@@ -211,66 +241,83 @@ class _TransferViewState extends State<_TransferView> {
     _keep(await store.preparedModels());
     _say(
       taken.missing == 0
-          ? 'Taken. Open it under Prepare a show.'
+          ? widget.preparesHere
+                ? 'Taken. Open it under Prepare a show.'
+                : 'Taken.'
           : 'Taken without ${taken.missing} settings that were not sent.',
       problem: taken.missing > 0,
     );
   });
 
   Future<void> _compare(PreparedModel show) => _run(() async {
+    final strips = widget.protected().where((strip) => strip.chosen).toList();
     final review = await store.comparePrepared(
       show,
       // Without changes there is only what was taken.
       whole: _whole || show.edits == 0,
+      protected: [for (final strip in strips) ...strip.keys],
     );
     if (!mounted) return;
     _review = review;
-    final kept = widget.protected().where((strip) => strip.chosen).toList();
-    _protected = {for (final strip in kept) ...strip.keys};
-    _protectedMixes = {
-      for (final row in review.rows) ...row.into.where(_protected.contains),
+    final reached = {
+      for (final row in review.rows) ...row.reaches,
+      for (final effect in review.effects) ...effect.reaches,
     };
-    _mixesOpen = false;
-    final changed = {
-      ...review.strips.keys,
-      ..._protectedMixes,
-      for (final effect in review.effects) ...effect.strips,
-    };
-    _protectedNames = [
-      for (final strip in kept)
-        if (strip.keys.any(changed.contains)) strip.label,
+    _protected = [
+      for (final strip in strips)
+        if (strip.keys.any(reached.contains)) strip,
     ];
+    _opened.clear();
     _slots
       ..clear()
-      ..addAll([
-        for (final effect in review.effects)
-          if (!effect.strips.any(_protected.contains)) effect.slot,
-      ]);
+      ..addAll(review.effects.map((effect) => effect.slot));
     _parts
       ..clear()
       ..addAll(review.parts.where((part) => part.usual));
-    _strips
+    _places
       ..clear()
-      ..addAll(review.strips.keys.where((key) => !_protected.contains(key)));
+      ..addAll(review.places.map((place) => place.id));
   });
+
+  /// The keys of what is protected and was not opened.
+  Set<String> get _closed => {
+    for (final strip in _protected)
+      if (!strip.keys.every(_opened.contains)) ...strip.keys,
+  };
 
   PreparedChoice _choice(PreparedReview review) => review.choose(
     parts: _parts,
-    strips: _strips,
+    places: _places,
     slots: _slots,
-    closed: _mixesOpen ? const {} : _protectedMixes,
+    closed: _closed,
   );
 
   Future<void> _put(PreparedReview review) => _run(writing: true, () async {
-    final outcome = await store.putPrepared(review, _choice(review));
-    _undone = false;
-    _outcome = outcome;
+    try {
+      _outcome = await store.putPrepared(review, _choice(review));
+    } catch (_) {
+      await _refresh();
+      rethrow;
+    }
   });
 
-  Future<void> _undo(PreparedOutcome outcome) => _run(writing: true, () async {
-    _outcome = await store.undoPrepared(outcome.review);
-    _undone = true;
+  Future<void> _undo(int review) => _run(writing: true, () async {
+    try {
+      _outcome = await store.undoPrepared(review);
+    } catch (_) {
+      await _refresh();
+      rethrow;
+    }
   });
+
+  /// The list also says whether the last show can still be taken back.
+  Future<void> _refresh() async {
+    try {
+      _keep(await store.preparedModels());
+    } catch (_) {
+      _shows ??= const [];
+    }
+  }
 
   Future<void> _discard(PreparedModel show) async {
     final sure = await showConsoleConfirmation(
@@ -317,20 +364,28 @@ class _TransferViewState extends State<_TransferView> {
             : null,
         end: _writing ? const SizedBox.shrink() : null,
         keys: [
-          if (outcome != null) ...[
-            if (outcome.canUndo && !_undone)
+          if (_busy && (_writing || _shows != null))
+            ConsoleKey(
+              expand: true,
+              label: _stopping ? 'Stopping…' : 'Stop',
+              icon: Icons.stop,
+              unavailableReason: 'It stops after what is on its way',
+              onPressed: _stopping ? null : _stop,
+            )
+          else if (outcome != null) ...[
+            if (outcome.canUndo)
               ConsoleKey(
                 expand: true,
-                label: 'Undo',
+                label: outcome.undone ? 'Undo the rest' : 'Undo',
                 icon: Icons.undo,
-                onPressed: _busy ? null : () => _undo(outcome),
+                onPressed: () => _undo(outcome.review),
               ),
             ConsoleKey(
               expand: true,
               label: 'Done',
               on: true,
               tone: ConsoleKeyTone.accent,
-              onPressed: _writing ? null : () => Navigator.pop(context),
+              onPressed: () => Navigator.pop(context),
             ),
           ] else if (review != null && !review.empty)
             ConsoleKey(
@@ -339,23 +394,23 @@ class _TransferViewState extends State<_TransferView> {
               on: count > 0 && held == null,
               tone: ConsoleKeyTone.accent,
               unavailableReason: held ?? 'Nothing is chosen',
-              onPressed: _busy || count == 0 || held != null
-                  ? null
-                  : () => _put(review),
+              onPressed: count == 0 || held != null ? null : () => _put(review),
             ),
         ],
         children: [
-          if (_note case final note?)
-            ConsoleSections(
-              children: [
-                ConsolePanelNote(
-                  note,
-                  tone: _problem
-                      ? ConsoleTextTone.warning
-                      : ConsoleTextTone.normal,
-                ),
-              ],
-            ),
+          // Always there, so that nothing below it moves.
+          ConsoleSections(
+            children: [
+              ConsolePanelNote(
+                _note ?? _hint(review, outcome),
+                tone: _note == null
+                    ? ConsoleTextTone.muted
+                    : _problem
+                    ? ConsoleTextTone.warning
+                    : ConsoleTextTone.normal,
+              ),
+            ],
+          ),
           if (outcome != null)
             _list(_resultRows(outcome))
           else if (review != null)
@@ -369,6 +424,18 @@ class _TransferViewState extends State<_TransferView> {
         ],
       ),
     );
+  }
+
+  String _hint(PreparedReview? review, PreparedOutcome? outcome) {
+    if (_stopping) return 'Stopping';
+    if (_writing) return 'What gets louder is sent last';
+    if (outcome != null) {
+      return outcome.message ??
+          (outcome.missing.isEmpty ? 'All of it arrived' : 'Not all arrived');
+    }
+    return review == null
+        ? 'Shows made without a mixer'
+        : 'Phantom power and routing are never sent';
   }
 
   Widget _list(List<Widget Function(BuildContext)> rows) => ConsolePanelList(
@@ -400,7 +467,9 @@ class _TransferViewState extends State<_TransferView> {
           note: shows == null
               ? 'Reading the shows'
               : shows.isEmpty
-              ? 'No show yet. Make one with Prepare a show'
+              ? widget.preparesHere
+                    ? 'No show yet. Make one with Prepare a show'
+                    : 'No show yet'
               : 'Shows the differences first',
           children: [
             if (shows?.any((show) => show.taken && show.edits > 0) == true)
@@ -426,9 +495,11 @@ class _TransferViewState extends State<_TransferView> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         ConsoleText(
-                          _saved(show),
+                          show.problem ?? _saved(show),
                           role: ConsoleTextRole.caption,
-                          tone: ConsoleTextTone.muted,
+                          tone: show.problem == null
+                              ? ConsoleTextTone.muted
+                              : ConsoleTextTone.warning,
                         ),
                       ],
                     ),
@@ -454,10 +525,8 @@ class _TransferViewState extends State<_TransferView> {
     );
   }
 
-  static Widget _title(String text) => Padding(
-    padding: AppDesign.panelPadding,
-    child: ConsoleGroupTitle(text),
-  );
+  static Widget _title(String text) =>
+      Padding(padding: AppDesign.panelPadding, child: ConsoleGroupTitle(text));
 
   static Widget _line(String text, {String? value}) => Padding(
     padding: const EdgeInsets.symmetric(
@@ -490,78 +559,91 @@ class _TransferViewState extends State<_TransferView> {
     semanticLabel: 'Protected',
   );
 
+  /// Nothing here comes or goes with a tick but the lists at the end.
   List<Widget Function(BuildContext)> _reviewRows(
     PreparedReview review,
     PreparedChoice choice,
   ) {
-    final byStrip = <String, List<PreparedDifference>>{};
-    for (final row in review.rows) {
-      if (!_parts.contains(row.part)) continue;
-      if (!_mixesOpen && row.into.any(_protectedMixes.contains)) continue;
-      (byStrip[row.strip] ??= []).add(row);
-    }
-    final sent = {for (final row in choice.rows) row.id};
-    // One tap for all of them leaves out what is protected.
-    final free = [
-      for (final key in byStrip.keys)
-        if (!_protected.contains(key)) key,
-    ];
-    final chosen = free.where(_strips.contains).length;
-    void change(void Function() edit) => setState(edit);
+    final closed = choice.closed;
     void flip<T>(Set<T> set, T value) =>
-        change(() => set.remove(value) || set.add(value));
-    String title(PreparedDifference row) =>
-        '${review.strips[row.strip] ?? row.strip}, ${row.setting}';
+        setState(() => set.remove(value) || set.add(value));
+    final byPlace = {
+      for (final place in review.places)
+        place.id: [
+          for (final row in review.rows)
+            if (row.place == place.id) row,
+        ],
+    };
+    // What is all protected stays out of one tap for all channels.
+    bool shut(PreparedPlace place) =>
+        byPlace[place.id]!.every((row) => row.reaches.any(closed.contains));
+    final free = [
+      for (final place in review.places)
+        if (!shut(place)) place.id,
+    ];
+    final chosen = free.where(_places.contains).length;
+    String name(PreparedDifference row) => '${row.title}, ${row.setting}';
     return [
       if (review.empty)
         (_) => _title('Nothing differs')
       else ...[
         (_) => _title('Parts'),
-        for (final part in review.parts.toList()
-          ..sort((a, b) => a.index - b.index))
+        for (final part in review.parts)
           (_) => ConsoleCheckRow(
             label: part.label,
             checked: _parts.contains(part),
             onTap: _busy ? null : () => flip(_parts, part),
             marks: [_count(review.count(part))],
           ),
-        if (_parts.contains(PreparedPart.sends) && _protectedMixes.isNotEmpty)
+      ],
+      if (_protected.isNotEmpty) ...[
+        (_) => _title('Protected'),
+        for (final strip in _protected)
           (_) => ConsoleCheckRow(
-            label: 'Sends into protected mixes',
-            checked: _mixesOpen,
-            onTap: _busy ? null : () => change(() => _mixesOpen = !_mixesOpen),
+            label: 'Change ${strip.label}',
+            checked: strip.keys.every(_opened.contains),
+            onTap: _busy
+                ? null
+                : () => setState(
+                    () => strip.keys.every(_opened.contains)
+                        ? _opened.removeAll(strip.keys)
+                        : _opened.addAll(strip.keys),
+                  ),
             marks: const [_shield],
           ),
-        if (_protectedNames.isNotEmpty)
-          (_) => _line(
-            'Protected, so not chosen',
-            value: _protectedNames.join(', '),
-          ),
-        (_) => _line('Phantom power and routing are never sent.'),
       ],
-      if (choice.along.isNotEmpty) ...[
-        (_) => _title('Goes along'),
-        (_) => _line('What is chosen needs these too.'),
-        for (final row in choice.along)
-          (_) => _line(title(row), value: '${row.from} to ${row.to}'),
-      ],
-      if (choice.held.isNotEmpty) ...[
-        (_) => _title('Not sent'),
-        for (final (:row, :needs) in choice.held)
-          (_) => _line(
-            title(row),
-            value: 'Needs ${needs.setting}, which is not chosen',
-          ),
-      ],
-      if (_parts.contains(PreparedPart.effects) && review.effects.isNotEmpty) ...[
+      if (review.effects.isNotEmpty) ...[
         (_) => _title('Effects'),
         for (final row in review.effects) ...[
-          (_) => ConsoleCheckRow(
-            label: 'Effect ${row.slot}',
-            checked: _slots.contains(row.slot),
-            onTap: _busy ? null : () => flip(_slots, row.slot),
-            marks: [if (row.strips.any(_protected.contains)) _shield],
-          ),
+          (_) {
+            final kept = row.reaches.any(closed.contains);
+            final on =
+                !kept &&
+                _parts.contains(PreparedPart.effects) &&
+                _slots.contains(row.slot);
+            return ConsoleCheckRow(
+              label: 'Effect ${row.slot}',
+              semanticLabel: kept
+                  ? 'Effect ${row.slot}, used by a protected channel'
+                  : null,
+              checked: on,
+              onTap: _busy || kept
+                  ? null
+                  : () => setState(() {
+                      if (on) {
+                        _slots.remove(row.slot);
+                      } else if (_parts.add(PreparedPart.effects)) {
+                        // Only the one that was tapped.
+                        _slots
+                          ..clear()
+                          ..add(row.slot);
+                      } else {
+                        _slots.add(row.slot);
+                      }
+                    }),
+              marks: [if (row.reaches.isNotEmpty) _shield],
+            );
+          },
           (_) => _line(
             row.from == row.to
                 ? '${row.to}, ${row.values} values'
@@ -574,39 +656,70 @@ class _TransferViewState extends State<_TransferView> {
           ),
         ],
       ],
-      if (byStrip.isNotEmpty) ...[
+      if (review.places.isNotEmpty) ...[
         (_) => _title('Channels'),
-        if (free.length > 1)
+        if (review.places.length > 1)
           (_) => ConsoleCheckRow(
             label: 'All',
             semanticLabel: 'All channels',
-            checked: chosen == free.length
+            checked: free.isNotEmpty && chosen == free.length
                 ? true
                 : chosen == 0
                 ? false
                 : null,
-            onTap: _busy
+            onTap: _busy || free.isEmpty
                 ? null
-                : () => change(
+                : () => setState(
                     () => chosen == free.length
-                        ? _strips.removeAll(free)
-                        : _strips.addAll(free),
+                        ? _places.removeAll(free)
+                        : _places.addAll(free),
                   ),
           ),
-        for (final MapEntry(:key, :value) in byStrip.entries) ...[
-          (_) => ConsoleCheckRow(
-            label: review.strips[key] ?? key,
-            checked: _strips.contains(key),
-            onTap: _busy ? null : () => flip(_strips, key),
-            marks: [
-              if (_protected.contains(key)) _shield,
-              _count(value.length),
+        for (final place in review.places)
+          (_) => Row(
+            children: [
+              Expanded(
+                child: ConsoleCheckRow(
+                  label: place.label,
+                  semanticLabel: shut(place)
+                      ? '${place.label}, protected'
+                      : null,
+                  checked: !shut(place) && _places.contains(place.id),
+                  onTap: _busy || shut(place)
+                      ? null
+                      : () => flip(_places, place.id),
+                  marks: [
+                    if (byPlace[place.id]!.any((row) => row.reaches.isNotEmpty))
+                      _shield,
+                    _count(byPlace[place.id]!.length),
+                  ],
+                ),
+              ),
+              Builder(
+                builder: (anchor) => ConsoleIconButton(
+                  label: 'Changes of ${place.label}',
+                  onPressed: () => _showChanges(anchor, place, byPlace),
+                  child: const Icon(Icons.list),
+                ),
+              ),
             ],
           ),
-          for (final row in value)
-            if (sent.contains(row.id))
-              (_) => _line(row.setting, value: '${row.from} to ${row.to}'),
-        ],
+      ],
+      if (choice.along.isNotEmpty) ...[
+        (_) => _title('Goes along'),
+        (_) => _line('What is chosen needs these too.'),
+        for (final row in choice.along)
+          (_) => _line(name(row), value: '${row.from} to ${row.to}'),
+      ],
+      if (choice.held.isNotEmpty || choice.kept.isNotEmpty) ...[
+        (_) => _title('Not sent'),
+        for (final (:row, :needs) in choice.held)
+          (_) => _line(
+            name(row),
+            value: 'Needs ${needs.setting}, which is not chosen',
+          ),
+        for (final row in choice.kept)
+          (_) => _line(name(row), value: 'Changes ${_keptBy(row, closed)}'),
       ],
       if (review.lacks.isNotEmpty) ...[
         (_) => _title('Left out'),
@@ -615,17 +728,57 @@ class _TransferViewState extends State<_TransferView> {
     ];
   }
 
+  /// The names of what a change reaches and nobody opened.
+  String _keptBy(PreparedDifference row, Set<String> closed) => [
+    for (final strip in _protected)
+      if (strip.keys.any(
+        (key) => closed.contains(key) && row.reaches.contains(key),
+      ))
+        strip.label,
+  ].join(', ');
+
+  void _showChanges(
+    BuildContext anchor,
+    PreparedPlace place,
+    Map<String, List<PreparedDifference>> byPlace,
+  ) => unawaited(
+    showAnchoredPopover<void>(anchor, (context) {
+      final rows = byPlace[place.id]!;
+      return ConsoleToolPanelBody(
+        title: place.label,
+        children: [
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final row in rows)
+                    _line(
+                      place.keys.length > 1
+                          ? '${row.title}, ${row.setting}'
+                          : row.setting,
+                      value: '${row.from} to ${row.to}',
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    }),
+  );
+
   List<Widget Function(BuildContext)> _resultRows(PreparedOutcome outcome) => [
     (_) => _title(
       outcome.arrived == 1
-          ? _undone
+          ? outcome.undone
                 ? '1 setting is back'
                 : '1 setting is on the mixer'
-          : _undone
+          : outcome.undone
           ? '${outcome.arrived} settings are back'
           : '${outcome.arrived} settings are on the mixer',
     ),
-    if (outcome.message case final message?) (_) => _line(message),
     if (outcome.overrode > 0)
       (_) => _line('Others were working on ${outcome.overrode} channels.'),
     if (outcome.missing.isNotEmpty) ...[
