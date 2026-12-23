@@ -919,7 +919,13 @@ class _InputEditorState extends State<_InputEditor> {
 
   Future<void> _save() async {
     if (_saving) return;
-    final name = _name.text.trim();
+    // Without a name of its own it has the one of the mixer again.
+    final name = switch (_name.text.trim()) {
+      '' =>
+        _sourceAt(store.state, monitor.inputCount, widget.index) ??
+            'Channel ${widget.index + 1}',
+      final typed => typed,
+    };
     if (name == _initial) {
       Navigator.pop(context);
       return;
