@@ -37,8 +37,16 @@ class _BlockedEqGesture implements EqGesture {
 /// example right after the page opened. It sends nothing itself. It starts the
 /// guarded drag once that is possible, from the values that were touched.
 class _EqWait implements EqGesture {
-  _EqWait(this.store, this.ch, this.initial, this.ids)
-    : session = (store.connectionEpoch, store.controlAccessEpoch);
+  _EqWait(
+    this.store,
+    this.ch,
+    this.initial,
+    this.ids,
+    this.known, [
+    this.earlier = const {},
+  ]) : session = (store.connectionEpoch, store.controlAccessEpoch) {
+    wanted.addAll(earlier);
+  }
 
   /// How long a drag that ended still waits for the values.
   static const _lateMs = 2000;
@@ -47,6 +55,13 @@ class _EqWait implements EqGesture {
   final int ch;
   final EqBandVm initial;
   final Map<String, String> ids;
+
+  /// Which of f, g and q showed a value of the mixer when they were touched.
+  /// The others showed a placeholder.
+  final Set<String> known;
+
+  /// What an earlier touch of the band let go and still waits for.
+  final Map<String, double> earlier;
   final Object session;
   final wanted = <String, double>{};
   EqGesture? drag;
@@ -71,10 +86,10 @@ class _EqWait implements EqGesture {
     if (!waiting) return null;
     if (store._channel != ch ||
         session != (store.connectionEpoch, store.controlAccessEpoch)) {
-      end();
+      drop();
       return null;
     }
-    final next = store._startEqGesture(initial);
+    final next = store._startEqGesture(initial, known);
     if (next == null) {
       return initial.copyWith(f: wanted['f'], g: wanted['g'], q: wanted['q']);
     }
@@ -89,20 +104,43 @@ class _EqWait implements EqGesture {
 
   @override
   EqBandVm? move({double? f, double? g, double? q}) {
-    if (drag case final drag?) return drag.move(f: f, g: g, q: q);
-    if (!waiting || releasedAt != null) return null;
+    if (drag == null && (!waiting || releasedAt != null)) return null;
+    final shown = {'f': initial.f, 'g': initial.g, 'q': initial.q};
     for (final entry in {'f': f, 'g': g, 'q': q}.entries) {
       final value = entry.value;
-      if (value != null && value.isFinite) wanted[entry.key] = value;
+      if (value == null || !value.isFinite) continue;
+      // A placeholder that was not moved is no wish to set it.
+      if (value == shown[entry.key] &&
+          !known.contains(entry.key) &&
+          !wanted.containsKey(entry.key)) {
+        continue;
+      }
+      wanted[entry.key] = value;
+    }
+    if (drag case final drag?) {
+      return drag.move(f: wanted['f'], g: wanted['g'], q: wanted['q']);
     }
     return start();
   }
 
   @override
   void finish({bool cancel = false}) {
-    if (drag case final drag?) return drag.finish(cancel: cancel);
+    if (drag case final drag?) {
+      if (cancel && earlier.isNotEmpty) {
+        // Only this touch is taken back, not the one before it.
+        drag.move(f: earlier['f'], g: earlier['g'], q: earlier['q']);
+        return drag.finish();
+      }
+      return drag.finish(cancel: cancel);
+    }
     if (!waiting || releasedAt != null) return;
-    if (cancel || wanted.isEmpty) return end();
+    if (cancel) {
+      if (earlier.isEmpty) return end();
+      wanted
+        ..clear()
+        ..addAll(earlier);
+    }
+    if (wanted.isEmpty) return end();
     releasedAt = store._nowMs();
     store._showEq(ch, ids.values);
   }
@@ -612,9 +650,14 @@ mixin _AppStoreEqMotion on _AppStoreContext {
         earlier.ch == _channel &&
         earlier.initial.band == band.band) {
       // The same band again. What it shows is not on the mixer yet.
-      final next = _EqWait(this, _channel, earlier.initial, earlier.ids)
-        ..wanted.addAll(earlier.wanted);
-      return _eqWait = next;
+      return _eqWait = _EqWait(
+        this,
+        _channel,
+        earlier.initial,
+        earlier.ids,
+        earlier.known,
+        Map.of(earlier.wanted),
+      );
     }
     earlier?.drop();
     final gesture = _startEqGesture(band);
@@ -630,7 +673,14 @@ mixin _AppStoreEqMotion on _AppStoreContext {
         !ids.values.any((id) => _accessParamAllowed(_channel, id))) {
       return const _BlockedEqGesture();
     }
-    return _eqWait = _EqWait(this, _channel, band, ids);
+    return _eqWait = _EqWait(this, _channel, band, ids, {
+      for (final (prop, leaf) in const [
+        ('f', 'freq'),
+        ('g', 'gain'),
+        ('q', 'q'),
+      ])
+        if (paramNum('eq${band.band}_$leaf') != null) prop,
+    });
   }
 
   Map<String, String> _eqIds(EqBandVm band) => {
@@ -639,8 +689,12 @@ mixin _AppStoreEqMotion on _AppStoreContext {
   };
 
   /// Null when the provider has no guarded edit for the band, or when its
-  /// values are not all confirmed right now.
-  EqGesture? _startEqGesture(EqBandVm band) {
+  /// values are not all confirmed right now. Only the [known] values of the
+  /// band were on screen, so only they have to be the ones of the mixer.
+  EqGesture? _startEqGesture(
+    EqBandVm band, [
+    Set<String> known = const {'f', 'g', 'q'},
+  ]) {
     final ids = _eqIds(band);
     final primary = ids['f']!;
     final fields = _linkedEditFields(primary);
@@ -664,9 +718,8 @@ mixin _AppStoreEqMotion on _AppStoreContext {
       final capture = _linkedEdit(_channel, primary, fields);
       if (capture == null) return null;
       final visible = capture.rows['$_channel'];
-      if (visible?[ids['f']] != band.f ||
-          visible?[ids['g']] != band.g ||
-          visible?[ids['q']] != band.q) {
+      final shown = {'f': band.f, 'g': band.g, 'q': band.q};
+      if (known.any((prop) => visible?[ids[prop]] != shown[prop])) {
         return const _BlockedEqGesture();
       }
       motion = _LinkedMotion(
@@ -687,7 +740,14 @@ mixin _AppStoreEqMotion on _AppStoreContext {
     motion.grids.addAll(grids);
     motion.group.addAll(ids.values);
     if (!motion.active) _linkedMotions.add(motion);
-    final drag = _EqDrag(motion, band, ids);
+    final row = motion.capture.rows['$_channel'];
+    double? read(String prop) =>
+        known.contains(prop) ? null : (row?[ids[prop]] as num?)?.toDouble();
+    final drag = _EqDrag(
+      motion,
+      band.copyWith(f: read('f'), g: read('g'), q: read('q')),
+      ids,
+    );
     motion.holder = drag;
     return drag;
   }
