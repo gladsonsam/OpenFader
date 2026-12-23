@@ -222,7 +222,13 @@ class MixerToolbar extends StatelessWidget {
                         Expanded(
                           child: BarTrouble(status, align: TextAlign.center),
                         ),
-                        ...BarTrouble.keys(status),
+                        for (final key in BarTrouble.keys(status, expand: true))
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              top: AppDesign.spaceXs,
+                            ),
+                            child: key,
+                          ),
                       ],
                     ),
                   ),

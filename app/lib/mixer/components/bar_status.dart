@@ -179,20 +179,23 @@ class BarTrouble extends StatelessWidget {
     );
   }
 
-  /// The two ways on.
-  static List<Widget> keys(BarStatus status) => [
+  /// The two ways on, as tall as the words beside them.
+  static List<Widget> keys(BarStatus status, {bool expand = false}) => [
     if (status.onLeave case final leave?)
-      ConsoleButton(
+      ConsoleKey(
         label: 'Connections',
-        variant: ConsoleButtonVariant.secondary,
-        size: ConsoleButtonSize.compact,
+        height: AppDesign.touchTarget,
+        horizontalPadding: AppDesign.spaceSm,
+        expand: expand,
         onPressed: leave,
       ),
     if (status.onRetry case final retry?)
-      ConsoleButton(
+      ConsoleKey(
         label: 'Try again',
-        variant: ConsoleButtonVariant.primary,
-        size: ConsoleButtonSize.compact,
+        height: AppDesign.touchTarget,
+        horizontalPadding: AppDesign.spaceSm,
+        expand: expand,
+        on: true,
         onPressed: retry,
       ),
   ];
