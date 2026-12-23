@@ -328,6 +328,8 @@ class PersonalMixPage extends StatelessWidget {
     required this.onSettings,
     required this.onLeave,
     required this.readout,
+    this.side = false,
+    this.sideLeft = false,
     this.away = false,
     this.cover,
     this.tools = const [],
@@ -338,6 +340,9 @@ class PersonalMixPage extends StatelessWidget {
   final VoidCallback onSettings;
   final VoidCallback onLeave;
   final Widget readout;
+
+  /// The bar stands beside the mix, on a phone on its side.
+  final bool side, sideLeft;
 
   /// The mixer is away. [child] shows the mix as it was, or says so.
   final bool away;
@@ -373,25 +378,41 @@ class PersonalMixPage extends StatelessWidget {
         action: ConsoleButton(label: 'Choose mix', onPressed: onLeave),
       );
     }
+    const leave = 'Leave mix';
+    final keys = [...tools, MixerSettingsButton(onPressed: onSettings)];
+    Widget bar(Widget frame) => ConsoleBarCover(
+      cover: cover ?? const SizedBox.shrink(),
+      child: ConsoleFocusArea(place: ConsoleAreaPlace.bar, child: frame),
+    );
+    if (side) {
+      return MixerSideBar(
+        left: sideLeft,
+        bar: (_) => Align(
+          alignment: Alignment.topCenter,
+          child: bar(
+            MixerSideFrame(
+              onHome: onLeave,
+              homeLabel: leave,
+              keys: keys,
+              readout: readout,
+            ),
+          ),
+        ),
+        child: child,
+      );
+    }
     return Column(
       children: [
-        ConsoleBarCover(
-          cover: cover ?? const SizedBox.shrink(),
-          child: ConsoleFocusArea(
-            place: ConsoleAreaPlace.bar,
-            child: MixerBarFrame(
-              compact:
-                  MediaQuery.sizeOf(context).width <
-                  AppDesign.compactToolbarBreakpoint,
-              onHome: onLeave,
-              homeLabel: 'Leave mix',
-              homeStays: true,
-              readout: readout,
-              actions: [
-                ...tools,
-                MixerSettingsButton(onPressed: onSettings),
-              ],
-            ),
+        bar(
+          MixerBarFrame(
+            compact:
+                MediaQuery.sizeOf(context).width <
+                AppDesign.compactToolbarBreakpoint,
+            onHome: onLeave,
+            homeLabel: leave,
+            homeStays: true,
+            readout: readout,
+            actions: keys,
           ),
         ),
         Expanded(child: child),

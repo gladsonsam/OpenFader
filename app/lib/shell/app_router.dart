@@ -2335,7 +2335,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       store: _personalMix,
                       onSettings: _openDisplaySettings,
                       onLeave: _leaveMix,
-                      readout: _monitorReadout(),
+                      side: _sideToolbar,
+                      sideLeft: _mixer.surface.railLeft,
+                      readout: _monitorReadout(side: _sideToolbar),
                       away:
                           away &&
                           (_hold.has(context, _ownMix) ||
@@ -2461,23 +2463,25 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  Widget _monitorReadout() => ListenableBuilder(
+  Widget _monitorReadout({required bool side}) => ListenableBuilder(
     listenable: _mixer,
     builder: (context, _) => Stack(
       fit: StackFit.expand,
       children: [
-        Align(alignment: Alignment.centerLeft, child: _monitorLevel()),
+        Align(alignment: Alignment.centerLeft, child: _monitorLevel(side)),
         if (_personalMix.valid && widget.store.engine.mixerSilent)
           MixerSilentLane(
+            wide: side,
             compact:
+                side ||
                 MediaQuery.sizeOf(context).width <
-                AppDesign.compactToolbarBreakpoint,
+                    AppDesign.compactToolbarBreakpoint,
           ),
       ],
     ),
   );
 
-  Widget _monitorLevel() => ListenableBuilder(
+  Widget _monitorLevel(bool side) => ListenableBuilder(
     listenable: _mixer,
     builder: (context, _) {
       if (!_personalMix.valid) return const SizedBox.shrink();
@@ -2485,6 +2489,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final ch = selected?.channel;
       final mix = _personalMix.name;
       if (selected == null) {
+        if (side) {
+          return Center(
+            child: ConsoleFitText(
+              ['My mix · $mix'],
+              wrap: true,
+              style: AppDesign.type(
+                AppDesign.controlLabel,
+                color: ConsolePalette.of(context).accent,
+                weight: FontWeight.w600,
+              ),
+            ),
+          );
+        }
         return ConsoleText(
           'My mix · $mix',
           role: ConsoleTextRole.sectionTitle,
@@ -2498,7 +2515,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return ListenableBuilder(
         listenable: Listenable.merge([level, ready]),
         builder: (context, _) => SelectedControlReadout(
+          stacked: side,
           compact:
+              side ||
               MediaQuery.sizeOf(context).width <
               AppDesign.compactToolbarBreakpoint,
           data: SelectedControlReadoutData(
@@ -2711,67 +2730,47 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _tab == AppTab.channel &&
         !_needsMixer(_tab) &&
         widget.store.outputProcessingTarget == null;
-    return LayoutBuilder(
-      builder: (context, box) => ListenableBuilder(
-        listenable: _mixer,
-        builder: (context, _) {
-          final left = _mixer.surface.railLeft;
-          final held = _needsMixer(_tab)
-              ? _hold.menuOf(context, _placeOf(_tab))
-              : null;
-          final side = SizedBox(
-            width: MixerGeometry.mixerRailWidth(box.maxWidth),
-            child: Material(
-              color: ConsolePalette.of(context).railSurface,
-              child: SafeArea(
-                left: false,
-                right: false,
-                child: Column(
-                  children: [
-                    _workspaceToolbar(
-                      side: true,
-                      below: menu || held != null
-                          ? (held?.size.height ??
-                                    ChannelTabMenu.heightOf(
-                                      context,
-                                      widget.store,
-                                    )) +
-                                MediaQuery.sizeOf(context).height -
-                                box.maxHeight +
-                                MediaQuery.paddingOf(context).bottom +
-                                AppDesign.spaceSm
-                          : 0,
-                    ),
-                    if (menu)
-                      _hold.menu(
-                        ChannelTabMenu(
-                          store: widget.store,
-                          focus: _channelFocus,
-                        ),
-                      )
-                    else if (held != null)
-                      SizedBox.fromSize(
-                        size: held.size,
-                        child: HeldPicture(held),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          );
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    return ListenableBuilder(
+      listenable: _mixer,
+      builder: (context, _) {
+        final held = _needsMixer(_tab)
+            ? _hold.menuOf(context, _placeOf(_tab))
+            : null;
+        return MixerSideBar(
+          left: _mixer.surface.railLeft,
+          bar: (box) => Column(
             children: [
-              if (left) side,
-              Expanded(
-                key: const ValueKey('page'),
-                child: SafeArea(left: false, right: false, child: page),
+              _workspaceToolbar(
+                side: true,
+                below: menu || held != null
+                    ? (held?.size.height ??
+                              ChannelTabMenu.heightOf(
+                                context,
+                                widget.store,
+                              )) +
+                          MediaQuery.sizeOf(context).height -
+                          box.maxHeight +
+                          MediaQuery.paddingOf(context).bottom +
+                          AppDesign.spaceSm
+                    : 0,
               ),
-              if (!left) side,
+              if (menu)
+                _hold.menu(
+                  ChannelTabMenu(
+                    store: widget.store,
+                    focus: _channelFocus,
+                  ),
+                )
+              else if (held != null)
+                SizedBox.fromSize(
+                  size: held.size,
+                  child: HeldPicture(held),
+                ),
             ],
-          );
-        },
-      ),
+          ),
+          child: page,
+        );
+      },
     );
   }
 
