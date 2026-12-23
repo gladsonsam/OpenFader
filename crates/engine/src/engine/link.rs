@@ -292,6 +292,10 @@ impl Engine {
                 openfader_core::diagnostic!("engine: control health recovered; link connected");
             }
         }
+        if recovered {
+            // A device that joined meanwhile does not know the functions yet.
+            self.broadcast(self.caps_message());
+        }
         self.broadcast(self.link_message_cached());
         self.restore_personal_grants();
         if recovered {

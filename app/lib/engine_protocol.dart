@@ -115,14 +115,28 @@ class Cmds {
   static String stats() => '{"cmd":"stats"}';
   static String diagnostics([int offset = 0]) =>
       jsonEncode({'cmd': 'diagnostics', 'offset': offset});
-  static String hello([bool binaryMeters = true, bool? taps]) => jsonEncode({
+  static String mixerCheck({required bool run}) =>
+      jsonEncode({'cmd': 'mixer_check', 'run': run});
+
+  /// The app applies [destinationChanges]. A tool that only keeps the last
+  /// message of each type leaves them out.
+  static String hello([
+    bool binaryMeters = true,
+    bool? taps,
+    bool? destinationChanges,
+  ]) => jsonEncode({
     'cmd': 'hello',
     'binary_meters': binaryMeters,
     'meter_batches': true,
     'strip_params': true,
     'output_levels': true,
     'taps': ?taps,
+    'destination_changes': ?destinationChanges,
   });
+
+  /// Ask for all outputs again. The host sends only changes otherwise.
+  static String wholeDestinations() =>
+      '{"cmd":"hello","destination_changes":true}';
   static String fader(
     int ch,
     double value, [

@@ -107,6 +107,22 @@ class LastViewRecorder {
     if (type == 'link' && e['state'] != 'connected') return;
     if (type == 'destination_controls') {
       _frames[type] = _keepKnown(_frames[type], e);
+    } else if (type == 'destination_changes') {
+      final whole = _frames['destination_controls'];
+      final before = whole?['controls'];
+      if (whole != null &&
+          before is List &&
+          before.length == e['count'] &&
+          whole['epoch'] == e['epoch']) {
+        final controls = before.toList();
+        for (final row in e['rows'] as List) {
+          if (row case [final int at, final Map data]) controls[at] = data;
+        }
+        _frames['destination_controls'] = _keepKnown(whole, {
+          ...whole,
+          'controls': controls,
+        });
+      }
     } else if (_once.contains(type) || _rights.contains(type)) {
       _frames[type] = type == 'link' ? (Map.of(e)..remove('silent')) : e;
     } else if (_numbered.contains(type)) {

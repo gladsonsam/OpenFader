@@ -93,6 +93,7 @@ class _StripPanMotion {
     if (type == 'locks' ||
         type == 'link' ||
         type == 'destination_controls' ||
+        type == 'destination_changes' ||
         type == 'param_invalidated' ||
         type == 'param' && event['field'] == 'link' ||
         type == 'params' &&

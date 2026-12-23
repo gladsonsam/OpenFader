@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
+
+import '../core/support_folder.dart';
 
 abstract final class LastViews {
   /// Older mixers make room for new ones.
@@ -12,9 +13,8 @@ abstract final class LastViews {
   /// Writes follow each other, so an older view never replaces a newer one.
   static Future<void> _turn = Future.value();
 
-  static Future<Directory> _folder() async => Directory(
-    '${(await getApplicationSupportDirectory()).path}/last-views',
-  );
+  static Future<Directory> _folder() async =>
+      Directory('${await supportFolder()}/last-views');
 
   static String _name(String addr) =>
       '${base64Url.encode(utf8.encode(addr.trim().toLowerCase()))}.jsonl';

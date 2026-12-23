@@ -16,6 +16,8 @@ Commands:
   param <ch> <id> [value]    get/set any catalogue param in engineering units
                              (e.g. `param 2 pan 25`); with no value, reads back
   meters                     print one fake meter frame
+  check [--save FILE]        compare a hardware mixer with what the driver expects;
+                             sends only reads, never a change
   discover [--timeout MS]    discover all registered hardware mixers
                              (or only --driver when specified)
 
@@ -72,6 +74,33 @@ fn parse_param_value(
             Ok(ParamValue::Text(raw.to_string()))
         }
     }
+}
+
+async fn check(
+    driver: openfader_engine::drivers::RegisteredDriver,
+    addr: &str,
+    args: &[String],
+) -> anyhow::Result<()> {
+    let file = match args {
+        [] => None,
+        [flag, file] if flag == "--save" => Some(file),
+        _ => anyhow::bail!("usage: check [--save FILE]"),
+    };
+    let progress = |done: usize, total: usize| {
+        eprint!("\r{done} of {total}");
+        None::<&'static str>
+    };
+    let busy = Box::new(|| false);
+    let result = openfader_engine::mixer_check::check(driver, addr, &progress, busy).await?;
+    eprintln!();
+    print!("{}", result.report);
+    if let Some(file) = file {
+        std::fs::write(file, &result.report)?;
+    }
+    if !result.passed {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 pub async fn run(argv: Vec<String>) -> anyhow::Result<()> {
@@ -177,6 +206,9 @@ pub async fn run(argv: Vec<String>) -> anyhow::Result<()> {
         .find(|registered| registered.name == driver)
         .expect("driver was validated against registry");
     let target = addr.unwrap_or_else(|| registered.default_addr.to_string());
+    if rest[0] == "check" {
+        return check(registered, &target, &rest[1..]).await;
+    }
     let registry = registered.param_registry();
     let drv = registered.driver;
     if let Err(e) = drv.connect(&target).await {

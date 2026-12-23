@@ -31,6 +31,7 @@ pub mod drivers;
 pub mod engine;
 pub mod local_library;
 pub mod midi;
+pub mod mixer_check;
 pub mod protocol;
 
 pub use drivers::SoundcheckProfile;

@@ -202,13 +202,15 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     resetMailbox();
     _socket = socket;
     socket.stream.listen((event) {
-      if (identical(_socket, socket) && event is String) receiveHostFrame(event);
+      if (identical(_socket, socket)) {
+        receiveHostData(event, socket.sink.add);
+      }
     }, onDone: () {
       if (identical(_socket, socket)) _socket = null;
     }, onError: (Object error) {
       if (identical(_socket, socket)) _socket = null;
     });
-    socket.sink.add(Cmds.hello(false));
+    socket.sink.add(Cmds.hello(true, null, true));
   }
 
   @override

@@ -261,6 +261,7 @@ impl Engine {
             ("layer_actions", drv.layer_actions_available()),
             ("mixer_name", drv.mixer_name_changes().is_some()),
             ("stored_lan", drv.lan_capabilities().is_some()),
+            ("mixer_check", drv.can_be_checked()),
         ]
         .into_iter()
         .filter(|(_, present)| *present)

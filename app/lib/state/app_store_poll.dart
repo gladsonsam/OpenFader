@@ -374,6 +374,10 @@ mixin _AppStorePoll on _AppStoreContext {
         final previousMixerName = engine.linkName;
         final previousPolicy = engine.clientPolicy;
         var frameDirty = engine.applyFrame(e);
+        if (engine.destinationsWanted) {
+          engine.destinationsWanted = false;
+          _send(Cmds.wholeDestinations());
+        }
         if (e['type'] == 'native_controls_invalidated' && frameDirty) {
           const reason = 'Console settings changed. Reopen this control.';
           _invalidatePresetOperations(reason);

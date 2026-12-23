@@ -700,11 +700,30 @@ class _EqTabState extends State<_EqTab> {
             : null);
   }
 
+  Object? _bypassTarget;
+  Object? _bypass;
+  int _bypassChanges = 0;
+
+  /// Counts the changes of the EQ switch, which end a touch of the graph.
+  /// Values that arrive while the page loads or are missing for a moment do
+  /// not end it.
+  int _knownBypass(Object target, Object? current) {
+    if (target != _bypassTarget) {
+      _bypassTarget = target;
+      _bypass = null;
+    }
+    if (current != null && current != _bypass) {
+      if (_bypass != null) _bypassChanges++;
+      _bypass = current;
+    }
+    return _bypassChanges;
+  }
+
   Widget _plot(ChannelStore store, ChannelEqVm eq) {
     final hpf = store.inputStageContext('hpf_freq');
     final target =
         (store.connectionEpoch, store.controlAccessEpoch, store.stripKey);
-    final bypass = store.linkedEditContext('eq_on');
+    final bypass = _knownBypass(target, store.linkedEditContext('eq_on'));
     return ListenableBuilder(
                           listenable: Listenable.merge([
                             store.spectrum,
