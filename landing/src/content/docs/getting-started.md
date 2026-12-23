@@ -42,7 +42,7 @@ The app opens on the Connections screen and starts looking for mixers straight a
 
 ### How are you mixing?
 
-The app asks this the first time you open a mixer.
+The app asks this the first time you open a mixer. A device that joined a computer is asked once it has access.
 
 - **Front of house** starts with a layout for mixing the room.
 - **Monitors** starts with a layout for mixing what the band hears.
