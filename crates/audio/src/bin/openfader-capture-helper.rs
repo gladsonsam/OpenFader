@@ -15,20 +15,29 @@ fn main() {
         serde_json::to_value(service.insert_status()).unwrap_or(Value::Null)
     }
 
-    /// Commands with the count of the switch when they came in. The command to
-    /// turn all live inserts off works here, whatever else is under way.
-    fn commands(switch: InsertSwitch) -> io::Result<mpsc::Receiver<(io::Result<Value>, u32)>> {
+    /// A command, the count of the switch when it came in, and whether it asks
+    /// for a live insert from before they were last turned off.
+    type Command = (io::Result<Value>, u32, bool);
+
+    /// The command to turn all live inserts off works here, whatever else is
+    /// under way.
+    fn commands(switch: InsertSwitch) -> io::Result<mpsc::Receiver<Command>> {
         let (sender, commands) = mpsc::channel();
         let read = move || {
+            // The host numbers each time it turns them off.
+            let mut off_count = 0;
             for line in io::stdin().lock().lines() {
                 let command =
                     line.and_then(|line| serde_json::from_str::<Value>(&line).map_err(Into::into));
+                let count = command.as_ref().ok().and_then(|c| c["off_count"].as_u64());
                 if matches!(&command, Ok(command) if command["op"] == "inserts_off_now") {
                     switch.off();
+                    off_count = off_count.max(count.unwrap_or(0));
                     continue;
                 }
                 let failed = command.is_err();
-                if sender.send((command, switch.count())).is_err() || failed {
+                let void = count.is_some_and(|asked| asked < off_count);
+                if sender.send((command, switch.count(), void)).is_err() || failed {
                     break;
                 }
             }
@@ -67,7 +76,7 @@ fn main() {
     fn run() -> io::Result<()> {
         let switch = InsertSwitch::default();
         let commands = commands(switch.clone())?;
-        let (first, _) = commands
+        let (first, ..) = commands
             .recv()
             .map_err(|_| io::Error::other("missing prepare"))?;
         let request = first?;
@@ -151,7 +160,7 @@ fn main() {
         // session consumes it on commit, so later takes need a fresh queue
         // against the same open input stream.
         let mut prepared = !playback;
-        for (request, switch_count) in commands {
+        for (request, switch_count, void) in commands {
             let request = request?;
             let seq = request["request_seq"].as_u64();
             if request["generation"].as_u64() != Some(generation) {
@@ -328,6 +337,9 @@ fn main() {
                                 .ok_or_else(|| io::Error::other("missing input"))
                         };
                         match request["op"].as_str().unwrap_or("") {
+                            "arm_insert" if void => Err(io::Error::other(
+                                "Live inserts were turned off in the meantime.",
+                            )),
                             "arm_insert" => {
                                 let insert: InsertRequest =
                                     serde_json::from_value(request["insert"].clone())?;

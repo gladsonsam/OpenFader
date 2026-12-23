@@ -1,4 +1,5 @@
 //! Isolated capture-helper client. All process I/O runs on one dedicated thread.
+use crate::remote_access::{RecorderPermit, ACCESS_WITHDRAWN, MICROPHONE_WITHDRAWN};
 use openfader_audio::{
     process_supervisor::{ChildLine, ProcessSupervisor, SupervisorError},
     DeviceInfo,
@@ -30,6 +31,13 @@ pub fn transport_recoverable(error: &str) -> bool {
 static HELPERS: Mutex<Vec<ChildLine>> = Mutex::new(Vec::new());
 static INSERTS_OFF: AtomicU64 = AtomicU64::new(0);
 pub const NO_ANSWER: &str = "The audio helper did not answer, so all live inserts were turned off.";
+pub const TURNED_OFF: &str = "All live inserts were turned off in the meantime.";
+
+/// Whether this error of a request to arm turned all of them off, for a reason
+/// that every client has to see.
+pub fn ended_all(error: &str) -> bool {
+    [NO_ANSWER, ACCESS_WITHDRAWN, MICROPHONE_WITHDRAWN].contains(&error)
+}
 
 /// How often all live inserts were turned off. A request to arm one that is
 /// older than the last time is void.
@@ -40,13 +48,13 @@ pub fn inserts_off_count() -> u64 {
 /// Turn all live inserts off, past every queue and every other command.
 /// Returns at once.
 pub fn inserts_off_now() {
-    INSERTS_OFF.fetch_add(1, Ordering::AcqRel);
+    let count = INSERTS_OFF.fetch_add(1, Ordering::AcqRel) + 1;
     let mut helpers = HELPERS.lock().unwrap_or_else(PoisonError::into_inner);
     helpers.retain(ChildLine::is_open);
     for helper in helpers.iter().cloned() {
         // A helper that reads nothing must not hold up the others.
         std::thread::spawn(move || {
-            let _ = helper.send(&json!({"op":"inserts_off_now"}));
+            let _ = helper.send(&json!({"op":"inserts_off_now", "off_count":count}));
         });
     }
 }
@@ -273,23 +281,37 @@ impl CaptureClient {
         .await
     }
     /// Send an input to an output. `asked` is [`inserts_off_count`] when the
-    /// user asked for it. When it is not certain that nothing is on which
-    /// should be off, everything is turned off.
-    pub async fn arm_insert(
+    /// user asked for it; the helper refuses it when it has seen a later one.
+    /// `permit` is that of a remote client. When it is not certain that nothing
+    /// is on which should be off, everything is turned off.
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "windows", target_os = "linux")),
+        allow(dead_code)
+    )]
+    pub(crate) async fn arm_insert(
         &self,
         insert: &Value,
         asked: u64,
+        permit: Option<&RecorderPermit>,
         deadline: Instant,
     ) -> Result<Value, String> {
-        const OFF: &str = "All live inserts were turned off in the meantime.";
+        let withdrawn = || permit.and_then(RecorderPermit::withdrawn);
         if inserts_off_count() != asked {
-            return Err(OFF.into());
+            return Err(TURNED_OFF.into());
         }
-        let command = json!({"op":"arm_insert", "insert":insert});
+        if let Some(error) = withdrawn() {
+            inserts_off_now();
+            return Err(error.into());
+        }
+        let command = json!({"op":"arm_insert", "insert":insert, "off_count":asked});
         let result = self.inserts(command, deadline).await;
         if inserts_off_count() != asked {
             inserts_off_now();
-            return Err(OFF.into());
+            return Err(TURNED_OFF.into());
+        }
+        if let Some(error) = withdrawn() {
+            inserts_off_now();
+            return Err(error.into());
         }
         result.map_err(|_| {
             inserts_off_now();

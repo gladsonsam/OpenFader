@@ -713,7 +713,11 @@ async fn recorder_request(
                 ),
             );
         };
-        (request["command"]["action"] == "enter_soundcheck").then_some(permit)
+        match request["command"]["action"].as_str() {
+            Some("enter_soundcheck") => Some(permit),
+            Some("arm_insert") => Some(permit.with_microphone(&app.remote)),
+            _ => None,
+        }
     } else {
         None
     };
@@ -851,6 +855,8 @@ async fn desktop_shutdown(
             Json(serde_json::json!({"ok":false,"error":"recorder unavailable"})),
         );
     };
+    // Before anything that takes time or can refuse to end.
+    capture_client::inserts_off_now();
     if let Some(automation) = &app.automation {
         let annotations = automation.flush_annotations().await;
         if annotations["durable"] != true {
