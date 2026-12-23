@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../ui/console.dart';
 import '../controller.dart';
 import '../custom_buttons.dart';
-import '../musician_layout.dart';
+import '../page_layout.dart';
 import 'custom_button.dart';
 
 /// Choose the control surface, and what each of its controls does.
@@ -94,9 +94,8 @@ class _MidiSheetState extends State<_MidiSheet> {
     ],
     _Tab.channels => [
       if (_part == MidiPart.level || _part == MidiPart.mute)
-        for (final tile
-            in controller.musicianLayout?.tiles ?? const <MusicianTile>[])
-          if (tile.control == MusicianControl.group)
+        for (final tile in controller.pageLayout?.tiles ?? const <PagePiece>[])
+          if (tile.control == PieceKind.group)
             (MidiTarget.group(_part, tile.members), controller.groupName(tile)),
       for (final channel in controller.pageOptions)
         if (channel.channel != null && !channel.master)

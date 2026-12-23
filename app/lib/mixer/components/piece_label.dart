@@ -5,11 +5,11 @@ import '../../palette.dart';
 import '../design.dart';
 import 'nameplate.dart' show StripNames;
 
-class MusicianLabel extends StatelessWidget {
+class PieceLabel extends StatelessWidget {
   final String text;
   final Color? color;
   final bool secondary;
-  const MusicianLabel(this.text, {super.key, this.color, this.secondary = false});
+  const PieceLabel(this.text, {super.key, this.color, this.secondary = false});
 
   @override
   Widget build(BuildContext context) => Container(
@@ -43,15 +43,15 @@ class MusicianLabel extends StatelessWidget {
 }
 
 /// The name of a channel, in the size of the other names on the page.
-class MusicianName extends StatelessWidget {
+class PieceName extends StatelessWidget {
   final String text;
   final Color? color;
-  const MusicianName(this.text, {super.key, this.color});
+  const PieceName(this.text, {super.key, this.color});
 
   @override
   Widget build(BuildContext context) {
     final names = StripNames.of(context);
-    if (names == null) return MusicianLabel(text, color: color);
+    if (names == null) return PieceLabel(text, color: color);
     final style = mixerType(
       context,
       AppDesign.controlLabel,

@@ -329,16 +329,16 @@ class ChannelChoice extends ChangeNotifier {
 
   /// One fader for all of them, as a new piece of the open page. Null where
   /// the page is not built from pieces.
-  MusicianTile? get newGroup {
-    final layout = _mixer.musicianLayout, chosen = channels;
+  PagePiece? get newGroup {
+    final layout = _mixer.pageLayout, chosen = channels;
     if (layout == null ||
         !_mixer.canEditLayout ||
         chosen.length < 2 ||
-        chosen.length > MusicianLayout.maxActions) {
+        chosen.length > PageLayout.maxActions) {
       return null;
     }
-    const kind = MusicianControl.group;
-    final piece = MusicianTile(
+    const kind = PieceKind.group;
+    final piece = PagePiece(
       control: kind,
       members: List.unmodifiable([for (final channel in chosen) channel.key]),
       x: 0,

@@ -38,7 +38,7 @@ class LayoutEdit {
   EditTab lastTab = EditTab.strips;
 
   /// The kind of piece that is added next.
-  MusicianControl pieceKind = MusicianControl.strip;
+  PieceKind pieceKind = PieceKind.strip;
 
   /// Strip changes go to the open page only, or to every page.
   bool pageOnly = true;
@@ -165,20 +165,20 @@ class LayoutEdit {
     return true;
   }
 
-  void beginAtPiece(MusicianTile piece) {
-    final at = _mixer.musicianLayout?.tiles.indexOf(piece) ?? -1;
+  void beginAtPiece(PagePiece piece) {
+    final at = _mixer.pageLayout?.tiles.indexOf(piece) ?? -1;
     if (at < 0) return;
     begin();
     if (_active) _atPiece = at;
   }
 
   /// Begin with [piece] as a new one on the open page.
-  void beginWithPiece(MusicianTile piece) {
+  void beginWithPiece(PagePiece piece) {
     begin();
     if (!_active) return;
     final screen = _mixer.pageScreens[page.id] ?? 0;
     if (addPiece(piece, from: screen) == null) return;
-    _atPiece = _mixer.musicianLayout!.tiles.length - 1;
+    _atPiece = _mixer.pageLayout!.tiles.length - 1;
   }
 
   Future<void> beginAtPage(String key) async {
@@ -653,12 +653,12 @@ class LayoutEdit {
     if (at == null || isOnPage(page, key)) return;
     final endpoint = _mixer.layerEndpoint;
     if (at.arrangementFor(endpoint) case final layout?) {
-      final (width, height) = MusicianControl.strip.normal;
+      final (width, height) = PieceKind.strip.normal;
       final piece = isSpace(key)
           ? null
           : layout.free(
-              MusicianTile(
-                control: MusicianControl.strip,
+              PagePiece(
+                control: PieceKind.strip,
                 strip: key,
                 x: 0,
                 y: 0,
@@ -864,7 +864,7 @@ class LayoutEdit {
     final endpoint = _mixer.layerEndpoint;
     if (endpoint == null) return;
     final page = strips ? this.page : null;
-    final layout = MusicianLayout.fromStrips([
+    final layout = PageLayout.fromStrips([
       if (strips)
         for (final channel in _mixer.placed)
           channel.spacer ? null : channel.key,
@@ -883,7 +883,7 @@ class LayoutEdit {
     );
   }
 
-  void putPieces(MusicianLayout layout) {
+  void putPieces(PageLayout layout) {
     final endpoint = _mixer.layerEndpoint;
     if (endpoint == null || page.builtIn) return;
     _putPage(
@@ -895,8 +895,8 @@ class LayoutEdit {
 
   /// Change one piece, or take it off the page without a [next]. False when
   /// there is no room for it.
-  bool putPiece(MusicianTile piece, MusicianTile? next) {
-    final layout = _mixer.musicianLayout;
+  bool putPiece(PagePiece piece, PagePiece? next) {
+    final layout = _mixer.pageLayout;
     final index = layout?.tiles.indexOf(piece) ?? -1;
     if (layout == null || index < 0) return true;
     if (next == null) {
@@ -913,8 +913,8 @@ class LayoutEdit {
 
   /// Put a new piece at the first free place from the screen [from]. Null when
   /// the page is full.
-  MusicianTile? addPiece(MusicianTile piece, {int from = 0}) {
-    final layout = _mixer.musicianLayout;
+  PagePiece? addPiece(PagePiece piece, {int from = 0}) {
+    final layout = _mixer.pageLayout;
     final at = layout?.free(piece, from: from);
     if (layout == null || at == null) return null;
     putPieces(layout.withTiles([...layout.tiles, at]));
@@ -926,10 +926,10 @@ class LayoutEdit {
   static ButtonPlace piecePlace(CustomButton button) =>
       (sidebar: false, strip: '$_piece${button.id}');
 
-  MusicianTile? _pieceAt(ButtonPlace place) =>
+  PagePiece? _pieceAt(ButtonPlace place) =>
       !place.strip.startsWith(_piece) || place.sidebar
       ? null
-      : _mixer.musicianLayout?.tiles
+      : _mixer.pageLayout?.tiles
             .where((tile) => '$_piece${tile.button?.id}' == place.strip)
             .firstOrNull;
 

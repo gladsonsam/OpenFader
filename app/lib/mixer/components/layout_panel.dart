@@ -12,7 +12,7 @@ import '../../state/app_store.dart' show StripParts;
 import '../controller.dart';
 import '../custom_buttons.dart';
 import '../mixer_layers.dart';
-import '../musician_layout.dart';
+import '../page_layout.dart';
 import '../strip_layout.dart';
 import '../surface_layout.dart';
 import 'bar_keys.dart';
@@ -66,12 +66,12 @@ abstract final class LayoutPanelMetrics {
 
 /// On a page built from pieces this adds them.
 String _tabLabel(EditTab tab, MixerController controller) =>
-    tab == EditTab.channels && controller.musicianLayout != null
+    tab == EditTab.channels && controller.pageLayout != null
     ? 'Add'
     : tab.label;
 
 IconData _tabIcon(EditTab tab, MixerController controller) => switch (tab) {
-  EditTab.channels when controller.musicianLayout != null =>
+  EditTab.channels when controller.pageLayout != null =>
     Icons.add_box_outlined,
   EditTab.strips => Icons.tune,
   EditTab.channels => Icons.apps,
@@ -322,7 +322,7 @@ class LayoutPanel extends StatelessWidget {
         ),
         child: switch (tab) {
           EditTab.strips => _StripsTab(controller),
-          EditTab.channels when controller.musicianLayout != null =>
+          EditTab.channels when controller.pageLayout != null =>
             _PiecesTab(controller, gestures, pieces),
           EditTab.channels => _ChannelsTab(controller, gestures, onCarry),
           EditTab.pages => _PagesTab(controller, gestures),

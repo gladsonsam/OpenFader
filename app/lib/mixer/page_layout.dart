@@ -9,7 +9,7 @@ export '../core/layer_action.dart';
 /// Bindings use stable provider keys. There are no commands in saved data.
 ///
 /// The first three belong to one mix. The others show the mix that is open.
-enum MusicianControl {
+enum PieceKind {
   level('Fader', least: (3, 8), normal: (3, 24)),
   mute('Mute', least: (2, 3), normal: (3, 4)),
   shortcut('Button', least: (2, 3), normal: (3, 4)),
@@ -31,11 +31,7 @@ enum MusicianControl {
 
   /// Columns and rows of the smallest and of a new one.
   final (int, int) least, normal;
-  const MusicianControl(
-    this.label, {
-    required this.least,
-    required this.normal,
-  });
+  const PieceKind(this.label, {required this.least, required this.normal});
 
   /// How small one can be made. [least] is what a saved page may have.
   (int, int) get smallest => switch (this) {
@@ -55,14 +51,14 @@ typedef LayoutMix = ({String name, Set<String> sources});
 
 /// A snapshot for the editor. [owner] changes when the live session or the
 /// local access policy changes. Editing never holds a writable mixer handle.
-class MusicianCatalog {
+class PieceCatalog {
   final String endpoint;
   final Object owner;
   final String? activeMix;
   final Map<String, LayoutMix> mixes;
   final Set<String> mutes;
   final Future<LayerActionMenu> Function()? inspectActions;
-  const MusicianCatalog({
+  const PieceCatalog({
     required this.endpoint,
     required this.owner,
     required this.activeMix,
@@ -71,7 +67,7 @@ class MusicianCatalog {
     this.inspectActions,
   });
 
-  bool supports(MusicianTile tile) {
+  bool supports(PagePiece tile) {
     final mix = mixes[tile.mix];
     if (mix == null ||
         tile.actions.any(
@@ -81,32 +77,32 @@ class MusicianCatalog {
         )) {
       return false;
     }
-    if (tile.control == MusicianControl.mute) return mutes.contains(tile.strip);
-    if (tile.control == MusicianControl.shortcut && tile.strip == null) {
+    if (tile.control == PieceKind.mute) return mutes.contains(tile.strip);
+    if (tile.control == PieceKind.shortcut && tile.strip == null) {
       return true;
     }
     return mix.sources.contains(tile.strip);
   }
 }
 
-class MusicianTile {
-  final MusicianControl control;
+class PagePiece {
+  final PieceKind control;
   final String mix;
   final String? strip;
   final String caption;
   final List<LayerTarget> actions;
 
-  /// What a [MusicianControl.button] does.
+  /// What a [PieceKind.button] does.
   final CustomButton? button;
 
-  /// The channels of a [MusicianControl.group].
+  /// The channels of a [PieceKind.group].
   final List<String> members;
 
   /// Which screen of the page it is on, and where.
   final int screen;
   final int x, y, width, height;
 
-  const MusicianTile({
+  const PagePiece({
     required this.control,
     this.mix = '',
     this.strip,
@@ -151,8 +147,8 @@ class MusicianTile {
   bool get _bound =>
       (control.ofMix ? _key(mix) : mix.isEmpty) &&
       (actions.isEmpty ||
-          (control == MusicianControl.shortcut &&
-              actions.length <= MusicianLayout.maxActions &&
+          (control == PieceKind.shortcut &&
+              actions.length <= PageLayout.maxActions &&
               actions.every(
                 (step) => _key(step.strip) && step.field != LayerField.pan,
               ) &&
@@ -160,62 +156,60 @@ class MusicianTile {
                   actions.length)) &&
       (control.ofChannel
           ? _key(strip)
-          : strip == null ||
-                control == MusicianControl.shortcut && _key(strip)) &&
-      (control != MusicianControl.mute || mix == 'main') &&
-      (control == MusicianControl.button) == (button != null) &&
-      (control == MusicianControl.group) == members.isNotEmpty &&
-      members.length <= MusicianLayout.maxActions &&
+          : strip == null || control == PieceKind.shortcut && _key(strip)) &&
+      (control != PieceKind.mute || mix == 'main') &&
+      (control == PieceKind.button) == (button != null) &&
+      (control == PieceKind.group) == members.isNotEmpty &&
+      members.length <= PageLayout.maxActions &&
       members.every(_key) &&
       members.toSet().length == members.length &&
       (caption.isEmpty ||
-          ((control == MusicianControl.shortcut ||
-                  control == MusicianControl.group) &&
+          ((control == PieceKind.shortcut || control == PieceKind.group) &&
               caption.length <= 32 &&
               !RegExp(r'[\x00-\x1f\x7f]').hasMatch(caption)));
 
   bool get _placed =>
       screen >= 0 &&
-      screen < MusicianLayout.maxScreens &&
+      screen < PageLayout.maxScreens &&
       x >= 0 &&
       y >= 0 &&
       width >= control.least.$1 &&
       height >= control.least.$2 &&
-      right <= MusicianLayout.columns &&
-      bottom <= MusicianLayout.rows;
+      right <= PageLayout.columns &&
+      bottom <= PageLayout.rows;
 
-  bool overlaps(MusicianTile other) =>
+  bool overlaps(PagePiece other) =>
       screen == other.screen &&
       x < other.right &&
       right > other.x &&
       y < other.bottom &&
       bottom > other.y;
 
-  MusicianTile place({int? screen, int? x, int? y, int? width, int? height}) =>
+  PagePiece place({int? screen, int? x, int? y, int? width, int? height}) =>
       _copy(screen: screen, x: x, y: y, width: width, height: height);
 
   /// The same place with another kind of control, as large as that needs.
-  MusicianTile withControl(MusicianControl control, {String mix = ''}) {
+  PagePiece withControl(PieceKind control, {String mix = ''}) {
     final width = math.max(this.width, control.smallest.$1);
     final height = math.max(this.height, control.smallest.$2);
-    return MusicianTile(
+    return PagePiece(
       control: control,
       mix: mix,
       strip: strip,
       screen: screen,
-      x: math.min(x, MusicianLayout.columns - width),
-      y: math.min(y, MusicianLayout.rows - height),
+      x: math.min(x, PageLayout.columns - width),
+      y: math.min(y, PageLayout.rows - height),
       width: width,
       height: height,
     );
   }
 
-  MusicianTile withButton(CustomButton button) => _copy(button: button);
+  PagePiece withButton(CustomButton button) => _copy(button: button);
 
-  MusicianTile withGroup({List<String>? members, String? caption}) =>
+  PagePiece withGroup({List<String>? members, String? caption}) =>
       _copy(members: members, caption: caption);
 
-  MusicianTile _copy({
+  PagePiece _copy({
     CustomButton? button,
     List<String>? members,
     String? caption,
@@ -224,7 +218,7 @@ class MusicianTile {
     int? y,
     int? width,
     int? height,
-  }) => MusicianTile(
+  }) => PagePiece(
     control: control,
     mix: mix,
     strip: strip,
@@ -256,7 +250,7 @@ class MusicianTile {
   };
 
   /// The place is not checked here: an older layout has another grid.
-  static MusicianTile? _decode(Object? data) {
+  static PagePiece? _decode(Object? data) {
     if (data is! Map ||
         data['control'] is! String ||
         ![
@@ -267,16 +261,14 @@ class MusicianTile {
         !['x', 'y', 'width', 'height'].every((key) => data[key] is int)) {
       return null;
     }
-    final control = MusicianControl.values
+    final control = PieceKind.values
         .where((c) => c.name == data['control'])
         .firstOrNull;
     if (control == null) return null;
     final actions = <LayerTarget>[];
     if (data.containsKey('actions')) {
       final raw = data['actions'];
-      if (raw is! List ||
-          raw.isEmpty ||
-          raw.length > MusicianLayout.maxActions) {
+      if (raw is! List || raw.isEmpty || raw.length > PageLayout.maxActions) {
         return null;
       }
       for (final value in raw) {
@@ -285,7 +277,7 @@ class MusicianTile {
         actions.add(step);
       }
     }
-    final tile = MusicianTile(
+    final tile = PagePiece(
       control: control,
       actions: orderedSteps(actions),
       mix: data['mix'] as String? ?? '',
@@ -309,29 +301,29 @@ class MusicianTile {
 /// A page someone built: pieces on one or more screens side by side. Every
 /// screen has the same grid, however large it is drawn, so a piece keeps its
 /// place on every device.
-class MusicianLayout {
+class PageLayout {
   static const columns = 12, rows = 24;
   static const maxScreens = 48;
   static const maxActions = 48;
   static const version = 4;
-  final List<MusicianTile> tiles;
+  final List<PagePiece> tiles;
 
   /// Whether the main strip stays beside the screens.
   final bool main;
 
-  MusicianLayout(Iterable<MusicianTile> tiles, {this.main = true})
+  PageLayout(Iterable<PagePiece> tiles, {this.main = true})
     : tiles = List.unmodifiable(tiles);
 
   /// The strips of a page as they are in a row, four to a screen. Null is an
   /// empty place between them.
-  factory MusicianLayout.fromStrips(List<String?> strips) {
-    final (width, height) = MusicianControl.strip.normal;
+  factory PageLayout.fromStrips(List<String?> strips) {
+    final (width, height) = PieceKind.strip.normal;
     final across = columns ~/ width;
-    return MusicianLayout([
+    return PageLayout([
       for (final (i, strip) in strips.take(maxScreens * across).indexed)
         if (strip != null)
-          MusicianTile(
-            control: MusicianControl.strip,
+          PagePiece(
+            control: PieceKind.strip,
             strip: strip,
             screen: i ~/ across,
             x: i % across * width,
@@ -344,7 +336,7 @@ class MusicianLayout {
 
   int get screens => tiles.fold(0, (n, tile) => math.max(n, tile.screen + 1));
 
-  Iterable<MusicianTile> on(int screen) =>
+  Iterable<PagePiece> on(int screen) =>
       tiles.where((tile) => tile.screen == screen);
 
   /// Every strip the pieces need, each once.
@@ -356,22 +348,22 @@ class MusicianLayout {
     ],
   }.toList(growable: false);
 
-  bool fits(MusicianTile tile, {int? replacing}) =>
+  bool fits(PagePiece tile, {int? replacing}) =>
       tile.valid &&
       !tiles.indexed.any(
         (entry) => entry.$1 != replacing && entry.$2.overlaps(tile),
       );
 
-  MusicianLayout withTiles(Iterable<MusicianTile> tiles, {bool? main}) =>
-      MusicianLayout(tiles, main: main ?? this.main);
+  PageLayout withTiles(Iterable<PagePiece> tiles, {bool? main}) =>
+      PageLayout(tiles, main: main ?? this.main);
 
-  MusicianLayout replace(int index, MusicianTile tile) =>
+  PageLayout replace(int index, PagePiece tile) =>
       withTiles([...tiles]..[index] = tile);
 
   /// The free place nearest to [tile] on its screen, not further away than a
   /// strip is wide.
-  MusicianTile? near(MusicianTile tile, {int? replacing}) {
-    MusicianTile? best;
+  PagePiece? near(PagePiece tile, {int? replacing}) {
+    PagePiece? best;
     var least = 1 << 20;
     for (var dx = -2; dx <= 2; dx++) {
       for (var dy = -4; dy <= 4; dy++) {
@@ -389,7 +381,7 @@ class MusicianLayout {
 
   /// [tile] at the first free place, looking at the screen [from] first. Null
   /// when the page is full.
-  MusicianTile? free(MusicianTile tile, {int from = 0}) {
+  PagePiece? free(PagePiece tile, {int from = 0}) {
     final count = math.min(screens + 1, maxScreens);
     for (final screen in [
       for (var i = from; i < count; i++) i,
@@ -406,13 +398,13 @@ class MusicianLayout {
   }
 
   /// Without the empty screen [screen]; the ones after it move up.
-  MusicianLayout withoutScreen(int screen) => withTiles([
+  PageLayout withoutScreen(int screen) => withTiles([
     for (final tile in tiles)
       tile.screen > screen ? tile.place(screen: tile.screen - 1) : tile,
   ]);
 
   /// Buttons that open a page follow it to its new key.
-  MusicianLayout withPageKeys(Map<String, String> keys) => withTiles([
+  PageLayout withPageKeys(Map<String, String> keys) => withTiles([
     for (final tile in tiles)
       switch (tile.button) {
         final button? => tile.withButton(button.withPageKeys(keys)),
@@ -426,17 +418,17 @@ class MusicianLayout {
     'tiles': [for (final tile in tiles) tile.toJson()],
   };
 
-  static MusicianLayout? decode(Object? data) {
+  static PageLayout? decode(Object? data) {
     if (data is! Map || data['version'] is! int || data['tiles'] is! List) {
       return null;
     }
     final from = data['version'] as int;
     final raw = data['tiles'] as List;
     if (from < 1 || from > version || raw.length > columns * rows) return null;
-    final read = [for (final row in raw) ?MusicianTile._decode(row)];
+    final read = [for (final row in raw) ?PagePiece._decode(row)];
     if (from < version) return read.isEmpty ? null : _upgrade(read);
     // One piece that cannot be read never loses the rest.
-    var layout = MusicianLayout(const [], main: data['main'] != false);
+    var layout = PageLayout(const [], main: data['main'] != false);
     for (final tile in read) {
       if (layout.fits(tile)) {
         layout = layout.withTiles([...layout.tiles, tile]);
@@ -447,12 +439,12 @@ class MusicianLayout {
 
   /// Earlier versions had one tall grid of four columns that scrolled. Its rows
   /// go to screens in the same order, and every control stays.
-  static MusicianLayout _upgrade(List<MusicianTile> old) {
+  static PageLayout _upgrade(List<PagePiece> old) {
     const wide = columns ~/ 4;
     final last = old.fold(1, (n, tile) => math.max(n, tile.bottom));
     final scale = rows ~/ last.clamp(3, 6), most = rows ~/ scale;
-    final tiles = <MusicianTile?>[...old.map((_) => null)];
-    MusicianLayout placed() => MusicianLayout(tiles.nonNulls, main: false);
+    final tiles = <PagePiece?>[...old.map((_) => null)];
+    PageLayout placed() => PageLayout(tiles.nonNulls, main: false);
     var top = 0, screen = 0;
     while (top < last) {
       // Turn to the next screen where no control is cut in two.

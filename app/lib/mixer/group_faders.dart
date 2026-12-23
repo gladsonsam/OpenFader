@@ -263,7 +263,7 @@ extension GroupFaders on MixerController {
 
   /// The group fader of a piece in the mix that is open. The same channels are
   /// the same group on every page.
-  GroupFader groupFader(MusicianTile tile) => groupFaderOf(tile.members);
+  GroupFader groupFader(PagePiece tile) => groupFaderOf(tile.members);
 
   GroupFader groupFaderOf(List<String> members) {
     final scope = mixerScope, mix = store.mixerFaderDestination;
@@ -279,7 +279,7 @@ extension GroupFaders on MixerController {
   }
 
   /// The given name of a group, or its first channel and how many more.
-  String groupName(MusicianTile tile) {
+  String groupName(PagePiece tile) {
     if (tile.caption.isNotEmpty) return tile.caption;
     final names = [
       for (final member in groupMembers(tile.members)) member.name,

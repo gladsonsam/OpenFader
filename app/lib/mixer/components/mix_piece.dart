@@ -6,18 +6,18 @@ import '../../design.dart';
 import '../../palette.dart';
 import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
-import '../musician_layout.dart';
+import '../page_layout.dart';
 import 'fader.dart';
 import 'hold_to_edit.dart';
 import 'layer_action_review.dart';
-import 'musician_label.dart';
-import 'musician_target_fader.dart';
+import 'piece_label.dart';
+import 'send_piece.dart';
 import 'toggle.dart';
 
 /// Shared by the pieces of a page: one is changed at a time, and none while a
 /// review is open.
 class MixPieceGuard {
-  final pointers = <int, MusicianTile>{};
+  final pointers = <int, PagePiece>{};
   bool reviewing = false;
 }
 
@@ -25,7 +25,7 @@ class MixPieceGuard {
 /// of one that is unavailable.
 class MixPiece extends StatelessWidget {
   final MixerController controller;
-  final MusicianTile tile;
+  final PagePiece tile;
   final MixPieceGuard guard;
   const MixPiece({
     super.key,
@@ -36,7 +36,7 @@ class MixPiece extends StatelessWidget {
 
   Future<void> _review(
     BuildContext context,
-    MusicianHandle handle,
+    PieceHandle handle,
     String focus,
   ) async {
     if (guard.reviewing ||
@@ -53,7 +53,7 @@ class MixPiece extends StatelessWidget {
         focus,
         () =>
             context.mounted &&
-            controller.musicianLayout?.tiles.contains(tile) == true,
+            controller.pageLayout?.tiles.contains(tile) == true,
       );
     } finally {
       guard.reviewing = false;
@@ -73,14 +73,14 @@ class MixPiece extends StatelessWidget {
         if (controller.isMusicianTarget(tile)) {
           return track(
             (controller.activeLayer.id, controller.musicianTargetsContext, tile),
-            MusicianTargetFader(
+            SendPiece(
               controller: controller,
               tile: tile,
               available: () => context.mounted && !guard.reviewing,
             ),
           );
         }
-        final handle = controller.musicianHandle(tile);
+        final handle = controller.pieceHandle(tile);
         final channel = handle?.channel;
         final mix = controller.musicianMixName(tile.mix);
         final p = ConsolePalette.of(context);
@@ -95,7 +95,7 @@ class MixPiece extends StatelessWidget {
             ? active
                   ? 'Unavailable'
                   : mix
-            : tile.control == MusicianControl.mute
+            : tile.control == PieceKind.mute
             ? 'CH MUTE'
             : steps > 0
             ? tile.actionCaption(main)
@@ -146,17 +146,17 @@ class MixPiece extends StatelessWidget {
                       // A low one keeps the two lines that matter most: whether
                       // a channel is muted, or what a button does.
                       final low = box.maxHeight < AppDesign.touchTarget + AppDesign.spaceLg;
-                      final mutes = tile.control == MusicianControl.mute && !blocked;
+                      final mutes = tile.control == PieceKind.mute && !blocked;
                       return Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           if (!low && tile.singleLevel && !blocked)
-                            MusicianLabel(main, secondary: true, color: ink)
+                            PieceLabel(main, secondary: true, color: ink)
                           else if (!low || mutes)
                             Icon(icon, size: low ? AppDesign.removeIconSize : AppDesign.iconSize, color: ink),
-                          MusicianLabel(title, color: ink),
+                          PieceLabel(title, color: ink),
                           if (!low || !mutes)
-                            MusicianLabel(hint, secondary: true, color: ink),
+                            PieceLabel(hint, secondary: true, color: ink),
                         ],
                       );
                     },
@@ -181,7 +181,7 @@ class MixPiece extends StatelessWidget {
           if (handle == null) {
             return card(icon: Icons.lock_outline, ink: p.mutedText, surface: p.panel);
           }
-          if (tile.control == MusicianControl.shortcut) {
+          if (tile.control == PieceKind.shortcut) {
             final selected = steps == 0 && active && (channel == null || channel.selected);
             return card(
               icon: steps > 0 ? Icons.playlist_play : Icons.call_made,
@@ -191,7 +191,7 @@ class MixPiece extends StatelessWidget {
             );
           }
           final ch = channel!.channel!;
-          if (tile.control == MusicianControl.mute) {
+          if (tile.control == PieceKind.mute) {
             final locked = controller.muteLocked(channel);
             return ValueListenableBuilder<bool>(
               valueListenable: controller.muteNoteOf(ch, false),
@@ -236,8 +236,8 @@ class MixPiece extends StatelessWidget {
                         child: ColoredBox(
                           color: p.panel,
                           child: Column(children: [
-                            MusicianName(name, color: live.selected ? p.accent : p.text),
-                            MusicianLabel(mix, secondary: true),
+                            PieceName(name, color: live.selected ? p.accent : p.text),
+                            PieceLabel(mix, secondary: true),
                           ]),
                         ),
                       ),
@@ -257,7 +257,7 @@ class MixPiece extends StatelessWidget {
                       ),
                       // The travel comes first.
                       if (box.maxHeight >= AppDesign.touchTarget * 4)
-                        MusicianLabel(live.levelLabel, secondary: true, color: p.text),
+                        PieceLabel(live.levelLabel, secondary: true, color: p.text),
                     ],
                   )),
                 ),

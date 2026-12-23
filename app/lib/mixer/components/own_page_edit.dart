@@ -28,7 +28,7 @@ extension OwnPageEdit on OwnPageState {
     );
   }
 
-  Rect _tileRect(MusicianTile tile) {
+  Rect _tileRect(PagePiece tile) {
     final screen = _screenRect(tile.screen);
     return OwnPageState._rect(tile, screen.size).shift(screen.topLeft);
   }
@@ -68,27 +68,28 @@ extension OwnPageEdit on OwnPageState {
   }
 
   /// Where [tile] lands when its top left corner is dropped at [corner].
-  MusicianTile _snap(MusicianTile tile, Offset corner) {
+  PagePiece _snap(PagePiece tile, Offset corner) {
     final pager = _global(_pager);
     final wide = pager.width / _shown;
-    final middle = corner.dx + tile.width / MusicianLayout.columns * wide / 2;
-    final last = math.min(layout.screens, MusicianLayout.maxScreens - 1);
+    final middle = corner.dx + tile.width / PageLayout.columns * wide / 2;
+    final last = math.min(layout.screens, PageLayout.maxScreens - 1);
     final screen = ((middle - pager.left) / wide + _at).floor().clamp(0, last);
     final rect = _screenRect(screen);
     return tile.place(
       screen: screen,
-      x: ((corner.dx - rect.left) / rect.width * MusicianLayout.columns)
+      x: ((corner.dx - rect.left) / rect.width * PageLayout.columns)
           .round()
-          .clamp(0, MusicianLayout.columns - tile.width),
-      y: ((corner.dy - rect.top) / rect.height * MusicianLayout.rows)
-          .round()
-          .clamp(0, MusicianLayout.rows - tile.height),
+          .clamp(0, PageLayout.columns - tile.width),
+      y: ((corner.dy - rect.top) / rect.height * PageLayout.rows).round().clamp(
+        0,
+        PageLayout.rows - tile.height,
+      ),
     );
   }
 
   /// [from] with the piece at [index], or a new one, put at [to]. Null when it
   /// finds no room there.
-  MusicianLayout? _put(MusicianLayout from, int? index, MusicianTile to) {
+  PageLayout? _put(PageLayout from, int? index, PagePiece to) {
     if (!from.fits(to, replacing: index) && index != null) {
       final own = from.tiles[index];
       final other = from.tiles.indexWhere(
@@ -119,10 +120,10 @@ extension OwnPageEdit on OwnPageState {
   }
 
   /// Carry a new piece from the panel.
-  LayoutDrag? carry(MusicianTile tile, Offset at) => _carry(tile, null, at);
+  LayoutDrag? carry(PagePiece tile, Offset at) => _carry(tile, null, at);
 
   /// Put a new piece at the first free place.
-  void add(MusicianTile tile) {
+  void add(PagePiece tile) {
     final at = edit.addPiece(tile, from: _at.round());
     if (at == null) {
       showConsoleNotice(
@@ -135,7 +136,7 @@ extension OwnPageEdit on OwnPageState {
     _reveal(at.screen);
   }
 
-  LayoutDrag? _carry(MusicianTile tile, int? index, Offset at) {
+  LayoutDrag? _carry(PagePiece tile, int? index, Offset at) {
     final from = layout;
     final slot = 'piece:${index ?? from.tiles.length}';
     final still = MediaQuery.disableAnimationsOf(context);
@@ -146,7 +147,7 @@ extension OwnPageEdit on OwnPageState {
     final grab = index == null ? size.center(Offset.zero) : at - start.topLeft;
     final origin = _global(widget.body).topLeft;
     final picture = _PieceGhost(page: this, tile: tile);
-    MusicianTile? target;
+    PagePiece? target;
     bool? removes;
     var last = at;
     void ghost(Rect rect, {bool settling = false}) =>
@@ -265,11 +266,10 @@ extension OwnPageEdit on OwnPageState {
     var width = tile.width, height = tile.height;
     return LayoutDrag(
       move: (now) {
-        final dx = ((now.dx - at.dx) / screen.width * MusicianLayout.columns)
+        final dx = ((now.dx - at.dx) / screen.width * PageLayout.columns)
             .round();
-        final dy = ((now.dy - at.dy) / screen.height * MusicianLayout.rows)
-            .round();
-        MusicianTile sized(int w, int h) => corner == _Corner.bottomRight
+        final dy = ((now.dy - at.dy) / screen.height * PageLayout.rows).round();
+        PagePiece sized(int w, int h) => corner == _Corner.bottomRight
             ? tile.place(width: w, height: h)
             : tile.place(
                 x: tile.right - w,
@@ -280,11 +280,11 @@ extension OwnPageEdit on OwnPageState {
         final by = corner == _Corner.bottomRight ? 1 : -1;
         final w = (tile.width + dx * by).clamp(
           least,
-          by > 0 ? MusicianLayout.columns - tile.x : tile.right,
+          by > 0 ? PageLayout.columns - tile.x : tile.right,
         );
         final h = (tile.height + dy * by).clamp(
           short,
-          by > 0 ? MusicianLayout.rows - tile.y : tile.bottom,
+          by > 0 ? PageLayout.rows - tile.y : tile.bottom,
         );
         // As far as it goes, in each direction by itself.
         var nextWidth = w, nextHeight = h;
@@ -314,7 +314,7 @@ extension OwnPageEdit on OwnPageState {
   }
 
   /// A piece in an edit: a tap has its tools, a drag moves it.
-  Widget _held(int index, MusicianTile tile) {
+  Widget _held(int index, PagePiece tile) {
     final missing = _missing(tile);
     final name = _pieceName(controller, tile);
     return ValueListenableBuilder(
@@ -361,7 +361,7 @@ extension OwnPageEdit on OwnPageState {
   }
 
   /// Holding a strip or a piece on the mixer opened this edit at it.
-  void _arrive(BuildContext anchor, int index, MusicianTile tile) {
+  void _arrive(BuildContext anchor, int index, PagePiece tile) {
     if (edit.openPiece == index) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && edit.arriveAtPiece(index)) _chosen.value = index;
@@ -383,7 +383,7 @@ extension OwnPageEdit on OwnPageState {
   }
 
   /// Handles on two corners of the chosen piece, over all others.
-  Widget _handles(Size size, List<(int, MusicianTile)> pieces) =>
+  Widget _handles(Size size, List<(int, PagePiece)> pieces) =>
       ListenableBuilder(
         listenable: Listenable.merge([_chosen, gestures.ghost]),
         builder: (context, _) {

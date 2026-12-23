@@ -15,7 +15,7 @@ class _PagesTab extends StatelessWidget {
           value: edit.buildPage,
           child: const Text('Build your own'),
         ),
-      if (edit.canBuild && controller.musicianLayout == null)
+      if (edit.canBuild && controller.pageLayout == null)
         PopupMenuItem(
           value: () => edit.buildPage(strips: true),
           child: const Text('Build from this page'),

@@ -1,14 +1,14 @@
 part of 'own_page.dart';
 
-String _pieceName(MixerController controller, MusicianTile tile) {
+String _pieceName(MixerController controller, PagePiece tile) {
   final name = tile.strip == null
       ? null
       : controller.pieceStrip(tile.strip!)?.name ??
             controller.musicianStripName(tile.strip!);
   return switch (tile.control) {
-    MusicianControl.button => tile.button!.title,
-    MusicianControl.group => controller.groupName(tile),
-    MusicianControl.shortcut => tile.actionTitle(
+    PieceKind.button => tile.button!.title,
+    PieceKind.group => controller.groupName(tile),
+    PieceKind.shortcut => tile.actionTitle(
       name ?? controller.musicianMixName(tile.mix),
       controller.musicianStripName,
     ),
@@ -19,7 +19,7 @@ String _pieceName(MixerController controller, MusicianTile tile) {
 /// The piece as it looks, but not to use.
 class _Inert extends StatelessWidget {
   final OwnPageState page;
-  final MusicianTile tile;
+  final PagePiece tile;
 
   /// Why it is not on the live page, or null.
   final String? missing;
@@ -101,7 +101,7 @@ class _Inert extends StatelessWidget {
 /// What follows the pointer.
 class _PieceGhost extends StatelessWidget {
   final OwnPageState page;
-  final MusicianTile tile;
+  final PagePiece tile;
   const _PieceGhost({required this.page, required this.tile});
 
   @override
@@ -123,7 +123,7 @@ class _PieceGhost extends StatelessWidget {
 
 /// A piece over the panel: letting go takes it off the page.
 class _RemoveGhost extends StatelessWidget {
-  final MusicianTile tile;
+  final PagePiece tile;
   final bool removes;
   const _RemoveGhost(this.tile, this.removes);
 
@@ -222,12 +222,12 @@ class _GridDots extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()..color = p.mutedText.withValues(alpha: .5);
-    for (var x = 1; x < MusicianLayout.columns; x++) {
-      for (var y = 2; y < MusicianLayout.rows; y += 2) {
+    for (var x = 1; x < PageLayout.columns; x++) {
+      for (var y = 2; y < PageLayout.rows; y += 2) {
         canvas.drawCircle(
           Offset(
-            x * size.width / MusicianLayout.columns,
-            y * size.height / MusicianLayout.rows,
+            x * size.width / PageLayout.columns,
+            y * size.height / PageLayout.rows,
           ),
           1,
           paint,

@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 
 import '../engine.dart' show EngineState, Strip;
 import 'custom_buttons.dart';
-import 'musician_layout.dart';
+import 'page_layout.dart';
 import 'strip_layout.dart';
 import 'surface_layout.dart';
 
@@ -101,7 +101,7 @@ class MixerLayer {
   final String? deviceHint;
   // Arranged controls for each mixer. A shared copy is filed under the
   // driver and model only, so it never carries the name of a console.
-  final Map<String, MusicianLayout> arrangements;
+  final Map<String, PageLayout> arrangements;
 
   /// The mixer this page belongs to. Null shows it on every mixer.
   final String? scope;
@@ -174,7 +174,7 @@ class MixerLayer {
   /// Controls arranged for this mixer, or shared for its model. Another mixer
   /// starts with those of the one the page was built on, and gets its own with
   /// the first change there.
-  MusicianLayout? arrangementFor(String? endpoint) => endpoint == null
+  PageLayout? arrangementFor(String? endpoint) => endpoint == null
       ? null
       : arrangements[endpoint] ??
             arrangements[_modelOf(endpoint)] ??
@@ -190,7 +190,7 @@ class MixerLayer {
   List<String> keysFor(String? endpoint) =>
       arrangementFor(endpoint)?.strips ?? channelKeys;
 
-  MixerLayer withArrangement(String endpoint, MusicianLayout? layout) {
+  MixerLayer withArrangement(String endpoint, PageLayout? layout) {
     final next = {...arrangements};
     if (layout == null) {
       next
@@ -230,7 +230,7 @@ class MixerLayer {
     String? id,
     String? name,
     List<String>? channelKeys,
-    Map<String, MusicianLayout>? arrangements,
+    Map<String, PageLayout>? arrangements,
     String? scope,
     bool? followsBank,
     int? width,
@@ -305,13 +305,13 @@ class MixerLayer {
         ? rawDensity.toInt().clamp(minStripsPerPage, maxStripsPerPage)
         : defaultStripsPerPage;
     final rawHint = json['deviceHint'];
-    final arrangements = <String, MusicianLayout>{};
+    final arrangements = <String, PageLayout>{};
     final saved = json['arrangements'];
     if (saved is Map) {
       for (final entry in saved.entries) {
         final key = entry.key;
         if (key is! String || key.isEmpty || key.length > 512) continue;
-        final layout = MusicianLayout.decode(entry.value);
+        final layout = PageLayout.decode(entry.value);
         if (layout != null) arrangements[key] = layout;
       }
     }

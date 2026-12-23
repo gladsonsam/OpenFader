@@ -5,17 +5,17 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../ui/console.dart';
 import '../controller.dart';
-import '../musician_layout.dart';
+import '../page_layout.dart';
 import 'fader.dart';
 import 'hold_to_edit.dart';
-import 'musician_label.dart';
+import 'piece_label.dart';
 import 'piece_face.dart';
 import 'toggle.dart';
 
 /// One fader and one mute for several channels, in the mix that is open.
 class GroupPiece extends StatefulWidget {
   final MixerController controller;
-  final MusicianTile tile;
+  final PagePiece tile;
   const GroupPiece({super.key, required this.controller, required this.tile});
 
   @override
@@ -166,11 +166,11 @@ class _GroupPieceState extends State<GroupPiece> {
                     color: p.panel,
                     child: Column(
                       children: [
-                        MusicianName(name),
+                        PieceName(name),
                         // The travel comes first.
                         if (store.sendsOnFaders &&
                             box.maxHeight >= AppDesign.touchTarget * 4)
-                          MusicianLabel(store.masterName, secondary: true),
+                          PieceLabel(store.masterName, secondary: true),
                         const SizedBox(height: AppDesign.spaceXs),
                       ],
                     ),
@@ -233,7 +233,7 @@ Future<List<String>> chooseGroupMembers(
             if (chosen.isEmpty) {
               chosen.add(strip);
             } else if (chosen.length == before &&
-                before < MusicianLayout.maxActions) {
+                before < PageLayout.maxActions) {
               chosen.add(strip);
             }
           }),

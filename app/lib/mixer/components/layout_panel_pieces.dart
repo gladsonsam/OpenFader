@@ -2,8 +2,8 @@ part of 'layout_panel.dart';
 
 /// Takes pieces from the panel to a page.
 typedef PieceDrop = ({
-  LayoutDrag? Function(MusicianTile piece, Offset at) carry,
-  void Function(MusicianTile piece) add,
+  LayoutDrag? Function(PagePiece piece, Offset at) carry,
+  void Function(PagePiece piece) add,
 });
 
 /// What can be put on a page built from pieces: first the kind, then what it
@@ -46,12 +46,12 @@ class _PiecesTabState extends State<_PiecesTab> {
 
   static const _least = AppDesign.touchTarget + AppDesign.spaceLg;
 
-  static MusicianTile _new(
-    MusicianControl control, {
+  static PagePiece _new(
+    PieceKind control, {
     String? strip,
     CustomButton? button,
     List<String> members = const [],
-  }) => MusicianTile(
+  }) => PagePiece(
     control: control,
     strip: strip,
     button: button,
@@ -63,7 +63,7 @@ class _PiecesTabState extends State<_PiecesTab> {
   );
 
   /// A tile to tap or to drag onto the page.
-  Widget _source(MusicianTile piece, Widget Function(VoidCallback add) tile) =>
+  Widget _source(PagePiece piece, Widget Function(VoidCallback add) tile) =>
       Builder(
         builder: (context) => Listener(
           onPointerDown: (event) => widget.gestures.press(
@@ -79,15 +79,15 @@ class _PiecesTabState extends State<_PiecesTab> {
         ),
       );
 
-  List<MusicianTile> get _here => controller.musicianLayout?.tiles ?? const [];
+  List<PagePiece> get _here => controller.pageLayout?.tiles ?? const [];
 
-  Widget _channels(MusicianControl kind) {
+  Widget _channels(PieceKind kind) {
     final here = {
       for (final tile in _here)
         if (tile.control == kind) ?tile.strip: tile,
     };
     final meters = _here
-        .where((tile) => tile.control == MusicianControl.meters)
+        .where((tile) => tile.control == PieceKind.meters)
         .firstOrNull;
     final options = [
       for (final channel in controller.pageOptions)
@@ -96,9 +96,9 @@ class _PiecesTabState extends State<_PiecesTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (kind == MusicianControl.meter)
+        if (kind == PieceKind.meter)
           _source(
-            _new(MusicianControl.meters),
+            _new(PieceKind.meters),
             (add) => _Tile(
               label:
                   '${meters == null ? 'Add' : 'Remove'} '
@@ -110,7 +110,7 @@ class _PiecesTabState extends State<_PiecesTab> {
               child: const SizedBox(
                 width: AppDesign.touchTarget * 2,
                 height: AppDesign.spaceXl,
-                child: PiecePicture(MusicianControl.meters),
+                child: PiecePicture(PieceKind.meters),
               ),
             ),
           ),
@@ -164,7 +164,7 @@ class _PiecesTabState extends State<_PiecesTab> {
       onTap: onTap,
       child: const SizedBox.square(
         dimension: AppDesign.space2xl,
-        child: PiecePicture(MusicianControl.group),
+        child: PiecePicture(PieceKind.group),
       ),
     );
     return Column(
@@ -175,7 +175,7 @@ class _PiecesTabState extends State<_PiecesTab> {
           add(null)
         else
           _source(
-            _new(MusicianControl.group, members: List.unmodifiable(members)),
+            _new(PieceKind.group, members: List.unmodifiable(members)),
             (put) => add(() {
               put();
               setState(_members.clear);
@@ -197,7 +197,7 @@ class _PiecesTabState extends State<_PiecesTab> {
                     selected: members.contains(channel.key),
                     onTap: () => setState(() {
                       if (!_members.remove(channel.key) &&
-                          members.length < MusicianLayout.maxActions) {
+                          members.length < PageLayout.maxActions) {
                         _members.add(channel.key);
                       }
                     }),
@@ -224,7 +224,7 @@ class _PiecesTabState extends State<_PiecesTab> {
     return _source(
       // The ID is new for each one that is added.
       _new(
-        MusicianControl.button,
+        PieceKind.button,
         button: CustomButton(CustomButton.newId(), [action]),
       ),
       (add) => _Tile(
@@ -308,7 +308,7 @@ class _PiecesTabState extends State<_PiecesTab> {
 
   @override
   Widget build(BuildContext context) {
-    final layout = controller.musicianLayout;
+    final layout = controller.pageLayout;
     final kind = edit.pieceKind;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -319,8 +319,8 @@ class _PiecesTabState extends State<_PiecesTab> {
           children: [
             for (final option in [
               ...channelPieces,
-              MusicianControl.group,
-              MusicianControl.button,
+              PieceKind.group,
+              PieceKind.button,
             ])
               Expanded(
                 child: _Tile(
@@ -338,8 +338,8 @@ class _PiecesTabState extends State<_PiecesTab> {
           ],
         ),
         switch (kind) {
-          MusicianControl.button => _buttons(),
-          MusicianControl.group => _group(),
+          PieceKind.button => _buttons(),
+          PieceKind.group => _group(),
           _ => _channels(kind),
         },
         if (layout != null) ...[
@@ -358,7 +358,7 @@ class _PiecesTabState extends State<_PiecesTab> {
                 ),
                 child: const SizedBox.square(
                   dimension: AppDesign.space2xl,
-                  child: PiecePicture(MusicianControl.strip),
+                  child: PiecePicture(PieceKind.strip),
                 ),
               ),
             ],

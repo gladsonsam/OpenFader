@@ -138,7 +138,7 @@ class MidiTarget {
 }
 
 /// A strip on the screen: its key, or the channels of a group fader.
-typedef MidiPlace = ({String? strip, MusicianTile? group});
+typedef MidiPlace = ({String? strip, PagePiece? group});
 
 /// Where a level is that a control moves.
 typedef _MidiLevel = ({Object id, String name, double now});

@@ -9,7 +9,7 @@ const _shortLevel = AppDesign.touchTarget * 4;
 /// One piece as it is on the mixer. [plain] only shows it, for an edit.
 class _PieceView extends StatelessWidget {
   final OwnPageState page;
-  final MusicianTile tile;
+  final PagePiece tile;
   final bool plain;
   const _PieceView({
     required this.page,
@@ -24,7 +24,7 @@ class _PieceView extends StatelessWidget {
         ? null
         : controller.pieceStrip(tile.strip!);
     final view = switch ((tile.control, channel)) {
-      (MusicianControl.strip, final channel?) => LayoutBuilder(
+      (PieceKind.strip, final channel?) => LayoutBuilder(
         builder: (context, box) => box.maxHeight < _shortStrip
             ? Padding(
                 padding: const EdgeInsets.all(AppDesign.spaceXs / 2),
@@ -32,12 +32,8 @@ class _PieceView extends StatelessWidget {
               )
             : page.widget.strip(channel, plain: plain),
       ),
-      (MusicianControl.fader, final channel?) => _FaderPiece(
-        page,
-        tile,
-        channel,
-      ),
-      (MusicianControl.meter, final channel?) => _NamedPiece(
+      (PieceKind.fader, final channel?) => _FaderPiece(page, tile, channel),
+      (PieceKind.meter, final channel?) => _NamedPiece(
         page,
         channel,
         onTap: () => controller.select(channel),
@@ -56,7 +52,7 @@ class _PieceView extends StatelessWidget {
           ),
         ),
       ),
-      (MusicianControl.eq, final channel?) => _NamedPiece(
+      (PieceKind.eq, final channel?) => _NamedPiece(
         page,
         channel,
         child: MixerEqPreview(
@@ -66,17 +62,14 @@ class _PieceView extends StatelessWidget {
           onOpen: () => page.widget.open(channel, ChannelTab.eq),
         ),
       ),
-      (MusicianControl.group, _) => GroupPiece(
-        controller: controller,
-        tile: tile,
-      ),
-      (MusicianControl.meters, _) => LayoutBuilder(
+      (PieceKind.group, _) => GroupPiece(controller: controller, tile: tile),
+      (PieceKind.meters, _) => LayoutBuilder(
         builder: (context, box) => ClipRRect(
           borderRadius: AppDesign.radius,
           child: MeterBar(controller: controller, tall: box.maxHeight),
         ),
       ),
-      (MusicianControl.button, _) => LayoutBuilder(
+      (PieceKind.button, _) => LayoutBuilder(
         builder: (context, box) => CustomButtonKey(
           key: ValueKey(tile.button!.id),
           controller: controller,
@@ -93,7 +86,7 @@ class _PieceView extends StatelessWidget {
       _ => const SizedBox.shrink(),
     };
     // Strips have a divider of their own.
-    return tile.control == MusicianControl.strip
+    return tile.control == PieceKind.strip
         ? view
         : Padding(
             padding: const EdgeInsets.all(AppDesign.spaceXs / 2),
@@ -105,7 +98,7 @@ class _PieceView extends StatelessWidget {
 /// A level with the name of its channel, and nothing else.
 class _FaderPiece extends StatelessWidget {
   final OwnPageState page;
-  final MusicianTile tile;
+  final PagePiece tile;
   final MixerChannel channel;
   const _FaderPiece(this.page, this.tile, this.channel);
 

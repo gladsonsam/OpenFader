@@ -6,18 +6,18 @@ import '../../core/musician_target.dart';
 import '../../ui/console.dart';
 import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
-import '../musician_layout.dart';
+import '../page_layout.dart';
 import 'fader.dart';
 import 'hold_to_edit.dart';
-import 'musician_label.dart';
+import 'piece_label.dart';
 
 /// This tile controls one send, even while another mix is selected. The
 /// moving cap is a preview. Only release can commit a single verified value.
-class MusicianTargetFader extends StatefulWidget {
+class SendPiece extends StatefulWidget {
   final MixerController controller;
-  final MusicianTile tile;
+  final PagePiece tile;
   final bool Function() available;
-  const MusicianTargetFader({
+  const SendPiece({
     super.key,
     required this.controller,
     required this.tile,
@@ -25,10 +25,10 @@ class MusicianTargetFader extends StatefulWidget {
   });
 
   @override
-  State<MusicianTargetFader> createState() => _TargetFaderState();
+  State<SendPiece> createState() => _TargetFaderState();
 }
 
-class _TargetFaderState extends State<MusicianTargetFader> {
+class _TargetFaderState extends State<SendPiece> {
   MusicianTargetGesture? _move;
   bool _touch = false, _changed = false, _allowed = false;
   ModalRoute<dynamic>? _route;
@@ -169,8 +169,8 @@ class _TargetFaderState extends State<MusicianTargetFader> {
                   child: ColoredBox(
                     color: p.panel,
                     child: Column(children: [
-                      MusicianName(name, color: p.text),
-                      MusicianLabel(mix, secondary: true, color: p.bus),
+                      PieceName(name, color: p.text),
+                      PieceLabel(mix, secondary: true, color: p.bus),
                     ]),
                   ),
                 ),
@@ -212,7 +212,7 @@ class _TargetFaderState extends State<MusicianTargetFader> {
                   height: 16,
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: MusicianLabel(
+                    child: PieceLabel(
                       label ??
                           (!retry
                               ? 'Locked'

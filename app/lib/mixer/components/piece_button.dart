@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../ui/console.dart';
 import '../controller.dart';
-import '../musician_layout.dart';
+import '../page_layout.dart';
 import 'layer_step_editor.dart';
 
 /// The mixes a fader for [strip] can always stay in, by key. None where the
@@ -16,14 +16,14 @@ Map<String, String> pieceMixes(MixerController controller, String strip) => {
 
 /// A button that opens a mix and sets levels and mutes. [tile] is the one to
 /// change. Null when it stays as it is.
-Future<MusicianTile?> editPieceButton(
+Future<PagePiece?> editPieceButton(
   BuildContext context,
   MixerController controller,
-  MusicianTile? tile,
+  PagePiece? tile,
 ) {
   final catalog = controller.layoutCatalog();
   if (catalog == null || catalog.mixes.isEmpty) return Future.value();
-  return showConsoleDialog<MusicianTile>(
+  return showConsoleDialog<PagePiece>(
     context,
     builder: (_) => _PieceButtonDialog(controller, catalog, tile),
   );
@@ -31,8 +31,8 @@ Future<MusicianTile?> editPieceButton(
 
 class _PieceButtonDialog extends StatefulWidget {
   final MixerController controller;
-  final MusicianCatalog catalog;
-  final MusicianTile? tile;
+  final PieceCatalog catalog;
+  final PagePiece? tile;
   const _PieceButtonDialog(this.controller, this.catalog, this.tile);
 
   @override
@@ -70,11 +70,11 @@ class _PieceButtonDialogState extends State<_PieceButtonDialog> {
     super.dispose();
   }
 
-  MusicianTile get _next {
+  PagePiece get _next {
     final tile = widget.tile;
-    final (width, height) = MusicianControl.shortcut.normal;
-    return MusicianTile(
-      control: MusicianControl.shortcut,
+    final (width, height) = PieceKind.shortcut.normal;
+    return PagePiece(
+      control: PieceKind.shortcut,
       mix: _mix,
       strip: _strip.isEmpty ? null : _strip,
       caption: _name.text.trim(),

@@ -15,7 +15,7 @@ import 'custom_buttons.dart';
 import 'strip_layout.dart';
 import 'geometry.dart';
 import 'mixer_layers.dart';
-import 'musician_layout.dart';
+import 'page_layout.dart';
 import 'surface_layout.dart';
 import '../screens/channel.dart' show ChannelTab;
 import '../settings/prefs.dart';
@@ -805,7 +805,7 @@ class _MixerPageState extends State<MixerPage> {
               final layer = controller.stripLayer;
               final arrangement = widget.personalMix
                   ? null
-                  : controller.musicianLayout;
+                  : controller.pageLayout;
               final editing = !widget.personalMix && controller.edit.active;
               final pageChannels = widget.personalMix
                   ? controller.personalChannels
@@ -1172,9 +1172,9 @@ class _MixerPageState extends State<MixerPage> {
                 child: held(_mainSlot, strip(output)),
               );
               final pieces = (
-                carry: (MusicianTile piece, Offset at) =>
+                carry: (PagePiece piece, Offset at) =>
                     _own?.$2.currentState?.carry(piece, at),
-                add: (MusicianTile piece) => _own?.$2.currentState?.add(piece),
+                add: (PagePiece piece) => _own?.$2.currentState?.add(piece),
               );
               LayoutDrag? carry(MixerChannel channel, Offset at) =>
                   arrangement != null

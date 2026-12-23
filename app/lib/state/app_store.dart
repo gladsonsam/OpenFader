@@ -67,7 +67,7 @@ import '../screens/channel.dart';
 import '../screens/meters.dart';
 import '../mixer/store.dart';
 import '../mixer/pan_control.dart';
-import '../mixer/musician_layout.dart';
+import '../mixer/page_layout.dart';
 
 export '../core/musician_target.dart' show MusicianTargetGesture, MusicianTargetLevel;
 

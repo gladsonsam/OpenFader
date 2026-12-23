@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../../ui/console.dart';
-import '../musician_layout.dart';
+import '../page_layout.dart';
 import '../strip_layout.dart';
 
 /// Parts of a strip that can be shown or hidden. A new one needs an entry
@@ -393,7 +393,7 @@ class _StripPainter extends CustomPainter {
 /// an empty place, or the arranged controls where they are.
 class PagePicture extends StatelessWidget {
   final List<Color?> channels;
-  final MusicianLayout? arranged;
+  final PageLayout? arranged;
 
   /// Colour of the main strip at the end. Without one it is not drawn.
   final Color? main;
@@ -408,7 +408,7 @@ class PagePicture extends StatelessWidget {
 
 class _PagePainter extends CustomPainter {
   final List<Color?> channels;
-  final MusicianLayout? arranged;
+  final PageLayout? arranged;
   final Color? main;
   final ConsolePalette p;
   const _PagePainter(this.channels, this.arranged, this.main, this.p);
@@ -426,8 +426,8 @@ class _PagePainter extends CustomPainter {
       final screens = arranged!.screens.clamp(1, 3);
       final screen = Size((size.width - docked) / screens, size.height);
       final cell = Size(
-        screen.width / MusicianLayout.columns,
-        screen.height / MusicianLayout.rows,
+        screen.width / PageLayout.columns,
+        screen.height / PageLayout.rows,
       );
       for (final tile in tiles) {
         if (tile.screen >= screens) continue;
@@ -446,7 +446,7 @@ class _PagePainter extends CustomPainter {
       if (docked > 0) {
         paintPiece(
           canvas,
-          MusicianControl.strip,
+          PieceKind.strip,
           Rect.fromLTWH(
             size.width - docked,
             0,
@@ -515,7 +515,7 @@ class _PagePainter extends CustomPainter {
 
 /// What a kind of piece looks like, in small.
 class PiecePicture extends StatelessWidget {
-  final MusicianControl control;
+  final PieceKind control;
   const PiecePicture(this.control, {super.key});
 
   @override
@@ -526,7 +526,7 @@ class PiecePicture extends StatelessWidget {
 }
 
 class _PiecePainter extends CustomPainter {
-  final MusicianControl control;
+  final PieceKind control;
   final ConsolePalette p;
   const _PiecePainter(this.control, this.p);
 
@@ -534,11 +534,11 @@ class _PiecePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     // Strips, faders and meters are narrow.
     final narrow = switch (control) {
-      MusicianControl.strip ||
-      MusicianControl.fader ||
-      MusicianControl.level ||
-      MusicianControl.meter => size.height / 2,
-      MusicianControl.group => size.height * .75,
+      PieceKind.strip ||
+      PieceKind.fader ||
+      PieceKind.level ||
+      PieceKind.meter => size.height / 2,
+      PieceKind.group => size.height * .75,
       _ => size.width,
     };
     paintPiece(
@@ -547,9 +547,7 @@ class _PiecePainter extends CustomPainter {
       Rect.fromCenter(
         center: size.center(Offset.zero),
         width: narrow,
-        height: control == MusicianControl.button
-            ? size.height * .6
-            : size.height,
+        height: control == PieceKind.button ? size.height * .6 : size.height,
       ),
       p,
     );
@@ -562,7 +560,7 @@ class _PiecePainter extends CustomPainter {
 /// Draws a piece as small as it has to be. [color] is that of the name.
 void paintPiece(
   Canvas canvas,
-  MusicianControl control,
+  PieceKind control,
   Rect rect,
   ConsolePalette p, {
   Color? color,
@@ -577,18 +575,18 @@ void paintPiece(
       Rect.fromLTWH(rect.left + x * w, rect.top + y * h, width * w, height * h);
   void cap(double y) => box(part(.1, y, .8, .09), p.panKnob);
   switch (control) {
-    case MusicianControl.strip:
+    case PieceKind.strip:
       box(part(0, 0, 1, .82), p.well);
       box(part(.1, .05, .8, .1), p.groove(p.control));
       box(part(.1, .19, .8, .08), p.mute);
       cap(.5);
       box(part(0, .85, 1, .15), color ?? p.keyBorder);
-    case MusicianControl.fader || MusicianControl.level:
+    case PieceKind.fader || PieceKind.level:
       box(part(0, 0, 1, .82), p.well);
       box(part(.45, .06, .1, .7), p.groove(p.control));
       cap(.35);
       box(part(0, .85, 1, .15), color ?? p.keyBorder);
-    case MusicianControl.group:
+    case PieceKind.group:
       // One cap over several channels.
       box(part(0, 0, 1, .82), p.well);
       for (final x in const [.18, .47, .76]) {
@@ -598,10 +596,10 @@ void paintPiece(
       for (final x in const [0.0, .35, .7]) {
         box(part(x, .85, .3, .15), color ?? p.keyBorder);
       }
-    case MusicianControl.meter:
+    case PieceKind.meter:
       box(part(.25, 0, .5, 1), p.groove(p.well));
       box(part(.25, .4, .5, .6), p.display.meterGreen);
-    case MusicianControl.meters:
+    case PieceKind.meters:
       const levels = [.5, .8, .35, .6, .9, .45, .7, .3];
       for (final (i, level) in levels.indexed) {
         box(
@@ -609,7 +607,7 @@ void paintPiece(
           p.readable(p.meterGreen),
         );
       }
-    case MusicianControl.eq:
+    case PieceKind.eq:
       box(rect, p.display.well);
       final curve = Path()
         ..moveTo(rect.left, rect.top + h * .75)
@@ -636,9 +634,9 @@ void paintPiece(
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.5,
       );
-    case MusicianControl.mute:
+    case PieceKind.mute:
       box(rect, p.mute);
-    case MusicianControl.button || MusicianControl.shortcut:
+    case PieceKind.button || PieceKind.shortcut:
       box(rect, p.keyBorder);
       box(part(.2, .4, .6, .2), p.inkOn(p.keyBorder));
   }

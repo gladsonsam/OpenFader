@@ -6,7 +6,7 @@ import '../../core/haptics.dart';
 import '../../ui/console.dart';
 import '../../widgets/channel_name_editor.dart' show ChannelColorChip;
 import '../controller.dart';
-import '../musician_layout.dart' show MusicianControl;
+import '../page_layout.dart' show PieceKind;
 import 'layout_pictures.dart' show PiecePicture;
 
 /// A strip while channels are chosen: a tap anywhere on it chooses it, and
@@ -572,7 +572,7 @@ class _GroupPicker extends StatelessWidget {
                   expand: true,
                   trailing: const SizedBox.square(
                     dimension: AppDesign.space2xl,
-                    child: PiecePicture(MusicianControl.group),
+                    child: PiecePicture(PieceKind.group),
                   ),
                   onPressed: choice.progress != null
                       ? null

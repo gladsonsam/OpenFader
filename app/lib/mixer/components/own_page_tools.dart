@@ -2,32 +2,32 @@ part of 'own_page.dart';
 
 /// The kinds of piece that show a channel.
 const channelPieces = [
-  MusicianControl.strip,
-  MusicianControl.fader,
-  MusicianControl.meter,
-  MusicianControl.eq,
+  PieceKind.strip,
+  PieceKind.fader,
+  PieceKind.meter,
+  PieceKind.eq,
 ];
 
 /// The keys beside the chosen piece, and what they open.
 extension OwnPageTools on OwnPageState {
   /// What the chosen piece can become, beside it. Other pieces stay in reach.
-  Widget _tools(MusicianTile tile) {
+  Widget _tools(PagePiece tile) {
     final strip = tile.strip == null
         ? null
         : controller.pieceStrip(tile.strip!);
     final changes =
         strip != null &&
-        tile.control != MusicianControl.mute &&
-        tile.control != MusicianControl.shortcut;
+        tile.control != PieceKind.mute &&
+        tile.control != PieceKind.shortcut;
     // A fader of one mix is still a fader.
-    final now = tile.control == MusicianControl.level
-        ? MusicianControl.fader
+    final now = tile.control == PieceKind.level
+        ? PieceKind.fader
         : tile.control;
     final kinds = [
       if (changes)
         for (final kind in channelPieces)
           if (controller.hasPiece(
-            MusicianTile(
+            PagePiece(
               control: kind,
               strip: tile.strip,
               x: 0,
@@ -38,7 +38,7 @@ extension OwnPageTools on OwnPageState {
           ))
             kind,
     ];
-    final mixes = now == MusicianControl.fader && strip != null
+    final mixes = now == PieceKind.fader && strip != null
         ? pieceMixes(controller, tile.strip!)
         : const <String, String>{};
     Widget tool(
@@ -76,15 +76,15 @@ extension OwnPageTools on OwnPageState {
               'Which mix',
               const Icon(Icons.call_split),
               (anchor) => unawaited(_chooseMix(anchor, tile, mixes)),
-              selected: tile.control == MusicianControl.level,
+              selected: tile.control == PieceKind.level,
             ),
-          if (tile.control == MusicianControl.shortcut)
+          if (tile.control == PieceKind.shortcut)
             tool(
               'Change button',
               const Icon(Icons.edit_outlined),
               (_) => unawaited(_changeButton(tile)),
             ),
-          if (tile.control == MusicianControl.group) ...[
+          if (tile.control == PieceKind.group) ...[
             tool(
               'Channels',
               const Icon(Icons.checklist),
@@ -119,7 +119,7 @@ extension OwnPageTools on OwnPageState {
     );
   }
 
-  void _change(MusicianTile tile, MusicianTile next) {
+  void _change(PagePiece tile, PagePiece next) {
     if (edit.putPiece(tile, next)) return;
     showConsoleNotice(
       context,
@@ -127,12 +127,12 @@ extension OwnPageTools on OwnPageState {
     );
   }
 
-  Future<void> _changeButton(MusicianTile tile) async {
+  Future<void> _changeButton(PagePiece tile) async {
     final next = await editPieceButton(context, controller, tile);
     if (next != null && edit.active && mounted) edit.putPiece(tile, next);
   }
 
-  Future<void> _chooseMembers(BuildContext anchor, MusicianTile tile) async {
+  Future<void> _chooseMembers(BuildContext anchor, PagePiece tile) async {
     final members = await chooseGroupMembers(anchor, controller, tile.members);
     if (members.isEmpty ||
         listEquals(members, tile.members) ||
@@ -143,7 +143,7 @@ extension OwnPageTools on OwnPageState {
     edit.putPiece(tile, tile.withGroup(members: members));
   }
 
-  Future<void> _nameGroup(MusicianTile tile) async {
+  Future<void> _nameGroup(PagePiece tile) async {
     final name = await showConsoleNameDialog(
       context,
       title: 'Group name',
@@ -162,7 +162,7 @@ extension OwnPageTools on OwnPageState {
   /// A fader shows the open mix, or always the same one.
   Future<void> _chooseMix(
     BuildContext anchor,
-    MusicianTile tile,
+    PagePiece tile,
     Map<String, String> mixes,
   ) async {
     final chosen = await showAnchoredMenu<String>(anchor, [
@@ -186,8 +186,8 @@ extension OwnPageTools on OwnPageState {
     _change(
       tile,
       chosen.isEmpty
-          ? tile.withControl(MusicianControl.fader)
-          : tile.withControl(MusicianControl.level, mix: chosen),
+          ? tile.withControl(PieceKind.fader)
+          : tile.withControl(PieceKind.level, mix: chosen),
     );
   }
 }

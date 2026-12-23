@@ -26,14 +26,14 @@ import 'mixer_setup.dart';
 import 'store.dart' show MixerBusRole;
 import 'strip_layout.dart';
 import 'surface_layout.dart';
-import 'musician_layout.dart';
+import 'page_layout.dart';
 import 'pan_control.dart';
 
 part 'channel_choice.dart';
 part 'group_faders.dart';
 part 'layout_edit.dart';
 part 'midi_controls.dart';
-part 'musician_controls.dart';
+part 'page_pieces.dart';
 part 'linked_members.dart';
 
 enum MixerDestination {

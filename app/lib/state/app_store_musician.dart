@@ -1,6 +1,6 @@
 part of 'app_store.dart';
 
-typedef MusicianBinding = ({
+typedef PieceBinding = ({
   Object owner,
   String bus,
   int? channel,
@@ -15,17 +15,17 @@ extension MusicianSurface on AppStore {
   Object? get musicianTargetsContext => _musicianTargets.context;
   Future<void> inspectMusicianTargets() => _musicianTargets.inspect();
   void cancelMusicianTargets() => _musicianTargets.interrupt();
-  bool isMusicianTarget(MusicianTile tile) => _musicianTargets.candidate(tile);
-  bool hasMusicianTargetProfile(MusicianTile tile) => _musicianTargets.supports(tile);
+  bool isMusicianTarget(PagePiece tile) => _musicianTargets.candidate(tile);
+  bool hasMusicianTargetProfile(PagePiece tile) => _musicianTargets.supports(tile);
   bool offersMusicianTarget(String strip, String mix) =>
       _musicianTargets.offers(strip, mix);
-  bool loadsMusicianTarget(MusicianTile tile) => _musicianTargets.loading(tile);
-  String? musicianTargetUnavailable(MusicianTile tile) =>
+  bool loadsMusicianTarget(PagePiece tile) => _musicianTargets.loading(tile);
+  String? musicianTargetUnavailable(PagePiece tile) =>
       _musicianTargets.unavailable(tile);
-  ValueListenable<MusicianTargetLevel?> musicianTargetNote(MusicianTile tile) =>
+  ValueListenable<MusicianTargetLevel?> musicianTargetNote(PagePiece tile) =>
       _musicianTargets.note(tile);
   MusicianTargetGesture? beginMusicianTarget(
-    MusicianTile tile,
+    PagePiece tile,
     bool Function() current,
   ) => _musicianTargets.begin(tile, current);
 
@@ -142,7 +142,7 @@ extension MusicianSurface on AppStore {
         _layerInputAvailable(strip, field);
   }
 
-  MusicianCatalog? musicianCatalog(Iterable<String> keys) {
+  PieceCatalog? pieceCatalog(Iterable<String> keys) {
     final owner = _musicianOwner;
     if (owner == null) return null;
     final selected = keys.toSet();
@@ -159,7 +159,7 @@ extension MusicianSurface on AppStore {
       };
       mixes[key] = (name: row.name, sources: sources);
     }
-    return MusicianCatalog(
+    return PieceCatalog(
       endpoint: musicianEndpoint!,
       owner: owner,
       activeMix: _mixScope?.source,
@@ -187,7 +187,7 @@ extension MusicianSurface on AppStore {
 
   /// Why a piece of one mix is not on the mixer here, or null. What is only
   /// not read yet, or in use by someone else, is there.
-  String? musicianMissing(MusicianTile tile) {
+  String? musicianMissing(PagePiece tile) {
     const absent = 'Not on this mixer', limited = 'Limited for you';
     if (!hasMusicianMix(tile.mix)) return absent;
     if (!accessTargetAllowed(tile.mix)) return limited;
@@ -199,8 +199,8 @@ extension MusicianSurface on AppStore {
         return limited;
       }
     }
-    if (tile.control == MusicianControl.shortcut) return null;
-    final level = tile.control == MusicianControl.level;
+    if (tile.control == PieceKind.shortcut) return null;
+    final level = tile.control == PieceKind.level;
     if (level &&
         tile.mix == 'main' &&
         engine.clientPolicy?.allowMainFaders == false) {
@@ -217,9 +217,9 @@ extension MusicianSurface on AppStore {
   }
 
   /// Whether the level of a piece in the open mix is still to be read.
-  bool musicianLevelLoading(MusicianTile tile) {
+  bool musicianLevelLoading(PagePiece tile) {
     final strip = engine.strips.where((s) => s.key == tile.strip).firstOrNull;
-    final field = tile.control == MusicianControl.mute
+    final field = tile.control == PieceKind.mute
         ? 'mute'
         : tile.mix == 'main'
         ? 'fader'
@@ -227,13 +227,13 @@ extension MusicianSurface on AppStore {
     return strip != null && field != null && !engine.valueKnown(strip.ch, field);
   }
 
-  MusicianBinding? musicianBinding(MusicianTile tile) {
+  PieceBinding? pieceBinding(PagePiece tile) {
     final owner = _musicianOwner;
     if (owner == null || !tile.valid) return null;
     // Targeted touch gestures use a separate reviewed send, never _setLevel.
     if (isMusicianTarget(tile)) return null;
     final row = _musicianBus(tile.mix);
-    final shortcut = tile.control == MusicianControl.shortcut;
+    final shortcut = tile.control == PieceKind.shortcut;
     if (row == null || !shortcut && row.id != _busId) return null;
     if (tile.actions.isNotEmpty) {
       if (_musicianBus('main') == null) return null;
@@ -243,7 +243,7 @@ extension MusicianSurface on AppStore {
       }
     }
     final strip = engine.strips.where((s) => s.key == tile.strip).firstOrNull;
-    final mute = tile.control == MusicianControl.mute;
+    final mute = tile.control == PieceKind.mute;
     final field = mute ? 'mute' : tile.mix == 'main' ? 'fader' : _routes[tile.mix]?.level;
     _InputScope? scope;
     if (tile.strip != null) {

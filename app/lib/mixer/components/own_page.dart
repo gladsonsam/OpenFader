@@ -12,7 +12,7 @@ import '../../settings/prefs.dart';
 import '../../ui/console.dart';
 import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
-import '../musician_layout.dart';
+import '../page_layout.dart';
 import '../surface_layout.dart';
 import 'channel_choice.dart';
 import 'custom_button.dart';
@@ -23,7 +23,7 @@ import 'layout_gestures.dart';
 import 'layout_pictures.dart';
 import 'meter.dart';
 import 'meter_bar.dart';
-import 'musician_surface.dart';
+import 'mix_piece.dart';
 import 'nameplate.dart';
 import 'piece_button.dart';
 import 'piece_face.dart';
@@ -45,7 +45,7 @@ typedef StripBuilder = Widget Function(
 class OwnPage extends StatefulWidget {
   final MixerController controller;
   final LayoutGestures gestures;
-  final MusicianLayout layout;
+  final PageLayout layout;
 
   /// The whole page, which the ghost of a drag is drawn over, and the panel.
   final GlobalKey body, panel;
@@ -71,7 +71,7 @@ class OwnPage extends StatefulWidget {
 class OwnPageState extends State<OwnPage> {
   MixerController get controller => widget.controller;
   LayoutGestures get gestures => widget.gestures;
-  MusicianLayout get layout => widget.layout;
+  PageLayout get layout => widget.layout;
   LayoutEdit get edit => controller.edit;
 
   /// The pieces can be moved and changed.
@@ -127,7 +127,7 @@ class OwnPageState extends State<OwnPage> {
   }
 
   /// Where the piece [chosen] of [old] is now. Null when it was taken off.
-  int? _follow(int chosen, MusicianLayout old) {
+  int? _follow(int chosen, PageLayout old) {
     final tiles = layout.tiles;
     if (tiles.length != old.tiles.length && chosen < old.tiles.length) {
       final at = tiles.indexOf(old.tiles[chosen]);
@@ -152,7 +152,7 @@ class OwnPageState extends State<OwnPage> {
         // An edit offers the mixes that a fader can stay in.
         !editing &&
             !layout.tiles.any(
-              (t) => t.control == MusicianControl.level && t.mix != 'main',
+              (t) => t.control == PieceKind.level && t.mix != 'main',
             )) {
       return;
     }
@@ -229,9 +229,9 @@ class OwnPageState extends State<OwnPage> {
             .where(
               (tile) =>
                   tile.screen >= first &&
-                  (tile.control == MusicianControl.strip ||
-                      tile.control == MusicianControl.fader ||
-                      tile.control == MusicianControl.group),
+                  (tile.control == PieceKind.strip ||
+                      tile.control == PieceKind.fader ||
+                      tile.control == PieceKind.group),
             )
             .toList()
           ..sort(
@@ -245,7 +245,7 @@ class OwnPageState extends State<OwnPage> {
       for (final tile in places)
         (
           strip: tile.strip,
-          group: tile.control == MusicianControl.group ? tile : null,
+          group: tile.control == PieceKind.group ? tile : null,
         ),
     ];
     controller.store.showStrips({
@@ -290,7 +290,7 @@ class OwnPageState extends State<OwnPage> {
         final screens = math.max(1, layout.screens);
         // An edit has an empty screen at the end, in sight if there is room.
         final count = editing
-            ? math.min(screens + 1, MusicianLayout.maxScreens)
+            ? math.min(screens + 1, PageLayout.maxScreens)
             : screens;
         final room = math.max(1, box.maxWidth ~/ _least(context));
         _show(math.min(room, editing && edit.tab != null ? count : screens));
@@ -357,10 +357,10 @@ class OwnPageState extends State<OwnPage> {
     );
   }
 
-  static Rect _rect(MusicianTile tile, Size size) {
+  static Rect _rect(PagePiece tile, Size size) {
     final cell = Size(
-      size.width / MusicianLayout.columns,
-      size.height / MusicianLayout.rows,
+      size.width / PageLayout.columns,
+      size.height / PageLayout.rows,
     );
     return Rect.fromLTWH(
       tile.x * cell.width,
@@ -448,7 +448,7 @@ class OwnPageState extends State<OwnPage> {
   }
 
   /// Why a piece is not on the live page, or null.
-  String? _missing(MusicianTile tile) =>
+  String? _missing(PagePiece tile) =>
       tile.button == null || hasButtonTarget(controller, tile.button!)
       ? controller.pieceMissing(tile)
       : 'Not on this mixer';
@@ -461,19 +461,19 @@ class OwnPageState extends State<OwnPage> {
   _PageNames _namesFor(double width) {
     final rooms = <String, double>{};
     for (final tile in layout.tiles) {
-      final group = tile.control == MusicianControl.group;
+      final group = tile.control == PieceKind.group;
       if (tile.strip == null && !group ||
-          tile.control == MusicianControl.shortcut ||
-          tile.control == MusicianControl.mute ||
+          tile.control == PieceKind.shortcut ||
+          tile.control == PieceKind.mute ||
           _missing(tile) != null) {
         continue;
       }
       final name = group
           ? controller.groupName(tile)
-          : tile.control == MusicianControl.level
+          : tile.control == PieceKind.level
           ? controller.musicianStripName(tile.strip!)
           : controller.pieceStrip(tile.strip!)!.name;
-      final room = width * tile.width / MusicianLayout.columns - _besideName;
+      final room = width * tile.width / PageLayout.columns - _besideName;
       rooms[name] = math.min(room, rooms[name] ?? room);
     }
     final now = _names;
@@ -482,7 +482,7 @@ class OwnPageState extends State<OwnPage> {
         : _names = _PageNames(rooms);
   }
 
-  Widget _live(MusicianTile tile, double height) {
+  Widget _live(PagePiece tile, double height) {
     final channel = tile.strip == null
         ? null
         : controller.pieceStrip(tile.strip!);
@@ -490,19 +490,19 @@ class OwnPageState extends State<OwnPage> {
     final piece = switch (tile.control) {
       // Only to look at. On the others a hand rests, so they are held by the
       // name, and buttons can act while they are held.
-      MusicianControl.meter ||
-      MusicianControl.meters ||
-      MusicianControl.eq => HoldToEdit(
+      PieceKind.meter ||
+      PieceKind.meters ||
+      PieceKind.eq => HoldToEdit(
         controller: controller,
         onEdit: () => edit.beginAtPiece(tile),
         child: view,
       ),
       _ => view,
     };
-    if (tile.control == MusicianControl.group) {
+    if (tile.control == PieceKind.group) {
       return IgnorePointer(ignoring: edit.pointing, child: piece);
     }
-    final strip = tile.control == MusicianControl.strip;
+    final strip = tile.control == PieceKind.strip;
     if (channel == null || strip && height >= _shortStrip) return piece;
     if (edit.pointing) {
       return Stack(
@@ -518,7 +518,7 @@ class OwnPageState extends State<OwnPage> {
         ],
       );
     }
-    if ((strip || tile.control == MusicianControl.fader) &&
+    if ((strip || tile.control == PieceKind.fader) &&
         controller.choice.active &&
         (controller.choice.asked || controller.choice.canChoose(channel))) {
       return ChoiceOverlay(
