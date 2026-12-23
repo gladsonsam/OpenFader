@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../design.dart';
 import '../layout/console_sections.dart';
 import '../text/console_text.dart';
 
@@ -37,18 +36,7 @@ class ConsoleFieldRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ConsoleSectionRow(
     children: [
-      Container(
-        width: AppDesign.touchTarget * 2,
-        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-        alignment: Alignment.centerLeft,
-        child: ExcludeSemantics(
-          child: ConsoleText(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ),
+      ConsoleSectionLabel(label),
       Expanded(
         child: Center(
           child: Semantics(

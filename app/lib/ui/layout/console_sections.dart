@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../design.dart';
 import '../../palette.dart';
 import '../density.dart';
+import '../text/console_text.dart';
 
 /// One surface for controls that belong together, like the panel of a strip:
 /// flat sections from edge to edge with a hairline between them, instead of a
@@ -66,6 +67,31 @@ class ConsoleSectionBody extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: AppDesign.spaceSm,
       children: children,
+    ),
+  );
+}
+
+/// The name at the left of a [ConsoleSectionRow], for the control behind it.
+class ConsoleSectionLabel extends StatelessWidget {
+  final String label;
+  final double width;
+  const ConsoleSectionLabel(
+    this.label, {
+    super.key,
+    this.width = AppDesign.touchTarget * 2,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: width,
+    padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+    alignment: Alignment.centerLeft,
+    child: ExcludeSemantics(
+      child: ConsoleText(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
     ),
   );
 }

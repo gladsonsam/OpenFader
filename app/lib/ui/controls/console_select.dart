@@ -5,7 +5,7 @@ import '../text/console_shrink.dart';
 import '../../palette.dart';
 import '../layout/console_edges.dart';
 import '../layout/console_sections.dart';
-import '../text/console_text.dart';
+import '../text/console_row_name.dart';
 import 'console_key.dart';
 
 /// The arrow of everything that opens a list of choices, in the ink of the key
@@ -176,17 +176,7 @@ class ConsoleSelectRow<T> extends StatelessWidget {
       : Row(
           spacing: AppDesign.spaceSm,
           children: [
-            SizedBox(
-              width: AppDesign.inlineLabelWidth,
-              child: ExcludeSemantics(
-                child: ConsoleText(
-                  label,
-                  tone: ConsoleTextTone.muted,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
+            ConsoleRowName(label, width: AppDesign.inlineLabelWidth),
             Expanded(child: _select()),
             ?end,
           ],
@@ -204,18 +194,7 @@ class ConsoleSelectRow<T> extends StatelessWidget {
 
   Widget _row() => ConsoleSectionRow(
     children: [
-      Container(
-        width: labelWidth,
-        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-        alignment: Alignment.centerLeft,
-        child: ExcludeSemantics(
-          child: ConsoleText(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ),
+      ConsoleSectionLabel(label, width: labelWidth),
       Expanded(child: _select()),
       ?end,
     ],
