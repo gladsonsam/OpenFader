@@ -45,7 +45,7 @@ use std::{
     sync::{atomic::AtomicU64, Arc, Mutex, RwLock},
     time::{Duration, Instant},
 };
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 const QUERY_TIMEOUT: Duration = Duration::from_millis(700);
 
 pub struct WingDriver {
@@ -62,6 +62,7 @@ pub struct WingDriver {
     shared_defs: shared::Definitions,
     rta: Mutex<Option<rta::RtaStream>>,
     rta_loan: rta::SharedLoan,
+    rta_resting: watch::Sender<bool>,
     /// Held alone by a change that other strips depend on, and shared by the
     /// plain settings, which only exclude others on the same strip.
     writes: tokio::sync::RwLock<()>,
@@ -90,6 +91,7 @@ impl WingDriver {
             shared_defs: Default::default(),
             rta: Mutex::new(None),
             rta_loan: Default::default(),
+            rta_resting: watch::channel(false).0,
             writes: tokio::sync::RwLock::new(()),
             strip_writes: (0..mapping::STRIPS).map(|_| Default::default()).collect(),
             updates: broadcast::channel(2048).0,

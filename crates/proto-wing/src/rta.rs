@@ -20,7 +20,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 const STRIP: &str = "/cfg/rta/rtasrc";
 const TAP: &str = "/cfg/rta/rtatap";
@@ -101,6 +101,8 @@ struct Actor {
     loan: SharedLoan,
     cache: Cache,
     bands: Option<WingBandSession>,
+    /// Nobody looks at the analyzer. Its source stays borrowed.
+    resting: watch::Receiver<bool>,
     lease: Option<Lease>,
     /// Clients whose source somebody else changed. Only a release or an
     /// explicit resume lets them borrow it again.
@@ -340,7 +342,7 @@ impl Actor {
     }
 
     async fn open_bands(&mut self) {
-        if self.bands.is_none() {
+        if self.bands.is_none() && !*self.resting.borrow() {
             let connected = WingBandSession::connect(self.mixer, self.session.guard()).await;
             self.bands = connected.ok();
         }
@@ -390,6 +392,10 @@ impl Actor {
             self.finish().await;
             return;
         }
+        if *self.resting.borrow() {
+            self.bands = None;
+            return;
+        }
         let Ok(now) = self.read().await else { return };
         let Some(lease) = &mut self.lease else { return };
         if now != lease.selected {
@@ -436,6 +442,8 @@ impl Actor {
                     None => break,
                 },
                 _ = look.tick() => self.look().await,
+                // When somebody looks again, the bands come back at once.
+                Ok(()) = self.resting.changed() => self.look().await,
                 frame = next => match frame {
                     Some((at, bins_db)) => self.receive(at, bins_db),
                     // The next look opens it again.
@@ -475,6 +483,7 @@ impl WingDriver {
                 loan: self.rta_loan.clone(),
                 cache: cache.clone(),
                 bands: None,
+                resting: self.rta_resting.subscribe(),
                 lease: None,
                 suspended: HashSet::new(),
                 epoch: generation << 32,
@@ -485,6 +494,13 @@ impl WingDriver {
             RtaStream { tx, cache, task }
         });
         *self.rta.lock().unwrap() = stream;
+    }
+
+    /// The analyzer pauses while nobody looks. The level meters stay, because
+    /// they show that the mixer is still there.
+    pub fn rest_meters(&self, rest: bool) {
+        self.rta_resting
+            .send_if_modified(|now| std::mem::replace(now, rest) != rest);
     }
 
     pub(crate) async fn stop_rta(&self) {

@@ -18,6 +18,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         Self::connect_read_only(self, addr).await
     }
     fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
+    fn rest_meters(&self, rest: bool) { Self::rest_meters(self, rest); }
     fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }
     fn is_hardware(&self) -> bool { true }
     fn display_name(&self, model: &str) -> String { format!("Behringer WING ({model})") }
