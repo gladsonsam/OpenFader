@@ -186,7 +186,9 @@ extension _SoloControls on _AppStoreContext {
     if (row == null || !_targetSoloReady(ch)) return;
     // Guarded immediate command, never coalesced or replayed after reconnect.
     unawaited(
-      setDestinationControl(row, row.value == 1 ? 0 : 1).then((error) {
+      setDestinationControl(row, _destinationAwaited(row) == 1 ? 0 : 1).then((
+        error,
+      ) {
         if (error != null) _noteTransportError(StateError(error));
       }),
     );
