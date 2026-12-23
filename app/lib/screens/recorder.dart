@@ -3050,7 +3050,7 @@ class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
         ),
         const SizedBox(height: AppDesign.spaceMd),
         Text(
-          'Authorized clients',
+          'Joined devices',
           style: AppDesign.text(color: p.text, weight: FontWeight.bold),
         ),
         if (store.remoteAccess case final view?)
@@ -3062,7 +3062,7 @@ class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
           )
         else ...[
           if (store.remoteClients.isEmpty)
-            Text('No authorized clients', style: TextStyle(color: p.mutedText)),
+            Text('No joined devices', style: TextStyle(color: p.mutedText)),
           for (final client in store.remoteClients)
             Row(
               children: [
@@ -3077,7 +3077,7 @@ class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
                   onPressed: store.remotePending
                       ? null
                       : () => store.remoteAction('revoke', client),
-                  label: 'Revoke',
+                  label: 'Remove',
                 ),
               ],
             ),
