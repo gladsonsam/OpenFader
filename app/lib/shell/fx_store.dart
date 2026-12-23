@@ -816,7 +816,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
         .whereType<Map>()
         .where((p) => p['id'] == id)
         .singleOrNull;
-    final sequence = fxPositionScale(engine.driver, param)?.startTapping();
+    final sequence = fxTapSequence(engine.driver, param);
     return sequence == null ? null : (id: id, sequence: sequence);
   }
 

@@ -509,7 +509,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                 // Full documented catalogue: actual counts, names, wire
                 // types, ranges and options from the Effects Parameters
                 // tables (no raw-`parNN`-only rows). A unit is empty where
-                // it is not known; tap targets are not documented. Defaults are neutral UI midpoints
+                // it is not known. Defaults are neutral UI midpoints
                 // (0.5 continuous, first option), never desk defaults.
                 let effect = xfx::catalogue::effect_by_code(name);
                 let count = effect
@@ -561,7 +561,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                 out.push(crate::protocol::FxTypeCaps {
                     // An effect that is in both tables has the number of the first.
                     number: Some(position as u32 + if slot == 1 { 0 } else { 100 }),
-                    tap_target: None,
+                    tap_target: xfx::catalogue::tap_target(name).map(|par| format!("par{par:02}")),
                     switches: effect.map_or_else(Vec::new, |e| {
                         let switches = xfx::catalogue::switches(e.code).into_iter();
                         switches.map(|par| format!("par{par:02}")).collect()
