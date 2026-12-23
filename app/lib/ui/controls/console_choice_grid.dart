@@ -6,7 +6,7 @@ import '../layout/console_sections.dart';
 import '../text/console_fit_text.dart';
 import 'console_key.dart';
 
-/// Names to turn on and off, each a key of its own. Those that are on are lit.
+/// Names to turn on and off, each a key of its own. Those that are on are outlined.
 class ConsoleChoiceGrid<T> extends StatelessWidget {
   final List<(T, String)> options;
   final bool Function(T option) isOn;
@@ -37,7 +37,7 @@ class ConsoleChoiceGrid<T> extends StatelessWidget {
             label: name,
             toggle: true,
             on: isOn(option),
-            tone: ConsoleKeyTone.accent,
+            outlined: true,
             horizontalPadding: AppDesign.spaceSm,
             onPressed: () => onTap(option),
             glyph: ConsoleFitText(
