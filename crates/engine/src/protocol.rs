@@ -733,6 +733,10 @@ pub enum Cmd {
     /// `"strip_params":true`: the client follows `param` and `params` for
     /// strip names, faders and mutes, so it needs no full `state` after such
     /// a write. Every other `state` still arrives.
+    /// `"destination_changes":true`: once a client holds the whole
+    /// `destination_controls`, a change of a few rows arrives as
+    /// `destination_changes` with only those rows. A client that cannot use
+    /// one sends this again and gets the whole `destination_controls`.
     Hello {
         binary_meters: Option<bool>,
         #[serde(default)]
@@ -743,6 +747,8 @@ pub enum Cmd {
         strip_params: Option<bool>,
         #[serde(default)]
         output_levels: Option<bool>,
+        #[serde(default)]
+        destination_changes: Option<bool>,
     },
     /// Provider-backed complete-block capture or guarded input recall step.
     InputProcessor {
@@ -1623,6 +1629,13 @@ pub enum Event {
         epoch: u64,
         controls: Vec<serde_json::Value>,
     },
+    /// Rows of the last `destination_controls` that changed, each with its
+    /// place in that list of `count` rows.
+    DestinationChanges {
+        epoch: u64,
+        count: usize,
+        rows: Vec<(usize, serde_json::Value)>,
+    },
     /// A snapshot means verified provider state, never mere write acceptance.
     /// Errors after dispatch may represent partial writes; no rollback occurs.
     InputProcessorResult {
@@ -2302,6 +2315,7 @@ impl Event {
             Event::LoadProgress { .. } => "load_progress",
             Event::NativeControlsInvalidated { .. } => "native_controls_invalidated",
             Event::DestinationControls { .. } => "destination_controls",
+            Event::DestinationChanges { .. } => "destination_changes",
             Event::InputProcessorResult { .. } => "input_processor_result",
             Event::FxPresetResult { .. } => "fx_preset_result",
             Event::DestinationControlResult { .. } => "destination_control_result",
@@ -2446,8 +2460,30 @@ impl Event {
     }
 }
 
-/// One engine-to-mailbox frame: the typed [`Event`] plus its wire JSON
-/// serialized exactly once at broadcast time.
+/// The wire JSON of an event, made when somebody first reads it and then
+/// shared. Most meter frames leave as binary and never need the text.
+#[derive(Debug, Clone)]
+pub struct WireJson {
+    event: std::sync::Arc<Event>,
+    text: std::sync::Arc<std::sync::OnceLock<String>>,
+}
+
+impl std::ops::Deref for WireJson {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.text.get_or_init(|| self.event.to_json())
+    }
+}
+
+impl std::fmt::Display for WireJson {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self)
+    }
+}
+
+/// One engine-to-mailbox frame: the typed [`Event`] plus its wire JSON,
+/// serialized at most once.
 ///
 /// `broadcast` builds one `SharedEvent` per event and hands an `Arc` clone
 /// to every client's mailbox, so N clients share one `serde_json` run and
@@ -2464,17 +2500,20 @@ pub struct SharedEvent {
     /// The typed event (shared: cloning this is one `Arc` bump, never a
     /// deep clone of the level/bin/holdings vectors).
     pub event: std::sync::Arc<Event>,
-    /// `event.to_json()` computed once in [`SharedEvent::new`].
-    pub json: std::sync::Arc<str>,
+    /// `event.to_json()`, computed once for every client that reads it.
+    pub json: WireJson,
 }
 
 impl SharedEvent {
-    /// Wrap `event`, serializing its wire JSON once.
+    /// Wrap `event` for every client.
     pub fn new(event: Event) -> Self {
-        let json: std::sync::Arc<str> = event.to_json().into();
+        let event = std::sync::Arc::new(event);
         Self {
-            event: std::sync::Arc::new(event),
-            json,
+            json: WireJson {
+                event: std::sync::Arc::clone(&event),
+                text: Default::default(),
+            },
+            event,
         }
     }
 

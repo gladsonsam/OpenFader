@@ -144,6 +144,7 @@ impl Engine {
                         meter_batches: false,
                         strip_params: false,
                         output_levels: false,
+                        destination_changes: false,
                         caps_full: false,
                     },
                 );
@@ -198,6 +199,9 @@ impl Engine {
                     if let Some(event) = self.known_load() {
                         Self::push_to(entry, SharedEvent::new(event));
                     }
+                } else {
+                    // The newcomer has no controls that a change could name.
+                    sync.destination_extras = None;
                 }
                 // Remember the emitted native view so the ticker stays quiet until it
                 // changes. A push landing between the sample above and
@@ -360,6 +364,8 @@ impl Engine {
             if let Some(frame) = self.group_mutes_message(generation) {
                 self.unicast(client_id, frame);
             }
+        } else {
+            sync.destination_extras = None;
         }
         drop(sync);
         self.record_native_view();

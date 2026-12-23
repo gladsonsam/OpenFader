@@ -388,26 +388,9 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
     ).timeout(const Duration(seconds: 3));
     resetMailbox();
     _socket = socket;
-    var binary = true;
     socket.listen(
       (data) {
-        if (!identical(_socket, socket)) return;
-        if (data is String) {
-          receiveHostFrame(data);
-        } else if (data is List<int>) {
-          // A WS message is a single frame, without the native batch prefix.
-          // Preserve its position relative to sync_epoch and disconnect.
-          final frame = parseBinary(
-            data is Uint8List ? data : Uint8List.fromList(data),
-          );
-          if (frame != null) {
-            receiveHostFrame(frame);
-          } else if (binary) {
-            // An independently running host may use a different wire version.
-            binary = false;
-            socket.add(Cmds.hello(false));
-          }
-        }
+        if (identical(_socket, socket)) receiveHostData(data, socket.add);
       },
       onDone: () {
         if (identical(_socket, socket)) _socket = null;
@@ -416,7 +399,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
         if (identical(_socket, socket)) _socket = null;
       },
     );
-    socket.add(Cmds.hello());
+    socket.add(Cmds.hello(true, null, true));
   }
 
   @override

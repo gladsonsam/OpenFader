@@ -18,6 +18,8 @@ impl Engine {
         sync.epoch = Instant::now();
         sync.revision += 1;
         sync.typed.clear();
+        // Clients drop their controls on this event and need all of them again.
+        sync.destination_extras = None;
         let mut cache = self.param_cache.write().unwrap();
         let invalidated: Vec<(u16, Vec<String>)> = cache
             .iter()
@@ -271,6 +273,12 @@ impl Engine {
             if *last > query_started.unwrap_or(received) {
                 return;
             }
+        }
+        // The mixer reports its own changes in order. Only a read can be late.
+        if query_started.is_some_and(|started| {
+            sync.unconfirmed.get(&key).is_some_and(|written| *written > started)
+        }) {
+            return;
         }
         let mut master = None;
         if let Some(masters) = &mut sync.master_recovery {

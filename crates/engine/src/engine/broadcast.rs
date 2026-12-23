@@ -70,6 +70,23 @@ impl Engine {
         self.notify.notify_one();
     }
 
+    /// Send the rows that `changed` to the clients that follow changes, and
+    /// the `whole` view to the others. It is not made when nobody wants it.
+    pub(super) fn broadcast_controls(&self, changed: Option<Event>, whole: impl Fn() -> Event) {
+        let clients = self.clients.read().unwrap();
+        let changed = changed.map(SharedEvent::new);
+        let mut all = None;
+        for entry in clients.values() {
+            let frame = match &changed {
+                Some(changed) if entry.destination_changes => changed.clone(),
+                _ => all.get_or_insert_with(|| SharedEvent::new(whole())).clone(),
+            };
+            Self::push_to(entry, frame);
+        }
+        drop(clients);
+        self.notify.notify_one();
+    }
+
     /// [`broadcast`] to everyone except one client (join roster updates).
     /// Notifies tick waiters like [`broadcast`](Engine::broadcast) does.
     /// Serialization is shared exactly like [`broadcast`].

@@ -234,8 +234,11 @@ class _BootGateState extends State<BootGate> {
     if (_boot.done && !_navigated && api != null && store != null) {
       _navigated = true;
       // The mixer answers while the app builds its first page.
-      final views = LastViewRecorder(store);
-      final connection = await ShellConnectionStore.openLast(api, store);
+      final opened = _boot.takeOpened();
+      final views = opened?.views ?? LastViewRecorder(store);
+      final connection = opened == null
+          ? await ShellConnectionStore.openLast(api, store)
+          : opened.connection;
       final view = widget.lastView;
       if (view != null) {
         // The page from memory stays as it is, for a mixer that answers soon.

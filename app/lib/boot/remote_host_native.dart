@@ -329,7 +329,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       resetMailbox();
       _socket = socket;
       socket.listen((data) {
-        if (identical(_socket, socket) && data is String) receiveHostFrame(data);
+        if (identical(_socket, socket)) receiveHostData(data, socket.add);
       }, onDone: () {
         if (identical(_socket, socket)) _socket = null;
         client.close(force: true);
@@ -337,7 +337,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         if (identical(_socket, socket)) _socket = null;
         client.close(force: true);
       });
-      socket.add(Cmds.hello(false));
+      socket.add(Cmds.hello(true, null, true));
     } catch (error) {
       client.close(force: true);
       // The host answered but did not let it in.

@@ -1061,6 +1061,20 @@ class EngineState {
   List<FxPreset> factoryFxPresets = const [];
   Set<String> fxResetTargets = const {};
   List<DestinationControlVm> destinationControls = const [];
+
+  /// Whether [destinationControls] is the list that changes build on.
+  bool _destinationsWhole = false;
+  bool _destinationsAsked = false;
+
+  /// Set when the whole list is needed again. Only one request goes out until
+  /// a list was accepted.
+  bool destinationsWanted = false;
+
+  void _wantDestinations() {
+    if (_destinationsAsked) return;
+    _destinationsAsked = destinationsWanted = true;
+  }
+
   List<OutputRelationship> outputRelationships = const [];
   bool outputRelationshipsValid = true;
 
@@ -1077,6 +1091,7 @@ class EngineState {
       // next identical snapshot will be suppressed by the engine.
       final keep = _waitingForEpochDriver;
       final controls = destinationControls;
+      final whole = _destinationsWhole;
       final relationships = outputRelationships;
       final relationshipsValid = outputRelationshipsValid;
       final factories = factoryFxPresets;
@@ -1084,6 +1099,7 @@ class EngineState {
       _resetDesk();
       if (keep) {
         destinationControls = controls;
+        _destinationsWhole = whole;
         outputRelationships = relationships;
         outputRelationshipsValid = relationshipsValid;
         factoryFxPresets = factories;
@@ -1114,6 +1130,7 @@ class EngineState {
     parameterMetadata = {};
     factoryProcessorPresets = const [];
     destinationControls = const [];
+    _destinationsWhole = _destinationsAsked = destinationsWanted = false;
     outputRelationships = const [];
     outputRelationshipsValid = true;
     factoryFxPresets = const [];
@@ -1214,6 +1231,99 @@ class EngineState {
     }
   }
 
+  /// Take over a whole list. One that cannot be read leaves
+  /// [_destinationsWhole] unset.
+  bool _applyDestinations(Map<String, dynamic> e) {
+    final epoch = e['epoch'];
+    final rows = e['controls'];
+    if (epoch is! int || epoch != _syncEpoch) return false;
+    _destinationsWhole = false;
+    final List<OutputRelationship> relationships;
+    try {
+      relationships = OutputRelationship.parseList(
+        epoch,
+        e.containsKey('output_relationships')
+            ? e['output_relationships']
+            : const [],
+      );
+    } on FormatException {
+      final changed =
+          outputRelationshipsValid ||
+          outputRelationships.isNotEmpty ||
+          destinationControls.isNotEmpty;
+      outputRelationships = const [];
+      outputRelationshipsValid = false;
+      destinationControls = const [];
+      return changed;
+    }
+    final relationshipsChanged =
+        !outputRelationshipsValid ||
+        relationships.length != outputRelationships.length ||
+        !Iterable.generate(relationships.length)
+            .every((i) => relationships[i] == outputRelationships[i]);
+    outputRelationships = relationships;
+    outputRelationshipsValid = true;
+    if (rows is! List) return relationshipsChanged;
+    final rawResetTargets = e['fx_reset_targets'] ?? const [];
+    if (rawResetTargets is! List ||
+        rawResetTargets.any((v) => v is! String || v.isEmpty)) {
+      return relationshipsChanged;
+    }
+    final resetTargets = rawResetTargets.cast<String>().toSet();
+    if (resetTargets.length != rawResetTargets.length) {
+      return relationshipsChanged;
+    }
+    final factories = <FxPreset>[];
+    final rawFactories = e['factory_fx_presets'] ?? const [];
+    if (rawFactories is! List) return relationshipsChanged;
+    try {
+      for (final row in rawFactories) {
+        if (row is! Map<String, dynamic>) return relationshipsChanged;
+        factories.add(
+          FxPreset.fromJson(row, factory: true, provider: driver),
+        );
+      }
+    } on FormatException {
+      return relationshipsChanged;
+    }
+    final controls = <DestinationControlVm>[];
+    final seen = <(String, String)>{};
+    var changed = rows.length != destinationControls.length;
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
+      if (row is! Map) return relationshipsChanged;
+      final prior = i < destinationControls.length
+          ? destinationControls[i]
+          : null;
+      final control = prior != null && prior.matchesDescriptor(epoch, row)
+          ? prior
+          : DestinationControlVm.fromJson(epoch, row);
+      if (control == null || !seen.add((control.target, control.id))) {
+        return relationshipsChanged;
+      }
+      if (!identical(prior, control)) changed = true;
+      controls.add(control);
+    }
+    if (resetTargets.any(
+      (target) => !controls.any(
+        (c) =>
+            c.target == target && c.surface == 'fx' && c.id == 'algorithm',
+      ),
+    )) {
+      return relationshipsChanged;
+    }
+    final resetChanged =
+        fxResetTargets.length != resetTargets.length ||
+        !fxResetTargets.containsAll(resetTargets);
+    fxResetTargets = Set.unmodifiable(resetTargets);
+    factoryFxPresets = List.unmodifiable(factories);
+    _destinationsWhole = true;
+    _destinationsAsked = destinationsWanted = false;
+    if (!relationshipsChanged && !resetChanged && !changed) return false;
+    destinationControls = List.unmodifiable(controls);
+    return true;
+  }
+
   /// Apply one decoded Event frame. Returns true when the UI should rebuild.
   bool applyFrame(Map<String, dynamic> e) {
     switch (e['type']) {
@@ -1240,6 +1350,7 @@ class EngineState {
         params.clear();
         consoleControlNodes.clear();
         destinationControls = const [];
+        _destinationsWhole = _destinationsAsked = destinationsWanted = false;
         outputRelationships = const [];
         outputRelationshipsValid = true;
         factoryFxPresets = const [];
@@ -1309,90 +1420,43 @@ class EngineState {
         _clientPolicy = next;
         return true;
       case 'destination_controls':
-        final epoch = e['epoch'];
-        final rows = e['controls'];
-        if (epoch is! int || epoch != _syncEpoch) return false;
-        final List<OutputRelationship> relationships;
-        try {
-          relationships = OutputRelationship.parseList(
-            epoch,
-            e.containsKey('output_relationships')
-                ? e['output_relationships']
-                : const [],
-          );
-        } on FormatException {
-          final changed =
-              outputRelationshipsValid ||
-              outputRelationships.isNotEmpty ||
-              destinationControls.isNotEmpty;
-          outputRelationships = const [];
-          outputRelationshipsValid = false;
-          destinationControls = const [];
-          return changed;
+        final changed = _applyDestinations(e);
+        if (_syncEpoch != null &&
+            e['epoch'] == _syncEpoch &&
+            !_destinationsWhole) {
+          _wantDestinations();
         }
-        final relationshipsChanged =
-            !outputRelationshipsValid ||
-            relationships.length != outputRelationships.length ||
-            !Iterable.generate(relationships.length)
-                .every((i) => relationships[i] == outputRelationships[i]);
-        outputRelationships = relationships;
-        outputRelationshipsValid = true;
-        if (rows is! List) return relationshipsChanged;
-        final rawResetTargets = e['fx_reset_targets'] ?? const [];
-        if (rawResetTargets is! List ||
-            rawResetTargets.any((v) => v is! String || v.isEmpty)) {
-          return relationshipsChanged;
+        return changed;
+      case 'destination_changes':
+        final rows = e['rows'];
+        if (e['epoch'] is! int || e['epoch'] != _syncEpoch || rows is! List) {
+          return false;
         }
-        final resetTargets = rawResetTargets.cast<String>().toSet();
-        if (resetTargets.length != rawResetTargets.length) {
-          return relationshipsChanged;
-        }
-        final factories = <FxPreset>[];
-        final rawFactories = e['factory_fx_presets'] ?? const [];
-        if (rawFactories is! List) return relationshipsChanged;
-        try {
-          for (final row in rawFactories) {
-            if (row is! Map<String, dynamic>) return relationshipsChanged;
-            factories.add(
-              FxPreset.fromJson(row, factory: true, provider: driver),
-            );
+        final next = destinationControls.toList();
+        var fits = _destinationsWhole && e['count'] == next.length;
+        for (final row in rows) {
+          if (!fits) break;
+          fits = false;
+          if (row case [final int at, final Map data]
+              when at >= 0 && at < next.length) {
+            final control = DestinationControlVm.fromJson(_syncEpoch!, data);
+            if (control != null &&
+                control.target == next[at].target &&
+                control.id == next[at].id) {
+              next[at] = control;
+              fits = true;
+            }
           }
-        } on FormatException {
-          return relationshipsChanged;
         }
-        final controls = <DestinationControlVm>[];
-        final seen = <(String, String)>{};
-        var changed = rows.length != destinationControls.length;
-        for (var i = 0; i < rows.length; i++) {
-          final row = rows[i];
-          if (row is! Map) return relationshipsChanged;
-          final prior = i < destinationControls.length
-              ? destinationControls[i]
-              : null;
-          final control = prior != null && prior.matchesDescriptor(epoch, row)
-              ? prior
-              : DestinationControlVm.fromJson(epoch, row);
-          if (control == null || !seen.add((control.target, control.id))) {
-            return relationshipsChanged;
-          }
-          if (!identical(prior, control)) changed = true;
-          controls.add(control);
+        if (fits) {
+          destinationControls = List.unmodifiable(next);
+          return true;
         }
-        if (resetTargets.any(
-          (target) => !controls.any(
-            (c) =>
-                c.target == target && c.surface == 'fx' && c.id == 'algorithm',
-          ),
-        )) {
-          return relationshipsChanged;
-        }
-        final resetChanged =
-            fxResetTargets.length != resetTargets.length ||
-            !fxResetTargets.containsAll(resetTargets);
-        fxResetTargets = Set.unmodifiable(resetTargets);
-        factoryFxPresets = List.unmodifiable(factories);
-        if (!relationshipsChanged && !resetChanged && !changed) return false;
-        destinationControls = List.unmodifiable(controls);
+        // Never show a value that may be an old one.
+        _destinationsWhole = false;
+        _wantDestinations();
+        if (destinationControls.isEmpty) return false;
+        destinationControls = const [];
         return true;
       case 'state':
         final nextDriver = e['driver'] as String? ?? driver;
