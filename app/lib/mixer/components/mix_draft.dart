@@ -431,7 +431,7 @@ class _DraftViewState extends State<_DraftView> {
                         Row(
                           children: [
                             Expanded(
-                              child: Text(
+                              child: ConsoleShrink(child: Text(
                                 label,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -440,7 +440,7 @@ class _DraftViewState extends State<_DraftView> {
                                   16,
                                   weight: FontWeight.w600,
                                 ),
-                              ),
+                              )),
                             ),
                             if (!open) ...[
                               const SizedBox(width: 6),
@@ -541,12 +541,12 @@ class _DraftViewState extends State<_DraftView> {
             children: [
               const SizedBox(width: 11),
               Expanded(
-                child: Text(
+                child: ConsoleShrink(child: Text(
                   row.source,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: mixerType(context, 14, color: p.mutedText),
-                ),
+                )),
               ),
               if (row.changed)
                 ConsoleIconButton(label: 'Reset input', onPressed: state.canEdit

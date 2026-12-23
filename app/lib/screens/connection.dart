@@ -122,7 +122,8 @@ class MixerRow extends StatelessWidget {
     this.unavailableReason,
   });
 
-  static const height = AppDesign.touchTarget + AppDesign.spaceMd;
+  static double heightOf(BuildContext context) =>
+      ConsoleSectionRow.twoLinesOf(context);
 
   /// One for all rows, so the keys stand under each other.
   static const _actionWidth =
@@ -131,6 +132,7 @@ class MixerRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
+    final height = heightOf(context);
     return Semantics(
       container: true,
       selected: current,

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
+import '../text/console_shrink.dart';
 import '../../palette.dart';
 import '../layout/console_sections.dart';
 import '../motion.dart';
@@ -355,11 +356,11 @@ class ConsoleKey extends StatelessWidget {
                               Flexible(
                                 child:
                                     glyph ??
-                                    Text(
+                                    ConsoleShrink(child: Text(
                                       label,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                    ),
+                                    )),
                               ),
                             ],
                           ),

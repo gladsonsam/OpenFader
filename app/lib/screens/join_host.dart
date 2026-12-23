@@ -293,11 +293,15 @@ class _JoinHostPageState extends State<JoinHostPage> {
               children: [
                 Icon(icon, size: AppDesign.iconSize, color: p.mutedText),
                 Expanded(
-                  child: ConsoleText(
-                    text,
-                    tone: ConsoleTextTone.muted,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                  child: ConsoleFitText(
+                    [text],
+                    wrap: true,
+                    textAlign: TextAlign.start,
+                    style: consoleTextStyle(
+                      context,
+                      ConsoleTextRole.body,
+                      tone: ConsoleTextTone.muted,
+                    ),
                   ),
                 ),
               ],

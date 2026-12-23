@@ -766,7 +766,7 @@ class _CollapsedGroup extends StatelessWidget {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(
+              child: ConsoleShrink(child: Text(
                 reason,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -775,7 +775,7 @@ class _CollapsedGroup extends StatelessWidget {
                   size: AppDesign.minorText,
                   color: palette.textSubtle,
                 ),
-              ),
+              )),
             ),
           ],
         ),
@@ -820,7 +820,7 @@ class _Ladder extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppDesign.spaceMd),
-          Text(
+          ConsoleShrink(child: Text(
             name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -830,8 +830,8 @@ class _Ladder extends StatelessWidget {
               size: width < 49 ? AppDesign.minorText : AppDesign.caption,
               color: palette.text,
             ),
-          ),
-          Text(
+          )),
+          ConsoleShrink(child: Text(
             number.isEmpty ? " " : number,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -841,7 +841,7 @@ class _Ladder extends StatelessWidget {
               size: AppDesign.minorText,
               color: palette.mutedText,
             ),
-          ),
+          )),
         ],
       ),
     );

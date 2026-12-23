@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../palette.dart';
 import '../../design.dart';
+import '../text/console_shrink.dart';
 import '../motion.dart';
 import 'console_key.dart';
 
@@ -211,13 +212,15 @@ class ConsoleButton extends StatelessWidget {
               child: subtitle == null
                   ? Opacity(
                       opacity: labelOpacity,
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: alignment == MainAxisAlignment.start
-                            ? TextAlign.start
-                            : TextAlign.center,
+                      child: ConsoleShrink(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: alignment == MainAxisAlignment.start
+                              ? TextAlign.start
+                              : TextAlign.center,
+                        ),
                       ),
                     )
                   : Column(
@@ -226,8 +229,8 @@ class ConsoleButton extends StatelessWidget {
                           ? CrossAxisAlignment.start
                           : CrossAxisAlignment.center,
                       children: [
-                        Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        Text(
+                        ConsoleShrink(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        ConsoleShrink(child: Text(
                           subtitle!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -236,7 +239,7 @@ class ConsoleButton extends StatelessWidget {
                             color: filled ? textColor : p.mutedText,
                             weight: FontWeight.w400,
                           ),
-                        ),
+                        )),
                       ],
                     ),
             ),

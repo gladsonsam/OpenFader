@@ -257,8 +257,14 @@ class PrefsService extends ChangeNotifier {
   double get textScale => switch (interfaceSize) {
         'compact' => 0.9,
         'large' => 1.12,
+        'larger' => 1.3,
+        'largest' => 1.6,
         _ => 1.0,
       };
+
+  /// With the text size of the device, up to what the pages have room for.
+  double textScaleWith(double device) =>
+      (textScale * device).clamp(.9, 1.6);
 
   // --- meters ----------------------------------------------------------------
   int get meterRate => _prefs?.getInt('openfader.meterRate') ?? 30;
