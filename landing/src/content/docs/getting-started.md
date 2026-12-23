@@ -127,6 +127,8 @@ Nothing you change there reaches a real mixer.
 
 To connect to a real mixer afterwards, tap **Settings**, then **Connections**.
 
+To set up a show at home and put it on your mixer later, tap **Prepare a show**. See [Preparing a show](/docs/scenes#preparing-a-show).
+
 ## If it cannot find your mixer
 
 - Check the mixer is switched on and on the same network and subnet as your device.

@@ -25,7 +25,7 @@ The layouts are in **Mixes & layouts**. The keys there save and bring back whole
 
 - **Setups:** keep several layouts by name, for example one per person or venue.
 - **Save to a file**, **Share** and **Open a file:** take a layout to another device.
-- **Starting layouts:** begin again from a ready-made layout.
+- **Starting layouts:** begin again from **Front of house**, **Monitors** or **Broadcast**.
 - **Go back to previous layout** and **Earlier layouts:** undo a change you do not like.
 
 To change the layout itself, see [Edit mixer](/docs/mixing#edit-mixer).
@@ -44,7 +44,7 @@ Turn on **Back up changes automatically** to keep a copy of your local mixes on 
 
 ## Backup
 
-**Export backup** saves local mixes, shows, local snapshots, layouts and presets to one file. Open the mixer first to include its layouts. The file has no passcodes, join codes or network addresses in it.
+**Export backup** saves local mixes, shows, local snapshots, layouts and presets to one file. Prepared shows are not in it. Open the mixer first to include its layouts. The file has no passcodes, join codes or network addresses in it.
 
 **Import backup** shows what is in the file. Choose what to add. Nothing is replaced: if a name is already in use, the added one gets a number. Layouts are added under **Setups**.
 
@@ -57,7 +57,7 @@ Access limits stop this device from changing certain controls. Use them to hand 
 1. Turn on the limits you want under **Restrict controls**, for example **Input routing**, **Mic preamps**, **Channel mute** or **Pan**. **Restrict all** turns them all on.
 2. Tap **Lock**, type a passcode of four characters twice and tap **Set passcode and lock**.
 
-While locked, the limits cannot be changed until someone taps **Unlock** and enters the passcode.
+While locked, the limits cannot be changed until someone taps **Unlock** and enters the passcode. After five wrong passcodes, each further try waits 30 seconds. **Edit mixer** is not available while locked.
 
 Things to know:
 
@@ -72,7 +72,7 @@ Things to know:
 - **Clear cache** removes temporary files.
 - **Forget saved mixers** removes saved mixer names and addresses.
 - **Reset preferences** puts display, meter and connection settings back to their defaults. Pages and layouts stay.
-- **Delete layouts** removes every page, setup and saved layout for every mixer.
+- **Delete layouts** removes every page, setup and saved layout for every mixer. **Go back to previous layout** in **Mixes & layouts** takes it back.
 - **Delete local mixes** removes the mix files and their backups.
 - **Reset all app data** removes local mixes, scenes, shows, presets and preferences. Access limits stay, so unlock them first.
 
@@ -94,6 +94,7 @@ On a computer, **Close to tray** keeps OpenFader running when you close the wind
 
 ## About & Support
 
+- **Keyboard** lists the keys you can use on a computer.
 - **Report a bug** and **Request a feature** open the project's issue pages.
 - **Export diagnostics** creates a file with app settings and counts to attach to a bug report. It contains no mixer addresses and no mix contents.
 - **Connection help** has quick fixes for a mixer that does not appear or will not reconnect.
