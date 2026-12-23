@@ -28,7 +28,10 @@ class _JoinHostPageState extends State<JoinHostPage> {
       if (t.source == source && store.strips.contains(t.key)) t.key,
   };
   Set<String> get _sources => _chosen(source: true);
-  String? get _mix => _chosen(source: false).firstOrNull;
+  String? get _mix => store.mixes
+      .where((mix) => store.strips.contains(mix.key))
+      .firstOrNull
+      ?.key;
 
   @override
   void initState() {
@@ -360,7 +363,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
         ),
     ]);
     if (key == null || !mounted) return;
-    store.chooseStrips({..._sources, key});
+    store.chooseStrips({..._sources, ...store.mixStrips(key)});
   }
 
   void _pickChannels(BuildContext anchor) => showAnchoredPopover<void>(
@@ -375,7 +378,10 @@ class _JoinHostPageState extends State<JoinHostPage> {
         ];
         final chosen = _sources;
         final all = chosen.length == sources.length;
-        void change(Set<String> next) => store.chooseStrips({...next, ?_mix});
+        void change(Set<String> next) => store.chooseStrips({
+          ...next,
+          if (_mix case final mix?) ...store.mixStrips(mix),
+        });
 
         return SingleChildScrollView(
           padding: const EdgeInsets.all(AppDesign.spaceMd),

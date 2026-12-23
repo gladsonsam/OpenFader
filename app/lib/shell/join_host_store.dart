@@ -15,11 +15,13 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
     this._name,
     this._stripName,
     this._isMix,
+    this._mixMembers,
   );
   final DesktopHost _host;
   final String _name;
   final String? Function(String key) _stripName;
   final bool Function(String key) _isMix;
+  final Set<String> Function(String key) _mixMembers;
 
   bool _open = false, _polling = false, _disposed = false;
   DateTime _polled = DateTime.fromMillisecondsSinceEpoch(0);
@@ -59,6 +61,13 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
     for (final target in access?.targets ?? const <RemoteControlTarget>[])
       if (!target.source && _isMix(target.key)) target,
   ];
+
+  @override
+  Set<String> mixStrips(String key) => {
+    key,
+    for (final target in access?.targets ?? const <RemoteControlTarget>[])
+      if (!target.source && _mixMembers(key).contains(target.key)) target.key,
+  };
 
   @override
   bool get appAccess => _status['enabled'] == true;

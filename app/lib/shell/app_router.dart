@@ -271,6 +271,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             .firstOrNull
             ?.name,
         widget.store.isPersonalMix,
+        widget.store.mixMembers,
       );
     }
     openedJoinLink.addListener(_takeJoinLink);

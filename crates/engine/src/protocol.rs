@@ -1500,6 +1500,9 @@ pub enum Event {
         /// Whether `select_strip` of this client reaches the others.
         allow_select: bool,
         max_fader: f32,
+        /// Mix buses whose level and mute this client may change.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+        own_mixes: std::collections::BTreeSet<u16>,
     },
     /// Another client selected this strip.
     StripSelected {

@@ -953,7 +953,10 @@ mixin _AppStoreStrips on _AppStoreContext {
       : null;
 
   bool masterControlKnown(String field) {
-    if (engine.clientPolicy?.allowMain == false) return false;
+    if (engine.clientPolicy?.allowMain == false &&
+        !_ownMix(masterProcessingTarget)) {
+      return false;
+    }
     if (field == 'fader' && !_hasFaderLaw) return false;
     if (_busId.startsWith('solo:')) return false;
     if (!accessTargetAllowed(masterProcessingTarget)) return false;
@@ -1241,7 +1244,8 @@ mixin _AppStoreStrips on _AppStoreContext {
   bool controlLocked(int ch, String field) =>
       engine.clientPolicy?.waiting != true &&
       (ch < 0
-          ? faderLockedReason(ch) != null
+          ? field == 'solo' && engine.clientPolicy?.allowMain == false ||
+                faderLockedReason(ch) != null
           : !_directEditAllowed(ch) || !_accessParamAllowed(ch, field));
 
   /// Why this fader cannot be moved, when access is the reason and not the
@@ -1251,7 +1255,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     if (policy?.waiting == true) return null;
     if (ch < 0) {
       final own = _stripMix ? _mixMaster?.ch : null;
-      return policy?.allowMain == false ||
+      return policy?.allowMain == false && !_ownMix(masterProcessingTarget) ||
               !accessTargetAllowed(masterProcessingTarget) ||
               _masterOutput != null && _masterContext == null ||
               own != null &&
@@ -2023,7 +2027,10 @@ mixin _AppStoreStrips on _AppStoreContext {
     final nv = v.clamp(0.0, 1.0);
     // Check the provider's normalized wire position before optimistic edits.
     final protocolValue = _uiFaderToProtocol(nv);
-    if (engine.clientPolicy?.allowsFader(protocolValue) == false) return;
+    if (engine.clientPolicy?.allowsFader(protocolValue) == false &&
+        !_ownMix(masterProcessingTarget)) {
+      return;
+    }
     if (_stripMix) {
       setFader(_mixMaster!.ch, nv, guard: guard);
       _masterFaderNote.value = nv;

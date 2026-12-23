@@ -6,7 +6,8 @@
 //! touch main LR or recall scenes, and may not rename. Their sends use the
 //! mixer's full range. Strip faders, which set the main mix, need their own
 //! right ([`Policy::with_main_faders`]) and are then capped at
-//! [`MUSICIAN_MAX_DB`] on the connected mixer's own scale.
+//! [`MUSICIAN_MAX_DB`] on the connected mixer's own scale. The master level
+//! and mute of a mix that is their own ([`Policy::with_own_mixes`]) are free.
 //!
 //! Enforcement lives in [`CheckedDriver`], which wraps any
 //! [`MixerDriver`] and rejects disallowed writes with an error. Reads are
@@ -77,6 +78,9 @@ pub struct Policy {
     /// mixer gives the position of the role's limit; every fader change is
     /// refused meanwhile.
     pub max_fader: Option<f32>,
+    /// Mix buses whose level and mute are open without `allow_main`. Nothing
+    /// else of these buses is.
+    pub own_mixes: HashSet<u16>,
 }
 
 impl Policy {
@@ -90,6 +94,7 @@ impl Policy {
             allow_recall: true,
             allow_files: true,
             max_fader: Some(1.0),
+            own_mixes: HashSet::new(),
         }
     }
 
@@ -112,6 +117,7 @@ impl Policy {
             allow_recall: false,
             allow_files: false,
             max_fader: None,
+            own_mixes: HashSet::new(),
         }
     }
 
@@ -119,6 +125,36 @@ impl Policy {
     pub fn with_main_faders(mut self, allowed: bool) -> Self {
         self.allow_main_faders = allowed;
         self
+    }
+
+    /// Open the level and mute of these mix buses.
+    pub fn with_own_mixes(mut self, buses: impl IntoIterator<Item = u16>) -> Self {
+        self.own_mixes = buses.into_iter().collect();
+        self
+    }
+
+    /// Whether every one of `buses` is an own mix. A write to a linked pair
+    /// changes both, so both have to be.
+    pub fn owns_mixes(&self, buses: &[StripId]) -> bool {
+        !buses.is_empty() && buses.iter().all(|bus| self.own_mixes.contains(&bus.0))
+    }
+
+    /// Level (`Some`) or mute (`None`) of a mix bus and all that moves with it.
+    pub fn allow_mix_master(&self, buses: &[StripId], level: Option<f32>) -> anyhow::Result<()> {
+        if self.owns_mixes(buses) {
+            return Ok(());
+        }
+        match level {
+            Some(level) => self.allow_master_fader(level)?,
+            None => self.allow_master_mute()?,
+        }
+        for bus in buses {
+            match level {
+                Some(level) => self.allow_fader(*bus, level)?,
+                None => self.allow_mute(*bus)?,
+            }
+        }
+        Ok(())
     }
 
     /// Place the role's fader limit on one mixer's scale. Strip faders and
