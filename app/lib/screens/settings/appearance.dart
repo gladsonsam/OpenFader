@@ -191,7 +191,7 @@ class _DisplayPreferences extends StatelessWidget {
           ),
           _PrefRow(
             label: 'Same channel on devices',
-            desc: 'Devices with this on select together',
+            desc: 'Where this is also on',
             trailing: _Toggle(
               label: 'Same channel on devices',
               value: prefs.followSelection,

@@ -54,7 +54,7 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
         _refused = error is StateError;
         _error = error is StateError
             ? error.message
-            : 'It did not answer. Use the same network.';
+            : 'No answer. Check the network.';
       });
     }
   }
