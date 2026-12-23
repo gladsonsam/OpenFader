@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
@@ -97,10 +99,23 @@ class ConsoleSectionRow extends StatelessWidget {
     );
   }
 
-  static double heightOf(BuildContext context) =>
-      ConsoleDensity.of(context).largeTargets
-      ? AppDesign.controlHeight
-      : AppDesign.touchTarget;
+  /// Of a row with a name and a smaller line under it.
+  static double twoLinesOf(BuildContext context) => math.max(
+    AppDesign.touchTarget + AppDesign.spaceMd,
+    MediaQuery.textScalerOf(context)
+                .scale(AppDesign.controlLabel + AppDesign.caption) *
+            1.3 +
+        AppDesign.spaceSm,
+  );
+
+  static double heightOf(BuildContext context) => math.max(
+    ConsoleDensity.of(context).largeTargets
+        ? AppDesign.controlHeight
+        : AppDesign.touchTarget,
+    // A line of large text.
+    MediaQuery.textScalerOf(context).scale(AppDesign.controlLabel) * 1.3 +
+        AppDesign.spaceLg,
+  );
 }
 
 /// Equal cells in one section, with hairlines between them. The lines lie over

@@ -671,7 +671,7 @@ class _Box extends StatelessWidget {
         ),
         if (rows.isEmpty)
           Container(
-            height: MixerRow.height,
+            height: MixerRow.heightOf(context),
             padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
             alignment: Alignment.centerLeft,
             child: ConsoleText(

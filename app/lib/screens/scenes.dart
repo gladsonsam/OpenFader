@@ -103,8 +103,8 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
             value: i,
             child: Row(children: [
               Expanded(
-                  child: Text(shows[i],
-                      maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  child: ConsoleShrink(child: Text(shows[i],
+                      maxLines: 1, overflow: TextOverflow.ellipsis))),
               if (store.show == shows[i])
                 const Icon(Icons.check, size: 18),
             ])),
@@ -258,12 +258,12 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                     Icon(Icons.layers_outlined, size: 19, color: palette.mutedText),
                   const SizedBox(width: 12),
                   Expanded(
-                      child: Text(name,
+                      child: ConsoleShrink(child: Text(name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppDesign.text(
                               color: palette.text,
-                              weight: FontWeight.w500))),
+                              weight: FontWeight.w500)))),
                   if (active)
                     Icon(Icons.check,
                         color: palette.accent,
@@ -321,12 +321,12 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                             height: ConsoleSectionRow.heightOf(context),
                             child: Row(children: [
                               Flexible(
-                                  child: Text(store.show ?? 'Choose show',
+                                  child: ConsoleShrink(child: Text(store.show ?? 'Choose show',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: AppDesign.text(
                                           color: ConsolePalette.of(context).text,
-                                          weight: FontWeight.w600))),
+                                          weight: FontWeight.w600)))),
                               if (choose)
                                 const Icon(Icons.arrow_drop_down,
                                     size: AppDesign.iconSize),
@@ -624,11 +624,11 @@ class _ScenePositionPickerState extends State<_ScenePositionPicker> {
                       style: TextStyle(color: palette.mutedText)),
                   const SizedBox(width: AppDesign.spaceMd),
                   Expanded(
-                      child: Text(label,
+                      child: ConsoleShrink(child: Text(label,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              color: current ? palette.accent : palette.text))),
+                              color: current ? palette.accent : palette.text)))),
                   if (current)
                     Icon(Icons.check, size: 18, color: palette.accent),
                 ]))));
@@ -642,12 +642,12 @@ class _ScenePositionPickerState extends State<_ScenePositionPicker> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Padding(
               padding: AppDesign.panelPadding,
-              child: Text('Move “${widget.order[widget.from]}”',
+              child: ConsoleShrink(child: Text('Move “${widget.order[widget.from]}”',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppDesign.text(
                       color: ConsolePalette.of(context).text,
-                      weight: FontWeight.w600))),
+                      weight: FontWeight.w600)))),
           Flexible(child: LayoutBuilder(builder: (context, box) {
             final visible = (box.maxHeight / _height).floor().clamp(1, count);
             final start = (widget.from - visible ~/ 2).clamp(0, count - visible);
@@ -706,13 +706,13 @@ class _NativeSnapshotsSection extends StatelessWidget {
                     child: Text('${slot.slot}',
                         style: TextStyle(color: palette.mutedText))),
                 Expanded(
-                    child: Text(
+                    child: ConsoleShrink(child: Text(
                         slot.name.trim().isEmpty
                             ? 'Name not reported'
                             : slot.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: palette.text))),
+                        style: TextStyle(color: palette.text)))),
                 if (slot.slot == current)
                   Icon(Icons.check,
                       color: palette.accent,

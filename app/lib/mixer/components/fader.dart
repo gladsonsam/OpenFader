@@ -123,6 +123,9 @@ class _MixerFaderState extends State<MixerFader> {
   Offset? _lastPosition;
   double _travel = 1;
   bool _moved = false;
+
+  /// It left the place it was put down, so it is no tap.
+  bool _strayed = false;
   bool _secondTap = false;
   Duration? _lastTapUp;
   Offset? _lastTapPosition;
@@ -204,6 +207,7 @@ class _MixerFaderState extends State<MixerFader> {
       _travel = travel;
       _drag.value = position;
       _moved = false;
+      _strayed = false;
     });
     widget.onHeldChanged?.call(event.pointer, true);
     widget.onTouch?.call();
@@ -246,6 +250,10 @@ class _MixerFaderState extends State<MixerFader> {
     _lastPosition = event.position;
     _fineTimer?.cancel();
     _fineTimer = null;
+    _strayed |= displacement.distance > kDoubleTapTouchSlop / 3;
+    // A finger that leaves sideways was not meant for the level. It moves the
+    // level only once it goes up or down further than it went aside.
+    if (!_moved && displacement.dx.abs() > displacement.dy.abs()) return;
     if (!_moved && widget.nativeTrack != null) setState(() => _steps = false);
     _moved |= displacement.distance > kDoubleTapTouchSlop / 3;
     // Clamp each movement, so reversing at an end stop responds immediately
@@ -265,6 +273,7 @@ class _MixerFaderState extends State<MixerFader> {
     if (event.pointer != _pointer) return;
     final tap =
         !_moved &&
+        !_strayed &&
         _fine == null &&
         _downAt != null &&
         event.timeStamp - _downAt! <= kDoubleTapTimeout;

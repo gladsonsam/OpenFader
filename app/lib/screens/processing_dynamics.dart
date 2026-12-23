@@ -595,7 +595,7 @@ class _ChoiceKey extends StatelessWidget {
             glyph: Row(mainAxisSize: MainAxisSize.min, children: [
               Flexible(
                   child:
-                      Text(shown, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      ConsoleShrink(child: Text(shown, maxLines: 1, overflow: TextOverflow.ellipsis))),
               const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
             ]),
             onPressed: !enabled
