@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 
@@ -15,7 +16,6 @@ class RecorderArrangement extends StatefulWidget {
     required this.store,
     required this.previewTakeId,
     required this.onLoopSelection,
-    this.takeName,
     this.inputChannels = 0,
     this.inputNames = const {},
     this.inputSampleRate,
@@ -27,7 +27,6 @@ class RecorderArrangement extends StatefulWidget {
     this.loopEndFrame,
   });
   final void Function(int start, int end, int total) onLoopSelection;
-  final String? takeName;
   // Actual selected audio-interface layout before the first take exists.
   final int inputChannels;
   final Map<int, String> inputNames;
@@ -380,6 +379,40 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     _peakError = null;
   });
 
+  Widget? _headers;
+  (ConsolePalette, double, int?)? _headersOf;
+  List<String?> _headerNames = const [];
+
+  /// The names beside the lanes. The same widget again while nothing in them
+  /// changed, because the position moves many times a second.
+  Widget _laneHeaders(ConsolePalette p, double height, List<String?> names) {
+    final of = (p, height, _selectedLane);
+    final known = _headers;
+    if (known != null && _headersOf == of && listEquals(_headerNames, names)) {
+      return known;
+    }
+    _headersOf = of;
+    _headerNames = names;
+    return _headers = RepaintBoundary(
+      child: Column(
+        children: [
+          const SizedBox(height: rulerHeight),
+          for (final (i, name) in names.indexed)
+            _LaneHeader(
+              palette: p,
+              height: height,
+              index: i,
+              name: name,
+              color: _channelColor(p, i),
+              selected: _selectedLane == i,
+              onSelect: () =>
+                  setState(() => _selectedLane = _selectedLane == i ? null : i),
+            ),
+        ],
+      ),
+    );
+  }
+
   Color _channelColor(ConsolePalette p, int i) {
     final colors = [
       p.arrangementGold,
@@ -577,6 +610,9 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                           }
                         });
                       }
+                      final colors = [
+                        for (var i = 0; i < laneCount; i++) _channelColor(p, i),
+                      ];
                       _requestOverview(
                         recording ? null : take?['id'] as String?,
                         (take?['duration_frames'] as num?)?.toInt() ?? 0,
@@ -592,24 +628,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                               children: [
                                 SizedBox(
                                   width: labelWidth,
-                                  child: Column(
-                                    children: [
-                                      const SizedBox(height: rulerHeight),
-                                      for (var i = 0; i < laneCount; i++)
-                                        _LaneHeader(
-                                          palette: p,
-                                          height: laneHeight,
-                                          index: i,
-                                          name: names[i],
-                                          color: _channelColor(p, i),
-                                          selected: _selectedLane == i,
-                                          onSelect: () => setState(
-                                            () => _selectedLane =
-                                                _selectedLane == i ? null : i,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
+                                  child: _laneHeaders(p, laneHeight, [
+                                    for (var i = 0; i < laneCount; i++)
+                                      names[i],
+                                  ]),
                                 ),
                                 Expanded(
                                   child: NotificationListener<ScrollStartNotification>(
@@ -736,62 +758,71 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                   }
                                                 : null,
                                             child: _wheelSurface(
-                                              CustomPaint(
-                                                painter: _TimelinePainter(
-                                                  palette: p,
-                                                  waveformGain: _waveformGain,
-                                                  laneHeight: laneHeight,
-                                                  frames: frames,
-                                                  rate: rate,
-                                                  position: current,
-                                                  visibleStart:
-                                                      scrollOffset / width,
-                                                  visibleEnd:
-                                                      (scrollOffset +
-                                                          viewport) /
-                                                      width,
-                                                  clipFrames: recording
-                                                      ? recordedFrames
-                                                            .toDouble()
-                                                      : take == null
-                                                      ? 0
-                                                      : frames,
-                                                  peaks: _peaks,
-                                                  names: names,
-                                                  takeName:
-                                                      widget.takeName ??
-                                                      (recording
-                                                          ? 'Recording'
-                                                          : take == null
-                                                          ? null
-                                                          : ((take['name']
-                                                                            is String &&
-                                                                        (take['name']
-                                                                                as String)
-                                                                            .trim()
-                                                                            .isNotEmpty)
-                                                                    ? take['name']
-                                                                    : 'Take ${widget.store.takes.indexOf(take) + 1}')
-                                                                .toString()),
-                                                  colors: List.generate(
-                                                    laneCount,
-                                                    (i) => _channelColor(p, i),
+                                              // Each in a layer of its own:
+                                              // the waveforms cost most and
+                                              // change least.
+                                              Stack(
+                                                fit: StackFit.expand,
+                                                children: [
+                                                  RepaintBoundary(
+                                                    child: CustomPaint(
+                                                      painter: _LanesPainter(
+                                                        palette: p,
+                                                        laneHeight: laneHeight,
+                                                        colors: colors,
+                                                        clip: recording
+                                                            ? recordedFrames /
+                                                                  frames
+                                                            : take == null
+                                                            ? 0
+                                                            : 1,
+                                                      ),
+                                                    ),
                                                   ),
-                                                  loopStart:
-                                                      _loopStart ??
-                                                      (widget.loopStartFrame ==
-                                                              null
-                                                          ? null
-                                                          : widget.loopStartFrame! /
-                                                                frames),
-                                                  loopEnd:
-                                                      _loopEnd ??
-                                                      (widget.loopEndFrame ==
-                                                              null
-                                                          ? null
-                                                          : widget.loopEndFrame! /
-                                                                frames),
-                                                ),
+                                                  RepaintBoundary(
+                                                    child: CustomPaint(
+                                                      painter: _TimelinePainter(
+                                                        palette: p,
+                                                        waveformGain:
+                                                            _waveformGain,
+                                                        laneHeight: laneHeight,
+                                                        frames: frames,
+                                                        rate: rate,
+                                                        visibleStart:
+                                                            scrollOffset /
+                                                            width,
+                                                        visibleEnd:
+                                                            (scrollOffset +
+                                                                viewport) /
+                                                            width,
+                                                        peaks: _peaks,
+                                                        colors: colors,
+                                                        loopStart:
+                                                            _loopStart ??
+                                                            (widget.loopStartFrame ==
+                                                                    null
+                                                                ? null
+                                                                : widget.loopStartFrame! /
+                                                                      frames),
+                                                        loopEnd:
+                                                            _loopEnd ??
+                                                            (widget.loopEndFrame ==
+                                                                    null
+                                                                ? null
+                                                                : widget.loopEndFrame! /
+                                                                      frames),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  RepaintBoundary(
+                                                    child: CustomPaint(
+                                                      painter: _PositionPainter(
+                                                        p,
+                                                        current / frames,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
                                               ),
                                             ),
                                           ),
@@ -944,18 +975,31 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                 d.localPosition.dx,
                                 overviewBox.maxWidth,
                               ),
-                              child: CustomPaint(
-                                size: Size.infinite,
-                                painter: _OverviewPainter(
-                                  p,
-                                  _overviewPeaks,
-                                  frames,
-                                  offset / total,
-                                  (view / total).clamp(0, 1),
-                                  current / frames,
-                                  laneCount,
-                                  _waveformGain,
-                                ),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  RepaintBoundary(
+                                    child: CustomPaint(
+                                      painter: _OverviewPainter(
+                                        p,
+                                        _overviewPeaks,
+                                        frames,
+                                        laneCount,
+                                        _waveformGain,
+                                      ),
+                                    ),
+                                  ),
+                                  RepaintBoundary(
+                                    child: CustomPaint(
+                                      painter: _OverviewViewPainter(
+                                        p,
+                                        offset / total,
+                                        (view / total).clamp(0, 1).toDouble(),
+                                        current / frames,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -987,20 +1031,19 @@ class _StickyRulerPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.translate(-offset, 0);
+    final ruler = Size(timelineWidth, _RecorderArrangementState.rulerHeight);
+    canvas.drawRect(Offset.zero & ruler, Paint()..color = palette.well);
     _TimelinePainter(
       palette: palette,
       laneHeight: 0,
       frames: frames,
       rate: rate,
-      position: position,
-      clipFrames: frames,
       visibleStart: offset / timelineWidth,
       visibleEnd: (offset + size.width) / timelineWidth,
       peaks: const [],
-      names: const {},
-      takeName: null,
       colors: const [],
-    ).paint(canvas, Size(timelineWidth, _RecorderArrangementState.rulerHeight));
+    ).paint(canvas, ruler);
+    _PositionPainter(palette, position / frames).paint(canvas, ruler);
     canvas.restore();
   }
 
@@ -1014,37 +1057,24 @@ class _StickyRulerPainter extends CustomPainter {
       offset != oldDelegate.offset;
 }
 
-class _TimelinePainter extends CustomPainter {
-  const _TimelinePainter({
+/// The lanes and the length of the take on them.
+class _LanesPainter extends CustomPainter {
+  const _LanesPainter({
     required this.palette,
     required this.laneHeight,
-    required this.frames,
-    required this.rate,
-    required this.position,
-    required this.clipFrames,
-    required this.visibleStart,
-    required this.visibleEnd,
-    required this.peaks,
-    required this.names,
-    required this.takeName,
     required this.colors,
-    this.loopStart,
-    this.loopEnd,
-    this.waveformGain = 1,
+    required this.clip,
   });
   final ConsolePalette palette;
   final double laneHeight;
-  final Map<int, String> names;
-  final String? takeName;
   final List<Color> colors;
-  final double frames, rate, position, clipFrames, visibleStart, visibleEnd;
-  final double? loopStart, loopEnd;
-  final double waveformGain;
-  final List<Map<String, dynamic>> peaks;
+
+  /// Part of the width that is recorded.
+  final double clip;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final background = Paint()..color = palette.well;
-    canvas.drawRect(Offset.zero & size, background);
+    canvas.drawRect(Offset.zero & size, Paint()..color = palette.well);
     for (var i = 0; i < colors.length; i++) {
       final y = _RecorderArrangementState.rulerHeight + i * laneHeight;
       canvas.drawRect(
@@ -1054,11 +1084,8 @@ class _TimelinePainter extends CustomPainter {
               ? palette.arrangementLane
               : palette.arrangementLaneAlt,
       );
-      if (takeName != null && clipFrames > 0) {
-        final clipWidth = (clipFrames / frames * size.width).clamp(
-          0.0,
-          size.width,
-        );
+      if (clip > 0) {
+        final clipWidth = (clip * size.width).clamp(0.0, size.width);
         final rect = RRect.fromRectAndRadius(
           Rect.fromLTWH(2, y + 3, math.max(0, clipWidth - 4), laneHeight - 6),
           const Radius.circular(AppDesign.spaceXs),
@@ -1075,6 +1102,69 @@ class _TimelinePainter extends CustomPainter {
         );
       }
     }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LanesPainter old) =>
+      old.palette != palette ||
+      old.laneHeight != laneHeight ||
+      old.clip != clip ||
+      !listEquals(old.colors, colors);
+}
+
+/// Where the take plays or records, from 0 to 1.
+class _PositionPainter extends CustomPainter {
+  const _PositionPainter(this.palette, this.position);
+  final ConsolePalette palette;
+  final double position;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final x = position * size.width;
+    final triangle = Path()
+      ..moveTo(x - 7, 0)
+      ..lineTo(x + 7, 0)
+      ..lineTo(x, 10)
+      ..close();
+    canvas.drawPath(triangle, Paint()..color = palette.accent);
+    canvas.drawLine(
+      Offset(x, 0),
+      Offset(x, size.height),
+      Paint()
+        ..color = palette.accent
+        ..strokeWidth = 2,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _PositionPainter old) =>
+      old.palette != palette || old.position != position;
+}
+
+/// The times, the loop and the waveforms.
+class _TimelinePainter extends CustomPainter {
+  const _TimelinePainter({
+    required this.palette,
+    required this.laneHeight,
+    required this.frames,
+    required this.rate,
+    required this.visibleStart,
+    required this.visibleEnd,
+    required this.peaks,
+    required this.colors,
+    this.loopStart,
+    this.loopEnd,
+    this.waveformGain = 1,
+  });
+  final ConsolePalette palette;
+  final double laneHeight;
+  final List<Color> colors;
+  final double frames, rate, visibleStart, visibleEnd;
+  final double? loopStart, loopEnd;
+  final double waveformGain;
+  final List<Map<String, dynamic>> peaks;
+  @override
+  void paint(Canvas canvas, Size size) {
     if (loopStart != null && loopEnd != null) {
       canvas.drawRect(
         Rect.fromLTRB(
@@ -1184,34 +1274,17 @@ class _TimelinePainter extends CustomPainter {
         }
       }
     }
-    final x = position / frames * size.width;
-    final triangle = Path()
-      ..moveTo(x - 7, 0)
-      ..lineTo(x + 7, 0)
-      ..lineTo(x, 10)
-      ..close();
-    canvas.drawPath(triangle, Paint()..color = palette.accent);
-    canvas.drawLine(
-      Offset(x, 0),
-      Offset(x, size.height),
-      Paint()
-        ..color = palette.accent
-        ..strokeWidth = 2,
-    );
   }
 
   @override
   bool shouldRepaint(covariant _TimelinePainter old) =>
-      old.names != names ||
       old.laneHeight != laneHeight ||
-      old.takeName != takeName ||
+      !listEquals(old.colors, colors) ||
       old.peaks != peaks ||
       old.waveformGain != waveformGain ||
       old.palette != palette ||
       old.frames != frames ||
       old.rate != rate ||
-      old.position != position ||
-      old.clipFrames != clipFrames ||
       old.visibleStart != visibleStart ||
       old.visibleEnd != visibleEnd ||
       old.loopStart != loopStart ||
@@ -1223,15 +1296,12 @@ class _OverviewPainter extends CustomPainter {
     this.p,
     this.peaks,
     this.frames,
-    this.offset,
-    this.viewport,
-    this.position,
     this.laneCount,
     this.waveformGain,
   );
   final ConsolePalette p;
   final List<Map<String, dynamic>> peaks;
-  final double frames, offset, viewport, position;
+  final double frames;
   final int laneCount;
   final double waveformGain;
   @override
@@ -1290,6 +1360,25 @@ class _OverviewPainter extends CustomPainter {
         }
       }
     }
+  }
+
+  @override
+  bool shouldRepaint(covariant _OverviewPainter old) =>
+      old.p != p ||
+      old.peaks != peaks ||
+      old.frames != frames ||
+      old.laneCount != laneCount ||
+      old.waveformGain != waveformGain;
+}
+
+/// The part of the take in view, and the position.
+class _OverviewViewPainter extends CustomPainter {
+  const _OverviewViewPainter(this.p, this.offset, this.viewport, this.position);
+  final ConsolePalette p;
+  final double offset, viewport, position;
+
+  @override
+  void paint(Canvas c, Size size) {
     final rect = Rect.fromLTWH(
       offset * size.width,
       0,
@@ -1314,7 +1403,11 @@ class _OverviewPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _OverviewPainter old) => true;
+  bool shouldRepaint(covariant _OverviewViewPainter old) =>
+      old.p != p ||
+      old.offset != offset ||
+      old.viewport != viewport ||
+      old.position != position;
 }
 
 /// Track header: colour stripe, number and name. The recorder has no mute or

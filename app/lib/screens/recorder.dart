@@ -2526,11 +2526,6 @@ class _RecorderPageState extends State<RecorderPage> {
                     inputSampleRate: playbackView
                         ? null
                         : (device?['sample_rate'] as num?)?.toDouble(),
-                    takeName: playbackView
-                        ? _draftName ?? (take != null ? _takeName(take) : null)
-                        : take != null
-                        ? _takeName(take)
-                        : recordTitle,
                     enlargeWaveforms: _enlargeWaveforms,
                     fitRequest: _fitTimelineRequest,
                     zoomRequest: _zoomTimelineRequest,
