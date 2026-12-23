@@ -184,6 +184,9 @@ class MidiControls extends ChangeNotifier {
   bool _on = false;
   bool _motor = false;
   MidiPort? _input, _output;
+
+  /// No device was chosen on purpose, so none is taken by itself.
+  bool _declined = false;
   final _targets = <MidiAddress, MidiTarget>{};
 
   bool get on => _on;
@@ -205,6 +208,7 @@ class MidiControls extends ChangeNotifier {
         _on = data['on'] == true;
         _motor = data['motor'] == true;
         _input = MidiPort._decode(data['input']);
+        _declined = data['input'] == 'none';
         _output = MidiPort._decode(data['output']);
         for (final row in data['controls'] as List? ?? const []) {
           if (row case {
@@ -234,7 +238,7 @@ class MidiControls extends ChangeNotifier {
           jsonEncode({
             'on': _on,
             'motor': _motor,
-            'input': ?_input?.toJson(),
+            'input': ?_declined ? 'none' : _input?.toJson(),
             'output': ?_output?.toJson(),
             'controls': [
               for (final MapEntry(key: at, value: target) in _targets.entries)
@@ -295,7 +299,8 @@ class MidiControls extends ChangeNotifier {
     _outputs = ports('outputs');
   }
 
-  /// Reads which devices there are. The only one is chosen by itself.
+  /// Reads which devices there are. The only one is chosen by itself, until
+  /// "No device" was chosen.
   Future<void> look() async {
     _load();
     // Not between a question to the device and its answer.
@@ -306,7 +311,7 @@ class MidiControls extends ChangeNotifier {
     _busy = true;
     try {
       await _readPorts();
-      if (_input == null) {
+      if (_input == null && !_declined) {
         // Linux has a port that only passes on what other programs send.
         final devices = _inputs
             .where(
@@ -333,7 +338,9 @@ class MidiControls extends ChangeNotifier {
 
   void choose({required MidiPort? input}) {
     _input = input;
+    _declined = input == null;
     _on = input != null;
+    if (!_on) stopLearning();
     // Most devices have an output with the same name for their lights.
     final same = _outputs.where(
       (port) => input?.id != null && port.name == input!.name,

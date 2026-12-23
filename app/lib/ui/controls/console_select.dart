@@ -35,20 +35,23 @@ class ConsoleSelect<T> extends StatelessWidget {
     final selectedLabel =
         displayLabel ??
         options.where((o) => o.$1 == value).firstOrNull?.$2 ?? '$value';
-    return PopupMenuButton<T>(
+    final change = onChanged;
+    // A menu takes null for closed without a choice. In a record, null is a
+    // choice like any other.
+    return PopupMenuButton<(T,)>(
       tooltip: label,
-      initialValue: value,
+      initialValue: (value,),
       enabled: onChanged != null,
       popUpAnimationStyle: AnimationStyle.noAnimation,
       position: PopupMenuPosition.under,
       color: palette.chip,
       constraints: AppDesign.selectMenuConstraints,
-      onSelected: onChanged,
+      onSelected: change == null ? null : (choice) => change(choice.$1),
       itemBuilder: (_) => [
         for (final option in options)
-          CheckedPopupMenuItem<T>(
+          CheckedPopupMenuItem<(T,)>(
               height: AppDesign.controlHeight,
-              value: option.$1,
+              value: (option.$1,),
               checked: option.$1 == value,
               child: Text(option.$2,
                   style: AppDesign.type(AppDesign.controlLabel))),
