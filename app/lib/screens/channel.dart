@@ -1013,9 +1013,11 @@ class _MenuRow extends StatelessWidget {
         color: palette.mutedText,
       ),
     );
-    final picture = Opacity(
-      opacity: off ? palette.dimmed(.35) : 1,
-      child: _NavPreview(store: store, tab: tab),
+    final picture = RepaintBoundary(
+      child: Opacity(
+        opacity: off ? palette.dimmed(.35) : 1,
+        child: _NavPreview(store: store, tab: tab),
+      ),
     );
     return Semantics(
       button: true,
@@ -1305,12 +1307,14 @@ class _BottomCell extends StatelessWidget {
               ),
               const SizedBox(height: AppDesign.spaceXs),
               Expanded(
-                child: Opacity(
-                  opacity: off ? palette.dimmed(.35) : 1,
-                  child: _PhoneNavPreview(
-                    store: store,
-                    tab: tab,
-                    active: active,
+                child: RepaintBoundary(
+                  child: Opacity(
+                    opacity: off ? palette.dimmed(.35) : 1,
+                    child: _PhoneNavPreview(
+                      store: store,
+                      tab: tab,
+                      active: active,
+                    ),
                   ),
                 ),
               ),

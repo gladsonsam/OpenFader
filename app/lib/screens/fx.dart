@@ -715,8 +715,13 @@ class _CardSurface extends StatelessWidget {
         animationDuration: Duration.zero,
         color: selected ? p.selected : p.well,
         borderRadius: ConsoleSections.corners,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(onTap: onTap, child: SizedBox.expand(child: child)),
+        // The card has room around its text and its meter, so only the ink
+        // needs the corners.
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: ConsoleSections.corners,
+          child: SizedBox.expand(child: child),
+        ),
       ),
     );
   }
@@ -783,7 +788,7 @@ class _FxMeter extends StatelessWidget {
       child: Text('–', style: style),
     );
     if (source == null) return const SizedBox.shrink();
-    return ValueListenableBuilder<OutputMeterVm>(
+    return RepaintBoundary(child: ValueListenableBuilder<OutputMeterVm>(
       valueListenable: source,
       builder: (context, sample, _) {
         if (!sample.available) return unavailable();
@@ -824,7 +829,7 @@ class _FxMeter extends StatelessWidget {
           ),
         );
       },
-    );
+    ));
   }
 
   static double _meterFraction(double level) {

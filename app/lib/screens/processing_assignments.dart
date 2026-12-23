@@ -1043,7 +1043,7 @@ class _AutomixGainMeter extends StatelessWidget {
           resolveRange: () => null,
           apply: (_) {},
         ));
-    return ValueListenableBuilder<double?>(
+    return RepaintBoundary(child: ValueListenableBuilder<double?>(
       valueListenable: store.automixGain,
       builder: (context, value, _) {
         final text = readout();
@@ -1082,6 +1082,6 @@ class _AutomixGainMeter extends StatelessWidget {
                                   : palette.text)),
                     ]))));
       },
-    );
+    ));
   }
 }

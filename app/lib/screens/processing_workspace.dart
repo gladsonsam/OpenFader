@@ -226,9 +226,12 @@ class _ProcessorFrame extends StatelessWidget {
           _head(context),
           SizedBox(
             height: height,
-            child: Opacity(
-              opacity: on ? 1 : ConsolePalette.of(context).dimmed(.55),
-              child: graph,
+            // The signal moves in it many times a second.
+            child: RepaintBoundary(
+              child: Opacity(
+                opacity: on ? 1 : ConsolePalette.of(context).dimmed(.55),
+                child: graph,
+              ),
             ),
           ),
         ],

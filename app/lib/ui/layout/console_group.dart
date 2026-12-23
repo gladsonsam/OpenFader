@@ -26,6 +26,8 @@ class ConsoleGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ConsoleSections(
+    // Everything stays inside the padding, away from the corners.
+    clip: false,
     children: [
       Padding(
         // A switch or key is taller than the name and brings room of its own,

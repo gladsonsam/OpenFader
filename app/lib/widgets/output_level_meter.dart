@@ -22,7 +22,8 @@ class OutputLevelMeter extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<OutputMeterVm>(
+  Widget build(BuildContext context) => RepaintBoundary(
+      child: ValueListenableBuilder<OutputMeterVm>(
         valueListenable: meter,
         builder: (context, value, _) {
           final palette = ConsolePalette.of(context);
@@ -82,5 +83,5 @@ class OutputLevelMeter extends StatelessWidget {
             ),
           );
         },
-      );
+      ));
 }
