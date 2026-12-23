@@ -65,7 +65,8 @@ What you can do here depends on the mixer. Tap **Show snapshots** to read the li
 - A recall changes live levels and routing, also on locked strips. Protected channels stay as they are.
 - After a recall, OpenFader reads the levels and mutes back and names the strips that are not where the scene has them. It does not check every other value. If it says **Partial recall · Check levels and routing.**, check the mixer.
 - A channel that somebody mutes during a recall stays muted, and the others open. If the mixer does not confirm that a channel opened, OpenFader leaves it muted and names it.
-- **X32 and M32:** a fader that somebody moves during a recall stays where they put it. If a scene has one half of a linked pair open and the other muted, both can end up muted, and OpenFader names the channel.
+- **X Air, XR, X32 and M32:** a fader that somebody moves during a recall stays where they put it. On an X Air or XR, a muted channel whose fader still moves at the end stays muted, and OpenFader names it.
+- **X32 and M32:** if a scene has one half of a linked pair open and the other muted, both can end up muted, and OpenFader names the channel.
 - Recall safes on the mixer are separate from **Protected channels**. OpenFader does not read them.
 - Shows and local snapshots stay on this device. To keep a copy or move them to another device, use **Export backup** in **Settings**, **Backup**.
 - Scenes cannot be used while an access limit is on, because a recall could change controls you locked.

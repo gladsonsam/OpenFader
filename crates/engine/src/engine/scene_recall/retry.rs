@@ -250,7 +250,12 @@ impl Engine {
             return Ok(false);
         }
         let levels = self.scene_levels(drv, scene, None, &access.driver).await?;
+        let presses = self.recall_presses();
         Ok(start.levels.iter().all(|before| {
+            if presses.levels.taken(before.strip) {
+                // Somebody wanted that, and the recall goes on around it.
+                return true;
+            }
             let Some(now) = levels.iter().find(|now| now.strip == before.strip) else {
                 return false;
             };

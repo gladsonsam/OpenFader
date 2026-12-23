@@ -550,9 +550,7 @@ impl Engine {
         check()?;
         let drv = self.drv(&driver);
         let topo = self.driver_topology(&driver);
-        self.recall_presses()
-            .levels
-            .follow(drv.follows_hands() && !surface::checks_strips(drv.as_ref()));
+        self.recall_presses().levels.follow(drv.follows_hands());
         let kept = match protected.any() {
             true => Some(
                 self.without_protected_routes(scene, protected, drv.as_ref(), &topo)
@@ -1666,7 +1664,13 @@ impl Engine {
         self.verify_scene_link_settings(link_settings.as_ref(), &driver, &check)
             .await?;
         drv.confirm_scene_writes(&check).await?;
+        // The main fader can have crossed a hand as well.
+        fade.leave_to_hands().await.map_err(surface::incomplete)?;
         fade.finish().await.map_err(surface::incomplete)?;
+        // Clients keep the level of a hand that came after the fade.
+        out.retain(|event| {
+            !matches!(event, Event::Param { ch, field, .. } if field == "fader" && fade.by_hand(*ch))
+        });
         let glides = std::mem::take(&mut fade.glides);
         release_echoes
             .retain(|event| !matches!(event, Event::Param { ch, .. } if fade.presses.shut(*ch)));
@@ -1925,12 +1929,15 @@ struct ScopedSceneFade<'a> {
 impl ScopedSceneFade<'_> {
     /// Whether somebody moved this fader, and the recall leaves it there.
     fn by_hand(&self, strip: u16) -> bool {
-        self.positions.is_empty() && self.presses.levels.taken(strip)
+        if let Some(row) = self.positions.get(&strip) {
+            self.presses.levels.share(&row.faders);
+        }
+        self.presses.levels.taken(strip)
     }
 
     async fn set_main(&self, strip: Option<u16>, level: f32) -> anyhow::Result<()> {
         let mut turn = None;
-        if let Some(strip) = strip.filter(|_| self.positions.is_empty()) {
+        if let Some(strip) = strip {
             turn = self.presses.levels.turn(strip, level).await;
             if turn.is_none() {
                 return Ok(());
@@ -1962,10 +1969,16 @@ impl ScopedSceneFade<'_> {
         (self.check)()?;
         let position = self.positions.get(&strip.0);
         let level = match value {
-            ParamValue::Float(level) if self.positions.is_empty() => Some(level),
+            ParamValue::Float(level) => Some(level),
             _ => None,
         };
+        if let (Some(level), Some(row)) = (level, position) {
+            self.presses
+                .levels
+                .follow_step(&row.faders, row.start, level);
+        }
         let turn = match level {
+            Some(_) if self.by_hand(strip.0) => None,
             Some(level) => self.presses.levels.turn(strip.0, level).await,
             None => None,
         };
@@ -1979,7 +1992,7 @@ impl ScopedSceneFade<'_> {
                 self.presses.follow(partner);
             }
         }
-        let taken = || level.is_some() && self.presses.levels.taken(strip.0);
+        let taken = || level.is_some() && self.by_hand(strip.0);
         if position.is_some() || self.checked_buses.contains(&strip.0) {
             let written = self
                 .driver
