@@ -275,6 +275,8 @@ pub struct Engine {
     /// Serialize a key-listen receipt with client exit and epoch changes.
     /// This identifies who to ask. Only the driver can prove ownership.
     key_listen: Mutex<Option<(u64, String)>>,
+    /// Talkback and oscillator that a client turned on.
+    signals: Signals,
     /// R2 numbered scene library (slot -> scene) + current slot marker.
     /// Persisted as `scenes.json` under `data_dir` when configured, through
     /// the durable kernel (`crate::local_library`): strict whole-document
@@ -542,6 +544,7 @@ impl Engine {
             scanned_at: AtomicU64::new(0),
             link: Arc::new(RwLock::new(LinkState::default())),
             key_listen: Mutex::new(None),
+            signals: Signals::default(),
             scenes_lib: RwLock::new(scenes_lib),
             scenes_current: RwLock::new(None),
             routing_mutation: Arc::new(Mutex::new(())),

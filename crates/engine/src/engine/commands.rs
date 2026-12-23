@@ -35,6 +35,8 @@ pub(crate) use mix_copy::MixCopies;
 mod monitor_group;
 pub(crate) use monitor_group::MonitorGroups;
 mod native_library;
+mod signal;
+pub(crate) use signal::Signals;
 mod solo;
 pub(crate) use native_library::NativeRequests;
 mod mixer_name;
