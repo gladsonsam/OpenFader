@@ -11,6 +11,7 @@ import 'boot/browser_connection_gate.dart';
 import 'engine_protocol.dart';
 import 'boot/launch_screen.dart';
 import 'boot/host_transport.dart';
+import 'core/join_link.dart';
 import 'core/timings.dart';
 import 'desktop/desktop_integration.dart';
 import 'settings/prefs.dart';
@@ -26,6 +27,12 @@ Future<void> main(List<String> arguments) async {
   Timings.mark('main');
   WidgetsFlutterBinding.ensureInitialized();
   Timings.watchFrames();
+  if (!kIsWeb) {
+    WidgetsBinding.instance.addObserver(_joinLinks);
+    _joinLinks.take(
+      WidgetsBinding.instance.platformDispatcher.defaultRouteName,
+    );
+  }
   final settings = _readSettings();
   // The engine starts while the first page is drawn.
   final boot = kIsWeb ? null : BootController(settings: settings);
@@ -47,6 +54,21 @@ Future<void> main(List<String> arguments) async {
       ),
     );
   }
+}
+
+final _joinLinks = _JoinLinks();
+
+/// Keeps a join link that opened the app until the shell can ask about it.
+class _JoinLinks with WidgetsBindingObserver {
+  bool take(String route) {
+    if (!JoinLink.matches(route)) return false;
+    openedJoinLink.value = route;
+    return true;
+  }
+
+  @override
+  Future<bool> didPushRouteInformation(RouteInformation route) async =>
+      take('${route.uri}');
 }
 
 Future<void> _readSettings() async {

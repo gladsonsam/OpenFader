@@ -1,6 +1,8 @@
 import 'host_transport.dart';
 
 /// Local desktop administration is unavailable to browser clients.
+String get hostComputerName => '';
+
 abstract class DesktopHost implements HostTransport {
   String get instanceId;
   static Future<void> shutdownExisting() async {}

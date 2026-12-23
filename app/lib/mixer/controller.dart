@@ -194,6 +194,9 @@ class MixerController extends ChangeNotifier {
     readoutFocus.value = (key: ch.key, control: control);
   }
 
+  /// Back to the selected strip. A musician's mix has a focus of its own.
+  void focusSelected() => readoutFocus.value = _noFocus;
+
   static const MixerReadoutFocus _noFocus = (
     key: null,
     control: MixerReadoutControl.volume,

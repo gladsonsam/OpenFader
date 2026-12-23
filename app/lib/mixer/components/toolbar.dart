@@ -933,7 +933,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
     if (ch.master && control == MixerReadoutControl.volume) {
       return ValueListenableBuilder<int>(
         valueListenable: controller.store.controlReadyNote(-1),
-        builder: (context, ready, _) => ready & 1 == 0
+        builder: (context, ready, _) => ready & 17 == 0
             ? _value(context, '-', enabled: false)
             : _liveValue(context, ch),
       );

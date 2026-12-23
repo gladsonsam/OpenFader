@@ -367,13 +367,7 @@ class MixerToggle extends StatelessWidget {
               top: math.max(0, above - lock / 2),
               left: 0,
               child: IgnorePointer(
-                  child: DecoratedBox(
-                      decoration: BoxDecoration(
-                          color: p.text, shape: BoxShape.circle),
-                      child: SizedBox.square(
-                          dimension: lock,
-                          child: Icon(Icons.lock,
-                              size: dot, color: p.background))))),
+                  child: const MixerLockMark())),
         if (mutedBy != null)
           Positioned(
               top: math.max(0, above - dot / 2),
@@ -385,5 +379,22 @@ class MixerToggle extends StatelessWidget {
                           shape: BoxShape.circle),
                       child: const SizedBox.square(dimension: dot)))),
       ]);
+  }
+}
+
+/// The small lock on a control that shows its value but cannot be moved.
+class MixerLockMark extends StatelessWidget {
+  const MixerLockMark({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(color: p.text, shape: BoxShape.circle),
+      child: SizedBox.square(
+        dimension: AppDesign.spaceMd,
+        child: Icon(Icons.lock, size: AppDesign.spaceSm, color: p.background),
+      ),
+    );
   }
 }
