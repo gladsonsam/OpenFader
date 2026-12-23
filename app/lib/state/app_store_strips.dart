@@ -216,13 +216,21 @@ mixin _AppStoreStrips on _AppStoreContext {
         engine.supportedParams.contains(level.replaceFirst('_level', '_on'));
   }
 
+  /// Whether Mute on the strip acts on the send. In a mix without its own mute
+  /// it is the one of the channel.
+  bool _mutesSend(int ch) => sendsOnFaders && surfaceMuteOffered(ch);
+
+  /// Whether this client may use the mute on the strip.
+  bool muteOpen(int ch) =>
+      ch >= 0 && _mutesSend(ch) || !controlLocked(ch, 'mute');
+
   int _controlReady(int ch) => ch < 0
       ? ((masterControlKnown('fader') ? 1 : 0) |
           (masterControlKnown('mute') ? 2 : 0) |
           (_masterSoloReady ? 8 : 0) |
           (_masterFaderReadable ? 16 : 0))
       : (canEditMixerFader(ch) ? 1 : 0) |
-          ((sendsOnFaders
+          ((_mutesSend(ch)
                   ? _surfaceMute(ch, _mixerSendLevel(ch)) != null
                   : canEditControl(ch, 'mute'))
               ? 2
@@ -1341,7 +1349,7 @@ mixin _AppStoreStrips on _AppStoreContext {
         if (s.ch == ch) m = s.muted;
       }
       return ValueNotifier(
-        sendsOnFaders
+        _mutesSend(ch)
             ? _surfaceMute(ch, _mixerSendLevel(ch)) ?? false
             : _stripMuteValue(ch, m),
       );
@@ -1365,7 +1373,7 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   bool muteConfirmed(int ch) {
     final field =
-        (sendsOnFaders ? _mixerSendLevel(ch) : null)?.replaceFirst(
+        (_mutesSend(ch) ? _mixerSendLevel(ch) : null)?.replaceFirst(
           '_level',
           '_on',
         ) ??
@@ -1422,7 +1430,7 @@ mixin _AppStoreStrips on _AppStoreContext {
         f.value = uiFader;
       }
       final m = _muteNotes[ch]!;
-      final muted = sendsOnFaders
+      final muted = _mutesSend(ch)
           ? _surfaceMute(ch, _mixerSendLevel(ch)) ?? false
           : _stripMuteValue(ch, s.muted);
       if (m.value != muted) m.value = muted;
@@ -1866,7 +1874,7 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   void setMute(int ch, bool muted, {bool Function()? guard}) {
     if (guard?.call() == false) return;
-    if (sendsOnFaders) {
+    if (_mutesSend(ch)) {
       _writeSurfaceMute(ch, muted, guard: guard);
       return;
     }

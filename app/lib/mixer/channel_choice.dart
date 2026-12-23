@@ -294,8 +294,8 @@ class ChannelChoice extends ChangeNotifier {
   /// Why the mutes cannot be used, or null.
   String? get muteReason => channels.isEmpty
       ? 'Choose channels first'
-      : channels.any((c) => !_store.surfaceMuteOffered(c.channel!))
-      ? 'No send mute on this mixer'
+      : channels.any((c) => !_store.muteOpen(c.channel!))
+      ? 'Mute is not open to you'
       : null;
   bool get allMuted {
     final chosen = channels;
