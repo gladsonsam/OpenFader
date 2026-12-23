@@ -44,13 +44,29 @@ struct State {
     leaving: Vec<Muted>,
     /// Somebody presses one of `leaving` and waits.
     hurried: bool,
+    /// Strips that somebody muted and that a released mute group may open.
+    held: Option<BTreeSet<u16>>,
 }
 
 impl State {
     fn stays(&self, which: Muted) -> bool {
         self.hands.contains(&which)
             || self.reported.contains(&which)
-            || matches!(which, Muted::Strip(strip) if self.left.contains(&strip))
+            || matches!(which, Muted::Strip(strip) if self.left.contains(&strip) || self.holds(strip))
+    }
+
+    fn by_hand(&self, which: Muted) -> bool {
+        self.hands.contains(&which) || self.reported.contains(&which)
+    }
+
+    fn holds(&self, strip: u16) -> bool {
+        self.held.as_ref().is_some_and(|held| held.contains(&strip))
+    }
+
+    fn hold(&mut self, which: Muted) {
+        if let (Some(held), Muted::Strip(strip)) = (&mut self.held, which) {
+            held.insert(strip);
+        }
     }
 }
 
@@ -123,12 +139,16 @@ impl Presses {
             for &one in which {
                 if muted {
                     state.hands.insert(one);
+                    state.hold(one);
                     continue;
                 }
                 state.hands.remove(&one);
                 state.reported.remove(&one);
                 if let Muted::Strip(strip) = one {
                     state.left.remove(&strip);
+                    if let Some(held) = &mut state.held {
+                        held.remove(&strip);
+                    }
                 }
             }
             let wait = which.iter().any(|one| state.leaving.contains(one));
@@ -154,6 +174,7 @@ impl Presses {
             let known = state.open.contains(&strip) || state.reached.contains(&strip);
             if muted && (known || was_open) {
                 state.reported.insert(which);
+                state.hold(which);
             } else if !muted {
                 state.open.insert(strip);
                 state.reported.remove(&which);
@@ -179,6 +200,7 @@ impl Presses {
         state.shut.insert(strip, Instant::now());
         if state.open.contains(&strip) {
             state.reported.insert(Muted::Strip(strip));
+            state.hold(Muted::Strip(strip));
         }
     }
 
@@ -219,9 +241,61 @@ impl Presses {
 
     /// Whether somebody muted this strip.
     pub(super) fn by_hand(&self, strip: u16) -> bool {
-        let state = self.state.lock().unwrap();
-        let which = Muted::Strip(strip);
-        state.hands.contains(&which) || state.reported.contains(&which)
+        self.state.lock().unwrap().by_hand(Muted::Strip(strip))
+    }
+
+    /// Mute groups are released from now on. Returns the strips that somebody
+    /// muted so far. Each that is still muted needs a `hold`. An attempt that
+    /// failed before its groups were done has left its strips here.
+    pub(super) fn begin_hold(&self) -> Vec<u16> {
+        let mut state = self.state.lock().unwrap();
+        state.held.get_or_insert_with(BTreeSet::new);
+        let strips: BTreeSet<u16> = state
+            .hands
+            .iter()
+            .chain(&state.reported)
+            .filter_map(|which| match which {
+                Muted::Strip(strip) => Some(*strip),
+                Muted::Group(_) => None,
+            })
+            .collect();
+        strips.into_iter().collect()
+    }
+
+    pub(super) fn hold(&self, strip: u16) {
+        let mut state = self.state.lock().unwrap();
+        if state.by_hand(Muted::Strip(strip)) {
+            state.hold(Muted::Strip(strip));
+        }
+    }
+
+    pub(super) fn held(&self) -> BTreeSet<u16> {
+        self.state.lock().unwrap().held.clone().unwrap_or_default()
+    }
+
+    /// The groups are set. The held strips stay muted: the reports of what
+    /// the groups opened say nothing about a hand.
+    fn held_again(&self) {
+        let mut state = self.state.lock().unwrap();
+        for strip in state.held.take().unwrap_or_default() {
+            state.reported.insert(Muted::Strip(strip));
+        }
+    }
+
+    /// Permission to mute a held strip again, unless somebody opened it.
+    async fn turn_back(&self, strip: u16) -> Option<Turn<'_>> {
+        let opening = self.opening.lock().await;
+        let mut state = self.state.lock().unwrap();
+        if !state.holds(strip) {
+            return None;
+        }
+        state.leaving = vec![Muted::Strip(strip)];
+        state.hurried = false;
+        drop(state);
+        Some(Turn {
+            presses: self,
+            _opening: opening,
+        })
     }
 
     /// Whether this strip is still closed, as far as anybody knows.
@@ -275,6 +349,13 @@ impl Presses {
         }
         state.shut.insert(strip, Instant::now());
     }
+}
+
+fn unmuted(strip: u16, why: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "snapshot recall incomplete: strip {} was muted during the recall, a mute group opened it, and it could not be muted again: {why}; mixer may be partly changed",
+        usize::from(strip) + 1
+    )
 }
 
 /// Whether a write that failed can have reached the mixer.
@@ -362,6 +443,67 @@ impl ScopedSceneFade<'_> {
 }
 
 impl Engine {
+    /// A released mute group can open its members. Mute those again that
+    /// somebody muted during the recall, once, and read them back.
+    pub(super) async fn mute_held_again(
+        &self,
+        drv: &dyn DynDriver,
+        check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
+        out: &mut Vec<Event>,
+    ) -> anyhow::Result<()> {
+        let presses = self.recall_presses();
+        let mut done = BTreeSet::new();
+        for wait in [0, 20, 100] {
+            if presses.held().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            let left: Vec<u16> = presses.held().difference(&done).copied().collect();
+            for index in left {
+                check(&[])?;
+                let strip = StripId(index);
+                if drv.get_mute(strip).await? {
+                    continue;
+                }
+                done.insert(index);
+                let Some(turn) = presses.turn_back(index).await else {
+                    continue;
+                };
+                let context = BTreeMap::new();
+                let mute = ParamValue::Bool(true);
+                let write = drv.set_param_guarded_checked(strip, "mute", mute, &context, check);
+                let written = turn.run(write, sends_packets(drv)).await;
+                drop(turn);
+                // Somebody pressed it meanwhile, and that comes after this.
+                let Some(written) = written else { continue };
+                written.map_err(|error| unmuted(index, &error.to_string()))?;
+                let mut muted = false;
+                for wait in [0, 20, 100] {
+                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                    muted = drv.get_mute(strip).await?;
+                    if muted || !presses.held().contains(&index) {
+                        break;
+                    }
+                }
+                if !presses.held().contains(&index) {
+                    continue;
+                }
+                anyhow::ensure!(muted, unmuted(index, "the mixer did not confirm it"));
+                self.evict_param_unless_fresh(strip, "mute", Instant::now());
+                out.push(Event::Param {
+                    ch: index,
+                    field: "mute".into(),
+                    value: json!(true),
+                    by: None,
+                    key: self.active_strip_key(index),
+                    authority: Some("verified".into()),
+                });
+            }
+        }
+        presses.held_again();
+        Ok(())
+    }
+
     /// A recall begins. Mutes pressed from now on win over its scene.
     pub(in crate::engine) fn begin_presses(&self) {
         *self.presses.lock().unwrap() = Some(Arc::default());

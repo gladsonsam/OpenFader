@@ -1756,6 +1756,14 @@ impl Engine {
         }
         if scope.is_none_or(|sc| sc.allows_global("mute_groups")) {
             let presses = self.recall_presses();
+            let releases = groups.masters.iter().any(|muted| !muted);
+            if releases {
+                for strip in presses.begin_hold() {
+                    if drv.get_mute(StripId(strip)).await? {
+                        presses.hold(strip);
+                    }
+                }
+            }
             for (group, &muted) in groups.masters.iter().enumerate() {
                 check(&[])?;
                 // A group that somebody muted during the recall stays muted.
@@ -1786,6 +1794,9 @@ impl Engine {
                     muted,
                     key: Some(format!("mgroup/{:02}", group + 1)),
                 });
+            }
+            if releases {
+                self.mute_held_again(drv, check, out).await?;
             }
         }
         Ok(())
