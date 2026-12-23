@@ -600,6 +600,7 @@ Future<bool> showMixerPages(
   MixerController controller,
 ) async {
   var fresh = false;
+  String? held;
   final chosen = await showAnchoredPopover<bool>(
     anchor,
     (popup) => ListenableBuilder(
@@ -615,14 +616,21 @@ Future<bool> showMixerPages(
                 Navigator.pop(popup, false);
               },
             },
-            child: _PageTile(
-              controller,
-              page,
-              selected: key == controller.selectionKey,
-              onTap: () {
-                controller.openPage(key);
+            child: HoldToEdit(
+              controller: controller,
+              onEdit: () {
+                held = key;
                 Navigator.pop(popup, true);
               },
+              child: _PageTile(
+                controller,
+                page,
+                selected: key == controller.selectionKey,
+                onTap: () {
+                  controller.openPage(key);
+                  Navigator.pop(popup, true);
+                },
+              ),
             ),
           ),
         if (controller.canEditLayout)
@@ -641,6 +649,9 @@ Future<bool> showMixerPages(
     ),
   );
   if (fresh && controller.canEditLayout) controller.edit.beginNewPage();
+  if (held case final key? when controller.canHoldToEdit) {
+    unawaited(controller.edit.beginAtPage(key));
+  }
   return chosen ?? false;
 }
 

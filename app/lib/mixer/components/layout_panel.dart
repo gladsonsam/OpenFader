@@ -18,6 +18,7 @@ import '../surface_layout.dart';
 import 'banks.dart' show showMixerGroupMembership, showMixerMuteGroups;
 import 'bar_keys.dart';
 import 'custom_button.dart';
+import 'hold_to_edit.dart';
 import 'layout_gestures.dart';
 import 'layout_pictures.dart';
 import 'nameplate.dart';
