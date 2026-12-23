@@ -10,6 +10,8 @@ type Place = (u8, u16, u16);
 pub(super) struct KnownFrames {
     info: Option<Event>,
     frames: BTreeMap<Place, (Instant, Event)>,
+    /// The end of the load, once everything was read.
+    loaded: Option<Event>,
 }
 
 const ROUTING: Place = (6, 0, 0);
@@ -34,8 +36,16 @@ impl KnownFrames {
         let now = Instant::now();
         match event {
             // Clients forget their controls here too.
-            Event::SyncEpoch { .. } | Event::NativeControlsInvalidated { .. } => {
-                *self = Self::default();
+            Event::SyncEpoch { .. } => *self = Self::default(),
+            Event::NativeControlsInvalidated { .. } => {
+                let loaded = self.loaded.take();
+                *self = Self {
+                    loaded,
+                    ..Self::default()
+                };
+            }
+            Event::LoadProgress { stage, .. } => {
+                self.loaded = (stage == "done").then(|| event.clone());
             }
             Event::Info { .. } => self.info = Some(event.clone()),
             Event::Master {
@@ -129,6 +139,11 @@ impl Engine {
                 .map(|(_, (_, event))| event.clone())
                 .collect(),
         )
+    }
+
+    /// Tells a joining device that nothing is still to come.
+    pub(super) fn known_load(&self) -> Option<Event> {
+        self.known_frames.lock().unwrap().loaded.clone()
     }
 
     /// Read the same parts from the mixer after a device joined, and tell
