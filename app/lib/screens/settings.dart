@@ -599,7 +599,8 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       children: [
         _topbar(
           title: widget.displayOnly ? 'Settings' : s.label,
-          showBack: true,
+          // There is only one page, and it has a key to close it.
+          showBack: !widget.displayOnly,
         ),
         Expanded(child: _detailScroll(s, wide: false)),
       ],
@@ -671,6 +672,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             _DisplayPreferences(
               store: widget.store,
               prefs: widget.store.prefs,
+              ownMix: true,
             ),
           SettingsSection.appearance => _AppearanceDetail(
             desktop: widget.desktop,

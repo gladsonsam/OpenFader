@@ -22,8 +22,12 @@ class _DisplayPreferences extends StatelessWidget {
     required this.store,
     required this.prefs,
     this.desktop,
+    this.ownMix = false,
   });
   final DesktopIntegration? desktop;
+
+  /// Only what does something in a mix of one's own.
+  final bool ownMix;
   final SettingsStore store;
   final PrefsService prefs;
 
@@ -119,43 +123,44 @@ class _DisplayPreferences extends StatelessWidget {
             ),
           ],
         ),
-        _Section(
-          title: 'Touching a channel name',
-          children: [
-            for (final (label, value, unused, set) in [
-              (
-                'Tap',
-                prefs.nameGestures.tap,
-                NameAction.none,
-                prefs.setNameTap,
-              ),
-              (
-                'Double tap',
-                prefs.nameGestures.doubleTap,
-                NameAction.select,
-                prefs.setNameDoubleTap,
-              ),
-              (
-                'Hold',
-                prefs.nameGestures.hold,
-                NameAction.select,
-                prefs.setNameHold,
-              ),
-            ])
-              _PrefRow(
-                label: label,
-                trailing: _Select(
-                  label: '$label on a channel name',
-                  value: value.name,
-                  options: [
-                    for (final action in NameAction.values)
-                      if (action != unused) (action.name, action.label),
-                  ],
-                  onChanged: set,
+        if (!ownMix)
+          _Section(
+            title: 'Touching a channel name',
+            children: [
+              for (final (label, value, unused, set) in [
+                (
+                  'Tap',
+                  prefs.nameGestures.tap,
+                  NameAction.none,
+                  prefs.setNameTap,
                 ),
-              ),
-          ],
-        ),
+                (
+                  'Double tap',
+                  prefs.nameGestures.doubleTap,
+                  NameAction.select,
+                  prefs.setNameDoubleTap,
+                ),
+                (
+                  'Hold',
+                  prefs.nameGestures.hold,
+                  NameAction.select,
+                  prefs.setNameHold,
+                ),
+              ])
+                _PrefRow(
+                  label: label,
+                  trailing: _Select(
+                    label: '$label on a channel name',
+                    value: value.name,
+                    options: [
+                      for (final action in NameAction.values)
+                        if (action != unused) (action.name, action.label),
+                    ],
+                    onChanged: set,
+                  ),
+                ),
+            ],
+          ),
         _Section(
           title: 'Interaction',
           children: [
@@ -170,34 +175,36 @@ class _DisplayPreferences extends StatelessWidget {
                 },
               ),
             ),
-            _PrefRow(
-              label: 'Select on fader touch',
-              desc: 'Selects the channel you move',
-              trailing: _Toggle(
+            if (!ownMix) ...[
+              _PrefRow(
                 label: 'Select on fader touch',
-                value: prefs.selectOnFaderTouch,
-                onChanged: prefs.setSelectOnFaderTouch,
+                desc: 'Selects the channel you move',
+                trailing: _Toggle(
+                  label: 'Select on fader touch',
+                  value: prefs.selectOnFaderTouch,
+                  onChanged: prefs.setSelectOnFaderTouch,
+                ),
               ),
-            ),
-            _PrefRow(
-              label: 'Follow last solo',
-              desc: 'Selects the channel you solo',
-              trailing: _Toggle(
+              _PrefRow(
                 label: 'Follow last solo',
-                value: prefs.followLastSolo,
-                onChanged: prefs.setFollowLastSolo,
+                desc: 'Selects the channel you solo',
+                trailing: _Toggle(
+                  label: 'Follow last solo',
+                  value: prefs.followLastSolo,
+                  onChanged: prefs.setFollowLastSolo,
+                ),
               ),
-            ),
-            _PrefRow(
-              label: 'Same channel on devices',
-              desc: 'Where this is also on',
-              trailing: _Toggle(
+              _PrefRow(
                 label: 'Same channel on devices',
-                value: prefs.followSelection,
-                onChanged: prefs.setFollowSelection,
+                desc: 'Where this is also on',
+                trailing: _Toggle(
+                  label: 'Same channel on devices',
+                  value: prefs.followSelection,
+                  onChanged: prefs.setFollowSelection,
+                ),
               ),
-            ),
-            if (soloScope != null)
+            ],
+            if (soloScope != null && !ownMix)
               _PrefRow(
                 label: 'Exclusive solo',
                 desc: 'Unlinked inputs and returns',
