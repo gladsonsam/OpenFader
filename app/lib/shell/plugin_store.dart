@@ -6,6 +6,7 @@ import '../boot/host_transport.dart';
 import '../core/plugin_rack.dart';
 import '../core/plugin_store.dart';
 import '../screens/recorder.dart' show RecorderStore;
+import 'live_insert_store.dart';
 
 /// Reads and changes the plugins on the audio host, over the connection of
 /// the recorder. It owns no timer: the loop of the shell calls [tick].
@@ -13,6 +14,8 @@ class ShellPluginStore extends PluginStore {
   ShellPluginStore(this._host, this._recorder);
   final HostTransport _host;
   final RecorderStore _recorder;
+  @override
+  late final ShellLiveInserts inserts = ShellLiveInserts(_host, _recorder);
 
   /// While a plugin screen is open, and otherwise.
   static const _often = Duration(milliseconds: 400);
@@ -45,6 +48,8 @@ class ShellPluginStore extends PluginStore {
 
   @override
   bool get local => _host.supportsAdministration;
+  @override
+  bool get mayChange => _recorder.canOperate;
 
   @override
   PluginRack get rack => _rack;
@@ -60,6 +65,7 @@ class ShellPluginStore extends PluginStore {
 
   void tick() {
     if (_disposed) return;
+    inserts.tick(watched: _watching.isNotEmpty);
     _settle();
     if (_reading) return;
     final wait = _watching.isEmpty ? _seldom : _often;
@@ -235,6 +241,12 @@ class ShellPluginStore extends PluginStore {
     if (_recorder.pending) {
       throw const PluginFailure('The recorder is busy. Try again in a moment.');
     }
+    // The host would end them without asking.
+    if (scope.take != null && await inserts.check()) {
+      throw const PluginFailure(
+        'Live inserts are on. Turn them off before you open these plugins.',
+      );
+    }
     await _load(scope);
   }
 
@@ -325,6 +337,7 @@ class ShellPluginStore extends PluginStore {
   @override
   void dispose() {
     _disposed = true;
+    inserts.dispose();
     _open.clear();
     _watching.clear();
     super.dispose();

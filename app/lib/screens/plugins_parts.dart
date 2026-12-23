@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/live_inserts.dart';
 import '../core/plugin_access.dart';
 import '../core/plugin_rack.dart';
 import '../core/plugin_store.dart';
@@ -47,10 +48,14 @@ class PluginDialog extends StatelessWidget {
   final String? detail;
   final Widget child;
   final List<Widget> actions;
+
+  /// What is on stays in sight above everything else.
+  final LiveInserts inserts;
   const PluginDialog({
     super.key,
     required this.title,
     required this.child,
+    required this.inserts,
     this.detail,
     this.actions = const [],
   });
@@ -66,13 +71,78 @@ class PluginDialog extends StatelessWidget {
       maxWidth: _width,
       scrollable: false,
       insetPadding: narrow ? const EdgeInsets.all(AppDesign.spaceMd) : null,
-      content: SizedBox(width: double.maxFinite, height: _height, child: child),
+      content: SizedBox(
+        width: double.maxFinite,
+        height: _height,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            LiveInsertBar(inserts: inserts),
+            Expanded(child: child),
+          ],
+        ),
+      ),
       actions: [
         ...actions,
         ConsoleKey(label: 'Close', onPressed: () => Navigator.pop(context)),
       ],
     );
   }
+}
+
+/// Turns every live insert off, for as long as one is on or starting. Nothing
+/// disables it. It also says why they ended when nobody turned them off.
+class LiveInsertBar extends StatelessWidget {
+  final LiveInserts inserts;
+  const LiveInsertBar({super.key, required this.inserts});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: inserts,
+    builder: (context, _) {
+      final state = inserts.state;
+      if (!inserts.active) {
+        final error = state?.error;
+        return error == null
+            ? const SizedBox.shrink()
+            : PluginNote(title: 'Live inserts ended', text: error);
+      }
+      final on = state?.inserts.where((insert) => insert.on).length ?? 0;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
+        child: Row(
+          spacing: AppDesign.spaceSm,
+          children: [
+            Icon(
+              Icons.volume_up_outlined,
+              size: AppDesign.iconSize,
+              color: consoleTextColor(context, ConsoleTextTone.warning),
+            ),
+            Expanded(
+              child: ConsoleText(
+                on == 0
+                    ? 'A live insert may be starting'
+                    : on == 1
+                    ? '1 live insert is on'
+                    : '$on live inserts are on',
+                role: ConsoleTextRole.controlLabel,
+                weight: FontWeight.w600,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            ConsoleKey(
+              label: 'All off',
+              semanticLabel: 'Turn all live inserts off',
+              tone: ConsoleKeyTone.danger,
+              on: true,
+              onPressed: () => changePlugins(context, inserts.allOff),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 /// A name with a line of facts under it, each cut off where it is too long.
@@ -358,6 +428,10 @@ class _PluginScopeGateState extends State<PluginScopeGate> {
 
   Future<void> _load() async {
     if (!mounted) return;
+    if (!widget.store.mayChange) {
+      setState(() => _loading = null);
+      return;
+    }
     final scope = widget.target.scope;
     setState(() {
       _loading = scope;
@@ -404,12 +478,14 @@ class _PluginScopeGateState extends State<PluginScopeGate> {
           detail: _error ?? 'The plugins of something else were loaded since.',
           icon: Icons.extension_outlined,
           framed: false,
-          action: ConsoleKey(
-            label: 'Load plugins',
-            tone: ConsoleKeyTone.accent,
-            on: true,
-            onPressed: _load,
-          ),
+          action: !store.mayChange
+              ? null
+              : ConsoleKey(
+                  label: 'Load plugins',
+                  tone: ConsoleKeyTone.accent,
+                  on: true,
+                  onPressed: _load,
+                ),
         );
       }
       final problem = store.problem ?? store.rack.problem;

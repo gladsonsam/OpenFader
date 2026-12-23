@@ -173,6 +173,7 @@ class _PluginPresetsState extends State<_PluginPresets> {
     builder: (context, _) => PluginDialog(
       title: widget.title,
       detail: widget.detail,
+      inserts: widget.store.inserts,
       actions: [
         ConsoleKey(
           label: 'Save preset',

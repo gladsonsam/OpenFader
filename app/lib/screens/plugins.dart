@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/live_inserts.dart';
 import '../core/plugin_access.dart';
 import '../core/plugin_rack.dart';
 import '../core/plugin_store.dart';
@@ -74,25 +75,36 @@ class _PluginsViewState extends State<PluginsView> {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.all(AppDesign.spaceMd),
-    child: PluginScopeGate(
-      store: store,
-      target: widget.target,
-      builder: (_) => LayoutBuilder(
-        builder: (context, box) {
-          final wide = box.maxWidth >= AppDesign.settingsSidebarBreakpoint;
-          return ListenableBuilder(
-            listenable: store,
-            builder: (context, _) => Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _head(),
-                const SizedBox(height: AppDesign.spaceSm),
-                Expanded(child: wide ? _both() : _channels(wide: false)),
-              ],
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LiveInsertBar(inserts: store.inserts),
+        Expanded(
+          child: PluginScopeGate(
+            store: store,
+            target: widget.target,
+            builder: (_) => LayoutBuilder(
+              builder: (context, box) {
+                // Who may only look has nothing to open.
+                final wide =
+                    store.mayChange &&
+                    box.maxWidth >= AppDesign.settingsSidebarBreakpoint;
+                return ListenableBuilder(
+                  listenable: Listenable.merge([store, store.inserts]),
+                  builder: (context, _) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _head(),
+                      const SizedBox(height: AppDesign.spaceSm),
+                      Expanded(child: wide ? _both() : _channels(wide: false)),
+                    ],
+                  ),
+                );
+              },
             ),
-          );
-        },
-      ),
+          ),
+        ),
+      ],
     ),
   );
 
@@ -107,6 +119,7 @@ class _PluginsViewState extends State<PluginsView> {
               : 'Added delay ${rack.delayMs < .05 ? '0' : rack.delayMs.toStringAsFixed(1)} ms, '
                     '${pluginLoad(rack.load)}',
         );
+        if (!store.mayChange) return title;
         final keys = Row(
           mainAxisSize: MainAxisSize.min,
           spacing: AppDesign.spaceSm,
@@ -202,13 +215,23 @@ class _PluginsViewState extends State<PluginsView> {
             target: widget.target,
             channel: channel,
             chain: store.rack.chainOn(channel),
+            inserts: widget.target.scope.take == null
+                ? store.inserts.state
+                : null,
             selected: channel == shown,
-            onTap: () {
-              setState(() => _channel = channel);
-              if (!wide) {
-                showPluginChain(this.context, store, widget.target, channel);
-              }
-            },
+            onTap: !store.mayChange
+                ? null
+                : () {
+                    setState(() => _channel = channel);
+                    if (!wide) {
+                      showPluginChain(
+                        this.context,
+                        store,
+                        widget.target,
+                        channel,
+                      );
+                    }
+                  },
           );
         },
       ),
@@ -220,13 +243,15 @@ class _ChannelRow extends StatelessWidget {
   final PluginTarget target;
   final int channel;
   final PluginChain? chain;
+  final LiveInsertState? inserts;
   final bool selected;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   const _ChannelRow({
     super.key,
     required this.target,
     required this.channel,
     required this.chain,
+    required this.inserts,
     required this.selected,
     required this.onTap,
   });
@@ -238,7 +263,16 @@ class _ChannelRow extends StatelessWidget {
     final name = channels.map(target.nameOf).join(' and ');
     final number = channels.map((channel) => channel + 1).join('+');
     final filled = chain != null && chain.slots.isNotEmpty;
-    final mark = chain == null ? null : pluginMark(chain);
+    final live = [for (final channel in channels) ?inserts?.on(channel)];
+    final outputs = [
+      for (final insert in live)
+        if (insert.on) insert.output + 1,
+    ];
+    final mark = live.any((insert) => !insert.on)
+        ? 'Live insert ended'
+        : chain == null
+        ? null
+        : pluginMark(chain);
     final plugins = [
       if (mark != null)
         mark
@@ -251,13 +285,16 @@ class _ChannelRow extends StatelessWidget {
       else
         'No plugins',
     ].join(': ');
+    final detail = outputs.isEmpty
+        ? plugins
+        : 'Live on output ${outputs.join(' and ')}. $plugins';
     final delay = filled ? pluginDelay(chain.delayMs) : null;
     final load = filled ? pluginLoad(chain.load) : null;
     final tone = mark == null ? ConsoleTextTone.muted : ConsoleTextTone.warning;
     return Semantics(
-      button: true,
+      button: onTap != null,
       selected: selected,
-      label: ['$number, $name', plugins, ?delay, ?load].join('. '),
+      label: ['$number, $name', detail, ?delay, ?load].join('. '),
       excludeSemantics: true,
       onTap: onTap,
       child: PluginRow(
@@ -279,7 +316,7 @@ class _ChannelRow extends StatelessWidget {
             Expanded(
               child: PluginTitle(
                 title: name,
-                detail: plugins,
+                detail: detail,
                 role: ConsoleTextRole.controlLabel,
                 tone: tone,
               ),

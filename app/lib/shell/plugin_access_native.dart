@@ -32,8 +32,7 @@ class _Plugins implements PluginAccess {
   final RecorderStore _recorder;
 
   @override
-  bool get available =>
-      _store.rack.available && (_store.local || _recorder.canOperate);
+  bool get available => _store.rack.available;
 
   @override
   void tick() => _store.tick();
@@ -50,7 +49,7 @@ class _Plugins implements PluginAccess {
 
   @override
   int? trackOf(Map recorder, List<Map> takes, int strip) {
-    if (!available) return null;
+    if (!available || !_recorder.canOperate) return null;
     final strips = recorder['capture_strip_ids'];
     if (strips is! List) return null;
     final lane = strips.indexWhere(

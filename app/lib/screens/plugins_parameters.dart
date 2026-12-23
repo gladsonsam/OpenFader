@@ -70,6 +70,7 @@ class _PluginParametersState extends State<PluginParameters> {
         title: widget.slot.plugin.name,
         detail: '${widget.place}, ${widget.slot.plugin.detail}',
         actions: [PluginHistoryKeys(store: widget.store)],
+        inserts: widget.store.inserts,
         child: slot == null
             ? const ConsoleStatus(
                 label: 'This plugin is no longer in the chain',

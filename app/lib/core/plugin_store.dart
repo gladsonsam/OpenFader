@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import 'live_inserts.dart';
 import 'plugin_rack.dart';
 
 /// Why something was not done, as a sentence for the operator.
@@ -24,6 +25,11 @@ abstract class PluginStore extends ChangeNotifier {
   /// The plugins run on this computer. From another one there are no plugin
   /// windows and no search for plugins.
   bool get local;
+
+  /// False for a client that may only look, and turn all live inserts off.
+  bool get mayChange;
+
+  LiveInserts get inserts;
 
   /// A screen that shows the rack is open, until [unwatch] for the same owner.
   /// The plugins of its [scope] stay loaded that long, unless a take is played.

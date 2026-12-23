@@ -4,6 +4,7 @@ import '../core/plugin_access.dart';
 import '../core/plugin_rack.dart';
 import '../core/plugin_store.dart';
 import '../ui/console.dart';
+import 'live_insert.dart';
 import 'plugins_add.dart';
 import 'plugins_parameters.dart';
 import 'plugins_parts.dart';
@@ -21,6 +22,7 @@ Future<void> showPluginChain(
     title: 'Plugins',
     detail: target.title,
     actions: [PluginHistoryKeys(store: store)],
+    inserts: store.inserts,
     child: PluginScopeGate(
       store: store,
       target: target,
@@ -119,7 +121,7 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: store,
+    listenable: Listenable.merge([store, store.inserts]),
     builder: (context, _) {
       final chain = _chain;
       final order = _order;
@@ -129,11 +131,21 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
           (a, b) => order.indexOf(a.id).compareTo(order.indexOf(b.id)),
         );
       }
-      return Column(
+      final inputs = chain?.channels ?? [widget.channel];
+      final live = widget.target.scope.take == null
+          ? store.inserts.state
+          : null;
+      final page = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _head(chain),
           const SizedBox(height: AppDesign.spaceSm),
+          if (live != null)
+            LiveInsertPanel(
+              store: store,
+              target: widget.target,
+              inputs: inputs,
+            ),
           if (chain != null) ?_trouble(chain),
           Expanded(
             child: slots.isEmpty
@@ -153,6 +165,17 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
           const SizedBox(height: AppDesign.spaceSm),
           _keys(chain),
         ],
+      );
+      // Where all of it does not fit, the page scrolls as a whole.
+      final shown = inputs.where((input) => live?.on(input) != null).length;
+      final notes = chain == null || _trouble(chain) == null ? 0 : 1;
+      final least = AppDesign.touchTarget * (8 + 3 * (shown + notes));
+      return LayoutBuilder(
+        builder: (context, box) => box.maxHeight >= least
+            ? page
+            : SingleChildScrollView(
+                child: SizedBox(height: least, child: page),
+              ),
       );
     },
   );

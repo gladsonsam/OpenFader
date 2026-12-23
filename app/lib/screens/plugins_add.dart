@@ -96,6 +96,7 @@ class _PluginCatalogState extends State<_PluginCatalog> {
       return PluginDialog(
         title: widget.channel == null ? 'Installed plugins' : 'Add plugin',
         detail: widget.place,
+        inserts: widget.store.inserts,
         actions: [
           if (widget.store.local)
             ConsoleKey(
