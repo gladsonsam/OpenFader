@@ -1143,11 +1143,6 @@ class _MixerPageState extends State<MixerPage> {
                           controller: _scroll,
                           scrollDirection: Axis.horizontal,
                           itemExtent: stripWidth,
-                          // One strip ahead is enough to scroll into. More
-                          // are built for nothing when the page changes.
-                          scrollCacheExtent: editing
-                              ? null
-                              : ScrollCacheExtent.pixels(stripWidth),
                           itemCount: channels.length,
                           findChildIndexCallback: !editing
                               ? null
