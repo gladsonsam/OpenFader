@@ -63,6 +63,15 @@ pub trait DynDriver: Send + Sync {
     ) -> anyhow::Result<Arc<openfader_transport::read_only::Traffic>> {
         anyhow::bail!("{}: no read-only connection", self.name())
     }
+    /// The models a show can be prepared for without a connection.
+    fn offline_models(&self) -> Vec<OfflineModel> {
+        Vec::new()
+    }
+    /// A new driver, without a connection, that describes this model. Takes
+    /// the name the mixer reports about itself.
+    fn offline_model(&self, _model: &str) -> Option<(OfflineModel, Arc<dyn DynDriver>)> {
+        None
+    }
     /// Refuse every write of this session until the mixer is confirmed.
     fn hold_writes(&self, _hold: bool) {}
     /// This device slept, so the mixer may have stopped to report changes. Ask

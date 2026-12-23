@@ -92,6 +92,7 @@ impl Engine {
                 0.0
             },
             device_id: device.or_else(|| device_id.map(str::to_string)),
+            offline: false,
         }
     }
 
@@ -245,6 +246,7 @@ impl Engine {
             fs: link.fs,
             latency_ms: link.latency_ms,
             silent: link.state == "connected" && self.silent.load(Ordering::Acquire),
+            offline: link.offline,
         }
     }
 

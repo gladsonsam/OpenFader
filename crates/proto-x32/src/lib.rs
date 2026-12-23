@@ -44,6 +44,8 @@ const QUERY_TIMEOUT: Duration = Duration::from_millis(700);
 
 pub struct X32Driver {
     link: RwLock<Option<Link>>,
+    /// The model described while no console is connected.
+    planned: &'static models::ModelFacts,
     lifecycle: tokio::sync::Mutex<()>,
     writes: tokio::sync::RwLock<()>,
     /// Writes to one setting take turns when they share `writes`.
@@ -72,6 +74,7 @@ impl X32Driver {
     pub fn new() -> Self {
         Self {
             link: RwLock::new(None),
+            planned: models::offline(),
             lifecycle: tokio::sync::Mutex::new(()),
             writes: tokio::sync::RwLock::new(()),
             setting_writes: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
@@ -89,10 +92,18 @@ impl X32Driver {
         }
     }
 
+    /// A driver that describes this model without a connection.
+    pub fn planned(model: &str) -> Option<Self> {
+        Some(Self {
+            planned: models::facts(model)?,
+            ..Self::new()
+        })
+    }
+
     /// Facts for the connected console. A console without them never connects.
     pub fn model_facts(&self) -> &'static models::ModelFacts {
         let link = self.link.read().unwrap();
-        link.as_ref().map_or(models::offline(), |link| link.facts)
+        link.as_ref().map_or(self.planned, |link| link.facts)
     }
 
     /// Whether the connected firmware has group assignments on every strip.

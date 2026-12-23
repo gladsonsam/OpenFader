@@ -311,6 +311,13 @@ impl XAirDriver {
         }
     }
 
+    /// A driver that describes this model without a connection.
+    pub fn planned(model: &str) -> Option<Self> {
+        let driver = Self::new();
+        *driver.facts.write().unwrap() = Some(models::facts(model)?);
+        Some(driver)
+    }
+
     /// True when the connected desk named a model in [`models`], and before a
     /// connection. The shared DSP controls need this and nothing narrower;
     /// connector differences come from [`Self::model_facts`].

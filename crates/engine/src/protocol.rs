@@ -261,6 +261,44 @@ pub struct LayerScene {
     pub show: Option<String>,
 }
 
+/// What to do with a show that was prepared without a connection. What touches
+/// a mixer names the connection it was meant for.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PrepareAction {
+    /// Every model with a driver, and what was prepared for it.
+    Models,
+    /// Forget what was prepared for a model.
+    Discard { driver: String, model: String },
+    /// Take what the connected mixer has now, to work on it later. Without
+    /// `replace`, earlier work is kept and its size is the answer.
+    Take {
+        epoch: u64,
+        #[serde(default)]
+        replace: bool,
+    },
+    /// Show where the connected mixer differs from the changes made to
+    /// `model`, or with `whole` from everything known about it.
+    Compare {
+        epoch: u64,
+        model: String,
+        #[serde(default)]
+        whole: bool,
+    },
+    /// Put the chosen parts of a comparison on the mixer: `names`,
+    /// `processing`, `sends`, `effects`, `levels`, `main`, `preamp`, `other`.
+    /// Without `strips`, every strip.
+    Put {
+        epoch: u64,
+        review: u64,
+        parts: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        strips: Option<Vec<String>>,
+    },
+    /// Bring back what was on the mixer before.
+    Undo { epoch: u64, review: u64 },
+}
+
 /// Full local recall uses the same reviewed identity as selective recall.
 /// The engine owns the fade and scope. A partial selection is never promoted
 /// to full recall by ignoring unknown fields.
@@ -718,10 +756,21 @@ pub enum Cmd {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
     },
-    /// Open the local simulator under a requested model label. Its
-    /// topology and starting values come from the simulator itself.
+    /// Open a model of `driver` without a connection, to prepare a show for
+    /// it. `fresh` forgets what was prepared so far. Without a driver, open
+    /// the local simulator under a requested model label. Its topology and
+    /// starting values come from the simulator itself then.
     Offline {
         model: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        driver: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fresh: bool,
+    },
+    /// Shows prepared without a connection. Answered by `prepare_result`.
+    Prepare {
+        request_id: String,
+        action: PrepareAction,
     },
     /// Confirm retained local edits at the current epoch. This command
     /// has no device-bound review or hardware write authority.
@@ -975,6 +1024,7 @@ impl Cmd {
             "patch_set",
             "patch_clear",
             "offline",
+            "prepare",
             "offline_push",
             "offline_discard",
             "bus_fader",
@@ -1985,6 +2035,9 @@ pub enum Event {
         latency_ms: f32,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         silent: bool,
+        /// A model that is prepared without a connection, by its name.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        offline: bool,
     },
     /// R2 desk identity: model, firmware, sample rate, console name.
     /// Sent on connect and as the `info` reply.
@@ -2255,6 +2308,11 @@ pub enum Event {
         request_id: String,
         result: Value,
     },
+    /// The answer to [`Cmd::Prepare`], only for the client that asked.
+    PrepareResult {
+        request_id: String,
+        result: Value,
+    },
     ProcessorGroupResult {
         request_id: String,
         driver: String,
@@ -2475,6 +2533,7 @@ impl Event {
             Event::NativeSnapshots { .. } => "native_snapshots",
             Event::LanResult { .. } => "lan_result",
             Event::SceneFileResult { .. } => "scene_file_result",
+            Event::PrepareResult { .. } => "prepare_result",
             Event::ProcessorGroupResult { .. } => "processor_group_result",
             Event::LocalGroupResult { .. } => "local_group_result",
             Event::MixDraftResult { .. } => "mix_draft_result",

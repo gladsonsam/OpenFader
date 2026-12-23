@@ -30,7 +30,7 @@ impl Engine {
         }
         match cmd {
             Cmd::Connect { driver, addr } => {
-                if self.known(&driver) && self.drv(&driver).is_hardware() {
+                if self.known(&driver) && self.real_drv(&driver).is_hardware() {
                     self.announce_connecting("opening");
                 }
                 self.select_driver(&driver, addr.as_deref(), LinkTarget::Manual)
@@ -238,7 +238,7 @@ impl Engine {
                     for (drv_name, ip) in &remembered {
                         // Hardware desks only: a sim "address" is not a
                         // desk (sim ignores it), so nothing to verify.
-                        if !self.drv(drv_name).is_hardware() {
+                        if !self.real_drv(drv_name).is_hardware() {
                             continue;
                         }
                         probes.push(async move {
@@ -263,10 +263,10 @@ impl Engine {
                         };
                         let mut plans: Vec<(std::net::Ipv4Addr, Vec<ProbeSpec>)> = Vec::new();
                         for (drv_name, ip) in &remembered {
-                            if !self.drv(drv_name).is_hardware() {
+                            if !self.real_drv(drv_name).is_hardware() {
                                 continue;
                             }
-                            let Some(table) = self.drv(drv_name).probe_table() else {
+                            let Some(table) = self.real_drv(drv_name).probe_table() else {
                                 continue;
                             };
                             // Hostname addresses have no /24 to sweep; the
@@ -313,7 +313,7 @@ impl Engine {
                                 Ok(Ok(devs)) => devs
                                     .into_iter()
                                     .map(|d| {
-                                        let name = self.drv(d.driver).display_name(&d.model);
+                                        let name = self.real_drv(d.driver).display_name(&d.model);
                                         device_row(d, "manual", name)
                                     })
                                     .collect(),
@@ -373,7 +373,7 @@ impl Engine {
                 // the local sim model (dev fixture ids, old rows).
                 let mut claimed = "sim";
                 for name in &self.driver_order {
-                    if self.drv(name).claims_device(&id, &entry.model) {
+                    if self.real_drv(name).claims_device(&id, &entry.model) {
                         claimed = name.as_str();
                         break;
                     }
@@ -382,12 +382,12 @@ impl Engine {
                 // driver answers there (the row already proved it, so the
                 // bare-host sweep is skipped). Other drivers pass through
                 // untouched.
-                let dial = self.drv(claimed).dial_addr(&entry.ip);
+                let dial = self.real_drv(claimed).dial_addr(&entry.ip);
                 let target = LinkTarget::Device {
                     id: &id,
                     ip: &entry.ip,
                 };
-                if self.drv(claimed).is_hardware() {
+                if self.real_drv(claimed).is_hardware() {
                     self.announce_connecting("opening");
                 }
                 self.select_driver(claimed, Some(&dial), target).await?;
@@ -422,7 +422,7 @@ impl Engine {
                 // Claim the driver exactly like Cmd::ConnectDevice.
                 let mut claimed = "sim";
                 for name in &self.driver_order {
-                    if self.drv(name).claims_device(&found.id, &found.model) {
+                    if self.real_drv(name).claims_device(&found.id, &found.model) {
                         claimed = name.as_str();
                         break;
                     }
@@ -433,7 +433,7 @@ impl Engine {
                 };
                 self.announce_connecting("opening");
                 // The row above proved the port, so the driver need not search.
-                let dial = self.drv(claimed).dial_addr(&found.ip);
+                let dial = self.real_drv(claimed).dial_addr(&found.ip);
                 match self.select_driver(claimed, Some(&dial), target).await {
                     Ok(_) => {
                         self.post_switch(writer, out, false).await?;

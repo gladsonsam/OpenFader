@@ -23,12 +23,12 @@ impl Engine {
     }
 
     /// Erased driver for a registered name; external names must pass `known` first.
+    /// While a model is open offline, it stands in for the driver it belongs to.
     pub(super) fn drv(&self, name: &str) -> Arc<dyn DynDriver> {
-        self.drivers
-            .get(name)
-            .expect("driver names are validated against the registry before dispatch")
-            .driver
-            .clone()
+        match self.offline_desk() {
+            Some(desk) if desk.name() == name => desk,
+            _ => self.real_drv(name),
+        }
     }
 
     /// Erased driver behind the current selection.
@@ -135,6 +135,17 @@ impl Engine {
         addr: Option<&str>,
         selection: LinkTarget<'_>,
     ) -> anyhow::Result<u64> {
+        self.select_desk(driver, addr, selection, None).await
+    }
+
+    /// Select a mixer, or a model of it without a connection.
+    pub(super) async fn select_desk(
+        &self,
+        driver: &str,
+        addr: Option<&str>,
+        selection: LinkTarget<'_>,
+        offline: Option<Arc<crate::drivers::OfflineDesk>>,
+    ) -> anyhow::Result<u64> {
         if !self.known(driver) {
             anyhow::bail!(
                 "unknown driver {driver:?}; expected {}",
@@ -148,7 +159,10 @@ impl Engine {
         // Restoration is best-effort if the desk vanished; it must not
         // prevent disconnecting or selecting another driver.
         let _ = self.active_drv().set_spectrum_target("", None).await;
-        let drv = self.drv(driver);
+        let drv: Arc<dyn DynDriver> = match &offline {
+            Some(desk) => desk.clone(),
+            None => self.real_drv(driver),
+        };
         let lane = self.signal_lane().await;
         self.finish_signals(&lane).await;
         let handoff = self.live_edits.handoff().await;
@@ -183,6 +197,11 @@ impl Engine {
             return Err(e);
         }
         let previous = self.active_driver();
+        let left = self.active_drv();
+        let closed = self.offline_desk();
+        if let Some(desk) = &closed {
+            self.keep_desk(desk);
+        }
         let (device, ip) = match selection {
             LinkTarget::Device { id, ip } => (Some(id), ip),
             _ => (None, target.as_str()),
@@ -191,7 +210,9 @@ impl Engine {
         // not plant an unreachable address that every later scan unicast-
         // probes (slow scans, phantom rows). Hardware scans verify the
         // remembered addresses (broadcast discovery never crosses subnets).
-        self.remember_desk(driver, &target);
+        if offline.is_none() {
+            self.remember_desk(driver, &target);
+        }
         let scope = LockScope {
             driver: driver.to_string(),
             identity: drv.session_identity(),
@@ -211,6 +232,7 @@ impl Engine {
             *prior = Some(scope);
             drop(prior);
             self.lock_scope_known.store(true, Ordering::Release);
+            *self.offline_desk.write().unwrap() = offline.clone();
             self.activate_driver(driver);
             // Fail closed if this intent is cancelled during identity reads.
             // Never bind a newly selected socket to the previous desk's link.
@@ -247,15 +269,19 @@ impl Engine {
         if drv.is_hardware() {
             self.live_edits.expire_legacy();
         }
-        if previous != driver {
-            let _ = self.drv(&previous).disconnect().await;
+        if previous != driver || closed.is_some() || offline.is_some() {
+            let _ = left.disconnect().await;
         }
         let relabelled = self.relabel_device(drv.as_ref(), device, ip);
-        let link = if drv.is_hardware() || !matches!(selection, LinkTarget::Bootstrap) {
+        let mut link = if drv.is_hardware() || !matches!(selection, LinkTarget::Bootstrap) {
             self.resolve_link(device, ip).await
         } else {
             LinkState::default()
         };
+        if offline.is_some() {
+            link.ip.clear();
+            link.offline = true;
+        }
         let ready = self.settle_selection(generation, false, Some(link))?;
         self.confirm_session(ready);
         if relabelled {
@@ -417,7 +443,7 @@ impl Engine {
     /// clear cannot interleave between the map insert and the disk write;
     /// failures only log and never fail the connect/probe.
     pub(super) fn remember_desk(&self, driver: &str, addr: &str) {
-        if !self.drv(driver).is_hardware() {
+        if !self.real_drv(driver).is_hardware() {
             return;
         }
         let mut addrs = self.desk_addrs.write().unwrap();

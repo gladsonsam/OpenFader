@@ -22,6 +22,16 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }
     fn is_hardware(&self) -> bool { true }
     fn display_name(&self, model: &str) -> String { format!("Behringer WING ({model})") }
+    fn offline_models(&self) -> Vec<OfflineModel> {
+        let models = openfader_proto_wing::models::ALL.iter();
+        models.map(|(id, facts)| offline_model(format!("Behringer {}", facts.name), id)).collect()
+    }
+    fn offline_model(&self, model: &str) -> Option<(OfflineModel, Arc<dyn DynDriver>)> {
+        let mut models = DynDriver::offline_models(self).into_iter();
+        let model = models.find(|known| known.id.eq_ignore_ascii_case(model))?;
+        let plan = Self::planned(&model.id)?;
+        Some((model, Arc::new(plan)))
+    }
 
     // ---- Polling and readback proof ----
     fn needs_hydration(&self) -> bool { true }

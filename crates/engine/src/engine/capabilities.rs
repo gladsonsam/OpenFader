@@ -265,6 +265,7 @@ impl Engine {
             ("stored_lan", drv.lan_capabilities().is_some()),
             ("mixer_check", drv.can_be_checked()),
             ("scene_fade", drv.follows_hands()),
+            ("prepared_shows", !drv.offline_models().is_empty()),
         ]
         .into_iter()
         .filter(|(_, present)| *present)

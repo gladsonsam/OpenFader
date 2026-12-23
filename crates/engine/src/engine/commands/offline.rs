@@ -12,7 +12,14 @@ impl Engine {
     ) -> anyhow::Result<Option<Event>> {
         policy.allow_shared_change()?;
         match cmd {
-            Cmd::Offline { model } => {
+            Cmd::Offline { model, driver: Some(driver), fresh } => {
+                anyhow::ensure!(self.known(&driver), "This mixer is not known");
+                self.ensure_offline_empty()?;
+                self.open_prepared(&driver, &model, fresh).await?;
+                self.post_switch(writer, out, false).await?;
+                Ok(None)
+            }
+            Cmd::Offline { model, driver: None, .. } => {
                 if !self.known(&model) {
                     anyhow::bail!(
                         "unknown driver {model:?}; expected {}",
@@ -36,6 +43,9 @@ impl Engine {
                 self.policy_of(writer).allow_shared_change()?;
                 self.invalidate_connection();
                 self.reads_suspended.store(false, Ordering::Release);
+                if let Some(desk) = self.offline_desk.write().unwrap().take() {
+                    self.keep_desk(&desk);
+                }
                 self.activate_driver(editor.name());
                 self.start_offline_draft(&editor);
                 *self.link.write().unwrap() = LinkState {

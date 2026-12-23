@@ -157,6 +157,7 @@ impl Hidden {
             | Event::MixerNameResult { .. }
             | Event::LanResult { .. }
             | Event::SceneFileResult { .. }
+            | Event::PrepareResult { .. }
             | Event::MixDraftResult { .. }
             | Event::GainCompensationResult { .. }
             | Event::InputLinkResult { .. }
