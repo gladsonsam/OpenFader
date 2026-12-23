@@ -46,7 +46,7 @@ class _InputTab extends StatelessWidget {
                         const SizedBox(height: AppDesign.spaceMd),
                         for (final row in sources.entries)
                           Padding(
-                            padding: const EdgeInsets.only(bottom: 6),
+                            padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
                             child: Semantics(
                               selected: chosen == row.key,
                               button: true,
@@ -206,7 +206,7 @@ class _InputTab extends StatelessWidget {
                   const SizedBox(height: 12),
                   for (final choice in snapshot.choices)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 7),
+                      padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
                       child: _ProcessingButton(
                         label: choice.label,
                         active: selected == choice.value,
@@ -405,20 +405,15 @@ class _InputTab extends StatelessWidget {
                 : store.preampPhantomReason ??
                     '48V unavailable for this source'
             : null);
-    final gainReason = store.localAccessMessage('gain') ??
-        (store.preampGainAvailable == false
-            ? store.preampGainReason ?? 'Gain unavailable for this source'
-            : null);
+    // Only what this source has. 48 V that is on always shows.
+    final hasGain =
+        store.paramApplies('gain') && store.preampGainAvailable != false;
+    final hasPhantom = store.paramApplies('phantom') &&
+        (store.preampPhantomAvailable != false || phantom == true);
     final reading =
         store.capabilitiesReady &&
         store.paramMetadata('gain')?['available'] == false &&
         store.preampGainAvailable == null;
-    // Dimmed controls say why; one reason that covers both is shown once.
-    final preampReasons = {
-      if (store.paramApplies('gain')) ?gainReason,
-      if (store.paramApplies('phantom')) ?phantomReason,
-      if (reading && store.paramApplies('gain')) 'Reading the preamp',
-    };
     final trimLabel = store.paramMetadata('trim')?['label'];
     final pair = preampScope?.gainPair;
     final gainLabel = pair != null
@@ -437,11 +432,9 @@ class _InputTab extends StatelessWidget {
         ].any(store.paramApplies);
     final hasInputMode = store.paramApplies('provider:input_mode');
     final hasSource = choosesSource || hasReturnTrim || hasInputMode;
-    final hasPreamp = const [
-      'gain',
+    final hasPreamp = hasGain || hasPhantom || const [
       'trim',
       'polarity',
-      'phantom',
       'provider:input_balance',
       'provider:width',
     ].any(store.paramApplies);
@@ -477,16 +470,27 @@ class _InputTab extends StatelessWidget {
       );
     }
 
-    Widget sourceAssignments() => Builder(
-      builder: (anchor) => _ValueKey(
-        label: 'Source assignments',
-        value: src.srcName,
-        onTap: store.inputSourcePatches.isNotEmpty
-            ? () => _editSources(anchor)
-            : null,
-        unavailableReason: 'Source assignments are unavailable on this device.',
-      ),
-    );
+    // A name where there is nothing to choose, as high as the key.
+    Widget sourceAssignments() => store.inputSourcePatches.isEmpty
+        ? SizedBox(
+            height: AppDesign.touchTarget,
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: ConsoleText(
+                src.srcName,
+                role: ConsoleTextRole.controlLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          )
+        : Builder(
+            builder: (anchor) => _ValueKey(
+              label: 'Source assignments',
+              value: src.srcName,
+              onTap: () => _editSources(anchor),
+            ),
+          );
 
     final sourceControls = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -529,7 +533,7 @@ class _InputTab extends StatelessWidget {
         else if (choosesSource)
           _ValueRow(label: 'Source', child: sourceAssignments()),
         if (hasReturnTrim) ...[
-          if (choosesSource) const SizedBox(height: 10),
+          if (choosesSource) const SizedBox(height: AppDesign.spaceSm),
           _InputPreampControl(
             store: store,
             leaf: 'provider:return_trim',
@@ -541,7 +545,7 @@ class _InputTab extends StatelessWidget {
           ),
         ],
         if (hasInputMode) ...[
-          if (choosesSource || hasReturnTrim) const SizedBox(height: 10),
+          if (choosesSource || hasReturnTrim) const SizedBox(height: AppDesign.spaceSm),
           if (store.sourceMode?.editable == true)
             _ValueRow(
               label: 'Source mode',
@@ -693,23 +697,22 @@ class _InputTab extends StatelessWidget {
                 return;
               }
               _reviewGain(context, compensation, store.displayName);
-            }, child: const Icon(Icons.balance_outlined, size: 21));
+            }, child: const Icon(Icons.balance_outlined, size: AppDesign.iconSize));
 
     final preampControls = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: AppDesign.spaceSm,
       children: [
-        if (store.paramApplies('gain')) ...[
-          if (preampScope != null && preampScope.gainMatch.isNotEmpty)
+        if (hasGain) ...[
+          if (preampScope != null &&
+              preampScope.editable &&
+              preampScope.gainMatch.isNotEmpty)
             _ProcessingButton(
               label: 'Match gain',
               detail:
-                  store.localAccessMessage('gain') ??
-                  (!preampScope.editable || !store.supports('gain')
-                      ? 'Gain unavailable'
-                      : '${preampScope.gainMatch.length} preamps · '
-                            '${preampScope.consumers.join(' · ')}'),
-              onTap: preampScope.editable && store.supports('gain')
+                  '${preampScope.gainMatch.length} preamps · '
+                  '${preampScope.consumers.join(' · ')}',
+              onTap: store.supports('gain')
                   ? () => _matchGain(context, preampScope)
                   : null,
             )
@@ -725,7 +728,7 @@ class _InputTab extends StatelessWidget {
         if (store.paramApplies('trim')) ...[
           LayoutBuilder(
             builder: (context, box) {
-              final phantom = store.paramApplies('phantom')
+              final phantom = hasPhantom
                   ? phantomKey(context)
                   : null;
               final keys = Row(
@@ -781,18 +784,18 @@ class _InputTab extends StatelessWidget {
         ],
         // Without a trim row the keys share a row of their own.
         if (!store.paramApplies('trim') &&
-            (store.paramApplies('polarity') || store.paramApplies('phantom')))
+            (store.paramApplies('polarity') || hasPhantom))
           Wrap(
             spacing: AppDesign.spaceSm,
             runSpacing: AppDesign.spaceSm,
             children: [
               if (store.paramApplies('polarity')) polarityKey,
-              if (store.paramApplies('phantom')) phantomKey(context),
+              if (hasPhantom) phantomKey(context),
             ],
           ),
-        if (preampReasons.isNotEmpty)
-          ConsoleText(
-            preampReasons.join('. '),
+        if (reading && hasGain)
+          const ConsoleText(
+            'Reading the preamp',
             role: ConsoleTextRole.caption,
             tone: ConsoleTextTone.muted,
             maxLines: 2,
@@ -1015,7 +1018,7 @@ class _InsertRowState extends State<_InsertRow> {
 
   Widget _picker(DestinationControlVm row, {bool compact = false}) {
     final enabled = _current(row);
-    final detail = row.valueLabel ?? 'Unavailable';
+    final detail = row.valueLabel ?? '–';
     final action = enabled ? () => _choose(row) : null;
     return _ValueRow(
         label: compact ? 'Insert' : row.label,
@@ -1043,7 +1046,7 @@ class _InsertRowState extends State<_InsertRow> {
     final active = power.value == 1;
     final change = enabled ? () => _switch(power) : null;
     final label = !verified
-        ? '${power.label} unavailable'
+        ? power.label
         : active
             ? 'Bypass ${power.label}'
             : 'Enable ${power.label}';
@@ -1235,7 +1238,7 @@ class _InputDelayControl extends StatelessWidget {
           },
           trailing: _delayOnButton(store),
         ),
-        const SizedBox(height: 7),
+        const SizedBox(height: AppDesign.spaceSm),
         _ParameterChoices(
           store: store,
           leaf: 'provider:delay_unit',
@@ -1296,18 +1299,12 @@ class _InputPreampControl extends StatelessWidget {
         range != null &&
         !missingStep;
     final text =
-        store.localAccessMessage(leaf) ??
-        (!store.capabilitiesReady
-            ? '–'
-            : leaf == 'gain' && store.preampGainAvailable == false
-            ? store.preampGainReason ?? 'Unavailable for this source'
-            : metadata == null
-            ? 'Not supported'
-            : value == null || !value.isFinite || !store.supports(leaf)
-            ? '–'
-            : range == null || missingStep
-            ? '${readout(value)}, range unavailable'
-            : readout(value));
+        !store.capabilitiesReady ||
+            value == null ||
+            !value.isFinite ||
+            !store.supports(leaf)
+        ? '–'
+        : readout(value);
     // A guarded edit waits for its readback, so it commits once on release.
     final release = scope != null || stage != null;
     void focusPreamp([double? dragged]) {

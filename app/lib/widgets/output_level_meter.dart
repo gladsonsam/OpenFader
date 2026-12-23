@@ -30,25 +30,16 @@ class OutputLevelMeter extends StatelessWidget {
             padding: const EdgeInsets.symmetric(
                 horizontal: AppDesign.spaceMd, vertical: AppDesign.spaceSm),
             child: Tooltip(
-              message: value.inferred
-                  ? 'Read-only measured level. Output mapping awaits physical correlation; tap position is unspecified.'
-                  : 'Read-only measured output level',
+              message: 'Output level',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (!compact || !value.available)
-                    Text(value.available ? label : '$label unavailable'),
-                  if (showCompressorGr && value.compressorGr != null)
+                  if (!compact) Text(label),
+                  if (showCompressorGr && value.compressorGr?.reductionDb != null)
                     Tooltip(
-                      message: value.compressorGr!.reductionDb == null
-                          ? 'The provider has no verified output GR sample. Wire layout and scale await capture.'
-                          : value.compressorGr!.inferred
-                              ? 'Measured attenuation; output mapping awaits physical correlation.'
-                              : 'Measured compressor attenuation in dB',
+                      message: 'Compressor gain reduction',
                       child: Text(
-                        value.compressorGr!.reductionDb == null
-                            ? 'Compressor GR unavailable'
-                            : 'Compressor GR: ${[
+                        'Compressor GR: ${[
                                 for (var i = 0;
                                     i < value.compressorGr!.reductionDb!.length;
                                     i++)

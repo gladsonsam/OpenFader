@@ -9,6 +9,7 @@ abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
   (String, String?)? _sendDestination(int slot);
   bool _accessParamAllowed(int ch, String field, {Map? command});
   bool _accessDestinationAllowed(DestinationControlVm control);
+  bool _destinationOpen(DestinationControlVm control);
   bool _directEditAllowed(int ch);
   bool _choosesInput(String field);
   bool _levelsAllowed(int ch);

@@ -311,7 +311,6 @@ class MixerToggle extends StatelessWidget {
   /// Marks sit on the upper corners, above the height of the word, so nothing
   /// moves or is covered when one appears.
   Widget _mark(ConsolePalette p, Widget button) {
-    final locked = this.locked || on && onPressed == null;
     if (mutedBy == null && !locked) return button;
     // The key can be lower than the room it takes taps in.
     const lock = AppDesign.spaceMd, dot = AppDesign.spaceSm;
@@ -341,7 +340,7 @@ class MixerToggle extends StatelessWidget {
   }
 }
 
-/// The small lock on a control that shows its value but cannot be moved.
+/// The small lock on a mute that was locked by hand.
 class MixerLockMark extends StatelessWidget {
   const MixerLockMark({super.key});
 

@@ -711,15 +711,7 @@ class _GainPainter extends CustomPainter {
     final top = reading == null ? 0.0 : AppDesign.caption + AppDesign.spaceXs;
     final trackY = top + (s.height - top - track) / 2;
     if (label != null) {
-      // Align the lettering's ink with the centre of the track.
-      const labelOpticalLift = 1.0;
-      label.paint(
-        c,
-        Offset(
-          labelX,
-          trackY + track / 2 - label.height / 2 - labelOpticalLift,
-        ),
-      );
+      label.paint(c, Offset(labelX, trackY + track / 2 - label.height / 2));
       label.dispose();
     }
     final level = amount;

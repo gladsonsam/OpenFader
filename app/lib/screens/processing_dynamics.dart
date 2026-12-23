@@ -44,7 +44,7 @@ class _DynTab extends StatelessWidget {
         (ratioSteps.length > 1 && parameterStepIndex(ratioSteps, d.ratio) >= 0);
     final ratioText = kind == DynKind.comp && store.supports('comp_ratio')
         ? _dynLiveText(store, kind, 'ratio')
-        : 'Unavailable';
+        : '–';
     final kneeRange = d.ranges['knee'];
     final knee = kind == DynKind.comp &&
             store.supports('comp_knee') &&
@@ -172,7 +172,7 @@ class _DynTab extends StatelessWidget {
         return _InputReadout(
             label: k.label,
             value: store.localAccessMessage('${kind.name}_${k.prop}') ??
-                'Unavailable');
+                '–');
       }
       final steps = parameterChoices(knobMetadata[k.prop]);
       if (steps.isNotEmpty) return choiceControl(k, steps);
@@ -211,7 +211,7 @@ class _DynTab extends StatelessWidget {
       final controlKnobs = [
         ...visibleKnobs,
         if (!kneeChoices && (knee != null || awaiting('knee')))
-          knee ?? _KnobDef('Knee', 'knee', 0, 0, 1, 'Unavailable'),
+          knee ?? _KnobDef('Knee', 'knee', 0, 0, 1, '–'),
       ];
       final power = ConsoleKey(
           section: true,
@@ -393,7 +393,7 @@ class _AdvancedDynamics extends StatelessWidget {
       if (store.paramApplies(leaf) && metadata?['hidden'] != true &&
           _requiresLinkedEdit(metadata)) {
         controls.add(_InputReadout(
-            label: label, value: store.localAccessMessage(leaf) ?? 'Unavailable'));
+            label: label, value: store.localAccessMessage(leaf) ?? '–'));
       }
     }
     for (final (prop, label) in enums) {

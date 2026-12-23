@@ -29,20 +29,24 @@ mixin _AppStoreChannel on _AppStoreContext {
   @override
   List<DestinationControlVm> get inputInserts => List.unmodifiable(engine
       .destinationControls
-      .where((row) => row.surface == 'input_insert' && row.target == stripKey));
+      .where((row) =>
+          row.surface == 'input_insert' &&
+          row.target == stripKey &&
+          _destinationOpen(row)));
 
   @override
   List<DestinationControlVm> get automixSettings =>
-      paramApplies('automix_group')
+      _leafApplies('automix_group')
           ? List.unmodifiable(engine.destinationControls
-              .where((row) => row.surface == 'automix_settings'))
+              .where((row) =>
+                  row.surface == 'automix_settings' && _destinationOpen(row)))
           : const [];
 
   @override
   AutomixGainState get automixGainState {
     final group = paramNum('automix_group');
     final choices = automixGroupChoices(paramMetadata('automix_group'));
-    if (!paramApplies('automix_group') ||
+    if (!_leafApplies('automix_group') ||
         ps.isPending(_maps, _channel, 'automix_group') ||
         group == null ||
         parameterStepIndex(choices, group) < 0) {
@@ -195,7 +199,13 @@ mixin _AppStoreChannel on _AppStoreContext {
   }
 
   @override
-  bool paramApplies(String leaf) {
+  bool paramApplies(String leaf) =>
+      _leafApplies(leaf) &&
+      (engine.clientPolicy?.waiting == true ||
+          _accessParamAllowed(_channel, _providerLeaf(engine, leaf)));
+
+  /// Whether the mixer has it here, also where this device may not change it.
+  bool _leafApplies(String leaf) {
     final field = _providerLeaf(engine, leaf);
     return _stripParamApplies(_channel, field) &&
         (engine.clientPolicy?.allowsPatching != false || !_choosesInput(field));
@@ -249,7 +259,7 @@ mixin _AppStoreChannel on _AppStoreContext {
   @override
   bool supports(String leaf) {
     final desk = _providerLeaf(engine, leaf);
-    if (!paramApplies(leaf)) return false;
+    if (!_leafApplies(leaf)) return false;
     final stage = _inputStageLeaf(desk);
     if (stage != null && _inputStage(_channel, desk, stage) == null) {
       return false;
@@ -484,7 +494,7 @@ mixin _AppStoreChannel on _AppStoreContext {
         return;
       }
     }
-    if (automix && paramApplies('automix_group')) {
+    if (automix && _leafApplies('automix_group')) {
       final group = paramNum('automix_group');
       final options = automixGroupChoices(paramMetadata('automix_group'));
       if (group == null ||
@@ -611,7 +621,7 @@ mixin _AppStoreChannel on _AppStoreContext {
     return engine.supportedParams
         .map((id) => int.tryParse(pattern.firstMatch(id)?.group(1) ?? ''))
         .whereType<int>()
-        .where((n) => paramApplies('$family${n}_assign'))
+        .where((n) => _leafApplies('$family${n}_assign'))
         .fold(0, math.max);
   }
 
@@ -791,7 +801,7 @@ mixin _AppStoreChannel on _AppStoreContext {
 
   String? get _eqResponseNote {
     final notes = [
-      if (paramApplies('provider:filter_model'))
+      if (_leafApplies('provider:filter_model'))
         'EQ curve excludes input filters.',
       if (List.generate(_eqBandCount, (i) => _eqPresentationType(i + 1)).any(
           (type) =>
@@ -812,7 +822,7 @@ mixin _AppStoreChannel on _AppStoreContext {
       mixerProviderPolicy(engine.driver).eqBandCountLeaf == null
           ? null
           : paramNum(mixerProviderPolicy(engine.driver).eqBandCountLeaf!),
-      paramApplies('eq6_gain'));
+      _leafApplies('eq6_gain'));
 
   @override
   ValueListenable<int> get eqChanges => eqChangesOf(_channel);
@@ -870,7 +880,7 @@ mixin _AppStoreChannel on _AppStoreContext {
               shelfModel: mixerProviderPolicy(engine.driver).shelfModel,
               shelfUsesQ: mixerProviderPolicy(engine.driver).shelfUsesQ &&
                   paramMetadata('eq${b}_type')?['curve'] != 'fixed_shelf',
-              on: paramApplies('eq${b}_on')
+              on: _leafApplies('eq${b}_on')
                   ? paramBool('eq${b}_on') ?? true
                   : true,
               type: _eqPresentationType(b),
@@ -939,7 +949,7 @@ mixin _AppStoreChannel on _AppStoreContext {
     for (final id in engine.supportedParams) {
       final match = RegExp(r'^send([1-9][0-9]*)_level$').firstMatch(id);
       if (match == null) continue;
-      if (!paramApplies(id)) continue;
+      if (!_leafApplies(id)) continue;
       final destination = paramMetadata(id)?['destination'];
       if (destination is Map &&
           destination['allow_self'] == false &&
@@ -967,8 +977,8 @@ mixin _AppStoreChannel on _AppStoreContext {
         final other = scope.fields.singleWhere((id) => id != field);
         final peer = int.tryParse(_MixSend.levelPattern.firstMatch(other)?[1] ?? '');
         if (peer != null && remaining.contains(peer) &&
-            !paramApplies('send${peer}_pan') &&
-            !paramApplies('send${peer}_on') &&
+            !_leafApplies('send${peer}_pan') &&
+            !_leafApplies('send${peer}_on') &&
             !engine.destinationControls.any((row) => row.sendSlot == peer)) {
           remaining.remove(peer);
           final next = _sendName(peer);
@@ -989,7 +999,8 @@ mixin _AppStoreChannel on _AppStoreContext {
         ChannelSendVm(
           destinationControls: List.unmodifiable(
             engine.destinationControls.where(
-              (control) => control.sendSlot == slot,
+              (control) =>
+                  control.sendSlot == slot && _destinationOpen(control),
             ),
           ),
           slot: slot,
@@ -1004,7 +1015,7 @@ mixin _AppStoreChannel on _AppStoreContext {
           canMute: supports('send${slot}_on') || supports(_sendMuteLeaf(slot)),
           pan: sendPan(slot),
           tap: paramNum('send${slot}_tap')?.toInt(),
-          tapOptions: paramApplies('send${slot}_tap')
+          tapOptions: _leafApplies('send${slot}_tap')
               ? parameterChoices(paramMetadata('send${slot}_tap'))
               : const [],
           grpon: _sendMembership(slot),
@@ -1021,7 +1032,7 @@ mixin _AppStoreChannel on _AppStoreContext {
     final field = 'send${slot}_grpon';
     if (supports(field)) return paramBool(field);
     if (_sendProfile(_channel, field) == null ||
-        !paramApplies(field) ||
+        !_leafApplies(field) ||
         _presetVerifiedFields[_channel]?.contains(field) != true) {
       return null;
     }

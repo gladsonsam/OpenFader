@@ -234,43 +234,40 @@ class _EqTabState extends State<_EqTab> {
               if (resume != null) ...[
                 PopupMenuItem(
                     value: resume,
-                    child: const Row(children: [
-                      Icon(Icons.refresh, size: 18),
-                      SizedBox(width: 8),
-                      Text('Resume RTA'),
-                    ])),
+                    child: _rtaRow('Resume RTA', Icons.refresh)),
                 const PopupMenuDivider(),
               ],
               if (source != null)
                 PopupMenuItem(
                   value: source,
-                  child: const Row(children: [
-                    Icon(Icons.push_pin_outlined, size: 18),
-                    SizedBox(width: 8),
-                    Text('Source'),
-                  ]),
+                  child: _rtaRow('Source', Icons.push_pin_outlined),
                 ),
-              const PopupMenuItem(
-                  value: _RtaView.overlay, child: Text('Spectrum')),
+              PopupMenuItem(
+                  value: _RtaView.overlay, child: _rtaRow('Spectrum')),
               if (display)
-                const PopupMenuItem(
-                    value: _RtaView.spectrograph, child: Text('Spectrograph')),
-              const PopupMenuItem(value: _RtaView.off, child: Text('Off')),
+                PopupMenuItem(
+                    value: _RtaView.spectrograph,
+                    child: _rtaRow('Spectrograph')),
+              PopupMenuItem(value: _RtaView.off, child: _rtaRow('Off')),
               if (_showRta && selection != null) ...[
                 const PopupMenuDivider(),
                 for (final position in selection.choices)
-                  CheckedPopupMenuItem(
-                      checked: position == selection.position,
+                  PopupMenuItem(
                       value: (receipt: selection, position: position),
-                      child: Text(
-                          '${position[0].toUpperCase()}${position.substring(1)}')),
+                      child: Semantics(
+                          checked: position == selection.position,
+                          child: _rtaRow(
+                              '${position[0].toUpperCase()}${position.substring(1)}',
+                              position == selection.position
+                                  ? Icons.check
+                                  : null))),
               ] else if (_showRta && !active && store.spectrumNotice != null)
                 PopupMenuItem(
-                    enabled: false, child: Text(store.spectrumNotice!)),
+                    enabled: false, child: _rtaRow(store.spectrumNotice!)),
               if (display || store.rtaSettings.isNotEmpty) ...[
                 const PopupMenuDivider(),
-                const PopupMenuItem(
-                    value: _RtaView.settings, child: Text('Settings')),
+                PopupMenuItem(
+                    value: _RtaView.settings, child: _rtaRow('Settings')),
               ],
             ],
         // One width for every state, so its neighbours stay in place.
@@ -292,6 +289,15 @@ class _EqTabState extends State<_EqTab> {
               Icon(Icons.arrow_drop_down, color: palette.mutedText, size: 18),
             ])));
   }
+
+  /// One line of the analyzer menu. The names start in line with each other.
+  Widget _rtaRow(String label, [IconData? icon]) => Row(children: [
+        SizedBox(
+            width: AppDesign.iconSize,
+            child: icon == null ? null : Icon(icon, size: AppDesign.iconSize)),
+        const SizedBox(width: AppDesign.spaceSm),
+        Expanded(child: Text(label)),
+      ]);
 
   void _pick(int band) {
     widget.store.selectEqBand(band);

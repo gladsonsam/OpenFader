@@ -16,7 +16,6 @@ import '../controller.dart';
 import '../../u4law.dart';
 import '../design.dart';
 import 'meter.dart';
-import 'toggle.dart' show MixerLockMark;
 
 /// A direct-send tile uses the provider's physical travel. Its adjustments
 /// are exact adjacent settings, distinct from pointer drag updates.
@@ -789,15 +788,12 @@ class MixerFaderCell extends StatelessWidget {
                         builder: (context, level, _) => Semantics(
                           label: '${ch.name} level, locked',
                           value: '${fmtDb(level)} dB',
-                          child: const Align(
-                            alignment: Alignment.topLeft,
-                            child: MixerLockMark(),
-                          ),
+                          child: const SizedBox.expand(),
                         ),
                       )
                     : Center(
                         child: Text(
-                          locked ?? (shown ? '' : '-'),
+                          shown || locked != null ? '' : '-',
                           textAlign: TextAlign.center,
                           semanticsLabel: locked == null
                               ? null

@@ -183,7 +183,7 @@ class _TargetFaderState extends State<SendPiece> {
                             label: why ?? 'Level unavailable',
                             onPressed: _check,
                             child: Icon(
-                              retry ? Icons.refresh : Icons.lock_outline,
+                              retry ? Icons.refresh : Icons.info_outline,
                               color: p.mutedText,
                             ),
                           )
@@ -215,7 +215,7 @@ class _TargetFaderState extends State<SendPiece> {
                     child: PieceLabel(
                       label ??
                           (!retry
-                              ? 'Locked'
+                              ? '–'
                               : controller.loadsTarget(tile)
                               ? 'Loading'
                               : 'Read'),

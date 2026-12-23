@@ -50,8 +50,10 @@ ThemeData u4Theme({
     textTheme: theme.textTheme
         .apply(bodyColor: p.text, displayColor: p.text)
         .copyWith(
-            bodyMedium: AppDesign.type(AppDesign.body, color: p.text),
-            bodySmall: AppDesign.type(AppDesign.caption, color: p.text),
+            bodyMedium: AppDesign.type(AppDesign.body,
+                color: p.text, height: AppDesign.textHeight),
+            bodySmall: AppDesign.type(AppDesign.caption,
+                color: p.text, height: AppDesign.textHeight),
             bodyLarge: AppDesign.type(AppDesign.controlLabel, color: p.text),
             titleSmall: AppDesign.type(AppDesign.controlLabel,
                 color: p.text, weight: FontWeight.w600)),
@@ -153,7 +155,7 @@ ThemeData u4Theme({
         backgroundColor: p.page, surfaceTintColor: Colors.transparent),
     tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(color: p.control, borderRadius: AppDesign.radius),
-        textStyle: AppDesign.type(12)),
+        textStyle: AppDesign.type(12, height: AppDesign.textHeight)),
     sliderTheme: theme.sliderTheme.copyWith(
         // A touch on the track never jumps to that value.
         allowedInteraction: SliderInteraction.slideOnly,

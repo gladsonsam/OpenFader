@@ -511,6 +511,12 @@ class LayoutEdit {
     ];
   }
 
+  /// Whether this mixer has strips of [kind].
+  bool hasKind(StripKind kind) =>
+      kind == StripKind.main ||
+      !_mixer.store.engine.capsReady ||
+      _channelsOf(kind).isNotEmpty;
+
   String? _reason(StripKind kind, bool Function(int) offers) {
     if (!_mixer.store.engine.capsReady) return null;
     final channels = _channelsOf(kind);

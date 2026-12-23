@@ -592,12 +592,12 @@ class _MixerStripState extends State<MixerStrip> {
                     'solo',
                   ));
       final store = controller.store;
-      final hasMixes =
-          store.busRows.length > 1 ||
-          store.gainFadersAvailable ||
-          store.engine.clientPolicy != null;
+      final hasMixes = MixerMixPicker.canPick(controller);
       final hasPan =
-          chIndex != null && !isMaster && store.surfacePanOffered(chIndex);
+          chIndex != null &&
+          !isMaster &&
+          store.surfacePanOffered(chIndex) &&
+          (store.sendsOnFaders || !store.controlLocked(chIndex, 'pan'));
       final positions = <StripElement, Rect>{};
       var y = barHeight;
       for (final (index, element) in visible.indexed) {

@@ -472,16 +472,26 @@ class MixerController extends ChangeNotifier {
 
   /// The pages to choose from. A hidden one is there while it is open, and one
   /// without a channel for the open mix is not.
-  List<({String key, MixerLayer page})> get shownPages {
+  List<({String key, MixerLayer page})> get shownPages => [
+    for (final entry in openPages)
+      if (hasContentNow(entry.key, entry.page)) entry,
+  ];
+
+  /// The pages to choose from in any mix, which keep their places.
+  List<({String key, MixerLayer page})> get openPages {
     final open = selectionKey;
-    final all = !store.sendsOnFaders || edit.active;
     return [
       for (final entry in pages)
-        if (entry.key == open ||
-            !entry.page.hidden && (all || hasContent(entry.page)))
-          entry,
+        if (entry.key == open || !entry.page.hidden) entry,
     ];
   }
+
+  /// Whether a page is there to choose in the open mix.
+  bool hasContentNow(String key, MixerLayer page) =>
+      !store.sendsOnFaders ||
+      edit.active ||
+      key == selectionKey ||
+      hasContent(page);
 
   /// Whether [page] has something to show in the open mix.
   bool hasContent(MixerLayer page) {
@@ -751,6 +761,21 @@ class MixerController extends ChangeNotifier {
   }
 
   int get muteGroupCount => store.engine.muteGroupCount;
+
+  /// The mute groups this device may use.
+  List<int> get openMuteGroups => [
+    for (var group = 0; group < muteGroupCount; group++)
+      if (muteGroupOpen(group)) group,
+  ];
+
+  bool muteGroupOpen(int group) {
+    final policy = store.engine.clientPolicy;
+    return policy?.waiting == true ||
+        policy?.allowMain != false &&
+            store.accessTargetAllowed(
+              'mgroup/${(group + 1).toString().padLeft(2, '0')}',
+            );
+  }
   String muteGroupLabel(int group) => store.engine.muteGroupLabel(group);
   bool get hasSolo => store.hasSolo;
 
@@ -1861,7 +1886,8 @@ class MixerController extends ChangeNotifier {
     for (final strip in store.engine.strips)
       if (store.accessTargetAllowed(strip.key) &&
           store.engine.hasConnector(strip.ch) &&
-          store.gainFaderApplies(strip.ch))
+          store.gainFaderApplies(strip.ch) &&
+          !store.controlLocked(strip.ch, 'gain'))
         _channel(strip),
   ];
 

@@ -304,7 +304,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                                           }
                                         : null,
                                     label:
-                                        '${focused.label}: ${_focusPending ? 'Sending…' : _focusDraft != null ? '${_focusDraft!.toStringAsFixed(focused.decimals)} ${focused.unit}' : focused.id == 'comp_ratio' && focused.value == 101 ? '∞:1' : focused.valueLabel ?? 'Unavailable'}${!_focusPending && _focusDraft == null && focused.authority == 'accepted' ? ' (unconfirmed)' : ''}',
+                                        '${focused.label}: ${_focusPending ? 'Sending…' : _focusDraft != null ? '${_focusDraft!.toStringAsFixed(focused.decimals)} ${focused.unit}' : focused.id == 'comp_ratio' && focused.value == 101 ? '∞:1' : focused.valueLabel ?? '–'}${!_focusPending && _focusDraft == null && focused.authority == 'accepted' ? ' (unconfirmed)' : ''}',
                                   ),
                           ),
                     body: SafeArea(
@@ -574,7 +574,7 @@ class _ControlTileState extends State<_ControlTile> {
         label: control.label,
         variant: ConsoleButtonVariant.quiet,
         alignment: MainAxisAlignment.start,
-        subtitle: control.valueLabel ?? 'Unavailable',
+        subtitle: control.valueLabel ?? '–',
         trailing: const Icon(Icons.expand_more),
         onPressed: enabled
             ? () => showConsoleDialog<void>(context,

@@ -212,7 +212,7 @@ class _TapChoices extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final selected = choices.indexWhere((c) => c.value == value);
-    if (selected < 0) return const Text('Tap unavailable');
+    if (selected < 0) return const Text('–');
     final base = selected - selected % 2;
     final withMute = selected.isOdd;
     final select = onSelected;
@@ -236,7 +236,8 @@ class _TapChoices extends StatelessWidget {
       for (var i = 0; i < choices.length; i += 2) tap(i),
       if (base + 1 < choices.length)
         SwitchListTile(
-          contentPadding: const EdgeInsets.only(left: 12),
+          contentPadding: const EdgeInsets.symmetric(
+              horizontal: AppDesign.spaceMd),
           title: const Text('Include mute'),
           value: withMute,
           onChanged: select == null
@@ -280,10 +281,10 @@ class _PairedSources extends StatelessWidget {
         children: [
           option(choices.first),
           for (var i = 1; i < choices.length; i += 2) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: AppDesign.spaceSm),
             Row(children: [
               Expanded(child: option(choices[i])),
-              const SizedBox(width: 6),
+              const SizedBox(width: AppDesign.spaceSm),
               Expanded(child: option(choices[i + 1])),
             ]),
           ],

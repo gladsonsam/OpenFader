@@ -31,10 +31,6 @@ class _LocalEditorState extends State<_LocalEditor> {
   bool saving = false;
   String? notice;
 
-  /// Rows the list has shown. They stay while it is open, so that nothing
-  /// moves under a finger.
-  final _listed = <String>{};
-
   @override
   void dispose() {
     name.dispose();
@@ -118,15 +114,11 @@ class _LocalEditorState extends State<_LocalEditor> {
   Widget build(BuildContext context) {
     final colors = ConsolePalette.of(context);
     final menu = widget.menu;
-    // An input that cannot join is left out, unless it is in the group.
+    // One that cannot be added is only listed while it is in the group.
     final keys = [
       for (final key in menu.unitKeys({...menu.identities.keys, ...chosen}))
-        if (_listed.contains(key) ||
-            menu.unit(key).any(chosen.contains) ||
-            _available(key))
-          key,
+        if (_available(key) || menu.unit(key).any(chosen.contains)) key,
     ];
-    _listed.addAll(keys);
     final selectedKeys = chosen.toList(growable: false);
     final reason = widget.store.processorGroups.unavailable(menu, selectedKeys);
     final warning = notice ??
@@ -179,12 +171,10 @@ class _LocalEditorState extends State<_LocalEditor> {
                     label: menu.unitLabel(key),
                     semanticLabel: stale ? 'Remove changed inputs' : null,
                     checked: selected,
-                    icon: stale || selected && !allowed
+                    icon: stale || !allowed
                         ? Icons.remove_circle_outline
                         : null,
-                    iconColor: stale || selected && !allowed
-                        ? colors.amber
-                        : null,
+                    iconColor: !allowed || stale ? colors.amber : null,
                     onTap: !enabled
                         ? null
                         : () => setState(() {

@@ -141,7 +141,7 @@ class _KeyListenButtonState extends State<KeyListenButton>
         : active && row != _owned && !_busy
         ? 'Listening on another device'
         : !canTap && !_busy
-        ? 'Key listen unavailable'
+        ? 'Key listen'
         : 'Listen to ${row.label.toLowerCase()}';
     void toggle() => active ? _stop() : unawaited(_start());
     return Semantics(
@@ -196,7 +196,7 @@ class _KeyListenButtonState extends State<KeyListenButton>
                           : canTap
                           ? palette.text
                           : palette.mutedText,
-                      size: 21,
+                      size: AppDesign.iconSize,
                     ),
             ),
           ),
