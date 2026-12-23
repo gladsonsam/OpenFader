@@ -267,7 +267,7 @@ impl XAirDriver {
         let task = tokio::spawn(async move {
             let _ = session.query_timeout(PARENT, TIMEOUT).await;
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
         let task = tokio::spawn(async move {
             loop {
                 let update = updates.recv().await;
@@ -291,7 +291,7 @@ impl XAirDriver {
                 }
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
     }
 
     pub(super) fn monitor_setting_controls(&self) -> Vec<DestinationControl> {

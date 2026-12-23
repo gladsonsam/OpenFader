@@ -200,7 +200,7 @@ impl XAirDriver {
                 }
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
         self.refresh_output_geq(session, generation);
     }
 
@@ -218,7 +218,7 @@ impl XAirDriver {
         }
         let active = self.connection_generation.clone();
         let task = tokio::spawn(async move { hydrate(session, active, generation).await });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
     }
 
     pub(super) fn geq_controls(&self) -> Vec<DestinationControl> {
