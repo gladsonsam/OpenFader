@@ -42,6 +42,9 @@ enum PieceKind {
 
   bool get ofMix => this == level || this == mute || this == shortcut;
 
+  /// Has words to read and is tapped.
+  bool get isButton => this == mute || this == shortcut || this == button;
+
   /// Shows one channel.
   bool get ofChannel =>
       this != meters && this != button && this != shortcut && this != group;
