@@ -4,7 +4,7 @@ import '../core/provider_diagnostics.dart';
 import '../ui/console.dart';
 
 class DebugDiagnostics extends StatelessWidget {
-  final ProviderDiagnostics? snapshot;
+  final ProviderDiagnostics snapshot;
   final ValueChanged<int> onPage;
 
   const DebugDiagnostics({
@@ -23,19 +23,6 @@ class DebugDiagnostics extends StatelessWidget {
       height: 1.45,
       color: palette.text,
     );
-    if (data == null || !data.supported) {
-      return ConsoleGroup(
-        title: 'From the mixer',
-        note: data?.driver,
-        children: [
-          Text(
-            data?.description ??
-                'Nothing received yet. Tap Refresh to ask again.',
-            style: style,
-          ),
-        ],
-      );
-    }
     final last = data.offset + data.rows.length;
     return ConsoleGroup(
       title: 'From the mixer',
