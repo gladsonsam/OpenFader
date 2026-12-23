@@ -41,7 +41,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         self.read_output(&id).await.map(drop)
     }
     fn essentials_extra_ids(&self, _kind: StripKind) -> &'static [&'static str] { &["solo"] }
-    fn static_extra_rows(&self, _topo: &[StripFamily]) -> Vec<(u16, &'static str)> { (0..8).map(|n| (n, "_mute_group")).collect() }
+    fn static_extra_rows(&self, _topo: &[StripFamily]) -> Vec<(u16, &'static str)> { (0..8).flat_map(|n| [(n, "_mute_group"), (n, "_mute_group_name")]).collect() }
 
     // ---- Strips and parameter catalogue ----
     fn param_read_only(&self, param: &str) -> bool {

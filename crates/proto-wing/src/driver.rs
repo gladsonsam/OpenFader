@@ -373,6 +373,20 @@ impl MixerDriver for WingDriver {
         )
         .await
     }
+    async fn get_mute_group_name(&self, group: u8) -> anyhow::Result<String> {
+        ensure!(group < 8, "mute group out of range");
+        let name = self
+            .read(&Mapping {
+                path: format!("/mgrp/{}/name", group + 1),
+                kind: WireKind::Text(16),
+                model: None,
+            })
+            .await?;
+        let ParamValue::Text(name) = name else {
+            unreachable!()
+        };
+        Ok(name)
+    }
     async fn set_mute_group(&self, group: u8, v: bool) -> anyhow::Result<()> {
         ensure!(group < 8, "mute group out of range");
         self.session()?

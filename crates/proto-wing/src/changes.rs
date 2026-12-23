@@ -173,7 +173,9 @@ impl WingDriver {
                 .flat_map(|strip| SOCKET.iter().map(move |id| (strip, Some(*id))))
                 .collect(),
             Part::MuteGroups => (0..MUTE_GROUPS)
-                .map(|group| (StripId(group), Some("_mute_group")))
+                .flat_map(|group| {
+                    ["_mute_group", "_mute_group_name"].map(|id| (StripId(group), Some(id)))
+                })
                 .collect(),
             // The text says it all, so nothing has to be read again.
             Part::Outputs(group) => {
