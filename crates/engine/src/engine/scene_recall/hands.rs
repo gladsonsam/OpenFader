@@ -193,7 +193,7 @@ impl Levels {
 
     /// The mixer reported this level of a strip. A linked `partner` moves with
     /// it, and `peers` are strips whose steps it may repeat.
-    fn reported(&self, strip: u16, partner: Option<u16>, peers: &[u16], value: f32, at: Instant) {
+    fn reported(&self, strip: u16, partner: Option<u16>, peers: &[u16], value: f32) {
         let mut faders = self.faders.lock().unwrap();
         let own = |strip: &u16| {
             faders
@@ -409,6 +409,6 @@ impl Engine {
             true => None,
             false => self.linked_partner(strip),
         };
-        levels.reported(strip, partner, &peers, value, received);
+        levels.reported(strip, partner, &peers, value);
     }
 }
