@@ -231,36 +231,22 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
             : ((measured as num?)?.abs() ?? 0) / 30;
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
-          child: Row(
-            children: [
-              ExcludeSemantics(
-                child: Text(
-                  gate ? 'G' : 'C',
-                  style: mixerType(
-                    context,
-                    AppDesign.caption,
-                    color: palette.textSecondary,
-                  ).copyWith(height: 1),
-                ),
-              ),
-              const SizedBox(width: AppDesign.spaceXs),
-              Expanded(
-                child: SizedBox(
-                  height: AppDesign.spaceMd,
-                  // It moves all the time. Alone, it leaves the strip as it is.
-                  child: RepaintBoundary(
-                    child: CustomPaint(
-                      painter: _DynamicsPainter(
-                        palette,
-                        fraction,
-                        reduction: fixture == null ? channel.reduction : null,
-                        gate: gate,
-                      ),
-                    ),
+          child: Center(
+            child: SizedBox(
+              height: AppDesign.spaceMd,
+              width: double.infinity,
+              // It moves all the time. Alone, it leaves the strip as it is.
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: _DynamicsPainter(
+                    palette,
+                    fraction,
+                    reduction: fixture == null ? channel.reduction : null,
+                    gate: gate,
                   ),
                 ),
               ),
-            ],
+            ),
           ),
         );
       }
