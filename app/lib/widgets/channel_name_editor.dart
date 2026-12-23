@@ -724,7 +724,8 @@ class _NameEditorState extends State<_NameEditor> {
     final limit = widget.store.nameByteLimit;
     final bytes = limit == null ? 0 : utf8.encode(_text.text).length;
     final tooLong = limit != null && bytes > limit;
-    final nameUnavailable = _pending ? null : _nameUnavailable;
+    final canName = widget.store.canChange(target, 'name');
+    final nameUnavailable = _pending || !canName ? null : _nameUnavailable;
     final colorChoices = widget.store.colorsForChannel(target);
     final colorError = widget.store.colorEditError(target);
     final iconError = widget.store.iconEditError(target);
@@ -757,7 +758,7 @@ class _NameEditorState extends State<_NameEditor> {
                               controller: _text,
                               autocorrect: false,
                               enableSuggestions: false,
-                              enabled: !_pending && nameUnavailable == null,
+                              enabled: canName && !_pending && nameUnavailable == null,
                               style: AppDesign.type(AppDesign.controlLabel,
                                   color: p.text, weight: FontWeight.w600),
                               decoration: const InputDecoration(
@@ -772,12 +773,12 @@ class _NameEditorState extends State<_NameEditor> {
                               onSubmitted: (_) {
                                 if (_canRename) _rename();
                               }))),
-                  if (limit != null)
+                  if (canName && limit != null)
                     Text('$bytes/$limit B',
                         style: AppDesign.type(AppDesign.smallLabel,
                             color: tooLong ? p.readable(p.mute) : p.mutedText)),
                 ]))),
-        if (widget.store.nameCanBeEmpty(target))
+        if (canName && widget.store.nameCanBeEmpty(target))
           ConsoleIconKey(
               label: 'Use default name',
               icon: Icons.restart_alt,
@@ -789,20 +790,21 @@ class _NameEditorState extends State<_NameEditor> {
                       _text.clear();
                       _nameChanged();
                     }),
-        ConsoleIconKey(
+        if (canName) ConsoleIconKey(
             label: 'Rename channel',
             icon: Icons.check,
             foreground: _canRename ? p.accent : null,
             onPressed: _canRename ? _rename : null),
       ]),
-      if (colorChoices.isNotEmpty)
+      if (colorChoices.isNotEmpty && widget.store.canChange(target, 'color'))
         _option(_colorSent ? 'Color, sent' : 'Color', Icons.palette_outlined,
             () => _appearance(false),
             reason: colorError,
             leading: color == null || color.rgb == null && !color.inverted
                 ? null
                 : ChannelColorChip(color)),
-      _option('Icon', Icons.image_outlined, () => _appearance(true),
+      if (widget.store.canChange(target, 'icon'))
+        _option('Icon', Icons.image_outlined, () => _appearance(true),
           reason: iconError,
           leading: artwork.selection.kind == ChannelIconKind.none
               ? null
@@ -811,12 +813,14 @@ class _NameEditorState extends State<_NameEditor> {
       if (assignments.isNotEmpty)
         _option('Quick Assign', Icons.playlist_add_check,
             () => _go(_ChannelPage.assign)),
-      if (widget.muteLock case final lock?)
+      if (widget.muteLock case final lock?
+          when widget.store.canChange(target, 'mute'))
         _option(lock.locked() ? 'Unlock mute' : 'Lock mute',
             lock.locked() ? Icons.lock : Icons.lock_open,
             () => _run(lock.toggle),
             navigates: false),
-      _option('More', Icons.more_horiz, () => _go(_ChannelPage.more)),
+      if (_moreRows().isNotEmpty)
+        _option('More', Icons.more_horiz, () => _go(_ChannelPage.more)),
       ]),
       // Below the rows, so that none of them moves.
       if (_nameError ?? nameUnavailable case final error?)
@@ -1172,7 +1176,9 @@ class _NameEditorState extends State<_NameEditor> {
         ]);
       });
 
-  Widget _morePage() {
+  Widget _morePage() => ConsoleSections(children: _moreRows());
+
+  List<Widget> _moreRows() {
     final target = widget.target;
     final partner = widget.store.linkPartnerForChannel(target);
     final peer = partner == null ? null : widget.store.captureNameTarget(partner);
@@ -1184,16 +1190,17 @@ class _NameEditorState extends State<_NameEditor> {
     final linkError = widget.store.linkEditError(target);
     final processing = widget.processing;
     final selection = _iconSelection;
-    return ConsoleSections(children: [
+    return [
       if (widget.presets.isNotEmpty)
         _option('Presets', Icons.library_music_outlined,
             () => _go(_ChannelPage.presets)),
       if (selection.kind != ChannelIconKind.followProvider &&
+          widget.store.canChange(target, 'icon') &&
           widget.store.nativeIconEditError(target, selection) == null)
         _option('Send icon to mixer', Icons.upload_outlined,
             () => _sendIcon(selection),
             navigates: false),
-      if (partner != null || linkError == null)
+      if (widget.store.canChange(target, 'link'))
         _option(label, Icons.link, () => _link(linked != true),
             reason: linkError,
             leading: Icon(linked == true ? Icons.link : Icons.link_off,
@@ -1214,7 +1221,7 @@ class _NameEditorState extends State<_NameEditor> {
             reason: _clipboardStore.channelProcessingError(processing,
                 paste: true)),
       ],
-    ]);
+    ];
   }
 
   Widget _libraryPage() {

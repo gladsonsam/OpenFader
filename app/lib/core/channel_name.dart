@@ -132,13 +132,15 @@ abstract class ChannelNameStore implements Listenable {
       {required bool expected});
   ChannelNameTarget? captureNameTarget([int? channel]);
 
-  /// Whether the 'name', 'color' or 'icon' of this strip can ever be changed
-  /// here. A lock or a limit that can end does not count.
-  bool offersAppearance(ChannelNameTarget target, String field);
   ({Object context, bool paired})? channelEditContext(
       ChannelNameTarget target, String field);
   String? nameEditError(ChannelNameTarget target);
   int? get nameByteLimit;
+
+  /// Whether the mixer has [field] on this strip and this device may change it:
+  /// name, color, icon, link or mute. Also true while that is not known yet, and
+  /// under a lock of another device.
+  bool canChange(ChannelNameTarget target, String field);
 
   /// Null after a matching accepted/verified receipt. Readback authority stays separate.
   Future<String?> renameChannel(ChannelNameTarget target, String name);

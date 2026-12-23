@@ -92,14 +92,24 @@ mixin _AppStoreAppearance on _AppStoreContext {
   }
 
   @override
-  bool offersAppearance(ChannelNameTarget target, String field) =>
-      switch (field) {
-        // OpenFader keeps icons itself, also for mixers without any.
-        'icon' => PrefsService.instance.channelIcons != null,
-        _ => !engine.connected ||
-            !engine.capsReady ||
-            _stripParamApplies(target.channel, field),
-      };
+  bool canChange(ChannelNameTarget target, String field) {
+    if (!engine.connected ||
+        !engine.capsReady ||
+        engine.clientPolicy?.waiting == true) {
+      return true;
+    }
+    if (!_accessParamAllowed(target.channel, field)) return false;
+    return switch (field) {
+      'mute' => true,
+      // An icon can be kept in the app alone.
+      'icon' => PrefsService.instance.channelIcons != null,
+      'link' =>
+        linkPartnerForChannel(target) != null &&
+            _stripParamApplies(target.channel, field) &&
+            engine.parameterMetadata[field]?['kind'] == 'bool',
+      _ => _stripParamApplies(target.channel, field),
+    };
+  }
 
   @override
   String? nameEditError(ChannelNameTarget target) {

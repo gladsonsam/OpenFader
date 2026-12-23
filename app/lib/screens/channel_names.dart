@@ -53,7 +53,7 @@ class _ChannelNamesPageState extends State<ChannelNamesPage> {
       };
       final colors = targets.values.any(
         (target) =>
-            store.offersAppearance(target, 'color') &&
+            store.canChange(target, 'color') &&
             store.colorsForChannel(target).isNotEmpty,
       );
       void next(int channel) {
@@ -231,7 +231,7 @@ class _RowState extends State<_Row> {
     final number = widget.strip.number;
     final nameError = store.nameEditError(target);
     final iconError = store.iconEditError(target);
-    final choices = store.offersAppearance(target, 'color')
+    final choices = store.canChange(target, 'color')
         ? store.colorsForChannel(target)
         : const <ChannelColorChoice>[];
     final colorError = store.colorEditError(target);
@@ -265,7 +265,7 @@ class _RowState extends State<_Row> {
             textAlign: TextAlign.center,
           ),
         ),
-        if (store.offersAppearance(target, 'icon')) ...[
+        if (store.canChange(target, 'icon')) ...[
           key(
             'Icon',
             iconError,
@@ -294,7 +294,7 @@ class _RowState extends State<_Row> {
             ),
           const SizedBox(width: AppDesign.spaceXs),
         ],
-        if (!store.offersAppearance(target, 'name'))
+        if (!store.canChange(target, 'name'))
           Expanded(
             child: Padding(
               padding: const EdgeInsets.symmetric(

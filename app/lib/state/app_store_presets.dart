@@ -256,6 +256,11 @@ mixin _AppStorePresets on _AppStoreContext {
               ? strip.key.replaceAll('/', '').toUpperCase()
               : strip.name,
           kind: kind);
+      if (engine.clientPolicy?.waiting != true &&
+          _presetFields(target)
+              .any((field) => !_accessParamAllowed(channel, field))) {
+        return null;
+      }
       _presetTargets[target] = _presetGeneration;
       if (pair != null) _presetPairs[target] = pair;
       _observeInputPresetCatalogue();
