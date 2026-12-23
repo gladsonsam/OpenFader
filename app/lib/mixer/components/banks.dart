@@ -395,7 +395,6 @@ class _MixGroup extends StatelessWidget {
                 child: MixKey(
                     controller: controller,
                     row: row,
-                    own: true,
                     height:
                         short ? AppDesign.touchTarget : AppDesign.controlHeight,
                     semanticLabel: '${row.remembered ?? row.name}, ${row.sub}',
@@ -435,18 +434,14 @@ class MixKey extends StatelessWidget {
   final MixerBusRow row;
   final VoidCallback onPressed;
 
-  /// A key with a body of its own and the state of the mix after its name,
-  /// instead of one in a list.
-  final bool own;
-  final double? height;
+  final double height;
   final String semanticLabel;
   const MixKey({
     super.key,
     required this.controller,
     required this.row,
     required this.onPressed,
-    this.own = false,
-    this.height,
+    required this.height,
     required this.semanticLabel,
   });
 
@@ -467,12 +462,11 @@ class MixKey extends StatelessWidget {
         semanticLabel: row.remembered == null
             ? semanticLabel
             : '$semanticLabel, name from last time',
-        section: !own,
         width: double.infinity,
         height: height,
-        horizontalPadding: own ? AppDesign.spaceMd : AppDesign.spaceSm,
+        horizontalPadding: AppDesign.spaceMd,
         foreground: row.active ? palette.text : palette.mutedText,
-        glyph: !own || !row.insert && !row.muted
+        glyph: !row.insert && !row.muted
             ? shown
             : Row(
                 mainAxisSize: MainAxisSize.min,
@@ -495,13 +489,14 @@ class MixKey extends StatelessWidget {
               key,
               if (row.active)
                 Positioned(
-                    left: own ? AppDesign.spaceXs : AppDesign.spaceXs / 2,
+                    left: AppDesign.spaceXs,
                     top: 0,
                     bottom: 0,
                     child: IgnorePointer(
                         child: Center(
-                            child: PageMark(mixerMixColor(
-                                palette, controller, row.id))))),
+                            child: PageMark(
+                                mixerMixColor(palette, controller, row.id),
+                                height: AppDesign.spaceXl)))),
             ])));
   }
 }

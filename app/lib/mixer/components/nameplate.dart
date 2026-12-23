@@ -54,12 +54,13 @@ Color? mixerPageColor(ConsolePalette palette, MixerLayer page) =>
 /// A page's colour beside its name.
 class PageMark extends StatelessWidget {
   final Color color;
-  const PageMark(this.color, {super.key});
+  final double height;
+  const PageMark(this.color, {super.key, this.height = AppDesign.space2xl});
 
   @override
   Widget build(BuildContext context) => Container(
         width: AppDesign.spaceXs,
-        height: AppDesign.space2xl,
+        height: height,
         decoration:
             BoxDecoration(
                 color: ConsolePalette.of(context).readable(color),

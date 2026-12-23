@@ -222,11 +222,7 @@ class _BarsTab extends StatelessWidget {
         surface.groups,
         () => edit.surface(surface.copyWith(groups: !surface.groups)),
       ),
-      RailSection.pages => (null, null),
-      RailSection.outputs => (
-        surface.filters,
-        () => edit.surface(surface.copyWith(filters: !surface.filters)),
-      ),
+      RailSection.pages || RailSection.outputs => (null, null),
     };
     return _SectionTile(
       section: section,
@@ -250,10 +246,7 @@ class _SectionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final outputs = section == RailSection.outputs;
-    final (name, icon) = outputs
-        ? ('Output filters', Icons.filter_list)
-        : (section.label, Icons.visibility_outlined);
+    final name = section.label;
     return Material(
       color: p.keyFill,
       clipBehavior: Clip.antiAlias,
@@ -284,9 +277,7 @@ class _SectionTile extends StatelessWidget {
                   ? 'Hide ${name.toLowerCase()}'
                   : 'Show ${name.toLowerCase()}',
               on
-                  ? icon
-                  : outputs
-                  ? Icons.filter_list_off
+                  ? Icons.visibility_outlined
                   : Icons.visibility_off_outlined,
               onChange,
             ),
@@ -364,11 +355,8 @@ class _SurfacePictureState extends State<_SurfacePicture> {
             for (final section in surface.sections)
               switch (section) {
                 RailSection.groups => bars(groups ? 2 : 0, palette.mute),
-                RailSection.pages => bars(2, palette.accent),
-                RailSection.outputs => bars(
-                  surface.filters ? 3 : 2,
-                  palette.mutedText,
-                ),
+                RailSection.pages => bars(2, palette.text),
+                RailSection.outputs => bars(3, palette.mutedText),
               },
             const Spacer(),
             const Icon(Icons.swap_horiz, size: AppDesign.iconSize),
