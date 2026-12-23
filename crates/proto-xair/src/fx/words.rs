@@ -21,9 +21,9 @@ pub fn fx_param_words(effect: u8, par: u8) -> Option<String> {
         .map(str::trim_end)
         .filter(|rest| !rest.is_empty())
         .unwrap_or(name);
-    // Here the feedback of the delay stands beside that of the flanger.
+    // The feedback of the delay is beside it, so this keeps the name of the mixer.
     if (effect, name) == (25, "Feed") {
-        return Some("Flanger feedback".to_string());
+        return Some(name.to_string());
     }
     Some(words::words(name, PARAMETERS))
 }

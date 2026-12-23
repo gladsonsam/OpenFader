@@ -11,13 +11,13 @@ Connect a MIDI control surface to move levels, mute, solo, select channels and p
 
 1. Connect the MIDI device.
 2. Tap **Settings**, then **MIDI**.
-3. Choose the device next to **Input**. If it is not in the list, tap the refresh button.
+3. Choose the device next to **Input**. If it is not in the list, tap **Look for devices**, the key with the round arrow.
 4. If the device has lights or motor faders, choose it next to **Lights** too.
 5. For motor faders, turn on **Motor faders**.
 
 ## Teach it your controls
 
-1. Choose what to control:
+1. Under **What it controls**, choose:
    - **On screen** follows the strips you see. The first fader moves the first strip on every page.
    - **Channels** always moves the same channel, on any page. [Group faders](/docs/own-pages#group-faders) of the open page are here too.
    - **Buttons** has mute groups, pages, effects and other actions.
@@ -31,6 +31,6 @@ To take a control away, tap its name, then tap **Clear**.
 
 ## When a fader does not match
 
-If a fader on the device is not where the level is, moving it does nothing at first. This keeps the level from jumping. An arrow in the top bar shows which way to move. When the fader reaches the level, it takes over.
+If a fader on the device is not where the level is, moving it does nothing at first. This keeps the level from jumping. The top bar shows which way to move. When the fader reaches the level, it takes over.
 
 To stop using the device for now, turn off **MIDI** at the top. Your controls are kept.

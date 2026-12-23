@@ -11,6 +11,8 @@ Open **Tools**, then **Scenes**. There are up to three lists:
 - **Local snapshots:** numbered saves of the whole mix, stored on this device.
 - **Mixer snapshots:** the scenes stored on the mixer itself, if OpenFader can read them.
 
+On a phone, tap **Shows** or **Local snapshots** at the top to change the list.
+
 ![The Scenes screen](/screenshots/ipad-2026-11-07/scenes-framed.png)
 
 ## Shows

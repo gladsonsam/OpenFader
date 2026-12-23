@@ -44,7 +44,7 @@ Controls the mixer does not have are hidden. A control that cannot be used right
 | Effects on / bypass | No | No | No | No |
 | Input routing | Yes | Yes | Yes | Yes |
 | Output routing | Yes | Yes | Yes | Yes |
-| Mixer's own scenes | 64 snapshot slots | Stored show and show files | Scenes, snippets, cues, presets | No |
+| Mixer's own scenes | 64 snapshot slots | Stored show and show files | Scenes, snippets, cues, presets | Recall in **Settings**, **Console controls** |
 | Automatic virtual soundcheck | Testing needed | Testing needed | Testing needed | Testing needed |
 
 "Effects on / bypass: No" means OpenFader cannot switch a whole effects slot on or off yet. You can still change the effect and its settings.
@@ -64,8 +64,6 @@ Your device and the mixer need to be on the same network and subnet. If your net
 
 **X Air.** Some setups answer on port 10023 instead of 10024. OpenFader tries both.
 
-**DL32S.** Loading the mixer's state after connecting can take up to 90 seconds. **Find mixers** can miss it the first time, so add it by IP address. A few control ranges come from Mackie's manual rather than testing.
-
-**X32 / M32.** The analyzer is not available.
+**DL32S.** Loading the mixer's state after connecting can take up to 90 seconds. **Search** can miss it the first time, so add it by IP address. A few control ranges come from Mackie's manual rather than testing.
 
 **WING.** Preamp controls only appear when the channel's source is a local or AES50 input.

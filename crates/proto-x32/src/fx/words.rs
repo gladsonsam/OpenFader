@@ -26,12 +26,8 @@ pub fn param_words(code: &str, par: u8) -> Option<String> {
         // The document names both sides of these alike. The second is the right one.
         (_, 16, "Echo Feed L") => "Echo Feed R".to_string(),
         (_, 16, "Reflection Gain L") => "Reflection Gain R".to_string(),
-        // The feedback of the delay stands beside that of the flanger.
-        ("D/FL", _, "Feed") => "Flanger Feedback".to_string(),
-        // The frequency the reduction of the highs begins at, not that of the boost.
-        ("P1A", 10, _) => "Reduction From".to_string(),
-        ("P1A2", 10, _) => "Reduction From A".to_string(),
-        ("P1A2", 21, _) => "Reduction From B".to_string(),
+        // The feedback of the delay is beside it, so this keeps the name of the mixer.
+        ("D/FL", _, "Feed") => return Some(name),
         _ => name,
     };
     let (stem, side) = [" A", " B"]
@@ -65,7 +61,7 @@ const PARAMETERS: &Words = &[
     ("4 Pole", "Filter slope"),
     ("Accelerate", "Acceleration"),
     ("Active", "On"),
-    ("Alt Sel", "High reduction"),
+    ("Alt Sel", "Alt Sel"),
     ("Autorelease", "Auto release"),
     ("Band Solo", "Solo band"),
     ("Bass Freq", "Bass frequency"),
@@ -135,7 +131,6 @@ const PARAMETERS: &Words = &[
     ("Odd Har", "Odd harmonics"),
     ("Offset L/R", "Offset"),
     ("Pan Base", "Base pan"),
-    ("Par 08", "Setting 8"),
     ("Pre Delay", "Pre-delay"),
     ("Reflection Gain L", "Early level left"),
     ("Reflection Gain R", "Early level right"),

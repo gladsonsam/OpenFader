@@ -5,11 +5,11 @@ order: 13
 description: App settings and access limits.
 ---
 
-Open Settings with the gear button in the top bar, or **Tools**, then **Settings**. On a tablet or computer the sections are listed down the left. On a phone, tap a section to open it. **Search settings** finds a setting by name.
+Tap **Tools**, then **Settings**. On a tablet or computer the gear in the top bar opens it too, and the sections are listed down the left. On a phone, tap a section to open it. **Search settings** finds a setting by name.
 
-![Settings, Connections section](/screenshots/ipad-2026-11-07/settings-framed.png)
+![Settings on a tablet](/screenshots/ipad-2026-11-07/settings-framed.png)
 
-**Connections**, **Edit mixer**, **MIDI** and **Diagnostics** open from here too.
+**Connections**, **Edit mixer** and **Diagnostics** open from here too, and **MIDI** where the device supports it.
 
 ## Startup & saved mixers
 
@@ -78,7 +78,7 @@ None of these change anything on the mixer.
 
 - **Appearance:** Dark or Light. Dark is the default. **High contrast** makes text and lines stronger in both.
 - **Accent color:** **Lime**, **Ocean**, **Violet** or **Your own color**.
-- **Interface size:** Comfortable, Compact or Large.
+- **Interface size:** Comfortable, Compact, Large, Larger or Largest.
 - **Keep screen awake:** stop the device sleeping while OpenFader is open. On by default.
 - **Meters:** **Refresh rate**, **Peak hold** and **Hold clip indicators**.
 - **Touching a channel name:** what tap, double tap and hold do.
@@ -86,7 +86,7 @@ None of these change anything on the mixer.
 - **Select on fader touch**, **Follow last solo** and **Same channel on devices:** choose what selects a channel.
 - **Exclusive solo:** a new solo turns the last one off.
 
-On a computer, **Close to tray** keeps OpenFader running when you close the window.
+On a computer, **Close to tray** keeps OpenFader running when you close the window, and **Start at sign-in in the tray** starts it with the computer.
 
 ## About & Support
 

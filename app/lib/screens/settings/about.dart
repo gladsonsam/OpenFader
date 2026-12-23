@@ -82,11 +82,11 @@ class _AboutDetail extends StatelessWidget {
                   children: [
                     _HelpAccordion(
                       title: 'My mixer does not appear',
-                      body: 'Connect this device and the mixer or server to the same network. Tap Search on Connections. Enable app or browser access on the hosting computer for server discovery.\n\nYou can also add a mixer or app server manually with its address.',
+                      body: 'Connect this device and the mixer or server to the same network. Tap Search on Connections.\n\nIf it is not found, connect by address. The mixer shows its address in its network settings.\n\nTo join a computer that runs OpenFader, tap Add device on that computer and scan the code.',
                     ),
                     _HelpAccordion(
                       title: 'A mixer will not reconnect',
-                      body: 'Check the mixer is powered on and its network address has not changed. Try a fresh connection from the Connections screen.',
+                      body: 'Check that the mixer is on and that its address has not changed. Then open Connections and connect again.',
                     ),
                   ],
                 ),
