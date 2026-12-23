@@ -1886,7 +1886,8 @@ class MixerController extends ChangeNotifier {
     for (final strip in store.engine.strips)
       if (store.accessTargetAllowed(strip.key) &&
           store.engine.hasConnector(strip.ch) &&
-          store.gainFaderApplies(strip.ch))
+          store.gainFaderApplies(strip.ch) &&
+          !store.controlLocked(strip.ch, 'gain'))
         _channel(strip),
   ];
 

@@ -92,9 +92,7 @@ class MixPiece extends StatelessWidget {
         final focus = tile.strip == null ? mix : '$mix · $name';
         final blocked = handle == null;
         final hint = blocked
-            ? active
-                  ? 'Unavailable'
-                  : mix
+            ? mix
             : tile.control == PieceKind.mute
             ? 'CH MUTE'
             : steps > 0
@@ -179,7 +177,16 @@ class MixPiece extends StatelessWidget {
             );
           }
           if (handle == null) {
-            return card(icon: Icons.lock_outline, ink: p.mutedText, surface: p.panel);
+            // Its mix is not there at this moment.
+            return card(
+              icon: tile.control == PieceKind.mute
+                  ? Icons.volume_up_outlined
+                  : steps > 0
+                  ? Icons.playlist_play
+                  : Icons.call_made,
+              ink: p.disabledText,
+              surface: p.panel,
+            );
           }
           if (tile.control == PieceKind.shortcut) {
             final selected = steps == 0 && active && (channel == null || channel.selected);
@@ -215,7 +222,7 @@ class MixPiece extends StatelessWidget {
             builder: (_, value, _) {
               final live = handle.channel;
               if (live == null || !value.isFinite) {
-                return Center(child: Icon(Icons.lock_outline, color: p.mutedText));
+                return const LevelLoading();
               }
               return DecoratedBox(
                 decoration: BoxDecoration(

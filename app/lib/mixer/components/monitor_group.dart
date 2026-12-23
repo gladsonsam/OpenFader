@@ -313,7 +313,18 @@ class _GroupsState extends State<_Groups> {
   };
 
   List<Widget> _editor(ConsolePalette colors) {
-    final keys = menu.levelKeys([...menu.identities.keys, ...selected]);
+    // One that cannot be added is only listed while it is in the group.
+    final keys = [
+      for (final key in menu.levelKeys([...menu.identities.keys, ...selected]))
+        if (menu
+            .levelScope(key)
+            .any(
+              (k) =>
+                  selected.contains(k) ||
+                  menu.identities.containsKey(k) && !blocked.contains(k),
+            ))
+          key,
+    ];
     final enabled = current && !busy;
     return [
       ConsoleFieldRow(
@@ -341,6 +352,8 @@ class _GroupsState extends State<_Groups> {
               return ConsoleCheckRow(
                 label: menu.label(key),
                 checked: partial ? null : checked,
+                icon: available ? null : Icons.remove_circle_outline,
+                iconColor: available ? null : colors.amber,
                 onTap: editable
                     ? () => setState(() {
                         if (checked || !available) {
@@ -359,13 +372,6 @@ class _GroupsState extends State<_Groups> {
                       size: AppDesign.iconSize,
                       color: available ? colors.accent : colors.mutedText,
                       semanticLabel: 'Linked',
-                    ),
-                  if (!available)
-                    Icon(
-                      Icons.lock_outline,
-                      size: AppDesign.iconSize,
-                      color: colors.mutedText,
-                      semanticLabel: 'Unavailable',
                     ),
                 ],
               );

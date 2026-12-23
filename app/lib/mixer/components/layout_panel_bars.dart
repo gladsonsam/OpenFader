@@ -69,9 +69,20 @@ class _BarsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final surface = controller.surface;
+    final wide =
+        MediaQuery.sizeOf(context).width >= AppDesign.mixerRailBreakpoint;
+    final sections = [
+      for (final section in surface.sections)
+        if (section != RailSection.groups || controller.muteGroupCount > 0)
+          section.name,
+    ];
     final pinned = {
       for (final channel in controller.pageOptions) channel.key: channel,
     };
+    final pins = [
+      for (final key in surface.pins)
+        if (pinned.containsKey(key) || !controller.store.engine.capsReady) key,
+    ];
     void unpin(String key) =>
         edit.surface(surface.copyWith(pins: [...surface.pins]..remove(key)));
     return Column(
@@ -100,17 +111,27 @@ class _BarsTab extends StatelessWidget {
               ),
           ],
         ),
-        const _Heading('Sidebar parts'),
-        _SortTiles(
+        if (wide) const _Heading('Sidebar parts'),
+        if (wide) _SortTiles(
           gestures: gestures,
           least: double.maxFinite,
           height: AppDesign.controlHeight,
-          keys: [for (final section in surface.sections) section.name],
+          keys: sections,
           place: (key, to) {
             final now = controller.surface;
-            final section = RailSection.values.byName(key);
-            final order = [...now.sections]..remove(section);
-            edit.surface(now.copyWith(sections: order..insert(to, section)));
+            final order = _moved(
+              [for (final section in now.sections) section.name],
+              sections,
+              key,
+              to,
+            );
+            edit.surface(
+              now.copyWith(
+                sections: [
+                  for (final name in order) RailSection.values.byName(name),
+                ],
+              ),
+            );
           },
           tile: (key) => _section(RailSection.values.byName(key), surface),
         ),
@@ -119,11 +140,12 @@ class _BarsTab extends StatelessWidget {
           gestures: gestures,
           least: AppDesign.touchTarget + AppDesign.spaceLg,
           height: _tallTile,
-          keys: surface.pins,
+          keys: pins,
           place: (key, to) {
             final now = controller.surface;
-            final pins = [...now.pins]..remove(key);
-            edit.surface(now.copyWith(pins: pins..insert(to, key)));
+            edit.surface(
+              now.copyWith(pins: _moved(now.pins, pins, key, to)),
+            );
           },
           tile: (key) => switch (pinned[key]) {
             final channel? => _ChannelTile(
@@ -133,7 +155,7 @@ class _BarsTab extends StatelessWidget {
               onTap: () => unpin(key),
             ),
             null => _Tile(
-              label: 'Unpin $key, not available on this mixer',
+              label: 'Unpin $key',
               height: _tallTile,
               caption: controller.musicianStripName(key),
               onTap: () => unpin(key),
@@ -177,25 +199,38 @@ class _BarsTab extends StatelessWidget {
     );
   }
 
+  /// [all] with [key] at place [to] among the [shown] ones. Those that are not
+  /// shown keep their places.
+  static List<String> _moved(
+    List<String> all,
+    List<String> shown,
+    String key,
+    int to,
+  ) {
+    final order = [...all]..remove(key);
+    final next = [
+      for (final other in shown)
+        if (other != key) other,
+    ].elementAtOrNull(to);
+    return order..insert(next == null ? order.length : order.indexOf(next), key);
+  }
+
   /// One part of the sidebar: a tap shows or hides what can be hidden.
   Widget _section(RailSection section, SurfaceLayout surface) {
-    final (on, reason, change) = switch (section) {
+    final (on, change) = switch (section) {
       RailSection.groups => (
         surface.groups,
-        controller.muteGroupCount > 0 ? null : 'This mixer has none',
         () => edit.surface(surface.copyWith(groups: !surface.groups)),
       ),
-      RailSection.pages => (null, null, null),
+      RailSection.pages => (null, null),
       RailSection.outputs => (
         surface.filters,
-        null,
         () => edit.surface(surface.copyWith(filters: !surface.filters)),
       ),
     };
     return _SectionTile(
       section: section,
       on: on,
-      reason: reason,
       onChange: change,
     );
   }
@@ -205,12 +240,10 @@ class _BarsTab extends StatelessWidget {
 class _SectionTile extends StatelessWidget {
   final RailSection section;
   final bool? on;
-  final String? reason;
   final VoidCallback? onChange;
   const _SectionTile({
     required this.section,
     required this.on,
-    required this.reason,
     required this.onChange,
   });
 
@@ -241,26 +274,21 @@ class _SectionTile extends StatelessWidget {
             child: ConsoleText(
               section.label,
               weight: FontWeight.w600,
-              tone: reason == null
-                  ? ConsoleTextTone.normal
-                  : ConsoleTextTone.muted,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
           ),
           if (on case final on?)
             _action(
-              reason != null
-                  ? '$name. $reason'
-                  : on
+              on
                   ? 'Hide ${name.toLowerCase()}'
                   : 'Show ${name.toLowerCase()}',
-              on && reason == null
+              on
                   ? icon
                   : outputs
                   ? Icons.filter_list_off
                   : Icons.visibility_off_outlined,
-              reason == null ? onChange : null,
+              onChange,
             ),
         ],
       ),
@@ -329,7 +357,6 @@ class _SurfacePictureState extends State<_SurfacePicture> {
       child: _Tile(
         label: 'Sidebar, on the ${surface.railLeft ? 'left' : 'right'}',
         height: AppDesign.touchTarget * 3,
-        reason: wide ? null : 'Shown on wider screens',
         onTap: () =>
             edit.surface(surface.copyWith(railLeft: !surface.railLeft)),
         child: Column(
@@ -374,14 +401,11 @@ class _SurfacePictureState extends State<_SurfacePicture> {
     Widget movable(
       String part,
       Widget child,
-      void Function(bool) put, [
-      bool enabled = true,
-    ]) {
+      void Function(bool) put,
+    ) {
       final held = _held?.part == part;
       return Listener(
-        onPointerDown: !enabled
-            ? null
-            : (event) => widget.gestures.press(
+        onPointerDown: (event) => widget.gestures.press(
                 context,
                 event,
                 (at) => _across(part, at, put),
@@ -394,7 +418,7 @@ class _SurfacePictureState extends State<_SurfacePicture> {
       );
     }
 
-    final sidebar = movable('side', side, putSide, wide);
+    final sidebar = movable('side', side, putSide);
     final mainStrip = movable('main', main, putMain);
     final strips = Expanded(
       child: SizedBox(
@@ -411,11 +435,11 @@ class _SurfacePictureState extends State<_SurfacePicture> {
       _ => false,
     };
     final parts = [
-      if (surface.railLeft) sidebar,
+      if (wide && surface.railLeft) sidebar,
       if (surface.masterLeft) mainStrip,
       strips,
       if (!surface.masterLeft) mainStrip,
-      if (!surface.railLeft) sidebar,
+      if (wide && !surface.railLeft) sidebar,
     ];
     final meters = SizedBox(
       height: AppDesign.spaceMd,

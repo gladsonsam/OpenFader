@@ -132,15 +132,11 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
             : () async {
                 final selected = await showAnchoredMenu<DynKind>(anchor, [
                   for (final option in [DynKind.comp, DynKind.gate])
-                    PopupMenuItem(
-                      value: option,
-                      enabled: fields.containsKey(option),
-                      child: Text(
-                        fields.containsKey(option)
-                            ? option.thresholdLabel
-                            : '${option.thresholdLabel} unavailable',
+                    if (fields.containsKey(option))
+                      PopupMenuItem(
+                        value: option,
+                        child: Text(option.thresholdLabel),
                       ),
-                    ),
                 ]);
                 if (mounted && selected != null && selected != kind && fields.containsKey(selected)) {
                   _read(selected);

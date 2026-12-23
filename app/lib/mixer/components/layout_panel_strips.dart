@@ -13,6 +13,7 @@ class _StripsTab extends StatelessWidget {
     ('Phone', StripLayout.phone),
   ];
 
+  /// Why a part is not offered. This mixer or these strips do not have it.
   String? _reason(StripPart part) => switch (part) {
     StripPart(:final preview?) => controller.edit.previewUnavailable(preview),
     StripPart(:final row?) => controller.edit.unavailable(row),
@@ -27,6 +28,7 @@ class _StripsTab extends StatelessWidget {
     final shownSends = [
       for (final send in controller.stripSends(layout)) send.key,
     ];
+    final kinds = StripKind.values.where(edit.hasKind).toList();
     final custom =
         controller.activeLayer.strips.isNotEmpty ||
         controller.activeLayer.width != 0;
@@ -60,7 +62,7 @@ class _StripsTab extends StatelessWidget {
         Row(
           spacing: AppDesign.spaceSm,
           children: [
-            for (final kind in <StripKind?>[null, ...StripKind.values])
+            for (final kind in <StripKind?>[null, ...kinds])
               Expanded(
                 child: _Tile(
                   label: kind == null ? 'All strips' : kind.label,
@@ -73,7 +75,7 @@ class _StripsTab extends StatelessWidget {
                     spacing: AppDesign.spaceXs / 2,
                     children: [
                       for (final shown
-                          in kind == null ? StripKind.values : [kind])
+                          in kind == null ? kinds : [kind])
                         SizedBox(
                           width: kind == null
                               ? AppDesign.spaceLg
@@ -94,14 +96,13 @@ class _StripsTab extends StatelessWidget {
           least: AppDesign.touchTarget + AppDesign.spaceMd,
           children: [
             for (final part in StripPart.values)
+              if (_reason(part) == null)
               Builder(
                 builder: (context) {
-                  final reason = _reason(part);
-                  final on = reason == null && part.shownIn(layout);
+                  final on = part.shownIn(layout);
                   return _Tile(
                     label: part.label,
                     caption: part.label,
-                    reason: reason,
                     on: on,
                     note: on && edit.hasNoRoom(part.preview ?? part.row ?? part)
                         ? part.row == StripElement.solo

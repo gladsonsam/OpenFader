@@ -347,11 +347,8 @@ class _GainLaneState extends State<_GainLane> {
                             dimension: 18,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                        : Icon(
-                            Icons.lock_outline,
-                            color: p.mutedText,
-                            size: 20,
-                          ),
+                        // The words above say why.
+                        : null,
                   ),
           ),
         ),

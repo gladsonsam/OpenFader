@@ -114,7 +114,11 @@ class _LocalEditorState extends State<_LocalEditor> {
   Widget build(BuildContext context) {
     final colors = ConsolePalette.of(context);
     final menu = widget.menu;
-    final keys = menu.unitKeys({...menu.identities.keys, ...chosen});
+    // One that cannot be added is only listed while it is in the group.
+    final keys = [
+      for (final key in menu.unitKeys({...menu.identities.keys, ...chosen}))
+        if (_available(key) || menu.unit(key).any(chosen.contains)) key,
+    ];
     final selectedKeys = chosen.toList(growable: false);
     final reason = widget.store.processorGroups.unavailable(menu, selectedKeys);
     final warning = notice ??
@@ -167,11 +171,9 @@ class _LocalEditorState extends State<_LocalEditor> {
                     label: menu.unitLabel(key),
                     semanticLabel: stale ? 'Remove changed inputs' : null,
                     checked: selected,
-                    icon: stale
+                    icon: stale || !allowed
                         ? Icons.remove_circle_outline
-                        : allowed
-                        ? null
-                        : Icons.lock_outline,
+                        : null,
                     iconColor: !allowed || stale ? colors.amber : null,
                     onTap: !enabled
                         ? null

@@ -164,7 +164,7 @@ class _DraftViewState extends State<_DraftView> {
         final progress = state.progress;
         final receipt = page == _DraftPage.compare && progress != null;
         final reviewing = comparing && review != null && !receipt;
-        final rows = state.listed;
+        final rows = draft == null ? state.listed : _open(state);
         final selected = state.selected;
         final label = checking
             ? 'Review mixer'
@@ -365,6 +365,12 @@ class _DraftViewState extends State<_DraftView> {
   String _label(MixDraftInput row, int i) =>
       row.name.trim().isEmpty ? 'Input ${i + 1}' : '${i + 1}  ${row.name}';
 
+  /// What can be drafted. The rest is not listed.
+  List<(int, MixDraftInput)> _open(MixDraftState state) => [
+    for (final row in state.listed)
+      if (row.$2.blocked == null) row,
+  ];
+
   Widget _blocked(MixDraftInput row, int index) {
     final p = ConsolePalette.of(context);
     return Padding(
@@ -377,8 +383,7 @@ class _DraftViewState extends State<_DraftView> {
               style: mixerType(context, 15, color: p.mutedText),
             ),
           ),
-          Icon(Icons.lock_outline, size: 15, color: p.mutedText),
-          const SizedBox(width: 6),
+          const SizedBox(width: AppDesign.spaceSm),
           Flexible(
             child: Text(
               row.blocked!,
@@ -392,7 +397,7 @@ class _DraftViewState extends State<_DraftView> {
 
   Widget _editor(MixDraftState state, MixDraft draft) {
     final p = ConsolePalette.of(context);
-    final rows = state.listed;
+    final rows = _open(state);
     return ListView.separated(
       key: ValueKey(draft.captureId),
       padding: EdgeInsets.zero,
@@ -401,7 +406,6 @@ class _DraftViewState extends State<_DraftView> {
           Divider(height: 1, thickness: 1, color: p.line),
       itemBuilder: (_, i) {
         final (index, row) = rows[i];
-        if (row.blocked != null) return _blocked(row, index);
         final tick = row.tick!, muted = row.muted!;
         final open = active == row.key;
         final label = _label(row, index);
@@ -642,7 +646,7 @@ class _DraftViewState extends State<_DraftView> {
                   children: [
                     if (blocked || matches) ...[
                       Icon(
-                        blocked ? Icons.lock_outline : Icons.done,
+                        blocked ? Icons.warning_amber : Icons.done,
                         color: blocked ? p.amber : p.accent,
                         size: 18,
                       ),
@@ -816,7 +820,7 @@ class _DraftViewState extends State<_DraftView> {
                           (r) => r.status == MixDraftDifferenceStatus.matched,
                         )
                       ? Icon(Icons.done, color: p.accent)
-                      : Icon(Icons.lock_outline, color: p.amber),
+                      : Icon(Icons.warning_amber, color: p.amber),
                 ),
                 Expanded(
                   child: Column(

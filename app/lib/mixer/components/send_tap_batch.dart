@@ -159,7 +159,10 @@ class _TapDialogState extends State<_TapDialog> {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final item = review;
-    final rows = item?.inputs ?? menu.inputs;
+    final rows = [
+      for (final input in item?.inputs ?? menu.inputs)
+        if (all.contains(input.members.first)) input,
+    ];
     final summary = done || warning != null;
     final reread = warning?.canRefresh == true && !stopping ? lastTap : null;
     final eligible = all;
@@ -449,12 +452,16 @@ class _TapLine extends StatelessWidget {
               if (editing || !available) ...[
                 Icon(
                   !available
-                      ? Icons.lock_outline
+                      ? Icons.warning_amber
                       : checked
                       ? Icons.check_box
                       : Icons.check_box_outline_blank,
                   size: 18,
-                  color: available && checked ? p.accent : p.mutedText,
+                  color: !available
+                      ? p.amber
+                      : checked
+                      ? p.accent
+                      : p.mutedText,
                   semanticLabel: !available ? 'Excluded' : null,
                 ),
                 const SizedBox(width: 8),

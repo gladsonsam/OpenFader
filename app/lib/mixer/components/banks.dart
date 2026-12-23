@@ -138,7 +138,9 @@ Future<void> showMixTools(
         if (engine.offers('send_taps') && store.sendsOnFaders) (
           'Tap points',
           Icons.call_split,
-          taps != null && store.sendTapsCurrent(taps)
+          taps != null &&
+                  taps.editable.isNotEmpty &&
+                  store.sendTapsCurrent(taps)
               ? () => showSendTaps(context, store, taps)
               : null
         ),

@@ -594,7 +594,10 @@ class _MixerStripState extends State<MixerStrip> {
       final store = controller.store;
       final hasMixes = MixerMixPicker.canPick(controller);
       final hasPan =
-          chIndex != null && !isMaster && store.surfacePanOffered(chIndex);
+          chIndex != null &&
+          !isMaster &&
+          store.surfacePanOffered(chIndex) &&
+          (store.sendsOnFaders || !store.controlLocked(chIndex, 'pan'));
       final positions = <StripElement, Rect>{};
       var y = barHeight;
       for (final (index, element) in visible.indexed) {
