@@ -25,6 +25,7 @@ openfader-cli scene save 1 "Sunday service"
 openfader-cli scene recall 1
 openfader-cli scene save "Sunday" "Sermon"
 openfader-cli scene recall "Sunday" "Sermon" 400
+openfader-cli scene stop
 openfader-cli mute ch/01 on
 openfader-cli mute ch/01 off
 openfader-cli mute-group 1 on
@@ -46,6 +47,14 @@ provider's actual inventory and use its advertised read/recall operations and
 guarded receipts. Unsupported operations remain unavailable. Hardware local
 scene recalls report uncertainty because the existing engine does not prove
 the complete recalled settings with independent readback.
+
+A scene recall works as in the app. The settings go to the mixer first, then the
+levels move for the fade time. Meanwhile every mute and fader acts at once and
+stays where it was put. `scene stop` ends the recall and leaves the levels where
+they are. A second recall is refused while one runs. A mixer that does not
+report who moved a fader takes the usual time instead of a longer fade, and the
+result says `fade_supported: false`. A scene saved on another kind of mixer is
+refused.
 
 `watch` prints newline-delimited engine events, excluding meter streams by
 default (`--meters` includes them). Preserve `sync_epoch`, link state, native
@@ -183,6 +192,8 @@ reports `uncertain` and does nothing again. Only requests that run at the same
 time are limited, to 256. Replay protection does not survive host restart.
 An optional `made_ms` says when a key was pressed, on the clock that the state
 route returns as `clock_ms`. A request older than 2 seconds is not started.
+An optional `after` is the ID of the request that the same client sent before.
+The host then keeps their order when they arrive the other way round.
 MCP tools accept an optional `request_id` for the same purpose.
 Inline, file, stdin and MCP JSON are bounded at 160 MiB to accommodate the
 engine's existing native archive transfers, including JSON byte arrays. Provider

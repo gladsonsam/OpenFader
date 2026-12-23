@@ -38,7 +38,7 @@ only module-base (and its own dependencies).
 ## Buttons and feedback
 
 Actions include native snapshot 1/2/3 and arbitrary provider slot IDs, local
-show/scene recall, explicit strip and mute-group states, conditional mute
+show/scene recall with a fade time, stopping a scene recall, explicit strip and mute-group states, conditional mute
 switches, explicit input/return macros, recording start/stop, markers,
 annotation listing, marked-section export and all existing recorder actions.
 Use real stable keys from `openfader-cli list`, including return keys supplied
@@ -68,7 +68,12 @@ slowly, a press waits for up to 2 seconds and then ends with an error in
 `last_error`. It never acts later when the host is back. The mixer may be silent
 for up to a second more before a mute is given up. Reading the snapshots before a
 native recall is not part of that time. Presses reach the mixer in the order in
-which they were made. A macro stops when one of its steps takes longer than
+which they were made, and no mute or fader waits for a recall: during a fade it
+acts at once and stays. Only a press within a quarter of a second of the recall
+counts as the same key. It follows the settings of the scene, or acts after a
+second at the latest. A second recall is refused while a scene recall runs.
+**Stop scene recall** ends one that a key or the CLI started and leaves the
+levels where they are. It does not stop a recall of the app. A macro stops when one of its steps takes longer than
 2 seconds. The time limit in the host needs a host, CLI and module that all have it.
 
 Set capacity roots to a JSON array such as `["C:\\","D:\\"]` on Windows.
