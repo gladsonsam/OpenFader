@@ -709,7 +709,9 @@ class _GroupMembershipState extends State<_GroupMembership> {
   Widget _member(
       MixerStore store, String name, ChannelNameTarget target, String id) {
     final p = ConsolePalette.of(context);
-    final label = name.isEmpty ? target.key : name;
+    final label = name.isEmpty
+        ? target.key.replaceAll('/', '').toUpperCase()
+        : name;
     final current = store.assignmentForChannel(target, id);
     final fixed = !pending && store.assignmentEditError(target, id) != null;
     return ConsolePreferenceRow(

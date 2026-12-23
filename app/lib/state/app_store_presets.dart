@@ -270,9 +270,7 @@ mixin _AppStorePresets on _AppStoreContext {
           key: strip.key,
           driver: engine.driver,
           family: family,
-          name: strip.name.isEmpty
-              ? strip.key.replaceAll('/', '').toUpperCase()
-              : strip.name,
+          name: strip.shownName,
           kind: kind);
       if (engine.clientPolicy?.waiting != true &&
           _presetFields(target)

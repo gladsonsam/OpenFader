@@ -795,7 +795,7 @@ mixin _AppStoreAccess on _AppStoreContext {
       for (final strip in engine.strips)
         if (_channelTarget(strip.ch) != null &&
             (engine.hasConnector(strip.ch) || !accessTargetAllowed(strip.key)))
-          _targetKey(strip.key): strip.name.isEmpty ? strip.key : strip.name,
+          _targetKey(strip.key): strip.shownName,
       for (final field in fields)
         if (RegExp(r'^(aux|fx)([1-9]\d*)_level$').firstMatch(field)
             case final legacy?)

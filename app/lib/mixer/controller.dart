@@ -1209,7 +1209,7 @@ class MixerController extends ChangeNotifier {
         nameOverride ??
         (store.identityPending(s.ch, 'name')
             ? _stripNumber(s)
-            : s.name.isEmpty ? s.key.replaceAll('/', '').toUpperCase() : s.name),
+            : s.shownName),
     rememberedName: nameOverride == null ? store.rememberedName(s) : null,
     number: _stripNumber(s),
     channel: s.ch,
