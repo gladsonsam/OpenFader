@@ -1,5 +1,6 @@
 //! Devices that joined with a one-time secret, and those that signed in and got
-//! their rights from the owner. Each keeps its own token and role until the owner removes it. Only a hash of the token is on disk.
+//! their rights from the owner. Each keeps its own token and role until the
+//! owner removes it. Only a hash of the token is on disk.
 
 use super::{hex, random_hex, Client, RemoteAccess, State};
 use openfader_engine::engine::HostGrant;
