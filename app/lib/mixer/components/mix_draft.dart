@@ -377,8 +377,7 @@ class _DraftViewState extends State<_DraftView> {
               style: mixerType(context, 15, color: p.mutedText),
             ),
           ),
-          Icon(Icons.lock_outline, size: 15, color: p.mutedText),
-          const SizedBox(width: 6),
+          const SizedBox(width: AppDesign.spaceMd),
           Flexible(
             child: Text(
               row.blocked!,
@@ -392,7 +391,11 @@ class _DraftViewState extends State<_DraftView> {
 
   Widget _editor(MixDraftState state, MixDraft draft) {
     final p = ConsolePalette.of(context);
-    final rows = state.listed;
+    // Inputs without a level of their own in this mix cannot be edited.
+    final rows = [
+      for (final row in state.listed)
+        if (row.$2.blocked == null || row.$2.changed) row,
+    ];
     return ListView.separated(
       key: ValueKey(draft.captureId),
       padding: EdgeInsets.zero,
@@ -642,7 +645,7 @@ class _DraftViewState extends State<_DraftView> {
                   children: [
                     if (blocked || matches) ...[
                       Icon(
-                        blocked ? Icons.lock_outline : Icons.done,
+                        blocked ? Icons.error_outline : Icons.done,
                         color: blocked ? p.amber : p.accent,
                         size: 18,
                       ),
@@ -816,7 +819,7 @@ class _DraftViewState extends State<_DraftView> {
                           (r) => r.status == MixDraftDifferenceStatus.matched,
                         )
                       ? Icon(Icons.done, color: p.accent)
-                      : Icon(Icons.lock_outline, color: p.amber),
+                      : Icon(Icons.error_outline, color: p.amber),
                 ),
                 Expanded(
                   child: Column(

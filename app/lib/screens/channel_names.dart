@@ -52,7 +52,9 @@ class _ChannelNamesPageState extends State<ChannelNamesPage> {
         for (final channel in order) channel: ?store.captureNameTarget(channel),
       };
       final colors = targets.values.any(
-        (target) => store.colorsForChannel(target).isNotEmpty,
+        (target) =>
+            store.offersAppearance(target, 'color') &&
+            store.colorsForChannel(target).isNotEmpty,
       );
       void next(int channel) {
         final at = order.indexOf(channel) + 1;
@@ -229,7 +231,9 @@ class _RowState extends State<_Row> {
     final number = widget.strip.number;
     final nameError = store.nameEditError(target);
     final iconError = store.iconEditError(target);
-    final choices = store.colorsForChannel(target);
+    final choices = store.offersAppearance(target, 'color')
+        ? store.colorsForChannel(target)
+        : const <ChannelColorChoice>[];
     final colorError = store.colorEditError(target);
     final color = choices
         .where((c) => c.value == store.colorForChannel(target))
@@ -261,17 +265,19 @@ class _RowState extends State<_Row> {
             textAlign: TextAlign.center,
           ),
         ),
-        key(
-          'Icon',
-          iconError,
-          (context) =>
-              showChannelNameEditor(context, store, target, icons: true),
-          SizedBox.square(
-            dimension: AppDesign.space2xl,
-            child: ChannelIconArtwork(store.resolveChannelIcon(target)),
+        if (store.offersAppearance(target, 'icon')) ...[
+          key(
+            'Icon',
+            iconError,
+            (context) =>
+                showChannelNameEditor(context, store, target, icons: true),
+            SizedBox.square(
+              dimension: AppDesign.space2xl,
+              child: ChannelIconArtwork(store.resolveChannelIcon(target)),
+            ),
           ),
-        ),
-        const SizedBox(width: AppDesign.spaceXs),
+          const SizedBox(width: AppDesign.spaceXs),
+        ],
         if (widget.colors) ...[
           if (choices.isEmpty)
             // Keeps the names in one column.
@@ -288,37 +294,52 @@ class _RowState extends State<_Row> {
             ),
           const SizedBox(width: AppDesign.spaceXs),
         ],
-        Expanded(
-          child: TextField(
-            controller: _text,
-            focusNode: widget.focus,
-            readOnly: nameError != null,
-            onTap: nameError == null ? null : () => _say(nameError),
-            autocorrect: false,
-            enableSuggestions: false,
-            textInputAction: widget.last
-                ? TextInputAction.done
-                : TextInputAction.next,
-            onEditingComplete: widget.onNext,
-            onTapOutside: (_) => widget.focus.unfocus(),
-            inputFormatters: [
-              if (limit != null)
-                TextInputFormatter.withFunction(
-                  (old, now) =>
-                      utf8.encode(now.text).length <= limit ? now : old,
-                ),
-            ],
-            style: AppDesign.type(
-              AppDesign.sectionTitle,
-              color: nameError == null ? p.text : p.mutedText,
+        if (!store.offersAppearance(target, 'name'))
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesign.spaceMd,
+              ),
+              child: ConsoleText(
+                widget.strip.name,
+                role: ConsoleTextRole.sectionTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: widget.strip.name,
-              semanticCounterText: 'Name of $number',
+          )
+        else
+          Expanded(
+            child: TextField(
+              controller: _text,
+              focusNode: widget.focus,
+              readOnly: nameError != null,
+              onTap: nameError == null ? null : () => _say(nameError),
+              autocorrect: false,
+              enableSuggestions: false,
+              textInputAction: widget.last
+                  ? TextInputAction.done
+                  : TextInputAction.next,
+              onEditingComplete: widget.onNext,
+              onTapOutside: (_) => widget.focus.unfocus(),
+              inputFormatters: [
+                if (limit != null)
+                  TextInputFormatter.withFunction(
+                    (old, now) =>
+                        utf8.encode(now.text).length <= limit ? now : old,
+                  ),
+              ],
+              style: AppDesign.type(
+                AppDesign.sectionTitle,
+                color: nameError == null ? p.text : p.mutedText,
+              ),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: widget.strip.name,
+                semanticCounterText: 'Name of $number',
+              ),
             ),
           ),
-        ),
       ],
     );
   }

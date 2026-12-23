@@ -159,10 +159,16 @@ class _TapDialogState extends State<_TapDialog> {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final item = review;
-    final rows = item?.inputs ?? menu.inputs;
     final summary = done || warning != null;
     final reread = warning?.canRefresh == true && !stopping ? lastTap : null;
     final eligible = all;
+    // Inputs without a tap point to choose are left out.
+    final rows = [
+      for (final input in item?.inputs ?? menu.inputs)
+        if (eligible.contains(input.members.first) ||
+            item?.blocked[input.members.first] != null)
+          input,
+    ];
     final changes = item?.changes ?? 0;
     final count = changes == 1 ? '1 change' : '$changes changes';
     return PopScope(
@@ -449,7 +455,7 @@ class _TapLine extends StatelessWidget {
               if (editing || !available) ...[
                 Icon(
                   !available
-                      ? Icons.lock_outline
+                      ? Icons.block
                       : checked
                       ? Icons.check_box
                       : Icons.check_box_outline_blank,

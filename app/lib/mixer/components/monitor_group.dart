@@ -47,6 +47,10 @@ class _GroupsState extends State<_Groups> {
   bool loading = false, saving = false, moving = false, stopping = false;
   bool current = true;
   Set<String> blocked = {};
+
+  /// Rows the list of members has shown. They stay while it is open, so that
+  /// nothing moves under a finger.
+  final _listed = <String>{};
   bool get busy => loading || saving || moving;
   MonitorGroupMenu get menu => widget.menu;
   MonitorGroupStore get store => widget.store;
@@ -145,6 +149,7 @@ class _GroupsState extends State<_Groups> {
       editor = true;
       fine = false;
       editing = target;
+      _listed.clear();
       name.text = target?.name ?? '';
       selected
         ..clear()
@@ -313,7 +318,17 @@ class _GroupsState extends State<_Groups> {
   };
 
   List<Widget> _editor(ConsolePalette colors) {
-    final keys = menu.levelKeys([...menu.identities.keys, ...selected]);
+    // A channel that cannot join is left out, unless it is in the group.
+    final keys = [
+      for (final key in menu.levelKeys([...menu.identities.keys, ...selected]))
+        if (_listed.contains(key) ||
+            menu.levelScope(key).any(selected.contains) ||
+            menu.levelScope(key).every(
+              (k) => menu.identities.containsKey(k) && !blocked.contains(k),
+            ))
+          key,
+    ];
+    _listed.addAll(keys);
     final enabled = current && !busy;
     return [
       ConsoleFieldRow(
@@ -360,12 +375,12 @@ class _GroupsState extends State<_Groups> {
                       color: available ? colors.accent : colors.mutedText,
                       semanticLabel: 'Linked',
                     ),
-                  if (!available)
+                  if (!available && (checked || partial))
                     Icon(
-                      Icons.lock_outline,
+                      Icons.remove_circle_outline,
                       size: AppDesign.iconSize,
-                      color: colors.mutedText,
-                      semanticLabel: 'Unavailable',
+                      color: colors.amber,
+                      semanticLabel: 'Not available, remove',
                     ),
                 ],
               );

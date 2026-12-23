@@ -333,27 +333,24 @@ class _GainLaneState extends State<_GainLane> {
           ),
         ),
         Expanded(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: p.well,
-              borderRadius: AppDesign.radius,
-              border: Border.all(color: _held ? p.phantom : p.line),
-            ),
-            child: ready
-                ? _track(context, step, level!)
-                : Center(
-                    child: state.pending
-                        ? const SizedBox.square(
+          // A strip without a gain to set keeps its place and has no fader.
+          child: !ready && !state.pending
+              ? const SizedBox.expand()
+              : DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: p.well,
+                    borderRadius: AppDesign.radius,
+                    border: Border.all(color: _held ? p.phantom : p.line),
+                  ),
+                  child: ready
+                      ? _track(context, step, level!)
+                      : const Center(
+                          child: SizedBox.square(
                             dimension: 18,
                             child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Icon(
-                            Icons.lock_outline,
-                            color: p.mutedText,
-                            size: 20,
                           ),
-                  ),
-          ),
+                        ),
+                ),
         ),
         if (!widget.compact)
           SizedBox(

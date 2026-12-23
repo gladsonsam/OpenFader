@@ -505,6 +505,14 @@ class _GroupMembershipState extends State<_GroupMembership> {
           final id = choices.containsKey(selected)
               ? selected
               : choices.keys.firstOrNull;
+          // A strip that cannot join this group has no membership to show.
+          final members = [
+            if (id != null)
+              for (final (name, target) in targets)
+                if (store.assignmentForChannel(target, id)
+                    case final joined?)
+                  (name.isEmpty ? target.key : name, target, joined)
+          ];
           return PopScope(
               canPop: !pending,
               child: ConsoleDialog(
@@ -535,27 +543,11 @@ class _GroupMembershipState extends State<_GroupMembership> {
                         Flexible(
                             child: SingleChildScrollView(
                                 child: Column(children: [
-                          for (final (name, target) in targets)
-                            if (store
-                                    .assignmentsForChannel(target,
-                                        includeUnknown: true)
-                                    .any((c) => c.id == id) ||
-                                id.startsWith('mute_group:'))
+                          if (members.isEmpty) const Text('Not read yet'),
+                          for (final (label, target, current) in members)
                               Builder(builder: (context) {
-                                final current =
-                                    store.assignmentForChannel(target, id);
                                 final error =
                                     store.assignmentEditError(target, id);
-                                if (current == null) {
-                                  return ListTile(
-                                    title:
-                                        Text(name.isEmpty ? target.key : name),
-                                    subtitle: Text(
-                                        '${target.key}\nMembership unavailable or still loading.'),
-                                    trailing: const Text('Unavailable'),
-                                  );
-                                }
-                                final label = name.isEmpty ? target.key : name;
                                 return ConsolePreferenceRow(
                                     label: label,
                                     description: error == null
@@ -563,7 +555,7 @@ class _GroupMembershipState extends State<_GroupMembership> {
                                         : '${target.key}\n$error',
                                     trailing: ConsoleToggle(
                                     label: label,
-                                    value: current == true,
+                                    value: current,
                                     onChanged: pending || error != null
                                         ? null
                                         : (value) async {

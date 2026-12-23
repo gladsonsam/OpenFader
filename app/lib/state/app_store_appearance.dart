@@ -92,6 +92,16 @@ mixin _AppStoreAppearance on _AppStoreContext {
   }
 
   @override
+  bool offersAppearance(ChannelNameTarget target, String field) =>
+      switch (field) {
+        // OpenFader keeps icons itself, also for mixers without any.
+        'icon' => PrefsService.instance.channelIcons != null,
+        _ => !engine.connected ||
+            !engine.capsReady ||
+            _stripParamApplies(target.channel, field),
+      };
+
+  @override
   String? nameEditError(ChannelNameTarget target) {
     if (!engine.connected || engine.session != target.session) {
       return 'Connection changed or lost. Reopen this editor.';

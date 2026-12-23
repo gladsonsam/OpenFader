@@ -131,6 +131,10 @@ abstract class ChannelNameStore implements Listenable {
       ChannelNameTarget target, String id, bool value,
       {required bool expected});
   ChannelNameTarget? captureNameTarget([int? channel]);
+
+  /// Whether the 'name', 'color' or 'icon' of this strip can ever be changed
+  /// here. A lock or a limit that can end does not count.
+  bool offersAppearance(ChannelNameTarget target, String field);
   ({Object context, bool paired})? channelEditContext(
       ChannelNameTarget target, String field);
   String? nameEditError(ChannelNameTarget target);
