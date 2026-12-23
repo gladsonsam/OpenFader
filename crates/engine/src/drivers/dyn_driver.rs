@@ -186,6 +186,11 @@ pub trait DynDriver: Send + Sync {
     fn needs_hydration(&self) -> bool {
         false
     }
+    /// The mixer reports a change once, without knowing whether it arrived.
+    /// Then every value is read again in turn, see `Engine::recheck_tick`.
+    fn reports_can_get_lost(&self) -> bool {
+        false
+    }
     /// Max concurrent poller queries for one tick.
     fn poll_inflight(&self) -> usize {
         // Rig-measured 2026-10-19 (XR18, routed LAN): 48 sequential

@@ -130,6 +130,22 @@ impl Engine {
                 }
             });
         }
+        // The second look at values whose change reports can get lost.
+        {
+            let weak: Weak<Self> = Arc::downgrade(self);
+            tokio::spawn(async move {
+                let mut state = recheck::Recheck::default();
+                let mut tick = tokio::time::interval(recheck::RECHECK_TICK);
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    tick.tick().await;
+                    match weak.upgrade() {
+                        Some(engine) => engine.recheck_tick(&mut state),
+                        None => break,
+                    }
+                }
+            });
+        }
         // Expiry sweeper: releases + broadcasts expired pins so an idle
         // session still notifies siblings, and prunes detached mailboxes.
         {

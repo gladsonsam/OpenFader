@@ -9,6 +9,7 @@ import '../core/native_library_policy.dart';
 import '../core/plain_error.dart';
 import '../boot/host_transport.dart';
 import '../core/app_window.dart';
+import '../core/client_policy.dart';
 import '../core/join_link.dart';
 import '../boot/browser_session.dart';
 import '../boot/desktop_host.dart';
@@ -90,6 +91,18 @@ import 'join_host_store.dart';
 import 'debug_store.dart';
 import 'console_controls_store.dart';
 
+/// Takes the place of a last view without a movement.
+class _ServerRoute extends MaterialPageRoute<RemoteHost> {
+  _ServerRoute({required this.still, required super.builder});
+  final bool still;
+
+  @override
+  Duration get transitionDuration =>
+      still ? Duration.zero : super.transitionDuration;
+  @override
+  Duration get reverseTransitionDuration => super.transitionDuration;
+}
+
 enum AppTab {
   home('Tools'),
   mixer('Mixer'),
@@ -132,6 +145,9 @@ class AppShell extends StatefulWidget {
   /// away when this becomes null.
   final ValueNotifier<LastViewNote?>? lastViewNote;
 
+  /// What the page before this one said over [lastView]. It goes on.
+  final LastViewNote? firstNote;
+
   const AppShell({
     super.key,
     this.desktop,
@@ -143,6 +159,7 @@ class AppShell extends StatefulWidget {
     this.views,
     this.lastView,
     this.lastViewNote,
+    this.firstNote,
   });
 
   @override
@@ -208,10 +225,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// The mixer from memory, while the real one is not there.
   LastView? _lastView;
   late final LastViewRecorder _views;
-  final _ownNote = ValueNotifier<LastViewNote?>(null);
+  late final _ownNote = ValueNotifier<LastViewNote?>(widget.firstNote);
   final _opened = Stopwatch()..start();
   late ValueNotifier<LastViewNote?> _viewNote =
       widget.lastViewNote ?? _ownNote;
+
+  /// How this device mixed on its host before. Null once the host has said
+  /// what it may do now.
+  String? _hostRole;
+  ClientPolicy? _savedRights;
 
   @override
   void initState() {
@@ -290,6 +312,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _personalMix = ShellPersonalMixStore(widget.store);
     _conn = widget.connection ?? ShellConnectionStore(widget.store);
     _views = widget.views ?? LastViewRecorder(widget.store);
+    if ((widget.api, widget.lastView) case (final RemoteHost remote, _?)) {
+      _hostRole = PrefsService.instance.lastRole('${remote.endpoint}');
+    }
     _conn.addListener(_followView);
     _conn.loadProgress.addListener(_updateViewNote);
     _lastView = widget.lastView;
@@ -555,18 +580,54 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   bool _allRead = false;
 
+  /// A joined device goes on as before if the host still allows it. What it
+  /// may do now comes from the host, never from memory.
+  void _resumeHostRole() {
+    final role = _hostRole;
+    if (role == null ||
+        _personalMix.rightsUnknown ||
+        !widget.store.engine.connected) {
+      return;
+    }
+    final asked = role.isEmpty || _personalMix.active || !_choosingRole;
+    if (!asked && role != 'front') {
+      final choice = _personalMix.choices
+          .where((choice) => choice.id == role)
+          .firstOrNull;
+      if (choice != null) {
+        _personalMix.enter(choice);
+      } else if (!_personalMix.allRead &&
+          widget.store.engine.loadProgress?.finished != true &&
+          _viewWait.elapsed < ShellConnectionStore.levelsLimit) {
+        return; // The mixes are not in yet.
+      }
+    } else if (!asked && !_personalMix.assigned) {
+      _frontOfHouseRun = _conn.connectionRun;
+    }
+    _hostRole = null;
+    // Another choice than before starts from the page that asks for it.
+    if (_choosingRole) _dropView();
+    if (mounted) setState(() {});
+  }
+
   /// Keep the view of a mixer that was read, show it when the connection is
   /// lost, and drop it when another mixer answers.
   void _followView() {
+    _resumeHostRole();
     _personalMix.follow();
     if (_personalMix.active) _conn.acceptCurrentView();
-    if (widget.api is RemoteHost) return;
     final engine = widget.store.engine;
     final read = engine.connected && engine.loadProgress?.finished == true;
-    if (read != _allRead) {
+    final remote = widget.api is RemoteHost;
+    final rights = engine.clientPolicy;
+    if (read != _allRead ||
+        remote && read && rights?.waiting != true &&
+            !identical(rights, _savedRights)) {
       _allRead = read;
+      _savedRights = rights;
       if (read) unawaited(_saveView());
     }
+    if (_joining) return _updateViewNote();
     final view = _lastView;
     if (view == null ||
         !engine.connected ||
@@ -582,6 +643,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final live = !_showStart && !_needsMixer(AppTab.mixer);
       final left = _showStart
           ? _coldReconnectAddr == null
+          : _personalMix.rightsUnknown
+          ? false
           : engine.driver == 'sim' ||
                 const {'offline', 'disconnected'}.contains(engine.linkState);
       if (live || left || _conn.viewUnavailable || view.contradicts(engine)) {
@@ -592,6 +655,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return;
     }
     final lost = _views.lost;
+    if (remote) return;
     if (lost == null || _showStart || !_needsMixer(AppTab.mixer)) {
       if (engine.connected) _views.lost = null;
       return;
@@ -619,10 +683,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<void> _saveView([String? lost]) async {
-    final addr = PrefsService.instance.lastMixerAddr;
+    final api = widget.api;
+    final addr = api is RemoteHost
+        ? '${api.endpoint}'
+        : PrefsService.instance.lastMixerAddr;
+    // Signing in again could give other rights, so only a joined device has
+    // a view.
+    if (api is RemoteHost && (api.deviceToken == null || api.removed.value)) {
+      return;
+    }
     // A mixer that was forgotten leaves nothing behind.
-    if (_conn.canonicalHost(addr) !=
-            _conn.canonicalHost(widget.store.engine.linkIp) ||
+    if (api is! RemoteHost &&
+            _conn.canonicalHost(addr) !=
+                _conn.canonicalHost(widget.store.engine.linkIp) ||
         !RecentMixers.instance.items.any((row) => row.addr == addr)) {
       return;
     }
@@ -630,8 +703,52 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (view != null) await LastViews.save(addr, view);
   }
 
+  final _hostLooked = Stopwatch();
+  bool _hostAsked = false;
+
+  /// Asks now and then whether the host is back, while its last view is shown.
+  void _lookForHost() {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (!_joining ||
+        _serverConnecting ||
+        _viewNote.value?.failed != true ||
+        lifecycle == AppLifecycleState.paused ||
+        lifecycle == AppLifecycleState.hidden) {
+      _hostLooked
+        ..stop()
+        ..reset();
+      return;
+    }
+    _hostLooked.start();
+    if (_hostAsked || _hostLooked.elapsed < const Duration(seconds: 5)) return;
+    _hostAsked = true;
+    final addr = PrefsService.instance.lastMixerAddr;
+    unawaited(() async {
+      try {
+        await RemoteHost.inspect(addr);
+        if (mounted && _joining && !_serverConnecting) _retryView();
+      } catch (_) {
+        // Still away.
+      } finally {
+        _hostAsked = false;
+        _hostLooked.reset();
+      }
+    }());
+  }
+
   /// Leave the mixer from memory for the list of mixers.
   void _leaveView() {
+    if (widget.api is RemoteHost) {
+      unawaited(_leaveServer());
+      return;
+    }
+    if (_joining) {
+      // The host may still answer.
+      _serverRun++;
+      _serverConnecting = false;
+      _serverConnectionError = null;
+      return _endJoining();
+    }
     _coldReconnectAddr = null;
     widget.store.removeListener(_watchColdReconnect);
     _conn.removeListener(_watchColdReconnect);
@@ -645,6 +762,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _retryView() {
+    if (_joining) {
+      unawaited(_connectServer(PrefsService.instance.lastMixerAddr));
+      return;
+    }
     final addr = _conn.lastProbe;
     final host = addr == null || addr.isEmpty
         ? PrefsService.instance.lastMixerAddr
@@ -663,6 +784,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
+  /// The same name in every note, so that nothing changes on the way.
+  late final _viewName = switch (widget.api) {
+    RemoteHost(:final endpoint) => RecentMixers.nameOf('$endpoint'),
+    _ => RecentMixers.nameOf(PrefsService.instance.lastMixerAddr),
+  };
+
   /// The page over the shell that shows the view has the notes too.
   Widget _lastViewScreen(LastView view) => _viewNote == widget.lastViewNote
       ? const SizedBox.expand()
@@ -671,16 +798,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _updateViewNote() {
     if (_lastView == null) return;
     final at = _conn.loadProgress.value;
-    final error = _conn.connectError;
-    final hint = _conn.progressHint;
-    final waiting = _showStart ||
+    final joined = widget.api is RemoteHost;
+    final error = _joining ? _serverConnectionError : _conn.connectError;
+    final hint = joined || _joining ? '' : _conn.progressHint;
+    final waiting = _joining
+        ? error == null
+        : joined || _showStart ||
         _conn.probing ||
         _conn.recovering ||
         widget.store.engine.connected && _viewWaits;
     final failed = error != null || !waiting;
     final reading = at != null && !at.finished &&
         (_showStart || _conn.probing || widget.store.engine.connected);
-    if (_showStart &&
+    if ((_showStart || _joining || joined && widget.firstNote != null) &&
         !failed &&
         hint.isEmpty &&
         _opened.elapsed < LastViewNote.calm) {
@@ -692,8 +822,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             ? 'Not connected'
             : reading
             ? at.label
-            : _showStart
-            ? 'Connecting to ${_conn.targetName}'
+            : _showStart || _joining || joined && _hostRole != null
+            ? 'Connecting to $_viewName'
             : 'Connection lost. Trying again',
         count: failed || !reading ? '' : at.count,
         progress: reading ? at.fraction : null,
@@ -750,8 +880,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _rememberRole(String role) {
-    final addr = _conn.lastProbe;
-    if (addr == null || _conn.isOffline || widget.api is RemoteHost) return;
+    final api = widget.api;
+    final addr = api is RemoteHost ? '${api.endpoint}' : _conn.lastProbe;
+    if (addr == null || _conn.isOffline) return;
     unawaited(PrefsService.instance.setLastRole(addr, role));
   }
 
@@ -763,6 +894,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _coldReconnectAddr = null;
         widget.store.removeListener(_watchColdReconnect);
         _conn.removeListener(_watchColdReconnect);
+        _joining = _lastView != null;
         _conn.openWithout();
         await _connectServer(addr);
       } else if (widget.api is SessionEngineApi &&
@@ -797,7 +929,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _scenes.suspendRecall();
     }
     if (state == AppLifecycleState.resumed) _conn.resumeDiscovery();
-    if (state == AppLifecycleState.paused && widget.api is! RemoteHost) {
+    if (state == AppLifecycleState.paused) {
       unawaited(_saveView());
     }
     if (widget.desktop != null || widget.api is RemoteHost) return;
@@ -906,6 +1038,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 lifecycle == AppLifecycleState.inactive),
         found: _retryView,
       );
+      _lookForHost();
       if (widget.api is HostTransport) {
         _recorder.tick(workspaceOpen: !_showStart && _tab == AppTab.recorder);
       }
@@ -953,12 +1086,21 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool _serverConnecting = false;
   String? _serverConnectionError;
 
+  /// Counts the attempts. One that was left opens nothing when it ends.
+  int _serverRun = 0;
+
+  /// On the way to the host that this device mixed with, under its last view.
+  bool _joining = false;
+
   Future<void> _connectServer(String address) async {
     if (_serverConnecting) return;
+    final run = ++_serverRun;
+    bool left() => !mounted || run != _serverRun;
     setState(() {
       _serverConnecting = true;
       _serverConnectionError = null;
     });
+    if (_joining) _updateViewNote();
     try {
       final endpoint = RemoteHost.parseAddress(address);
       final prefs = await SharedPreferences.getInstance();
@@ -966,7 +1108,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         address,
         trustedFingerprint: prefs.getString(RemoteHost.pinKey(endpoint)),
       );
-      if (!mounted) return;
+      if (!mounted || left()) return;
       if (server.identityChanged) {
         final trust = await showConsoleDialog<bool>(
           context,
@@ -991,7 +1133,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             ],
           ),
         );
-        if (trust != true || !mounted) return;
+        if (left()) return;
+        if (trust != true) return _endJoining();
       }
       final key = RemoteHost.deviceKey(server.fingerprint);
       final RemoteHost? host;
@@ -1003,32 +1146,46 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         );
         if (host == null) {
           // Signing in now could give it other rights without being asked.
-          await _forgetServer(server.fingerprint);
+          await _forgetServer(server.fingerprint, '$endpoint');
           return;
         }
       } else {
         host = await _authenticateServer(server);
       }
-      if (host == null) return;
-      await _openServer(host);
+      if (left()) return await host?.disconnect();
+      if (host == null) return _endJoining();
+      await _openServer(host, left);
     } catch (error) {
-      if (mounted) {
+      if (!left()) {
         setState(
           () => _serverConnectionError =
               'Could not connect to server. ${plainError(error)}',
         );
       }
     } finally {
-      _serverConnecting = false;
+      if (run == _serverRun) {
+        _serverConnecting = false;
+        if (_joining) _updateViewNote();
+      }
       _takeJoinLink();
     }
   }
 
+  /// To the list of mixers, instead of the last view of a host.
+  void _endJoining() {
+    if (!_joining) return;
+    _joining = false;
+    _dropView();
+    if (!_showStart) _openConnectionsHome();
+  }
+
   /// The host has removed this device, so its key is of no use any more.
-  Future<void> _forgetServer(String fingerprint) async {
+  Future<void> _forgetServer(String fingerprint, String address) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(RemoteHost.deviceKey(fingerprint));
+    await LastViews.forget(address);
     if (!mounted) return;
+    _endJoining();
     setState(
       () => _serverConnectionError =
           'The server removed this device. Join it again.',
@@ -1036,15 +1193,18 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   /// Until the user has left it. A join link can lead on to another server.
-  Future<void> _openServer(RemoteHost first) async {
+  Future<void> _openServer(RemoteHost first, [bool Function()? left]) async {
     RemoteHost? next = first;
     while (next != null) {
-      next = await _showServer(next);
+      next = await _showServer(next, left);
     }
   }
 
   /// Owns [host] and gives the server that takes its place, if any.
-  Future<RemoteHost?> _showServer(RemoteHost host) async {
+  Future<RemoteHost?> _showServer(
+    RemoteHost host, [
+    bool Function()? left,
+  ]) async {
     AppStore? remoteStore;
     try {
       final endpoint = host.endpoint;
@@ -1057,6 +1217,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       final id = await host.boot();
       remoteStore = AppStore(host, id);
+      final views = LastViewRecorder(remoteStore, joined: true);
       await remoteStore.attach(id);
       if (remoteStore.transportError.isNotEmpty) {
         throw StateError(remoteStore.transportError);
@@ -1066,7 +1227,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (remoteStore.transportError.isNotEmpty) {
         throw StateError(remoteStore.transportError);
       }
-      if (!mounted) return null;
+      if (!mounted || left?.call() == true) return null;
       final prefsService = PrefsService.instance;
       final saved = RecentMixers.instance.items.any(
         (entry) => entry.addr == endpoint.toString() && entry.name.isNotEmpty,
@@ -1082,13 +1243,26 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
       await prefsService.setLastMixerAddr(endpoint.toString());
       await prefsService.setReconnectArmed(true);
-      if (!mounted) return null;
+      if (!mounted || left?.call() == true) return null;
       // The same message can come again after this.
       setState(() => _serverConnectionError = null);
       _shellLoop?.cancel();
-      final route = MaterialPageRoute<RemoteHost>(
-        builder: (_) =>
-            AppShell(api: host, store: remoteStore!, isRealEngine: true),
+      // The server page goes on with the same view, in the same place.
+      final view = _lastView, note = _viewNote.value;
+      _lastView = null;
+      _joining = false;
+      _setViewNote(null);
+      final route = _ServerRoute(
+        still: view != null,
+        builder: (_) => AppShell(
+          api: host,
+          store: remoteStore!,
+          isRealEngine: true,
+          views: views,
+          lastView: view,
+          // One with buttons is made anew there.
+          firstNote: note?.actions.isEmpty == true ? note : null,
+        ),
       );
       final navigator = Navigator.of(context);
       void leave() {
@@ -1103,7 +1277,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       host.removed.removeListener(leave);
       // Until then the page would report that its server is gone.
       await route.completed;
-      if (host.removed.value) await _forgetServer(host.fingerprint);
+      if (host.removed.value) await _forgetServer(host.fingerprint, '${host.endpoint}');
       return next;
     } finally {
       remoteStore?.dispose();
@@ -1795,11 +1969,21 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// Nor does a musician lose sight of the mix while the mixer shows whether
   /// it is still there.
   bool get _viewWaits =>
-      _lastView != null && _personalMix.waiting || _viewWaitsForPage;
+      _lastView != null &&
+          (_personalMix.waiting ||
+              widget.api is RemoteHost && _hostRole != null) ||
+      _viewWaitsForPage;
   bool _mixWaited = false;
 
   bool _needsMixer(AppTab tab) {
     final engine = widget.store.engine;
+    // The host has not said yet whether it has a mixer.
+    if (tab == AppTab.mixer &&
+        _lastView != null &&
+        _hostRole != null &&
+        _personalMix.rightsUnknown) {
+      return true;
+    }
     return (!engine.connected ||
             _conn.waitingForView ||
             tab == AppTab.mixer && _viewWaits) &&

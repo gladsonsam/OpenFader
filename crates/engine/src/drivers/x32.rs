@@ -22,6 +22,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }
     async fn reported_sample_rate(&self) -> Option<u32> { self.observed_sample_rate().await.ok() }
     fn is_hardware(&self) -> bool { true }
+    fn reports_can_get_lost(&self) -> bool { true }
     fn probe_table(&self) -> Option<&'static str> { Some("x32") }
     fn claims_device(&self, id: &str, model: &str) -> bool {
         id.starts_with("x32-") || openfader_proto_x32::models::facts(model).is_some()

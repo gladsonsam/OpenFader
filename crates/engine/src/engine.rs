@@ -65,6 +65,7 @@ mod poll_reads;
 mod poll_tick;
 pub(crate) mod providers;
 mod readback;
+mod recheck;
 mod routing;
 mod saved_mixers;
 mod scene_link_settings;
@@ -142,8 +143,9 @@ struct WriteGuard<'a> {
 }
 
 impl<'a> WriteGuard<'a> {
-    fn new(n: &'a AtomicU64) -> Self {
+    fn new(n: &'a AtomicU64, begun: &AtomicU64) -> Self {
         n.fetch_add(1, Ordering::SeqCst);
+        begun.fetch_add(1, Ordering::SeqCst);
         Self { n }
     }
 }
@@ -209,6 +211,8 @@ pub struct Engine {
     /// fan-out is a third lane (read-only driver calls from the ticker
     /// task). See the private engine protocol notes "Write priority".
     writes_in_flight: AtomicU64,
+    /// Commands that entered the write lane so far.
+    writes_begun: AtomicU64,
     /// Diagnostic: poller ticks skipped due to [`writes_in_flight`](Engine::writes_in_flight).
     poll_skips: AtomicU64,
     /// Static poll lists per driver: every topology strip crossed with the
@@ -505,6 +509,7 @@ impl Engine {
             param_dropped: RwLock::new(HashSet::new()),
             poll_cursor: AtomicU64::new(0),
             writes_in_flight: AtomicU64::new(0),
+            writes_begun: AtomicU64::new(0),
             poll_skips: AtomicU64::new(0),
             poll_static: RwLock::new(HashMap::new()),
             poll_visible: RwLock::new(None),

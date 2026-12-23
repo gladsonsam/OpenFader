@@ -48,15 +48,23 @@ String _layout(Iterable<Map<String, dynamic>> topology) => jsonEncode([
 
 /// Keeps the frames that describe a mixer, to show them again later.
 class LastViewRecorder {
-  LastViewRecorder(this.app) {
+  LastViewRecorder(this.app, {this.joined = false}) {
     app.onFrame = _observe;
   }
   final AppStore app;
+
+  /// Whether a host decides what this device may do. Without its answer there
+  /// is no view.
+  final bool joined;
 
   static const _once = {
     'sync_epoch', 'link', 'info', 'caps', 'state', 'main', 'fx',
     'destination_controls', 'group_mutes',
   };
+
+  /// Who this device is to its host, and what it may do. The view shows no
+  /// more than that. It outlives the connection to one mixer.
+  static const _rights = {'you', 'client_policy'};
   static const _numbered = {'bus', 'subgroup', 'master', 'mute_group',
     'mute_group_name'};
 
@@ -83,19 +91,23 @@ class LastViewRecorder {
       return;
     }
     final link = _frames['link'];
+    // The first one only ends what a new client gets.
+    final epoch = _frames['sync_epoch']?['epoch'];
     if (type == 'link' && e['state'] != 'connected' && link != null ||
-        type == 'sync_epoch' && e['epoch'] != _frames['sync_epoch']?['epoch']) {
+        type == 'sync_epoch' && epoch != null && e['epoch'] != epoch) {
       // The engine drops its values on this frame.
       final view = _levels ? _capture() : null;
       if (view != null) lost = (view: view, complete: _complete);
       _levels = _complete = false;
-      if (type == 'sync_epoch') _frames.clear();
+      if (type == 'sync_epoch') {
+        _frames.removeWhere((type, _) => !_rights.contains(type));
+      }
       if (type == 'link') _frames.remove('link');
     }
     if (type == 'link' && e['state'] != 'connected') return;
     if (type == 'destination_controls') {
       _frames[type] = _keepKnown(_frames[type], e);
-    } else if (_once.contains(type)) {
+    } else if (_once.contains(type) || _rights.contains(type)) {
       _frames[type] = type == 'link' ? (Map.of(e)..remove('silent')) : e;
     } else if (_numbered.contains(type)) {
       final number = e['bus'] ?? e['group'] ?? e['index'] ?? e['id'] ?? e['key'];
@@ -135,7 +147,9 @@ class LastViewRecorder {
     final engine = app.engine;
     final link = _frames['link'], caps = _frames['caps'];
     if (link == null || caps == null || engine.driver == 'sim' ||
-        engine.linkIp.isEmpty || engine.params.isEmpty) {
+        engine.linkIp.isEmpty || engine.params.isEmpty ||
+        joined && (engine.clientPolicy?.waiting == true ||
+            _frames['client_policy']?['id'] != engine.clientId)) {
       return null;
     }
     // The mixer page draws none of this, and it is most of what a mixer sends.
@@ -166,7 +180,9 @@ class LastViewRecorder {
     }
     // The state or the caps name the driver, which starts a new session. A
     // mixer that was not read to the end has no state yet.
-    const first = ['sync_epoch', 'state', 'caps', 'link', 'info'];
+    const first = [
+      ..._rights, 'sync_epoch', 'state', 'caps', 'link', 'info',
+    ];
     return [
       jsonEncode({
         'version': _version,

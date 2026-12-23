@@ -21,19 +21,29 @@ type Leaf = (u16, &'static str);
 /// One read of the initial load: a single value, or a section of the mixer
 /// that answers several of them.
 #[derive(Clone)]
-struct LoadRead {
+pub(super) struct LoadRead {
     phase: u8,
     section: Option<String>,
-    leaves: Vec<Leaf>,
+    pub(super) leaves: Vec<Leaf>,
     retried: bool,
 }
 
-enum LoadStep {
+pub(super) enum LoadStep {
     Masters,
     Read(LoadRead, Instant, anyhow::Result<Vec<(u16, &'static str, ParamValue)>>),
 }
 
 impl LoadRead {
+    /// Read this value by itself.
+    pub(super) fn one(leaf: Leaf) -> Self {
+        Self {
+            phase: initial_load_priority(leaf.1),
+            section: None,
+            leaves: vec![leaf],
+            retried: false,
+        }
+    }
+
     /// Levels, mutes and names of every strip come first, with the values
     /// behind the faders on screen right after the levels, then the rest of
     /// the strips on screen, then the rest of the mixer.
@@ -438,7 +448,12 @@ impl Engine {
 
     /// Group the values still to be read into reads. Provider scopes and
     /// capabilities have already decided which values exist.
-    fn load_reads(&self, driver: &str, list: &[Leaf]) -> Vec<LoadRead> {
+    pub(super) fn load_reads(
+        &self,
+        driver: &str,
+        list: &[Leaf],
+        known: impl Fn(u16, &str) -> bool,
+    ) -> Vec<LoadRead> {
         let drv = self.drv(driver);
         let inputs = drv.preamp_invalidation_fields(true);
         // Routed input controls need a source and its guard before the
@@ -452,7 +467,7 @@ impl Engine {
         for &(ch, id) in list {
             // Fetch solo through the regular bank lane, after DSP. The list
             // can hold a pair twice (catalogue plus extra rows).
-            if id == "solo" || !seen.insert((ch, id)) || self.fill_settled(driver, ch, id) {
+            if id == "solo" || !seen.insert((ch, id)) || known(ch, id) {
                 continue;
             }
             let section = drv.param_section(StripId(ch), id);
@@ -474,7 +489,7 @@ impl Engine {
         reads
     }
 
-    async fn load_read(&self, driver: &str, read: LoadRead) -> LoadStep {
+    pub(super) async fn load_read(&self, driver: &str, read: LoadRead) -> LoadStep {
         let started = Instant::now();
         let work = async {
             match (&read.section, read.leaves.as_slice()) {
@@ -513,7 +528,7 @@ impl Engine {
         let hardware = drv.is_hardware();
         let mut list = self.static_poll_list(&driver);
         list.sort_by_key(|(ch, id)| (initial_load_priority(id), *ch));
-        let mut waiting = self.load_reads(&driver, &list);
+        let mut waiting = self.load_reads(&driver, &list, |ch, id| self.fill_settled(&driver, ch, id));
         let inputs = self.drv(&driver).preamp_invalidation_fields(true);
         let stage = |id: &str| LoadProgress::stage(id, inputs);
         let mut progress = LoadProgress::new(
