@@ -3,7 +3,6 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 
-import '../boot/desktop_host_native.dart';
 import '../boot/host_transport.dart';
 import '../core/plugin_access.dart';
 import '../core/plugin_rack.dart';
@@ -24,10 +23,7 @@ bool get _computer =>
 PluginAccess? startPlugins(HostTransport? host, RecorderStore recorder) {
   if (_computer) {
     if (host != null) {
-      return _Plugins(
-        ShellPluginStore(host, recorder, owner: !DesktopHost.joinOnly),
-        recorder,
-      );
+      return _Plugins(ShellPluginStore(host, recorder), recorder);
     }
   }
   return null;

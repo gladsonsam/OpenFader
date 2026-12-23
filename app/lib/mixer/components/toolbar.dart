@@ -72,14 +72,14 @@ class MixerToolbar extends StatelessWidget {
 
   List<BarItem> _items(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    return BarItem.fit(
-      actions.shown(
-        controller.surface.bar(rail: BarMetrics.hasSidebar(size)),
-      ),
-      // In the sidebar the alert takes the place of one row.
-      (BarMetrics.room(size, below: below) - (side && alert != null ? 2 : 0))
-          .clamp(1, BarItem.values.length),
+    final shown = actions.shown(
+      controller.surface.bar(rail: BarMetrics.hasSidebar(size)),
     );
+    final items = BarItem.fit(shown, BarMetrics.room(size, below: below));
+    if (!side || alert == null || items.length < 2) return items;
+    // In the sidebar the alert takes the place of the last row, so that
+    // nothing under it moves.
+    return BarItem.fit(shown, (items.length - 2).clamp(1, items.length));
   }
 
   /// While a channel is soloed there is always a key to clear it.

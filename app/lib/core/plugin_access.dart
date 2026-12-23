@@ -28,9 +28,19 @@ class PluginTarget {
   String nameOf(int channel) => names[channel] ?? 'Channel ${channel + 1}';
 }
 
+/// The way to stop the live inserts of the audio host from every page, as
+/// [stopKey] in a toolbar or as [stopBar].
+abstract class InsertStop {
+  /// The way has to be in reach: one is on, was muted, or nobody knows.
+  /// Never on a device that may not use the recorder.
+  ValueListenable<bool> get live;
+  Widget stopKey();
+  Widget stopBar();
+}
+
 /// The way from the rest of the app to the plugins. There is none on devices
 /// that cannot run them, and their builds leave out everything behind it.
-abstract class PluginAccess implements Listenable {
+abstract class PluginAccess implements Listenable, InsertStop {
   /// False hides everything about plugins.
   bool get available;
 
@@ -39,12 +49,6 @@ abstract class PluginAccess implements Listenable {
 
   /// All channels of [target] with their plugins.
   Widget view(PluginTarget target);
-
-  /// A live insert is on, or was muted: the way to turn all off has to be in
-  /// reach on every page, as [stopKey] in the toolbar or as [stopBar].
-  ValueListenable<bool> get live;
-  Widget stopKey();
-  Widget stopBar();
 
   /// The recorder track that carries the mixer channel [strip], as the host
   /// reports it. Null when it carries none.

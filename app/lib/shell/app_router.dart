@@ -10,6 +10,7 @@ import '../boot/host_transport.dart';
 import '../core/app_window.dart';
 import '../core/client_policy.dart';
 import '../core/held_pointers.dart';
+import '../core/plugin_access.dart';
 import '../core/wifi_net.dart';
 import '../core/join_link.dart';
 import '../boot/browser_session.dart';
@@ -85,6 +86,7 @@ import '../screens/routing.dart';
 import '../screens/recorder.dart';
 import 'recorder_store.dart';
 import 'plugin_access.dart';
+import 'remote_insert_stop.dart';
 import '../screens/scenes.dart';
 import '../widgets/scene_file_editor.dart';
 import '../screens/settings.dart';
@@ -243,10 +245,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final ShellDebugStore _debug;
   late final ShellConsoleControlsStore _consoleControls;
   late final ShellRecorderStore _recorder;
-  late final _plugins = startPlugins(
-    widget.api is HostTransport ? widget.api as HostTransport : null,
-    _recorder,
-  );
+  late final _plugins = startPlugins(_host, _recorder);
+  late final RemoteInsertStop? _remoteStop = switch (_host) {
+    final host? when _plugins == null => RemoteInsertStop(host, _recorder),
+    _ => null,
+  };
+  InsertStop? get _insertStop => _plugins ?? _remoteStop;
+  HostTransport? get _host =>
+      widget.api is HostTransport ? widget.api as HostTransport : null;
 
   /// The recorder track of the open channel, where it can have plugins.
   final _pluginTrack = ValueNotifier<int?>(null);
@@ -527,6 +533,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             transport == 'playing' ||
             transport == 'paused';
         final soundcheck = state['input_mode'] == 'soundcheck';
+        final inserts = state['inserts'];
+        if (inserts is Map &&
+            (inserts['running'] == true || inserts['pending'] == true)) {
+          if (!mounted) return false;
+          final sure = await showConsoleConfirmation(
+            context,
+            title: 'Turn off live inserts?',
+            message: 'They go silent when OpenFader quits.',
+            confirmLabel: 'Quit',
+            danger: true,
+          );
+          if (!sure || !mounted) return false;
+        }
         if (needsStop || soundcheck) {
           if (!mounted) return false;
           final confirmed = await showConsoleConfirmation(
@@ -1415,6 +1434,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     try {
       // First: a mixer in trouble must not hide the key that stops the inserts.
       _plugins?.tick();
+      _remoteStop?.tick();
+      if (_host != null) {
+        _recorder.tick(workspaceOpen: !_showStart && _tab == AppTab.recorder);
+      }
       _restWhenAway();
       unawaited(_tellQuiet());
       await widget.store.pollMeters();
@@ -1446,7 +1469,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
       _lookForHost();
       if (widget.api is HostTransport) {
-        _recorder.tick(workspaceOpen: !_showStart && _tab == AppTab.recorder);
         if (_tab == AppTab.channel) _followPluginTrack();
       }
       _joinHost?.tick();
@@ -1502,6 +1524,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _debug.dispose();
     _consoleControls.dispose();
     _plugins?.dispose();
+    _remoteStop?.dispose();
     _pluginTrack.dispose();
     _recorder.dispose();
     openedJoinLink.removeListener(_takeJoinLink);
@@ -2198,22 +2221,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// The toolbar has the key to stop live inserts. Where it is not on screen
   /// a bar takes its place.
   Widget _withStopBar(Widget screen) {
-    final plugins = _plugins;
-    if (plugins == null) return screen;
+    final stop = _insertStop;
+    if (stop == null) return screen;
     final recorderHasKey = RecorderPage.hasStopKey(context);
     return StopOverDialogs(
-      live: plugins.live,
-      stopKey: plugins.stopKey,
+      live: stop.live,
+      stopKey: stop.stopKey,
       child: ListenableBuilder(
         // Every change of the personal mix comes with one of the connection or a
         // rebuild of the shell.
-        listenable: Listenable.merge([plugins.live, _mixer, _conn]),
+        listenable: Listenable.merge([stop.live, _mixer, _conn]),
         child: Expanded(child: screen),
         builder: (context, screen) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (plugins.live.value &&
-                !_toolbarOpen &&
+            if (stop.live.value &&
+                !_toolbarHasStop(context) &&
                 !(recorderHasKey && _recorderOpen))
               Material(
                 key: const ValueKey('stop live inserts'),
@@ -2225,7 +2248,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     AppDesign.spaceMd,
                     0,
                   ),
-                  child: plugins.stopBar(),
+                  child: stop.stopBar(),
                 ),
               )
             else
@@ -2242,6 +2265,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       !_showStart &&
       !_personalMix.active &&
       !_choosingRole;
+
+  /// A narrow toolbar would have no readout left beside the key.
+  bool _toolbarHasStop(BuildContext context) =>
+      _toolbarOpen &&
+      (_sideToolbar ||
+          MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint);
 
   bool get _toolbarOpen =>
       !_showStart &&
@@ -2779,7 +2808,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _fxReadout,
       _channelFocus,
       _recorder,
-      _plugins?.live,
+      _insertStop?.live,
     ]),
     builder: (context, _) {
       final compact =
@@ -2847,8 +2876,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             if (_monitor.offered) OscillatorStopKey(_monitor),
           ],
         ),
-        alert: _toolbarOpen && _plugins?.live.value == true
-            ? _plugins?.stopKey()
+        alert: _toolbarHasStop(context) && _insertStop?.live.value == true
+            ? _insertStop?.stopKey()
             : null,
         compact: compact,
         actions: _barActions(context),
@@ -3262,6 +3291,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         store: _recorder,
         nativeStore: _scenes,
         plugins: _plugins,
+        insertStop: _insertStop,
         onMixer: () => _go(AppTab.mixer),
         onFx: _mixerLacks().contains(BarItem.effects)
             ? null

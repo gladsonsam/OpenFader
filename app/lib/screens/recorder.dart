@@ -589,6 +589,7 @@ class RecorderPage extends StatefulWidget {
     required this.onTools,
     required this.mixerName,
     this.plugins,
+    this.insertStop,
   });
 
   /// Whether the way to stop live inserts has a place beside the other keys.
@@ -602,6 +603,7 @@ class RecorderPage extends StatefulWidget {
 
   /// Null where this device has no plugin screens.
   final PluginAccess? plugins;
+  final InsertStop? insertStop;
   final VoidCallback onMixer, onSettings, onTools;
 
   /// Opens the effects; null while the mixer has none for this device.
@@ -1975,7 +1977,11 @@ class _RecorderPageState extends State<RecorderPage> {
   }
 
   Widget _workspace(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([store, widget.plugins, widget.plugins?.live]),
+    listenable: Listenable.merge([
+      store,
+      widget.plugins,
+      widget.insertStop?.live,
+    ]),
     builder: (context, _) {
       final p = ConsolePalette.of(context);
       final large = ConsoleDensity.of(context).largeTargets;
@@ -2268,13 +2274,13 @@ class _RecorderPageState extends State<RecorderPage> {
             if (!tight)
               Expanded(
                 child:
-                    widget.plugins?.live.value == true &&
+                    widget.insertStop?.live.value == true &&
                         RecorderPage.hasStopKey(context)
                     ? Align(
                         alignment: Alignment.centerRight,
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
-                          child: widget.plugins!.stopKey(),
+                          child: widget.insertStop!.stopKey(),
                         ),
                       )
                     : !low || note == null && dropouts == 0

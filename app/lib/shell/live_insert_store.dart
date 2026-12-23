@@ -15,19 +15,11 @@ class _NoAnswer extends PluginFailure {
 
 /// Live inserts over the connection of the recorder. Its commands do not go
 /// through the queue of the recorder, and "all off" through none at all.
+/// Inserts outlive this app when it is killed. The next one only shows them.
 class ShellLiveInserts extends LiveInserts {
-  /// [_owner] is false in a further window of an app that runs already.
-  ShellLiveInserts(this._host, this._recorder, this._owner);
+  ShellLiveInserts(this._host, this._recorder);
   final HostTransport _host;
   final RecorderStore _recorder;
-  final bool _owner;
-
-  /// The service can outlive the app. Once in the life of this program, and
-  /// only on the computer of the service, what was left on is turned off.
-  static bool _cleared = false;
-  bool _clearing = false;
-  final _sinceCleared = Stopwatch();
-
   static const _often = Duration(milliseconds: 100);
   static const _seldom = Duration(seconds: 1);
   static const _unwatched = Duration(seconds: 2);
@@ -64,10 +56,8 @@ class ShellLiveInserts extends LiveInserts {
   int? _levelSent;
   bool _sending = false;
 
-  bool get _mayShow => !_owner || !_host.supportsAdministration || _cleared;
-
   @override
-  LiveInsertState? get state => _mayShow ? _state : null;
+  LiveInsertState? get state => _state;
   @override
   bool get active =>
       _starting.isNotEmpty ||
@@ -76,9 +66,11 @@ class ShellLiveInserts extends LiveInserts {
       _state?.inserts.any((insert) => insert.on) == true;
   @override
   ValueListenable<bool> get live => _live;
+  bool get _wanted =>
+      _recorder.canOperate && (active || _state?.inserts.isNotEmpty == true);
   @override
   void notifyListeners() {
-    _live.value = active || _state?.inserts.isNotEmpty == true;
+    _live.value = _wanted;
     super.notifyListeners();
   }
 
@@ -116,12 +108,8 @@ class ShellLiveInserts extends LiveInserts {
   /// at any time, also of those somebody else turned on.
   void tick({required bool watched}) {
     if (_disposed) return;
-    if (!_mayShow &&
-        !_clearing &&
-        (!_sinceCleared.isRunning || _sinceCleared.elapsed >= _seldom)) {
-      unawaited(_clear());
-    }
-    // Also before that has worked: what is on needs the key to stop it.
+    // Whether this device may use the recorder can change at any time.
+    if (_live.value != _wanted) _notify();
     if (_reading > 0) return;
     final wait = watched && active
         ? _often
@@ -130,23 +118,6 @@ class ShellLiveInserts extends LiveInserts {
         : _unwatched;
     if (_sinceRead.isRunning && _sinceRead.elapsed < wait) return;
     unawaited(_read());
-  }
-
-  Future<void> _clear() async {
-    _clearing = true;
-    try {
-      // Any answer will do: the service acts before it answers.
-      await _request('inserts_off', const {}, _answerLimit);
-      _cleared = true;
-      _notify();
-    } catch (_) {
-      // Tried again. Until then there is the key to stop them, and no more.
-    } finally {
-      _clearing = false;
-      _sinceCleared
-        ..reset()
-        ..start();
-    }
   }
 
   /// Asks the host whether one is on.

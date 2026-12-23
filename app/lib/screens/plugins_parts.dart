@@ -4,6 +4,7 @@ import '../core/live_inserts.dart';
 import '../core/plugin_access.dart';
 import '../core/plugin_rack.dart';
 import '../core/plugin_store.dart';
+import '../mixer/components/stop_inserts.dart';
 import '../ui/console.dart';
 
 /// Makes a change and says why when it was not made.
@@ -183,20 +184,17 @@ class _AllOffKey extends StatelessWidget {
   );
 }
 
-/// How many live inserts are on, in words.
+/// What is on, starting or was muted, in words.
 String _liveInserts(LiveInserts inserts) {
   final known = inserts.state?.inserts ?? const <LiveInsert>[];
   final on = known.where((insert) => insert.on).length;
-  if (on > 1) return '$on live inserts are on';
-  if (on == 1) return '1 live insert is on';
-  if (inserts.active) return 'A live insert may be starting';
+  if (on > 0 || inserts.active) return liveInsertsOn(on);
   return known.length > 1
       ? 'Live inserts were muted'
       : 'A live insert was muted';
 }
 
 /// Turns every live insert off, for as long as one is on, starting or muted.
-/// Nothing disables it.
 class LiveInsertBar extends StatelessWidget {
   final LiveInserts inserts;
   const LiveInsertBar({super.key, required this.inserts});
@@ -204,39 +202,10 @@ class LiveInsertBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: inserts,
-    builder: (context, _) {
-      if (!inserts.live.value) return const SizedBox.shrink();
-      return Padding(
-        padding: const EdgeInsets.only(bottom: AppDesign.spaceMd),
-        child: ConsoleSections(
-          children: [
-            Padding(
-              padding: AppDesign.controlPadding,
-              child: Row(
-                spacing: AppDesign.spaceSm,
-                children: [
-                  Icon(
-                    Icons.volume_up_outlined,
-                    size: AppDesign.iconSize,
-                    color: consoleTextColor(context, ConsoleTextTone.warning),
-                  ),
-                  Expanded(
-                    child: ConsoleText(
-                      _liveInserts(inserts),
-                      role: ConsoleTextRole.controlLabel,
-                      weight: FontWeight.w600,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  _AllOffKey(inserts: inserts),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    },
+    builder: (context, _) => StopInsertsBar(
+      text: _liveInserts(inserts),
+      onPressed: () => changePlugins(context, inserts.allOff),
+    ),
   );
 }
 
@@ -248,25 +217,10 @@ class LiveInsertKey extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: inserts,
-    builder: (context, _) {
-      final text = _liveInserts(inserts);
-      final wide =
-          MediaQuery.sizeOf(context).width >=
-          AppDesign.compactToolbarBreakpoint;
-      return Tooltip(
-        message: text,
-        excludeFromSemantics: true,
-        child: ConsoleKey(
-          label: 'Stop inserts',
-          semanticLabel: '$text. Turn all off',
-          icon: wide ? Icons.volume_up_outlined : null,
-          tone: ConsoleKeyTone.danger,
-          on: true,
-          horizontalPadding: AppDesign.spaceSm,
-          onPressed: () => changePlugins(context, inserts.allOff),
-        ),
-      );
-    },
+    builder: (context, _) => StopInsertsKey(
+      text: _liveInserts(inserts),
+      onPressed: () => changePlugins(context, inserts.allOff),
+    ),
   );
 }
 
