@@ -206,7 +206,7 @@ impl MixerDriver for WingDriver {
         &["in", "post", "gr_gate", "gr_comp"]
     }
     fn metered_strips(&self, family: &StripFamily) -> usize {
-        crate::lifecycle::metered_strips(family)
+        crate::meters::metered_strips(family)
     }
     fn poll_meters(&self) -> MeterFrame {
         self.meter_sample()
