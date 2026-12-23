@@ -207,7 +207,17 @@ class MixerToolbar extends StatelessWidget {
     final instead = pageTitle != null || readoutContent != null
         ? null
         : controller.choice.active
-        ? ChoiceBar(controller: controller, compact: compact, side: side)
+        ? ChoiceBar(
+            controller: controller,
+            compact: compact,
+            side: side,
+            onSettings: !actions.sharedSettings
+                ? null
+                : () {
+                    controller.choice.openSettings();
+                    onNavigate(MixerDestination.channel);
+                  },
+          )
         : controller.edit.active
         ? LayoutEditBar(controller: controller, compact: compact, side: side)
         : null;

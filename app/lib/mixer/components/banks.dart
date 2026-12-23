@@ -140,7 +140,7 @@ Future<void> showMixTools(
                       store.mixDraft.value.draft != null)
               ? () async {
                   if (store.masterProcessingTarget != 'main') return;
-                  controller.midi.disarm();
+                  controller.midi.release();
                   await showMixDraft(context, store);
                 }
               : null

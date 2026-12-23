@@ -181,6 +181,8 @@ struct Client {
     token_hash: [u8; 32],
     /// The name of a device that joined and that a restart keeps.
     device: Option<String>,
+    /// It joined in a browser, which keeps its token in a cookie.
+    browser: bool,
     grant: openfader_engine::engine::HostGrant,
     actors: std::collections::HashSet<String>,
     active: tokio::sync::watch::Sender<bool>,
@@ -196,6 +198,7 @@ impl Client {
             recorder_grant: Arc::new(()),
             token_hash,
             device,
+            browser: false,
             grant,
             actors: Default::default(),
             active: tokio::sync::watch::channel(true).0,
@@ -207,7 +210,9 @@ impl Client {
     /// Ends what is open. The device can connect again.
     fn disconnect(&mut self) {
         self.active.send_replace(false);
+        let browser = self.browser;
         *self = Self::new(self.token_hash, self.grant.clone(), self.device.take());
+        self.browser = browser;
     }
 }
 
@@ -425,6 +430,23 @@ impl RemoteAccess {
         secret: &str,
         name: Option<&str>,
     ) -> anyhow::Result<ClientCredential> {
+        self.exchange_for(secret, name, false)
+    }
+    /// A code that was read with a camera opens a page without encryption, so
+    /// full access is never given this way.
+    pub(crate) fn exchange_in_browser(
+        &self,
+        secret: &str,
+        name: &str,
+    ) -> anyhow::Result<ClientCredential> {
+        self.exchange_for(secret, Some(name), true)
+    }
+    fn exchange_for(
+        &self,
+        secret: &str,
+        name: Option<&str>,
+        browser: bool,
+    ) -> anyhow::Result<ClientCredential> {
         let mut state = self.state.lock().unwrap();
         anyhow::ensure!(state.enabled, "remote access disabled");
         let valid = state
@@ -432,6 +454,12 @@ impl RemoteAccess {
             .as_ref()
             .is_some_and(|p| Instant::now() < p.expires && matches_secret(&p.secret, secret));
         anyhow::ensure!(valid, "invalid or expired pairing secret");
+        let limited = state
+            .pending
+            .as_ref()
+            .and_then(|p| p.grant.as_ref())
+            .is_some_and(|grant| !grant.is_full());
+        anyhow::ensure!(!browser || limited, "this code is for the app");
         let device = name
             .filter(|_| self.devices_file.is_some())
             .map(devices::plain_name);
@@ -449,10 +477,9 @@ impl RemoteAccess {
             None => state.initial_grant(),
         };
         let lasting = device.is_some();
-        state.clients.insert(
-            client_id.clone(),
-            Client::new(hash_token(&bearer_token), grant, device),
-        );
+        let mut client = Client::new(hash_token(&bearer_token), grant, device);
+        client.browser = browser;
+        state.clients.insert(client_id.clone(), client);
         if lasting {
             if let Err(error) = self.save_devices(&state) {
                 state.clients.remove(&client_id);
@@ -465,6 +492,12 @@ impl RemoteAccess {
             client_id,
             bearer_token,
         })
+    }
+    /// The clients that joined in a browser.
+    pub(crate) fn browsers(&self) -> std::collections::HashSet<String> {
+        let state = self.state.lock().unwrap();
+        let joined = state.clients.iter().filter(|(_, client)| client.browser);
+        joined.map(|(id, _)| id.clone()).collect()
     }
     /// Returns the client ID for a valid remote bearer token.
     pub fn authenticate(&self, token: &str) -> Option<String> {

@@ -38,8 +38,12 @@ class BarActions {
   /// Why a key does nothing here. It keeps its place and says so.
   final Map<BarItem, String> unavailable;
 
-  /// Keys for what this mixer does not have. They are not shown.
+  /// Keys that this mixer or this window does not have. They are not shown; the
+  /// layout keeps them for others.
   final Set<BarItem> absent;
+
+  /// Whether the settings of several chosen channels can be opened from here.
+  final bool sharedSettings;
   const BarActions({
     required this.onNavigate,
     this.onHome,
@@ -53,6 +57,7 @@ class BarActions {
     this.talkback,
     this.unavailable = const {},
     this.absent = const {},
+    this.sharedSettings = true,
   });
 
   List<BarItem> shown(List<BarItem> items) => absent.isEmpty
@@ -79,8 +84,8 @@ abstract final class BarMetrics {
   /// The keys that are on the screen, in the toolbar or the sidebar.
   static List<BarItem> keys(
     SurfaceLayout surface,
-    Size size,
     BarActions actions,
+    Size size,
   ) {
     final rail = hasSidebar(size);
     return [
@@ -262,8 +267,8 @@ class BarKey extends StatelessWidget {
         controller.hasSolo &&
         !BarMetrics.keys(
           controller.surface,
-          MediaQuery.sizeOf(context),
           actions,
+          MediaQuery.sizeOf(context),
         ).contains(BarItem.solo);
     final label = [
       name,

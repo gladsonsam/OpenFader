@@ -37,6 +37,9 @@ class LayoutEdit {
   /// The part of the panel that was open last.
   EditTab lastTab = EditTab.strips;
 
+  /// The kind of piece that is added next.
+  MusicianControl pieceKind = MusicianControl.strip;
+
   /// Strip changes go to the open page only, or to every page.
   bool pageOnly = true;
 
@@ -113,7 +116,7 @@ class LayoutEdit {
     if (_active || _mixer._disposed) return;
     _mixer.endSpill();
     _mixer.choice.stop();
-    _mixer.midi.disarm();
+    _mixer.midi.release();
     final prefs = PrefsService.instance;
     final scope = _mixer.mixerScope;
     if (_states.isEmpty ||
@@ -163,6 +166,10 @@ class LayoutEdit {
     _spot = null;
     return true;
   }
+
+  /// The same for a strip that is a piece of its page.
+  bool isAtStrip(String key) => _spot != null && _spot!.channel == key;
+  bool arriveAtStrip(String key) => isAtStrip(key) && arrive(_spot!);
 
   void open(EditTab? next) {
     _pointing = null;
@@ -223,6 +230,25 @@ class LayoutEdit {
     _start = null;
     _active = false;
     held?.ended();
+  }
+
+  /// Another window saved a layout. An edit without a change goes on from it,
+  /// so that saving a first change does not bring back a deleted page.
+  void _checkSaved() {
+    final start = _start;
+    if (!_active ||
+        start == null ||
+        holding ||
+        changed ||
+        _scope != _mixer.mixerScope) {
+      return;
+    }
+    final saved = PrefsService.instance.layoutOf(_mixer.mixerScope);
+    if (identical(saved, _setup) || saved.encode() == _setup.encode()) return;
+    final page = _mixer.selectionKey;
+    _states = [(setup: saved, from: page, page: page)];
+    _at = 0;
+    _start = (states: _states, at: 0, page: page);
   }
 
   /// Another mixer has its own pages. Leave the edit instead of applying it.
@@ -765,11 +791,80 @@ class LayoutEdit {
     _apply(next, page: to);
   }
 
-  void arrange(MusicianLayout? controls) {
+  // --- a page built from pieces -----------------------------------------------
+
+  /// Whether a page can be built from pieces on this mixer now.
+  bool get canBuild => _mixer.layerEndpoint != null;
+
+  /// A new page that starts as a copy of what is on screen.
+  void buildPage() {
+    final endpoint = _mixer.layerEndpoint;
+    if (endpoint == null) return;
+    final from = _mixer.musicianLayout;
+    if (from != null) return copyPage();
+    final layout = MusicianLayout.fromStrips([
+      for (final channel in _mixer.placed) channel.spacer ? null : channel.key,
+    ]);
+    tab = lastTab = EditTab.channels;
+    _addPage(
+      MixerLayer(
+        id: MixerLayer.newId(),
+        name: _freeName('My page'),
+        channelKeys: layout.strips,
+        scope: _mixer.mixerScope,
+        strips: page.strips,
+        buttons: page.buttons,
+        color: page.color,
+      ).withArrangement(endpoint, layout),
+    );
+  }
+
+  void putPieces(MusicianLayout layout) {
     final endpoint = _mixer.layerEndpoint;
     if (endpoint == null || page.builtIn) return;
-    _putPage(page.withArrangement(endpoint, controls));
+    _putPage(
+      page
+          .withArrangement(endpoint, layout)
+          .copyWith(channelKeys: layout.strips),
+    );
   }
+
+  /// Change one piece, or take it off the page without a [next].
+  void putPiece(MusicianTile piece, MusicianTile? next) {
+    final layout = _mixer.musicianLayout;
+    final index = layout?.tiles.indexOf(piece) ?? -1;
+    if (layout == null || index < 0) return;
+    if (next == null) {
+      return putPieces(layout.withTiles([...layout.tiles]..removeAt(index)));
+    }
+    // One that grew can need another place.
+    final at = layout.fits(next, replacing: index)
+        ? next
+        : layout.near(next, replacing: index);
+    if (at != null) putPieces(layout.replace(index, at));
+  }
+
+  /// Put a new piece at the first free place from the screen [from]. Null when
+  /// the page is full.
+  MusicianTile? addPiece(MusicianTile piece, {int from = 0}) {
+    final layout = _mixer.musicianLayout;
+    final at = layout?.free(piece, from: from);
+    if (layout == null || at == null) return null;
+    putPieces(layout.withTiles([...layout.tiles, at]));
+    return at;
+  }
+
+  /// Buttons on a piece of their own are under this and their ID.
+  static const _piece = 'piece:';
+  static ButtonPlace piecePlace(CustomButton button) =>
+      (sidebar: false, strip: '$_piece${button.id}');
+
+  MusicianTile? _pieceAt(ButtonPlace place) =>
+      !place.strip.startsWith(_piece) || place.sidebar
+      ? null
+      : _mixer.musicianLayout?.tiles
+            .where((tile) => '$_piece${tile.button?.id}' == place.strip)
+            .firstOrNull;
 
   /// Text with every own page, for another device.
   String get sharedPages => MixerLayer.encodeList([
@@ -782,14 +877,9 @@ class LayoutEdit {
     Map<String, String> keys,
   ) => [
     for (final page in pages)
-      page.buttons.isEmpty
+      page.buttons.isEmpty && page.arrangements.isEmpty
           ? page
-          : page.copyWith(
-              buttons: {
-                for (final MapEntry(:key, :value) in page.buttons.entries)
-                  key: [for (final button in value) button.withPageKeys(keys)],
-              },
-            ),
+          : page.withPageKeys(keys),
   ];
 
   /// Add shared pages. Nothing here is replaced: a page that differs from the
@@ -898,7 +988,7 @@ class LayoutEdit {
 
   List<CustomButton> buttonsAt(ButtonPlace place) => place.sidebar
       ? _mixer.surface.buttons
-      : page.buttons[place.strip] ?? const [];
+      : [?_pieceAt(place)?.button, ...?page.buttons[place.strip]];
 
   void holdButton(ButtonPlace place, CustomButton button, bool hold) =>
       changeButton(place, button.id, (other) => other.copyWith(hold: hold));
@@ -944,6 +1034,10 @@ class LayoutEdit {
   void _putButtons(ButtonPlace place, List<CustomButton> next) {
     if (place.sidebar) {
       return surface(_mixer.surface.copyWith(buttons: List.unmodifiable(next)));
+    }
+    if (_pieceAt(place) case final piece?) {
+      final button = next.firstOrNull;
+      return putPiece(piece, button == null ? null : piece.withButton(button));
     }
     final page = this.page;
     final buttons = {...page.buttons, place.strip: next}

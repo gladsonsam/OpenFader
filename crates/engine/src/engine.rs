@@ -74,6 +74,7 @@ mod scene_output_eq;
 mod scene_recall;
 pub mod selector_session;
 mod session;
+mod sight;
 mod snapshot_history;
 mod state;
 mod tasks;

@@ -53,9 +53,12 @@ fn read(row: &Value) -> Option<(String, Client)> {
     }
     // A role that cannot be read gives no rights.
     let grant = HostGrant::from_saved(&row["grant"]).unwrap_or_else(HostGrant::read_only);
+    let name = plain_name(row["name"].as_str()?);
+    let mut client = Client::new(token_hash, grant, Some(name));
+    client.browser = row["browser"] == true;
     Some((
         row["id"].as_str().filter(|id| !id.is_empty())?.to_owned(),
-        Client::new(token_hash, grant, Some(plain_name(row["name"].as_str()?))),
+        client,
     ))
 }
 
@@ -90,7 +93,7 @@ impl RemoteAccess {
                 let name = client.device.as_ref()?;
                 Some(
                     json!({"id":id, "name":name, "token_sha256":hex(&client.token_hash),
-                    "grant":client.grant.saved()}),
+                    "grant":client.grant.saved(), "browser":client.browser}),
                 )
             })
             .collect();

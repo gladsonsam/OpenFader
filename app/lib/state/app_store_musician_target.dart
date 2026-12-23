@@ -147,6 +147,31 @@ final class _MusicianTargets {
         _owner == context;
   }
 
+  /// Whether a fader for [strip] can stay in [mix] while another one is open.
+  bool offers(String strip, String mix) {
+    final profile = mix == 'main' ? _main : _profile;
+    return profile != null &&
+        _owner == context &&
+        profile.sources.contains(strip) &&
+        profile.destinations.contains(mix);
+  }
+
+  /// The mixer was read and has no such level.
+  bool missing(MusicianTile tile) {
+    if (mixerProviderPolicy(store.engine.driver).offlineValues) return true;
+    final profile = _forTile(tile);
+    return profile != null &&
+        _owner == context &&
+        !(profile.sources.contains(tile.strip) &&
+            profile.destinations.contains(tile.mix));
+  }
+
+  /// Still to be read. After some attempts only the user tries again.
+  bool loading(MusicianTile tile) =>
+      _inspecting != null ||
+      _owner != context ||
+      _forTile(tile) == null && _attempts < 3;
+
   String? unavailable(MusicianTile tile) {
     if (tile.mix == 'main' &&
         store.engine.clientPolicy?.allowMainFaders == false) {

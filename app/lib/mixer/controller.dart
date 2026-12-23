@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show WidgetsBinding;
@@ -17,6 +18,7 @@ import '../settings/prefs.dart';
 import '../state/app_store.dart';
 import '../u4law.dart';
 import '../core/control_reset.dart';
+import '../core/haptics.dart';
 import 'custom_buttons.dart';
 import 'design.dart';
 import 'mixer_layers.dart';
@@ -28,6 +30,7 @@ import 'musician_layout.dart';
 import 'pan_control.dart';
 
 part 'channel_choice.dart';
+part 'group_faders.dart';
 part 'layout_edit.dart';
 part 'midi_controls.dart';
 part 'musician_controls.dart';
@@ -139,6 +142,7 @@ class MixerController extends ChangeNotifier {
   late final MidiControls midi = MidiControls._(this);
   late final LayoutEdit edit = LayoutEdit._(this);
   late final ChannelChoice choice = ChannelChoice._(this);
+  final _groupFaders = <(String, String), GroupFader>{};
   String? _selectedKey;
   String? _monitorKey;
 
@@ -227,6 +231,9 @@ class MixerController extends ChangeNotifier {
   /// Horizontal scroll offset, retained across tab switches so returning
   /// home lands on the same mixer view.
   double scrollOffset = 0;
+
+  /// The screen each page built from pieces was left on.
+  final pageScreens = <String, int>{};
   bool _disposed = false;
   String _driver;
   /// What a button can act on outside the strips.
@@ -574,6 +581,13 @@ class MixerController extends ChangeNotifier {
       keys,
     ).where((s) => store.accessTargetAllowed(s.key)).toList(),
   ).map(_channel).toList();
+
+  /// The strip of a piece, or null when it has none here. A linked channel is
+  /// the strip of its pair.
+  MixerChannel? pieceStrip(String key) {
+    final strip = stripsOf(edit._withPeer(key)).firstOrNull;
+    return strip?.unavailable == null ? strip : null;
+  }
 
   /// The strip with this key for a button, or why there is none. The main strip
   /// belongs to the selected mix.
@@ -1211,6 +1225,7 @@ class MixerController extends ChangeNotifier {
 
   void _layersChanged() {
     if (_disposed) return;
+    edit._checkSaved();
     _sanitizeSelection();
     _followSolo(reset: true);
     _checkSpill();
@@ -1283,6 +1298,10 @@ class MixerController extends ChangeNotifier {
     _monitorKey = channel.key;
     notifyListeners();
   }
+
+  /// Opens a page, by its key, in a window of its own. Null where the app has
+  /// only one.
+  ValueChanged<String>? onOpenWindow;
 
   /// Told of every channel that is selected here.
   void Function(String key)? onSelected;
@@ -1779,6 +1798,7 @@ class MixerController extends ChangeNotifier {
         for (final ladder in group.ladders)
           if (strips[ladder.ch] case final strip?
               when paged.contains(strip.key) &&
+                  store.engine.hasMeter(strip.ch) &&
                   store.accessTargetAllowed(strip.key))
             _channel(strip),
     ];
@@ -1793,8 +1813,7 @@ class MixerController extends ChangeNotifier {
         !following && !store.accessTargetAllowed(strip.key)) {
       return;
     }
-    bool shown() =>
-        musicianLayout == null && _viewMembers.any((s) => s.key == strip.key);
+    bool shown() => _viewMembers.any((s) => s.key == strip.key);
     if (!shown()) {
       final having = pages.where((e) => _pageKeys(e.page).contains(strip.key));
       final page =
@@ -1820,6 +1839,7 @@ class MixerController extends ChangeNotifier {
   /// without jumping to the master or a different strip family.
   void moveProcessingSelection(int delta) {
     if (delta == 0 || store.outputProcessingTarget != null) return;
+    if (choice.settingsOpen) return choice.stepSettings(delta);
     final family = store.stripKey.split('/').first;
     final siblings = _processingMembers
         .where((s) => s.key.split('/').first == family)

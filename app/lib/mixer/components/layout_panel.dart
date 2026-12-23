@@ -12,19 +12,22 @@ import '../../state/app_store.dart' show StripParts;
 import '../controller.dart';
 import '../custom_buttons.dart';
 import '../mixer_layers.dart';
+import '../musician_layout.dart';
 import '../strip_layout.dart';
 import '../surface_layout.dart';
-import 'arrange_musician.dart';
 import 'bar_keys.dart';
 import 'custom_button.dart';
 import 'layout_gestures.dart';
 import 'layout_pictures.dart';
 import 'nameplate.dart';
+import 'own_page.dart' show channelPieces;
+import 'piece_button.dart';
 
 part 'layout_panel_strips.dart';
 part 'layout_panel_bars.dart';
 part 'layout_panel_buttons.dart';
 part 'layout_panel_pages.dart';
+part 'layout_panel_pieces.dart';
 
 /// Leaves the edit without saving, and asks first if that loses something.
 Future<void> cancelLayoutEdit(
@@ -59,7 +62,15 @@ abstract final class LayoutPanelMetrics {
   static const coverage = .48;
 }
 
-IconData _tabIcon(EditTab tab) => switch (tab) {
+/// On a page built from pieces this adds them.
+String _tabLabel(EditTab tab, MixerController controller) =>
+    tab == EditTab.channels && controller.musicianLayout != null
+    ? 'Add'
+    : tab.label;
+
+IconData _tabIcon(EditTab tab, MixerController controller) => switch (tab) {
+  EditTab.channels when controller.musicianLayout != null =>
+    Icons.add_box_outlined,
   EditTab.strips => Icons.tune,
   EditTab.channels => Icons.apps,
   EditTab.pages => Icons.layers_outlined,
@@ -221,8 +232,8 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
                     for (final tab in EditTab.values)
                       Expanded(
                         child: ConsoleKey(
-                          label: tab.label,
-                          icon: _tabIcon(tab),
+                          label: _tabLabel(tab, widget.controller),
+                          icon: _tabIcon(tab, widget.controller),
                           toggle: true,
                           on: tab == edit.tab,
                           tone: ConsoleKeyTone.accent,
@@ -249,6 +260,7 @@ class LayoutPanel extends StatelessWidget {
 
   /// Begins to carry a channel from the panel to the strips.
   final LayoutDrag? Function(MixerChannel channel, Offset at) onCarry;
+  final PieceDrop pieces;
   final bool overlay;
   final double? height;
 
@@ -269,6 +281,7 @@ class LayoutPanel extends StatelessWidget {
     required this.controller,
     required this.gestures,
     required this.onCarry,
+    required this.pieces,
     this.overlay = false,
     this.height,
     this.toolbar,
@@ -285,12 +298,12 @@ class LayoutPanel extends StatelessWidget {
     final tab = edit.tab ?? edit.lastTab;
     Widget choice(EditTab option) => Expanded(
       child: _Tile(
-        label: option.label,
+        label: _tabLabel(option, controller),
         height: AppDesign.controlHeight,
-        caption: option.label,
+        caption: _tabLabel(option, controller),
         selected: option == tab,
         onTap: () => edit.open(option),
-        child: Icon(_tabIcon(option), size: AppDesign.iconSize),
+        child: Icon(_tabIcon(option, controller), size: AppDesign.iconSize),
       ),
     );
     final body = InlineFeedbackScope(
@@ -307,6 +320,8 @@ class LayoutPanel extends StatelessWidget {
         ),
         child: switch (tab) {
           EditTab.strips => _StripsTab(controller),
+          EditTab.channels when controller.musicianLayout != null =>
+            _PiecesTab(controller, gestures, pieces),
           EditTab.channels => _ChannelsTab(controller, gestures, onCarry),
           EditTab.pages => _PagesTab(controller, gestures),
           EditTab.bars => _BarsTab(controller, gestures, unavailable, absent),
@@ -332,8 +347,8 @@ class LayoutPanel extends StatelessWidget {
                   children: [
                     for (final option in EditTab.values)
                       ConsoleKey(
-                        label: option.label,
-                        icon: _tabIcon(option),
+                        label: _tabLabel(option, controller),
+                        icon: _tabIcon(option, controller),
                         toggle: true,
                         on: option == tab,
                         expand: true,
@@ -428,7 +443,12 @@ class _Tile extends StatelessWidget {
     final enabled = onTap != null && reason == null;
     final name = [label, ?note, ?reason].join('. ');
     final off = on == false;
-    final color = selected ? p.accent : p.text;
+    final faded = !enabled || off || dim;
+    final color = selected
+        ? p.accent
+        : faded && p.isLight
+        ? p.disabledText
+        : p.text;
     return Semantics(
       button: true,
       excludeSemantics: true,
@@ -452,7 +472,7 @@ class _Tile extends StatelessWidget {
                   borderRadius: AppDesign.actionCorners,
                   side: BorderSide(
                     color: selected ? p.accent : p.keyBorder,
-                    width: selected ? 1.5 : 1,
+                    width: selected ? p.selectedWidth : 1,
                   ),
                 ),
           child: InkWell(
@@ -463,7 +483,7 @@ class _Tile extends StatelessWidget {
                 children: [
                   Positioned.fill(
                     child: Opacity(
-                      opacity: !enabled || off || dim ? .4 : 1,
+                      opacity: faded ? p.dimmed(.4) : 1,
                       child: _face(p, color),
                     ),
                   ),
@@ -503,7 +523,7 @@ class _Tile extends StatelessWidget {
           color: foot,
           padding: EdgeInsets.fromLTRB(
             padding.left,
-            1,
+            AppDesign.spaceXs / 2,
             padding.right,
             AppDesign.spaceXs,
           ),
@@ -733,6 +753,7 @@ class CarriedTile extends StatelessWidget {
 class _ChannelTile extends StatelessWidget {
   final MixerChannel channel;
   final bool? on;
+  final bool selected;
   final IconData? icon;
   final String? label;
   final VoidCallback onTap;
@@ -740,6 +761,7 @@ class _ChannelTile extends StatelessWidget {
     this.channel, {
     required this.onTap,
     this.on,
+    this.selected = false,
     this.icon,
     this.label,
   });
@@ -749,6 +771,7 @@ class _ChannelTile extends StatelessWidget {
     label: label ?? channel.name,
     height: AppDesign.controlHeight + AppDesign.spaceLg,
     on: on,
+    selected: selected,
     caption: channel.name,
     foot: mixerTapeColor(ConsolePalette.of(context), channel),
     onTap: onTap,

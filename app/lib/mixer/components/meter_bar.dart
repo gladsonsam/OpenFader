@@ -12,7 +12,8 @@ import 'nameplate.dart' show mixerTapeColor;
 class MeterBar extends StatefulWidget {
   static const height = AppDesign.touchTarget;
   final MixerController controller;
-  const MeterBar({super.key, required this.controller});
+  final double tall;
+  const MeterBar({super.key, required this.controller, this.tall = height});
 
   @override
   State<MeterBar> createState() => _MeterBarState();
@@ -28,8 +29,9 @@ class _MeterBarState extends State<MeterBar> {
   List<BridgeTap> _taps = const [];
 
   _Lanes _lanesFor(double width) {
+    final height = widget.tall;
     final controller = widget.controller;
-    final from = (controller, controller.contentRevision, width);
+    final from = (controller, controller.contentRevision, width, height);
     final last = _lanes;
     if (last != null && _lanesFrom == from) return last;
     _lanesFrom = from;
@@ -37,7 +39,7 @@ class _MeterBarState extends State<MeterBar> {
     _taps = [
       for (final channel in channels) controller.store.tapOf(channel.channel!),
     ];
-    return _lanes = _Lanes(channels, width);
+    return _lanes = _Lanes(channels, width, height);
   }
 
   @override
@@ -57,7 +59,7 @@ class _MeterBarState extends State<MeterBar> {
       explicitChildNodes: true,
       label: 'Meters of all channels',
       child: SizedBox(
-        height: MeterBar.height,
+        height: widget.tall,
         width: double.infinity,
         child: ColoredBox(
           color: palette.page,
@@ -162,11 +164,11 @@ class _Name extends StatelessWidget {
 class _Lanes {
   static const _edge = AppDesign.spaceXs;
   final List<MixerChannel> channels;
-  final double width;
+  final double width, height;
   late final double lane;
   late final List<double> _lefts;
 
-  _Lanes(this.channels, this.width) {
+  _Lanes(this.channels, this.width, this.height) {
     String family(MixerChannel channel) => channel.key.split('/').first;
     var gaps = 0;
     final before = [
@@ -183,11 +185,11 @@ class _Lanes {
   }
 
   Rect slot(int index) =>
-      Rect.fromLTWH(_lefts[index], 0, lane, MeterBar.height);
+      Rect.fromLTWH(_lefts[index], 0, lane, height);
 
   /// The channel nearest to a point in the row.
   int? at(Offset point) {
-    if (channels.isEmpty || point.dy < 0 || point.dy > MeterBar.height) {
+    if (channels.isEmpty || point.dy < 0 || point.dy > height) {
       return null;
     }
     if (point.dx < 0 || point.dx > width) return null;
@@ -209,7 +211,7 @@ class _Lanes {
       area.center.dx - wide / 2,
       AppDesign.spaceXs,
       area.center.dx + wide / 2,
-      MeterBar.height - AppDesign.spaceSm - (numbered ? AppDesign.spaceMd : 0),
+      height - AppDesign.spaceSm - (numbered ? AppDesign.spaceMd : 0),
     );
   }
 }

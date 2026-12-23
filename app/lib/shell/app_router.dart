@@ -15,6 +15,7 @@ import '../boot/browser_session.dart';
 import '../boot/desktop_host.dart';
 import '../boot/remote_host.dart';
 import '../desktop/desktop_integration.dart';
+import '../desktop/page_windows.dart';
 import '../ui/console.dart';
 
 import 'dart:async';
@@ -30,6 +31,9 @@ import '../mixer/geometry.dart';
 
 import '../engine.dart';
 import '../ffi_engine.dart';
+import '../mixer/components/custom_button.dart'
+    show buttonActionOn, runButtonAction;
+import '../mixer/components/midi_sheet.dart';
 import '../mixer/components/talkback_key.dart';
 import '../mixer/components/meter.dart';
 import '../mixer/components/bar_keys.dart';
@@ -62,6 +66,7 @@ import '../screens/debug.dart';
 import '../screens/console_controls.dart';
 import '../screens/fx.dart';
 import '../screens/join_dialog.dart';
+import '../core/join_host.dart' show StripsAsked;
 import '../screens/join_host.dart';
 import '../screens/meters.dart';
 import '../screens/start.dart';
@@ -220,6 +225,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final ShellConsoleControlsStore _consoleControls;
   late final ShellRecorderStore _recorder;
   ShellJoinHostStore? _joinHost;
+
+  /// The windows that show one page each, next to this one.
+  PageWindows? _pageWindows;
   bool _desktopQuitting = false;
 
   /// The mixer from memory, while the real one is not there.
@@ -326,6 +334,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       widget.store,
       buttonTargets: ShellButtonTargets(_fx, _scenes),
     );
+    _mixer.midi
+      ..actionState = ((action) => buttonActionOn(_mixer, action))
+      ..onAction = (action) {
+        if (mounted && ModalRoute.of(context)?.isCurrent != false) {
+          unawaited(runButtonAction(context, _mixer, action));
+        }
+      };
+    if (host is DesktopHost && PageWindows.supported) {
+      _pageWindows = PageWindows(onAsked: _showAsked);
+      _mixer.onOpenWindow = _openPageWindow;
+    }
     _sharedSelection = SharedSelection(
       widget.store,
       _mixer,
@@ -379,7 +398,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<bool> _prepareDesktopQuit() async {
-    _mixer.midi.disarm();
+    _mixer.midi.end();
     try {
       final api = widget.api;
       if (api is HostTransport && api.supportsAdministration) {
@@ -465,6 +484,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _desktopQuitting = true;
         _shellLoop?.cancel();
         _resumeVerdict?.cancel();
+        _pageWindows?.closeAll();
         if (!await _recorder.quitHost()) {
           throw StateError(
             _recorder.error ?? 'The recorder host could not confirm shutdown.',
@@ -925,7 +945,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     widget.store.gainVisibilityChanged(state == AppLifecycleState.resumed);
     if (state != AppLifecycleState.resumed) {
       _settings.cancelTalkback();
-      _mixer.midi.disarm();
+      _mixer.midi.release();
       _scenes.suspendRecall();
     }
     if (state == AppLifecycleState.resumed) _conn.resumeDiscovery();
@@ -1020,7 +1040,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       await widget.store.pollMeters();
       _settings.pollTalkback();
       _fx.syncMeters();
-      if (mounted && !_showStart && _tab == AppTab.mixer) {
+      if (mounted && !_showStart) {
         unawaited(_mixer.midi.tick());
       }
       _conn.tickRecovery();
@@ -1080,6 +1100,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _recorder.dispose();
     openedJoinLink.removeListener(_takeJoinLink);
     _joinHost?.dispose();
+    _pageWindows?.dispose();
     super.dispose();
   }
 
@@ -1357,7 +1378,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           : _conn.isConnected && !_mixer.demo
           ? _mixer.connectionDisplayName
           : null,
-      onJoin: () => _join(link, endpoints, prefs),
+      name: switch (PrefsService.instance.joinName) {
+        '' => RemoteHost.deviceName,
+        final name => name,
+      },
+      onJoin: (name) => _join(link, endpoints, prefs, name),
       onDrop: (host) => unawaited(host.disconnect()),
     );
     if (host == null) return;
@@ -1384,6 +1409,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     JoinLink link,
     List<Uri> endpoints,
     SharedPreferences prefs,
+    String name,
   ) async {
     final key = RemoteHost.deviceKey(link.fingerprint);
     if (prefs.getString(key) case final token?) {
@@ -1407,14 +1433,54 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       endpoints,
       fingerprint: link.fingerprint,
       secret: link.secret,
+      name: name,
     );
+    await PrefsService.instance.setJoinName(name).catchError((_) {});
     if (host.deviceToken case final token?) await prefs.setString(key, token);
     return host..name = link.name;
   }
 
-  void _addDevice() => Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(builder: (_) => JoinHostPage(store: _joinHost!)),
-  );
+  Future<void> _addDevice() async {
+    StripsAsked? answer;
+    while (mounted) {
+      final shown = answer;
+      final page = MaterialPageRoute<StripsAsked>(
+        builder: (_) => JoinHostPage(
+          store: _joinHost!,
+          onStrips: _stripsShown,
+          answer: shown,
+        ),
+      );
+      final asked = await Navigator.of(context).push(page);
+      if (asked == null || !mounted) return;
+      final (tab, start) = (_tab, _showStart);
+      _go(AppTab.mixer);
+      final chosen = await _mixer.choice.ask(
+        from: asked.from,
+        chosen: asked.chosen,
+      );
+      if (!mounted) return;
+      if (tab != _tab || start != _showStart) {
+        _leaveTab();
+        setState(() {
+          _tab = tab;
+          _showStart = start;
+        });
+      }
+      answer = asked.answered(chosen ?? asked.chosen);
+      // Its code ends as it goes, so the next page has to come after it.
+      await page.completed;
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
+
+  /// Whether the mixer tab has strips to tap.
+  bool get _stripsShown =>
+      _mixer.connected &&
+      _lastView == null &&
+      !_mixer.edit.active &&
+      _frontOfHouseRun == _conn.connectionRun &&
+      widget.store.engine.strips.isNotEmpty;
 
   /// Null where this device is no host, or its user may not share it.
   VoidCallback? get _onAddDevice =>
@@ -1520,7 +1586,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _leaveTab() {
     _settings.cancelTalkback();
-    _mixer.midi.disarm();
+    _mixer.midi.release();
     _channelFocus.value = null;
     _fxReadout.value = null;
     _fxReadoutSession = null;
@@ -1529,6 +1595,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _go(AppTab t) {
     if (_personalMix.active) return;
     if (t != _tab) _leaveTab();
+    if (t != AppTab.channel) _mixer.choice.closeSettings();
     if (t == AppTab.scenes) widget.store.refreshLocalLibrary();
     setState(() {
       if (t == AppTab.settings && _tab != AppTab.settings) {
@@ -1959,6 +2026,53 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         MixerDestination.debug => AppTab.debug,
       });
 
+  Future<void> _openPageWindow(String page) async {
+    try {
+      await _pageWindows?.open(page, _mixer.mixerScope);
+    } catch (error) {
+      debugPrint('Could not open a page window: $error');
+      if (!mounted) return;
+      showConsoleFeedback(
+        context,
+        'The window could not be opened.',
+        problem: true,
+      );
+    }
+  }
+
+  /// A page window has the mixer only. The rest of the app opens here.
+  void _showAsked(PageWindowAsk ask) {
+    if (!mounted || _desktopQuitting) return;
+    unawaited(widget.desktop?.show());
+    final place = AppTab.values
+        .where((tab) => tab.name == ask.place)
+        .firstOrNull;
+    // A menu or a question that is open here is answered first. Someone in a
+    // mix of their own keeps the mixer as it is.
+    if (place == null ||
+        _personalMix.active ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    if (place == AppTab.channel) {
+      final store = widget.store;
+      final strip = store.engine.strips
+          .where((strip) => strip.key == ask.strip)
+          .firstOrNull;
+      if (strip == null && ask.output == null) return;
+      if (strip != null) {
+        _mixer.goTo(strip.ch);
+        store.openChannel(strip.ch);
+      }
+      if (ask.output case final output?) store.openOutputProcessing(output);
+      final tab = ChannelTab.values
+          .where((tab) => tab.name == ask.tab)
+          .firstOrNull;
+      if (tab != null) store.setTab(tab);
+    }
+    _go(place);
+  }
+
   VoidCallback? get _openSceneFile => widget.api is LocalSceneFileEngine
       ? () => unawaited(openSceneFileEditor(context, widget.store))
       : null;
@@ -2081,7 +2195,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return MixerToolbar(
         controller: _mixer,
         side: side,
-        pendingAction: PendingFeedbackEqButton(store: store.feedbackEq),
+        pendingAction: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PendingFeedbackEqButton(store: store.feedbackEq),
+            MidiStatusButton(_mixer),
+          ],
+        ),
         compact: compact,
         actions: _barActions(context),
         onHome: () =>
@@ -2149,7 +2269,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           : _tab.label,
       onOpenTools: () => _go(AppTab.home),
       onSnapshotSteps: _tab == AppTab.mixer && !waiting
-          ? snapshotStepShortcut(context, _scenes, _mixer.midi.disarm)
+          ? snapshotStepShortcut(context, _scenes, _mixer.midi.release)
           : null,
       onRecorder: () => _go(AppTab.recorder),
       onEditLayout: _editLayout,
@@ -2262,8 +2382,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onSnapshotSteps: snapshotStepShortcut(
           context,
           _scenes,
-          _mixer.midi.disarm,
+          _mixer.midi.release,
         ),
+        onMidi: !_mixer.midi.supported
+            ? null
+            : () {
+                _go(AppTab.mixer);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) unawaited(showMidiControls(context, _mixer));
+                });
+              },
         serverError: widget.api is RemoteHost ? store.transportError : '',
         onReloadServer: widget.api is RemoteHost && kIsWeb
             ? reloadBrowserSession
@@ -2324,7 +2452,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 onClose: () => _go(AppTab.mixer),
                 embedded: true,
               )
-            : ChannelPage(
+            : _withShared(ChannelPage(
                 key: ValueKey((
                   store.bank,
                   store.engine.driver,
@@ -2335,7 +2463,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 mixerControls: _processingMixerControls(),
                 controlFocus: _channelFocus,
                 onChannelStep: _mixer.moveProcessingSelection,
-              ),
+              )),
       AppTab.scenes => U4ScenesPage(
         store: _scenes,
         onOpenSceneFile: _openSceneFile,
@@ -2396,6 +2524,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.consoleControls => ConsoleControlsPage(store: _consoleControls),
     };
   }
+
+  /// The page with a bar above it while it changes several channels.
+  Widget _withShared(Widget page) => Column(
+    children: [
+      ListenableBuilder(
+        listenable: _mixer.choice,
+        builder: (context, _) => _mixer.choice.settingsOpen
+            ? SharedSettingsBar(
+                controller: _mixer,
+                onDone: () => _go(AppTab.mixer),
+              )
+            : const SizedBox.shrink(),
+      ),
+      Expanded(child: page),
+    ],
+  );
 
   Widget _processingMixerControls() => LayoutBuilder(
     builder: (context, box) {

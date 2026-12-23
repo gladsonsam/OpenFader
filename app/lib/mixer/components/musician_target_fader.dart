@@ -8,7 +8,7 @@ import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
 import '../musician_layout.dart';
 import 'fader.dart';
-import 'musician_grid.dart';
+import 'musician_label.dart';
 
 /// This tile controls one send, even while another mix is selected. The
 /// moving cap is a preview. Only release can commit a single verified value.
@@ -156,17 +156,19 @@ class _TargetFaderState extends State<MusicianTargetFader> {
           decoration: BoxDecoration(
             color: p.panel,
             borderRadius: AppDesign.radius,
-            border: Border.all(color: level?.pending == true ? p.bus : p.line),
+            border: Border.all(color: level?.pending == true ? p.bus : p.panelLine),
           ),
           child: Padding(
             padding: const EdgeInsets.all(4),
             child: Column(
               children: [
-                MusicianLabel(name, color: p.text),
+                MusicianName(name, color: p.text),
                 MusicianLabel(mix, secondary: true, color: p.bus),
                 Expanded(
                   child: Center(
-                    child: input == null || level == null
+                    child: input == null && retry && controller.loadsTarget(tile)
+                        ? const LevelLoading()
+                        : input == null || level == null
                         ? ConsoleIconButton(
                             label: why ?? 'Level unavailable',
                             onPressed: _check,
@@ -199,7 +201,12 @@ class _TargetFaderState extends State<MusicianTargetFader> {
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: MusicianLabel(
-                      label ?? (retry ? 'Read' : 'Locked'),
+                      label ??
+                          (!retry
+                              ? 'Locked'
+                              : controller.loadsTarget(tile)
+                              ? 'Loading'
+                              : 'Read'),
                       secondary: true,
                       color: level?.pending == true ? p.bus : p.text,
                     ),

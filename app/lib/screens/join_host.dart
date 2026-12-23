@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr/qr.dart';
@@ -11,7 +13,19 @@ import '../widgets/remote_client_access.dart';
 /// and go.
 class JoinHostPage extends StatefulWidget {
   final JoinHostStore store;
-  const JoinHostPage({super.key, required this.store});
+
+  /// Whether channels can be chosen on the mixer. The page then closes with
+  /// [StripsAsked].
+  final bool onStrips;
+
+  /// The page opens again after that. The strips are the answer.
+  final StripsAsked? answer;
+  const JoinHostPage({
+    super.key,
+    required this.store,
+    this.onStrips = false,
+    this.answer,
+  });
 
   @override
   State<JoinHostPage> createState() => _JoinHostPageState();
@@ -28,15 +42,44 @@ class _JoinHostPageState extends State<JoinHostPage> {
       if (t.source == source && store.strips.contains(t.key)) t.key,
   };
   Set<String> get _sources => _chosen(source: true);
-  String? get _mix => store.mixes
-      .where((mix) => store.strips.contains(mix.key))
-      .firstOrNull
-      ?.key;
+  List<RemoteControlTarget> get _chosenMixes => [
+    for (final mix in store.mixes)
+      if (store.strips.contains(mix.key)) mix,
+  ];
+
+  /// Null while none is chosen.
+  String? get _mixLabel => switch (_chosenMixes) {
+    [] => null,
+    [final mix] => store.labelOf(mix),
+    _ => 'Every mix',
+  };
 
   @override
   void initState() {
     super.initState();
-    store.open();
+    final answer = widget.answer;
+    store.open(keep: answer != null);
+    if (answer == null) return;
+    if (answer.device == null) {
+      store.chooseStrips({
+        ...answer.chosen,
+        ...store.strips.difference(answer.from),
+      });
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _devices(answer);
+      });
+    }
+  }
+
+  Future<void> _devices([StripsAsked? answer]) async {
+    final asked = await Navigator.of(context).push<StripsAsked>(
+      MaterialPageRoute<StripsAsked>(
+        builder: (_) =>
+            _DevicesPage(store, onStrips: widget.onStrips, answer: answer),
+      ),
+    );
+    if (asked != null && mounted) Navigator.pop(context, asked);
   }
 
   @override
@@ -75,13 +118,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
                   ),
                   ConsoleIconButton(
                     label: 'Joined devices',
-                    onPressed: store.access == null
-                        ? null
-                        : () => Navigator.of(context).push<void>(
-                            MaterialPageRoute<void>(
-                              builder: (_) => _DevicesPage(store),
-                            ),
-                          ),
+                    onPressed: store.access == null ? null : _devices,
                     child: const Icon(Icons.devices),
                   ),
                 ],
@@ -159,6 +196,9 @@ class _JoinHostPageState extends State<JoinHostPage> {
     ),
   );
 
+  /// What the code on the page holds.
+  String? get _shown => _browser ? store.webLink : store.link?.toString();
+
   Widget _code() {
     if (store.access == null) {
       return _Empty(
@@ -166,17 +206,15 @@ class _JoinHostPageState extends State<JoinHostPage> {
         label: store.error ?? 'Making a code',
       );
     }
-    if (_browser) {
-      return store.webAddress != null
-          ? _QrCode(store.webAddress!, label: 'Code with the web address')
-          : _Empty(
-              icon: Icons.language,
-              label: store.error ?? store.webReason,
-              action: store.webReason != null ? null : 'Start web access',
-              onAction: store.busy ? null : store.startWebAccess,
-            );
+    if (_browser && store.webAddress == null) {
+      return _Empty(
+        icon: Icons.language,
+        label: store.error ?? store.webReason,
+        action: store.webReason != null ? null : 'Start web access',
+        onAction: store.busy ? null : store.startWebAccess,
+      );
     }
-    if (!store.appAccess) {
+    if (!_browser && !store.appAccess) {
       return _Empty(
         icon: Icons.phonelink_lock,
         label: store.error,
@@ -187,14 +225,14 @@ class _JoinHostPageState extends State<JoinHostPage> {
     if (!store.complete) {
       return _Empty(
         icon: Icons.touch_app_outlined,
-        label: _mix == null ? 'Choose a mix' : 'Choose channels',
+        label: _chosenMixes.isEmpty ? 'Choose a mix' : 'Choose channels',
       );
     }
     return Stack(
       fit: StackFit.expand,
       children: [
-        if (store.link case final link?)
-          _QrCode('$link', label: 'Join code for ${store.role.label}')
+        if (_shown case final link?)
+          _QrCode(link, label: 'Join code for ${store.role.label}')
         else
           _Empty(icon: Icons.qr_code_2, label: store.error ?? 'Making a code'),
         if (store.joinedAt case final at?) _Joined(at, key: ValueKey(at)),
@@ -211,133 +249,140 @@ class _JoinHostPageState extends State<JoinHostPage> {
         if (t.source) t,
     ];
     final mixes = store.mixes;
-    Widget big(String label, IconData icon, bool on, VoidCallback onTap) =>
-        Expanded(
-          child: ConsoleKey(
-            label: label,
-            toggle: true,
-            on: on,
-            tone: ConsoleKeyTone.accent,
-            expand: true,
-            horizontalPadding: AppDesign.spaceXs,
-            height: AppDesign.controlHeight + AppDesign.spaceLg,
-            onPressed: onTap,
-            glyph: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              spacing: AppDesign.spaceXs,
-              children: [
-                Icon(icon, size: AppDesign.iconSize),
-                ConsoleFitText(
-                  [label],
-                  style: AppDesign.type(
-                    AppDesign.body,
-                    weight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
+    Widget big(
+      String label,
+      IconData icon,
+      bool on,
+      VoidCallback onTap, {
+      bool visible = true,
+    }) => Expanded(
+      child: Visibility.maintain(
+        visible: visible,
+        child: ConsoleKey(
+          label: label,
+          toggle: true,
+          on: on,
+          tone: ConsoleKeyTone.accent,
+          expand: true,
+          horizontalPadding: AppDesign.spaceSm,
+          height: AppDesign.controlHeight + AppDesign.spaceLg,
+          onPressed: onTap,
+          glyph: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: AppDesign.spaceXs,
+            children: [
+              Icon(icon, size: AppDesign.iconSize),
+              ConsoleFitText(
+                [label],
+                style: AppDesign.type(AppDesign.body, weight: FontWeight.w600),
+              ),
+            ],
           ),
-        );
-    final mix = mixes.where((t) => t.key == _mix).firstOrNull;
+        ),
+      ),
+    );
+    final mix = _mixLabel;
     final chosen = _sources.length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: AppDesign.spaceMd,
       children: [
         Row(
-          spacing: AppDesign.spaceXs,
+          spacing: AppDesign.spaceMd,
           children: [
             big('App', Icons.phone_android, !_browser, () {
               setState(() => _browser = false);
             }),
             big('Browser', Icons.language, _browser, () {
               setState(() => _browser = true);
+              // Only the app can be given that.
+              if (store.role == RemoteRole.full) {
+                store.choose(RemoteRole.readOnly);
+              }
             }),
           ],
         ),
-        // The browser signs in like any new device, so it has no role here.
+        Row(
+          spacing: AppDesign.spaceMd,
+          children: [
+            for (final (role, icon) in const [
+              (RemoteRole.readOnly, Icons.visibility_outlined),
+              (RemoteRole.musician, Icons.headphones),
+              (RemoteRole.full, Icons.tune),
+            ])
+              big(
+                role.label,
+                icon,
+                store.role == role,
+                () => _chooseRole(role),
+                visible: !_browser || role != RemoteRole.full,
+              ),
+          ],
+        ),
         Visibility.maintain(
-          visible: !_browser,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          visible: musician,
+          child: Row(
             spacing: AppDesign.spaceMd,
             children: [
-              Row(
-                spacing: AppDesign.spaceXs,
-                children: [
-                  for (final (role, icon) in const [
-                    (RemoteRole.readOnly, Icons.visibility_outlined),
-                    (RemoteRole.musician, Icons.headphones),
-                    (RemoteRole.full, Icons.tune),
-                  ])
-                    big(
-                      role.label,
-                      icon,
-                      store.role == role,
-                      () => store.choose(role),
-                    ),
-                ],
-              ),
-              Visibility.maintain(
-                visible: musician,
-                child: Row(
-                  spacing: AppDesign.spaceXs,
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: Builder(
-                        builder: (anchor) => ConsoleKey(
-                          label: mix == null ? 'Mix' : store.labelOf(mix),
-                          semanticLabel: mix == null
-                              ? 'Mix, none'
-                              : 'Mix, ${store.labelOf(mix)}',
-                          icon: Icons.speaker_outlined,
-                          expand: true,
-                          trailing: const Icon(Icons.expand_more),
-                          unavailableReason: 'No mix on this mixer',
-                          onPressed: mixes.isEmpty
-                              ? null
-                              : () => _pickMix(anchor, mixes),
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: Builder(
-                        builder: (anchor) => ConsoleKey(
-                          label: '$chosen',
-                          semanticLabel: '$chosen channels',
-                          icon: Icons.mic_none,
-                          expand: true,
-                          trailing: const Icon(Icons.expand_more),
-                          unavailableReason: 'No channels on this mixer',
-                          onPressed: sources.isEmpty
-                              ? null
-                              : () => _pickChannels(anchor),
-                        ),
-                      ),
-                    ),
-                  ],
+              Expanded(
+                flex: 2,
+                child: Builder(
+                  builder: (anchor) => ConsoleKey(
+                    label: mix ?? 'Mix',
+                    semanticLabel: 'Mix, ${mix ?? 'none'}',
+                    icon: Icons.speaker_outlined,
+                    expand: true,
+                    trailing: const Icon(Icons.expand_more),
+                    unavailableReason: 'No mix on this mixer',
+                    onPressed: mixes.isEmpty
+                        ? null
+                        : () => _pickMix(anchor, mixes),
+                  ),
                 ),
               ),
-              Visibility.maintain(
-                visible: store.protectsNew,
-                child: Row(
-                  spacing: AppDesign.spaceSm,
-                  children: [
-                    Icon(
-                      Icons.lock_outline,
-                      size: AppDesign.iconSize,
-                      color: p.mutedText,
+              Expanded(
+                child: Builder(
+                  builder: (anchor) => ConsoleKey(
+                    label: '$chosen',
+                    semanticLabel: '$chosen channels',
+                    icon: Icons.mic_none,
+                    expand: true,
+                    trailing: Icon(
+                      widget.onStrips ? Icons.chevron_right : Icons.expand_more,
                     ),
-                    const Expanded(
-                      child: ConsoleText(
-                        'Other new devices will start read only',
-                        role: ConsoleTextRole.body,
-                        tone: ConsoleTextTone.muted,
-                        maxLines: 2,
-                      ),
-                    ),
-                  ],
+                    unavailableReason: 'No channels on this mixer',
+                    onPressed: sources.isEmpty
+                        ? null
+                        : widget.onStrips
+                        ? () => Navigator.pop(
+                            context,
+                            StripsAsked({
+                              for (final t in sources) t.key,
+                            }, _sources),
+                          )
+                        : () => _pickChannels(anchor),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Visibility.maintain(
+          visible: store.protectsNew,
+          child: Row(
+            spacing: AppDesign.spaceSm,
+            children: [
+              Icon(
+                Icons.lock_outline,
+                size: AppDesign.iconSize,
+                color: p.mutedText,
+              ),
+              const Expanded(
+                child: ConsoleText(
+                  'Other new devices will start read only',
+                  role: ConsoleTextRole.body,
+                  tone: ConsoleTextTone.muted,
+                  maxLines: 2,
                 ),
               ),
             ],
@@ -347,15 +392,38 @@ class _JoinHostPageState extends State<JoinHostPage> {
     );
   }
 
+  Future<void> _chooseRole(RemoteRole role) async {
+    if (role == store.role) return;
+    if (role == RemoteRole.full) {
+      final confirmed = await showConsoleConfirmation(
+        context,
+        title: 'Make a full access code?',
+        message: 'Whoever scans it can change the whole mixer, scenes and recordings.',
+        confirmLabel: 'Allow full access',
+        danger: true,
+      );
+      if (!confirmed || !mounted) return;
+    }
+    store.choose(role);
+  }
+
   Future<void> _pickMix(
     BuildContext anchor,
     List<RemoteControlTarget> mixes,
   ) async {
+    final chosen = {for (final mix in _chosenMixes) mix.key};
+    final every = chosen.length > 1;
     final key = await showAnchoredMenu<String>(anchor, [
+      if (mixes.length > 1)
+        CheckedPopupMenuItem(
+          value: '',
+          checked: every,
+          child: const Text('Every mix'),
+        ),
       for (final mix in mixes)
         CheckedPopupMenuItem(
           value: mix.key,
-          checked: mix.key == _mix,
+          checked: !every && chosen.contains(mix.key),
           child: Text(
             store.labelOf(mix),
             maxLines: 1,
@@ -364,7 +432,11 @@ class _JoinHostPageState extends State<JoinHostPage> {
         ),
     ]);
     if (key == null || !mounted) return;
-    store.chooseStrips({..._sources, ...store.mixStrips(key)});
+    store.chooseStrips({
+      ..._sources,
+      for (final mix in mixes)
+        if (key.isEmpty || key == mix.key) ...store.mixStrips(mix.key),
+    });
   }
 
   void _pickChannels(BuildContext anchor) => showAnchoredPopover<void>(
@@ -379,10 +451,8 @@ class _JoinHostPageState extends State<JoinHostPage> {
         ];
         final chosen = _sources;
         final all = chosen.length == sources.length;
-        void change(Set<String> next) => store.chooseStrips({
-          ...next,
-          if (_mix case final mix?) ...store.mixStrips(mix),
-        });
+        void change(Set<String> next) =>
+            store.chooseStrips({...next, ..._chosen(source: false)});
 
         return SingleChildScrollView(
           padding: const EdgeInsets.all(AppDesign.spaceMd),
@@ -428,13 +498,17 @@ class _CodeLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final link = browser || !store.complete ? null : store.link;
-    final since = link == null ? null : store.since;
+    final copy = !store.complete
+        ? null
+        : browser
+        ? store.webLink
+        : link?.toString();
+    final since = copy == null ? null : store.since;
     final text = browser
         ? store.webAddress
         : link == null
         ? null
         : '${link.name} · ${link.hosts.first}';
-    final copy = browser ? store.webAddress : link?.toString();
     final gone = since == null
         ? 1.0
         : DateTime.now().difference(since).inMilliseconds /
@@ -474,7 +548,7 @@ class _CodeLine extends StatelessWidget {
               Visibility.maintain(
                 visible: copy != null,
                 child: ConsoleIconButton(
-                  label: browser ? 'Copy web address' : 'Copy join link',
+                  label: 'Copy join link',
                   onPressed: copy == null
                       ? null
                       : () async {
@@ -689,9 +763,53 @@ class _QrPainter extends CustomPainter {
 }
 
 /// Every device that joined, with what it can do.
-class _DevicesPage extends StatelessWidget {
+class _DevicesPage extends StatefulWidget {
   final JoinHostStore store;
-  const _DevicesPage(this.store);
+  final bool onStrips;
+
+  /// Channels that were just chosen for one of them.
+  final StripsAsked? answer;
+  const _DevicesPage(this.store, {required this.onStrips, this.answer});
+
+  @override
+  State<_DevicesPage> createState() => _DevicesPageState();
+}
+
+class _DevicesPageState extends State<_DevicesPage> {
+  JoinHostStore get store => widget.store;
+
+  void _ask(StripsAsked asked) => Navigator.pop(context, asked);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _review());
+  }
+
+  void _review() {
+    final answer = widget.answer, draft = answer?.device, view = store.access;
+    final client = view?.clients
+        .where((client) => client.id == draft?.client)
+        .firstOrNull;
+    if (!mounted || draft == null || view == null || client == null) return;
+    unawaited(
+      RemoteClientAccess.edit(
+        context,
+        view,
+        client,
+        onApply: store.applyAccess,
+        onAskStrips: widget.onStrips ? _ask : null,
+        draft: RemoteAccessDraft(
+          draft.client,
+          {
+            ...answer!.chosen,
+            ...draft.strips.difference(answer.from),
+          }.intersection({for (final t in view.targets) t.key}),
+          draft.mainFaders,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -735,6 +853,7 @@ class _DevicesPage extends StatelessWidget {
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: AppDesign.spaceMd,
                         children: [
                           if (store.access case final view?)
                             RemoteClientAccess(
@@ -742,6 +861,7 @@ class _DevicesPage extends StatelessWidget {
                               busy: store.busy,
                               onApply: store.applyAccess,
                               onRevoke: store.removeDevice,
+                              onAskStrips: widget.onStrips ? _ask : null,
                             ),
                           if (store.error case final error?)
                             Text(error, style: TextStyle(color: p.amber)),

@@ -1,41 +1,5 @@
 part of 'layout_panel.dart';
 
-Future<void> _arrange(BuildContext context, MixerController controller) async {
-  final page = controller.activeLayer;
-  final catalog = controller.layoutCatalog(page.channelKeys);
-  if (catalog == null ||
-      catalog.mixes.isEmpty && controller.musicianLayout == null) {
-    InlineFeedbackScope.show(context, 'No mix can be arranged on this mixer.');
-    return;
-  }
-  await arrangeMusicianLayer(
-    context,
-    catalog: catalog,
-    layer: page,
-    channels: controller.layerChannels,
-    save: (next) async {
-      final fresh = controller.layoutCatalog(page.channelKeys);
-      if (!controller.edit.active ||
-          controller.activeLayer != page ||
-          fresh == null ||
-          fresh.owner != catalog.owner) {
-        throw StateError('Mixer, page or access changed. Reopen Arrange.');
-      }
-      final saved = page.arrangementFor(catalog.endpoint);
-      if (next != null &&
-          (!next.valid ||
-              next.tiles.any(
-                (tile) =>
-                    !fresh.supports(tile) &&
-                    saved?.tiles.contains(tile) != true,
-              ))) {
-        throw StateError('A control is unavailable. Check the mix and access.');
-      }
-      controller.edit.arrange(next);
-    },
-  );
-}
-
 /// Which channels are on the page.
 class _ChannelsTab extends StatelessWidget {
   final MixerController controller;
@@ -172,6 +136,11 @@ class _PagesTab extends StatelessWidget {
 
   Future<void> _add(BuildContext anchor) async {
     final action = await showAnchoredMenu<VoidCallback>(anchor, [
+      if (edit.canBuild)
+        PopupMenuItem(
+          value: edit.buildPage,
+          child: const Text('Build your own'),
+        ),
       PopupMenuItem(
         value: () => edit.addPage(),
         child: const Text('Empty page'),
@@ -210,11 +179,6 @@ class _PagesTab extends StatelessWidget {
       ),
       if (own)
         PopupMenuItem(
-          value: () => _arrange(context, controller),
-          child: const Text('Arrange controls'),
-        ),
-      if (own)
-        PopupMenuItem(
           value: () => edit.shareWithMixers(page.scope != null),
           child: Text(
             page.scope == null ? 'Only on this mixer' : 'Show on every mixer',
@@ -239,7 +203,7 @@ class _PagesTab extends StatelessWidget {
       final tapes = ConsolePalette.of(context).tapes;
       final now = controller.activeLayer.color;
       return Padding(
-        padding: const EdgeInsets.all(AppDesign.spaceSm),
+        padding: AppDesign.panelPadding,
         child: _Tiles(
           least: AppDesign.touchTarget,
           children: [
@@ -360,7 +324,7 @@ class _PagesTab extends StatelessWidget {
                     child: Container(
                       height: AppDesign.touchTarget,
                       padding: const EdgeInsets.symmetric(
-                        horizontal: AppDesign.spaceSm,
+                        horizontal: AppDesign.spaceMd,
                       ),
                       child: Row(
                         spacing: AppDesign.spaceSm,
@@ -523,6 +487,49 @@ Widget _pageList(List<Widget> tiles) => SingleChildScrollView(
   ),
 );
 
+/// A page tile with a key in its corner that opens the page in a window.
+class _WindowCorner extends StatelessWidget {
+  final String page;
+  final VoidCallback? onOpen;
+  final Widget child;
+  const _WindowCorner(this.page, {required this.onOpen, required this.child});
+
+  @override
+  Widget build(BuildContext context) => onOpen == null
+      ? child
+      : Stack(
+          fit: StackFit.passthrough,
+          children: [
+            child,
+            Positioned(
+              top: 0,
+              right: 0,
+              child: ConsoleIconButton(
+                label: 'Open $page in a window',
+                onPressed: onOpen,
+                child: DecoratedBox(
+                  // Readable over the picture of the page.
+                  decoration: ShapeDecoration(
+                    color: ConsolePalette.of(context).chip,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: AppDesign.actionCorners,
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppDesign.spaceXs),
+                    child: Icon(
+                      Icons.open_in_new,
+                      size: AppDesign.controlLabel,
+                      color: ConsolePalette.of(context).text,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+}
+
 /// Opens another page. True when one was chosen.
 Future<bool> showMixerPages(
   BuildContext anchor,
@@ -534,15 +541,25 @@ Future<bool> showMixerPages(
         listenable: controller,
         builder: (context, _) => _pageList([
           for (final (:key, :page) in controller.shownPages)
-            _PageTile(
-              controller,
-              page,
-              flat: true,
-              selected: key == controller.selectionKey,
-              onTap: () {
-                controller.openPage(key);
-                Navigator.pop(popup, true);
+            _WindowCorner(
+              page.name,
+              onOpen: switch (controller.onOpenWindow) {
+                null => null,
+                final open => () {
+                  open(key);
+                  Navigator.pop(popup, false);
+                },
               },
+              child: _PageTile(
+                controller,
+                page,
+                flat: true,
+                selected: key == controller.selectionKey,
+                onTap: () {
+                  controller.openPage(key);
+                  Navigator.pop(popup, true);
+                },
+              ),
             ),
         ]),
       ),
@@ -571,7 +588,7 @@ Future<void> showMonitorChannels(
       );
       return SingleChildScrollView(
         primary: false,
-        padding: const EdgeInsets.all(AppDesign.spaceSm),
+        padding: AppDesign.panelPadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -609,6 +626,7 @@ class MonitorChannelsButton extends StatelessWidget {
     builder: (context, _) {
       final locked = controller.store.accessLocked;
       final some = controller.monitorOptions.any((option) => !option.shown);
+      final p = ConsolePalette.of(context);
       return ConsoleIconButton(
         label: locked ? '$_label. $_reason' : _label,
         filled: true,
@@ -620,11 +638,11 @@ class MonitorChannelsButton extends StatelessWidget {
               )
             : showMonitorChannels(context, controller),
         child: Opacity(
-          opacity: locked ? .4 : 1,
+          opacity: locked ? p.dimmed(.4) : 1,
           child: Icon(
             some ? Icons.visibility_off_outlined : Icons.visibility_outlined,
             size: AppDesign.iconSize,
-            color: ConsolePalette.of(context).mutedText,
+            color: locked ? p.disabledText : p.mutedText,
           ),
         ),
       );
