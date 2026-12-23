@@ -11,6 +11,7 @@ import '../core/plain_error.dart';
 import '../core/channel_clipboard.dart';
 import '../core/channel_name.dart';
 import '../core/channel_preset_store.dart' show ChannelPresetStore;
+import '../core/file_dialog.dart';
 import '../core/processor_presets.dart';
 import '../ui/console.dart';
 import 'channel_preset_library.dart';
@@ -438,9 +439,9 @@ class _NameEditorState extends State<_NameEditor> {
   });
 
   Future<void> _importIcon() => _run(() async {
-        final file = await FilePicker.pickFile(
+        final file = await openDialog(() => FilePicker.pickFile(
             type: FileType.custom,
-            allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp']);
+            allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp']));
         if (file == null || !mounted) return;
         const limit = 8 * 1024 * 1024;
         if ((await file.length() ?? 0) > limit) {

@@ -1,9 +1,6 @@
-import 'package:flutter/widgets.dart';
 // Shell adapter: settings responsibility. The shell owns polling.
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-import 'package:share_plus/share_plus.dart';
 
 import '../core/access_limits.dart';
 import '../core/destination_controls.dart';
@@ -357,22 +354,9 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
       'localMixCount': _mixes.mixes.length,
       'savedMixerCount': _recents.items.length,
     };
-    final tmp = Directory.systemTemp;
-    final file = File('${tmp.path}/open-fader-diagnostics.json');
-    await file.writeAsString(jsonEncode(payload));
-    final view = WidgetsBinding.instance.platformDispatcher.views.first;
-    final size = view.physicalSize / view.devicePixelRatio;
-    final result = await SharePlus.instance.share(ShareParams(
-        files: [XFile(file.path)],
-        subject: 'open-fader-diagnostics.json',
-        sharePositionOrigin:
-            Rect.fromLTWH(size.width / 2, size.height / 2, 1, 1)));
-    if (result.status == ShareResultStatus.dismissed) {
-      throw MixExportCancelled();
-    }
-    if (result.status != ShareResultStatus.success) {
-      throw StateError(
-          'The platform could not confirm the diagnostics export.');
-    }
+    await LocalMixStore.exportFile(
+        'Save diagnostics',
+        'open-fader-diagnostics.json',
+        utf8.encode(jsonEncode(payload)));
   }
 }
