@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderMetaData;
 import 'package:material_ui/material_ui.dart';
@@ -26,6 +27,7 @@ import 'components/meter_bar.dart';
 import 'components/rail.dart';
 import 'components/midi_sheet.dart';
 import 'components/musician_surface.dart';
+import 'components/nameplate.dart' show StripNames;
 import 'components/space_strip.dart';
 import 'components/strip.dart';
 import 'components/toggle.dart' show showMuteLocked;
@@ -110,8 +112,33 @@ class _MixerPageState extends State<MixerPage> {
 
   /// How the strips were placed by the last build.
   _StripGrid _grid = const _StripGrid();
+  var _names = ConsoleSharedFit(const {});
   int _pinRoom = 0;
   EdgeDraggingAutoScroller? _edgeScroll;
+
+  ({List<int> pinned, List<int?> list, double width})? _onScreen;
+
+  void _reportShown() {
+    final shown = _onScreen;
+    final view = _viewport;
+    if (!mounted ||
+        shown == null ||
+        view == null ||
+        !view.hasViewportDimension) {
+      return;
+    }
+    final first = (view.pixels / shown.width).floor().clamp(
+      0,
+      shown.list.length,
+    );
+    final last = ((view.pixels + view.viewportDimension) / shown.width)
+        .ceil()
+        .clamp(first, shown.list.length);
+    widget.controller.store.showStrips([
+      ...shown.pinned,
+      ...shown.list.sublist(first, last).nonNulls,
+    ]);
+  }
 
   @override
   void initState() {
@@ -409,10 +436,13 @@ class _MixerPageState extends State<MixerPage> {
             size: Size(_grid.width, _global(_strips).height) / _gestures.zoom,
             child: channel.spacer
                 ? const SpaceStrip()
-                : MixerStrip(
-                    channel: channel,
-                    controller: widget.controller,
-                    onOpen: () {},
+                : StripNames(
+                    fit: _names,
+                    child: MixerStrip(
+                      channel: channel,
+                      controller: widget.controller,
+                      onOpen: () {},
+                    ),
                   ),
           ),
         );
@@ -875,6 +905,14 @@ class _MixerPageState extends State<MixerPage> {
                   });
                 }
               }
+              _onScreen = (
+                pinned: [for (final ch in pinned) ?ch.channel],
+                list: [for (final ch in channels) ch.channel],
+                width: stripWidth,
+              );
+              WidgetsBinding.instance.addPostFrameCallback(
+                (_) => _reportShown(),
+              );
               final order = [for (final ch in channels) ch.key];
               if (editing) {
                 _grid = _StripGrid(
@@ -1018,16 +1056,20 @@ class _MixerPageState extends State<MixerPage> {
                         }
                       },
                     );
-              Widget strip(MixerChannel ch, {int? index}) =>
-                  editing || widget.personalMix || ch.spacer
-                  ? newStrip(ch, index: index)
-                  : controller.choice.active && controller.choice.canChoose(ch)
-                  ? ChoiceOverlay(
-                      controller: controller,
-                      channel: ch,
-                      child: _keepStrip(ch, mobile, () => newStrip(ch)),
-                    )
-                  : _keepStrip(ch, mobile, () => newStrip(ch));
+              Widget strip(MixerChannel ch, {int? index}) => StripNames(
+                key: ValueKey(ch.key),
+                fit: _names,
+                child: editing || widget.personalMix || ch.spacer
+                    ? newStrip(ch, index: index)
+                    : controller.choice.active &&
+                          controller.choice.canChoose(ch)
+                    ? ChoiceOverlay(
+                        controller: controller,
+                        channel: ch,
+                        child: _keepStrip(ch, mobile, () => newStrip(ch)),
+                      )
+                    : _keepStrip(ch, mobile, () => newStrip(ch)),
+              );
               Widget emptyState() {
                 if (widget.personalMix) {
                   return controller.monitorOptions.isEmpty
@@ -1063,6 +1105,15 @@ class _MixerPageState extends State<MixerPage> {
               final output = controller.masterFor(
                 personalMix: widget.personalMix,
               );
+              // The whole page, so that a scroll does not change the size.
+              final names = {
+                output.name,
+                for (final ch in pinned.followedBy(channels))
+                  if (!ch.spacer && ch.unavailable == null) ch.name,
+              };
+              if (!setEquals(names, _names.names)) {
+                _names = ConsoleSharedFit(names);
+              }
               Widget master() => SizedBox(
                 key: const ValueKey('fixed-master'),
                 width: stripWidth,
@@ -1141,35 +1192,41 @@ class _MixerPageState extends State<MixerPage> {
                     // reconnects.
                     child: KeyedSubtree(
                       key: PageStorageKey(('mixer-strips', widget.personalMix)),
-                      child: ValueListenableBuilder<bool>(
-                        valueListenable: controller.faderTouchActive,
-                        builder: (context, touched, _) => ListView.builder(
-                          physics: touched && !editing
-                              ? const NeverScrollableScrollPhysics()
-                              : null,
-                          controller: _scroll,
-                          scrollDirection: Axis.horizontal,
-                          itemExtent: stripWidth,
-                          itemCount: channels.length,
-                          findChildIndexCallback: !editing
-                              ? null
-                              : (key) {
-                                  final index = key is ValueKey<String>
-                                      ? order.indexOf(key.value)
-                                      : -1;
-                                  return index < 0 ? null : index;
-                                },
-                          itemBuilder: (context, i) => !editing
-                              ? strip(channels[i])
-                              : EditStripSlot(
-                                  key: ValueKey(order[i]),
-                                  index: i,
-                                  width: stripWidth,
-                                  child: held(
-                                    order[i],
-                                    strip(channels[i], index: i),
+                      child: NotificationListener<ScrollEndNotification>(
+                        onNotification: (_) {
+                          _reportShown();
+                          return false;
+                        },
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: controller.faderTouchActive,
+                          builder: (context, touched, _) => ListView.builder(
+                            physics: touched && !editing
+                                ? const NeverScrollableScrollPhysics()
+                                : null,
+                            controller: _scroll,
+                            scrollDirection: Axis.horizontal,
+                            itemExtent: stripWidth,
+                            itemCount: channels.length,
+                            findChildIndexCallback: !editing
+                                ? null
+                                : (key) {
+                                    final index = key is ValueKey<String>
+                                        ? order.indexOf(key.value)
+                                        : -1;
+                                    return index < 0 ? null : index;
+                                  },
+                            itemBuilder: (context, i) => !editing
+                                ? strip(channels[i])
+                                : EditStripSlot(
+                                    key: ValueKey(order[i]),
+                                    index: i,
+                                    width: stripWidth,
+                                    child: held(
+                                      order[i],
+                                      strip(channels[i], index: i),
+                                    ),
                                   ),
-                                ),
+                          ),
                         ),
                       ),
                     ),

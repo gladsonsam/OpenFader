@@ -163,6 +163,7 @@ pub fn defs() -> &'static [ParamDef] {
         defs.extend_from_slice(crate::sends::definitions());
         defs.extend_from_slice(crate::filters::DEFS);
         defs.extend_from_slice(crate::source::DEFS);
+        defs.extend_from_slice(crate::inserts::DEFS);
         defs
     })
 }
@@ -287,6 +288,7 @@ pub fn presentations() -> &'static [ParamPresentation] {
         ];
         rows.extend_from_slice(crate::filters::PRESENTATIONS);
         rows.extend_from_slice(crate::source::PRESENTATIONS);
+        rows.extend_from_slice(crate::inserts::PRESENTATIONS);
         for n in 1..=24 {
             let id = crate::capabilities()
                 .iter()
@@ -473,7 +475,9 @@ pub fn scopes() -> Vec<(&'static str, &'static [StripKind])> {
     crate::capabilities()
         .iter()
         .filter_map(|&id| {
-            let kinds = if id.starts_with("hpf_")
+            let kinds = if let Some(kinds) = crate::inserts::scope(id) {
+                kinds
+            } else if id.starts_with("hpf_")
                 || id.starts_with("wing:hcf_")
                 || id.starts_with("wing:filter_")
             {
@@ -485,7 +489,7 @@ pub fn scopes() -> Vec<(&'static str, &'static [StripKind])> {
                 DSP
             } else if id.starts_with("eq7") || id.starts_with("eq8") {
                 crate::mapping::OUTPUTS
-            } else if id.starts_with("eq") || id == "comp_on" || id == "pan" {
+            } else if id.starts_with("eq") || matches!(id, "comp_on" | "pan" | "trim" | "polarity") {
                 DSP
             } else if id.starts_with("comp_") {
                 COMP
@@ -500,9 +504,7 @@ pub fn scopes() -> Vec<(&'static str, &'static [StripKind])> {
                 }
             } else if matches!(
                 id,
-                "trim"
-                    | "polarity"
-                    | "source"
+                "source"
                     | "source_select"
                     | "source_a"
                     | "source_b"

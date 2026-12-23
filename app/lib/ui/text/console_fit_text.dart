@@ -15,6 +15,22 @@ bool consoleTextFits(
   BoxConstraints(maxWidth: width),
 );
 
+/// The width of [text] on one line, at the reader's text size.
+double consoleTextWidth(BuildContext context, String text, TextStyle style) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: text,
+      style: DefaultTextStyle.of(context).style.merge(style),
+    ),
+    textDirection: TextDirection.ltr,
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: 1,
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
+}
+
 bool _fits(
   String text,
   TextStyle style,
@@ -38,6 +54,34 @@ bool _fits(
   return fits;
 }
 
+/// One text size for a row of names, so that neighbours do not differ. It is
+/// the largest size at which each of them fits its place on one line. A name
+/// that is cut off at [leastSize] too does not make the others smaller.
+class ConsoleSharedFit {
+  final Set<String> names;
+  final double leastSize;
+  final _sizes = <(double, double, TextScaler), double>{};
+  ConsoleSharedFit(this.names, {this.leastSize = AppDesign.minorText});
+
+  double size(BuildContext context, TextStyle style, double room) {
+    final most = style.fontSize ?? AppDesign.body;
+    return _sizes[(most, room, MediaQuery.textScalerOf(context))] ??= () {
+      double width(String name, double size) =>
+          consoleTextWidth(context, name, style.copyWith(fontSize: size));
+      var size = most;
+      for (final name in names) {
+        if (width(name, size) <= room || width(name, leastSize) > room) {
+          continue;
+        }
+        while (size > leastSize && width(name, size) > room) {
+          size -= .5;
+        }
+      }
+      return size;
+    }();
+  }
+}
+
 /// A label for a narrow place. It takes the first of [forms] that fits, each a
 /// little smaller where that is enough. Only the last one is ever cut off.
 class ConsoleFitText extends StatelessWidget {
@@ -47,9 +91,6 @@ class ConsoleFitText extends StatelessWidget {
 
   /// Two lines before the text is cut off, where the height allows it.
   final bool wrap;
-
-  /// Two lines before a smaller size.
-  final bool wrapFirst;
   final TextAlign textAlign;
   const ConsoleFitText(
     this.forms, {
@@ -57,7 +98,6 @@ class ConsoleFitText extends StatelessWidget {
     required this.style,
     this.leastSize = AppDesign.minorText,
     this.wrap = false,
-    this.wrapFirst = false,
     this.textAlign = TextAlign.center,
   });
 
@@ -77,17 +117,6 @@ class ConsoleFitText extends StatelessWidget {
         textAlign: textAlign,
         style: sized(size, lines),
       );
-      if (wrapFirst) {
-        for (final form in forms) {
-          for (var at = size; at >= leastSize; at--) {
-            for (final lines in const [1, 2]) {
-              if (_fits(form, sized(at, lines), scaler, room, lines)) {
-                return text(form, at, lines);
-              }
-            }
-          }
-        }
-      }
       for (final lines in wrap ? const [1, 2] : const [1]) {
         for (final form in forms) {
           final least = lines == 1 ? leastSize : AppDesign.microText;

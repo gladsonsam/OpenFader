@@ -5,7 +5,50 @@ use super::*;
 /// Longer than the delay and jitter of a usable network.
 pub(super) const SETTLE_DELAY: Duration = Duration::from_millis(600);
 
+/// More strips than a wide screen shows.
+pub(super) const MOST_SHOWN: usize = 32;
+
 impl Engine {
+    /// Levels and mutes of the strips on a screen, in turn.
+    pub(super) fn pop_shown_batch(&self, driver: &str, k: usize) -> Vec<(u16, String)> {
+        if k == 0 {
+            return Vec::new();
+        }
+        let mut shown: std::collections::BTreeSet<u16> = {
+            let clients = self.clients.read().unwrap();
+            let shown = self.shown.read().unwrap();
+            shown
+                .iter()
+                .filter(|(client, _)| clients.contains_key(*client))
+                .flat_map(|(_, strips)| strips.iter().copied())
+                .collect()
+        };
+        if shown.is_empty() {
+            return Vec::new();
+        }
+        // The main fader stands beside them.
+        let topo = self.driver_topology(driver);
+        shown.extend(
+            topo.iter()
+                .find(|family| family.kind == StripKind::Main)
+                .map(|family| family.first as u16),
+        );
+        let list: Vec<_> = self
+            .core_poll_list(driver)
+            .into_iter()
+            .filter(|(ch, id)| is_core_id(id, true) && shown.contains(ch))
+            .collect();
+        let dropped = self.param_dropped.read().unwrap();
+        (0..k.min(list.len()))
+            .map(|_| {
+                let at = self.shown_cursor.fetch_add(1, Ordering::Relaxed) as usize;
+                list[at % list.len()]
+            })
+            .filter(|(_, id)| !dropped.contains(&(driver.to_string(), id.to_string())))
+            .map(|(ch, id)| (ch, id.to_string()))
+            .collect()
+    }
+
     pub(super) fn queue_strip_repair(&self, ch: u16) {
         let driver = self.active_driver();
         let list = self.static_poll_list(&driver);
@@ -226,13 +269,18 @@ impl Engine {
         if list.is_empty() {
             return Vec::new();
         }
+        let searched = self.search_works.load(Ordering::Acquire)
+            == self.connection_gen.load(Ordering::Acquire);
         let dropped = self.param_dropped.read().unwrap();
         let mut out = Vec::new();
         let mut skips = 0usize;
         while out.len() < k && skips <= list.len() {
             let i = self.core_cursor.fetch_add(1, Ordering::Relaxed) as usize % list.len();
             let (ch, id) = &list[i];
-            if dropped.contains(&(driver.to_string(), id.to_string())) {
+            if dropped.contains(&(driver.to_string(), id.to_string()))
+                // The search for changes finds these soon enough.
+                || searched && matches!(*id, "name" | "color")
+            {
                 skips += 1;
                 continue;
             }

@@ -26,8 +26,7 @@ enum StripPart {
   scale('Scale'),
   icon('Icon'),
   number('Number'),
-  phantom('48V'),
-  wrap('2 lines');
+  phantom('48V');
 
   final String label;
   final StripElement? row;
@@ -44,8 +43,7 @@ enum StripPart {
     scale => layout.showScale,
     icon => layout.showArtwork,
     number => layout.showNumber,
-    phantom => layout.showPhantom,
-    _ => layout.wrapName,
+    _ => layout.showPhantom,
   };
 
   StripLayout change(StripLayout layout, bool on) => switch (this) {
@@ -67,8 +65,7 @@ enum StripPart {
     scale => layout.copyWith(showScale: on),
     icon => layout.copyWith(showArtwork: on),
     number => layout.copyWith(showNumber: on),
-    phantom => layout.copyWith(showPhantom: on),
-    _ => layout.copyWith(wrapName: on),
+    _ => layout.copyWith(showPhantom: on),
   };
 }
 
@@ -156,11 +153,6 @@ class StripPartPicture extends StatelessWidget {
       StripPart.number => text('12', p.text),
       StripPart.icon => Icon(
         Icons.mic,
-        size: AppDesign.iconSize,
-        color: p.text,
-      ),
-      StripPart.wrap => Icon(
-        Icons.wrap_text,
         size: AppDesign.iconSize,
         color: p.text,
       ),

@@ -82,7 +82,7 @@ impl X32Driver {
         ensure!(!fam.is_dca, "x32: group assignment unavailable on DCA");
         ensure!(
             !(fam.is_mtx || fam.is_main) || self.has_output_groups(),
-            "This mixer needs firmware 4.06 or later to assign matrix and main strips to groups."
+            "Groups here need mixer firmware 4.06 or later."
         );
         Ok(())
     }

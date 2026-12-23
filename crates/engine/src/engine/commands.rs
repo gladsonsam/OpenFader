@@ -533,6 +533,7 @@ impl Engine {
             cmd @ (Cmd::SpectrumTarget { .. }
             | Cmd::Focus { .. }
             | Cmd::ReadFirst { .. }
+            | Cmd::Shown { .. }
             | Cmd::SelectStrip { .. }
             | Cmd::Lock { .. }
             | Cmd::Unlock { .. }

@@ -48,6 +48,18 @@ class PageMark extends StatelessWidget {
       );
 }
 
+/// The names of the strips on screen, which all have one text size.
+class StripNames extends InheritedWidget {
+  final ConsoleSharedFit fit;
+  const StripNames({super.key, required this.fit, required super.child});
+
+  static ConsoleSharedFit? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<StripNames>()?.fit;
+
+  @override
+  bool updateShouldNotify(StripNames oldWidget) => fit != oldWidget.fit;
+}
+
 class MixerNameplate extends StatelessWidget {
   final MixerChannel channel;
   final List<MixerMember> members;
@@ -57,7 +69,6 @@ class MixerNameplate extends StatelessWidget {
   final bool readOnly;
   final bool showArtwork;
   final bool showNumber;
-  final bool allowNameWrap;
   final VoidCallback onSelect, onOpen;
   final void Function(BuildContext, Rect, {required bool icons})? onRename;
   final ValueChanged<BuildContext>? onOpenAt;
@@ -75,7 +86,6 @@ class MixerNameplate extends StatelessWidget {
       this.readOnly = false,
       this.showArtwork = true,
       this.showNumber = true,
-      this.allowNameWrap = false,
       this.nameHeight = 36,
       this.nameOffset = 86,
       this.fontSize = 17,
@@ -143,13 +153,13 @@ class MixerNameplate extends StatelessWidget {
             final artworkSize = math.min((compact ? 48 : 86) * sx, math.min(
                 paired ? middle : double.infinity,
                 math.max(0.0, identityHeight - AppDesign.spaceXs * 2)));
-            const wrappedLineHeight = 1.1;
-            final wrapName = allowNameWrap &&
-                MediaQuery.textScalerOf(context).scale(fontSize) *
-                        wrappedLineHeight * 2 <=
-                    nameHeight;
+            const nameInset = AppDesign.spaceXs / 2;
             final nameStyle = mixerType(context, fontSize,
                 color: ink, weight: FontWeight.w600);
+            final names =
+                StripNames.of(context) ?? ConsoleSharedFit({channel.name});
+            final nameSize = names.size(
+                context, nameStyle, box.maxWidth - 2 * nameInset);
             return Stack(clipBehavior: Clip.none, children: [
               if (showNumber && !channel.master && members.isEmpty)
                 Positioned(
@@ -197,13 +207,15 @@ class MixerNameplate extends StatelessWidget {
                   child: ColoredBox(
                       color: tape,
                       child: Padding(
-                          padding: EdgeInsets.symmetric(
-                              horizontal: allowNameWrap ? AppDesign.spaceXs : 2),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: nameInset),
                           child: Center(
-                              child: ConsoleFitText([channel.name],
-                                  style: nameStyle,
-                                  wrap: true,
-                                  wrapFirst: wrapName))))),
+                              child: Text(channel.name,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: nameStyle.copyWith(
+                                      fontSize: nameSize)))))),
               if (showNumber && channel.master)
                 Positioned(
                     right: 0,

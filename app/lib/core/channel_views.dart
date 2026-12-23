@@ -1122,6 +1122,27 @@ class ChannelSourceModeVm {
       'Unavailable';
 }
 
+/// What the mixer keeps with the socket itself, shared by every channel that
+/// uses it. A part that is not read yet is null.
+class ChannelSourceSettingsVm {
+  final Object context;
+  final String target, sourceLabel;
+  final String? name;
+  final double? color;
+  final bool? muted;
+  final List<(double, String)> colors;
+  final bool editable;
+  const ChannelSourceSettingsVm(
+      {required this.context,
+      required this.target,
+      required this.sourceLabel,
+      required this.name,
+      required this.color,
+      required this.muted,
+      required this.colors,
+      required this.editable});
+}
+
 /// One coherent native delay snapshot, bound to strip, unit and live domain.
 class ChannelDelayVm {
   final Object context;

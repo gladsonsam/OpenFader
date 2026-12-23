@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../../palette.dart';
 
 import 'package:flutter/foundation.dart';
@@ -21,8 +23,18 @@ class MixerMeter extends StatefulWidget {
   /// Space above the signal track for the clip indicator.
   static const scaleInset = 17.0;
   final ValueListenable<double> level;
+  static const clipHeight = 11.0;
   final bool stereo;
-  const MixerMeter({super.key, required this.level, this.stereo = false});
+
+  /// Start and end of the room for the clip light, from the left. Without it
+  /// the light sits right above the signal.
+  final (double, double)? clip;
+  const MixerMeter({
+    super.key,
+    required this.level,
+    this.stereo = false,
+    this.clip,
+  });
   @override
   State<MixerMeter> createState() => _MixerMeterState();
 }
@@ -58,6 +70,7 @@ class _MixerMeterState extends State<MixerMeter> {
           ConsolePalette.of(context),
           _signal,
           widget.stereo,
+          widget.clip,
         ),
       ),
     ),
@@ -109,7 +122,8 @@ class _MeterPainter extends CustomPainter {
   final ConsolePalette palette;
   final _MeterSignal signal;
   final bool stereo;
-  _MeterPainter(this.palette, this.signal, this.stereo)
+  final (double, double)? clip;
+  _MeterPainter(this.palette, this.signal, this.stereo, this.clip)
     : super(repaint: signal);
   @override
   void paint(Canvas c, Size s) {
@@ -124,7 +138,6 @@ class _MeterPainter extends CustomPainter {
       );
       return;
     }
-    final clipHeight = 11.0;
     const top = MixerMeter.scaleInset;
     final h = (s.height - top).clamp(1.0, double.infinity);
     final floor = top + h;
@@ -140,11 +153,20 @@ class _MeterPainter extends CustomPainter {
     final peak = MixerFaderScale.positionForLevel(signal.peak);
     final levelY = yFor(level);
     final peakY = yFor(peak);
+    final (clipStart, clipEnd) = clip ?? (0.0, s.width);
+    final clipRight = math.min(s.width, clipEnd);
+    final clipLeft = math.max(clipStart, clipRight - s.width);
+    final clipW = (clipRight - clipLeft - (count - 1) * 3) / count;
     for (var i = 0; i < count; i++) {
       final x = i * (w + 3);
       mixerBox(
         c,
-        Rect.fromLTWH(x, 0, w, clipHeight),
+        Rect.fromLTWH(
+          clipLeft + i * (clipW + 3),
+          0,
+          clipW,
+          MixerMeter.clipHeight,
+        ),
         clipped ? palette.meterRed : palette.meterClipBack,
         radius: 3,
       );
@@ -182,5 +204,6 @@ class _MeterPainter extends CustomPainter {
   bool shouldRepaint(_MeterPainter old) =>
       old.palette != palette ||
       old.signal != signal ||
-      old.stereo != stereo;
+      old.stereo != stereo ||
+      old.clip != clip;
 }

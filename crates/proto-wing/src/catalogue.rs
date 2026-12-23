@@ -1,5 +1,5 @@
 //! Static capabilities, engineering ranges and native color identities.
-use crate::{filters, sends, source};
+use crate::{filters, inserts, sends, source};
 const CAPABILITIES: &[&str] = &[
     "_mg1",
     "_mg2",
@@ -22,6 +22,8 @@ const CAPABILITIES: &[&str] = &[
     "pan",
     "trim",
     "polarity",
+    inserts::PRE_ON,
+    inserts::PRE_SLOT,
     "source",
     "source_select",
     "dca1_assign",
@@ -171,6 +173,7 @@ const CAPABILITIES: &[&str] = &[
 pub(crate) const RANGES: &[(&str, f32, f32)] = &[
     ("gate_mode", 0., 13.),
     ("comp_mode", 0., 18.),
+    (inserts::PRE_SLOT, 0., 16.),
     ("color", 1.0, 12.0),
     ("hpf_freq", 20.0, 2000.0),
     ("hpf_slope", 0., 3.),
@@ -283,6 +286,7 @@ pub(crate) fn capabilities() -> &'static [&'static str] {
             .iter()
             .chain(filters::DEFS)
             .chain(source::DEFS)
+            .chain(inserts::DEFS)
         {
             if !ids.contains(&def.id) {
                 ids.push(def.id);

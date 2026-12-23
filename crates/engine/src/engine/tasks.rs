@@ -146,6 +146,21 @@ impl Engine {
                 }
             });
         }
+        {
+            let weak: Weak<Self> = Arc::downgrade(self);
+            tokio::spawn(async move {
+                let mut state = changes::ChangeWatch::default();
+                let mut tick = tokio::time::interval(changes::CHANGE_TICK);
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    tick.tick().await;
+                    match weak.upgrade() {
+                        Some(engine) => engine.change_tick(&mut state),
+                        None => break,
+                    }
+                }
+            });
+        }
         // Expiry sweeper: releases + broadcasts expired pins so an idle
         // session still notifies siblings, and prunes detached mailboxes.
         {

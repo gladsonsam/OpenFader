@@ -1,0 +1,197 @@
+//! Changes made on a mixer that is polled. A driver that can look at a whole
+//! part of the mixer with one read names what changed there, and only that is
+//! read again.
+use super::hydration::LoadRead;
+use super::*;
+
+pub(super) const CHANGE_TICK: Duration = Duration::from_millis(50);
+/// One look at every part.
+const LOOK_ROUND: f64 = 10.0;
+/// Reads per second after a change of many settings, such as a scene.
+const MOST_READS: f64 = 400.0;
+/// Looks at the same time during the first round, which only collects what
+/// later looks compare with.
+const FIRST_LOOKS: usize = 8;
+/// A look whose reply gets lost must not hold up the others.
+const LOOKS_IN_ROUND: usize = 3;
+/// Lost looks in a row, while other reads are answered, that end the search:
+/// the mixer or the network does not carry these replies.
+const MOST_LOST: usize = 16;
+/// Tries for one part before it waits for the next round.
+const TRIES: usize = 3;
+/// The mixer does not answer now. The load reads everything after a loss.
+const SILENT: Duration = Duration::from_millis(500);
+
+type Leaf = (u16, &'static str);
+
+/// What a look or a read brought back.
+enum Found {
+    Changed(usize, Vec<(StripId, Option<&'static str>)>),
+    Unanswered(Leaf),
+    Unseen(usize),
+    Nothing,
+}
+
+#[derive(Default)]
+pub(super) struct ChangeWatch {
+    generation: u64,
+    part: usize,
+    /// Every part was asked once.
+    asked: bool,
+    unseen: VecDeque<usize>,
+    tries: HashMap<usize, usize>,
+    /// Parts that a later look can compare with.
+    seen: HashSet<usize>,
+    lost: usize,
+    stopped: bool,
+    looks: f64,
+    reads: f64,
+    looking: tokio::task::JoinSet<Found>,
+    reading: tokio::task::JoinSet<Found>,
+    waiting: VecDeque<Leaf>,
+    last: Option<Instant>,
+}
+
+impl ChangeWatch {
+    fn wants(&mut self, leaf: Leaf) {
+        if !self.waiting.contains(&leaf) {
+            self.waiting.push_back(leaf);
+        }
+    }
+
+    fn unseen(&mut self, part: usize) {
+        let tries = self.tries.entry(part).or_default();
+        *tries += 1;
+        if *tries < TRIES {
+            self.unseen.push_back(part);
+        } else {
+            *tries = 0;
+        }
+    }
+}
+
+impl Engine {
+    /// One step of the round through the parts.
+    pub(super) fn change_tick(self: &Arc<Self>, state: &mut ChangeWatch) {
+        let drv = self.active_drv();
+        let parts = drv.change_parts();
+        let generation = self.connection_gen.load(Ordering::Acquire);
+        if state.generation != generation {
+            *state = ChangeWatch {
+                generation,
+                ..Default::default()
+            };
+        }
+        if parts == 0
+            || state.stopped
+            || !self.can_snapshot_desk()
+            || self.levels_read.load(Ordering::Acquire) != generation
+        {
+            return;
+        }
+        let loading = self.hydrating.load(Ordering::Acquire) != 0;
+        let driver = self.active_driver();
+        let answering = drv.silent_for() < SILENT;
+        let mut found = Vec::new();
+        while let Some(done) = state.looking.try_join_next() {
+            found.extend(done);
+        }
+        while let Some(done) = state.reading.try_join_next() {
+            found.extend(done);
+        }
+        for found in found {
+            match found {
+                Found::Changed(part, changes) => {
+                    state.lost = 0;
+                    state.tries.remove(&part);
+                    // The load reads the values that belong to a first look.
+                    if state.seen.insert(part) && loading || changes.is_empty() {
+                        continue;
+                    }
+                    let list = self.static_poll_list(&driver);
+                    for (strip, id) in changes {
+                        for &(ch, known) in &list {
+                            // The poller follows the solo switches all the time.
+                            if ch == strip.0 && known != "solo" && id.is_none_or(|id| id == known) {
+                                state.wants((ch, known));
+                            }
+                        }
+                    }
+                }
+                Found::Unanswered(leaf) => state.wants(leaf),
+                Found::Unseen(part) => {
+                    state.unseen(part);
+                    // When nothing is answered, it says nothing about looks.
+                    state.lost = if answering { state.lost + 1 } else { 0 };
+                }
+                Found::Nothing => {}
+            }
+        }
+        if state.lost >= MOST_LOST {
+            openfader_core::diagnostic!(
+                "engine: {driver} does not answer the search for changes; reading value by value"
+            );
+            self.search_works.store(0, Ordering::Release);
+            *state = ChangeWatch {
+                generation,
+                stopped: true,
+                ..Default::default()
+            };
+            return;
+        }
+        if state.asked && state.seen.len() == parts {
+            self.search_works.store(generation, Ordering::Release);
+        }
+        let now = Instant::now();
+        let passed = state
+            .last
+            .replace(now)
+            .map_or(0.0, |last| (now - last).as_secs_f64().min(1.0));
+        if !answering || Self::poller_yields(self.writes_in_flight.load(Ordering::Relaxed)) {
+            return;
+        }
+        state.looks = (state.looks + passed * parts as f64 / LOOK_ROUND).min(1.0);
+        state.reads = (state.reads + passed * MOST_READS).min(MOST_READS / 10.0);
+        while match state.asked {
+            false => state.looking.len() < FIRST_LOOKS,
+            true => !loading && state.looks >= 1.0 && state.looking.len() < LOOKS_IN_ROUND,
+        } {
+            state.looks = (state.looks - 1.0).max(0.0);
+            let part = state.unseen.pop_front().unwrap_or_else(|| {
+                let next = state.part % parts;
+                state.part = next + 1;
+                state.asked |= state.part == parts;
+                next
+            });
+            let drv = Arc::clone(&drv);
+            state.looking.spawn(async move {
+                match drv.changed_settings(part).await {
+                    Ok(changes) => Found::Changed(part, changes),
+                    Err(error) if is_timeout_error(&error) => Found::Unseen(part),
+                    Err(_) => Found::Nothing,
+                }
+            });
+        }
+        if loading {
+            return;
+        }
+        // Leaves room for the faders and for writes.
+        let most = (self.load_inflight(&driver) / 2).max(1);
+        while state.reads >= 1.0 && state.reading.len() < most {
+            let Some(leaf) = state.waiting.pop_front() else {
+                break;
+            };
+            state.reads -= 1.0;
+            let (engine, driver) = (Arc::clone(self), driver.clone());
+            state.reading.spawn(async move {
+                match engine
+                    .recheck(&driver, generation, LoadRead::one(leaf))
+                    .await
+                {
+                    true => Found::Nothing,
+                    false => Found::Unanswered(leaf),
+                }
+            });
+        }
+    }
+}
