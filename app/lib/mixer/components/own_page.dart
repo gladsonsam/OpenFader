@@ -14,6 +14,7 @@ import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
 import '../page_layout.dart';
 import '../surface_layout.dart';
+import 'button_face.dart';
 import 'channel_choice.dart';
 import 'custom_button.dart';
 import 'fader.dart';
@@ -328,6 +329,7 @@ class OwnPageState extends State<OwnPage> {
 
   Widget _screens(int count) {
     final editing = this.editing;
+    _fitButtons();
     // The same for every finger on a fader, so that builds no piece again.
     final screens = SliverChildBuilderDelegate(
       (context, screen) => LayoutBuilder(
@@ -500,6 +502,41 @@ class OwnPageState extends State<OwnPage> {
         ? now
         : _names = _PageNames(rooms);
   }
+
+  /// For the buttons of all screens that are larger than a new one, by size.
+  var _buttonFits = <(int, int), ButtonFit>{};
+
+  static bool _large(PagePiece tile) {
+    final (width, height) = tile.control.normal;
+    return tile.control.isButton &&
+        (tile.width > width || tile.height > height);
+  }
+
+  ButtonWords _wordsOf(PagePiece tile) => tile.button != null
+      ? buttonWords(controller, tile.button!)
+      : mixPieceWords(controller, tile);
+
+  void _fitButtons() {
+    final words = <(int, int), List<ButtonWords>>{};
+    for (final tile in layout.tiles) {
+      if (!_large(tile) || _missing(tile) != null) continue;
+      (words[(tile.width, tile.height)] ??= []).add(_wordsOf(tile));
+    }
+    final last = _buttonFits;
+    _buttonFits = {
+      for (final MapEntry(key: size, value: words) in words.entries)
+        size: switch (last[size]) {
+          final fit? when listEquals(fit.words, words) => fit,
+          _ => ButtonFit(words),
+        },
+    };
+  }
+
+  /// Null for a button of the usual size.
+  ButtonFit? fitOf(PagePiece tile) => !_large(tile)
+      ? null
+      // One that is being sized is not on the page yet.
+      : _buttonFits[(tile.width, tile.height)] ?? ButtonFit([_wordsOf(tile)]);
 
   /// Pieces of the last build by place, with everything they were built from.
   final _built = <int, (Object, Widget)>{};

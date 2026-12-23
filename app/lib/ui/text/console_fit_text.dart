@@ -33,6 +33,31 @@ double consoleTextWidth(BuildContext context, String text, TextStyle style) {
   return width;
 }
 
+/// The height of [text] on at most [lines] lines of [width], at the reader's
+/// text size. Null where it does not fit. A word is never broken over two lines.
+double? consoleTextHeight(
+  BuildContext context,
+  String text,
+  TextStyle style,
+  double width, {
+  int lines = 1,
+}) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: text,
+      style: DefaultTextStyle.of(context).style.merge(style),
+    ),
+    textDirection: TextDirection.ltr,
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: lines,
+  )..layout(maxWidth: math.max(0, width));
+  final fits =
+      !painter.didExceedMaxLines && painter.minIntrinsicWidth <= width;
+  final height = painter.height;
+  painter.dispose();
+  return fits ? height : null;
+}
+
 bool _fits(
   String text,
   TextStyle style,

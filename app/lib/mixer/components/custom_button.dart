@@ -9,6 +9,7 @@ import '../controller.dart';
 import '../custom_buttons.dart';
 import '../store.dart';
 import 'banks.dart';
+import 'button_face.dart';
 import 'layout_gestures.dart' show EmptySlot;
 
 /// What a button does now. It reads and changes the same things as the normal
@@ -374,11 +375,15 @@ class CustomButtonKey extends StatefulWidget {
   final CustomButton button;
   final ValueChanged<BuildContext>? onEdit;
   final double height;
+
+  /// For one that is larger than a new one.
+  final ButtonFit? fit;
   const CustomButtonKey({
     super.key,
     required this.controller,
     required this.button,
     this.onEdit,
+    this.fit,
     this.height = CustomButtonMetrics.face,
   });
 
@@ -558,6 +563,26 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     return 'The mixer did not answer';
   }
 
+  /// [small], or larger where the button is.
+  Widget _face(
+    Widget small, {
+    required List<String> names,
+    List<String> lines = const [],
+    required Widget Function(ButtonSize size) picture,
+  }) => switch (widget.fit) {
+    final fit? => ButtonFace(
+      fit: fit,
+      height: widget.height,
+      names: names,
+      lines: lines,
+      picture: picture,
+      // Those of several steps, without a line of their own.
+      pictured: lines.isEmpty,
+      small: small,
+    ),
+    null => small,
+  };
+
   Widget _buildSteps(BuildContext context) {
     final p = ConsolePalette.of(context);
     final button = widget.button, edit = widget.onEdit, steps = button.steps;
@@ -591,20 +616,30 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
             expand: true,
             horizontalPadding: AppDesign.spaceSm,
             onPressed: edit != null ? () => edit(context) : _run,
-            glyph: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ButtonStepIcons(widget.controller, steps, at: running),
-                ConsoleFitText(
-                  [button.title],
-                  leastSize: AppDesign.microText,
-                  style: AppDesign.text(
-                    size: AppDesign.body,
-                    weight: FontWeight.w600,
-                    height: AppDesign.lineHeight,
+            glyph: _face(
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ButtonStepIcons(widget.controller, steps, at: running),
+                  ConsoleFitText(
+                    [button.title],
+                    leastSize: AppDesign.microText,
+                    style: AppDesign.text(
+                      size: AppDesign.body,
+                      weight: FontWeight.w600,
+                      height: AppDesign.lineHeight,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
+              names: [button.title],
+              picture: (size) => ButtonStepIcons(
+                widget.controller,
+                steps,
+                at: running,
+                size: size.icon,
+                count: size.line,
+              ),
             ),
           ),
         );
@@ -634,27 +669,29 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
           if (off) all.reason,
         ].join(', ');
         final color = off ? p.disabledText : null;
-        final Widget picture = all.partly
+        final names = [if (hold) 'Hold · ${button.title}', button.title];
+        Widget picture([ButtonSize size = ButtonSize.normal]) => all.partly
             ? Row(
                 mainAxisSize: MainAxisSize.min,
                 spacing: AppDesign.spaceXs,
                 children: [
                   Icon(
                     buttonActionIcon(controller, button.action),
-                    size: AppDesign.spaceLg,
+                    size: size.icon,
                     color: RubberKeySkin.resolve(p, tone: all.tone, on: true).fill,
                   ),
                   Text(
                     '${all.lit}/${all.usable.length}',
-                    style: AppDesign.text(
-                      size: AppDesign.minorText,
-                      weight: FontWeight.w600,
-                      height: AppDesign.lineHeight,
-                    ),
+                    style: size.line.copyWith(fontWeight: FontWeight.w600),
                   ),
                 ],
               )
-            : ButtonStepIcons(controller, button.actions);
+            : ButtonStepIcons(
+                controller,
+                button.actions,
+                size: size.icon,
+                count: size.line,
+              );
         final key = Opacity(
           opacity: off ? p.dimmed(.6) : 1,
           child: ConsoleKey(
@@ -668,20 +705,24 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
             expand: true,
             horizontalPadding: AppDesign.spaceSm,
             onPressed: edit != null ? () => edit(context) : _run,
-            glyph: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox(height: AppDesign.spaceLg, child: picture),
-                ConsoleFitText(
-                  [if (hold) 'Hold · ${button.title}', button.title],
-                  leastSize: AppDesign.microText,
-                  style: AppDesign.text(
-                    size: AppDesign.body,
-                    weight: FontWeight.w600,
-                    height: AppDesign.lineHeight,
+            glyph: _face(
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(height: AppDesign.spaceLg, child: picture()),
+                  ConsoleFitText(
+                    names,
+                    leastSize: AppDesign.microText,
+                    style: AppDesign.text(
+                      size: AppDesign.body,
+                      weight: FontWeight.w600,
+                      height: AppDesign.lineHeight,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
+              names: names,
+              picture: picture,
             ),
           ),
         );
@@ -798,16 +839,24 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
               expand: true,
               horizontalPadding: AppDesign.spaceSm,
               onPressed: edit != null ? () => edit(context) : _run,
-              glyph: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  line(verb, AppDesign.minorText, FontWeight.w500),
-                  line(
-                    [now.place ?? now.name],
-                    AppDesign.body,
-                    FontWeight.w600,
-                  ),
-                ],
+              glyph: _face(
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    line(verb, AppDesign.minorText, FontWeight.w500),
+                    line(
+                      [now.place ?? now.name],
+                      AppDesign.body,
+                      FontWeight.w600,
+                    ),
+                  ],
+                ),
+                names: [now.place ?? now.name],
+                lines: verb,
+                picture: (size) => Icon(
+                  buttonActionIcon(widget.controller, _action),
+                  size: size.icon,
+                ),
               ),
             );
             final faded = Opacity(opacity: off ? p.dimmed(.6) : 1, child: key);
@@ -846,6 +895,22 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     );
 
   static const _holdDelay = Duration(milliseconds: 80);
+}
+
+/// What has to fit on [button]. What changes while the page is open does not
+/// count, so the page keeps its look during a show.
+ButtonWords buttonWords(MixerController controller, CustomButton button) {
+  if (button.many) {
+    return (name: button.title, line: null, picture: true);
+  }
+  final action = button.action, now = _ButtonNow.of(controller, action);
+  final changes =
+      action.kind == ButtonKind.sceneStep || action.kind == ButtonKind.undo;
+  return (
+    name: changes ? action.name : now.place ?? now.name,
+    line: now.label ?? action.kind.label,
+    picture: false,
+  );
 }
 
 /// What a step does, in words.
@@ -889,12 +954,16 @@ class ButtonStepIcons extends StatelessWidget {
   final List<ButtonAction> steps;
   final int? at;
   final double size;
+
+  /// Of the number of those that have no room.
+  final TextStyle? count;
   const ButtonStepIcons(
     this.controller,
     this.steps, {
     super.key,
     this.at,
     this.size = AppDesign.spaceLg,
+    this.count,
   });
 
   @override
@@ -920,7 +989,7 @@ class ButtonStepIcons extends StatelessWidget {
               width: size + AppDesign.spaceXs,
               child: ConsoleFitText([
                 '+${steps.length - shown}',
-              ], style: AppDesign.text(size: AppDesign.minorText)),
+              ], style: count ?? AppDesign.text(size: AppDesign.minorText)),
             ),
         ],
       );
