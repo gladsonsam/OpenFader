@@ -1057,33 +1057,8 @@ class _InputSection extends StatelessWidget {
   const _InputSection({required this.title, this.end, required this.child});
 
   @override
-  Widget build(BuildContext context) => ConsoleSections(
-    children: [
-      Padding(
-        padding: AppDesign.panelPadding,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: AppDesign.spaceSm,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: ConsoleText(
-                    title,
-                    role: ConsoleTextRole.sectionTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                ?end,
-              ],
-            ),
-            child,
-          ],
-        ),
-      ),
-    ],
-  );
+  Widget build(BuildContext context) =>
+      ConsoleGroup(title: title, end: end, children: [child]);
 }
 
 class _InputReadout extends StatelessWidget {

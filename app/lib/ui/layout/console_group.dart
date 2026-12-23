@@ -1,0 +1,124 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../design.dart';
+import '../text/console_text.dart';
+import 'console_sections.dart';
+
+/// Controls for one thing on a surface of its own, under its name. Pages
+/// stack groups with [AppDesign.spaceMd] between them.
+class ConsoleGroup extends StatelessWidget {
+  final String title;
+
+  /// One quiet line under the name.
+  final String? note;
+
+  /// A switch or a key at the right of the name.
+  final Widget? end;
+  final List<Widget> children;
+  const ConsoleGroup({
+    super.key,
+    required this.title,
+    this.note,
+    this.end,
+    this.children = const [],
+  });
+
+  @override
+  Widget build(BuildContext context) => ConsoleSections(
+    children: [
+      Padding(
+        padding: AppDesign.panelPadding,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: AppDesign.spaceSm,
+          children: [
+            ConsoleGroupTitle(title, note: note, end: end),
+            ...children,
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+/// The name of a [ConsoleGroup], also for a surface that holds a long list.
+class ConsoleGroupTitle extends StatelessWidget {
+  final String title;
+  final String? note;
+  final Widget? end;
+  const ConsoleGroupTitle(this.title, {super.key, this.note, this.end});
+
+  @override
+  Widget build(BuildContext context) => Row(
+    spacing: AppDesign.spaceSm,
+    children: [
+      Expanded(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: AppDesign.spaceXs,
+          children: [
+            ConsoleText(
+              title,
+              role: ConsoleTextRole.sectionTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            if (note case final note?)
+              ConsoleText(
+                note,
+                role: ConsoleTextRole.smallLabel,
+                tone: ConsoleTextTone.muted,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+          ],
+        ),
+      ),
+      ?end,
+    ],
+  );
+}
+
+/// Keys of equal width with a gap between them, in as many rows as they need.
+/// Each child fills the width it is given.
+class ConsoleKeys extends StatelessWidget {
+  /// Below this a name gets too little room.
+  static const leastWidth = AppDesign.touchTarget * 3;
+
+  final List<Widget> children;
+  const ConsoleKeys({super.key, required this.children});
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final least = MediaQuery.textScalerOf(context).scale(leastWidth);
+      final fit =
+          ((box.maxWidth + AppDesign.spaceSm) / (least + AppDesign.spaceSm))
+              .floor()
+              .clamp(1, 4);
+      final rows = (children.length / fit).ceil();
+      // Four keys where three fit are two rows of two.
+      final columns = rows == 0 ? 1 : (children.length / rows).ceil();
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: AppDesign.spaceSm,
+        children: [
+          for (var from = 0; from < children.length; from += columns)
+            Row(
+              spacing: AppDesign.spaceSm,
+              children: [
+                for (var i = from; i < from + columns; i++)
+                  Expanded(
+                    child: i < children.length
+                        ? children[i]
+                        : const SizedBox.shrink(),
+                  ),
+              ],
+            ),
+        ],
+      );
+    },
+  );
+}
