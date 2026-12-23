@@ -4,7 +4,7 @@
 use super::*;
 use crate::protocol::{LayerScene, LocalRecallCommand, LocalRecallStatus};
 use anyhow::{anyhow, ensure, Context, Result};
-use scene_recall::{Glide, RecallProgress, Recalled, SceneRecallAccess};
+use scene_recall::{Glide, Protected, RecallProgress, Recalled, SceneRecallAccess};
 
 const NO_ROUTING: &str =
     "This scene has routing that this mixer does not have. Capture a new one here";
@@ -207,6 +207,8 @@ impl Engine {
             overrode_locks: done.locks,
             skipped: done.skipped,
             kept_levels: kept,
+            missed: done.missed,
+            unchecked: done.unchecked,
             message,
         }
     }
@@ -247,9 +249,17 @@ impl Engine {
             }
         }
         let kept = Some(glide.kept()).filter(|kept| *kept > 0);
+        let mut done = done;
         let (status, message) = match result {
             Ok(()) => {
                 engine.publish_glide(&glide, &writer).await;
+                let moved: Vec<_> = std::mem::take(&mut done.levels)
+                    .into_iter()
+                    .filter(|row| glide.arrived(row.0))
+                    .collect();
+                let (missed, unchecked) = engine.missed_levels(&req.driver, &moved).await;
+                done.missed.extend(missed);
+                done.unchecked |= unchecked;
                 engine.touch_holder_locks(&writer);
                 (LocalRecallStatus::Success, None)
             }
@@ -314,16 +324,30 @@ impl Engine {
             let _library = self.lib_lock.try_lock().map_err(|_| anyhow!(BUSY))?;
             revision = self.lib_revision.load(Ordering::Acquire);
             let (scene, strips) = self.reviewed_scene(&req.scene, &req.driver)?;
+            let protected = match &req.scene.show {
+                Some(show) => self
+                    .protected_by_show(show, &req.driver)
+                    .await
+                    .map_err(|error| self.plain_refusal(&access, error))?,
+                None => Protected::default(),
+            };
             let applied: Result<Recalled> = async {
-                let locks = self
-                    .recall_transaction(&scene, fade_ms, None, &access, out, Some(&progress))
+                let mut done = self
+                    .recall_transaction(&scene, fade_ms, &protected, &access, out, Some(&progress))
                     .await?;
                 self.check_scene_recall(&access)?;
                 ensure!(active(), "Recall stopped");
                 self.push_state_with_by(writer, out).await;
                 self.check_scene_recall(&access)?;
                 ensure!(active(), "Recall stopped");
-                Ok(locks)
+                let there: Vec<_> = done
+                    .levels
+                    .iter()
+                    .filter(|row| !done.glides.contains_key(&row.0))
+                    .copied()
+                    .collect();
+                (done.missed, done.unchecked) = self.missed_levels(&req.driver, &there).await;
+                Ok(done)
             }
             .await;
             if progress.dispatch.load(Ordering::Acquire)

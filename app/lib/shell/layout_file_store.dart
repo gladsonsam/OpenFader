@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../core/file_dialog.dart';
 import '../core/layout_file_store.dart';
 import '../mixer/controller.dart';
 import '../mixer/custom_buttons.dart';
@@ -51,11 +52,14 @@ class ShellLayoutFileStore implements LayoutFileStore {
 
   @override
   Future<bool> save() async {
-    final path = await FilePicker.saveFile(
-      dialogTitle: 'Save layout',
-      fileName: _fileName,
-      mimeType: 'application/json',
-      bytes: _bytes(),
+    final bytes = _bytes();
+    final path = await saveDialog(
+      () => FilePicker.saveFile(
+        dialogTitle: 'Save layout',
+        fileName: _fileName,
+        mimeType: 'application/json',
+        bytes: bytes,
+      ),
     );
     return path != null;
   }
@@ -88,7 +92,9 @@ class ShellLayoutFileStore implements LayoutFileStore {
     _check();
     // Some phones do not know the type of the file, so any file can be
     // chosen and is checked here.
-    final file = await FilePicker.pickFile(dialogTitle: 'Open layout');
+    final file = await openDialog(
+      () => FilePicker.pickFile(dialogTitle: 'Open layout'),
+    );
     if (file == null) return null;
     final buffer = BytesBuilder();
     await for (final chunk in file.readAsByteStream()) {

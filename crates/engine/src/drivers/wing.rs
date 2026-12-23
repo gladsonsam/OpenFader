@@ -63,6 +63,9 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn param_write_context(&self, param: &str) -> &'static [&'static str] {
         if matches!(param, "gain" | "phantom") { &["source_a", "source_b", "source_select"] } else { &[] }
     }
+    fn input_params(&self) -> &'static [&'static str] {
+        &["gain", "phantom", "wing:source_mode", "wing:source_name", "wing:source_color", "wing:source_mute"]
+    }
     fn param_readback_equivalent(&self, param: &str, read: &ParamValue, written: &ParamValue) -> Option<bool> {
         if param == "wing:source_mode" {
             return Some(match (read,written) {

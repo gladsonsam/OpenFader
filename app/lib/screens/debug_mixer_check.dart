@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/mixer_check.dart';
+import '../core/plain_error.dart';
 import '../ui/console.dart';
 
 /// More lines than this are only in the saved result.
@@ -97,18 +98,17 @@ class DebugMixerCheck extends StatelessWidget {
   }
 
   Future<void> _save(BuildContext context) async {
-    var saved = false;
+    var failed = '';
     try {
       if (!await onSave()) return;
-      saved = true;
-    } catch (_) {
-      // Told below.
+    } catch (error) {
+      failed = plainError(error, fallback: 'The result could not be saved.');
     }
     if (!context.mounted) return;
     showConsoleFeedback(
       context,
-      saved ? 'Result saved' : 'The result could not be saved',
-      problem: !saved,
+      failed.isEmpty ? 'Result saved' : failed,
+      problem: failed.isNotEmpty,
     );
   }
 }

@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
 import 'package:share_plus/share_plus.dart';
 
+import 'file_dialog.dart';
 import 'scene_file.dart';
 
 /// No writable handle to the original is kept.
@@ -35,10 +36,12 @@ class SceneFileSource {
         for (final ext in format.extensions) ext.toLowerCase(),
     };
     // Mobile providers may have no MIME type for a mixer extension.
-    final file = await FilePicker.pickFile(
-      dialogTitle: 'Open scene or preset',
-      type: usesShareSheet ? FileType.any : FileType.custom,
-      allowedExtensions: usesShareSheet ? null : extensions.toList(),
+    final file = await openDialog(
+      () => FilePicker.pickFile(
+        dialogTitle: 'Open scene or preset',
+        type: usesShareSheet ? FileType.any : FileType.custom,
+        allowedExtensions: usesShareSheet ? null : extensions.toList(),
+      ),
     );
     if (file == null) return null;
     final extension = file.extension?.toLowerCase();
@@ -106,8 +109,8 @@ class SceneFileSource {
       // The share sheet may rename the copy at the destination.
       return 'Copy shared';
     }
-    final directory = (await FilePicker.pickDirectory(
-      dialogTitle: 'Save a copy in',
+    final directory = (await saveDialog(
+      () => FilePicker.pickDirectory(dialogTitle: 'Save a copy in'),
     ))?.toFilePath();
     if (directory == null) return null;
     // Exclusive creation also protects against case-insensitive collisions.

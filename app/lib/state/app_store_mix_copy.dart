@@ -134,6 +134,14 @@ mixin _AppStoreMixCopy on _AppStoreContext {
     return _mixLabel(key);
   }
 
+  /// Number and name of a strip, for a list of all of them.
+  String stripTitle(Strip strip) {
+    final id = _mixStripLabel(strip.key), name = strip.name.trim();
+    return name.isEmpty || name.toLowerCase() == id.toLowerCase()
+        ? id
+        : '$id  $name';
+  }
+
   MixCopyFields? _mixFields(String key) {
     final route = _routes[key];
     if (route == null ||

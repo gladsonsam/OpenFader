@@ -25,9 +25,12 @@ class LocalLibraryStatus {
 
   /// Whether it can be read out and added to as one document.
   final bool document;
+
+  /// Whether a show can keep channels and mixes out of its recalls.
+  final bool protect;
   const LocalLibraryStatus._(this.mode, this.status, this.revision, this.error,
       this.bytes, this.moveNamed, this.deleteEmptyShow, this.guardedRecall,
-      this.document);
+      this.document, this.protect);
 
   static LocalLibraryStatus? fromJson(Map<String, dynamic> frame) {
     final mode = _mode(frame['mode']);
@@ -55,7 +58,8 @@ class LocalLibraryStatus {
         frame['move_named'] == true,
         frame['delete_empty_show'] == true,
         frame['guarded_recall'] == true,
-        frame['document'] == true);
+        frame['document'] == true,
+        frame['protect'] == true);
   }
 
   @override
@@ -69,11 +73,12 @@ class LocalLibraryStatus {
       other.moveNamed == moveNamed &&
       other.deleteEmptyShow == deleteEmptyShow &&
       other.guardedRecall == guardedRecall &&
-      other.document == document;
+      other.document == document &&
+      other.protect == protect;
   @override
   int get hashCode =>
       Object.hash(mode, status, revision, error, bytes, moveNamed,
-          deleteEmptyShow, guardedRecall, document);
+          deleteEmptyShow, guardedRecall, document, protect);
 }
 
 /// An exact local target. A named scene and a numbered snapshot may share
@@ -107,7 +112,8 @@ enum LocalRecallStatus { success, partial, refused, unconfirmed }
 
 class LocalRecallResult {
   const LocalRecallResult._(this.status, this.overrides, this.message,
-      [this.skipped = const [], this.kept = 0]);
+      [this.skipped = const [], this.kept = 0, this.missed = const [],
+      this.unchecked = false]);
   const LocalRecallResult.refused(String reason)
       : this._(LocalRecallStatus.refused, 0, reason);
   const LocalRecallResult.unconfirmed()
@@ -121,6 +127,12 @@ class LocalRecallResult {
 
   /// Levels that somebody moved while they were on their way.
   final int kept;
+
+  /// Strips whose level or mute is not the saved one after the recall.
+  final List<int> missed;
+
+  /// The mixer did not answer when they were read back.
+  final bool unchecked;
   final String? message;
 
   /// Only an exact terminal engine receipt can release a dispatched recall.
@@ -132,6 +144,7 @@ class LocalRecallResult {
     final locks = frame['overrode_locks'];
     final skipped = frame['skipped'] ?? const [];
     final kept = frame['kept_levels'] ?? 0;
+    final missed = frame['missed'] ?? const [];
     if (frame['type'] != 'local_library_recall_result' ||
         frame['request_id'] != requestId ||
         frame['driver'] != driver ||
@@ -140,6 +153,8 @@ class LocalRecallResult {
         !target.matches(frame['scene']) ||
         !_unsigned(revision) ||
         !_unsigned(kept) ||
+        missed is! List ||
+        missed.any((n) => n is! int || n < 0) ||
         skipped is! List ||
         skipped.any((s) => s is! String || s.trim().isEmpty) ||
         locks is! List ||
@@ -150,7 +165,8 @@ class LocalRecallResult {
     if (frame['status'] == 'success' && message == null &&
         revision == target.revision) {
       return LocalRecallResult._(LocalRecallStatus.success, locks.length, null,
-          skipped.cast<String>(), kept as int);
+          skipped.cast<String>(), kept as int, missed.cast<int>(),
+          frame['unchecked'] == true);
     }
     if (message is! String || message.trim().isEmpty || locks.isNotEmpty) {
       return null;
@@ -173,9 +189,14 @@ class LocalLibraryAction {
   final int? to;
   final String? target;
   final Map<String, dynamic>? document;
+  final List<String>? strips;
   const LocalLibraryAction._(this.operation,
       {this.number, this.show, this.name, this.from, this.to, this.target,
-      this.document});
+      this.document, this.strips});
+
+  /// Recalls from [show] leave exactly these strips as they are.
+  const LocalLibraryAction.protect(String show, List<String> strips)
+      : this._('protect', show: show, strips: strips);
 
   /// Adds the shows and snapshots of a document beside the present ones.
   const LocalLibraryAction.import(Map<String, dynamic> document)
@@ -240,6 +261,7 @@ class LocalLibraryAction {
     'delete_named',
     'delete_empty_show',
     'move_named',
+    'protect',
     'import',
     'reset'
   };
@@ -252,6 +274,7 @@ class LocalLibraryAction {
         'to': ?to,
         'target': ?target,
         'document': ?document,
+        'strips': ?strips,
       };
 }
 

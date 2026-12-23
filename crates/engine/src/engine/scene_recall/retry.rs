@@ -9,9 +9,10 @@ const ATTEMPTS: usize = 6;
 const PATIENCE: Duration = Duration::from_secs(8);
 const PAUSE: Duration = Duration::from_millis(250);
 
-#[derive(Default)]
 pub(super) struct Attempt<'a> {
     pub(super) progress: Option<&'a RecallProgress<'a>>,
+    /// Strips that this recall leaves as they are.
+    pub(super) protected: &'a Protected,
     /// Set before the first source opens. The recall must not start again
     /// after that.
     pub(super) released: AtomicBool,
@@ -39,11 +40,12 @@ impl Engine {
         &self,
         scene: &StoredScene,
         fade_ms: u64,
-        scope: Option<&RecallScope>,
+        protected: &Protected,
         access: &SceneRecallAccess<'_>,
         out: &mut Vec<Event>,
         progress: Option<&RecallProgress<'_>>,
     ) -> anyhow::Result<Recalled> {
+        let scope = protected.scope();
         let check = || {
             self.check_scene_recall(access)?;
             anyhow::ensure!(progress.is_none_or(|p| (p.active)()), "Recall stopped");
@@ -61,8 +63,10 @@ impl Engine {
         };
         let mut state = Attempt {
             progress,
+            protected,
+            released: AtomicBool::new(false),
+            repeatable: false,
             glide,
-            ..Default::default()
         };
         let Some(links) = patiently(&check, || drv.scene_link_state()).await? else {
             return Box::pin(self.recall_pass(scene, fade_ms, scope, access, out, &state)).await;

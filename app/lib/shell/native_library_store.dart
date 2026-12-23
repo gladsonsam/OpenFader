@@ -189,7 +189,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
       await NativeArchiveFiles.share(file);
       if (isDisposed) return;
       _nativeStatus =
-          'Original native ZIP shared. Exact restoration remains unverified.';
+          'Original native ZIP exported. Exact restoration remains unverified.';
     } catch (error) {
       if (isDisposed) return;
       _nativeLastConfirmed = false;

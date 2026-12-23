@@ -124,6 +124,14 @@ impl Engine {
                 let scene = scenes.remove(from);
                 scenes.insert(to, scene);
             }
+            LibraryAction::Protect { show, strips } => {
+                let show = clean_name(show, "show")?;
+                shows
+                    .iter_mut()
+                    .find(|s| s.name == show)
+                    .ok_or_else(|| anyhow::anyhow!("unknown show {show:?}"))?
+                    .protected = strips.clone();
+            }
             LibraryAction::Import { document } => {
                 local_library::merge_library_doc(document, &mut numbered, &mut shows)
                     .map_err(anyhow::Error::msg)?;
