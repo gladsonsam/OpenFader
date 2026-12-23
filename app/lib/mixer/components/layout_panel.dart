@@ -396,8 +396,12 @@ class _Tile extends StatelessWidget {
   final double height;
   final Color? foot;
   final EdgeInsets padding;
+
+  /// A cell of a [ConsoleSectionGrid], without a box of its own.
+  final bool flat;
   final VoidCallback? onTap;
   const _Tile({
+    this.flat = false,
     required this.label,
     required this.child,
     required this.onTap,
@@ -432,17 +436,19 @@ class _Tile extends StatelessWidget {
         child: Material(
           color: selected
               ? p.processingSelected
-              : off || !enabled
+              : flat || off || !enabled
               ? Colors.transparent
               : p.keyFill,
           clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: AppDesign.actionCorners,
-            side: BorderSide(
-              color: selected ? p.accent : p.keyBorder,
-              width: selected ? 1.5 : 1,
-            ),
-          ),
+          shape: flat
+              ? const RoundedRectangleBorder()
+              : RoundedRectangleBorder(
+                  borderRadius: AppDesign.actionCorners,
+                  side: BorderSide(
+                    color: selected ? p.accent : p.keyBorder,
+                    width: selected ? 1.5 : 1,
+                  ),
+                ),
           child: InkWell(
             onTap: enabled ? onTap : null,
             child: SizedBox(
