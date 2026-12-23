@@ -91,7 +91,7 @@ If a page has a channel the connected mixer does not have, that channel is left 
 - **Bars:** choose which keys go in the **Toolbar**, in the **Sidebar** or **Not on a bar**. You can also pin channels to every page and add a bar with the meters of all channels.
 - **Buttons:** add a button to the page, to the sidebar or to a strip.
 
-To keep a layout under a name, use **Saved layouts** in **Bars**. To save it to a file or go back to an earlier one, use **Settings**, **Mixes & backups**.
+To keep a layout under a name, use **Saved layouts** in **Bars**. To save it to a file or go back to an earlier one, use **Settings**, **Mixes & layouts**.
 
 ## Monitor mixes
 
