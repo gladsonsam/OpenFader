@@ -274,6 +274,12 @@ impl Engine {
                 return;
             }
         }
+        // The mixer reports its own changes in order. Only a read can be late.
+        if query_started.is_some_and(|started| {
+            sync.unconfirmed.get(&key).is_some_and(|written| *written > started)
+        }) {
+            return;
+        }
         let mut master = None;
         if let Some(masters) = &mut sync.master_recovery {
             match masters.observe(ch, param, pv, received, query_started) {

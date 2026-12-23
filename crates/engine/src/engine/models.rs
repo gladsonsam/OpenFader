@@ -482,6 +482,9 @@ pub(super) struct SyncState {
     pub(super) epoch: Instant,
     pub(super) revision: u64,
     pub(super) received: HashMap<(u16, String), (Instant, u64)>,
+    /// When a write ended that the mixer did not confirm yet. A read sent
+    /// before then may hold the value from before the write.
+    pub(super) unconfirmed: HashMap<(u16, String), Instant>,
     pub(super) typed: BTreeMap<String, Event>,
     pub(super) master_recovery: Option<super::master_recovery::MasterRecovery>,
     pub(super) destination_controls: Vec<openfader_core::destinations::DestinationControl>,
@@ -499,6 +502,7 @@ impl Default for SyncState {
             epoch: Instant::now(),
             revision: 0,
             received: HashMap::new(),
+            unconfirmed: HashMap::new(),
             typed: BTreeMap::new(),
             master_recovery: None,
             destination_controls: Vec::new(),
