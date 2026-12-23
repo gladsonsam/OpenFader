@@ -88,7 +88,7 @@ On the computer:
 
 On the phone or tablet:
 
-1. Tap **Discover** on Connections and connect to the computer, or open the browser address. If the computer does not appear, tap **Add manually** and enter its address.
+1. Tap the search icon on Connections and connect to the computer, or open the browser address. If the computer does not appear, tap **Add manually** and enter its address.
 2. Enter the server password if asked.
 
 The phone can now record, stop, play and run soundchecks on the computer. To disconnect a device, use **Remove** under **Joined devices** in **Access settings**.
