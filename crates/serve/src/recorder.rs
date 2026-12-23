@@ -759,9 +759,9 @@ async fn worker_with_config(
                 && capture_status
                     .as_ref()
                     .is_some_and(|status| status["transport"] == "stopped")
-                && !monitor_status
+                && monitor_status
                     .as_ref()
-                    .is_some_and(|status| status["active"] == true)
+                    .is_none_or(|status| status["active"] != true)
             {
                 generation = generation.wrapping_add(1);
                 monitor_status = None;
