@@ -230,7 +230,7 @@ class MixerToolbar extends StatelessWidget {
                 Container(
                   width: 1,
                   height: AppDesign.space2xl,
-                  margin: const EdgeInsets.only(right: AppDesign.spaceXs),
+                  margin: const EdgeInsets.only(right: AppDesign.spaceMd),
                   color: ConsolePalette.of(context).line,
                 ),
               ],
@@ -363,6 +363,11 @@ class MixerToolbar extends StatelessWidget {
       compact: compact,
       onHome: onHome,
       homeLabel: homeLabel,
+      startsWithKey:
+          readoutContent == null &&
+          pageTitle == null &&
+          _paged(context) &&
+          _page() != null,
       readout: Stack(
         fit: StackFit.expand,
         children: [
@@ -600,8 +605,12 @@ class MixerBarFrame extends StatelessWidget {
     required this.homeLabel,
     required this.readout,
     required this.actions,
+    this.startsWithKey = false,
   });
   final bool compact;
+
+  /// The readout begins with a key, which has its own space around the icon.
+  final bool startsWithKey;
   final VoidCallback? onHome;
   final String homeLabel;
   final Widget readout;
@@ -630,8 +639,9 @@ class MixerBarFrame extends StatelessWidget {
             gap,
             Expanded(
               child: Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
+                padding: EdgeInsets.only(
+                  left: startsWithKey ? 0 : AppDesign.spaceMd,
+                  right: AppDesign.spaceMd,
                 ),
                 height: AppDesign.touchTarget,
                 decoration: BoxDecoration(
@@ -731,6 +741,32 @@ Widget _readoutLabels(
     ],
   );
 }
+
+/// A small line over a name, together in the middle of the bar.
+Widget _readoutName(BuildContext context, String over, String name) => Column(
+  mainAxisAlignment: MainAxisAlignment.center,
+  crossAxisAlignment: CrossAxisAlignment.start,
+  spacing: AppDesign.spaceXs / 2,
+  children: [
+    Flexible(
+      child: Text(
+        over,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: mixerType(
+          context,
+          AppDesign.minorText,
+          color: ConsolePalette.of(context).mutedText,
+        ).copyWith(height: 1),
+      ),
+    ),
+    ConsoleFitText(
+      [name],
+      textAlign: TextAlign.start,
+      style: mixerType(context, AppDesign.body, weight: FontWeight.w600),
+    ),
+  ],
+);
 
 /// Accent numeric value shown in the readout's centre lane.
 TextStyle _valueStyle(BuildContext context, bool compact) => mixerType(
@@ -1127,11 +1163,6 @@ class _SelectedLevelState extends State<_SelectedLevel> {
     );
     final caption = widget.caption;
     if (beside) {
-      final small = mixerType(
-        context,
-        AppDesign.minorText,
-        color: p.mutedText,
-      ).copyWith(height: 1);
       final channel = widget.channel;
       // Always two lines, so the name keeps its place when another control is
       // in use.
@@ -1142,37 +1173,13 @@ class _SelectedLevelState extends State<_SelectedLevel> {
       ].join(' · ');
       return Row(
         children: [
-          const SizedBox(width: AppDesign.spaceXs),
           Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: AppDesign.spaceXs / 2,
-              children: [
-                if (channel != null)
-                  Flexible(
-                    child: Text(
-                      over,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: small,
-                    ),
-                  ),
-                ConsoleFitText(
-                  [channel == null ? '' : _targetLabel(channel)],
-                  textAlign: TextAlign.start,
-                  style: mixerType(
-                    context,
-                    AppDesign.body,
-                    weight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
+            child: channel == null
+                ? const SizedBox.shrink()
+                : _readoutName(context, over, _targetLabel(channel)),
           ),
           const SizedBox(width: AppDesign.spaceSm),
           value,
-          const SizedBox(width: AppDesign.spaceXs),
         ],
       );
     }
@@ -1295,7 +1302,9 @@ class SelectedControlReadout extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     children: [
       Expanded(
-        child: _readoutLabels(context, data.target, data.label, compact),
+        child: compact
+            ? _readoutName(context, data.target, data.label)
+            : _readoutLabels(context, data.target, data.label, compact),
       ),
       Expanded(
         child: Semantics(
@@ -1308,15 +1317,22 @@ class SelectedControlReadout extends StatelessWidget {
           hint: data.onEdit == null ? null : 'Activate to type a value',
           child: InkWell(
             onTap: data.onEdit,
-            child: Center(
+            child: Align(
+              alignment: compact ? Alignment.centerRight : Alignment.center,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: compact
+                    ? CrossAxisAlignment.end
+                    : CrossAxisAlignment.center,
                 children: [
                   FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
                       data.value,
-                      style: _valueStyle(context, compact),
+                      style: _valueStyle(
+                        context,
+                        compact,
+                      ).copyWith(height: 1),
                     ),
                   ),
                   if (data.unconfirmed)
@@ -1334,8 +1350,9 @@ class SelectedControlReadout extends StatelessWidget {
           ),
         ),
       ),
-      Expanded(
-        child: compact || connectionName.isEmpty
+      if (!compact)
+        Expanded(
+        child: connectionName.isEmpty
             ? const SizedBox.shrink()
             : InkWell(
                 onTap: onConnection,
@@ -1348,7 +1365,7 @@ class SelectedControlReadout extends StatelessWidget {
                       maxLines: 1,
                       style: mixerType(
                         context,
-                        compact ? 11 : 13,
+                        13,
                         color: ConsolePalette.of(context).text,
                       ),
                     ),
