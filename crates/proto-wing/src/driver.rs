@@ -306,6 +306,14 @@ impl MixerDriver for WingDriver {
         } else {
             mapping(strip, param)?
         };
+        if self.model_seen(&self.session()?, strip, &m)? {
+            // An edit reads back what it wrote, and the next move of the
+            // control waits for that. The model was just read, so the value
+            // and the last look at the model leave together.
+            let (value, model) = futures::join!(self.read(&m), self.check_model(strip, &m));
+            model?;
+            return value;
+        }
         self.check_model(strip, &m).await?;
         let value = self.read(&m).await?;
         self.check_model(strip, &m).await?;

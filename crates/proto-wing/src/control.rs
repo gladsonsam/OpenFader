@@ -54,7 +54,7 @@ impl WingDriver {
         self.read(&model_mapping(strip, block)?).await
     }
     /// Whether an earlier move of the same gesture just found this model.
-    fn model_seen(
+    pub(crate) fn model_seen(
         &self,
         session: &std::sync::Arc<openfader_transport::OscSession>,
         strip: StripId,
