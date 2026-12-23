@@ -272,8 +272,15 @@ impl Engine {
                     }
                 }
                 if let Some(v) = destination_changes {
-                    if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
-                        entry.destination_changes = v;
+                    let before = self
+                        .clients
+                        .write()
+                        .unwrap()
+                        .get_mut(writer)
+                        .map(|entry| std::mem::replace(&mut entry.destination_changes, v));
+                    // Asked again: a change did not fit what the client has.
+                    if v && before == Some(true) {
+                        self.repeat_destination_controls(writer);
                     }
                 }
                 // Slim-caps completion (see `caps_slim_message`): attach

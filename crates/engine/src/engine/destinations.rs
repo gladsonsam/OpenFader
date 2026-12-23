@@ -188,16 +188,7 @@ impl Engine {
                 count: controls.len(),
                 rows,
             });
-        let whole = || {
-            let (output_relationships, fx_reset_targets, factory_fx_presets) = extras.clone();
-            Event::DestinationControls {
-                output_relationships,
-                fx_reset_targets,
-                factory_fx_presets,
-                epoch,
-                controls: Self::destination_rows(&controls),
-            }
-        };
+        let whole = || Self::whole_view(epoch, &controls, &extras);
         if let Some((requester, clients)) = replay {
             let shared = SharedEvent::new(whole());
             for (id, entry) in clients {
@@ -212,6 +203,31 @@ impl Engine {
         sync.destination_controls = controls;
         sync.destination_extras = Some(extras);
         sync.destination_sent = Some(Instant::now());
+    }
+
+    fn whole_view(
+        epoch: u64,
+        controls: &[openfader_core::destinations::DestinationControl],
+        extras: &DestinationExtras,
+    ) -> Event {
+        let (output_relationships, fx_reset_targets, factory_fx_presets) = extras.clone();
+        Event::DestinationControls {
+            output_relationships,
+            fx_reset_targets,
+            factory_fx_presets,
+            epoch,
+            controls: Self::destination_rows(controls),
+        }
+    }
+
+    /// The view that the changes build on, again for one client. When nobody
+    /// holds a view, the next publication is a whole one for everybody.
+    pub(super) fn repeat_destination_controls(&self, client: &str) {
+        let sync = self.sync_state.lock().unwrap();
+        if let Some(extras) = &sync.destination_extras {
+            let epoch = self.connection_gen.load(Ordering::Acquire);
+            self.unicast(client, Self::whole_view(epoch, &sync.destination_controls, extras));
+        }
     }
 
     /// The changed rows with their places. None when the view has other rows

@@ -130,6 +130,10 @@ class Cmds {
     'taps': ?taps,
     'destination_changes': ?destinationChanges,
   });
+
+  /// Ask for all outputs again. The host sends only changes otherwise.
+  static String wholeDestinations() =>
+      '{"cmd":"hello","destination_changes":true}';
   static String fader(
     int ch,
     double value, [

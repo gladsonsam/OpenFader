@@ -731,7 +731,8 @@ pub enum Cmd {
     /// a write. Every other `state` still arrives.
     /// `"destination_changes":true`: once a client holds the whole
     /// `destination_controls`, a change of a few rows arrives as
-    /// `destination_changes` with only those rows.
+    /// `destination_changes` with only those rows. A client that cannot use
+    /// one sends this again and gets the whole `destination_controls`.
     Hello {
         binary_meters: Option<bool>,
         #[serde(default)]
