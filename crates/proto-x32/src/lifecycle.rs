@@ -138,7 +138,7 @@ impl X32Driver {
         let facts = models::facts(&model)
             .with_context(|| openfader_core::unsupported_model(models::FAMILY, &model))?;
         // A refused mixer must not end the session that is in use.
-        self.stop_rta().await;
+        self.rta.stop().await;
         self.stop_signals().await;
         self.link.write().unwrap().take();
         *self.last_control.lock().unwrap() = None;
@@ -300,7 +300,7 @@ impl X32Driver {
 
     pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
-        self.stop_rta().await;
+        self.rta.stop().await;
         self.stop_signals().await;
         self.shared.end();
         self.link.write().unwrap().take();

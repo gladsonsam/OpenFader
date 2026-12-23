@@ -62,7 +62,7 @@ pub struct WingDriver {
     key_listen: key_listen::KeyListen,
     shared: Arc<openfader_core::shared_controls::SharedControls>,
     shared_defs: shared::Definitions,
-    rta: Mutex<Option<rta::RtaStream>>,
+    rta: openfader_core::analyzer::Analyzer,
     rta_loan: rta::SharedLoan,
     rta_resting: watch::Sender<bool>,
     /// Held alone by a change that other strips depend on, and shared by the
@@ -91,7 +91,7 @@ impl WingDriver {
             key_listen: Default::default(),
             shared: Default::default(),
             shared_defs: Default::default(),
-            rta: Mutex::new(None),
+            rta: Default::default(),
             rta_loan: Default::default(),
             rta_resting: watch::channel(false).0,
             writes: tokio::sync::RwLock::new(()),

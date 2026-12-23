@@ -121,7 +121,7 @@ impl MixerDriver for WingDriver {
         STRIPS
     }
     fn poll_spectrum(&self) -> Vec<openfader_core::AudioSpectrum> {
-        self.rta_frames()
+        self.rta.frames()
     }
     async fn set_spectrum_target(&self, owner: &str, strip: Option<StripId>) -> anyhow::Result<()> {
         let follow = openfader_core::rta::SpectrumAction::Follow;

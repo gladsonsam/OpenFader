@@ -145,7 +145,7 @@ impl WingDriver {
         let facts = models::facts(&model)
             .with_context(|| openfader_core::unsupported_model("WING", &model))?;
         // A refused mixer must not end the session that is in use.
-        self.stop_rta().await;
+        self.rta.stop().await;
         self.stop_signals().await;
         self.drop_link();
         let fields: Vec<_> = raw.split(',').collect();
@@ -216,7 +216,7 @@ impl WingDriver {
     }
     pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
-        self.stop_rta().await;
+        self.rta.stop().await;
         self.stop_signals().await;
         self.drop_link();
         Ok(())
