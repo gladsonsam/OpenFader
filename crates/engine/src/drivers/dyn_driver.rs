@@ -221,7 +221,7 @@ pub trait DynDriver: Send + Sync {
     }
     /// A setting that only its own page shows. The first load leaves it out, so
     /// the mixer is ready sooner. It is read when its strip opens, and for the
-    /// other strips in the slow round through everything.
+    /// other strips right after the load.
     fn param_loads_later(&self, param: &str) -> bool {
         let _ = param;
         false

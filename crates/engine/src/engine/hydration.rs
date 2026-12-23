@@ -175,6 +175,11 @@ impl Engine {
                 self.hydrating
                     .compare_exchange(generation, 0, Ordering::AcqRel, Ordering::Acquire);
         }
+        tokio::join!(self.fill_rest(generation), self.load_later(generation));
+    }
+
+    /// What follows the values of the strips.
+    async fn fill_rest(&self, generation: u64) {
         let sampled = Instant::now();
         // Everything was just read. Ask again only when something is missing.
         let state = self.known_state_message().await;
@@ -198,6 +203,59 @@ impl Engine {
         let sync = self.sync_state.lock().unwrap();
         for frame in masters {
             self.broadcast_reconciled(frame, &sync, sampled);
+        }
+    }
+
+    /// Read what the load left out, now that the mixer is ready. The poller
+    /// reads what gets lost here too.
+    async fn load_later(&self, generation: u64) {
+        use futures::{stream::FuturesUnordered, StreamExt};
+        let driver = &self.active_driver();
+        let drv = self.drv(driver);
+        let mut waiting: Vec<(Leaf, bool)> = self
+            .static_poll_list(driver)
+            .into_iter()
+            .filter(|(_, id)| drv.param_loads_later(id))
+            .map(|leaf| (leaf, false))
+            .collect();
+        // The next read is at the end.
+        waiting.sort_by_key(|((ch, _), _)| std::cmp::Reverse(*ch));
+        let mut running = FuturesUnordered::new();
+        loop {
+            let quiet = drv.silent_for();
+            if self.connection_gen.load(Ordering::Acquire) != generation
+                || self.reads_suspended.load(Ordering::Acquire)
+                || self.hydrating.load(Ordering::Acquire) != 0
+                || quiet >= LOAD_QUIET
+            {
+                return;
+            }
+            let yields = quiet >= LOAD_SILENCE
+                || Self::poller_yields(self.writes_in_flight.load(Ordering::Relaxed));
+            // Leaves room for the faders and for writes.
+            let most = (self.load_inflight(driver) / 2).max(1);
+            while !yields && running.len() < most {
+                let Some((leaf, again)) = waiting.pop() else {
+                    break;
+                };
+                if self.fill_settled(driver, leaf.0, leaf.1) {
+                    continue;
+                }
+                running.push(async move {
+                    let read = LoadRead::one(leaf);
+                    (leaf, again, self.recheck(driver, generation, read).await)
+                });
+            }
+            if running.is_empty() {
+                if waiting.is_empty() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                continue;
+            }
+            if let Some((leaf, false, false)) = running.next().await {
+                waiting.push((leaf, true));
+            }
         }
     }
 
