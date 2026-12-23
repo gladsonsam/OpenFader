@@ -280,19 +280,22 @@ impl WingDriver {
     }
 }
 
+/// The published native meter table exposes DCA 1–8 only, although all 16 DCA
+/// strips remain controllable.
+pub(crate) fn metered_strips(family: &openfader_core::StripFamily) -> usize {
+    if family.key == "dca" {
+        family.count.min(8)
+    } else {
+        family.count
+    }
+}
+
 fn meter_specs() -> Vec<openfader_transport::wing::WingMeterSpec> {
     TOPOLOGY
         .iter()
         .enumerate()
         .flat_map(|(family, f)| {
-            // The published native meter table exposes DCA 1–8 only,
-            // although all 16 DCA strips remain controllable.
-            let count = if f.key == "dca" {
-                f.count.min(8)
-            } else {
-                f.count
-            };
-            (0..count).map(move |index| openfader_transport::wing::WingMeterSpec {
+            (0..metered_strips(f)).map(move |index| openfader_transport::wing::WingMeterSpec {
                 token: 0xa0 + family as u8,
                 index: index as u8,
             })

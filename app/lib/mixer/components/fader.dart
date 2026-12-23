@@ -428,7 +428,7 @@ class _MixerFaderState extends State<MixerFader> {
                   width:
                       box.maxWidth * (widget.compact ? 20 / 96.2 : 36 / 178.2),
                   bottom: geometry.bottom,
-                  child: widget.showMeter
+                  child: widget.showMeter && ch.metered
                       ? MixerMeter(
                           level: ch.meter,
                           stereo: ch.master,

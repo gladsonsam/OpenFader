@@ -1032,6 +1032,12 @@ pub trait MixerDriver: Send + Sync {
         None
     }
 
+    /// Strips of this family that the mixer reports a level for, counted from
+    /// the first. The others have no meter at all.
+    fn metered_strips(&self, family: &StripFamily) -> usize {
+        family.count
+    }
+
     // ---- snapshot / info ----
     async fn snapshot(&self) -> anyhow::Result<MixerSnapshot> {
         anyhow::bail!("{}: snapshot not supported", self.name())

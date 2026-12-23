@@ -77,6 +77,9 @@ class MixerChannel {
   final double fader, pan;
   final bool muted, solo, selected, master;
   final ValueListenable<double> meter;
+
+  /// The mixer reports a level for this strip.
+  final bool metered;
   final ValueListenable<MeterReduction?>? reduction;
   final Map<String, Object> params;
 
@@ -104,6 +107,7 @@ class MixerChannel {
     required this.selected,
     required this.master,
     required this.meter,
+    this.metered = true,
     this.reduction,
     required this.params,
     this.eqStrip,
@@ -805,6 +809,7 @@ class MixerController extends ChangeNotifier {
     selected: selected ?? _selectedKey == s.key,
     master: false,
     meter: store.meterOf(s.ch),
+    metered: store.engine.hasMeter(s.ch),
     reduction: store.reductionOf(s.ch),
     eqStrip: monitor ? null : s.ch,
     params: monitor

@@ -179,6 +179,9 @@ impl MixerDriver for WingDriver {
     fn meter_taps(&self) -> &'static [&'static str] {
         &["in", "post"]
     }
+    fn metered_strips(&self, family: &StripFamily) -> usize {
+        crate::lifecycle::metered_strips(family)
+    }
     fn poll_meters(&self) -> MeterFrame {
         self.meter_sample()
             .map(|s| MeterFrame {

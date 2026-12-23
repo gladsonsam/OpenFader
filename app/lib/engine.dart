@@ -811,6 +811,18 @@ class EngineState {
     return true;
   }
 
+  /// False for a strip that the mixer reports no level for.
+  bool hasMeter(int ch) {
+    for (final family in topology) {
+      final first = (family['first'] as num?)?.toInt() ?? 0;
+      final count = (family['count'] as num?)?.toInt() ?? 0;
+      if (ch >= first && ch < first + count) {
+        return ch < first + ((family['metered'] as num?)?.toInt() ?? count);
+      }
+    }
+    return true;
+  }
+
   List<List<int>> stereoPairs = const [];
   bool inputLinkPreview = false;
   List<SetupAction> setupActions = const [];
