@@ -39,7 +39,7 @@ A page only appears if your mixer has that processing for this kind of channel. 
 
 Under **Groups** are buttons that assign the channel to the main mix, subgroups, DCAs (or VCAs), mute groups and views. Only the groups your mixer has are shown.
 
-On mixers with automix, **Automix** has a group of its own here. On a WING, first set **Post use** under **Inserts** to **Automix X** or **Automix Y**. **Weight** then sets how much of the gain the channel gets.
+On mixers with automix, **Automix** has a group of its own here. On a WING, first set **Post use** under **Inserts** to **Automix X** or **Automix Y**. **Weight** then sets how much of the gain the channel gets. The weight has no effect while the group is off, and the page says so. You can turn the group on there or in **Settings**, **Mixer setup**.
 
 ## Gate
 

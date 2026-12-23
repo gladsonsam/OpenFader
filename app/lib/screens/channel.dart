@@ -205,6 +205,9 @@ abstract class ChannelStore extends ChangeNotifier
   List<DestinationControlVm> get rtaSettings => const [];
   List<DestinationControlVm> get inputInserts => const [];
   List<DestinationControlVm> get automixSettings => const [];
+
+  /// Turns on the automix group that this channel is in.
+  ({String label, DestinationControlVm control})? get automixSwitch => null;
   ChannelEqVm get eq;
 
   /// Fires when the frequency, gain or Q of a band moves. Everything else

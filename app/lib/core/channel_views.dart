@@ -269,6 +269,9 @@ List<ParameterChoice> parameterChoices(Map<String, dynamic>? metadata) {
 
 enum AutomixGainState { unavailable, off, disabled, metering }
 
+/// A group of the automix by the id of the setting that turns it on.
+typedef AutomixGroup = ({String id, String label});
+
 /// An incomplete option table cannot safely identify a live assignment.
 List<ParameterChoice> automixGroupChoices(Map<String, dynamic>? metadata) {
   final range = parameterRange(metadata);

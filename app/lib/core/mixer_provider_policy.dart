@@ -77,6 +77,9 @@ abstract class MixerProviderPolicy {
   AutomixGainState automixGainState(
           double group, List<DestinationControlVm> settings) =>
       AutomixGainState.unavailable;
+
+  /// The setting that turns on the automix group a channel is in.
+  AutomixGroup? automixGroup(double? Function(String leaf) value) => null;
   // Match both the control and its dispatch contract. A missing selector
   // must never route a shared physical change through a legacy command.
   ProviderCompensatedInput? compensatedInput(String field, String? selector) =>
@@ -200,10 +203,14 @@ class XairProviderPolicy extends MixerProviderPolicy {
       control.generation == guard['generation'];
 
   @override
+  AutomixGroup? automixGroup(double? Function(String leaf) value) =>
+      _automixGroup(value('automix_group'));
+
+  @override
   AutomixGainState automixGainState(
       double group, List<DestinationControlVm> settings) {
     if (group == 0) return AutomixGainState.off;
-    final id = switch (group) { 1 => 'enable_x', 2 => 'enable_y', _ => null };
+    final id = _automixGroup(group)?.id;
     final enable = settings
         .where((row) => row.target == 'automix' && row.id == id)
         .firstOrNull;
@@ -332,6 +339,12 @@ class XairProviderPolicy extends MixerProviderPolicy {
   EqShelfModel get shelfModel => EqShelfModel.xair96k;
 }
 
+AutomixGroup? _automixGroup(double? group) => switch (group) {
+      1 => (id: 'enable_x', label: 'X'),
+      2 => (id: 'enable_y', label: 'Y'),
+      _ => null,
+    };
+
 class X32ProviderPolicy extends MixerProviderPolicy {
   const X32ProviderPolicy();
   @override
@@ -339,9 +352,21 @@ class X32ProviderPolicy extends MixerProviderPolicy {
   @override
   bool get directMuteGroupSwitches => true;
   @override
+  AutomixGroup? automixGroup(double? Function(String leaf) value) =>
+      _automixGroup(value('automix_group'));
+
+  @override
   AutomixGainState automixGainState(
-          double group, List<DestinationControlVm> settings) =>
-      group == 0 ? AutomixGainState.off : AutomixGainState.metering;
+      double group, List<DestinationControlVm> settings) {
+    if (group == 0) return AutomixGainState.off;
+    final id = _automixGroup(group)?.id;
+    final off = settings.any((row) =>
+        row.target == 'automix' &&
+        row.id == id &&
+        row.authority == 'verified' &&
+        row.value == 0);
+    return off ? AutomixGainState.disabled : AutomixGainState.metering;
+  }
 
   @override
   bool get masterChannelProcessing => true;
@@ -425,6 +450,10 @@ class Dl32sProviderPolicy extends MixerProviderPolicy {
 
 class WingProviderPolicy extends MixerProviderPolicy {
   const WingProviderPolicy();
+  // A channel joins an automix group with its second insert.
+  @override
+  AutomixGroup? automixGroup(double? Function(String leaf) value) =>
+      _automixGroup(value('provider:post_insert_mode'));
   @override
   bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => true;
   @override
