@@ -329,7 +329,7 @@ async fn run(argv: Vec<String>) -> Result<i32> {
         return Ok(0);
     }
     let (name, args) = command.unwrap();
-    let value = operations::execute(&host, &name, args, &options.request_id).await?;
+    let value = operations::execute(&host, &name, args, options.request_id.as_str()).await?;
     if options.json {
         println!("{value}");
     } else {

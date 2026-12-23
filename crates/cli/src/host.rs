@@ -48,6 +48,19 @@ impl Failure {
 }
 pub type Result<T> = std::result::Result<T, Failure>;
 
+/// One request to the host: its ID, and when its key was pressed in the time
+/// of the host. The host does not start a press that is too old.
+#[derive(Clone, Copy)]
+pub struct Press<'a> {
+    pub id: &'a str,
+    pub made_ms: Option<u64>,
+}
+impl<'a> From<&'a str> for Press<'a> {
+    fn from(id: &'a str) -> Self {
+        Self { id, made_ms: None }
+    }
+}
+
 pub struct Host {
     endpoint: String,
     token: String,
@@ -335,12 +348,22 @@ impl Host {
     pub async fn get(&self, path: &str) -> Result<Value> {
         self.request(path, None).await
     }
-    pub async fn command(&self, action: &str, args: Value, request_id: &str) -> Result<Value> {
+    pub async fn command(
+        &self,
+        action: &str,
+        args: Value,
+        press: impl Into<Press<'_>>,
+    ) -> Result<Value> {
+        let Press {
+            id: request_id,
+            made_ms,
+        } = press.into();
+        let mut command = json!({"request_id":request_id,"action":action,"args":args});
+        if let Some(made) = made_ms {
+            command["made_ms"] = json!(made);
+        }
         let value = self
-            .request(
-                "/api/automation/v1/command",
-                Some(json!({"request_id":request_id,"action":action,"args":args})),
-            )
+            .request("/api/automation/v1/command", Some(command))
             .await
             .map_err(|mut failure| {
                 if failure.code == 4 {
