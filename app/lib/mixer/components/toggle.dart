@@ -7,8 +7,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../controller.dart';
 import '../design.dart';
-import '../../ui/motion.dart';
 import '../../ui/controls/console_key.dart';
+import '../../ui/controls/console_key_body.dart';
 import '../../ui/overlays/console_notice.dart';
 import '../../core/haptics.dart';
 import '../../design.dart';
@@ -282,81 +282,26 @@ class MixerToggle extends StatelessWidget {
           // Holding locks the key where it can be locked.
           triggerMode: onLock == null ? null : TooltipTriggerMode.manual,
           message: mutedBy ?? unavailableReason ?? '$label $channelName',
-          child: ConsolePressFeedback(
-              enabled: onPressed != null,
-              child: ConsoleReasonTap(
-                  reason: onPressed == null
-                      ? mutedBy ?? unavailableReason
-                      : null,
-                  child: SizedBox(
-                  height: math.max(AppDesign.touchTarget, visualHeight),
-                  width: double.infinity,
-                  child: Center(
-                      child: LayoutBuilder(
-                          builder: (context, bounds) {
-                            final p = ConsolePalette.of(context);
-                            final skin = on
-                                ? RubberKeySkin.filled(
-                                    p, activeColor, activeForeground)
-                                : RubberKeySkin.off(p);
-                            return _mark(p, TextButton(
-                              onPressed: onPressed,
-                              onLongPress: onLock,
-                              style: TextButton.styleFrom(
-                                      backgroundColor: Colors.transparent,
-                                      foregroundColor: skin.text,
-                                      disabledForegroundColor:
-                                          on ? skin.text : p.disabledText,
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: AppDesign.spaceXs),
-                                      minimumSize:
-                                          Size(bounds.maxWidth, visualHeight),
-                                      visualDensity: VisualDensity.standard,
-                                      tapTargetSize:
-                                          MaterialTapTargetSize.padded,
-                                      shape: const RoundedRectangleBorder(
-                                          borderRadius: AppDesign.radius),
-                                      textStyle: mixerType(context, fontSize,
-                                          weight: FontWeight.w600))
-                                  .copyWith(
-                                animationDuration:
-                                    MediaQuery.disableAnimationsOf(context)
-                                        ? Duration.zero
-                                        : ConsoleMotion.state,
-                                backgroundBuilder: rubberBackground(skin,
-                                    disabledSkin:
-                                        on ? skin : skin.disabled(p)),
-                                overlayColor:
-                                    WidgetStateProperty.resolveWith((states) {
-                                  if (states.contains(WidgetState.pressed)) {
-                                    return ConsolePalette.of(context)
-                                        .text
-                                        .withValues(alpha: .16);
-                                  }
-                                  if (states.contains(WidgetState.hovered)) {
-                                    return ConsolePalette.of(context)
-                                        .text
-                                        .withValues(alpha: .06);
-                                  }
-                                  return Colors.transparent;
-                                }),
-                                side: WidgetStateProperty.resolveWith(
-                                    (states) => states
-                                            .contains(WidgetState.focused)
-                                        ? BorderSide(
-                                            color: ConsolePalette.of(context)
-                                                .selectedLine)
-                                        : const BorderSide(
-                                            color: Colors.transparent)),
-                              ),
-                              child:
-                                  ExcludeSemantics(
-                                      // One letter where the word does not fit.
-                                      child: ConsoleFitText(
-                                          [label, ?short, ?initial],
-                                          style: TextStyle(fontSize: fontSize),
-                                          leastSize: AppDesign.caption))));
-                          }))))))));
+          child: ConsoleReasonTap(
+              reason: onPressed == null ? mutedBy ?? unavailableReason : null,
+              child: ConsoleKeyBody(
+              onPressed: onPressed,
+              onLongPress: onLock,
+              skin: on
+                  ? RubberKeySkin.filled(
+                      ConsolePalette.of(context), activeColor, activeForeground)
+                  : onPressed == null
+                      ? RubberKeySkin.off(ConsolePalette.of(context))
+                          .disabled(ConsolePalette.of(context))
+                      : RubberKeySkin.off(ConsolePalette.of(context)),
+              height: visualHeight,
+              textStyle: mixerType(context, fontSize, weight: FontWeight.w600),
+              decorate: (button) =>
+                  _mark(ConsolePalette.of(context), button),
+              // One letter where the word does not fit.
+              child: ConsoleFitText([label, ?short, ?initial],
+                  style: TextStyle(fontSize: fontSize),
+                  leastSize: AppDesign.caption))))));
 
   /// Marks sit on the upper corners, above the height of the word, so nothing
   /// moves or is covered when one appears.

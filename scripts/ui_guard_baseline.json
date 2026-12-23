@@ -2,9 +2,6 @@
  "app/lib/mixer/components/nameplate.dart": {
   "color-literal": 1
  },
- "app/lib/mixer/components/toggle.dart": {
-  "raw-button": 1
- },
  "app/lib/shell/bank_rail.dart": {
   "color-literal": 4
  },
