@@ -5,6 +5,13 @@ class _AboutDetail extends StatelessWidget {
   final void Function(String) toast;
   const _AboutDetail({required this.store, required this.toast});
 
+  /// Only computers can run plugins.
+  static bool get _hasPlugins =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.windows);
+
   static const _repo = 'https://github.com/gladsonsam/OpenFader';
 
   Future<void> _open(String url) async {
@@ -114,6 +121,18 @@ class _AboutDetail extends StatelessWidget {
                           color: ConsolePalette.of(context).mutedText,
                         ),
                       ),
+                      if (_hasPlugins) ...[
+                        const SizedBox(height: AppDesign.spaceMd),
+                        Text(
+                          'VST is a registered trademark of Steinberg Media Technologies GmbH.',
+                          style: AppDesign.text(
+                            family: AppDesign.font,
+                            size: AppDesign.rowLabel,
+                            height: 1.5,
+                            color: ConsolePalette.of(context).mutedText,
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: AppDesign.spaceLg),
                       GestureDetector(
                         onTap: () =>

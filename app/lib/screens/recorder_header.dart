@@ -132,7 +132,11 @@ class RecorderHeaderBar extends StatelessWidget {
     required this.actions,
     required this.tools,
     this.info,
+    this.extraWidth = 0,
   });
+
+  /// What [lead] holds beyond Home and two mode keys.
+  final double extraWidth;
   final Widget lead, clock, actions, tools;
   final Widget? info;
 
@@ -148,7 +152,7 @@ class RecorderHeaderBar extends StatelessWidget {
         ),
         child: LayoutBuilder(
           builder: (context, box) {
-            if (box.maxWidth < _singleRowWidth) {
+            if (box.maxWidth < _singleRowWidth + extraWidth) {
               final tight = box.maxWidth < AppDesign.compactToolbarBreakpoint;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

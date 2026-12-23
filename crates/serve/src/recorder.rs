@@ -1371,6 +1371,13 @@ async fn worker_with_config(
                                     .unwrap_or_default()),
                             );
                             o.insert(
+                                "capture_strip_ids".into(),
+                                json!(mapping_descriptor
+                                    .map(|descriptor| &descriptor.capture_strip_ids)
+                                    .cloned()
+                                    .unwrap_or_default()),
+                            );
+                            o.insert(
                                 "capture_source_names".into(),
                                 json!(mapping_descriptor
                                     .map(|descriptor| &descriptor.channel_names)

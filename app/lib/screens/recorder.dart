@@ -17,6 +17,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/native_library.dart';
 import '../core/native_library_policy.dart';
 import '../core/native_library_store.dart';
+import '../core/plugin_access.dart';
+import '../core/plugin_rack.dart';
 import '../core/remote_access.dart';
 
 import '../ui/console.dart';
@@ -552,7 +554,11 @@ class RecorderPage extends StatefulWidget {
     required this.onSettings,
     required this.onTools,
     required this.mixerName,
+    this.plugins,
   });
+
+  /// Null where this device has no plugin screens.
+  final PluginAccess? plugins;
   final VoidCallback onMixer, onFx, onSettings, onTools;
   final String mixerName;
   final RecorderStore store;
@@ -603,6 +609,9 @@ class _RecorderPageState extends State<RecorderPage> {
 
   /// Record and Playback share the arrangement with their own transport controls.
   bool _playbackView = false;
+
+  /// Shows the plugins of the take, or of the inputs, in place of the tracks.
+  bool _pluginsView = false;
 
   Map<String, dynamic> _snapshotLinks = {};
   late final Future<bool> _linksLoaded;
@@ -1894,7 +1903,7 @@ class _RecorderPageState extends State<RecorderPage> {
   }
 
   Widget _workspace(BuildContext context) => ListenableBuilder(
-    listenable: store,
+    listenable: Listenable.merge([store, widget.plugins]),
     builder: (context, _) {
       final p = ConsolePalette.of(context);
       final large = ConsoleDensity.of(context).largeTargets;
@@ -2082,6 +2091,14 @@ class _RecorderPageState extends State<RecorderPage> {
       Widget modeKey(Widget key) => tight
           ? Expanded(child: key)
           : SizedBox(width: _modeKeyWidth, child: key);
+      // Inputs while recording is set up, a saved take in playback.
+      final onTake = playbackView;
+      final hasPlugins =
+          widget.plugins?.available == true &&
+          store.connected &&
+          s['available'] == true &&
+          !recovery &&
+          (onTake ? (take?['complete'] == true) : channels > 0);
       final modeKeys = Row(
         mainAxisSize: tight ? MainAxisSize.max : MainAxisSize.min,
         children: [
@@ -2115,6 +2132,21 @@ class _RecorderPageState extends State<RecorderPage> {
               unavailableReason: 'Stop recording to open playback.',
             ),
           ),
+          if (hasPlugins) ...[
+            const SizedBox(width: AppDesign.spaceSm),
+            modeKey(
+              ConsoleKey(
+                label: 'Plugins',
+                toggle: true,
+                on: _pluginsView,
+                expand: true,
+                horizontalPadding: tight
+                    ? AppDesign.spaceXs
+                    : AppDesign.spaceMd,
+                onPressed: () => setState(() => _pluginsView = !_pluginsView),
+              ),
+            ),
+          ],
         ],
       );
       final tools = Builder(
@@ -2146,10 +2178,12 @@ class _RecorderPageState extends State<RecorderPage> {
           if (tight) Expanded(child: modeKeys) else modeKeys,
         ],
       );
+      final extraWidth = hasPlugins ? _modeKeyWidth + AppDesign.spaceSm : 0.0;
       final Widget header;
       if (!playbackView) {
         header = RecorderHeaderBar(
           lead: lead,
+          extraWidth: extraWidth,
           info: RecorderTitle(title: recordTitle, detail: format),
           clock: Row(
             mainAxisSize: MainAxisSize.min,
@@ -2240,6 +2274,7 @@ class _RecorderPageState extends State<RecorderPage> {
             : _hms(take['duration_frames'], take['sample_rate']);
         header = RecorderHeaderBar(
           lead: lead,
+          extraWidth: extraWidth,
           clock: Row(
             children: [
               ConsoleKey(
@@ -2328,7 +2363,24 @@ class _RecorderPageState extends State<RecorderPage> {
       }
 
       final Widget body;
-      if (!playbackView) {
+      if (hasPlugins && _pluginsView) {
+        body = widget.plugins!.view(
+          PluginTarget(
+            scope: onTake
+                ? PluginScope.recording(take!['id'] as String)
+                : const PluginScope.inputs(),
+            title: onTake ? _takeName(take!) : 'Inputs',
+            channels: onTake ? recorderChannelCount(take) : channels,
+            names: onTake ? recorderChannelNames(take!) : names,
+            others: [
+              if (onTake) (const PluginScope.inputs(), 'Inputs'),
+              for (final other in completed)
+                if (!onTake || other['id'] != previewId)
+                  (PluginScope.recording(other['id'] as String), _takeName(other)),
+            ],
+          ),
+        );
+      } else if (!playbackView) {
         final monitorState = RecorderMonitorSummary.fromState(s);
         final note = monitorState.error != null
             ? 'Monitor, ${monitorState.error}'

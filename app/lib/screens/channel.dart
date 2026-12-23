@@ -44,6 +44,7 @@ part 'processing_eq_source.dart';
 part 'processing_workspace.dart';
 part 'processing_dynamics.dart';
 part 'processing_mobile.dart';
+part 'processing_plugins.dart';
 
 // Channel tabs: sends lives inside Input; presets is a per-processor dropdown.
 enum ChannelTab { input, gate, comp, eq }
@@ -321,6 +322,9 @@ class ChannelPage extends StatefulWidget {
   /// Positive steps select the next channel in the shell's bank/layer order.
   final ValueChanged<int>? onChannelStep;
 
+  /// Opens the plugins on the recorder track of this channel. Null hides them.
+  final VoidCallback? onPlugins;
+
   const ChannelPage({
     super.key,
     required this.stripKey,
@@ -328,6 +332,7 @@ class ChannelPage extends StatefulWidget {
     this.mixerControls,
     this.controlFocus,
     this.onChannelStep,
+    this.onPlugins,
   });
 
   @override
@@ -710,6 +715,7 @@ class _ChannelPageState extends State<ChannelPage> {
                                     store: store,
                                     tab: selectedTab,
                                     onTab: (t) => _switchTab(store, t),
+                                    onPlugins: widget.onPlugins,
                                   ),
                                 ),
                               ),
@@ -734,6 +740,7 @@ class _ChannelPageState extends State<ChannelPage> {
                                       store: store,
                                       tab: selectedTab,
                                       onTab: (t) => _switchTab(store, t),
+                                      onPlugins: widget.onPlugins,
                                     ),
                                 ],
                               ),
@@ -932,10 +939,12 @@ class _SideMenu extends StatelessWidget {
   final ChannelStore store;
   final ChannelTab tab;
   final ValueChanged<ChannelTab> onTab;
+  final VoidCallback? onPlugins;
   const _SideMenu({
     required this.store,
     required this.tab,
     required this.onTab,
+    this.onPlugins,
   });
 
   @override
@@ -961,7 +970,10 @@ class _SideMenu extends StatelessWidget {
               48;
           final height = math.max(
             minimumHeight,
-            (constraints.maxHeight / tabs.length).clamp(110.0, 190.0),
+            ((constraints.maxHeight -
+                        (onPlugins == null ? 0 : _PluginEntry.height)) /
+                    tabs.length)
+                .clamp(110.0, 190.0),
           );
           return SingleChildScrollView(
             child: Column(
@@ -977,6 +989,7 @@ class _SideMenu extends StatelessWidget {
                       onTap: () => onTab(t),
                     ),
                   ),
+                if (onPlugins case final open?) _PluginEntry(onTap: open),
               ],
             ),
           );
@@ -1211,10 +1224,12 @@ class _BottomNav extends StatelessWidget {
   final ChannelStore store;
   final ChannelTab tab;
   final ValueChanged<ChannelTab> onTab;
+  final VoidCallback? onPlugins;
   const _BottomNav({
     required this.store,
     required this.tab,
     required this.onTab,
+    this.onPlugins,
   });
 
   @override
@@ -1243,6 +1258,10 @@ class _BottomNav extends StatelessWidget {
               ),
             ),
             if (i < tabs.length - 1) Container(width: 1, color: palette.line),
+          ],
+          if (onPlugins case final open?) ...[
+            Container(width: 1, color: palette.line),
+            Expanded(child: _PluginEntry(onTap: open, narrow: true)),
           ],
         ],
       ),

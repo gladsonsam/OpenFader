@@ -74,6 +74,7 @@ import '../mixer/start_layout.dart';
 import '../screens/routing.dart';
 import '../screens/recorder.dart';
 import 'recorder_store.dart';
+import 'plugin_access.dart';
 import '../screens/scenes.dart';
 import '../widgets/scene_file_editor.dart';
 import '../screens/settings.dart';
@@ -219,6 +220,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final ShellDebugStore _debug;
   late final ShellConsoleControlsStore _consoleControls;
   late final ShellRecorderStore _recorder;
+  late final _plugins = startPlugins(
+    widget.api is HostTransport ? widget.api as HostTransport : null,
+    _recorder,
+  );
+
+  /// The recorder track of the open channel, where it can have plugins.
+  final _pluginTrack = ValueNotifier<int?>(null);
   ShellJoinHostStore? _joinHost;
   bool _desktopQuitting = false;
 
@@ -1041,6 +1049,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _lookForHost();
       if (widget.api is HostTransport) {
         _recorder.tick(workspaceOpen: !_showStart && _tab == AppTab.recorder);
+        _plugins?.tick();
+        if (_tab == AppTab.channel) _followPluginTrack();
       }
       _joinHost?.tick();
       if (mounted && _tab == AppTab.debug) _debug.captureFrame();
@@ -1048,6 +1058,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     } catch (_) {
       // A transport hiccup must not crash the shell loop.
     }
+  }
+
+  void _followPluginTrack() {
+    final store = widget.store;
+    final strip = store.engine.strips
+        .where((strip) => strip.key == store.stripKey)
+        .firstOrNull;
+    _pluginTrack.value = strip == null
+        ? null
+        : _plugins?.trackOf(_recorder.state, _recorder.takes, strip.ch);
   }
 
   @override
@@ -1077,6 +1097,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _fx.dispose();
     _debug.dispose();
     _consoleControls.dispose();
+    _plugins?.dispose();
+    _pluginTrack.dispose();
     _recorder.dispose();
     openedJoinLink.removeListener(_takeJoinLink);
     _joinHost?.dispose();
@@ -2282,6 +2304,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.recorder => RecorderPage(
         store: _recorder,
         nativeStore: _scenes,
+        plugins: _plugins,
         onMixer: () => _go(AppTab.mixer),
         onFx: () => _go(AppTab.fx),
         onSettings: () => _go(AppTab.settings),
@@ -2308,17 +2331,28 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 onClose: () => _go(AppTab.mixer),
                 embedded: true,
               )
-            : ChannelPage(
-                key: ValueKey((
-                  store.bank,
-                  store.engine.driver,
-                  store.connectionEpoch,
-                )),
-                stripKey: store.stripKey,
-                store: store,
-                mixerControls: _processingMixerControls(),
-                controlFocus: _channelFocus,
-                onChannelStep: _mixer.moveProcessingSelection,
+            : ValueListenableBuilder(
+                valueListenable: _pluginTrack,
+                builder: (context, track, _) => ChannelPage(
+                  key: ValueKey((
+                    store.bank,
+                    store.engine.driver,
+                    store.connectionEpoch,
+                  )),
+                  stripKey: store.stripKey,
+                  store: store,
+                  mixerControls: _processingMixerControls(),
+                  controlFocus: _channelFocus,
+                  onChannelStep: _mixer.moveProcessingSelection,
+                  onPlugins: track == null
+                      ? null
+                      : () => _plugins?.openTrack(
+                          context,
+                          _recorder.state,
+                          _recorder.takes,
+                          track,
+                        ),
+                ),
               ),
       AppTab.scenes => U4ScenesPage(
         store: _scenes,
