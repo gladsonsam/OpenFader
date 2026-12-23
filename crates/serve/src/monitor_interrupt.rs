@@ -6,11 +6,14 @@ use super::{Arc, Message, VecDeque, WebSocket};
 use axum::extract::ws::Utf8Bytes;
 use futures::{
     future::BoxFuture,
-    stream::{FuturesUnordered, SplitStream},
+    stream::{FuturesUnordered, SplitStream, TakeUntil},
     StreamExt,
 };
 use openfader_engine::{parse_cmd, Cmd, Engine};
 use std::{collections::HashSet, time::Instant};
+
+/// What the client sends, for as long as somebody can answer.
+pub(super) type Incoming = TakeUntil<SplitStream<WebSocket>, tokio::sync::oneshot::Receiver<()>>;
 
 const MAX_WAITING: usize = 32;
 // Moves of one control take one place, so this many never wait in practice.
@@ -29,7 +32,7 @@ pub(super) enum Gone {
 }
 
 pub(super) struct Inbox {
-    rx: SplitStream<WebSocket>,
+    rx: Incoming,
     engine: Arc<Engine>,
     writer: String,
     waiting: VecDeque<Waiting>,
@@ -135,7 +138,7 @@ fn silences(active: &Cmd, text: &str) -> bool {
 }
 
 impl Inbox {
-    pub(super) fn new(rx: SplitStream<WebSocket>, engine: Arc<Engine>, writer: String) -> Self {
+    pub(super) fn new(rx: Incoming, engine: Arc<Engine>, writer: String) -> Self {
         Self {
             rx,
             engine,
