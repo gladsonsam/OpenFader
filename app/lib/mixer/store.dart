@@ -92,6 +92,9 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   /// Says something about a control, over the toolbar.
   void showControlNotice(String message);
 
+  /// The strips on screen, so a mixer that is polled is asked for them first.
+  void showStrips(List<int> channels) {}
+
   /// Descriptor-based membership of the current mixer surface. Independent
   /// of hydration, permissions, locks and whether a fader is currently ready.
   bool isMixerStripVisible(Strip strip);

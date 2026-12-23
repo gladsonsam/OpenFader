@@ -576,6 +576,7 @@ impl Engine {
                 if !self.replay_initial_params(generation, start) {
                     return false;
                 }
+                self.levels_read.store(generation, Ordering::Release);
                 let driver = driver.as_str();
                 let deadline = now + MASTERS_LIMIT;
                 running.push(

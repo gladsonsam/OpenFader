@@ -3,6 +3,7 @@
 //! <https://github.com/dannyfiresnake/libwing> (protocol cross-check only).
 //! No successful UDP send is treated as a confirmed desk value.
 mod catalogue;
+mod changes;
 mod console_controls;
 mod console_metadata;
 mod control;
@@ -45,6 +46,7 @@ pub struct WingDriver {
     color_domains: Mutex<std::collections::HashMap<String, (i32, i32)>>,
     lifecycle: tokio::sync::Mutex<()>,
     shared_reads: shared_reads::SharedReads,
+    changes: changes::Changes,
     /// Held alone by a change that other strips depend on, and shared by the
     /// plain settings, which only exclude others on the same strip.
     writes: tokio::sync::RwLock<()>,
@@ -67,6 +69,7 @@ impl WingDriver {
             color_domains: Mutex::new(std::collections::HashMap::new()),
             lifecycle: tokio::sync::Mutex::new(()),
             shared_reads: Default::default(),
+            changes: Default::default(),
             writes: tokio::sync::RwLock::new(()),
             strip_writes: (0..mapping::STRIPS).map(|_| Default::default()).collect(),
             updates: broadcast::channel(2048).0,

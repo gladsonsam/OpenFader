@@ -191,6 +191,17 @@ pub trait DynDriver: Send + Sync {
     fn reports_can_get_lost(&self) -> bool {
         false
     }
+    /// Parts of the mixer that [`changed_settings`](Self::changed_settings)
+    /// can look at, for a mixer that is polled. Zero when it has no such read.
+    fn change_parts(&self) -> usize {
+        0
+    }
+    /// Look at one part with a single read and name what changed since the
+    /// last look, for the engine to read again. `None` means every setting of
+    /// that strip.
+    async fn changed_settings(&self, part: usize) -> anyhow::Result<Vec<(StripId, Option<&'static str>)>> {
+        anyhow::bail!("part {part} has no change report")
+    }
     /// Max concurrent poller queries for one tick.
     fn poll_inflight(&self) -> usize {
         // Rig-measured 2026-10-19 (XR18, routed LAN): 48 sequential
@@ -223,6 +234,12 @@ pub trait DynDriver: Send + Sync {
     /// Visible-lane take for the remainder of one tick.
     fn poll_visible_take(&self, rest: usize) -> usize {
         rest
+    }
+    /// Share of one tick for the levels and mutes on a screen, for a mixer that
+    /// does not report them itself.
+    fn poll_shown_take(&self, rest: usize) -> usize {
+        let _ = rest;
+        0
     }
     /// Guaranteed background share of one tick (0 = periodic only).
     fn poll_bg_share(&self, inflight: usize, tick: u64, remaining: usize) -> usize {

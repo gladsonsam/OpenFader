@@ -81,6 +81,9 @@ impl Engine {
             let vis = self.pop_visible_batch(&driver, self.drv(&driver).poll_visible_take(rest));
             rest -= vis.len();
             batch.extend(vis);
+            let shown = self.pop_shown_batch(&driver, self.drv(&driver).poll_shown_take(rest));
+            rest -= shown.len();
+            batch.extend(shown);
             batch.extend(self.pop_core_batch(&driver, rest));
         }
         if batch.len() < n && !rechecked {

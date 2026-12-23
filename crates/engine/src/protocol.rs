@@ -456,6 +456,11 @@ pub enum Cmd {
     ReadFirst {
         fields: Vec<String>,
     },
+    /// The strips whose faders this client shows now. A mixer that is polled
+    /// is asked more often for these.
+    Shown {
+        chs: Vec<u16>,
+    },
     Lock {
         ch: u16,
         /// Stable strip key (see [`Cmd::Fader`]).
@@ -876,6 +881,7 @@ impl Cmd {
             "input_processor",
             "focus",
             "read_first",
+            "shown",
             "select_strip",
             "spectrum_target",
             "lock",
@@ -1715,6 +1721,10 @@ pub enum Event {
         /// The mixer has controls of its own to browse.
         #[serde(default)]
         console_controls: bool,
+        /// Faders on screen are read first, so a client says which with
+        /// [`Cmd::Shown`].
+        #[serde(default, skip_serializing_if = "is_false")]
+        shown_first: bool,
         /// R2 FX family (`slots` + type tables). `#[serde(default)]` so old
         /// `caps` fixtures still parse.
         #[serde(default)]
