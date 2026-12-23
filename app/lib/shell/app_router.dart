@@ -9,6 +9,8 @@ import '../core/plain_error.dart';
 import '../boot/host_transport.dart';
 import '../core/app_window.dart';
 import '../core/client_policy.dart';
+import '../core/held_pointers.dart';
+import '../core/wifi_net.dart';
 import '../core/join_link.dart';
 import '../boot/browser_session.dart';
 import '../boot/desktop_host.dart';
@@ -33,6 +35,7 @@ import '../ffi_engine.dart';
 import '../mixer/components/custom_button.dart'
     show buttonActionOn, runButtonAction;
 import '../mixer/components/midi_sheet.dart';
+import '../mixer/components/nameplate.dart' show OpenMixName;
 import '../mixer/components/talkback_key.dart';
 import '../mixer/components/meter.dart';
 import '../mixer/components/bar_keys.dart';
@@ -180,11 +183,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late AppTab _tab;
 
   // Soft-close resume: host stashed while backgrounded, verdict after return.
-  Timer? _resumeVerdict;
-  int _resumeGen = 0;
-  String? _resumeHost;
-  int? _resumeConnection;
-  double _resumeWallMs = 0;
+  final _pointers = HeldPointers();
+
+  /// The app is not on the screen.
+  bool _away = false;
+
+  /// Nor was it, until now.
+  bool _wasAway = false;
 
   // Where Settings Close returns.
   AppTab _prevTab = AppTab.mixer;
@@ -332,6 +337,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _recorder.addListener(_updateDesktopStatus);
     _updateDesktopStatus();
     WidgetsBinding.instance.addObserver(this);
+    WifiNet.watch(_checkConnection);
     _tab = widget.initialTab;
     _showStart =
         widget.api is! RemoteHost &&
@@ -513,7 +519,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         // otherwise reconnects automatically when its WebSocket closes.
         _desktopQuitting = true;
         _shellLoop?.cancel();
-        _resumeVerdict?.cancel();
         _pageWindows?.closeAll();
         if (!await _recorder.quitHost()) {
           throw StateError(
@@ -523,7 +528,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       } else {
         _desktopQuitting = true;
         _shellLoop?.cancel();
-        _resumeVerdict?.cancel();
         // A remote host belongs to another computer and must remain running.
         if (api is RemoteHost) {
           await api.disconnect();
@@ -608,6 +612,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// The connection that was left for the list of mixers. Opening it again
   /// asks for the role.
   int? _leftRun;
+
+  /// Runs from Work offline until its mixer is there, so that nothing of an
+  /// empty one is seen.
+  final _offlineWait = Stopwatch();
+
+  void _openOffline() {
+    if (!_offlineWait.isRunning) return;
+    final engine = widget.store.engine;
+    final ready =
+        _conn.isOffline &&
+        engine.capsReady &&
+        engine.strips.isNotEmpty &&
+        widget.store.mixerIdentified;
+    if (!ready && _offlineWait.elapsed < const Duration(seconds: 2)) return;
+    _offlineWait.stop();
+    if (_showStart && !_conn.probing) _enterMixer();
+  }
 
   void _enterMixer() {
     setState(() {
@@ -1113,13 +1134,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (event.state == ViewFocusState.unfocused) _settings.cancelTalkback();
   }
 
-  // Soft-close resume: iOS suspends the process, killing sockets and desk
-  // subscriptions. Returning is an explicit intent to keep mixing, so a
-  // previously live hardware session re-establishes itself without asking.
-  // Healthy sessions are untouched (traffic since resume proves it); only a
-  // stale or dropped link re-probes. Explicit disconnects never retry.
-  // The verdict wait is short on purpose: a dead link should redial in
-  // under a second, and the traffic check below still guards healthy ones.
+  // A phone in a pocket sleeps, and the system may close the sockets. Coming
+  // back means to go on mixing, so the mixer is asked at once whether it is
+  // still there. A connection that lives goes on, and one that does not is made
+  // again under the page that is open. One that was ended by hand stays ended.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // This applies to remote and desktop writers too, before resume probing.
@@ -1133,72 +1151,36 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _mixer.midi.release();
       _scenes.suspendRecall();
     }
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _pointers.release();
+      widget.store.sendWaitingEdits();
+    }
     if (state == AppLifecycleState.resumed) _conn.resumeDiscovery();
-    _rest(switch (state) {
+    _away = switch (state) {
       AppLifecycleState.resumed || AppLifecycleState.inactive => false,
       _ => true,
-    });
+    };
+    _restWhenAway();
     if (state == AppLifecycleState.paused) {
       unawaited(_saveView());
     }
-    if (widget.desktop != null || widget.api is RemoteHost) return;
-    if (state == AppLifecycleState.paused) {
-      _resumeVerdict?.cancel();
-      _resumeGen++;
-      _resumeConnection = _conn.connectionRun;
-      final engine = widget.store.engine;
-      if (engine.connected &&
-          engine.driver != 'sim' &&
-          engine.linkIp.isNotEmpty) {
-        _resumeHost = engine.linkIp;
-        _resumeWallMs = DateTime.now().microsecondsSinceEpoch / 1000.0;
-      } else {
-        _resumeHost = null;
-      }
-      return;
+    if (_away) {
+      _wasAway = true;
+    } else if (state == AppLifecycleState.resumed && _wasAway) {
+      _wasAway = false;
+      _checkConnection();
     }
-    if (state != AppLifecycleState.resumed) return;
-    final host = _resumeHost;
-    _resumeHost = null;
-    if (host == null ||
-        host.isEmpty ||
-        !mounted ||
-        _resumeConnection != _conn.connectionRun) {
-      return;
-    }
-    if (widget.store.engine.driver == 'sim') return;
-    // Cheap liveness probe through the normal command path first.
-    _conn.requestInfo();
-    final gen = ++_resumeGen;
-    final resumeWall = _resumeWallMs;
-    _resumeVerdict?.cancel();
-    _resumeVerdict = Timer(
-      const Duration(milliseconds: 800),
-      () => _verdictResume(gen, host, resumeWall),
-    );
   }
 
-  void _verdictResume(int gen, String host, double resumeWall) {
-    if (!mounted || gen != _resumeGen) return;
-    final store = widget.store;
-    if (_conn.probing ||
-        _conn.recovering ||
-        _resumeConnection != _conn.connectionRun ||
-        store.engine.linkIp != host ||
-        store.engine.linkState == 'disconnected' ||
-        store.engine.linkState == 'offline') {
-      return;
+  /// The app shows again, or the network is another one.
+  void _checkConnection() {
+    if (!mounted || widget.desktop != null) return;
+    if (widget.api case final RemoteHost host) {
+      host.wake();
+    } else {
+      _conn.checkConnection();
     }
-    // Traffic since resume proves the session survived suspension untouched.
-    if (store.engine.connected && store.lastTrafficMs >= resumeWall) return;
-    final mixing = _frontOfHouseRun == _conn.connectionRun;
-    _conn.probe(
-      host,
-      mixerType: MixerType.fromDriver(store.engine.driver),
-      keepMix: _lastView?.store ?? store,
-    );
-    // The same mix goes on. The role was chosen already.
-    if (mixing) _frontOfHouseRun = _conn.connectionRun;
   }
 
   // Meter cadence and peak behavior follow the Appearance prefs.
@@ -1218,21 +1200,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     MeterTuning.holdClips = prefs.holdClips;
   }
 
-  /// The app is in the background of a phone or its screen is off.
+  /// The app is in the background of a phone or browser, or the screen is off.
   bool _resting = false;
 
   /// Nobody sees the meters then, so none are sent and the loop only keeps up
   /// with the mixer. Pages are right when they show again, without a reload.
   /// A window on a computer goes on: its controllers and recorder need it. So
-  /// does a recorder that is open or in use.
-  void _rest(bool resting) {
-    if (_resting == resting ||
-        resting && (_recorderUsed || _midiUsed) ||
-        widget.desktop != null ||
-        defaultTargetPlatform != TargetPlatform.android &&
-            defaultTargetPlatform != TargetPlatform.iOS) {
-      return;
-    }
+  /// does a recorder in use, and it rests as soon as that ends.
+  void _restWhenAway() {
+    final resting =
+        _away &&
+        !_recorderUsed &&
+        !_midiUsed &&
+        widget.desktop == null &&
+        (kIsWeb ||
+            defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    if (_resting == resting) return;
     _resting = resting;
     unawaited(_tellQuiet());
     if (_shellLoop?.isActive != true) return;
@@ -1240,8 +1224,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (!resting) unawaited(_tick());
   }
 
+  /// The recorder of a host does not need this device.
   bool get _recorderUsed =>
-      !_showStart && _tab == AppTab.recorder ||
+      widget.api is! RemoteHost &&
       const {'recording', 'playing'}.contains(_recorder.state['transport']);
 
   /// A control surface goes on moving the mixer.
@@ -1249,8 +1234,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   bool _toldQuiet = false;
 
+  /// The connection to the host that was told. A new one starts with meters.
+  int? _quietSession;
+
   /// The loop asks again when it could not be sent.
   Future<void> _tellQuiet() async {
+    if (widget.api case final SessionEngineApi api
+        when api.polledSession != _quietSession) {
+      _quietSession = api.polledSession;
+      _toldQuiet = false;
+    }
     final quiet = _resting;
     if (_toldQuiet == quiet) return;
     _toldQuiet = quiet;
@@ -1284,6 +1277,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Future<void> _tick() async {
     if (_desktopQuitting) return;
     try {
+      _restWhenAway();
       unawaited(_tellQuiet());
       await widget.store.pollMeters();
       _settings.pollTalkback();
@@ -1293,6 +1287,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         unawaited(_mixer.midi.tick());
       }
       _conn.tickRecovery();
+      _openOffline();
       _keepPace();
       if (_personalMix.look() && mounted) setState(() {});
       final waiting = _personalMix.waiting;
@@ -1303,12 +1298,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       _conn.look(
         enabled:
-            _lastView != null &&
-            _viewFailed &&
+            (_lastView != null && _viewFailed || _conn.recoveryStopped) &&
             (lifecycle == null ||
                 lifecycle == AppLifecycleState.resumed ||
                 lifecycle == AppLifecycleState.inactive),
-        found: _retryView,
+        found: () =>
+            _conn.recoveryStopped ? _conn.checkConnection() : _retryView(),
       );
       _lookForHost();
       if (widget.api is HostTransport) {
@@ -1328,8 +1323,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     widget.store.removeListener(_updateDesktopStatus);
     _recorder.removeListener(_updateDesktopStatus);
     WidgetsBinding.instance.removeObserver(this);
+    _pointers.dispose();
+    WifiNet.unwatch(_checkConnection);
     widget.store.removeListener(_watchColdReconnect);
-    _resumeVerdict?.cancel();
     _shellLoop?.cancel();
     PrefsService.instance.removeListener(_onPrefs);
     widget.store.removeListener(_syncChannelFocus);
@@ -2049,7 +2045,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             if (const bool.fromEnvironment('OPENFADER_MARKETING_FIXTURE')) {
               unawaited(stageMarketingFixture(store));
             }
-            setState(() => _showStart = false);
+            _offlineWait
+              ..reset()
+              ..start();
           },
         ),
       );
@@ -2503,6 +2501,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           embedded: true,
           stacked: side,
           controlFocus: _channelFocus,
+          sendFocus: _sendFocus(),
           onHome: () => _go(AppTab.mixer),
           onTool: _channelTool,
           onLock: _toggleLock,
@@ -2544,6 +2543,49 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
     },
   );
+
+  ChannelFocus? _shownSend;
+  Object? _shownSendOf;
+
+  /// The level of the open channel in the open mix, as the strip beside its
+  /// page has it. The same one until another channel or mix is open, so that a
+  /// value being typed stays.
+  ChannelFocus? _sendFocus() {
+    final mix = _mixer.sendsOnFadersBusName;
+    final ch = mix == null ? null : _mixer.selectedProcessing;
+    final index = ch?.channel;
+    if (mix == null || ch == null || ch.master || index == null) {
+      _shownSendOf = null;
+      return _shownSend = null;
+    }
+    final store = widget.store;
+    final of = (ch.key, store.mixerFaderDestination, mix, store.connectionEpoch);
+    if (of == _shownSendOf) return _shownSend;
+    _shownSendOf = of;
+    final level = store.mixerFaderOf(index);
+    return _shownSend = ChannelFocus(
+      title: 'Send to $mix',
+      label: 'Level',
+      fullLabel: 'Send to $mix',
+      compactLabel: 'Send to $mix',
+      text: () => level.value.isFinite ? '${fmtDb(level.value)} dB' : '-',
+      entryText: () => fmtDb(level.value),
+      valueListenable: Listenable.merge([level, store.controlReadyNote(index)]),
+      editIdentity: () => (
+        store.controlAccessEpoch,
+        store.mixerFaderIdentity(index),
+        level.value,
+      ),
+      min: 0,
+      max: 1,
+      resolveRange: () => of == _shownSendOf && level.value.isFinite
+          ? store.mixerEntryRange(index)
+          : null,
+      apply: (db) {
+        if (of == _shownSendOf) _mixer.setLevelDb(ch, db);
+      },
+    );
+  }
 
   void _editLayout([BarItem? key]) {
     _settingsSection = null;
@@ -3009,13 +3051,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 : _mixer.panNoteOf(ch.channel!);
             final scale = pan == null ? null : store.mixerPanScale(ch.channel!);
             bool Function()? current;
+            final mix = _mixer.sendsOnFadersBusName;
+            final panName = mix == null ? 'Pan' : 'Pan to $mix';
             final panFocus = pan == null || scale == null
                 ? null
                 : ChannelFocus(
-                    title: 'Pan',
+                    title: panName,
                     label: 'L/R',
-                    fullLabel: 'Pan',
-                    compactLabel: 'Pan',
+                    fullLabel: panName,
+                    compactLabel: panName,
+                    matchesTarget: () => _mixer.sendsOnFadersBusName == mix,
                     text: () =>
                         store.controlReadyNote(ch.channel!).value & 4 != 0
                         ? panText(pan.value)
@@ -3040,7 +3085,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       }
                     },
                   );
-            return MixerStrip(
+            final strip = MixerStrip(
               alone: true,
               channel: ch,
               controller: _mixer,
@@ -3058,6 +3103,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 return null;
               },
               onOpen: () {},
+            );
+            if (ch.master) return strip;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                OpenMixName(_mixer),
+                Expanded(child: strip),
+              ],
             );
           }
 

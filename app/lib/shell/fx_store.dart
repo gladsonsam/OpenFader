@@ -770,6 +770,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
     final c = _cur;
     if (c == null ||
         c.guarded ||
+        c.kept ||
         app.fxPresetBusy(c.target) ||
         !_globalAccessAllowed ||
         !engine.connected ||

@@ -104,10 +104,11 @@ class _U4DebugPageState extends State<U4DebugPage> {
                       ),
                     ],
                   ),
-                  DebugDiagnostics(
-                    snapshot: store.diagnostics,
-                    onPage: store.requestDiagnostics,
-                  ),
+                  if (store.diagnostics case final data? when data.supported)
+                    DebugDiagnostics(
+                      snapshot: data,
+                      onPage: store.requestDiagnostics,
+                    ),
                   for (final s in store.sections)
                     ConsoleGroup(
                       title: s.title,

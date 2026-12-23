@@ -154,7 +154,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
     );
     final keys = pages.length < 2
         ? null
-        : ConsoleKeys(leastWidth: AppDesign.touchTarget * 1.5, children: pages);
+        : ConsoleKeys(fill: true, leastWidth: AppDesign.touchTarget * 1.5, children: pages);
     return ConsoleSections(children: [
       Padding(
         padding: AppDesign.panelPadding,

@@ -233,7 +233,12 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
 
   /// One surface with as many columns as leave room for a name and its value.
   /// Rows are built as they come into view, for there can be hundreds.
-  Widget _group(String title, List<ConsoleControlItem> items, double width) {
+  Widget _group(
+    String title,
+    List<ConsoleControlItem> items,
+    double width, {
+    Widget? end,
+  }) {
     final keys =
         items.first.kind == ConsoleControlKind.branch ||
         items.first.kind == ConsoleControlKind.action;
@@ -244,6 +249,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
       padding: AppDesign.panelPadding.copyWith(bottom: 0),
       sliver: ConsoleGroupSliver(
         title: title,
+        end: end,
         sliver: SliverList.separated(
           itemCount: (items.length / columns).ceil(),
           separatorBuilder: (_, _) => const SizedBox(height: AppDesign.spaceSm),
@@ -342,69 +348,81 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
           tone: ConsoleTextTone.muted,
           padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
         );
-        // The first page has no way back, so what is said fits beside the key.
+        // The first page has no way back.
         final first = store.breadcrumbs.length < 2;
+        final refresh = ConsoleIconButton(
+          label: 'Refresh controls',
+          filled: true,
+          onPressed: store.loading ? null : store.refresh,
+          child: const Icon(Icons.refresh),
+        );
+        final groups = [
+          for (final (title, kinds) in _groups)
+            if ([
+                  for (final item in items)
+                    if (kinds(item.kind)) item,
+                ]
+                case final shown when shown.isNotEmpty)
+              (title, shown),
+        ];
         return ColoredBox(
           color: palette.page,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: AppDesign.panelPadding.copyWith(
-                  bottom: AppDesign.spaceXs,
+              if (!first)
+                Padding(
+                  padding: AppDesign.panelPadding.copyWith(
+                    bottom: AppDesign.spaceXs,
+                  ),
+                  child: Wrap(
+                    spacing: AppDesign.spaceXs,
+                    children: [
+                      for (final crumb in store.breadcrumbs)
+                        ConsoleButton(
+                          variant: ConsoleButtonVariant.quiet,
+                          onPressed: () => store.open(crumb.path),
+                          label: crumb.label,
+                        ),
+                    ],
+                  ),
                 ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: first
-                          ? status
-                          : Wrap(
-                              spacing: AppDesign.spaceXs,
-                              children: [
-                                for (final crumb in store.breadcrumbs)
-                                  ConsoleButton(
-                                    variant: ConsoleButtonVariant.quiet,
-                                    onPressed: () => store.open(crumb.path),
-                                    label: crumb.label,
-                                  ),
-                              ],
-                            ),
-                    ),
-                    ConsoleIconButton(
-                      label: 'Refresh controls',
-                      filled: true,
-                      onPressed: store.loading ? null : store.refresh,
-                      child: const Icon(Icons.refresh),
-                    ),
-                  ],
-                ),
-              ),
               ConsoleBusyBar(busy: store.loading),
-              if (!first) status,
+              if (first && (store.receipt ?? store.unavailableReason) != null)
+                const SizedBox(height: AppDesign.spaceMd),
+              if (!first || (store.receipt ?? store.unavailableReason) != null)
+                status,
               Expanded(
-                child:
-                    items.isEmpty &&
-                        !store.loading &&
-                        store.unavailableReason == null
+                child: items.isEmpty && !store.loading
                     ? Center(
-                        child: Text(
-                          'No controls are available here.',
-                          style: AppDesign.type(
-                            AppDesign.body,
-                            color: palette.mutedText,
-                          ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: AppDesign.spaceMd,
+                          children: [
+                            // Otherwise the line above says why.
+                            if (store.unavailableReason == null)
+                              Text(
+                                'No controls are available here.',
+                                style: AppDesign.type(
+                                  AppDesign.body,
+                                  color: palette.mutedText,
+                                ),
+                              ),
+                            refresh,
+                          ],
                         ),
                       )
                     : LayoutBuilder(
                         builder: (context, box) => CustomScrollView(
                           slivers: [
-                            for (final (title, kinds) in _groups)
-                              if ([
-                                    for (final item in items)
-                                      if (kinds(item.kind)) item,
-                                  ]
-                                  case final shown when shown.isNotEmpty)
-                                _group(title, shown, box.maxWidth),
+                            for (final (index, (title, shown))
+                                in groups.indexed)
+                              _group(
+                                title,
+                                shown,
+                                box.maxWidth,
+                                end: index == 0 ? refresh : null,
+                              ),
                             const SliverToBoxAdapter(
                               child: SizedBox(height: AppDesign.spaceMd),
                             ),

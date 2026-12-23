@@ -26,6 +26,10 @@ class ChannelToolbar extends StatelessWidget {
   final VoidCallback? onLock;
   final ValueListenable<ChannelFocus?>? controlFocus;
 
+  /// The level of the strip beside the page, where a mix is open and that is
+  /// not the fader of the channel.
+  final ChannelFocus? sendFocus;
+
   const ChannelToolbar(
       {super.key,
       required this.store,
@@ -34,6 +38,7 @@ class ChannelToolbar extends StatelessWidget {
       required this.onTool,
       this.onLock,
       this.controlFocus,
+      this.sendFocus,
       this.embedded = false,
       this.stacked = false,
       this.trailing});
@@ -48,7 +53,9 @@ class ChannelToolbar extends StatelessWidget {
     return _toolbar(context, null);
   }
 
-  Widget _toolbar(BuildContext context, ChannelFocus? focus) => Container(
+  Widget _toolbar(BuildContext context, ChannelFocus? used) {
+    final focus = used ?? sendFocus;
+    return Container(
       height: stacked
           ? null
           : embedded
@@ -150,6 +157,7 @@ class ChannelToolbar extends StatelessWidget {
                                                         TextOverflow.ellipsis,
                                                     style: captionStyle))),
                                           ])))));
+        final sends = used == null;
         Widget value(Alignment alignment) => focus == null
             ? _FaderValue(
                 key: ValueKey((store.stripKey, store.connectionEpoch)),
@@ -160,7 +168,9 @@ class ChannelToolbar extends StatelessWidget {
                 focus: focus,
                 compact: compact,
                 alignment: alignment,
-                isCurrent: () => identical(controlFocus?.value, focus));
+                allowNegativeInfinity: sends,
+                isCurrent: () =>
+                    sends || identical(controlFocus?.value, focus));
         if (stacked) {
           return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -254,6 +264,7 @@ class ChannelToolbar extends StatelessWidget {
               ])),
         ]);
       }));
+  }
 }
 
 class _FocusedValue extends StatefulWidget {

@@ -554,6 +554,10 @@ class FxSlot {
   final Object? guard;
   bool get guarded => guard != null;
 
+  /// Shown from before a console setting changed. Which effect the slot has now
+  /// is still to be read, so nothing is sent to it.
+  final bool kept;
+
   /// How access rules and presets name this slot.
   String get target =>
       controlTarget ?? 'fx/${slot.toString().padLeft(2, '0')}';
@@ -651,6 +655,7 @@ class FxSlot {
       this.guard,
       this.bypass = false,
       this.returnLabel = '',
+      this.kept = false,
       Map<String, double>? params})
       : params = params ?? {};
 }
@@ -816,6 +821,7 @@ class EngineState {
     _hidden = next;
     next.forEach(params.remove);
     next.forEach(knownValues.remove);
+    next.forEach(_kept.remove);
     if (topology.isEmpty) {
       strips = _strips;
     } else {
@@ -909,7 +915,7 @@ class EngineState {
           })(),
     ];
     for (final entry in params.entries.toList()) {
-      _applyStripValues(entry.key, entry.value);
+      _applyStripValues(entry.key, entry.value, again: true);
     }
   }
 
@@ -1171,6 +1177,123 @@ class EngineState {
   bool valueKnown(int ch, String field) =>
       knownValues[ch]?.contains(field == 'muted' ? 'mute' : field) ?? false;
 
+  // A console setting can change anything, so the engine reads all values
+  // again. Those of before stay on the screen until their new one arrives.
+  // What is still in here when everything was read does not exist any more.
+  Map<int, Set<String>> _kept = {};
+  Set<(String, Object)> _keptShared = {};
+  Map<int, FxSlot> _keptFx = {};
+
+  /// The rack as the engine sent it, without values of before.
+  List<FxSlot> _readFx = [];
+
+  /// The masters and groups that have a map of their own.
+  Map<String, Map<Object, Object>> get _sharedValues => {
+    'bus fader': busFaders,
+    'bus mute': busMuted,
+    'subgroup fader': subgroupFaders,
+    'subgroup mute': subgroupMuted,
+    'subgroup member': subgroupAssign,
+    'mute group': muteGroups,
+    'mute group name': muteGroupNames,
+    'mute group member': muteGroupAssign,
+  };
+
+  /// Whether this value is from before a console setting changed.
+  bool valueKept(int ch, String field) =>
+      _kept[ch]?.contains(field == 'muted' ? 'mute' : field) ?? false;
+
+  /// Known, and read since the last console setting. A step over several
+  /// controls, where the engine does not compare each one, needs this.
+  bool valueCurrent(int ch, String field) =>
+      valueKnown(ch, field) && !valueKept(ch, field);
+
+  List<(int, String)> _gone = const [];
+
+  /// The strip values that left the screen since the last call.
+  List<(int, String)> takeGone() {
+    final gone = _gone;
+    _gone = const [];
+    return gone;
+  }
+
+  void _keepValues() {
+    _kept = {
+      for (final MapEntry(:key, :value) in knownValues.entries)
+        key: {...value},
+    };
+    _keptShared = {
+      if (mainFader != null) ('main fader', 0),
+      if (mainMuted != null) ('main mute', 0),
+      for (final MapEntry(key: name, value: values) in _sharedValues.entries)
+        for (final key in values.keys) (name, key),
+    };
+    _keptFx = {for (final slot in fx) slot.slot: slot};
+    _readFx = [];
+  }
+
+  /// Takes the values of before that did not come again off the screen.
+  bool _dropKept() {
+    final changed =
+        _kept.values.any((fields) => fields.isNotEmpty) ||
+        _keptShared.isNotEmpty ||
+        _keptFx.isNotEmpty;
+    final gone = [
+      for (final MapEntry(key: ch, value: fields) in _kept.entries)
+        for (final field in fields) (ch, field),
+    ];
+    _gone = [..._gone, ...gone];
+    for (final (ch, field) in gone) {
+      knownValues[ch]?.remove(field);
+      params[ch]?.remove(field);
+      if (field == 'mute') params[ch]?.remove('muted');
+      if (field == 'solo') {
+        solos.remove(ch);
+        _observedSolos.remove(ch);
+      }
+    }
+    final shared = _sharedValues;
+    for (final (name, key) in _keptShared) {
+      if (name == 'main fader') mainFader = null;
+      if (name == 'main mute') mainMuted = null;
+      shared[name]?.remove(key);
+    }
+    if (_keptFx.isNotEmpty) fx = _readFx;
+    _forgetKept();
+    return changed;
+  }
+
+  void _forgetKept() {
+    _kept = {};
+    _keptShared = {};
+    _keptFx = {};
+    _readFx = [];
+  }
+
+  /// What a slot shows while the rack is read again: the effect of before until
+  /// the engine names the present one, then its values as they come in.
+  FxSlot _shownFx(FxSlot read) {
+    final before = _keptFx[read.slot];
+    if (before == null || read.guarded) return read;
+    final unread = read.type.isEmpty || read.type == '-';
+    if (!unread && read.type != before.type) {
+      _keptFx.remove(read.slot);
+      return read;
+    }
+    return FxSlot(
+      slot: read.slot,
+      type: before.type,
+      on: read.on,
+      level: read.level,
+      returnMeter: read.returnMeter,
+      controlTarget: read.controlTarget,
+      bypass: read.bypass,
+      returnLabel: read.returnLabel,
+      kept: unread,
+      params: {...before.params, ...read.params},
+    );
+  }
+
   void _noteKnown(int ch, Iterable<String> fields) {
     knownValues
         .putIfAbsent(ch, () => {})
@@ -1239,6 +1362,8 @@ class EngineState {
 
   void _resetDesk() {
     _waitingForEpochDriver = false;
+    _forgetKept();
+    _gone = const [];
     session++;
     _nativeSnapshots = null;
     _nativeSnapshotsCaps = null;
@@ -1311,6 +1436,11 @@ class EngineState {
     error = '';
   }
 
+  void _masterRead(String family, int index, Object? fader, Object? mute) {
+    if (fader is num) _keptShared.remove(('$family fader', index));
+    if (mute is bool) _keptShared.remove(('$family mute', index));
+  }
+
   void _clearMasterValues() {
     mainFader = null;
     mainMuted = null;
@@ -1333,8 +1463,19 @@ class EngineState {
     }
   }
 
-  void _applyStripValues(int ch, Map<String, Object> values) {
+  /// [again] when these are the values that are shown already, for new strips.
+  void _applyStripValues(
+    int ch,
+    Map<String, Object> values, {
+    bool again = false,
+  }) {
     _noteKnown(ch, values.keys);
+    if (!again) {
+      final kept = _kept[ch];
+      for (final field in values.keys) {
+        kept?.remove(field == 'muted' ? 'mute' : field);
+      }
+    }
     params.putIfAbsent(ch, () => {}).addAll(values);
     final solo = values['solo'];
     if (solo is bool) {
@@ -1356,6 +1497,7 @@ class EngineState {
       if (strip.key == 'main') {
         if (fader is num) mainFader = fader.toDouble();
         if (mute is bool) mainMuted = mute;
+        if (!again) _masterRead('main', 0, fader, mute);
       }
     }
   }
@@ -1475,26 +1617,15 @@ class EngineState {
       case 'native_controls_invalidated':
         if (e['epoch'] != _syncEpoch) return false;
         nativeProofRevision++;
-        knownValues.clear();
-        params.clear();
         consoleControlNodes.clear();
-        // Guarded controls and routes stay on the screen. The engine sends all
-        // of them again, and it checks every change against its own reading.
+        // Everything stays on the screen. The engine sends all of it again, and
+        // it checks a guarded change against its own reading.
+        _keepValues();
         _destinationsWhole = _destinationsAsked = destinationsWanted = false;
-        fx = [];
-        mainFader = null;
-        mainMuted = null;
-        busFaders.clear();
-        busMuted.clear();
-        subgroupFaders.clear();
-        subgroupMuted.clear();
-        subgroupAssign.clear();
-        muteGroupAssign.clear();
-        muteGroups.clear();
-        muteGroupNames.clear();
-        solos.clear();
         _outputTelemetry.reset();
         return true;
+      case 'native_controls_read':
+        return e['epoch'] == _syncEpoch && _dropKept();
       case 'load_progress':
         loadProgress = LoadProgress.read(e);
         return false;
@@ -1624,7 +1755,7 @@ class EngineState {
             });
           }
           for (final entry in params.entries.toList()) {
-            _applyStripValues(entry.key, entry.value);
+            _applyStripValues(entry.key, entry.value, again: true);
           }
         }
         final mf = e['main_fader'];
@@ -1661,11 +1792,15 @@ class EngineState {
         final ch = (e['ch'] as num?)?.toInt();
         final fields = e['fields'];
         if (ch == null || fields is! List) return false;
+        var changed = false;
         for (final field in fields.whereType<String>()) {
+          // It is read again already, and shown until then.
+          if (valueKept(ch, field)) continue;
           knownValues[ch]?.remove(field);
           params[ch]?.remove(field);
+          changed = true;
         }
-        return true;
+        return changed;
       case 'diagnostics':
         if (e['epoch'] != _syncEpoch || e['driver'] != driver) return false;
         final diagnostics = ProviderDiagnostics.fromFrame(e);
@@ -1973,6 +2108,7 @@ class EngineState {
         final f = e['fader'], m = e['muted'];
         if (f is num) busFaders[b] = f.toDouble();
         if (m is bool) busMuted[b] = m;
+        _masterRead('bus', b, f, m);
         return true;
       case 'subgroup':
         final g = (e['group'] as num?)?.toInt();
@@ -1980,12 +2116,14 @@ class EngineState {
         final f = e['fader'], m = e['muted'];
         if (f is num) subgroupFaders[g] = f.toDouble();
         if (m is bool) subgroupMuted[g] = m;
+        _masterRead('subgroup', g, f, m);
         return true;
       case 'subgroup_assign':
         final ch = (e['ch'] as num?)?.toInt();
         final g = (e['group'] as num?)?.toInt();
         if (ch == null || g == null) return false;
         subgroupAssign['$ch:$g'] = (e['member'] as bool?) ?? false;
+        _keptShared.remove(('subgroup member', '$ch:$g'));
         return true;
       case 'group_mutes':
         final epoch = e['epoch'];
@@ -2019,12 +2157,21 @@ class EngineState {
         final g = e['group'];
         if (g is! int || g < 0 || g >= muteGroupCount) return false;
         final muted = e['muted'];
+        _keptShared.remove(('mute group', g));
         if (muted is! bool) return muteGroups.remove(g) != null;
         if (muteGroups[g] == muted) return false;
         muteGroups[g] = muted;
         return true;
       case 'master':
-        return applyMasterFrame(this, e);
+        if (!applyMasterFrame(this, e)) return false;
+        final [family, ...number] = (e['target'] as String).split('/');
+        _masterRead(
+          family,
+          number.isEmpty ? 0 : int.parse(number.first) - 1,
+          e['fader'],
+          e['muted'],
+        );
+        return true;
       case 'mute_group_name':
         final g = (e['group'] as num?)?.toInt();
         final name = e['name'];
@@ -2032,23 +2179,27 @@ class EngineState {
           return false;
         }
         muteGroupNames[g] = name;
+        _keptShared.remove(('mute group name', g));
         return true;
       case 'mute_group_assign':
         final ch = (e['ch'] as num?)?.toInt();
         final g = (e['group'] as num?)?.toInt();
         if (ch == null || g == null) return false;
         muteGroupAssign['$ch:$g'] = (e['member'] as bool?) ?? false;
+        _keptShared.remove(('mute group member', '$ch:$g'));
         return true;
       case 'main':
         final f = e['fader'], m = e['muted'];
         if (f is num) mainFader = f.toDouble();
         if (m is bool) mainMuted = m;
+        _masterRead('main', 0, f, m);
         return true;
       case 'solo':
         final ch = (e['ch'] as num?)?.toInt();
         final solo = e['soloed'];
         if (ch == null || solo is! bool) return false;
         _noteKnown(ch, ['solo']);
+        _kept[ch]?.remove('solo');
         _observedSolos[ch] = solo;
         if (solo) {
           solos.add(ch);
@@ -2113,7 +2264,7 @@ class EngineState {
         return true;
       case 'fx':
         final raw = (e['slots'] as List?) ?? const [];
-        fx = [
+        _readFx = [
           for (final s in raw)
             if (s is Map)
               FxSlot(
@@ -2137,6 +2288,7 @@ class EngineState {
                     : null,
               ),
         ];
+        fx = _readFx.map(_shownFx).toList();
         return true;
       case 'routing':
         final rows = e.containsKey('destinations')
@@ -2222,6 +2374,7 @@ class EngineState {
         linkState = (e['state'] as String?) ?? linkState;
         mixerSilent = linkState == 'connected' && e['silent'] == true;
         if (linkState != 'connected') {
+          _dropKept();
           loadProgress = null;
           _nativeSnapshots = null;
           if (!connected) _clearMeterSamples();

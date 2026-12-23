@@ -137,6 +137,18 @@ class ConsoleFitText extends StatelessWidget {
           }
         }
       }
+      if (wrap && forms.last.contains(' ')) {
+        // Two lines that end in dots say more than one.
+        final words = forms.last.split(' ')
+          ..sort((a, b) => a.length.compareTo(b.length));
+        for (var at = leastSize; at >= AppDesign.microText; at--) {
+          final style = sized(at, 2);
+          if (_fits(words.last, style, scaler, room) &&
+              _fits('A\nA', style, scaler, room, 2)) {
+            return text(forms.last, at, 2);
+          }
+        }
+      }
       final smallest = _smallest(leastSize, scaler);
       var at = size < leastSize ? size : leastSize;
       while (at > smallest &&

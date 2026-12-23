@@ -64,7 +64,7 @@ mixin _AppStoreInputLink on _AppStoreContext {
       final ch = member.channel;
       if (pair[i] != ch ||
           !engine.strips.any((s) => s.ch == ch && s.key == member.key) ||
-          !engine.valueKnown(ch, 'link') ||
+          !engine.valueCurrent(ch, 'link') ||
           ps.isPending(_maps, ch, 'link') ||
           !accessTargetAllowed(member.key) ||
           linkEditError(member) != null) {

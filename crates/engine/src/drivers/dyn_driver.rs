@@ -65,6 +65,9 @@ pub trait DynDriver: Send + Sync {
     }
     /// Refuse every write of this session until the mixer is confirmed.
     fn hold_writes(&self, _hold: bool) {}
+    /// This device slept, so the mixer may have stopped to report changes. Ask
+    /// for them again now, where that is needed.
+    fn renew_reports(&self) {}
     /// Nobody looks at the meters now, or somebody does again. A provider that
     /// has to renew its meter streams lets them end meanwhile, unless they are
     /// how it notices that the mixer is gone. Called again and again.

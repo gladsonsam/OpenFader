@@ -98,7 +98,7 @@ pub use models::{
 use models::{
     bus_event_key, mute_group_event_key, pv_bool, strip_is_kind, subgroup_event_key,
     CommitDisposition, FxSlotRt, ReadFailures, SyncState, DIRECT_IDENTIFY_TIMEOUT,
-    SCAN_VERIFY_TIMEOUT,
+    LINK_CHECK_PAUSE, LINK_CHECK_TIMEOUT, SCAN_VERIFY_TIMEOUT, SLEPT_AFTER,
 };
 use models::{StoredNamedScene as Scene, StoredShow as Show};
 use poll_lanes::*;
@@ -333,6 +333,10 @@ pub struct Engine {
     fx_cursor: AtomicU64,
     fx_tick: AtomicU64,
     fx_refill_requested: AtomicBool,
+    fx_refilling: AtomicBool,
+    /// The connection whose values are all read again after a console setting
+    /// changed, or 0.
+    reread: AtomicU64,
     sync_state: std::sync::Mutex<SyncState>,
     /// What a joining device gets without asking the mixer. Lock it last.
     known_frames: std::sync::Mutex<known_frames::KnownFrames>,
@@ -348,6 +352,13 @@ pub struct Engine {
     health_strikes: AtomicU8,
     /// The connected mixer has not answered for [`SILENT_AFTER`].
     silent: AtomicBool,
+    /// When the clock was last looked at. Only this clock goes on while the
+    /// device sleeps.
+    awake_at: std::sync::Mutex<std::time::SystemTime>,
+    /// Wakes the link ticker for a check ahead of its next turn.
+    link_check: Arc<Notify>,
+    /// Such a check is under way.
+    checking_link: AtomicBool,
     // Long-lived selector leases must also see a complete interruption
     // between their checks, without changing the connection generation.
     control_recoveries: Arc<AtomicU64>,
@@ -580,12 +591,17 @@ impl Engine {
             fx_cursor: AtomicU64::new(0),
             fx_tick: AtomicU64::new(0),
             fx_refill_requested: AtomicBool::new(false),
+            fx_refilling: AtomicBool::new(false),
+            reread: AtomicU64::new(0),
             sync_state: std::sync::Mutex::new(SyncState::default()),
             known_frames: std::sync::Mutex::default(),
             checking_desk: AtomicBool::new(false),
             repair_dirty: AtomicBool::new(false),
             health_strikes: AtomicU8::new(0),
             silent: AtomicBool::new(false),
+            awake_at: std::sync::Mutex::new(std::time::SystemTime::now()),
+            link_check: Arc::new(Notify::new()),
+            checking_link: AtomicBool::new(false),
             control_recoveries: Arc::default(),
             read_failures: RwLock::new(HashMap::new()),
             offline: RwLock::new(OfflineState::default()),

@@ -34,6 +34,23 @@ class WifiNet {
     return _invoke('prepareConnection', {'host': host});
   }
 
+  static VoidCallback? _changed;
+
+  /// Calls [changed] when this device has another local network or address.
+  /// Android only: elsewhere a lost connection shows it.
+  static void watch(VoidCallback changed) {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    _changed = changed;
+    _ch.setMethodCallHandler((call) async {
+      if (call.method == 'networkChanged') _changed?.call();
+    });
+  }
+
+  /// The next owner may have taken over already.
+  static void unwatch(VoidCallback changed) {
+    if (_changed == changed) _changed = null;
+  }
+
   /// Platform result, or false when the channel is missing or fails.
   static Future<bool> _invoke(String method, [Object? arguments]) async {
     try {

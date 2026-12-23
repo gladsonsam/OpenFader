@@ -2,6 +2,7 @@ part of 'app_store.dart';
 
 abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
   String _processingTargetForAccessBus(String id);
+  int get levelAccessEpoch;
   bool accessFamilyAllowed(AccessFamily family);
   bool accessTargetAllowed(String target);
   bool _mixViewAllowed(String id);
@@ -31,9 +32,13 @@ mixin _AppStoreAccess on _AppStoreContext {
   int _controlAccessEpoch = 0;
   @override
   int get controlAccessEpoch =>
-      _controlAccessEpoch +
-      engine.nativeProofRevision +
-      _outputRelationshipRevision;
+      levelAccessEpoch + engine.nativeProofRevision;
+
+  /// For a level that is being moved. It goes on after a console setting
+  /// changed, as long as it still is the same control.
+  @override
+  int get levelAccessEpoch =>
+      _controlAccessEpoch + _outputRelationshipRevision;
 
   // A recovered driver can retain the same epoch and identical descriptors.
   // Editors opened before loss of control must stay stale after recovery.

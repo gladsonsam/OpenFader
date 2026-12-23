@@ -251,6 +251,7 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
                 '$monitored of $count inputs',
             children: [
               ConsoleKeys(
+                fill: true,
                 children: [
                   ConsoleKey(
                     label: 'All',
@@ -1007,6 +1008,7 @@ class _InputEditorState extends State<_InputEditor> {
                   ),
                 ),
                 ConsoleKeys(
+                  fill: true,
                   children: [
                     if (hasMixerNames)
                       Builder(

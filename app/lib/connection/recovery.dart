@@ -25,6 +25,29 @@ class ConnectionRecovery extends ChangeNotifier {
   bool _exhausted = false;
   bool _disposed = false;
 
+  /// Until when a lost connection is made again without the first delay.
+  Duration? _hurriedUntil;
+  static const _hurry = Duration(seconds: 20);
+
+  bool get hurried => _hurriedUntil != null;
+
+  /// The network or the app is just back, so the session from before is not
+  /// likely to repair itself. All attempts are free again.
+  void hurry() {
+    final now = _clock.elapsed;
+    _hurriedUntil = now + _hurry;
+    if (_target == null) return;
+    if (_running) {
+      // It counts as the first one.
+      _attempt = 1;
+      return;
+    }
+    if (_exhausted || _due != null) _due = now;
+    _attempt = 0;
+    _exhausted = false;
+    if (!_disposed) notifyListeners();
+  }
+
   bool get active => _due != null || _running;
   bool get exhausted => _exhausted;
   String get status => _exhausted
@@ -34,6 +57,11 @@ class ConnectionRecovery extends ChangeNotifier {
           : '';
 
   void cancel() {
+    _hurriedUntil = null;
+    _reset();
+  }
+
+  void _reset() {
     _run++;
     _target = null;
     _due = null;
@@ -61,9 +89,12 @@ class ConnectionRecovery extends ChangeNotifier {
       return;
     }
     if (connected && !busy && !_running && host.isNotEmpty) {
+      if (_hurriedUntil case final until? when _clock.elapsed > until) {
+        _hurriedUntil = null;
+      }
       final target = (driver: driver, host: host);
       if (_target != target || _attempt != 0 || _exhausted || _due != null) {
-        cancel();
+        _reset();
         _target = target;
       }
       return;
@@ -87,9 +118,11 @@ class ConnectionRecovery extends ChangeNotifier {
       }
       return;
     }
-    if (state != 'reconnecting' && _attempt == 0) return;
+    if (state != 'reconnecting' && _attempt == 0 && _due == null) return;
     if (_due == null) {
-      _due = now + Duration(seconds: _delays[_attempt]);
+      _due = hurried && _attempt == 0
+          ? now
+          : now + Duration(seconds: _delays[_attempt]);
       notifyListeners();
     } else if (now >= _due!) {
       _due = null;

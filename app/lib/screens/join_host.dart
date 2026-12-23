@@ -41,6 +41,12 @@ class _JoinHostPageState extends State<JoinHostPage> {
   static const _choiceHeight = AppDesign.controlHeight + AppDesign.spaceLg;
   static const _widest = AppDesign.touchTarget * 9;
 
+  /// Under this the choices are lower, so that the code has room.
+  static const _roomy = AppDesign.touchTarget * 16;
+
+  /// A camera reads a code of this height with the line under it.
+  static const _leastCode = AppDesign.touchTarget * 4 + _CodeLine.height;
+
   JoinHostStore get store => widget.store;
 
   /// The part of the choice that is a mix, or that is channels.
@@ -120,12 +126,18 @@ class _JoinHostPageState extends State<JoinHostPage> {
                   const gap = AppDesign.spaceMd;
                   final room = box.maxHeight - 2 * gap;
                   final beside = box.maxWidth > box.maxHeight;
+                  final locked = _locked();
                   final code = ConsoleSections(
                     children: [
                       Expanded(child: _code()),
-                      _CodeLine(store: store, browser: _browser),
+                      if (store.access != null && store.complete)
+                        _CodeLine(store: store, browser: _browser),
                     ],
                   );
+                  // Without a code only as high as what it says.
+                  Widget panel(double height) => locked != null
+                      ? ConsoleSections(children: [locked])
+                      : SizedBox(height: height, child: code);
                   // Room for the code and the line under it.
                   double around(double side) =>
                       side.floorToDouble() + _CodeLine.height + 1;
@@ -137,8 +149,8 @@ class _JoinHostPageState extends State<JoinHostPage> {
                         spacing: gap,
                         children: [
                           Expanded(
-                            child: SizedBox(
-                              height: math.min(
+                            child: panel(
+                              math.min(
                                 room.floorToDouble(),
                                 around(
                                   math.min(
@@ -147,7 +159,6 @@ class _JoinHostPageState extends State<JoinHostPage> {
                                   ),
                                 ),
                               ),
-                              child: code,
                             ),
                           ),
                           Expanded(child: _choices(context)),
@@ -155,21 +166,38 @@ class _JoinHostPageState extends State<JoinHostPage> {
                       ),
                     );
                   }
-                  return SingleChildScrollView(
-                    padding: const EdgeInsets.all(gap),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: gap,
-                      children: [
-                        SizedBox(
-                          height: around(
-                            math.min(box.maxWidth - 2 * gap, room * .55),
+                  // The code gets what is left under the choices, so they
+                  // stay where they are.
+                  return CustomScrollView(
+                    slivers: [
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(gap, gap, gap, 0),
+                        sliver: SliverToBoxAdapter(
+                          child: _choices(
+                            context,
+                            tight: box.maxHeight < _roomy,
                           ),
-                          child: code,
                         ),
-                        _choices(context),
-                      ],
-                    ),
+                      ),
+                      SliverLayoutBuilder(
+                        builder: (context, sliver) => SliverPadding(
+                          padding: const EdgeInsets.all(gap),
+                          sliver: SliverToBoxAdapter(
+                            child: panel(
+                              math.max(
+                                _leastCode,
+                                math.min(
+                                  sliver.viewportMainAxisExtent -
+                                      sliver.precedingScrollExtent -
+                                      2 * gap,
+                                  around(box.maxWidth - 2 * gap),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   );
                 },
               ),
@@ -183,17 +211,16 @@ class _JoinHostPageState extends State<JoinHostPage> {
   /// What the code on the page holds.
   String? get _shown => _browser ? store.webLink : store.link?.toString();
 
-  Widget _code() {
-    if (store.access == null) {
-      return _Empty(
-        icon: Icons.qr_code_2,
-        label: store.error ?? 'Making a code',
-      );
-    }
+  /// What has to be allowed before there is a code, or null.
+  Widget? _locked() {
+    if (store.access == null) return null;
     if (_browser && store.webAddress == null) {
       return _Empty(
         icon: Icons.language,
-        label: store.error ?? store.webReason,
+        label:
+            store.error ??
+            store.webReason ??
+            'Opens the mixer in a browser on this network',
         action: store.webReason != null ? null : 'Start web access',
         onAction: store.busy ? null : store.startWebAccess,
       );
@@ -201,9 +228,19 @@ class _JoinHostPageState extends State<JoinHostPage> {
     if (!_browser && !store.appAccess) {
       return _Empty(
         icon: Icons.phonelink_lock,
-        label: store.error,
+        label: store.error ?? 'Lets devices on this network join',
         action: 'Allow other devices',
         onAction: store.busy ? null : store.startAppAccess,
+      );
+    }
+    return null;
+  }
+
+  Widget _code() {
+    if (store.access == null) {
+      return _Empty(
+        icon: Icons.qr_code_2,
+        label: store.error ?? 'Making a code',
       );
     }
     if (!store.complete) {
@@ -232,7 +269,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
   /// Whether this computer can also be joined from a browser.
   bool get _web => _browser || store.access == null || store.webReason == null;
 
-  Widget _choices(BuildContext context) {
+  Widget _choices(BuildContext context, {bool tight = false}) {
     final p = ConsolePalette.of(context);
     final targets = store.access?.targets ?? const <RemoteControlTarget>[];
     final musician = store.role == RemoteRole.musician;
@@ -249,22 +286,29 @@ class _JoinHostPageState extends State<JoinHostPage> {
           on: on,
           outlined: true,
           horizontalPadding: AppDesign.spaceSm,
-          height: _choiceHeight,
+          height: tight ? AppDesign.touchTarget : _choiceHeight,
           onPressed: onTap,
-          glyph: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            spacing: AppDesign.spaceXs,
-            children: [
-              Icon(icon, size: AppDesign.iconSize),
-              ConsoleFitText(
-                [label],
-                style: AppDesign.type(AppDesign.body, weight: FontWeight.w600),
-              ),
-            ],
-          ),
+          glyph: tight
+              ? null
+              : Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  spacing: AppDesign.spaceXs,
+                  children: [
+                    Icon(icon, size: AppDesign.iconSize),
+                    ConsoleFitText(
+                      [label],
+                      style: AppDesign.type(
+                        AppDesign.body,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
         );
-    Widget note(IconData icon, String text) => SizedBox(
-      height: ConsoleSectionRow.heightOf(context),
+    Widget note(IconData icon, String text, {bool low = false}) => SizedBox(
+      height: low
+          ? AppDesign.touchTarget - AppDesign.spaceLg
+          : ConsoleSectionRow.heightOf(context),
       child: Row(
         spacing: AppDesign.spaceSm,
         children: [
@@ -306,6 +350,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
             children: [
               ConsoleKeys(
                 columns: 2,
+                fill: true,
                 children: [
                   big('App', Icons.phone_android, !_browser, () {
                     setState(() => _browser = false);
@@ -325,6 +370,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
           children: [
             ConsoleKeys(
               columns: roles.where((role) => role.$3).length,
+              fill: true,
               children: [
                 for (final (role, icon, offered) in roles)
                   if (offered)
@@ -398,10 +444,12 @@ class _JoinHostPageState extends State<JoinHostPage> {
                   ? note(
                       Icons.lock_outline,
                       'Other new devices will start read only',
+                      low: tight,
                     )
                   : note(
                       Icons.lock_open_outlined,
                       'Other new devices keep full access',
+                      low: tight,
                     ),
           ],
         ),
@@ -657,6 +705,7 @@ class _Empty extends StatelessWidget {
     return Padding(
       padding: AppDesign.panelPadding,
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         spacing: AppDesign.spaceMd,
         children: [

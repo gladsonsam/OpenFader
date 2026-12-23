@@ -95,7 +95,7 @@ mixin _AppStoreGainFaders
     final meta = parameterPresentation(engine.parameterMetadata['gain'], (id) {
       if (!engine.valueKnown(ch, id) ||
           ps.isPending(_maps, ch, id) ||
-          _presetVerifiedFields[ch]?.contains(id) != true) {
+          !_verifiedForGuard(ch, id)) {
         return null;
       }
       final value = _maps.confirmed[ch]?[id];

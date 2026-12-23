@@ -741,6 +741,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                     : _load(context, browse: true),
         ),
         ConsoleKeys(
+          fill: true,
           children: [
             ConsoleKey(
               label: busy ? 'Cancel' : 'Refresh',

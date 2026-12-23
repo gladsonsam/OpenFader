@@ -9,12 +9,10 @@ abstract interface class _AppStorePollContract {
 }
 
 mixin _AppStorePoll on _AppStoreContext {
-  /// Engine wall-clock (ms) of the last poll batch carrying any engine
-  /// frames (control or meters). Meters stream at ~20 Hz on a live link,
-  /// so staleness here is a reliable dead-link signal for resume verdicts.
   int? _hostSession;
-  double _lastTrafficMs = 0;
-  double get lastTrafficMs => _lastTrafficMs;
+
+  /// Counts the connections to a host. Null without a host.
+  int? get hostConnection => _hostSession;
 
   // ------------------------------------------------------------------
   // Single shared 80 ms ticker target (driven ONLY by the AppShell loop).
@@ -263,7 +261,6 @@ mixin _AppStorePoll on _AppStoreContext {
       dirty = true;
     }
     var controlsTouched = false, allTouched = false, channelRead = false;
-    if (frames.isNotEmpty) _lastTrafficMs = _nowMs();
     for (final f in frames) {
       try {
         if (f is BinaryFrame) {
@@ -375,7 +372,17 @@ mixin _AppStorePoll on _AppStoreContext {
         if (controlOnly && _isFirstReading(e)) channelRead = true;
         final previousMixerName = engine.linkName;
         final previousPolicy = engine.clientPolicy;
+        if (e['type'] == 'native_controls_invalidated' &&
+            e['epoch'] == engine.syncEpoch) {
+          _beforeReread();
+        }
         var frameDirty = engine.applyFrame(e);
+        for (final (ch, field) in engine.takeGone()) {
+          _maps.confirmed[ch]?.remove(field);
+          _presetVerifiedFields[ch]?.remove(field);
+          if (field == 'fader') _confirmedFader.remove(ch);
+          if (field == 'mute') _confirmedMute.remove(ch);
+        }
         if (engine.destinationsWanted) {
           engine.destinationsWanted = false;
           _send(Cmds.wholeDestinations());
@@ -386,13 +393,11 @@ mixin _AppStorePoll on _AppStoreContext {
           _interruptAssignmentEdit(reason);
           _failNameEdits(reason);
           _coalescer.clear();
-          _maps.confirmed.clear();
-          _maps.pending.clear();
+          // A fader under a finger stays there. Its level was sent above.
+          _maps.pending.removeWhere((key, _) => !_levelEdit.hasMatch(key));
           _forgetSent();
           _presetVerifiedFields.clear();
           _forgetReviewed();
-          _confirmedFader.clear();
-          _confirmedMute.clear();
         }
         if (transport is SessionEngineApi &&
             e['type'] == 'hello' && frameDirty) {
@@ -572,7 +577,6 @@ mixin _AppStorePoll on _AppStoreContext {
   void applyBinaryFrame(Uint8List bytes, {bool synchronize = true}) {
     final f = parseBinary(bytes);
     if (f == null) return;
-    _lastTrafficMs = _nowMs();
     engine.applyBinary(f);
     // Meter/GR/tap frames do not change topology or derived control lists.
     // During a drain, publish only the final batch snapshot so every frame
@@ -643,6 +647,25 @@ mixin _AppStorePoll on _AppStoreContext {
     }
   }
 
+  static final _levelLane = RegExp(
+    r'^(?:(?:master_)?(?:fader|mute):|param:\d+:send[1-9]\d*_level$)',
+  );
+  static final _levelEdit = RegExp(r'^\d+:(?:fader|mute|send[1-9]\d*_level)$');
+
+  /// A console setting changed, and all values are read again. The levels and
+  /// mutes that were set until now still go out: each is one value that does
+  /// not build on another one.
+  void _beforeReread() {
+    _coalescer.flushWhere(_levelLane.hasMatch);
+    _verifiedBefore = {
+      for (final MapEntry(key: ch, value: known) in engine.knownValues.entries)
+        ch: {
+          for (final field in known)
+            if (_verifiedForGuard(ch, field)) field,
+        },
+    };
+  }
+
   void _confirmEcho(Map<String, dynamic> e) {
     switch (e['type']) {
       case 'param_invalidated':
@@ -650,6 +673,7 @@ mixin _AppStorePoll on _AppStoreContext {
         final fields = e['fields'];
         if (ch == null || fields is! List) return;
         for (final field in fields.whereType<String>()) {
+          if (engine.valueKept(ch, field)) continue;
           _maps.confirmed[ch]?.remove(field);
           _maps.pending.remove(ps.pendingKey(ch, field));
           _presetVerifiedFields[ch]?.remove(field);

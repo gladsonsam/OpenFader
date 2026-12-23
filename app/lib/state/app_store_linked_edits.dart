@@ -109,7 +109,7 @@ extension _LinkedEdits on _AppStoreContext {
                 value is num && value.isFinite ||
                 id == 'name' && value is String) ||
             !engine.valueKnown(member, id) ||
-            _presetVerifiedFields[member]?.contains(id) != true ||
+            !_verifiedForGuard(member, id) ||
             ps.isPending(_maps, member, id)) {
           return null;
         }
