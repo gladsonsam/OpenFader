@@ -211,24 +211,20 @@ class _LocalEditorState extends State<_LocalEditor> {
             ),
           ),
           if (warning != null) ConsolePanelNote(warning, tone: ConsoleTextTone.warning),
-          ConsoleSectionRow(
-            height: AppDesign.controlHeight,
+          ConsolePanelKeys(
             children: [
               if (widget.target != null)
-                Expanded(
-                  child: ConsoleKey(
+                ConsoleKey(
                     label: 'Delete',
-                    section: true,
+                    expand: true,
                     height: AppDesign.controlHeight,
                     foreground: colors.readable(colors.mute),
                     onPressed: saving ? null : () => _save(remove: true),
                   ),
-                ),
               // Always there, so the keys keep their places.
-              Expanded(
-                child: ConsoleKey(
+              ConsoleKey(
                   label: 'Thresholds',
-                  section: true,
+                  expand: true,
                   height: AppDesign.controlHeight,
                   onPressed: !saving && chosen.length >= 2 && changed.isEmpty && reason == null
                       ? () => widget.thresholds(selectedKeys)
@@ -241,11 +237,9 @@ class _LocalEditorState extends State<_LocalEditor> {
                       ? 'Clear the changed inputs first'
                       : reason,
                 ),
-              ),
-              Expanded(
-                child: ConsoleKey(
+              ConsoleKey(
                   label: 'Save',
-                  section: true,
+                  expand: true,
                   height: AppDesign.controlHeight,
                   onPressed: valid && !saving ? _save : null,
                   unavailableReason: saving
@@ -258,7 +252,6 @@ class _LocalEditorState extends State<_LocalEditor> {
                       ? 'Clear the changed inputs first'
                       : 'A chosen input is not available',
                 ),
-              ),
             ],
           ),
         ],

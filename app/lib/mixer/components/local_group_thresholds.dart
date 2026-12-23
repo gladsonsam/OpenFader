@@ -198,13 +198,13 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
             nudge(1),
           ],
         ),
-        ConsoleKey(
+        ConsolePanelKeys(children: [ConsoleKey(
           key: ValueKey((shown, change)),
           label: change == 0 ? 'Adjust threshold' : 'Apply ${_change(change)}',
-          section: true,
+          expand: true,
           height: AppDesign.controlHeight,
           onPressed: enabled ? () => _apply(shown, change) : null,
-        ),
+        )]),
       ],
     );
   }

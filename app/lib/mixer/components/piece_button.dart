@@ -87,6 +87,35 @@ class _PieceButtonDialogState extends State<_PieceButtonDialog> {
     );
   }
 
+  Widget _choice({
+    required String label,
+    required String value,
+    required List<(String, String)> options,
+    required ValueChanged<String> onChanged,
+  }) => Row(
+    children: [
+      SizedBox(
+        width: _nameWidth,
+        child: ConsoleText(
+          label,
+          tone: ConsoleTextTone.muted,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+      Expanded(
+        child: ConsoleSelect<String>(
+          label: label,
+          expand: true,
+          maxWidth: double.infinity,
+          value: value,
+          options: options,
+          onChanged: onChanged,
+        ),
+      ),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final names = {
@@ -106,7 +135,7 @@ class _PieceButtonDialogState extends State<_PieceButtonDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: AppDesign.spaceSm,
+          spacing: AppDesign.spaceMd,
           children: [
             TextField(
               controller: _name,
@@ -117,11 +146,11 @@ class _PieceButtonDialogState extends State<_PieceButtonDialog> {
               ),
               onChanged: (_) => setState(() {}),
             ),
-            ConsoleSections(
+            ConsoleGroup(
+              title: 'What it does',
               children: [
-                ConsoleSelectRow<String>(
+                _choice(
                   label: 'Opens mix',
-                  labelWidth: _nameWidth,
                   value: _mix,
                   options: [
                     for (final MapEntry(:key, :value) in mixes.entries)
@@ -134,9 +163,8 @@ class _PieceButtonDialogState extends State<_PieceButtonDialog> {
                     }
                   }),
                 ),
-                ConsoleSelectRow<String>(
+                _choice(
                   label: 'Selects channel',
-                  labelWidth: _nameWidth,
                   value: _strip,
                   options: [
                     ('', 'None'),
@@ -147,12 +175,19 @@ class _PieceButtonDialogState extends State<_PieceButtonDialog> {
                 ),
               ],
             ),
-            LayerStepEditor(
-              main: mixes['main']?.name ?? 'Main',
-              menu: _menu,
-              steps: _steps,
-              names: names,
-              onChanged: (steps) => setState(() => _steps = steps),
+            ConsoleSections(
+              children: [
+                Padding(
+                  padding: AppDesign.panelPadding,
+                  child: LayerStepEditor(
+                    main: mixes['main']?.name ?? 'Main',
+                    menu: _menu,
+                    steps: _steps,
+                    names: names,
+                    onChanged: (steps) => setState(() => _steps = steps),
+                  ),
+                ),
+              ],
             ),
           ],
         ),

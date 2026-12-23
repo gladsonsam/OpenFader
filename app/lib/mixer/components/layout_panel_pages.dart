@@ -13,30 +13,83 @@ class _PagesTab extends StatelessWidget {
   static const _keyHeight = AppDesign.controlHeight + AppDesign.spaceSm;
 
   Future<void> _add(BuildContext anchor) async {
-    final action = await showAnchoredMenu<VoidCallback>(anchor, [
-      if (edit.canBuild)
-        PopupMenuItem(
-          value: edit.buildPage,
-          child: const Text('Build your own'),
-        ),
-      if (edit.canBuild && controller.pageLayout == null)
-        PopupMenuItem(
-          value: () => edit.buildPage(strips: true),
-          child: const Text('Build from this page'),
-        ),
-      PopupMenuItem(
-        value: () => edit.addPage(),
-        child: const Text('Row of strips'),
-      ),
-      PopupMenuItem(value: edit.copyPage, child: const Text('Copy this page')),
-      const PopupMenuDivider(),
-      for (final template in MixerLayerTemplate.all)
-        PopupMenuItem(
-          value: () => edit.addPage(template),
-          child: Text('${template.name}, by channel name'),
-        ),
-    ]);
-    action?.call();
+    final action = await showAnchoredPopover<VoidCallback>(anchor, (popup) {
+      Widget tile(
+        String label,
+        String caption,
+        Widget child,
+        VoidCallback run,
+      ) => _Tile(
+        label: label,
+        caption: caption,
+        height: _tallTile,
+        onTap: () => Navigator.pop(popup, run),
+        child: child,
+      );
+      Widget icon(IconData icon) => Icon(icon, size: AppDesign.space2xl);
+      return SingleChildScrollView(
+        primary: false,
+        padding: const EdgeInsets.all(AppDesign.spaceSm),
+        child: _Groups([
+          _Group(
+            'New page',
+            children: [
+              _Tiles(
+                least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
+                children: [
+                  if (edit.canBuild)
+                    tile(
+                      'Build your own',
+                      'Your own',
+                      icon(Icons.dashboard_customize_outlined),
+                      edit.buildPage,
+                    ),
+                  if (edit.canBuild && controller.pageLayout == null)
+                    tile(
+                      'Build from this page',
+                      'From this page',
+                      icon(Icons.dashboard_outlined),
+                      () => edit.buildPage(strips: true),
+                    ),
+                  tile(
+                    'Row of strips',
+                    'Row of strips',
+                    icon(Icons.view_column_outlined),
+                    () => edit.addPage(),
+                  ),
+                  tile(
+                    'Copy this page',
+                    'Copy',
+                    icon(Icons.copy_outlined),
+                    edit.copyPage,
+                  ),
+                ],
+              ),
+            ],
+          ),
+          _Group(
+            'By channel name',
+            children: [
+              ConsoleKeys(
+                columns: 2,
+                children: [
+                  for (final template in MixerLayerTemplate.all)
+                    ConsoleKey(
+                      expand: true,
+                      horizontalPadding: AppDesign.spaceSm,
+                      label: template.name,
+                      semanticLabel: '${template.name}, by channel name',
+                      onPressed: () =>
+                          Navigator.pop(popup, () => edit.addPage(template)),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ]),
+      );
+    });
+    if (edit.active) action?.call();
   }
 
   Future<void> _more(BuildContext anchor, BuildContext context) async {
