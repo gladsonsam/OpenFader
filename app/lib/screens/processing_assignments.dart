@@ -168,7 +168,10 @@ class _InputAssignments extends StatelessWidget {
         const SizedBox(height: 12),
         _AutomixWeight(store: store, onFocus: onFocus),
       ],
-      if (store.paramApplies('provider:automix_gain')) ...[
+      // Says nothing without the controls it belongs to.
+      if (store.paramApplies('provider:automix_gain') &&
+          (store.paramApplies('automix_group') ||
+              store.paramApplies('automix_weight'))) ...[
         const SizedBox(height: 12),
         _AutomixGainMeter(store: store, onFocus: onFocus),
       ],

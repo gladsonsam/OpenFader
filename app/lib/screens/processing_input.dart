@@ -453,7 +453,6 @@ class _InputTab extends StatelessWidget {
         store.supports('automix_group') ||
         store.paramApplies('automix_group') ||
         store.paramApplies('automix_weight') ||
-        store.paramApplies('provider:automix_gain') ||
         store.paramApplies('lr_assign') ||
         store.subgroupCount > 0 ||
         store.dcaCount > 0 ||
