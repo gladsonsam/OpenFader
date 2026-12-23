@@ -29,7 +29,7 @@ pub mod soundcheck;
 pub mod source;
 pub(crate) use catalogue::capabilities;
 pub use processors::validate_complete_native_processor_snapshot;
-pub use routing::ROUTING_GROUPS;
+pub use routing::{side_names, ROUTING_GROUPS};
 
 use lifecycle::Link;
 use openfader_core::ParamUpdate;

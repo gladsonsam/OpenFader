@@ -1495,10 +1495,7 @@ class EngineState {
           final shared = plane is Map ? plane['source_groups'] : null;
           if (shared is! List || shared.isEmpty) continue;
           for (final destination in plane['destinations'] as List? ?? const []) {
-            if (destination is Map &&
-                (destination['source_groups'] as List?)?.isEmpty != false) {
-              destination['source_groups'] = shared;
-            }
+            if (destination is Map) destination['source_groups'] = shared;
           }
         }
         final types = e['fx'] is Map ? (e['fx'] as Map)['types'] : null;

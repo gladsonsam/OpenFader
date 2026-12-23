@@ -1332,7 +1332,8 @@ pub struct RoutingPlaneCaps {
     /// Every destination takes the same sources. Clients get them once.
     #[serde(skip)]
     pub shared_sources: bool,
-    /// The sources of destinations that name none themselves.
+    /// The sources of every destination. They replace the ones a destination
+    /// names itself, which older clients read.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_groups: Vec<RoutingGroupCaps>,
 }

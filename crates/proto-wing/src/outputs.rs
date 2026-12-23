@@ -48,15 +48,8 @@ pub(crate) const PARTS: usize = GROUPS.len();
 const GROUP_TRIES: usize = 2;
 const READS_AT_ONCE: usize = 8;
 
-/// Source groups that count left and right on their own, and groups that only
-/// an output can play.
-const OUTPUT_SOURCES: &[(&str, &str, u8)] = &[
-    ("BUS", "Bus", 32),
-    ("MAIN", "Main", 8),
-    ("MTX", "Matrix", 16),
-    ("SEND", "FX send", 32),
-    ("MON", "Monitor", 4),
-];
+/// Source groups that only an output can play.
+const OUTPUT_SOURCES: &[(&str, &str, u8)] = &[("SEND", "FX send", 32), ("MON", "Monitor", 4)];
 
 #[derive(Default)]
 struct Known {
@@ -130,7 +123,6 @@ impl WingDriver {
     /// Source groups an output can play on the connected model.
     pub fn output_sources(&self) -> Vec<(&'static str, &'static str, u8)> {
         let mut sources = self.source_groups();
-        sources.retain(|(key, ..)| !OUTPUT_SOURCES.iter().any(|(own, ..)| own == key));
         sources.extend(OUTPUT_SOURCES);
         sources
     }

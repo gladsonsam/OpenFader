@@ -118,18 +118,22 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     }
     fn routing_param_ids(&self) -> &'static [&'static str] { &["source_select"] }
     fn routing_planes(&self) -> Vec<crate::protocol::RoutingPlaneCaps> {
+        let named = |mut groups: Vec<crate::protocol::RoutingGroupCaps>| {
+            for group in &mut groups {
+                group.options = openfader_proto_wing::side_names(&group.key, &group.label, group.count);
+            }
+            groups
+        };
         let mut planes = crate::drivers::routing::input_planes(self);
+        for plane in &mut planes {
+            plane.source_groups = plane.destinations.first().map_or_else(Vec::new, |d| named(d.source_groups.clone()));
+        }
         let outputs = crate::drivers::routing::output_planes(self.output_planes());
         planes.extend(outputs.into_iter().map(|mut plane| {
             // Every output of a group can play the same sources.
             plane.shared_sources = true;
-            for group in plane.destinations.iter_mut().flat_map(|d| &mut d.source_groups) {
-                // Left and right of these have a number each.
-                if matches!(group.key.as_str(), "BUS" | "MAIN" | "MTX") {
-                    group.options = (0..group.count)
-                        .map(|n| format!("{} {} {}", group.label, n / 2 + 1, ["L", "R"][n % 2]))
-                        .collect();
-                }
+            for destination in &mut plane.destinations {
+                destination.source_groups = named(std::mem::take(&mut destination.source_groups));
             }
             plane
         }));
