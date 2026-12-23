@@ -93,57 +93,62 @@ class _PiecesTabState extends State<_PiecesTab> {
       for (final channel in controller.pageOptions)
         if (controller.hasPiece(_new(kind, strip: channel.key))) channel,
     ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (kind == PieceKind.meter)
-          _source(
-            _new(PieceKind.meters),
-            (add) => _Tile(
-              label:
-                  '${meters == null ? 'Add' : 'Remove'} '
-                  'the meters of all channels',
-              caption: 'All channels',
-              height: _tallTile,
-              selected: meters != null,
-              onTap: meters == null ? add : () => edit.putPiece(meters, null),
-              child: const SizedBox(
-                width: AppDesign.touchTarget * 2,
-                height: AppDesign.spaceXl,
-                child: PiecePicture(PieceKind.meters),
+    return _Groups([
+      if (kind == PieceKind.meter)
+        _Group(
+          'Together',
+          children: [
+            _source(
+              _new(PieceKind.meters),
+              (add) => _Tile(
+                label:
+                    '${meters == null ? 'Add' : 'Remove'} '
+                    'the meters of all channels',
+                caption: 'All channels',
+                height: _tallTile,
+                selected: meters != null,
+                onTap: meters == null ? add : () => edit.putPiece(meters, null),
+                child: const SizedBox(
+                  width: AppDesign.touchTarget * 2,
+                  height: AppDesign.spaceXl,
+                  child: PiecePicture(PieceKind.meters),
+                ),
               ),
             ),
-          ),
-        for (final group in StripKind.values)
-          if ([
-                for (final channel in options)
-                  if (controller.stripKind(channel) == group) channel,
-              ]
-              case final channels when channels.isNotEmpty) ...[
-            _Heading(group.label),
-            _Tiles(
-              least: _least,
-              children: [
-                for (final channel in channels)
-                  _source(_new(kind, strip: channel.key), (add) {
-                    final there = here[channel.key];
-                    return _ChannelTile(
-                      channel,
-                      label:
-                          '${there == null ? 'Add' : 'Remove'} '
-                          '${channel.name} ${kind.label.toLowerCase()}',
-                      icon: there == null ? null : Icons.check,
-                      selected: there != null,
-                      onTap: there == null
-                          ? add
-                          : () => edit.putPiece(there, null),
-                    );
-                  }),
-              ],
-            ),
           ],
-      ],
-    );
+        ),
+      for (final group in StripKind.values)
+        if ([
+              for (final channel in options)
+                if (controller.stripKind(channel) == group) channel,
+            ]
+            case final channels when channels.isNotEmpty)
+          _Group(
+            group.label,
+            children: [
+              _Tiles(
+                least: _least,
+                children: [
+                  for (final channel in channels)
+                    _source(_new(kind, strip: channel.key), (add) {
+                      final there = here[channel.key];
+                      return _ChannelTile(
+                        channel,
+                        label:
+                            '${there == null ? 'Add' : 'Remove'} '
+                            '${channel.name} ${kind.label.toLowerCase()}',
+                        icon: there == null ? null : Icons.check,
+                        selected: there != null,
+                        onTap: there == null
+                            ? add
+                            : () => edit.putPiece(there, null),
+                      );
+                    }),
+                ],
+              ),
+            ],
+          ),
+    ]);
   }
 
   /// Tap the channels, then put their fader on the page.
@@ -167,46 +172,50 @@ class _PiecesTabState extends State<_PiecesTab> {
         child: PiecePicture(PieceKind.group),
       ),
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: AppDesign.spaceXs),
-        if (members.isEmpty)
-          add(null)
-        else
-          _source(
-            _new(PieceKind.group, members: List.unmodifiable(members)),
-            (put) => add(() {
-              put();
-              setState(_members.clear);
-            }),
-          ),
-        for (final group in StripKind.values)
-          if ([
-                for (final channel in channels)
-                  if (controller.stripKind(channel) == group) channel,
-              ]
-              case final channels when channels.isNotEmpty) ...[
-            _Heading(group.label),
-            _Tiles(
-              least: _least,
-              children: [
-                for (final channel in channels)
-                  _ChannelTile(
-                    channel,
-                    selected: members.contains(channel.key),
-                    onTap: () => setState(() {
-                      if (!_members.remove(channel.key) &&
-                          members.length < PageLayout.maxActions) {
-                        _members.add(channel.key);
-                      }
-                    }),
-                  ),
-              ],
+    return _Groups([
+      _Group(
+        'Choose channels, then add',
+        children: [
+          if (members.isEmpty)
+            add(null)
+          else
+            _source(
+              _new(PieceKind.group, members: List.unmodifiable(members)),
+              (put) => add(() {
+                put();
+                setState(_members.clear);
+              }),
             ),
-          ],
-      ],
-    );
+        ],
+      ),
+      for (final group in StripKind.values)
+        if ([
+              for (final channel in channels)
+                if (controller.stripKind(channel) == group) channel,
+            ]
+            case final channels when channels.isNotEmpty)
+          _Group(
+            group.label,
+            children: [
+              _Tiles(
+                least: _least,
+                children: [
+                  for (final channel in channels)
+                    _ChannelTile(
+                      channel,
+                      selected: members.contains(channel.key),
+                      onTap: () => setState(() {
+                        if (!_members.remove(channel.key) &&
+                            members.length < PageLayout.maxActions) {
+                          _members.add(channel.key);
+                        }
+                      }),
+                    ),
+                ],
+              ),
+            ],
+          ),
+    ]);
   }
 
   Widget _button(ButtonAction action, {Color? foot}) {
@@ -259,113 +268,116 @@ class _PiecesTabState extends State<_PiecesTab> {
       (group) => group.$2.first.kind == ButtonKind.muteGroup,
     );
     List<Widget> section(String label, List<Widget> tiles) => [
-      if (tiles.isNotEmpty) ...[
-        _Heading(label),
-        _Tiles(least: _least, children: tiles),
-      ],
+      if (tiles.isNotEmpty)
+        _Group(
+          label,
+          children: [_Tiles(least: _least, children: tiles)],
+        ),
     ];
     List<Widget> keys((String, List<ButtonAction>) group) =>
         section(group.$1, [for (final action in group.$2) _button(action)]);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final group in mutes) ...keys(group),
-        for (final (label, kind) in const [
-          ('Mute', ButtonKind.mute),
-          ('Solo', ButtonKind.solo),
-        ])
-          ...section(label, [
-            for (final channel in channels)
-              if (edit.hasRow(
-                channel,
-                kind == ButtonKind.mute ? StripElement.mute : StripElement.solo,
-              ))
-                _button(
-                  ButtonAction(kind, channel.key, channel.name),
-                  foot: mixerTapeColor(palette, channel),
-                ),
-            if (kind == ButtonKind.mute || controller.store.showMasterSolo)
+    return _Groups([
+      for (final group in mutes) ...keys(group),
+      for (final (label, kind) in const [
+        ('Mute', ButtonKind.mute),
+        ('Solo', ButtonKind.solo),
+      ])
+        ...section(label, [
+          for (final channel in channels)
+            if (edit.hasRow(
+              channel,
+              kind == ButtonKind.mute ? StripElement.mute : StripElement.solo,
+            ))
               _button(
-                ButtonAction(kind, main, controller.master.name),
-                foot: palette.bus,
+                ButtonAction(kind, channel.key, channel.name),
+                foot: mixerTapeColor(palette, channel),
               ),
-          ]),
-        for (final group in groups)
-          if (!mutes.contains(group)) ...keys(group),
-        if (_setsLevels)
-          ...section('Levels', [
-            _Tile(
-              label: 'Add a button that sets levels',
-              caption: 'Set levels',
-              height: _tallTile,
-              onTap: () => unawaited(_levels()),
-              child: const Icon(Icons.playlist_play, size: AppDesign.iconSize),
+          if (kind == ButtonKind.mute || controller.store.showMasterSolo)
+            _button(
+              ButtonAction(kind, main, controller.master.name),
+              foot: palette.bus,
             ),
-          ]),
-      ],
-    );
+        ]),
+      for (final group in groups)
+        if (!mutes.contains(group)) ...keys(group),
+      if (_setsLevels)
+        ...section('Levels', [
+          _Tile(
+            label: 'Add a button that sets levels',
+            caption: 'Set levels',
+            height: _tallTile,
+            onTap: () => unawaited(_levels()),
+            child: const Icon(Icons.playlist_play, size: AppDesign.iconSize),
+          ),
+        ]),
+    ]);
   }
 
   @override
   Widget build(BuildContext context) {
     final layout = controller.pageLayout;
     final kind = edit.pieceKind;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (edit.differedAtStart) _OtherMixers(controller),
-        const SizedBox(height: AppDesign.spaceXs),
-        Row(
-          spacing: AppDesign.spaceXs,
-          children: [
-            for (final option in [
-              ...channelPieces,
-              PieceKind.group,
-              PieceKind.button,
-            ])
-              Expanded(
-                child: _Tile(
-                  label: option.label,
-                  caption: option.label,
-                  height: AppDesign.controlHeight + AppDesign.spaceXl,
-                  selected: option == kind,
-                  onTap: () => setState(() => edit.pieceKind = option),
-                  child: SizedBox.square(
-                    dimension: AppDesign.space2xl,
-                    child: PiecePicture(option),
+    return _Groups([
+      if (edit.differedAtStart && edit.otherArrangements.isNotEmpty)
+        _OtherMixers(controller),
+      _Group(
+        'What to add',
+        children: [
+          Row(
+            spacing: AppDesign.spaceXs,
+            children: [
+              for (final option in [
+                ...channelPieces,
+                PieceKind.group,
+                PieceKind.button,
+              ])
+                Expanded(
+                  child: _Tile(
+                    label: option.label,
+                    caption: option.label,
+                    height: AppDesign.controlHeight + AppDesign.spaceXl,
+                    selected: option == kind,
+                    onTap: () => setState(() => edit.pieceKind = option),
+                    child: SizedBox.square(
+                      dimension: AppDesign.space2xl,
+                      child: PiecePicture(option),
+                    ),
                   ),
                 ),
-              ),
-          ],
-        ),
-        switch (kind) {
-          PieceKind.button => _buttons(),
-          PieceKind.group => _group(),
-          _ => _channels(kind),
-        },
-        if (layout != null) ...[
-          const _Heading('Beside the page'),
-          _Tiles(
-            least: _least,
-            children: [
-              _Tile(
-                label: 'Main strip',
-                caption: 'Main',
-                on: layout.main,
-                foot: ConsolePalette.of(context).bus,
-                height: _tallTile,
-                onTap: () => edit.putPieces(
-                  layout.withTiles(layout.tiles, main: !layout.main),
-                ),
-                child: const SizedBox.square(
-                  dimension: AppDesign.space2xl,
-                  child: PiecePicture(PieceKind.strip),
-                ),
-              ),
             ],
           ),
         ],
-      ],
-    );
+      ),
+      switch (kind) {
+        PieceKind.button => _buttons(),
+        PieceKind.group => _group(),
+        _ => _channels(kind),
+      },
+      if (layout != null)
+        _Group(
+          'Beside the page',
+          children: [
+            _Tiles(
+              least: _least,
+              children: [
+                _Tile(
+                  label: 'Main strip',
+                  caption: 'Main',
+                  on: layout.main,
+                  foot: ConsolePalette.of(context).bus,
+                  height: _tallTile,
+                  onTap: () => edit.putPieces(
+                    layout.withTiles(layout.tiles, main: !layout.main),
+                  ),
+                  child: const SizedBox.square(
+                    dimension: AppDesign.space2xl,
+                    child: PiecePicture(PieceKind.strip),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+    ]);
   }
 }

@@ -255,9 +255,10 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
     String label, {
     String? about,
     double? height,
+    bool section = true,
     required VoidCallback? onPressed,
   }) => ConsoleKey(
-    section: true,
+    section: section,
     width: double.infinity,
     height: height,
     label: label,
@@ -363,16 +364,20 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
           ),
         ] else if (valid) ...[
           if (_page == _Page.library) ...[
-            ConsoleSections(
-              children: [
-                _row(
-                  Icons.add,
-                  'Save current',
-                  onPressed: () => _open(_Page.save),
-                ),
-                for (final item in _items) _libraryEntry(item),
-              ],
+            _row(
+              Icons.add,
+              'Save current',
+              section: false,
+              height: AppDesign.controlHeight,
+              onPressed: () => _open(_Page.save),
             ),
+            if (_items.isNotEmpty) ...[
+              const SizedBox(height: AppDesign.spaceMd),
+              const ConsolePopoverTitle('Saved'),
+              ConsoleSections(
+                children: [for (final item in _items) _libraryEntry(item)],
+              ),
+            ],
           ] else if (_page == _Page.rename || _page == _Page.save) ...[
             TextField(
               controller: _name,

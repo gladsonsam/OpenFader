@@ -90,35 +90,36 @@ class _ButtonsTab extends StatelessWidget {
     final names = {
       for (final channel in controller.pageOptions) channel.key: channel.name,
     };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const _Heading('On this page'),
-        _place('Add to this page', pagePlace),
-        const _Heading('In the sidebar'),
-        _place('Add to the sidebar', sidebarPlace),
-        if (controller.pageLayout?.tiles.any(
-              (tile) => tile.control == PieceKind.strip,
-            ) !=
-            false) ...[
-          const _Heading('On a strip'),
-          _Tiles(
-            least: _least,
-            children: [
-              for (final MapEntry(key: strip, value: buttons)
-                  in controller.activeLayer.buttons.entries)
-                if (strip != pageButtons)
-                  for (final button in buttons)
-                    _tile(
-                      (sidebar: false, strip: strip),
-                      button,
-                      on: names[strip] ?? strip,
-                    ),
-              _add('Add to a strip', null),
-            ],
-          ),
-        ],
-      ],
-    );
+    return _Groups([
+      _Group('On this page', children: [_place('Add to this page', pagePlace)]),
+      _Group(
+        'In the sidebar',
+        children: [_place('Add to the sidebar', sidebarPlace)],
+      ),
+      if (controller.pageLayout?.tiles.any(
+            (tile) => tile.control == PieceKind.strip,
+          ) !=
+          false)
+        _Group(
+          'On a strip',
+          children: [
+            _Tiles(
+              least: _least,
+              children: [
+                for (final MapEntry(key: strip, value: buttons)
+                    in controller.activeLayer.buttons.entries)
+                  if (strip != pageButtons)
+                    for (final button in buttons)
+                      _tile(
+                        (sidebar: false, strip: strip),
+                        button,
+                        on: names[strip] ?? strip,
+                      ),
+                _add('Add to a strip', null),
+              ],
+            ),
+          ],
+        ),
+    ]);
   }
 }

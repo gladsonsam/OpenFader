@@ -87,7 +87,6 @@ class SurfaceLayout {
   final int width;
   final List<String> pins;
   final bool groups;
-  final bool filters;
 
   /// Where pages without a place in [pageOrder] go.
   final bool layersFirst;
@@ -132,7 +131,6 @@ class SurfaceLayout {
     this.width = 0,
     this.pins = const [],
     this.groups = true,
-    this.filters = true,
     this.layersFirst = false,
     this.pageOrder = const [],
     this.sections = RailSection.values,
@@ -151,7 +149,6 @@ class SurfaceLayout {
     int? width,
     List<String>? pins,
     bool? groups,
-    bool? filters,
     List<String>? pageOrder,
     List<RailSection>? sections,
     bool? railLeft,
@@ -167,7 +164,6 @@ class SurfaceLayout {
     width: width ?? this.width,
     pins: pins ?? this.pins,
     groups: groups ?? this.groups,
-    filters: filters ?? this.filters,
     layersFirst: layersFirst,
     pageOrder: pageOrder ?? this.pageOrder,
     sections: sections ?? this.sections,
@@ -186,7 +182,6 @@ class SurfaceLayout {
     'width': width,
     'pins': pins,
     'groups': groups,
-    'filters': filters,
     'layersFirst': layersFirst,
     'pageOrder': pageOrder,
     'sections': [for (final section in sections) section.name],
@@ -223,7 +218,6 @@ class SurfaceLayout {
             })
           : const [],
       groups: data['groups'] != false,
-      filters: data['filters'] != false,
       layersFirst: data['layersFirst'] == true,
       pageOrder: order is List
           ? List.unmodifiable(order.whereType<String>().toSet())

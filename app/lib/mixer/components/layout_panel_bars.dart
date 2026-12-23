@@ -85,118 +85,128 @@ class _BarsTab extends StatelessWidget {
     ];
     void unpin(String key) =>
         edit.surface(surface.copyWith(pins: [...surface.pins]..remove(key)));
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: AppDesign.spaceXs),
-        _BarZones(controller, gestures, unavailable, absent),
-        const SizedBox(height: AppDesign.spaceMd),
-        _SurfacePicture(controller, gestures),
-        const _Heading('Meters of all channels'),
-        _Tiles(
-          least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
+    return _Groups([
+      _BarZones(controller, gestures, unavailable, absent),
+      _Group('Sides', children: [_SurfacePicture(controller, gestures)]),
+      _Group(
+        'Meters of all channels',
+        children: [
+          _Tiles(
+            least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
+            children: [
+              for (final place in MeterBarPlace.values)
+                _Tile(
+                  label: 'Meters: ${place.label}',
+                  caption: place.label,
+                  selected: surface.meters == place,
+                  height: _tallTile,
+                  onTap: () => edit.surface(surface.copyWith(meters: place)),
+                  child: Icon(switch (place) {
+                    MeterBarPlace.off => Icons.visibility_off_outlined,
+                    MeterBarPlace.top => Icons.vertical_align_top,
+                    MeterBarPlace.bottom => Icons.vertical_align_bottom,
+                  }),
+                ),
+            ],
+          ),
+        ],
+      ),
+      if (wide)
+        _Group(
+          'Sidebar parts',
           children: [
-            for (final place in MeterBarPlace.values)
-              _Tile(
-                label: 'Meters: ${place.label}',
-                caption: place.label,
-                selected: surface.meters == place,
-                height: _tallTile,
-                onTap: () => edit.surface(surface.copyWith(meters: place)),
-                child: Icon(switch (place) {
-                  MeterBarPlace.off => Icons.visibility_off_outlined,
-                  MeterBarPlace.top => Icons.vertical_align_top,
-                  MeterBarPlace.bottom => Icons.vertical_align_bottom,
-                }),
-              ),
+            _SortTiles(
+              gestures: gestures,
+              least: double.maxFinite,
+              height: AppDesign.controlHeight,
+              keys: sections,
+              place: (key, to) {
+                final now = controller.surface;
+                final order = _moved(
+                  [for (final section in now.sections) section.name],
+                  sections,
+                  key,
+                  to,
+                );
+                edit.surface(
+                  now.copyWith(
+                    sections: [
+                      for (final name in order) RailSection.values.byName(name),
+                    ],
+                  ),
+                );
+              },
+              tile: (key) => _section(RailSection.values.byName(key), surface),
+            ),
           ],
         ),
-        if (wide) const _Heading('Sidebar parts'),
-        if (wide) _SortTiles(
-          gestures: gestures,
-          least: double.maxFinite,
-          height: AppDesign.controlHeight,
-          keys: sections,
-          place: (key, to) {
-            final now = controller.surface;
-            final order = _moved(
-              [for (final section in now.sections) section.name],
-              sections,
-              key,
-              to,
-            );
-            edit.surface(
-              now.copyWith(
-                sections: [
-                  for (final name in order) RailSection.values.byName(name),
-                ],
+      _Group(
+        'Pinned on every page',
+        children: [
+          _SortTiles(
+            gestures: gestures,
+            least: AppDesign.touchTarget + AppDesign.spaceLg,
+            height: _tallTile,
+            keys: pins,
+            place: (key, to) {
+              final now = controller.surface;
+              edit.surface(now.copyWith(pins: _moved(now.pins, pins, key, to)));
+            },
+            tile: (key) => switch (pinned[key]) {
+              final channel? => _ChannelTile(
+                channel,
+                label: 'Unpin ${channel.name}',
+                icon: Icons.push_pin,
+                onTap: () => unpin(key),
               ),
-            );
-          },
-          tile: (key) => _section(RailSection.values.byName(key), surface),
-        ),
-        const _Heading('Pinned on every page'),
-        _SortTiles(
-          gestures: gestures,
-          least: AppDesign.touchTarget + AppDesign.spaceLg,
-          height: _tallTile,
-          keys: pins,
-          place: (key, to) {
-            final now = controller.surface;
-            edit.surface(
-              now.copyWith(pins: _moved(now.pins, pins, key, to)),
-            );
-          },
-          tile: (key) => switch (pinned[key]) {
-            final channel? => _ChannelTile(
-              channel,
-              label: 'Unpin ${channel.name}',
-              icon: Icons.push_pin,
-              onTap: () => unpin(key),
-            ),
-            null => _Tile(
-              label: 'Unpin $key',
-              height: _tallTile,
-              caption: controller.musicianStripName(key),
-              onTap: () => unpin(key),
-              child: const Icon(Icons.link_off),
-            ),
-          },
-          last: Builder(
-            builder: (anchor) => _Tile(
-              label: 'Pin a channel',
-              caption: 'Pin',
-              height: _tallTile,
-              onTap: () => _pin(anchor),
-              child: const Icon(Icons.add),
+              null => _Tile(
+                label: 'Unpin $key',
+                height: _tallTile,
+                caption: controller.musicianStripName(key),
+                onTap: () => unpin(key),
+                child: const Icon(Icons.link_off),
+              ),
+            },
+            last: Builder(
+              builder: (anchor) => _Tile(
+                label: 'Pin a channel',
+                caption: 'Pin',
+                height: _tallTile,
+                onTap: () => _pin(anchor),
+                child: const Icon(Icons.add),
+              ),
             ),
           ),
-        ),
-        const _Heading('Saved layouts'),
-        _Tiles(
-          least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
-          children: [
-            for (final saved in edit.savedLayouts)
-              Builder(
-                builder: (anchor) => _Tile(
-                  label: 'Saved layout ${saved.name}',
-                  caption: saved.name,
-                  height: _tallTile,
-                  onTap: () => _saved(anchor, saved),
-                  child: const Icon(Icons.bookmark),
+        ],
+      ),
+      _Group(
+        'Saved layouts',
+        children: [
+          _Tiles(
+            least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
+            children: [
+              for (final saved in edit.savedLayouts)
+                Builder(
+                  builder: (anchor) => _Tile(
+                    label: 'Saved layout ${saved.name}',
+                    caption: saved.name,
+                    height: _tallTile,
+                    onTap: () => _saved(anchor, saved),
+                    child: const Icon(Icons.bookmark),
+                  ),
                 ),
+              _Tile(
+                label: 'Save this layout',
+                caption: 'Save',
+                height: _tallTile,
+                onTap: () => _save(context),
+                child: const Icon(Icons.add),
               ),
-            _Tile(
-              label: 'Save this layout',
-              caption: 'Save',
-              height: _tallTile,
-              onTap: () => _save(context),
-              child: const Icon(Icons.add),
-            ),
-          ],
-        ),
-      ],
-    );
+            ],
+          ),
+        ],
+      ),
+    ]);
   }
 
   /// [all] with [key] at place [to] among the [shown] ones. Those that are not
@@ -212,7 +222,8 @@ class _BarsTab extends StatelessWidget {
       for (final other in shown)
         if (other != key) other,
     ].elementAtOrNull(to);
-    return order..insert(next == null ? order.length : order.indexOf(next), key);
+    return order
+      ..insert(next == null ? order.length : order.indexOf(next), key);
   }
 
   /// One part of the sidebar: a tap shows or hides what can be hidden.
@@ -222,17 +233,9 @@ class _BarsTab extends StatelessWidget {
         surface.groups,
         () => edit.surface(surface.copyWith(groups: !surface.groups)),
       ),
-      RailSection.pages => (null, null),
-      RailSection.outputs => (
-        surface.filters,
-        () => edit.surface(surface.copyWith(filters: !surface.filters)),
-      ),
+      RailSection.pages || RailSection.outputs => (null, null),
     };
-    return _SectionTile(
-      section: section,
-      on: on,
-      onChange: change,
-    );
+    return _SectionTile(section: section, on: on, onChange: change);
   }
 }
 
@@ -250,10 +253,7 @@ class _SectionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final outputs = section == RailSection.outputs;
-    final (name, icon) = outputs
-        ? ('Output filters', Icons.filter_list)
-        : (section.label, Icons.visibility_outlined);
+    final name = section.label;
     return Material(
       color: p.keyFill,
       clipBehavior: Clip.antiAlias,
@@ -280,14 +280,8 @@ class _SectionTile extends StatelessWidget {
           ),
           if (on case final on?)
             _action(
-              on
-                  ? 'Hide ${name.toLowerCase()}'
-                  : 'Show ${name.toLowerCase()}',
-              on
-                  ? icon
-                  : outputs
-                  ? Icons.filter_list_off
-                  : Icons.visibility_off_outlined,
+              on ? 'Hide ${name.toLowerCase()}' : 'Show ${name.toLowerCase()}',
+              on ? Icons.visibility_outlined : Icons.visibility_off_outlined,
               onChange,
             ),
         ],
@@ -364,11 +358,8 @@ class _SurfacePictureState extends State<_SurfacePicture> {
             for (final section in surface.sections)
               switch (section) {
                 RailSection.groups => bars(groups ? 2 : 0, palette.mute),
-                RailSection.pages => bars(2, palette.accent),
-                RailSection.outputs => bars(
-                  surface.filters ? 3 : 2,
-                  palette.mutedText,
-                ),
+                RailSection.pages => bars(2, palette.text),
+                RailSection.outputs => bars(3, palette.mutedText),
               },
             const Spacer(),
             const Icon(Icons.swap_horiz, size: AppDesign.iconSize),
@@ -398,19 +389,15 @@ class _SurfacePictureState extends State<_SurfacePicture> {
     );
     void putSide(bool left) => edit.surface(surface.copyWith(railLeft: left));
     void putMain(bool left) => edit.surface(surface.copyWith(masterLeft: left));
-    Widget movable(
-      String part,
-      Widget child,
-      void Function(bool) put,
-    ) {
+    Widget movable(String part, Widget child, void Function(bool) put) {
       final held = _held?.part == part;
       return Listener(
         onPointerDown: (event) => widget.gestures.press(
-                context,
-                event,
-                (at) => _across(part, at, put),
-                axis: Axis.horizontal,
-              ),
+          context,
+          event,
+          (at) => _across(part, at, put),
+          axis: Axis.horizontal,
+        ),
         child: Transform.translate(
           offset: Offset(held ? _held!.dx : 0, 0),
           child: held ? LiftedCard(child: child) : child,
@@ -581,15 +568,22 @@ class _BarZonesState extends State<_BarZones> {
     var top = 0.0;
     for (final MapEntry(:key, :value) in _zones.entries) {
       tops[key] = top;
-      top += _heading + _rows(value.length) * (_tallTile + _tileGap);
+      top += _heightOf(value.length) + AppDesign.spaceMd;
     }
     return tops;
   }
 
+  /// Of the surface of a zone with so many keys.
+  double _heightOf(int count) =>
+      _heading +
+      _rows(count) * (_tallTile + _tileGap) -
+      _tileGap +
+      _Group.inset;
+
   int _rows(int count) => math.max(1, (count / _across).ceil());
 
   Offset _place(_BarPlace place) => Offset(
-    place.index % _across * (_width + _tileGap),
+    _Group.inset + place.index % _across * (_width + _tileGap),
     _tops[place.zone]! +
         _heading +
         place.index ~/ _across * (_tallTile + _tileGap),
@@ -617,10 +611,9 @@ class _BarZonesState extends State<_BarZones> {
       zone = tops.keys.elementAt(tops.length - 2);
     }
     final others = _zones[zone]!.where((other) => other != item).length;
-    final column = (middle.dx / (_width + _tileGap)).floor().clamp(
-      0,
-      _across - 1,
-    );
+    final column = ((middle.dx - _Group.inset) / (_width + _tileGap))
+        .floor()
+        .clamp(0, _across - 1);
     final row = ((middle.dy - tops[zone]! - _heading) / (_tallTile + _tileGap))
         .floor()
         .clamp(0, others ~/ _across);
@@ -716,7 +709,7 @@ class _BarZonesState extends State<_BarZones> {
     return LayoutBuilder(
       builder: (context, box) {
         final (across, width) = _columns(
-          box.maxWidth,
+          box.maxWidth - 2 * _Group.inset,
           AppDesign.touchTarget + AppDesign.spaceLg,
         );
         _across = across;
@@ -777,8 +770,7 @@ class _BarZonesState extends State<_BarZones> {
           child: SizedBox(
             height:
                 tops[_BarZone.tools]! +
-                _heading +
-                _rows(zones[_BarZone.tools]!.length) * (_tallTile + _tileGap),
+                _heightOf(zones[_BarZone.tools]!.length),
             child: Stack(
               clipBehavior: Clip.none,
               children: [
@@ -790,31 +782,41 @@ class _BarZonesState extends State<_BarZones> {
                     left: 0,
                     right: 0,
                     top: top,
-                    height: _heading,
-                    child: _Heading(
-                      zone.label,
-                      actions: [
-                        if (zone == _BarZone.toolbar && changed)
-                          ConsoleButton(
-                            label: 'Reset',
-                            variant: ConsoleButtonVariant.quiet,
-                            size: ConsoleButtonSize.compact,
-                            onPressed: () => edit.surface(
-                              controller.surface.copyWith(
-                                toolbar: start.toolbar,
-                                sidebar: start.sidebar,
-                                barsChosen: false,
-                              ),
-                            ),
+                    height: _heightOf(zones[zone]!.length),
+                    child: _GroupSurface(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: _Group.inset,
+                        ),
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          child: _Heading(
+                            zone.label,
+                            actions: [
+                              if (zone == _BarZone.toolbar && changed)
+                                ConsoleButton(
+                                  label: 'Reset',
+                                  variant: ConsoleButtonVariant.quiet,
+                                  size: ConsoleButtonSize.compact,
+                                  onPressed: () => edit.surface(
+                                    controller.surface.copyWith(
+                                      toolbar: start.toolbar,
+                                      sidebar: start.sidebar,
+                                      barsChosen: false,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
-                      ],
+                        ),
+                      ),
                     ),
                   ),
                 for (final MapEntry(key: zone, value: items) in zones.entries)
                   if (items.isEmpty)
                     Positioned(
-                      left: 0,
-                      right: 0,
+                      left: _Group.inset,
+                      right: _Group.inset,
                       top: tops[zone]! + _heading,
                       height: _tallTile,
                       child: const EmptySlot(),
