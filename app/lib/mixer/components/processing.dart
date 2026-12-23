@@ -170,7 +170,7 @@ class MixerProcessingRack extends StatefulWidget {
 }
 
 class _MixerProcessingRackState extends State<MixerProcessingRack> {
-  double? _gainDrag;
+  double? _gainDrag, _gainStart;
 
   /// How far a held finger has moved, or null without one.
   double? _held;
@@ -474,7 +474,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
   ) {
     final waiting = widget.waiting;
     final moves = range != null && gain != null && !waiting;
-    void begin() => _gainDrag = gain?.toDouble();
+    void begin() => _gainDrag = _gainStart = gain?.toDouble();
     void move(double dx) {
       final current = _gainDrag;
       if (current == null || range == null) return;
@@ -496,7 +496,13 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
       if (widget.releaseGain && gain != null) widget.onGain(gain);
     }
 
-    void cancel() => setState(() => _gainDrag = null);
+    void cancel() {
+      final start = _gainStart;
+      final moved = _gainDrag != start;
+      setState(() => _gainDrag = null);
+      if (!widget.releaseGain && moved && start != null) widget.onGain(start);
+    }
+
     return Semantics(
       label: '${widget.channel.name} input',
       value: waiting

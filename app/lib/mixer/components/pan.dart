@@ -107,6 +107,7 @@ class MixerPan extends StatefulWidget {
 
 class _MixerPanState extends State<MixerPan> {
   double? _drag;
+  double _start = 0;
   MixerPanDrag? _gesture;
   double _snap(double value) =>
       widget.scale?.discrete == true
@@ -117,7 +118,8 @@ class _MixerPanState extends State<MixerPan> {
   double _nudge(int direction) =>
       widget.scale?.nudge(widget.value, direction) ?? widget.value;
   void _release({bool cancel = false}) {
-    _gesture?.finish(cancel);
+    if (cancel) _gesture?.move(_start);
+    _gesture?.finish(false);
     _gesture = null;
     if (mounted) setState(() => _drag = null);
   }
@@ -160,7 +162,7 @@ class _MixerPanState extends State<MixerPan> {
                 : (_) {
                     _gesture = widget.beginDrag!();
                     if (_gesture != null) {
-                      setState(() => _drag = widget.value);
+                      setState(() => _drag = _start = widget.value);
                     }
                   },
             onUpdate:

@@ -111,6 +111,7 @@ class ConsoleSlider extends StatefulWidget {
 
 class _ConsoleSliderState extends State<ConsoleSlider> {
   double? _drag;
+  double _start = 0;
   void _focusControl() => widget.onFocus?.call();
 
   void _commit(double value) {
@@ -135,10 +136,10 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
   }
 
   void _cancelDrag() {
-    final cancel = widget.onChangeCancel;
-    if (cancel == null) return _endDrag();
+    if (_drag == null) return;
     setState(() => _drag = null);
-    cancel();
+    final cancel = widget.onChangeCancel;
+    cancel == null ? _commit(_start) : cancel();
   }
 
   @override
@@ -219,7 +220,7 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
           onStart: usable
               ? (_) {
                   widget.onFocus?.call();
-                  setState(() => _drag = widget.value);
+                  setState(() => _drag = _start = widget.value);
                 }
               : null,
           onUpdate: usable

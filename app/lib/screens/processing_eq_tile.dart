@@ -90,6 +90,7 @@ class _EqValueTile extends StatefulWidget {
 
 class _EqValueTileState extends State<_EqValueTile> {
   double? _drag;
+  double _start = 0;
   _TileDrag? _motion;
 
   void _end({bool cancel = false}) {
@@ -97,6 +98,14 @@ class _EqValueTileState extends State<_EqValueTile> {
     _motion = null;
     cancel ? motion?.cancel() : motion?.finish();
     setState(() => _drag = null);
+  }
+
+  /// The system took the drag away: the value goes back.
+  void _putBack() {
+    if (_drag == null) return;
+    final motion = _motion;
+    if (motion == null) widget.onChanged(_start);
+    _end(cancel: motion?.move(_start) == false);
   }
 
   @override
@@ -148,7 +157,7 @@ class _EqValueTileState extends State<_EqValueTile> {
                       ? (_) {
                           widget.onFocus?.call();
                           _motion = widget.beginDrag?.call();
-                          setState(() => _drag = widget.value);
+                          setState(() => _drag = _start = widget.value);
                         }
                       : null,
                   onUpdate: enabled
@@ -169,7 +178,7 @@ class _EqValueTileState extends State<_EqValueTile> {
                   onEnd:
                       enabled ? (_) => _end() : null,
                   onCancel:
-                      enabled ? () => _end(cancel: true) : null,
+                      enabled ? _putBack : null,
                   child: Opacity(
                       opacity: enabled ? 1 : .4,
                       child: SizedBox(

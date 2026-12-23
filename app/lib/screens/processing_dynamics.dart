@@ -841,6 +841,9 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
   String? _focused;
   (String, double)? _preview;
 
+  /// Puts back a value that changed while it was dragged.
+  VoidCallback? _undo;
+
   @override
   void dispose() {
     _held.dispose();
@@ -849,6 +852,8 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
 
   void _move(String prop, double value) {
     if (!widget.releaseControls.containsKey(prop)) {
+      final from = _value(prop);
+      _undo ??= () => widget.onChanged(prop, from);
       widget.onChanged(prop, value);
       return;
     }
@@ -857,7 +862,16 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
     if (_preview != preview) setState(() => _preview = preview);
   }
 
+  double _value(String prop) => switch (prop) {
+        'thr' => widget.dyn.thr,
+        'ratio' => widget.dyn.ratio,
+        'range' => widget.dyn.range,
+        _ => widget.dyn.makeup,
+      };
+
   void _finish({bool commit = false}) {
+    if (!commit) _undo?.call();
+    _undo = null;
     _pointer = null;
     _drag = null;
     _held.value = null;
@@ -930,14 +944,11 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                                   _held.value = prop;
                                   setState(() => _focused = prop);
                                   _drag = switch (prop) {
-                                    'thr' => widget.dyn.thr,
                                     'ratio' when widget.ratioSteps.isNotEmpty =>
                                       parameterStepIndex(widget.ratioSteps,
                                               widget.dyn.ratio)
                                           .toDouble(),
-                                    'ratio' => widget.dyn.ratio,
-                                    'range' => widget.dyn.range,
-                                    _ => widget.dyn.makeup,
+                                    _ => _value(prop),
                                   };
                                 },
                                 onMove: (event) {
