@@ -16,7 +16,10 @@ class EffectsIcon extends StatelessWidget {
 /// Renders OpenFader catalog IDs, independent of provider-native values.
 class ChannelSymbol extends StatelessWidget {
   final String? symbol;
-  const ChannelSymbol(this.symbol, {super.key});
+
+  /// Of the lines, instead of the muted one.
+  final Color? color;
+  const ChannelSymbol(this.symbol, {super.key, this.color});
   @override
   Widget build(BuildContext context) {
     if (symbol == 'none') return const SizedBox.shrink();
@@ -29,20 +32,21 @@ class ChannelSymbol extends StatelessWidget {
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" '
       'fill="none" stroke="currentColor" stroke-width="3.5" '
       'stroke-linecap="round" stroke-linejoin="round">$paths</svg>',
-      theme: SvgTheme(currentColor: p.mutedText),
+      theme: SvgTheme(currentColor: color ?? p.mutedText),
     );
   }
 }
 
 class ChannelIconArtwork extends StatelessWidget {
   final ResolvedChannelIcon icon;
-  const ChannelIconArtwork(this.icon, {super.key});
+  final Color? color;
+  const ChannelIconArtwork(this.icon, {super.key, this.color});
   @override
   Widget build(BuildContext context) {
     final selection = icon.selection;
     final artwork = switch (selection.kind) {
       ChannelIconKind.none => const SizedBox.shrink(),
-      ChannelIconKind.catalog => ChannelSymbol(selection.id),
+      ChannelIconKind.catalog => ChannelSymbol(selection.id, color: color),
       ChannelIconKind.imported when icon.imagePath != null => Image.file(
           File(icon.imagePath!),
           fit: BoxFit.contain,
@@ -51,7 +55,7 @@ class ChannelIconArtwork extends StatelessWidget {
               color: ConsolePalette.of(context).mutedText)),
       ChannelIconKind.imported => Icon(Icons.broken_image_outlined,
           color: ConsolePalette.of(context).mutedText),
-      ChannelIconKind.followProvider => const ChannelSymbol('mixer'),
+      ChannelIconKind.followProvider => ChannelSymbol('mixer', color: color),
     };
     return icon.reason == null
         ? artwork

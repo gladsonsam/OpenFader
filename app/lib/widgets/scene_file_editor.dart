@@ -758,7 +758,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
         onTap: () => setState(() {
           _view = tab;
           _search.clear();
-          FocusScope.of(context).unfocus();
+          dropFieldFocus(context);
         }),
         child: Container(
           constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),

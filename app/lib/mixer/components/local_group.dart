@@ -97,7 +97,7 @@ class _InputGroupsState extends State<_InputGroups> {
     if (busy || !current || receipt != null || store.processorGroups.unavailable(menu, keys) != null) {
       return;
     }
-    FocusScope.of(context).unfocus();
+    dropFieldFocus(context);
     setState(() {
       thresholdKeys = List.unmodifiable(keys);
       capture = null;

@@ -613,9 +613,10 @@ class _MixerStripState extends State<MixerStrip> {
           controller.stripHas(ch, row, personal: personal);
       final hasSolo = has(StripElement.solo);
       // The main strip has fewer rows than the channels beside it. What it
-      // lacks above the fader makes its processing taller, so Mute stays in
-      // line; the rest goes to the fader.
+      // lacks above the fader makes its processing taller and what it lacks
+      // below makes its name plate taller, so Mute and the scale stay in line.
       final spare = <StripElement, double>{};
+      final gaps = <StripElement>{};
       final left = {
         if (isMaster)
           for (final row in visible)
@@ -626,29 +627,37 @@ class _MixerStripState extends State<MixerStrip> {
       if (left.isNotEmpty) {
         final fader = visible.indexOf(StripElement.fader);
         final rack = visible.indexOf(StripElement.processing);
+        final plate = visible.indexOf(StripElement.nameplate);
         for (final (index, row) in visible.indexed) {
           if (!left.contains(row)) continue;
           bool open(int from, int to) =>
               visible.sublist(from, to).every(left.contains);
-          final to =
-              index > fader ||
-                  open(index, fader) ||
-                  rack < 0 ||
-                  rack > fader ||
-                  left.contains(StripElement.processing) ||
-                  !(index > rack
-                      ? open(rack + 1, index)
-                      : open(index, rack))
-              ? StripElement.fader
-              : StripElement.processing;
-          spare[to] = (spare[to] ?? 0) + (heights[row] ?? 0);
+          bool next(int to) =>
+              to >= 0 &&
+              (index > to ? open(to + 1, index) : open(index, to));
+          final to = index > fader
+              ? (next(plate) ? StripElement.nameplate : null)
+              : rack < fader &&
+                    !left.contains(StripElement.processing) &&
+                    next(rack)
+              ? StripElement.processing
+              : null;
+          // With neither beside it the place stays empty.
+          if (to == null) {
+            gaps.add(row);
+          } else {
+            spare[to] = (spare[to] ?? 0) + (heights[row] ?? 0);
+          }
         }
       }
       final positions = <StripElement, Rect>{};
       var y = barHeight;
       for (final (index, element) in visible.indexed) {
         y += gapBefore(index);
-        if (left.contains(element)) continue;
+        if (left.contains(element)) {
+          if (gaps.contains(element)) y += heights[element] ?? 0;
+          continue;
+        }
         final height =
             (element == StripElement.fader
                 ? contentHeight - fixed - spacing
@@ -969,10 +978,12 @@ class _MixerStripState extends State<MixerStrip> {
             members: controller.linkedMembers(ch),
             showArtwork: layout.showArtwork && ch.showsArtwork,
             showNumber: layout.showNumber,
-            iconHeight: identityHeight,
+            iconHeight:
+                identityHeight + (spare[StripElement.nameplate] ?? 0),
             artworkLift: artworkLift,
             nameHeight: nameHeight,
-            nameOffset: identityHeight,
+            nameOffset:
+                identityHeight + (spare[StripElement.nameplate] ?? 0),
             fontSize: nameFontSize,
             compact: compact,
             onSelect: () => controller.select(ch),

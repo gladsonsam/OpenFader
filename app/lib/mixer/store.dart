@@ -42,6 +42,30 @@ class MixerBank {
 
 enum MixerBusRole { main, aux, other }
 
+/// What a mix is for, as the mixer says. Lists show them in this order.
+enum MixKind {
+  main('Mains'),
+  bus('Buses'),
+  matrix('Matrices'),
+  effects('Effects'),
+  group('Subgroups'),
+  other('Other');
+
+  /// Over the mixes of this kind.
+  final String label;
+  const MixKind(this.label);
+
+  /// Of the family of a strip.
+  static MixKind of(Object? family) => switch (family) {
+    'main' => main,
+    'bus' => bus,
+    'mtx' => matrix,
+    'fxsnd' => effects,
+    'subgroup' => group,
+    _ => other,
+  };
+}
+
 class MixerBusRow {
   final String id;
   final String name;
@@ -52,6 +76,7 @@ class MixerBusRow {
   final bool muted;
   final bool active;
   final MixerBusRole role;
+  final MixKind kind;
 
   /// The mixer's own word for this kind of output, when it reports one.
   final String? roleLabel;
@@ -68,6 +93,7 @@ class MixerBusRow {
     this.insert = false,
     required this.meter,
     this.role = MixerBusRole.other,
+    this.kind = MixKind.other,
     this.roleLabel,
   });
 }

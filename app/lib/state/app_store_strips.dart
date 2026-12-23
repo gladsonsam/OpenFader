@@ -445,6 +445,7 @@ mixin _AppStoreStrips on _AppStoreContext {
             : muted ? 'Send master · muted' : 'Send master · open',
         muted: muted,
         active: _busId == id,
+        kind: MixKind.of(_presetFamily(strip.ch)?['kind']),
         meter: _busMeters.putIfAbsent(id, () => ValueNotifier(double.nan)),
       );
     }
@@ -1867,6 +1868,7 @@ mixin _AppStoreStrips on _AppStoreContext {
           active: _busId == 'main',
           meter: _masterMeter,
           role: MixerBusRole.main,
+          kind: MixKind.main,
         ),
       for (final b in engine.busFaders.keys.toList()..sort())
         if (_masterRowVisible('bus$b'))
@@ -1886,6 +1888,7 @@ mixin _AppStoreStrips on _AppStoreContext {
               () => ValueNotifier(double.nan),
             ),
             role: MixerBusRole.aux,
+            kind: MixKind.bus,
             roleLabel: busLabel,
           ),
       ..._stripMixRows,
@@ -1901,6 +1904,7 @@ mixin _AppStoreStrips on _AppStoreContext {
               ),
               muted: engine.subgroupMuted[group] ?? false,
               active: _masterRowActive('subgroup$group'),
+              kind: MixKind.group,
               meter: _busMeters.putIfAbsent(
                 'subgroup$group',
                 () => ValueNotifier(double.nan),
