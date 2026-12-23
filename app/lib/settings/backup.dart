@@ -1,0 +1,268 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+
+import '../core/channel_preset.dart';
+import '../core/fx_presets.dart';
+import '../core/monitor_preset.dart';
+import '../core/processor_presets.dart';
+import '../mixer/layout_setups.dart';
+import 'channel_presets.dart';
+import 'fx_presets.dart';
+import 'mixes.dart';
+import 'monitor_presets.dart';
+import 'processor_presets.dart';
+
+/// What a backup can hold, each on its own to bring back.
+enum BackupPart {
+  mixes('Mixes'),
+  shows('Shows'),
+  snapshots('Snapshots'),
+  layouts('Layouts'),
+  presets('Presets');
+
+  const BackupPart(this.label);
+  final String label;
+}
+
+/// The presets of every library on this device.
+class BackupPresets {
+  final List<ProcessorPreset> processor;
+  final List<SavedChannelPreset> channel;
+  final List<FxPreset> effect;
+  final List<SavedMonitorPreset> monitor;
+  const BackupPresets({
+    this.processor = const [],
+    this.channel = const [],
+    this.effect = const [],
+    this.monitor = const [],
+  });
+
+  int get count =>
+      processor.length + channel.length + effect.length + monitor.length;
+
+  static Future<BackupPresets> read(ProcessorPresetLibrary processor) async =>
+      BackupPresets(
+        processor: await processor.load(),
+        channel: await const ChannelPresetLibrary().load(),
+        effect: await FxPresetLibrary().load(),
+        monitor: await const MonitorPresetLibrary().load(),
+      );
+
+  /// Adds them beside the present ones. With [check] it only finds out
+  /// whether there is room for all of them.
+  Future<void> addTo(
+    ProcessorPresetLibrary processors, {
+    bool check = false,
+  }) => Future.forEach([
+    if (processor.isNotEmpty) () => processors.addAll(processor, check: check),
+    if (channel.isNotEmpty)
+      () => const ChannelPresetLibrary().addAll(channel, check: check),
+    if (effect.isNotEmpty) () => FxPresetLibrary().addAll(effect, check: check),
+    if (monitor.isNotEmpty)
+      () => const MonitorPresetLibrary().addAll(monitor, check: check),
+  ], (add) => add());
+
+  Map<String, Object> toJson() => {
+    'processor': processor,
+    'channel': channel,
+    'effect': effect,
+    'monitor': monitor,
+  };
+
+  static BackupPresets _read(Object? raw) {
+    if (raw == null) return const BackupPresets();
+    if (raw is! Map<String, dynamic>) throw const FormatException();
+    List<T> all<T>(String key, T Function(Map<String, dynamic>) read) => [
+      for (final row in _list(raw[key])) read(row),
+    ];
+    return BackupPresets(
+      processor: all('processor', ProcessorPreset.fromJson),
+      channel: all('channel', SavedChannelPreset.fromJson),
+      effect: all('effect', (row) => FxPreset.fromJson(row)),
+      monitor: all('monitor', SavedMonitorPreset.fromJson),
+    );
+  }
+}
+
+/// One file with what this device keeps. It has no password, join code,
+/// client name or network address in it.
+class BackupFile {
+  static const format = 'open-fader-backup';
+
+  /// The first one had mixes only.
+  static const version = 2;
+  static const maxBytes = 64 * 1024 * 1024;
+
+  final DateTime? createdAt;
+  final List<Map<String, dynamic>> mixes;
+
+  /// The shows and snapshots as the engine wrote them.
+  final Map<String, dynamic>? library;
+  final List<LayoutSetup> layouts;
+  final BackupPresets presets;
+  const BackupFile({
+    this.createdAt,
+    this.mixes = const [],
+    this.library,
+    this.layouts = const [],
+    this.presets = const BackupPresets(),
+  });
+
+  int count(BackupPart part) => switch (part) {
+    BackupPart.mixes => mixes.length,
+    BackupPart.shows => (library?['shows'] as List?)?.length ?? 0,
+    BackupPart.snapshots => (library?['scenes'] as List?)?.length ?? 0,
+    BackupPart.layouts => layouts.length,
+    BackupPart.presets => presets.count,
+  };
+
+  /// The parts that are in it.
+  List<BackupPart> get parts => [
+    for (final part in BackupPart.values)
+      if (count(part) > 0) part,
+  ];
+
+  /// The library with only the chosen [parts], or null when none of it is.
+  Map<String, dynamic>? libraryOf(Set<BackupPart> parts) {
+    final shows = parts.contains(BackupPart.shows);
+    final snapshots = parts.contains(BackupPart.snapshots);
+    return library == null || !shows && !snapshots
+        ? null
+        : {
+            ...library!,
+            if (!shows) 'shows': const [],
+            if (!snapshots) 'scenes': const [],
+          };
+  }
+
+  Uint8List encode() => utf8.encode(
+    jsonEncode({
+      'format': format,
+      'version': version,
+      'createdAt': DateTime.now().toIso8601String(),
+      'mixes': _withoutPrivate(mixes),
+      'library': ?library,
+      'layouts': layouts,
+      'presets': presets,
+    }),
+  );
+
+  /// Throws a [StateError] that says what is wrong with the file.
+  static BackupFile parse(List<int> bytes) {
+    Object? data;
+    try {
+      data = jsonDecode(utf8.decode(bytes));
+    } on FormatException {
+      data = null;
+    }
+    // The first files of all had no name for their format.
+    if (data is! Map<String, dynamic> ||
+        (data['format'] ?? format) != format ||
+        data['mixes'] is! List) {
+      throw StateError('Choose an OpenFader backup.');
+    }
+    if (data['version'] case final int made when made > version) {
+      throw StateError('This backup was made by a newer OpenFader.');
+    }
+    try {
+      final mixes = _list(data['mixes']).toList();
+      if (mixes.any((mix) => LocalMixStore.validateMix(mix).mix == null)) {
+        throw const FormatException();
+      }
+      final library = data['library'];
+      if (library != null) {
+        if (library is! Map<String, dynamic>) throw const FormatException();
+        for (final key in const ['scenes', 'shows']) {
+          if (_list(library[key]).any((row) => row['name'] is! String)) {
+            throw const FormatException();
+          }
+        }
+      }
+      final rows = _list(data['layouts']).toList();
+      final layouts = LayoutSetup.decodeAll(jsonEncode(rows));
+      if (layouts.length != rows.length ||
+          layouts.any((setup) => setup.file == null)) {
+        throw const FormatException();
+      }
+      return BackupFile(
+        createdAt: DateTime.tryParse('${data['createdAt']}')?.toLocal(),
+        mixes: mixes,
+        library: library as Map<String, dynamic>?,
+        layouts: layouts,
+        presets: BackupPresets._read(data['presets']),
+      );
+    } on FormatException {
+      throw StateError('This backup is damaged.');
+    }
+  }
+
+  /// Null when nothing was chosen.
+  static Future<BackupFile?> pick() async {
+    // Some phones do not know the type of the file, so any file can be
+    // chosen and is checked here.
+    final file = await FilePicker.pickFile(dialogTitle: 'Open backup');
+    if (file == null) return null;
+    final buffer = BytesBuilder();
+    await for (final chunk in file.readAsByteStream()) {
+      if (buffer.length + chunk.length > maxBytes) {
+        throw StateError('Choose an OpenFader backup.');
+      }
+      buffer.add(chunk);
+    }
+    return parse(buffer.takeBytes());
+  }
+
+  /// Throws [MixExportCancelled] when the person closed the dialog.
+  Future<void> save() async {
+    final now = DateTime.now().toIso8601String().substring(0, 10);
+    final name = 'OpenFader backup $now.json', bytes = encode();
+    if (Platform.isAndroid || Platform.isIOS) {
+      final file = File('${Directory.systemTemp.path}/$name');
+      await file.writeAsBytes(bytes);
+      return LocalMixStore.shareFile(file, name);
+    }
+    final path = await FilePicker.saveFile(
+      dialogTitle: 'Save backup',
+      fileName: name,
+      mimeType: 'application/json',
+      bytes: bytes,
+    );
+    if (path == null) throw MixExportCancelled();
+  }
+
+  static const _private = {
+    'address',
+    'addr',
+    'host',
+    'ip',
+    'password',
+    'passcode',
+    'pin',
+    'token',
+    'joincode',
+    'client',
+    'clientname',
+  };
+
+  /// Mixes are files from elsewhere, so nobody knows what else is in them.
+  static Object? _withoutPrivate(Object? value) => switch (value) {
+    Map() => {
+      for (final MapEntry(:key, :value) in value.entries)
+        if (!_private.contains('$key'.replaceAll('_', '').toLowerCase()))
+          key: _withoutPrivate(value),
+    },
+    List() => [for (final item in value) _withoutPrivate(item)],
+    _ => value,
+  };
+}
+
+Iterable<Map<String, dynamic>> _list(Object? raw) {
+  if (raw == null) return const [];
+  if (raw is! List || raw.any((row) => row is! Map<String, dynamic>)) {
+    throw const FormatException();
+  }
+  return raw.cast<Map<String, dynamic>>();
+}

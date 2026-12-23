@@ -14,6 +14,7 @@ abstract interface class _AppStoreLibraryContract {
   List<_LibraryQuery> get _libraryQueries;
   void _receiveLibraryRecall(Map<String, dynamic> frame);
   void _receiveLibraryResult(Map<String, dynamic> frame);
+  void _receiveLibraryDocument(Map<String, dynamic> frame);
   void _checkLibraryQuery(_LibraryQuery query, double now);
   void _pollLibrary(double now);
   void _receiveForgetSavedMixersResult(Map<String, dynamic> frame);
@@ -27,6 +28,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
   final Set<_LibraryRecall> _libraryRecalls = {};
   @override
   final List<_LibraryQuery> _libraryQueries = [];
+  final Map<String, _LibraryDocumentRequest> _libraryDocuments = {};
   final Map<String, _ForgetSavedMixersRequest> _forgetSavedMixersRequests = {};
   int _libraryId = 0;
   final String _libraryClientNonce =
@@ -69,6 +71,51 @@ mixin _AppStoreLibrary on _AppStoreContext {
       }
     }));
     return query.done.future;
+  }
+
+  /// Whether shows and snapshots can go to a file and come back from one.
+  bool get libraryInBackup =>
+      libraryWritable && engine.localLibrary?.document == true;
+
+  /// All shows and snapshots as one document.
+  Future<Map<String, dynamic>> readLocalLibrary() {
+    if (!libraryInBackup) {
+      return Future.error(StateError('Shows cannot be read now.'));
+    }
+    final id = 'library-file-$_libraryClientNonce-${++_libraryId}';
+    final request = _LibraryDocumentRequest(engine.session, _nowMs() + 15000);
+    _libraryDocuments[id] = request;
+    unawaited(
+        Future<void>.sync(
+                () => _command(_clientId, Cmds.localLibraryDocument(id)))
+            .catchError((Object _) => _failLibraryDocument(id)));
+    return request.done.future;
+  }
+
+  void _failLibraryDocument(String id) => _libraryDocuments
+      .remove(id)
+      ?.done
+      .completeError(StateError('Shows could not be read.'));
+
+  @override
+  void _receiveLibraryDocument(Map<String, dynamic> frame) {
+    final id = frame['request_id'], document = frame['document'];
+    if (id is! String) return;
+    if (document is! Map<String, dynamic>) return _failLibraryDocument(id);
+    _libraryDocuments.remove(id)?.done.complete(document);
+  }
+
+  /// Adds shows and snapshots of a backup beside the present ones. Either all
+  /// of them are added or nothing changes.
+  Future<void> addToLocalLibrary(Map<String, dynamic> document) async {
+    final status = await queryLocalLibrary();
+    final done = await mutateLocalLibrary(LocalLibraryAction.import(document),
+        expectedRevision: status.revision);
+    if (done.committed) return;
+    final result = done.result;
+    throw StateError(result?.status == LocalLibraryResultStatus.rejected
+        ? '${result?.error ?? 'Shows could not be added'}. Nothing was changed.'
+        : done.message);
   }
 
   @override
@@ -242,6 +289,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
       }
     }
     _libraryQueries.clear();
+    _libraryDocuments.keys.toList().forEach(_failLibraryDocument);
   }
 
   Future<LocalLibraryCompletion> mutateLocalLibrary(LocalLibraryAction action,
@@ -364,6 +412,11 @@ mixin _AppStoreLibrary on _AppStoreContext {
     }
     for (final query in _libraryQueries.toList()) {
       _checkLibraryQuery(query, now);
+    }
+    for (final MapEntry(:key, :value) in _libraryDocuments.entries.toList()) {
+      if (value.session != engine.session || now >= value.deadline) {
+        _failLibraryDocument(key);
+      }
     }
     for (final request in _forgetSavedMixersRequests.values.toList()) {
       _checkForgetSavedMixers(request, now);
@@ -543,6 +596,13 @@ class _LibraryQuery {
   final int session;
   final double deadline;
   final done = Completer<LocalLibraryStatus>();
+}
+
+class _LibraryDocumentRequest {
+  _LibraryDocumentRequest(this.session, this.deadline);
+  final int session;
+  final double deadline;
+  final done = Completer<Map<String, dynamic>>();
 }
 
 class _ForgetSavedMixersRequest {

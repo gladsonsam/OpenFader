@@ -22,8 +22,12 @@ class LocalLibraryStatus {
   final bool moveNamed;
   final bool deleteEmptyShow;
   final bool guardedRecall;
+
+  /// Whether it can be read out and added to as one document.
+  final bool document;
   const LocalLibraryStatus._(this.mode, this.status, this.revision, this.error,
-      this.bytes, this.moveNamed, this.deleteEmptyShow, this.guardedRecall);
+      this.bytes, this.moveNamed, this.deleteEmptyShow, this.guardedRecall,
+      this.document);
 
   static LocalLibraryStatus? fromJson(Map<String, dynamic> frame) {
     final mode = _mode(frame['mode']);
@@ -50,7 +54,8 @@ class LocalLibraryStatus {
         frame['bytes'] as int?,
         frame['move_named'] == true,
         frame['delete_empty_show'] == true,
-        frame['guarded_recall'] == true);
+        frame['guarded_recall'] == true,
+        frame['document'] == true);
   }
 
   @override
@@ -63,11 +68,12 @@ class LocalLibraryStatus {
       other.bytes == bytes &&
       other.moveNamed == moveNamed &&
       other.deleteEmptyShow == deleteEmptyShow &&
-      other.guardedRecall == guardedRecall;
+      other.guardedRecall == guardedRecall &&
+      other.document == document;
   @override
   int get hashCode =>
       Object.hash(mode, status, revision, error, bytes, moveNamed,
-          deleteEmptyShow, guardedRecall);
+          deleteEmptyShow, guardedRecall, document);
 }
 
 /// An exact local target. A named scene and a numbered snapshot may share
@@ -166,8 +172,14 @@ class LocalLibraryAction {
   final int? from;
   final int? to;
   final String? target;
+  final Map<String, dynamic>? document;
   const LocalLibraryAction._(this.operation,
-      {this.number, this.show, this.name, this.from, this.to, this.target});
+      {this.number, this.show, this.name, this.from, this.to, this.target,
+      this.document});
+
+  /// Adds the shows and snapshots of a document beside the present ones.
+  const LocalLibraryAction.import(Map<String, dynamic> document)
+      : this._('import', document: document);
   factory LocalLibraryAction.save(int number, String name) =>
       LocalLibraryAction._numbered('save', number, name);
   factory LocalLibraryAction.rename(int number, String name) =>
@@ -228,6 +240,7 @@ class LocalLibraryAction {
     'delete_named',
     'delete_empty_show',
     'move_named',
+    'import',
     'reset'
   };
   Map<String, Object> toJson() => {
@@ -238,6 +251,7 @@ class LocalLibraryAction {
         'from': ?from,
         'to': ?to,
         'target': ?target,
+        'document': ?document,
       };
 }
 

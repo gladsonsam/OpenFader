@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/fx_presets.dart';
+import 'beside.dart';
 
 /// Local device library. Mutations are serialized across all store instances;
 /// malformed persisted data is reported and never silently replaced.
@@ -42,7 +43,26 @@ class FxPresetLibrary {
               .length !=
           rows.length;
 
-  Future<void> mutate(void Function(List<FxPreset>) change) {
+  /// Adds presets of a file beside the present ones.
+  Future<void> addAll(List<FxPreset> added, {bool check = false}) =>
+      mutate((rows) {
+        final all = besideOwn(
+          rows,
+          added,
+          toJson: (preset) => preset.toJson(),
+          fromJson: (row) => FxPreset.fromJson(row),
+          scope: (preset) => preset.driver,
+        );
+        rows
+          ..clear()
+          ..addAll(all);
+      }, check: check);
+
+  /// With [check] nothing is written.
+  Future<void> mutate(
+    void Function(List<FxPreset>) change, {
+    bool check = false,
+  }) {
     final next = _tail.then((_) async {
       final rows = await load();
       change(rows);
@@ -60,6 +80,7 @@ class FxPresetLibrary {
         'presets': rows.map((row) => row.toJson()).toList(),
       });
       if (encoded.length > 2000000) throw StateError('FX library is full.');
+      if (check) return;
       final prefs = await SharedPreferences.getInstance();
       if (!await prefs.setString(_key, encoded)) {
         throw StateError('Could not save the FX preset library.');

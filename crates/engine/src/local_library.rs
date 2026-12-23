@@ -1429,31 +1429,114 @@ pub fn build_library_doc(numbered: &HashMap<u16, StoredScene>, shows: &[Show]) -
         LIBRARY_VERSION_V2
     };
     let scenes: Vec<Value> = slots.iter().map(|s| render_numbered(s)).collect();
-    let show_docs: Vec<Value> = shows
-        .iter()
-        .map(|show| {
-            serde_json::json!({
-                "name": show.name,
-                "scenes": show.scenes.iter().map(|scene| {
-                    if let Some(full) = scene.full() {
-                        let mut snapshot = render_numbered(full);
-                        let obj = snapshot.as_object_mut().unwrap();
-                        obj.remove("number"); obj.remove("name");
-                        return serde_json::json!({"name": scene.name, "snapshot": snapshot});
-                    }
-                    serde_json::json!({
-                    "name": scene.name,
-                    "main_fader": scene.main_fader,
-                    "strips": scene.strips.iter().map(|st| {
-                        let mut params = BTreeMap::new();
-                        for (id, pv) in &st.params { params.insert(id.clone(), param_value_json(pv)); }
-                        serde_json::json!({"strip": st.strip.0, "name": st.name, "fader": st.fader, "mute": st.mute, "params": params})
-                    }).collect::<Vec<_>>(),
-                    "notes": scene.notes,
-                }) }).collect::<Vec<_>>(),
-            })
-        }).collect();
+    let show_docs: Vec<Value> = shows.iter().map(render_show).collect();
     serde_json::json!({ "version": version, "scenes": scenes, "shows": show_docs })
+}
+
+fn render_show(show: &Show) -> Value {
+    serde_json::json!({
+        "name": show.name,
+        "scenes": show.scenes.iter().map(|scene| {
+            if let Some(full) = scene.full() {
+                let mut snapshot = render_numbered(full);
+                let obj = snapshot.as_object_mut().unwrap();
+                obj.remove("number"); obj.remove("name");
+                return serde_json::json!({"name": scene.name, "snapshot": snapshot});
+            }
+            serde_json::json!({
+            "name": scene.name,
+            "main_fader": scene.main_fader,
+            "strips": scene.strips.iter().map(|st| {
+                let mut params = BTreeMap::new();
+                for (id, pv) in &st.params { params.insert(id.clone(), param_value_json(pv)); }
+                serde_json::json!({"strip": st.strip.0, "name": st.name, "fader": st.fader, "mute": st.mute, "params": params})
+            }).collect::<Vec<_>>(),
+            "notes": scene.notes,
+        }) }).collect::<Vec<_>>(),
+    })
+}
+
+/// Add what `document` holds. Nothing is replaced: a show whose name is taken
+/// gets a number behind it, and a snapshot whose place is taken gets the next
+/// free one. What is already there unchanged is left out, so that merging the
+/// same document twice adds nothing. On an error both libraries may be partly
+/// filled, so callers pass a copy.
+pub(crate) fn merge_library_doc(
+    document: &Value,
+    numbered: &mut HashMap<u16, StoredScene>,
+    shows: &mut Vec<Show>,
+) -> Result<(), String> {
+    if document
+        .get("version")
+        .and_then(Value::as_u64)
+        .is_some_and(|version| version > LIBRARY_VERSION)
+    {
+        return Err("These shows are from a newer OpenFader".to_string());
+    }
+    let (new_numbered, new_shows) = parse_library_doc(document).map_err(|error| {
+        openfader_core::diagnostic!("engine: library document refused: {error}");
+        "The shows or snapshots in this file are damaged".to_string()
+    })?;
+
+    let content = |scene: &StoredScene| {
+        let mut content = render_numbered(scene);
+        content.as_object_mut().unwrap().remove("number");
+        content
+    };
+    let mut new_numbered: Vec<StoredScene> = new_numbered.into_values().collect();
+    new_numbered.sort_by_key(|scene| scene.number);
+    for mut scene in new_numbered {
+        let same = content(&scene);
+        if numbered
+            .values()
+            .any(|own| own.name == scene.name && content(own) == same)
+        {
+            continue;
+        }
+        if numbered.contains_key(&scene.number) {
+            scene.number = (scene.number..=SCENE_MAX)
+                .chain(SCENE_MIN..=SCENE_MAX)
+                .find(|n| !numbered.contains_key(n))
+                .ok_or("There is no free snapshot number left")?;
+        }
+        numbered.insert(scene.number, scene);
+    }
+
+    let scenes = |show: &Show| render_show(show)["scenes"].take();
+    for mut show in new_shows {
+        let same = scenes(&show);
+        if shows
+            .iter()
+            .any(|own| own.name.starts_with(&show.name) && scenes(own) == same)
+        {
+            continue;
+        }
+        if shows.len() >= MAX_SHOWS {
+            return Err(format!("There is only room for {MAX_SHOWS} shows"));
+        }
+        show.name = free_show_name(&show.name, shows);
+        shows.push(show);
+    }
+    Ok(())
+}
+
+/// `name`, or with the first number behind it that makes it a new one.
+fn free_show_name(name: &str, shows: &[Show]) -> String {
+    let taken = |name: &str| shows.iter().any(|show| show.name == name);
+    if !taken(name) {
+        return name.to_string();
+    }
+    (2u32..)
+        .map(|n| {
+            let end = format!(" {n}");
+            let mut cut = name.len().min(MAX_NAME_LEN - end.len());
+            while !name.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            format!("{}{end}", name[..cut].trim_end())
+        })
+        .find(|name| !taken(name))
+        .expect("a free number exists")
 }
 
 fn render_numbered(s: &StoredScene) -> Value {

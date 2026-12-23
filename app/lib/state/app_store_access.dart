@@ -1124,6 +1124,7 @@ mixin _AppStoreAccess on _AppStoreContext {
             'capture_scene', 'recall_scene', 'delete_scene', 'scene_save',
             'scene_recall', 'scene_rename', 'scene_delete', 'scene_clear',
             'local_library_mutate', 'local_library_recall',
+            'local_library_document',
           }.contains(cmd)) {
         return false;
       }

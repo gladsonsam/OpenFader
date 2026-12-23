@@ -150,6 +150,7 @@ impl Hidden {
             | Event::MixerCheck { .. }
             | Event::LocalLibraryRecallResult { .. }
             | Event::LocalLibraryResult { .. }
+            | Event::LocalLibraryDocument { .. }
             | Event::RouteStepResult { .. }
             | Event::OfflineDiff { .. }
             | Event::File { .. }

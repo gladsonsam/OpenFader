@@ -124,6 +124,10 @@ impl Engine {
                 let scene = scenes.remove(from);
                 scenes.insert(to, scene);
             }
+            LibraryAction::Import { document } => {
+                local_library::merge_library_doc(document, &mut numbered, &mut shows)
+                    .map_err(anyhow::Error::msg)?;
+            }
             LibraryAction::Reset => {
                 numbered.clear();
                 shows.clear();
