@@ -744,9 +744,7 @@ impl Engine {
             effects,
         });
         let id = review.id;
-        let mut reviews = self.prepared.reviews.lock().unwrap();
-        reviews.insert(ask.writer.to_string(), review);
-        drop(reviews);
+        self.prepared.keep_review(ask.writer, review);
         Ok(json!({
             "ok": true, "review": id, "driver": driver, "model": model.id, "label": model.label,
             "rows": shown_rows, "effects": shown_effects, "lacks": lacks, "names": names, "same": same,
@@ -972,9 +970,10 @@ impl Engine {
     ) -> anyhow::Result<Value> {
         self.policy_of(ask.writer).allow_recall()?;
         let (driver, drv) = self.mixer_for_show(epoch)?;
-        let reviews = self.prepared.reviews.lock().unwrap();
-        let reviewed = reviews.get(ask.writer).cloned();
-        drop(reviews);
+        let reviewed = {
+            let reviews = self.prepared.reviews.lock().unwrap();
+            reviews.get(ask.writer).cloned()
+        };
         let reviewed = reviewed
             .filter(|held| held.id == review && held.epoch == epoch && held.driver == driver)
             .ok_or_else(|| anyhow::anyhow!(CHANGED))?;

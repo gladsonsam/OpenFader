@@ -51,6 +51,11 @@ impl Prepared {
         Leaving(&self.waiting)
     }
 
+    fn keep_review(&self, client: &str, review: Arc<Review>) {
+        let mut reviews = self.reviews.lock().unwrap();
+        reviews.insert(client.to_string(), review);
+    }
+
     /// This client left, and nobody else sends what it compared.
     pub(super) fn revoke(&self, client: &str) {
         self.reviews.lock().unwrap().remove(client);
