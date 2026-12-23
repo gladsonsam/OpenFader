@@ -1541,13 +1541,11 @@ pub(crate) fn merge_library_doc(
     let scenes = |show: &Show| render_show(show)["scenes"].take();
     for mut show in new_shows {
         let same = scenes(&show);
-        if let Some(own) = shows
-            .iter_mut()
-            .find(|own| own.name.starts_with(&show.name) && scenes(own) == same)
+        // The protected channels of an own show are never changed.
+        if shows
+            .iter()
+            .any(|own| same_show_name(&own.name, &show.name) && scenes(own) == same)
         {
-            if own.protected.is_empty() {
-                own.protected = show.protected;
-            }
             continue;
         }
         if shows.len() >= MAX_SHOWS {
@@ -1566,16 +1564,26 @@ fn free_show_name(name: &str, shows: &[Show]) -> String {
         return name.to_string();
     }
     (2u32..)
-        .map(|n| {
-            let end = format!(" {n}");
-            let mut cut = name.len().min(MAX_NAME_LEN - end.len());
-            while !name.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            format!("{}{end}", name[..cut].trim_end())
-        })
+        .map(|n| numbered_name(name, n))
         .find(|name| !taken(name))
         .expect("a free number exists")
+}
+
+fn numbered_name(name: &str, n: u32) -> String {
+    let end = format!(" {n}");
+    let mut cut = name.len().min(MAX_NAME_LEN - end.len());
+    while !name.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}{end}", name[..cut].trim_end())
+}
+
+/// Whether `own` is `name`, or the name that `free_show_name` makes of it.
+fn same_show_name(own: &str, name: &str) -> bool {
+    let number = own
+        .rsplit_once(' ')
+        .and_then(|(_, n)| n.parse::<u32>().ok());
+    own == name || number.is_some_and(|n| n > 1 && numbered_name(name, n) == own)
 }
 
 fn render_numbered(s: &StoredScene) -> Value {
