@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderMetaData;
 import 'package:material_ui/material_ui.dart';
@@ -26,6 +27,7 @@ import 'components/meter_bar.dart';
 import 'components/rail.dart';
 import 'components/midi_sheet.dart';
 import 'components/musician_surface.dart';
+import 'components/nameplate.dart' show StripNames;
 import 'components/space_strip.dart';
 import 'components/strip.dart';
 import 'components/toggle.dart' show showMuteLocked;
@@ -110,6 +112,7 @@ class _MixerPageState extends State<MixerPage> {
 
   /// How the strips were placed by the last build.
   _StripGrid _grid = const _StripGrid();
+  var _names = ConsoleSharedFit(const {});
   int _pinRoom = 0;
   EdgeDraggingAutoScroller? _edgeScroll;
 
@@ -433,10 +436,13 @@ class _MixerPageState extends State<MixerPage> {
             size: Size(_grid.width, _global(_strips).height) / _gestures.zoom,
             child: channel.spacer
                 ? const SpaceStrip()
-                : MixerStrip(
-                    channel: channel,
-                    controller: widget.controller,
-                    onOpen: () {},
+                : StripNames(
+                    fit: _names,
+                    child: MixerStrip(
+                      channel: channel,
+                      controller: widget.controller,
+                      onOpen: () {},
+                    ),
                   ),
           ),
         );
@@ -1050,16 +1056,20 @@ class _MixerPageState extends State<MixerPage> {
                         }
                       },
                     );
-              Widget strip(MixerChannel ch, {int? index}) =>
-                  editing || widget.personalMix || ch.spacer
-                  ? newStrip(ch, index: index)
-                  : controller.choice.active && controller.choice.canChoose(ch)
-                  ? ChoiceOverlay(
-                      controller: controller,
-                      channel: ch,
-                      child: _keepStrip(ch, mobile, () => newStrip(ch)),
-                    )
-                  : _keepStrip(ch, mobile, () => newStrip(ch));
+              Widget strip(MixerChannel ch, {int? index}) => StripNames(
+                key: ValueKey(ch.key),
+                fit: _names,
+                child: editing || widget.personalMix || ch.spacer
+                    ? newStrip(ch, index: index)
+                    : controller.choice.active &&
+                          controller.choice.canChoose(ch)
+                    ? ChoiceOverlay(
+                        controller: controller,
+                        channel: ch,
+                        child: _keepStrip(ch, mobile, () => newStrip(ch)),
+                      )
+                    : _keepStrip(ch, mobile, () => newStrip(ch)),
+              );
               Widget emptyState() {
                 if (widget.personalMix) {
                   return controller.monitorOptions.isEmpty
@@ -1095,6 +1105,15 @@ class _MixerPageState extends State<MixerPage> {
               final output = controller.masterFor(
                 personalMix: widget.personalMix,
               );
+              // The whole page, so that a scroll does not change the size.
+              final names = {
+                output.name,
+                for (final ch in pinned.followedBy(channels))
+                  if (!ch.spacer && ch.unavailable == null) ch.name,
+              };
+              if (!setEquals(names, _names.names)) {
+                _names = ConsoleSharedFit(names);
+              }
               Widget master() => SizedBox(
                 key: const ValueKey('fixed-master'),
                 width: stripWidth,

@@ -882,7 +882,6 @@ class _MixerStripState extends State<MixerStrip> {
             nameHeight: nameHeight,
             nameOffset: identityHeight,
             fontSize: nameFontSize,
-            allowNameWrap: layout.wrapName && roomy,
             compact: compact,
             onSelect: () => controller.select(ch),
             onOpen: onOpen,

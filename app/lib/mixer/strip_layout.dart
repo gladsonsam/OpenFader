@@ -139,7 +139,6 @@ class StripLayout {
   final Set<StripPreview> previews;
   final bool showArtwork;
   final bool showNumber;
-  final bool wrapName;
   final bool showPhantom;
   final bool showScale;
 
@@ -165,7 +164,6 @@ class StripLayout {
     this.sizes = const {},
     this.showArtwork = true,
     this.showNumber = true,
-    this.wrapName = true,
     this.showPhantom = true,
     this.showScale = true,
     this.showGainValue = false,
@@ -304,7 +302,6 @@ class StripLayout {
     Map<StripElement, double>? sizes,
     bool? showArtwork,
     bool? showNumber,
-    bool? wrapName,
     bool? showPhantom,
     bool? showScale,
     bool? showGainValue,
@@ -318,7 +315,6 @@ class StripLayout {
     sizes: sizes ?? this.sizes,
     showArtwork: showArtwork ?? this.showArtwork,
     showNumber: showNumber ?? this.showNumber,
-    wrapName: wrapName ?? this.wrapName,
     showPhantom: showPhantom ?? this.showPhantom,
     showScale: showScale ?? this.showScale,
     showGainValue: showGainValue ?? this.showGainValue,
@@ -337,7 +333,6 @@ class StripLayout {
     'sizes': {for (final e in sizes.entries) e.key.key: e.value},
     'showArtwork': showArtwork,
     'showNumber': showNumber,
-    'wrapName': wrapName,
     'showPhantom': showPhantom,
     'showScale': showScale,
     'showGainValue': showGainValue,
@@ -424,7 +419,6 @@ class StripLayout {
       sizes: sizes,
       showArtwork: json['showArtwork'] != false,
       showNumber: json['showNumber'] != false,
-      wrapName: json['wrapName'] != false,
       showPhantom: json['showPhantom'] != false,
       showScale: json['showScale'] != false,
       showGainValue: json['showGainValue'] == true,
@@ -447,7 +441,6 @@ class StripLayout {
       faderWeight == other.faderWeight &&
       showArtwork == other.showArtwork &&
       showNumber == other.showNumber &&
-      wrapName == other.wrapName &&
       showPhantom == other.showPhantom &&
       showScale == other.showScale &&
       showGainValue == other.showGainValue &&
@@ -464,7 +457,6 @@ class StripLayout {
     faderWeight,
     showArtwork,
     showNumber,
-    wrapName,
     showPhantom,
     showScale,
     showGainValue,

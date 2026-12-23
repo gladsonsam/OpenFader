@@ -13,9 +13,9 @@ import '../design.dart';
 
 abstract final class MixerStripMetrics {
   static const contentInset = 12.0;
-  // Visual tape fits two control-label lines; the surrounding identity region
-  // supplies the full minimum pointer and semantics target.
-  static const nameBandHeight = AppDesign.space2xl + AppDesign.spaceXs;
+  // One line. The identity region around it supplies the full minimum pointer
+  // and semantics target.
+  static const nameBandHeight = AppDesign.spaceXl + AppDesign.spaceXs;
 }
 
 /// Reference travel is a display coordinate. Engine values continue to use
