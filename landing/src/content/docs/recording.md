@@ -57,7 +57,7 @@ While a take is ready to play:
 - Hold and drag across the waveform to choose a **Loop range**. **Clear loop** in **More** turns it off.
 - Pinch to zoom. Double-tap to show the whole take.
 
-To hear only some tracks, use **M** (mute) and **S** (solo) beside the names. On a small screen, tap the name of the track. **All on**, or **Hear all tracks**, brings them all back. This changes only what is played, not the take, and it is forgotten when OpenFader quits.
+To hear only some tracks, use **M** (mute) and **S** (solo) beside the names. On a small screen, tap the name of the track. **All on** brings them all back. This changes only what is played, not the take, and it is forgotten when OpenFader quits.
 
 **Mixer** at the top left takes you to the normal mixer, so you can work on EQ, dynamics and levels during playback. **Return to live** brings back the live inputs and keeps those changes.
 

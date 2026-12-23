@@ -7,6 +7,7 @@ import '../../palette.dart';
 import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
 import '../page_layout.dart';
+import 'button_face.dart';
 import 'fader.dart';
 import 'hold_to_edit.dart';
 import 'layer_action_review.dart';
@@ -21,14 +22,33 @@ class MixPieceGuard {
   bool reviewing = false;
 }
 
+/// What a button of a mix is called.
+String _title(MixerController controller, PagePiece tile) => tile.actionTitle(
+  tile.strip == null
+      ? controller.musicianMixName(tile.mix)
+      : controller.musicianStripName(tile.strip!),
+  controller.musicianStripName,
+);
+
+/// What has to fit on a button of a mix. The line below its name can be cut.
+ButtonWords mixPieceWords(MixerController controller, PagePiece tile) => (
+  name: _title(controller, tile),
+  line: '',
+  picture: tile.control == PieceKind.mute,
+);
+
 /// A piece that belongs to one mix. A different strip must never fill the place
 /// of one that is unavailable.
 class MixPiece extends StatelessWidget {
   final MixerController controller;
   final PagePiece tile;
   final MixPieceGuard guard;
+
+  /// For a button that is larger than a new one.
+  final ButtonFit? fit;
   const MixPiece({
     super.key,
+    this.fit,
     required this.controller,
     required this.tile,
     required this.guard,
@@ -86,7 +106,7 @@ class MixPiece extends StatelessWidget {
         final p = ConsolePalette.of(context);
         final name = tile.strip == null ? mix : controller.musicianStripName(tile.strip!);
         final active = controller.musicianMix == tile.mix;
-        final title = tile.actionTitle(name, controller.musicianStripName);
+        final title = _title(controller, tile);
         final main = controller.musicianMixName('main');
         final steps = tile.actions.length;
         final focus = tile.strip == null ? mix : '$mix · $name';
@@ -145,7 +165,7 @@ class MixPiece extends StatelessWidget {
                       // a channel is muted, or what a button does.
                       final low = box.maxHeight < AppDesign.touchTarget + AppDesign.spaceLg;
                       final mutes = tile.control == PieceKind.mute && !blocked;
-                      return Column(
+                      final small = Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           if (!low && tile.singleLevel && !blocked)
@@ -156,6 +176,30 @@ class MixPiece extends StatelessWidget {
                           if (!low || !mutes)
                             PieceLabel(hint, secondary: true, color: ink),
                         ],
+                      );
+                      final fit = this.fit;
+                      if (fit == null) return small;
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppDesign.spaceXs,
+                          ),
+                          child: ButtonFace(
+                            fit: fit,
+                            height: box.maxHeight,
+                            names: [title],
+                            lines: [
+                              if (tile.singleLevel && !blocked) '$main · $hint',
+                              hint,
+                            ],
+                            nameFirst: true,
+                            pictured: tile.control == PieceKind.mute,
+                            picture: (size) =>
+                                Icon(icon, size: size.icon, color: ink),
+                            color: ink,
+                            small: small,
+                          ),
+                        ),
                       );
                     },
                   ),
