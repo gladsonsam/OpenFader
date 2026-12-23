@@ -2473,13 +2473,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget _recallBar() =>
       SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes);
 
-  /// A recall in progress takes the place of the toolbar, with its Stop.
-  Widget _workspaceToolbar({bool side = false, double below = 0}) => Stack(
-    children: [
-      _toolbarKeys(side: side, below: below),
-      Positioned.fill(child: _recallBar()),
-    ],
-  );
+  /// A recall in progress lies over the readout, with its Stop.
+  Widget _workspaceToolbar({bool side = false, double below = 0}) =>
+      ConsoleBarCover(
+        cover: _recallBar(),
+        child: _toolbarKeys(side: side, below: below),
+      );
 
   Widget _toolbarKeys({required bool side, required double below}) => ListenableBuilder(
     listenable: Listenable.merge([
