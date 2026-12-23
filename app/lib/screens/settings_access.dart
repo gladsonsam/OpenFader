@@ -61,7 +61,7 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
           children: [
         if (widget.store.serverAccessSummary case final summary?)
           Text(summary, style: detailStyle.copyWith(color: palette.text)),
-        ConsoleGroup(
+        ConsoleGroupColumns(most: 2, children: [ConsoleGroup(
           title: locked ? 'Limits locked' : 'Limits unlocked',
           end: ConsoleKey(
             label: locked ? 'Unlock' : 'Lock',
@@ -140,7 +140,7 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
                 style: detailStyle),
           ],
         )]),
-      ]),
+      ])]),
     );
   }
 }

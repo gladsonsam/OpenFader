@@ -180,7 +180,7 @@ class U4SettingsPage extends StatefulWidget {
 
 /// The sections stand beside the open one.
 bool _hasSidebar(Size size) =>
-    size.width > AppDesign.settingsSidebarBreakpoint ||
+    size.width >= AppDesign.twoColumnBreakpoint ||
     AppDesign.landscapePhone(size);
 
 class _U4SettingsPageState extends State<U4SettingsPage> {

@@ -53,10 +53,7 @@ class _Select extends StatelessWidget {
       label: label,
       value: value,
       options: options,
-      maxWidth:
-          MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint
-              ? AppDesign.selectMaxWidth
-              : AppDesign.compactSelectMaxWidth,
+      maxWidth: AppDesign.compactSelectMaxWidth,
       onChanged: (value) =>
           _runSettingsAction(context, () => onChanged(value)));
 }

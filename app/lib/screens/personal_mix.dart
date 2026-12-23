@@ -251,6 +251,14 @@ class AssignedMixEntry extends StatelessWidget {
         ],
       );
     }
+    // More than a few stand in two columns, where they fit.
+    final size = MediaQuery.sizeOf(context);
+    final columns =
+        choices.length > 3 &&
+            (size.width >= AppDesign.twoColumnBreakpoint ||
+                AppDesign.landscapePhone(size))
+        ? 2
+        : 1;
     return Column(
       children: [
         Align(
@@ -265,8 +273,8 @@ class AssignedMixEntry extends StatelessWidget {
             child: SingleChildScrollView(
               padding: AppDesign.pagePadding,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: AppDesign.dialogMaxWidth,
+                constraints: BoxConstraints(
+                  maxWidth: AppDesign.dialogMaxWidth * columns,
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -278,23 +286,28 @@ class AssignedMixEntry extends StatelessWidget {
                       role: ConsoleTextRole.pageTitle,
                       textAlign: TextAlign.center,
                     ),
-                    for (final choice in choices)
-                      ConsoleNavigationTile(
-                        label: choice.name,
-                        leading: Icon(
-                          Icons.headphones,
-                          color: ConsolePalette.of(context).bus,
-                        ),
-                        outlined: true,
-                        onTap: () {
-                          if (!onMonitor(choice)) {
-                            showConsoleFeedback(
-                              context,
-                              'The mixer changed. Choose your mix again.',
-                            );
-                          }
-                        },
-                      ),
+                    ConsoleKeys(
+                      columns: columns,
+                      children: [
+                        for (final choice in choices)
+                          ConsoleNavigationTile(
+                            label: choice.name,
+                            leading: Icon(
+                              Icons.headphones,
+                              color: ConsolePalette.of(context).bus,
+                            ),
+                            outlined: true,
+                            onTap: () {
+                              if (!onMonitor(choice)) {
+                                showConsoleFeedback(
+                                  context,
+                                  'The mixer changed. Choose your mix again.',
+                                );
+                              }
+                            },
+                          ),
+                      ],
+                    ),
                     if (store.halfMix)
                       const ConsoleText(
                         '$_halfMix. $_halfMixHelp',

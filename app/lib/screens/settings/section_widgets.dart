@@ -14,50 +14,27 @@ class _Section extends StatelessWidget {
   );
 }
 
-/// The subjects of a page.
+/// The subjects of a page, beside each other where there is room.
 class _Sections extends StatelessWidget {
   final List<Widget> children;
   const _Sections({required this.children});
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: AppDesign.spaceMd,
-    children: children,
-  );
+  Widget build(BuildContext context) =>
+      ConsoleGroupColumns(children: children);
 }
 
-/// The keys of a subject: under each other, or two in a row beside the
-/// sidebar. Those in a row are equally tall.
+/// The keys of a subject, under each other.
 class _Keys extends StatelessWidget {
   final List<Widget> children;
   const _Keys({required this.children});
 
   @override
-  Widget build(BuildContext context) {
-    final columns = _hasSidebar(MediaQuery.sizeOf(context)) ? 2 : 1;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: AppDesign.spaceSm,
-      children: [
-        for (var from = 0; from < children.length; from += columns)
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: AppDesign.spaceSm,
-              children: [
-                for (var i = from; i < from + columns; i++)
-                  Expanded(
-                    child: i < children.length
-                        ? children[i]
-                        : const SizedBox.shrink(),
-                  ),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: AppDesign.spaceSm,
+    children: children,
+  );
 }
 
 /// What opens a section, alone or in a list of them.

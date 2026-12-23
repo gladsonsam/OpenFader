@@ -591,7 +591,9 @@ class StartFrame extends StatelessWidget {
     final wide = size.width > AppDesign.settingsSidebarBreakpoint;
     // A phone on its side has no height for the brand over the surfaces.
     final short = AppDesign.landscapePhone(size);
-    final beside = side.isNotEmpty && (wide || short);
+    final beside =
+        side.isNotEmpty &&
+        (size.width >= AppDesign.twoColumnBreakpoint || short);
     Widget column(List<Widget> children) => Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
