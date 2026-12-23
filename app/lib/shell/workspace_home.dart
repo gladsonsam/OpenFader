@@ -13,6 +13,9 @@ class WorkspaceHome extends StatelessWidget {
   final ValueChanged<BuildContext> onPages;
   final VoidCallback? onSnapshotSteps;
 
+  /// Null on a device that cannot use a control surface.
+  final VoidCallback? onMidi;
+
   /// What the mixer has. A tile stays while the mixer is away.
   final bool snapshotSteps, consoleControls, setups;
 
@@ -34,6 +37,7 @@ class WorkspaceHome extends StatelessWidget {
       this.onConsoleControls,
       required this.onPages,
       this.onSnapshotSteps,
+      this.onMidi,
       this.snapshotSteps = false,
       this.consoleControls = false,
       this.setups = false,
@@ -65,13 +69,12 @@ class WorkspaceHome extends StatelessWidget {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      GridView.extent(
-                          maxCrossAxisExtent: ConsoleTile.widest,
-                          mainAxisSpacing: AppDesign.spaceSm,
-                          crossAxisSpacing: AppDesign.spaceSm,
-                          mainAxisExtent: ConsoleTile.heightOf(context),
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
+                      LayoutBuilder(
+                        builder: (context, box) => ConsoleSections(children: [
+                          ConsoleSectionGrid(
+                          columns: ConsoleSectionGrid.columnsFor(
+                              box.maxWidth, ConsoleTile.widest),
+                          height: ConsoleTile.heightOf(context),
                           children: [
                             tile('Mixer', Icons.tune, onMixer),
                             for (final key in const [
@@ -115,7 +118,10 @@ class WorkspaceHome extends StatelessWidget {
                             ])
                               item(key),
                             if (setups) item(BarItem.setups),
+                            if (onMidi != null)
+                              tile('MIDI', Icons.piano_outlined, onMidi),
                           ]),
+                        ])),
                       const SizedBox(height: AppDesign.spaceLg),
                       ConsoleFeedback(message: serverError),
                       if (onReloadServer != null)
@@ -123,7 +129,12 @@ class WorkspaceHome extends StatelessWidget {
                           child: ConsoleButton(label: 'Server sign in',
                             variant: ConsoleButtonVariant.quiet,
                             onPressed: serverError.isEmpty ? null : onReloadServer)),
-                      Row(children: [
+                      // Begins and ends where the text of a panel does.
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                            horizontal: AppDesign.spaceMd -
+                                ConsoleButtonSize.compact.horizontalPadding),
+                        child: Row(children: [
                         Expanded(
                             child: Align(
                                 alignment: Alignment.centerLeft,
@@ -143,7 +154,7 @@ class WorkspaceHome extends StatelessWidget {
                               label: 'Quit OpenFader',
                               variant: ConsoleButtonVariant.quiet,
                               onPressed: onQuit),
-                      ]),
+                      ])),
                     ]))),
       );
   }

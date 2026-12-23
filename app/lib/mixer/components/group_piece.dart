@@ -1,0 +1,245 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:material_ui/material_ui.dart';
+
+import '../../ui/console.dart';
+import '../controller.dart';
+import '../page_layout.dart';
+import 'fader.dart';
+import 'hold_to_edit.dart';
+import 'piece_label.dart';
+import 'piece_face.dart';
+import 'toggle.dart';
+
+/// One fader and one mute for several channels, in the mix that is open.
+class GroupPiece extends StatefulWidget {
+  final MixerController controller;
+  final PagePiece tile;
+  const GroupPiece({super.key, required this.controller, required this.tile});
+
+  @override
+  State<GroupPiece> createState() => _GroupPieceState();
+}
+
+class _GroupPieceState extends State<GroupPiece> {
+  static const _silent = AlwaysStoppedAnimation(0.0);
+
+  MixerController get controller => widget.controller;
+  final _levels = <ValueListenable<double>>[];
+  late GroupFader _group;
+  bool _checking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _follow();
+  }
+
+  @override
+  void didUpdateWidget(GroupPiece oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _follow();
+  }
+
+  @override
+  void dispose() {
+    _leave();
+    super.dispose();
+  }
+
+  void _leave() {
+    for (final level in _levels) {
+      level.removeListener(_moved);
+    }
+    _levels.clear();
+  }
+
+  /// The mix, the links and the channels can all be others than before.
+  void _follow() {
+    _leave();
+    _group = controller.groupFader(widget.tile);
+    for (final channel in _group.channels) {
+      _levels.add(
+        controller.store.mixerFaderOf(channel.channel!)..addListener(_moved),
+      );
+    }
+    _moved();
+  }
+
+  /// Looks once after all levels of this frame are in.
+  void _moved() {
+    if (_checking) return;
+    _checking = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checking = false;
+      if (mounted) _group.check();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final store = controller.store;
+    final group = _group;
+    final name = controller.groupName(widget.tile);
+    final channels = group.channels;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        for (final channel in channels) ...[
+          store.controlReadyNote(channel.channel!),
+          store.muteOf(channel.channel!),
+        ],
+      ]),
+      builder: (context, _) {
+        final waiting = group.waiting, canMove = group.canMove;
+        final muted = group.muted;
+        final channel = MixerChannel(
+          key: 'group:${group.key}',
+          name: name,
+          number: '${channels.length}',
+          channel: null,
+          artwork: -1,
+          fader: group.level.value,
+          pan: 0,
+          muted: muted,
+          solo: false,
+          selected: false,
+          master: false,
+          meter: _silent,
+          params: const {},
+        );
+        return PieceFace(
+          child: LayoutBuilder(
+            builder: (context, box) => Column(
+              children: [
+                // The fader keeps its travel before it gets a key.
+                if (group.offersMute &&
+                    box.maxHeight >= AppDesign.touchTarget * 5)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppDesign.spaceXs,
+                      AppDesign.spaceXs,
+                      AppDesign.spaceXs,
+                      0,
+                    ),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: AppDesign.touchTarget,
+                      child: MixerToggle(
+                        label: 'Mute',
+                        initial: 'M',
+                        channelName: name,
+                        on: muted,
+                        unavailableReason: group.canMute
+                            ? null
+                            : 'Mute unavailable',
+                        activeColor: p.mute,
+                        activeForeground: p.onDanger,
+                        onPressed: group.canMute ? group.toggleMute : null,
+                      ),
+                    ),
+                  ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppDesign.spaceXs),
+                    child: waiting
+                        ? const LevelLoading()
+                        : ExcludeSemantics(
+                            excluding: !canMove,
+                            child: IgnorePointer(
+                              ignoring: !canMove,
+                              child: Opacity(
+                                opacity: canMove
+                                    ? 1
+                                    : AppDesign.lastKnownOpacity,
+                                child: _fader(box, group, channel),
+                              ),
+                            ),
+                          ),
+                  ),
+                ),
+                HoldToEdit(
+                  controller: controller,
+                  onEdit: () => controller.edit.beginAtPiece(widget.tile),
+                  child: ColoredBox(
+                    color: p.panel,
+                    child: Column(
+                      children: [
+                        PieceName(name),
+                        // The travel comes first.
+                        if (store.sendsOnFaders &&
+                            box.maxHeight >= AppDesign.touchTarget * 4)
+                          PieceLabel(store.masterName, secondary: true),
+                        const SizedBox(height: AppDesign.spaceXs),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _fader(BoxConstraints box, GroupFader group, MixerChannel channel) =>
+      RepaintBoundary(
+        child: MixerFader(
+          // A finger never goes on in another mix.
+          key: ValueKey(group.key),
+          channel: channel,
+          level: group.level,
+          showMeter: false,
+          compact: box.maxWidth < AppDesign.touchTarget * 3,
+          beginPositionEdit: group.beginPosition,
+          beginFine: group.beginFine,
+          onPosition: group.step,
+          onSelect: () {},
+          onHeldChanged: group.held,
+          onUnity: group.reset,
+        ),
+      );
+}
+
+/// The channels of a group as keys to turn on and off. Gives them when closed.
+Future<List<String>> chooseGroupMembers(
+  BuildContext anchor,
+  MixerController controller,
+  List<String> members,
+) async {
+  final chosen = [...members];
+  final channels = [
+    for (final channel in controller.pageOptions)
+      if (channel.channel != null && !channel.master) channel,
+  ];
+  // A linked channel is the strip of its pair.
+  String stripOf(String key) => controller.pieceStrip(key)?.key ?? key;
+  await showAnchoredPopover<void>(
+    anchor,
+    (_) => SingleChildScrollView(
+      primary: false,
+      child: StatefulBuilder(
+        builder: (context, setState) => ConsoleChoiceGrid<String>(
+          options: [
+            for (final channel in channels) (channel.key, channel.name),
+          ],
+          isOn: (strip) => chosen.any((key) => stripOf(key) == strip),
+          onTap: (strip) => setState(() {
+            final before = chosen.length;
+            chosen.removeWhere((key) => stripOf(key) == strip);
+            // The last one stays: a group is never empty.
+            if (chosen.isEmpty) {
+              chosen.add(strip);
+            } else if (chosen.length == before &&
+                before < PageLayout.maxActions) {
+              chosen.add(strip);
+            }
+          }),
+        ),
+      ),
+    ),
+  );
+  return List.unmodifiable(chosen);
+}

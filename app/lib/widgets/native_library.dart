@@ -722,7 +722,6 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
             button: true,
             enabled: !busy,
             child: InkWell(
-              borderRadius: BorderRadius.circular(8),
               onTap: busy ? null : () => hasBanks
                   ? _openBanks(context)
                   : hasSlots
@@ -731,7 +730,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
               child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 48),
                   child: Row(children: [
-                    const SizedBox(width: 4),
+                    const SizedBox(width: AppDesign.spaceMd),
                     Icon(Icons.storage_rounded,
                         color: issue ? palette.amber : palette.accent, size: 21),
                     const SizedBox(width: 12),
@@ -774,22 +773,17 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
   Widget build(BuildContext context) => InlineFeedbackScope(builder: _build);
 
   Widget _build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
     final view = store.nativeLibrary;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: palette.well,
-        border: Border.all(color: palette.railBorder),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _header(context, view),
-          ConsoleBusyBar(busy: store.nativeBusy),
-        ],
-      ),
+    return ConsoleSections(
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _header(context, view),
+            ConsoleBusyBar(busy: store.nativeBusy),
+          ],
+        ),
+      ],
     );
   }
 
@@ -1145,11 +1139,16 @@ class _SlotBrowserState extends State<_SlotBrowser> {
     final palette = ConsolePalette.of(context);
     final rows = _displayRows();
     return Dialog(
-        insetPadding: const EdgeInsets.all(20),
+        insetPadding: const EdgeInsets.all(AppDesign.spaceLg),
         child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 460, maxHeight: 600),
             child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 8, 12),
+                // The icons at the right end bring space of their own.
+                padding: const EdgeInsets.fromLTRB(
+                    AppDesign.spaceMd,
+                    AppDesign.spaceXs,
+                    AppDesign.spaceMd - AppDesign.keyAir,
+                    AppDesign.spaceMd),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Row(children: [
                     Expanded(child: Semantics(
@@ -1163,12 +1162,14 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                   ]),
                   if (view.displaySlots.length > 8)
                     Padding(
-                        padding: const EdgeInsets.only(right: 8, bottom: 8),
+                        padding: const EdgeInsets.only(
+                            right: AppDesign.keyAir,
+                            bottom: AppDesign.spaceSm),
                         child: TextField(
                           onChanged: (value) => setState(
                               () => _query = value.trim().toLowerCase()),
                           decoration: const InputDecoration(
-                              prefixIcon: Icon(Icons.search),
+                              prefixIcon: ConsoleSearchIcon(),
                               hintText: 'Name or slot',
                               isDense: true),
                         )),
@@ -1225,7 +1226,8 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                                         Icon(Icons.lock_outline, size: 18, color: palette.amber,
                                             semanticLabel: 'Restricted'),
                                       if (writable || preview)
-                                        Padding(padding: const EdgeInsets.symmetric(horizontal: 10),
+                                        Padding(padding: const EdgeInsets.symmetric(
+                                                horizontal: AppDesign.keyAir),
                                             child: Icon(preview ? Icons.chevron_right : Icons.more_horiz,
                                                 semanticLabel: preview ? 'View scope' : 'Actions',
                                                 color: palette.mutedText, size: 20)),

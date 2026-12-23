@@ -67,7 +67,7 @@ import '../screens/channel.dart';
 import '../screens/meters.dart';
 import '../mixer/store.dart';
 import '../mixer/pan_control.dart';
-import '../mixer/musician_layout.dart';
+import '../mixer/page_layout.dart';
 
 export '../core/musician_target.dart' show MusicianTargetGesture, MusicianTargetLevel;
 
@@ -94,6 +94,7 @@ part 'app_store_lan.dart';
 part 'app_store_setup_action.dart';
 part 'app_store_appearance.dart';
 part 'app_store_assignments.dart';
+part 'app_store_shared_settings.dart';
 part 'app_store_presets.dart';
 part 'app_store_preset_pairs.dart';
 part 'app_store_input_clipboard.dart';
@@ -167,6 +168,7 @@ abstract class _AppStoreContext extends ChangeNotifier
         _AppStoreSetupActionContract,
         _AppStoreAppearanceContract,
         _AppStoreAssignmentsContract,
+        _AppStoreSharedSettingsContract,
         _AppStorePresetsContract,
         _AppStoreSessionContract,
         _AppStorePollContract,
@@ -228,6 +230,7 @@ class AppStore extends _AppStoreContext
         _AppStoreSetupAction,
         _AppStoreAppearance,
         _AppStoreAssignments,
+        _AppStoreSharedSettings,
         _AppStorePresets,
         _AppStoreChannelPresets,
         _AppStoreSession,
@@ -387,6 +390,7 @@ class AppStore extends _AppStoreContext
     _presetDisposed = true;
     _invalidatePresetOperations('The connection was closed.');
     _interruptAssignmentEdit('The connection was closed.');
+    _interruptSetting('The connection was closed.');
     _failNameEdits('The connection was closed.');
     _coalescer.clear();
     for (final note in <ChangeNotifier>[

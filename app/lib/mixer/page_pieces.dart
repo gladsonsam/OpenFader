@@ -2,14 +2,13 @@ part of 'controller.dart';
 
 /// Captures an exact tile, session, output, source and link membership. A
 /// gesture cannot migrate to a different layout after the widget rebuilds.
-class MusicianHandle implements LayerActionHandle {
+class PieceHandle implements LayerActionHandle {
   final MixerController _controller;
   final String _layer;
-  final MusicianTile tile;
-  final MusicianBinding _binding;
-  final bool _midi;
+  final PagePiece tile;
+  final PieceBinding _binding;
 
-  const MusicianHandle._(this._controller, this._layer, this.tile, this._binding, this._midi);
+  const PieceHandle._(this._controller, this._layer, this.tile, this._binding);
 
   // A duplicated layer can share its immutable tiles with the original.
   Object get revision => (_layer, tile, _binding);
@@ -17,7 +16,7 @@ class MusicianHandle implements LayerActionHandle {
   bool get _current =>
       !_controller._disposed &&
       _controller.activeLayer.id == _layer &&
-      _controller._layoutBinding(tile, midi: _midi) == _binding;
+      _controller._layoutBinding(tile) == _binding;
 
   MixerChannel? get channel {
     if (_binding.channel == null) return null;
@@ -31,7 +30,7 @@ class MusicianHandle implements LayerActionHandle {
 
   bool move(double position, {bool Function()? guard}) {
     if (_binding.target != null ||
-        tile.control != MusicianControl.level ||
+        tile.control != PieceKind.level ||
         !position.isFinite ||
         guard?.call() == false ||
         !_current) {
@@ -58,15 +57,23 @@ class MusicianHandle implements LayerActionHandle {
   bool press() {
     if (!_current || tile.actions.isNotEmpty) return false;
     switch (tile.control) {
-      case MusicianControl.level:
+      case PieceKind.level:
         return select();
-      case MusicianControl.mute:
+      case PieceKind.mute:
         final strip = channel;
         if (strip == null) return false;
         _controller.toggleMute(strip, guard: () => _current);
         return true;
-      case MusicianControl.shortcut:
+      case PieceKind.shortcut:
         return _focus();
+      case PieceKind.strip ||
+          PieceKind.fader ||
+          PieceKind.group ||
+          PieceKind.meter ||
+          PieceKind.meters ||
+          PieceKind.eq ||
+          PieceKind.button:
+        return false;
     }
   }
 
@@ -83,7 +90,7 @@ class MusicianHandle implements LayerActionHandle {
       );
       return;
     }
-    _controller.midi.disarm();
+    _controller.midi.release();
     bool current() => visible() && _current;
     await _controller.store.reviewLayerActions(this, tile.actions, current, (
       review,
@@ -149,33 +156,65 @@ class MusicianHandle implements LayerActionHandle {
   }
 }
 
-extension MusicianControls on MixerController {
+extension PagePieces on MixerController {
   String? get layerEndpoint => _disposed ? null : store.musicianEndpoint;
 
-  MusicianCatalog? layoutCatalog(Iterable<String> keys) =>
-      _disposed ? null : store.musicianCatalog(keys.where((key) => !isSpace(key)));
+  /// The mixes of [keys], or of every channel.
+  PieceCatalog? layoutCatalog([Iterable<String>? keys]) => _disposed
+      ? null
+      : store.pieceCatalog([
+          for (final key in keys ?? this.layerChannels.map((option) => option.key))
+            if (!isSpace(key)) key,
+        ]);
 
-  MusicianLayout? get musicianLayout {
+  /// Whether this mixer has what [piece] shows. One it does not have is left
+  /// out, also while another mix is open.
+  bool hasPiece(PagePiece piece) => pieceMissing(piece) == null;
+
+  /// Why [piece] is left out here, or null.
+  String? pieceMissing(PagePiece piece) {
+    const absent = 'Not on this mixer';
+    if (piece.strip case final key?) {
+      final strip = pieceStrip(key);
+      if (strip == null) {
+        return store.engine.strips.any((s) => s.key == key) &&
+                !store.accessTargetAllowed(key)
+            ? 'Limited for you'
+            : absent;
+      }
+      final has = switch (piece.control) {
+        PieceKind.eq => hasProcessor(strip, ChannelTab.eq),
+        PieceKind.meter =>
+          strip.metered &&
+              store.groups.any(
+                (group) =>
+                    group.ladders.any((lane) => lane.ch == strip.channel),
+              ),
+        _ => true,
+      };
+      if (!has) return absent;
+    }
+    if (piece.control == PieceKind.group) {
+      return groupMembers(piece.members).isEmpty ? absent : null;
+    }
+    return piece.control.ofMix ? store.musicianMissing(piece) : null;
+  }
+
+  PageLayout? get pageLayout {
     if (_disposed || !isCustomLayerActive) return null;
     return activeLayer.arrangementFor(store.musicianEndpoint);
   }
 
-  MusicianBinding? _layoutBinding(MusicianTile tile, {bool midi = false}) {
-    if (musicianLayout?.tiles.contains(tile) != true ||
-        tile.actions.any(
-          (step) => !activeLayer.channelKeys.contains(step.strip),
-        ) ||
-        (tile.strip != null && !activeLayer.channelKeys.contains(tile.strip))) {
-      return null;
-    }
-    return store.musicianBinding(tile, midi: midi);
+  PieceBinding? _layoutBinding(PagePiece tile) {
+    if (pageLayout?.tiles.contains(tile) != true) return null;
+    return store.pieceBinding(tile);
   }
 
-  MusicianHandle? musicianHandle(MusicianTile tile, {bool midi = false}) {
-    final binding = _layoutBinding(tile, midi: midi);
+  PieceHandle? pieceHandle(PagePiece tile) {
+    final binding = _layoutBinding(tile);
     return binding == null
         ? null
-        : MusicianHandle._(this, activeLayer.id, tile, binding, midi);
+        : PieceHandle._(this, activeLayer.id, tile, binding);
   }
 
   Object? get musicianTargetsContext =>
@@ -183,26 +222,32 @@ extension MusicianControls on MixerController {
 
   Future<void> inspectMusicianTargets() => store.inspectMusicianTargets();
 
-  bool isMusicianTarget(MusicianTile tile) =>
+  bool offersTarget(String strip, String mix) =>
+      !_disposed && store.offersMusicianTarget(strip, mix);
+
+  bool isMusicianTarget(PagePiece tile) =>
       !_disposed && store.isMusicianTarget(tile);
 
-  ValueListenable<MusicianTargetLevel?> targetNote(MusicianTile tile) =>
+  ValueListenable<MusicianTargetLevel?> targetNote(PagePiece tile) =>
       store.musicianTargetNote(tile);
 
-  String? targetUnavailable(MusicianTile tile) =>
+  String? targetUnavailable(PagePiece tile) =>
       store.musicianTargetUnavailable(tile);
 
-  bool canRetryTarget(MusicianTile tile) => !store.hasMusicianTargetProfile(tile);
+  bool loadsTarget(PagePiece tile) => store.loadsMusicianTarget(tile);
+  bool loadsLevel(PagePiece tile) => store.musicianLevelLoading(tile);
 
-  MixerChannel? targetChannel(MusicianTile tile, double level) {
+  bool canRetryTarget(PagePiece tile) => !store.hasMusicianTargetProfile(tile);
+
+  MixerChannel? targetChannel(PagePiece tile, double level) {
     final input = store.engine.strips.where((s) => s.key == tile.strip).singleOrNull;
-    if (input == null || !activeLayer.channelKeys.contains(tile.strip)) return null;
+    if (input == null || pageLayout?.strips.contains(tile.strip) != true) return null;
     return _channel(input, selected: false, levelOverride: level,
         nameOverride: '${musicianStripName(input.key)}, ${musicianMixName(tile.mix)}');
   }
 
-  MusicianTargetGesture? beginTarget(MusicianTile tile, bool Function() visible) {
-    final layout = musicianLayout, layer = activeLayer.id;
+  MusicianTargetGesture? beginTarget(PagePiece tile, bool Function() visible) {
+    final layout = pageLayout, layer = activeLayer.id;
     final owner = musicianTargetsContext, initialMix = musicianMix;
     if (owner == null || layout == null || !layout.tiles.contains(tile)) return null;
     bool current() =>
@@ -211,11 +256,9 @@ extension MusicianControls on MixerController {
         owner == musicianTargetsContext &&
         (tile.mix != 'main' || initialMix == musicianMix && store.sendsOnFaders) &&
         activeLayer.id == layer &&
-        identical(layout, musicianLayout) &&
-        activeLayer.channelKeys.contains(tile.strip);
+        identical(layout, pageLayout);
     if (!current()) return null;
     final move = store.beginMusicianTarget(tile, current);
-    if (move != null) midi._pauseForTarget(tile);
     return move;
   }
 

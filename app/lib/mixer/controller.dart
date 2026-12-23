@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show WidgetsBinding;
@@ -17,6 +18,7 @@ import '../settings/prefs.dart';
 import '../state/app_store.dart';
 import '../u4law.dart';
 import '../core/control_reset.dart';
+import '../core/haptics.dart';
 import 'custom_buttons.dart';
 import 'design.dart';
 import 'mixer_layers.dart';
@@ -24,13 +26,14 @@ import 'mixer_setup.dart';
 import 'store.dart' show MixerBusRole;
 import 'strip_layout.dart';
 import 'surface_layout.dart';
-import 'musician_layout.dart';
+import 'page_layout.dart';
 import 'pan_control.dart';
 
 part 'channel_choice.dart';
+part 'group_faders.dart';
 part 'layout_edit.dart';
 part 'midi_controls.dart';
-part 'musician_controls.dart';
+part 'page_pieces.dart';
 part 'linked_members.dart';
 
 enum MixerDestination {
@@ -146,6 +149,7 @@ class MixerController extends ChangeNotifier {
   late final MidiControls midi = MidiControls._(this);
   late final LayoutEdit edit = LayoutEdit._(this);
   late final ChannelChoice choice = ChannelChoice._(this);
+  final _groupFaders = <(String, String), GroupFader>{};
   String? _selectedKey;
   String? _monitorKey;
 
@@ -157,14 +161,16 @@ class MixerController extends ChangeNotifier {
       );
 
   MixerChannel? get monitorSelection {
-    if (_monitorKey == 'master') return masterFor(personalMix: true);
+    if (_monitorKey == 'master' && personalMaster) {
+      return masterFor(personalMix: true);
+    }
     final roster = _monitorSources;
     final source =
         roster.where((s) => s.key == _monitorKey).firstOrNull ??
         roster.firstOrNull;
     return source == null
         ? null
-        : _channel(source, selected: true, monitor: true);
+        : _monitorChannel(source, selected: true);
   }
 
   final _heldFaderPointers = <int>{};
@@ -192,9 +198,8 @@ class MixerController extends ChangeNotifier {
   /// Whether holding a part of the mixer opens the editor at it. A musician
   /// does not get it, nor anyone while the limits of this device are locked.
   bool get canHoldToEdit =>
-      !edit.active &&
-      !choice.active &&
-      _spill == null &&
+      !edit.active && !choice.active && _spill == null && canEditLayout;
+  bool get canEditLayout =>
       store.engine.strips.isNotEmpty &&
       store.engine.clientPolicy?.role != 'musician' &&
       !store.accessLocked;
@@ -234,6 +239,9 @@ class MixerController extends ChangeNotifier {
   /// Horizontal scroll offset, retained across tab switches so returning
   /// home lands on the same mixer view.
   double scrollOffset = 0;
+
+  /// The screen each page built from pieces was left on.
+  final pageScreens = <String, int>{};
   bool _disposed = false;
   String _driver;
   /// What a button can act on outside the strips.
@@ -569,7 +577,7 @@ class MixerController extends ChangeNotifier {
   List<MixerChannel> channelsOf(MixerLayer page) => _spaced(
     _collapseLinked(
       _resolveKeys(
-        page.followsBank ? store.bankKeys(page.id) : page.channelKeys,
+        _pageKeys(page),
       ).where((s) => store.accessTargetAllowed(s.key)).toList(),
     ).map(_channel).toList(),
     page,
@@ -581,6 +589,13 @@ class MixerController extends ChangeNotifier {
       keys,
     ).where((s) => store.accessTargetAllowed(s.key)).toList(),
   ).map(_channel).toList();
+
+  /// The strip of a piece, or null when it has none here. A linked channel is
+  /// the strip of its pair.
+  MixerChannel? pieceStrip(String key) {
+    final strip = stripsOf(edit._withPeer(key)).firstOrNull;
+    return strip?.unavailable == null ? strip : null;
+  }
 
   /// The strip with this key for a button, or why there is none. The main strip
   /// belongs to the selected mix.
@@ -640,7 +655,7 @@ class MixerController extends ChangeNotifier {
     if (layer.followsBank) {
       return store.strips.where((s) => s.key != 'main').toList(growable: false);
     }
-    return _resolveKeys(layer.channelKeys);
+    return _resolveKeys(_pageKeys(layer));
   }
 
   int get muteGroupCount => store.engine.muteGroupCount;
@@ -666,12 +681,60 @@ class MixerController extends ChangeNotifier {
 
   /// Personal monitors follow the complete routable roster independently
   /// of the engineer's bank, layer or page. No master is part of this list.
+  /// The musician's own channel comes first.
   List<Strip> get _monitorSources {
-    final unseen = _unseen;
-    return unseen.isEmpty
-        ? _monitorRoster
-        : _monitorRoster.where((s) => !unseen.contains(s.key)).toList();
+    final unseen = _unseen, me = monitorMe;
+    final shown = [
+      for (final strip in _monitorRoster)
+        if (!unseen.contains(strip.key)) strip,
+    ];
+    final own = shown.indexWhere((strip) => strip.key == me);
+    if (own > 0) shown.insert(0, shown.removeAt(own));
+    return shown;
   }
+
+  MixerChannel _monitorChannel(Strip strip, {required bool selected}) =>
+      _channel(
+        strip,
+        selected: selected,
+        monitor: true,
+        nameOverride: strip.key == monitorMe ? 'Me' : null,
+      );
+
+  /// The channel of the musician in the open mix, or null. Until one is chosen
+  /// it is the only one with the first name of the mix or of who joined.
+  String? get monitorMe {
+    final chosen = surface.me[store.mixerFaderDestination];
+    if (chosen != null) {
+      return _monitorRoster.any((strip) => strip.key == chosen) ? chosen : null;
+    }
+    List<String> words(String name) => [
+      for (final word in name.toLowerCase().split(_noLetters))
+        if (word.length > 1) word,
+    ];
+    final names = {
+      ?words(sendsOnFadersBusName ?? '').firstOrNull,
+      ?words(PrefsService.instance.joinName).firstOrNull,
+    };
+    if (names.isEmpty) return null;
+    final roster = [
+      for (final strip in _monitorRoster) (strip.key, words(strip.name)),
+    ];
+    for (final name in names) {
+      final same = roster.where((row) => row.$2.contains(name));
+      if (same.length == 1) return same.single.$1;
+    }
+    return null;
+  }
+
+  static final _noLetters = RegExp(r'[^\p{L}]+', unicode: true);
+
+  /// Sets [monitorMe]. Null is for none, also where a name fits.
+  Future<void> setMonitorMe(String? key) => _saveMonitor(
+    surface.copyWith(
+      me: {...surface.me, store.mixerFaderDestination: key ?? ''},
+    ),
+  );
 
   /// Channels that were taken out of the mix a musician has open.
   List<String> get _unseen =>
@@ -687,7 +750,7 @@ class MixerController extends ChangeNotifier {
   ];
 
   /// Show or hide [keys] in the mix a musician has open.
-  Future<void> showMonitorSources(Iterable<String> keys, bool on) async {
+  Future<void> showMonitorSources(Iterable<String> keys, bool on) {
     final group = {for (final key in keys) ...edit._withPeer(key)};
     final next = {
       ...surface.unseen,
@@ -696,7 +759,10 @@ class MixerController extends ChangeNotifier {
           if (!on || !group.contains(key)) key,
       ],
     }..removeWhere((_, keys) => keys.isEmpty);
-    final layout = surface.copyWith(unseen: next);
+    return _saveMonitor(surface.copyWith(unseen: next));
+  }
+
+  Future<void> _saveMonitor(SurfaceLayout layout) async {
     if (edit.active) return edit.surface(layout);
     await PrefsService.instance.saveLayout(
       setup.withSurface(mixerScope, layout),
@@ -709,6 +775,7 @@ class MixerController extends ChangeNotifier {
     final strips = store.assignmentStrips
         .where(store.isMixerStripVisible)
         .where((s) => store.accessTargetAllowed(s.key))
+        .where((s) => store.faderLockedReason(s.ch) == null)
         .toList();
     final ids = strips.map((s) => s.ch).toSet();
     return strips.where((s) {
@@ -718,21 +785,23 @@ class MixerController extends ChangeNotifier {
   }
 
   /// Whether a channel of the own mix has a pan. All strips then keep its row.
-  bool get personalPan => personalChannels.any(
-    (ch) =>
-        ch.channel != null &&
-        store.controlReadyNote(ch.channel!).value & 4 != 0,
+  bool get personalPan => _monitorSources.any(
+    (s) => store.controlReadyNote(s.ch).value & 4 != 0,
   );
+
+  /// Whether a musician may move the level of the mix itself.
+  bool get personalMaster => store.faderLockedReason(-1) == null;
 
   List<MixerChannel> get personalChannels {
     final visible = _monitorSources;
     final key =
-        _monitorKey == 'master' || visible.any((s) => s.key == _monitorKey)
+        _monitorKey == 'master' && personalMaster ||
+            visible.any((s) => s.key == _monitorKey)
         ? _monitorKey
         : visible.firstOrNull?.key;
     return [
       for (final s in visible)
-        _channel(s, selected: s.key == key, monitor: true),
+        _monitorChannel(s, selected: s.key == key),
     ];
   }
 
@@ -1220,6 +1289,7 @@ class MixerController extends ChangeNotifier {
 
   void _layersChanged() {
     if (_disposed) return;
+    edit._checkSaved();
     _sanitizeSelection();
     _followSolo(reset: true);
     _checkSpill();
@@ -1292,6 +1362,10 @@ class MixerController extends ChangeNotifier {
     _monitorKey = channel.key;
     notifyListeners();
   }
+
+  /// Opens a page, by its key, in a window of its own. Null where the app has
+  /// only one.
+  ValueChanged<String>? onOpenWindow;
 
   /// Told of every channel that is selected here.
   void Function(String key)? onSelected;
@@ -1777,7 +1851,9 @@ class MixerController extends ChangeNotifier {
   }
 
   List<String> _pageKeys(MixerLayer page) =>
-      page.followsBank ? store.bankKeys(page.id) : page.channelKeys;
+      page.followsBank
+          ? store.bankKeys(page.id)
+          : page.keysFor(store.musicianEndpoint);
 
   /// The channels with a meter that [goTo] can show, in the mixer's order.
   List<MixerChannel> get meterLanes {
@@ -1788,6 +1864,7 @@ class MixerController extends ChangeNotifier {
         for (final ladder in group.ladders)
           if (strips[ladder.ch] case final strip?
               when paged.contains(strip.key) &&
+                  store.engine.hasMeter(strip.ch) &&
                   store.accessTargetAllowed(strip.key))
             _channel(strip),
     ];
@@ -1802,8 +1879,7 @@ class MixerController extends ChangeNotifier {
         !following && !store.accessTargetAllowed(strip.key)) {
       return;
     }
-    bool shown() =>
-        musicianLayout == null && _viewMembers.any((s) => s.key == strip.key);
+    bool shown() => _viewMembers.any((s) => s.key == strip.key);
     if (!shown()) {
       final having = pages.where((e) => _pageKeys(e.page).contains(strip.key));
       final page =
@@ -1829,6 +1905,7 @@ class MixerController extends ChangeNotifier {
   /// without jumping to the master or a different strip family.
   void moveProcessingSelection(int delta) {
     if (delta == 0 || store.outputProcessingTarget != null) return;
+    if (choice.settingsOpen) return choice.stepSettings(delta);
     final family = store.stripKey.split('/').first;
     final siblings = _processingMembers
         .where((s) => s.key.split('/').first == family)
@@ -1866,9 +1943,6 @@ class MixerController extends ChangeNotifier {
       );
     }
   }
-
-  /// Rail shortcut; groups that need a member review stay in the sheet.
-  void toggleMuteGroup(int index) => store.muteGroup(index).toggle?.call();
 
   @override
   void dispose() {

@@ -26,6 +26,9 @@ class MixerRail extends StatefulWidget {
   /// the toolbar has the pages.
   final Widget? toolbar;
 
+  /// At the left end of the window. The keys end in line with the bar there.
+  final bool left;
+
   /// Shown without taking input, as during an edit.
   final bool locked;
   final BarActions actions;
@@ -37,6 +40,7 @@ class MixerRail extends StatefulWidget {
     required this.controller,
     required this.actions,
     this.toolbar,
+    this.left = false,
     this.locked = false,
     this.onPick,
   });
@@ -54,13 +58,19 @@ class _MixerRailState extends State<MixerRail> {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final large = ConsoleDensity.of(context).largeTargets;
-    final keySize = large ? ConsoleKeySize.regular : ConsoleKeySize.compact;
-    // Rows keep the touch target; a compact painted key sits centred in it.
+    // The height of a key in a section.
     final rowHeight = AppDesign.touchTarget + (large ? AppDesign.spaceXs : 0);
     const headingHeight = AppDesign.space2xl - AppDesign.spaceXs;
+    // Without the bar above it there is nothing to end in line with.
+    final outer = widget.toolbar == null
+        ? AppDesign.spaceMd - AppDesign.spaceXs
+        : 0.0;
     return Material(
         color: palette.railSurface,
-        child: LayoutBuilder(builder: (context, box) {
+        child: Padding(padding: EdgeInsets.only(
+            left: widget.left ? outer : 0,
+            right: widget.left ? 0 : outer),
+            child: LayoutBuilder(builder: (context, box) {
           final layout = controller.surface;
           final sidebar = widget.actions.shown(layout.sidebar);
           final groups = layout.groups ? controller.muteGroupCount : 0;
@@ -158,6 +168,12 @@ class _MixerRailState extends State<MixerRail> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis)));
 
+          // Smaller before it is cut.
+          Widget keyLabel(String label) => ConsoleFitText([label],
+              leastSize: AppDesign.smallLabel,
+              style: AppDesign.type(AppDesign.controlLabel,
+                  weight: FontWeight.w600));
+
           Widget key(String label, VoidCallback? onTap,
                   {bool on = false,
                   bool toggle = false,
@@ -177,10 +193,9 @@ class _MixerRailState extends State<MixerRail> {
                       toggle: toggle,
                       tone: tone,
                       onColor: onColor,
-                      glyph: glyph,
-                      size: keySize,
-                      expand: true,
-                      horizontalPadding: AppDesign.spaceXs));
+                      section: true,
+                      horizontalPadding: AppDesign.spaceXs,
+                      glyph: glyph ?? keyLabel(label)));
 
           Widget button(PlacedButton placed) => SizedBox(
               height: rowHeight,
@@ -212,13 +227,20 @@ class _MixerRailState extends State<MixerRail> {
                       ? null
                       : Opacity(
                           opacity: AppDesign.lastKnownOpacity,
-                          child: Text(output.remembered!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis)),
+                          child: keyLabel(output.remembered!)),
                   semanticLabel: output.remembered == null
                       ? 'Output ${output.name}'
                       : 'Output ${output.remembered}, name from last time');
 
+          /// Keys that belong together, joined in one panel.
+          Widget panel(List<Widget> keys, int cols) => Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
+              child: ConsoleSections(children: [
+                ConsoleSectionGrid(
+                    columns: cols, height: rowHeight, children: keys),
+              ]));
+
+          /// Buttons with a look of their own.
           Widget grid(List<Widget> keys, int cols) => Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
               child: Column(children: [
@@ -256,11 +278,14 @@ class _MixerRailState extends State<MixerRail> {
                 for (final section in layout.sections)
                   if (section == RailSection.groups && groups > 0) ...[
                     heading('Mute'),
-                    grid([for (var g = 0; g < groups; g++) muteKey(g)],
+                    panel([for (var g = 0; g < groups; g++) muteKey(g)],
                         groupCols),
                   ] else if (section == RailSection.outputs) ...[
                     heading('Outputs'),
-                    grid([for (final output in outputs) outputKey(output)], 1),
+                    if (outputs.isNotEmpty)
+                      panel([
+                        for (final output in outputs) outputKey(output),
+                      ], 1),
                   ],
               ]))),
             ]);
@@ -273,7 +298,7 @@ class _MixerRailState extends State<MixerRail> {
                 RailSection.groups => [
                   if (groups > 0) ...[
                   heading('Mute'),
-                  grid([
+                  panel([
                     for (var g = 0; g < shownGroups; g++) muteKey(g),
                     if (moreGroups)
                       Builder(
@@ -286,7 +311,7 @@ class _MixerRailState extends State<MixerRail> {
                 ],
                 RailSection.pages => [
                 if (pages.isNotEmpty) heading('Pages'),
-                grid([
+                if (pages.isNotEmpty) panel([
                   for (var i = 0; i < shownPages; i++)
                     HoldToEdit(controller: controller,
                         onEdit: () => controller.edit.beginAtPage(pages[i].key),
@@ -322,7 +347,7 @@ class _MixerRailState extends State<MixerRail> {
                 RailSection.outputs => [
                 heading('Outputs'),
                 if (showFilter)
-                  grid([
+                  panel([
                     key('All', () => setState(() => _filter = null),
                         on: activeFilter == null,
                         toggle: true,
@@ -335,10 +360,13 @@ class _MixerRailState extends State<MixerRail> {
                   ], filterCols),
                 Expanded(
                     child: ListView(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: AppDesign.spaceXs),
+                        padding: EdgeInsets.only(
+                            top: showFilter ? AppDesign.spaceXs : 0),
                         children: [
-                      for (final output in listed) outputKey(output),
+                      if (listed.isNotEmpty)
+                        panel([
+                          for (final output in listed) outputKey(output),
+                        ], 1),
                     ])),
                 ],
                 },
@@ -376,7 +404,7 @@ class _MixerRailState extends State<MixerRail> {
                                         actions: widget.actions, badge: true),
                               ])))),
               ]));
-        }));
+        })));
   }
 
   Future<void> _moreButtons(BuildContext anchor, List<PlacedButton> buttons) =>

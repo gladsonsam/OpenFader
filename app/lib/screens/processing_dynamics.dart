@@ -14,8 +14,9 @@ class _DynTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final d = kind == DynKind.gate ? store.gate : store.comp;
-    final compact =
-        MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
+    final size = MediaQuery.sizeOf(context);
+    final sideways = AppDesign.landscapePhone(size);
+    final compact = sideways || size.width < AppDesign.phoneBreakpoint;
     final title = kind == DynKind.gate ? 'Gate' : 'Compressor';
     final listen = store.keyListenFor(store.stripKey, gate: kind == DynKind.gate);
     final presetKind = kind == DynKind.gate
@@ -127,7 +128,6 @@ class _DynTab extends StatelessWidget {
           fallback: isStepControl
               ? _dynLiveText(store, kind, k.prop)
               : controlText(k),
-          compact: compact,
           enabled: !isStepControl || d.ranges[k.prop] != null,
           onOpened: isStepControl ? () => focus(k) : null,
           onChanged: (v) => apply(k, v));
@@ -202,10 +202,6 @@ class _DynTab extends StatelessWidget {
     }
 
     return LayoutBuilder(builder: (context, bounds) {
-      final p = ConsolePalette.of(context);
-      final keySize = ConsoleDensity.of(context).largeTargets
-          ? ConsoleKeySize.regular
-          : ConsoleKeySize.compact;
       final kneeMeta = store.paramMetadata('comp_knee');
       final hasKnee = kind == DynKind.comp &&
           kneeMeta?['hidden'] != true &&
@@ -218,14 +214,13 @@ class _DynTab extends StatelessWidget {
           knee ?? _KnobDef('Knee', 'knee', 0, 0, 1, 'Unavailable'),
       ];
       final power = ConsoleKey(
-          expand: true,
+          section: true,
           label: kind == DynKind.gate ? 'Gate' : 'Comp',
           semanticLabel:
               '$title ${d.on ? 'on' : 'bypassed'}, activate to ${d.on ? 'bypass' : 'enable'}',
           toggle: true,
           on: d.on,
           tone: ConsoleKeyTone.accent,
-          size: keySize,
           onPressed: store.supports('${kind.name}_on')
               ? () {
                   if (current() &&
@@ -286,14 +281,12 @@ class _DynTab extends StatelessWidget {
               : KeyListenButton(store: store, control: listen),
           note: store.dynamicsMetersUnavailableReason,
           dimmed: !d.on,
+          beside: true,
           graph: plot,
-          controls:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (controlKnobs.isNotEmpty)
-              Container(
-                  decoration: BoxDecoration(
-                      color: p.processingPanel,
-                      borderRadius: AppDesign.radius),
+          sections: [
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (controlKnobs.isNotEmpty || kneeChoices)
+              Padding(
                   padding: AppDesign.panelPadding,
                   // Inline rows (name, track) flow into as many columns as keep
                   // a usable track; the count follows the provider's own list.
@@ -304,9 +297,10 @@ class _DynTab extends StatelessWidget {
                         AppDesign.inlineTrackMin;
                     final columns = ((grid.maxWidth + gap) / (minColumn + gap))
                         .floor()
-                        .clamp(1, math.min(3, controlKnobs.length));
+                        .clamp(1, math.min(
+                                3, controlKnobs.length + (kneeChoices ? 1 : 0)));
                     final width = (grid.maxWidth - gap * (columns - 1)) / columns;
-                    return Wrap(spacing: gap, runSpacing: AppDesign.spaceXs, children: [
+                    return Wrap(spacing: gap, runSpacing: sideways ? 0 : AppDesign.spaceXs, children: [
                       for (final knob in controlKnobs)
                         SizedBox(
                             width: width,
@@ -314,22 +308,20 @@ class _DynTab extends StatelessWidget {
                                 constraints: const BoxConstraints(
                                     minHeight: AppDesign.touchTarget),
                                 child: control(knob))),
-                    ]);
-                  })),
-            if (kneeChoices)
-              Padding(
-                padding: const EdgeInsets.only(top: AppDesign.spaceSm),
-                child: Row(children: [
-                  Expanded(
-                    child: ConsoleText('Knee', role: ConsoleTextRole.body),
+                      if (kneeChoices)
+                        SizedBox(width: width, child: Row(children: [
+                  const SizedBox(
+                    width: AppDesign.inlineLabelWidth,
+                    child: ConsoleText('Knee',
+                        role: ConsoleTextRole.body,
+                        tone: ConsoleTextTone.muted),
                   ),
-                  SizedBox(
-                    width: AppDesign.touchTarget * 3,
+                  const SizedBox(width: AppDesign.spaceSm),
+                  Expanded(
                     child: _ChoiceKey(
                         store: store,
                         leaf: 'comp_knee',
                         label: 'Knee',
-                        size: keySize,
                         onChanged: (value) {
                           if (current() &&
                               stillCurrent('knee') &&
@@ -338,11 +330,13 @@ class _DynTab extends StatelessWidget {
                           }
                         }),
                   ),
-                ]),
-              ),
+                ])),
+                    ]);
+                  })),
             _AdvancedDynamics(
                 store: store, kind: kind, compact: compact, onFocus: onFocus),
-          ]));
+            ]),
+          ]);
     });
   }
 }
@@ -411,7 +405,6 @@ class _AdvancedDynamics extends StatelessWidget {
             leaf: leaf,
             label: label,
             fallback: '-',
-            compact: compact,
             onChanged: (value) => store.cmdParam(leaf, value)));
       } else {
         unavailable(leaf, label);
@@ -432,20 +425,18 @@ class _AdvancedDynamics extends StatelessWidget {
         }
       }
 
-      controls.add(Container(
+      controls.add(KeyedSubtree(
           key: ValueKey(current),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-              color: palette.processingPanel, borderRadius: AppDesign.radius),
           child: Row(children: [
             Expanded(
-                child: Text(label,
-                    style: consoleTextStyle(context, ConsoleTextRole.body))),
+                child: ConsoleText(label,
+                    role: ConsoleTextRole.body,
+                    tone: ConsoleTextTone.muted)),
             if (paired) const _LinkedEditIcon(),
-            ConsoleToggle(
+            _PowerKey(
                 label: paired ? '$label, linked pair' : label,
-                value: value ?? false,
-                onChanged: value == null ? null : update),
+                on: value ?? false,
+                onTap: value == null ? null : () => update(!value)),
           ])));
     }
     for (final (prop, label, unit) in numbers) {
@@ -488,11 +479,7 @@ class _AdvancedDynamics extends StatelessWidget {
         store.cmdParam(leaf, grid?.snap(v) ?? v);
         focus();
       }
-      controls.add(Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-              color: palette.processingPanel, borderRadius: AppDesign.radius),
-          child: ConsoleSlider(
+      controls.add(ConsoleSlider(
               key: ValueKey(current),
               label: label,
               text: readout(),
@@ -510,7 +497,7 @@ class _AdvancedDynamics extends StatelessWidget {
               onFocus: focus,
               // A linked edit commits once on release to every reviewed input.
               onChanged: edit == null ? commit : (_) {},
-              onChangeEnd: edit == null ? null : commit)));
+              onChangeEnd: edit == null ? null : commit));
     }
     if (controls.isEmpty) return const SizedBox.shrink();
     final summary = [
@@ -523,9 +510,11 @@ class _AdvancedDynamics extends StatelessWidget {
           store.paramBool('comp_auto') == true)
         'Auto',
     ].where((text) => text.isNotEmpty).join(' · ');
-    return Padding(
-        padding: const EdgeInsets.only(top: 12),
+    return DecoratedBox(
+        decoration:
+            BoxDecoration(border: Border(top: BorderSide(color: palette.line))),
         child: ExpansionTile(
+            shape: const Border(),
             key: PageStorageKey(('advanced-dynamics', store.stripKey, kind)),
             title: Row(children: [
               Text('Advanced',
@@ -540,8 +529,10 @@ class _AdvancedDynamics extends StatelessWidget {
                             context, ConsoleTextRole.body))),
               ],
             ]),
-            tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-            childrenPadding: const EdgeInsets.all(8),
+            tilePadding:
+                const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+            childrenPadding: const EdgeInsets.fromLTRB(
+                AppDesign.spaceMd, 0, AppDesign.spaceMd, AppDesign.spaceMd),
             children: [
               LayoutBuilder(builder: (context, bounds) {
                 final columns = compact
@@ -583,13 +574,11 @@ bool Function(double) _choiceStillValid(ChannelStore store, String leaf) {
 class _ChoiceKey extends StatelessWidget {
   final ChannelStore store;
   final String leaf, label;
-  final ConsoleKeySize size;
   final ValueChanged<double> onChanged;
   const _ChoiceKey(
       {required this.store,
       required this.leaf,
       required this.label,
-      required this.size,
       required this.onChanged});
 
   @override
@@ -602,7 +591,6 @@ class _ChoiceKey extends StatelessWidget {
             expand: true,
             label: label,
             semanticLabel: '$label, $shown',
-            size: size,
             unavailableReason: '$label is not available now',
             glyph: Row(mainAxisSize: MainAxisSize.min, children: [
               Flexible(
@@ -642,7 +630,7 @@ class _ChoiceKey extends StatelessWidget {
 class _ParameterChoices extends StatelessWidget {
   final ChannelStore store;
   final String leaf, label, fallback;
-  final bool compact, valueOnly;
+  final bool valueOnly;
   final bool enabled;
   final VoidCallback? onOpened;
   final ValueChanged<double> onChanged;
@@ -651,7 +639,6 @@ class _ParameterChoices extends StatelessWidget {
       required this.leaf,
       required this.label,
       required this.fallback,
-      required this.compact,
       this.valueOnly = false,
       this.enabled = true,
       this.onOpened,
@@ -743,32 +730,17 @@ class _ParameterChoices extends StatelessWidget {
                     ),
                   ),
                 )
-              : Container(
-                  constraints: BoxConstraints(minHeight: !compact ? 64 : 44),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                      color: palette.processingPanel, borderRadius: AppDesign.radius),
-                  child: Row(children: [
-                    Expanded(
-                        child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                          Text(label,
-                              style: AppDesign.type(compact ? 12 : 14,
-                                  color: palette.mutedText)),
-                          Text(_choiceText(store, leaf, fallback),
-                              style: AppDesign.type(compact ? 15 : 18,
-                                  color: palette.text)),
-                        ])),
-                    if (edit?.paired == true) const _LinkedEditIcon(),
-                    Icon(Icons.arrow_drop_down, color: palette.mutedText),
-                  ])),
+              // Painted only: the menu around it takes the tap.
+              : IgnorePointer(
+                  child: _ValueKey(
+                      label: label,
+                      value: _choiceText(store, leaf, fallback),
+                      linked: edit?.paired == true,
+                      onTap: enabled ? () {} : null)),
         ));
     // Expose the menu action and its current choice as one focusable control.
     // The visible caption and the long-press hint must not read twice.
-    return Tooltip(
+    final control = Tooltip(
         message: label,
         excludeFromSemantics: true,
         child: MergeSemantics(
@@ -778,6 +750,7 @@ class _ParameterChoices extends StatelessWidget {
                 button: true,
                 enabled: enabled,
                 child: button)));
+    return valueOnly ? control : _ValueRow(label: label, child: control);
   }
 }
 

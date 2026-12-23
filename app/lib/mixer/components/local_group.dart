@@ -216,58 +216,10 @@ class _InputGroupsState extends State<_InputGroups> {
   Widget _header(ConsolePalette colors, bool live) {
     final canEdit = live && !busy && receipt == null && active != null;
     final label = active?.name ?? 'Groups';
-    return Row(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Icon(
-            receipt == null ? Icons.groups_outlined : Icons.check_circle_outline,
-            size: 21,
-            color: receipt == null ? colors.accent : colors.accent,
-            semanticLabel: receipt == null ? 'Groups' : 'Verified',
-          ),
-        ),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                menu.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: mixerType(context, 11, color: colors.mutedText),
-              ),
-              if (groups.length > 1 && canEdit)
-                DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    isDense: true,
-                    isExpanded: true,
-                    value: active?.id,
-                    style: mixerType(context, 16, weight: FontWeight.w600),
-                    items: [
-                      for (final item in groups)
-                        DropdownMenuItem(
-                          value: item.id,
-                          child: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        ),
-                    ],
-                    onChanged: (id) {
-                      if (id != null && active?.id != id) {
-                        _read(groups.firstWhere((g) => g.id == id));
-                      }
-                    },
-                  ),
-                )
-              else
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: mixerType(context, 16, weight: FontWeight.w600),
-                ),
-            ],
-          ),
-        ),
+    return ConsolePanelTitle(
+      label,
+      busy: busy,
+      actions: [
         if (canEdit)
           Builder(
             builder: (anchor) => ConsoleIconButton(
@@ -293,16 +245,71 @@ class _InputGroupsState extends State<_InputGroups> {
                   _edit(action == _GroupAction.create ? null : target);
                 }
               },
-              child: const Icon(Icons.more_horiz, size: 22),
+              child: const Icon(Icons.more_horiz),
             ),
           ),
-        if (!writing && !keeping && (receipt == null || !live))
-          ConsoleIconButton(
-            label: 'Close',
-            onPressed: () => Navigator.pop(context),
-            child: const Icon(Icons.close, size: 21),
-          ),
       ],
+      // It stays in its place while it cannot be used.
+      end: ConsoleIconButton(
+        label: 'Close',
+        onPressed: !writing && !keeping && (receipt == null || !live)
+            ? () => Navigator.pop(context)
+            : null,
+        child: const Icon(Icons.close),
+      ),
+      child: Row(
+        spacing: AppDesign.spaceSm,
+        children: [
+          Icon(
+            receipt == null ? Icons.groups_outlined : Icons.check_circle_outline,
+            size: AppDesign.iconSize,
+            color: colors.accent,
+            semanticLabel: receipt == null ? 'Groups' : 'Verified',
+          ),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  menu.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: mixerType(context, 11, color: colors.mutedText),
+                ),
+                if (groups.length > 1 && canEdit)
+                  DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      isDense: true,
+                      isExpanded: true,
+                      value: active?.id,
+                      style: mixerType(context, 16, weight: FontWeight.w600),
+                      items: [
+                        for (final item in groups)
+                          DropdownMenuItem(
+                            value: item.id,
+                            child: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          ),
+                      ],
+                      onChanged: (id) {
+                        if (id != null && active?.id != id) {
+                          _read(groups.firstWhere((g) => g.id == id));
+                        }
+                      },
+                    ),
+                  )
+                else
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: mixerType(context, 16, weight: FontWeight.w600),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -326,17 +333,11 @@ class _InputGroupsState extends State<_InputGroups> {
         onPopInvokedWithResult: (popped, _) {
           if (!popped) _stop();
         },
-        child: Dialog(
-          insetPadding: const EdgeInsets.all(14),
-          shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-          clipBehavior: Clip.antiAlias,
-          backgroundColor: colors.panel,
-          child: LayoutBuilder(
-            builder: (context, bounds) => SingleChildScrollView(
-              child: SizedBox(
-                width: 412,
-                height: bounds.maxHeight.clamp(266.0, height).toDouble(),
-                child: _pages(editor && live
+        child: ConsolePanelFrame(
+          title: 'Groups',
+          maxWidth: 412,
+          height: height,
+          child: _pages(editor && live
                     ? _LocalEditor(
                         key: ValueKey(draft?.id),
                         store: store,
@@ -358,22 +359,9 @@ class _InputGroupsState extends State<_InputGroups> {
                           _load(id);
                         },
                       )
-                    : Column(
+                    : ConsoleSections(
                         children: [
-                          SizedBox(height: 56, child: _header(colors, live)),
-                          SizedBox(
-                            height: 2,
-                            child: busy
-                                ? LinearProgressIndicator(color: colors.accent)
-                                : Divider(height: 1, color: colors.line),
-                          ),
-                          ConsoleStatusLine(
-                            warning,
-                            padding: const EdgeInsets.fromLTRB(
-                              AppDesign.spaceMd, AppDesign.spaceXs,
-                              AppDesign.spaceMd, 0,
-                            ),
-                          ),
+                          _header(colors, live),
                           if (live && (verified != null || fresh != null))
                             Expanded(
                               child: _GroupLevels(
@@ -387,54 +375,46 @@ class _InputGroupsState extends State<_InputGroups> {
                             )
                           else if (live && selected != null)
                             Expanded(
-                              child: ConsoleMoreBelow(child: ListView(
-                                padding: const EdgeInsets.all(12),
-                                children: [
-                                  for (final key in selected.strips)
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(vertical: 8),
-                                      child: Text(
-                                        menu.label(key),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: mixerType(context, 14, color: colors.mutedText),
-                                      ),
+                              child: ConsoleMoreBelow(
+                                child: ListView.separated(
+                                  padding: EdgeInsets.zero,
+                                  itemCount: selected.strips.length,
+                                  separatorBuilder: (_, _) => const ConsoleSectionLine(),
+                                  itemBuilder: (_, index) => Padding(
+                                    padding: AppDesign.panelPadding,
+                                    child: ConsoleText(
+                                      menu.label(selected.strips[index]),
+                                      tone: ConsoleTextTone.muted,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                     ),
-                                ],
-                              )),
+                                  ),
+                                ),
+                              ),
                             )
                           else
-                            const Spacer(),
+                            const Expanded(child: SizedBox.expand()),
+                          if (warning != null)
+                            ConsolePanelNote(warning, tone: ConsoleTextTone.warning),
                           if (writing)
-                            Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: SizedBox(
-                                width: double.infinity,
-                                child: ConsoleButton(
-                                  label: stopping ? 'Stopping' : 'Stop',
-                                  icon: Icons.stop,
-                                  variant: ConsoleButtonVariant.destructive,
-                                  onPressed: stopping ? null : _stop,
-                                ),
-                              ),
+                            ConsoleKey(
+                              label: stopping ? 'Stopping' : 'Stop',
+                              icon: Icons.stop,
+                              section: true,
+                              height: AppDesign.controlHeight,
+                              foreground: colors.readable(colors.mute),
+                              onPressed: stopping ? null : _stop,
                             )
                           else if (live && !busy && selected != null && fresh == null && verified == null)
-                            Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: SizedBox(
-                                width: double.infinity,
-                                child: ConsoleButton(
-                                  label: linksChanged ? 'Edit group' : 'Read again',
-                                  icon: linksChanged ? Icons.edit_outlined : Icons.refresh,
-                                  onPressed: linksChanged ? () => _edit(selected) : () => _read(selected),
-                                ),
-                              ),
+                            ConsoleKey(
+                              label: linksChanged ? 'Edit group' : 'Read again',
+                              icon: linksChanged ? Icons.edit_outlined : Icons.refresh,
+                              section: true,
+                              height: AppDesign.controlHeight,
+                              onPressed: linksChanged ? () => _edit(selected) : () => _read(selected),
                             ),
                         ],
                       )),
-              ),
-            ),
-          ),
         ),
       );
     },

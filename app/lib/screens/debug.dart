@@ -65,22 +65,11 @@ class _U4DebugPageState extends State<U4DebugPage> {
           builder: (context, _) {
             final store = widget.store;
             final palette = ConsolePalette.of(context);
-            final heading = AppDesign.text(
-                family: 'monospace',
-                size: AppDesign.caption,
-                color: palette.accent);
             return SingleChildScrollView(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(AppDesign.spaceMd),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('Diagnostics, tick ${store.tick}',
-                      style: AppDesign.text(
-                          family: 'monospace',
-                          size: AppDesign.body,
-                          weight: FontWeight.w700,
-                          color: palette.text)),
-                  const SizedBox(height: 8),
                   if (store.canCheckMixer) ...[
                     DebugMixerCheck(
                       check: store.mixerCheck,
@@ -88,47 +77,56 @@ class _U4DebugPageState extends State<U4DebugPage> {
                       onStop: () => store.checkMixer(false),
                       onSave: store.saveMixerCheck,
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: AppDesign.spaceMd),
                   ],
-                  ConsoleActionGroup(
+                  ConsoleSections(
                     children: [
-                      _Probe(label: 'hello', onTap: store.sendHello),
-                      _Probe(label: 'stats', onTap: store.sendStats),
-                      _Probe(label: 'scan', onTap: store.scan),
-                      _Probe(label: 'info', onTap: store.requestInfo),
-                      _Probe(label: 'refresh', onTap: () => store.refresh()),
+                      ConsoleSectionRow(
+                        children: [
+                          _Probe(label: 'Hello', onTap: store.sendHello),
+                          _Probe(label: 'Stats', onTap: store.sendStats),
+                          _Probe(label: 'Scan', onTap: store.scan),
+                          _Probe(label: 'Info', onTap: store.requestInfo),
+                          _Probe(label: 'Refresh', onTap: () => store.refresh()),
+                        ],
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  Text('meters', style: heading),
-                  const SizedBox(height: 4),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: palette.panel,
-                      border: Border.all(color: palette.lineCtl),
-                    ),
-                    child: CustomPaint(
-                      size: const Size(double.infinity, 64),
-                      painter:
-                          _SparkPainter(levels: store.spark, palette: palette),
-                    ),
+                  ConsoleSectionTitle('Meters, tick ${store.tick}'),
+                  ConsoleSections(
+                    children: [
+                      CustomPaint(
+                        size: const Size(double.infinity, 64),
+                        painter:
+                            _SparkPainter(levels: store.spark, palette: palette),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 10),
                   DebugDiagnostics(
                     snapshot: store.diagnostics,
                     onPage: store.requestDiagnostics,
                   ),
-                  const SizedBox(height: 10),
                   for (final s in store.sections) ...[
-                    Text(s.title, style: heading),
-                    for (final l in s.lines)
-                      Text(l,
-                          style: AppDesign.text(
-                              family: 'monospace',
-                              size: AppDesign.minorText,
-                              height: 1.45,
-                              color: palette.text)),
-                    const SizedBox(height: 8),
+                    ConsoleSectionTitle(s.title),
+                    ConsoleSections(
+                      children: [
+                        Padding(
+                          padding: AppDesign.panelPadding,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (final l in s.lines)
+                                Text(l,
+                                    style: AppDesign.text(
+                                        family: 'monospace',
+                                        size: AppDesign.minorText,
+                                        height: 1.45,
+                                        color: palette.text)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ],
               ),
@@ -147,9 +145,14 @@ class _Probe extends StatelessWidget {
   const _Probe({required this.label, required this.onTap});
 
   @override
-  Widget build(BuildContext context) {
-    return ConsoleButton(label: label, onPressed: onTap);
-  }
+  Widget build(BuildContext context) => Expanded(
+    child: ConsoleKey(
+      label: label,
+      section: true,
+      horizontalPadding: AppDesign.spaceXs,
+      onPressed: onTap,
+    ),
+  );
 }
 
 class _SparkPainter extends CustomPainter {

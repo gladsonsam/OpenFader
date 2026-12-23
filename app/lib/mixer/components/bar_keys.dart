@@ -38,8 +38,12 @@ class BarActions {
   /// Why a key does nothing here. It keeps its place and says so.
   final Map<BarItem, String> unavailable;
 
-  /// Keys for what this mixer does not have. They are not shown.
+  /// Keys that this mixer or this window does not have. They are not shown; the
+  /// layout keeps them for others.
   final Set<BarItem> absent;
+
+  /// Whether the settings of several chosen channels can be opened from here.
+  final bool sharedSettings;
   const BarActions({
     required this.onNavigate,
     this.onHome,
@@ -53,6 +57,7 @@ class BarActions {
     this.talkback,
     this.unavailable = const {},
     this.absent = const {},
+    this.sharedSettings = true,
   });
 
   List<BarItem> shown(List<BarItem> items) => absent.isEmpty
@@ -79,8 +84,8 @@ abstract final class BarMetrics {
   /// The keys that are on the screen, in the toolbar or the sidebar.
   static List<BarItem> keys(
     SurfaceLayout surface,
-    Size size,
     BarActions actions,
+    Size size,
   ) {
     final rail = hasSidebar(size);
     return [
@@ -90,13 +95,14 @@ abstract final class BarMetrics {
   }
 
   /// How many keys the toolbar has room for beside a readable readout.
-  static int room(Size size) {
+  static int room(Size size, {double below = 0}) {
     if (AppDesign.landscapePhone(size)) {
       final rows =
-          (size.height / (AppDesign.touchTarget + AppDesign.spaceXs)).floor() -
-          _rowsOnSide;
+          ((size.height - below) / (AppDesign.touchTarget + AppDesign.spaceXs))
+              .floor() -
+          (below == 0 ? _rowsOnSide : _rowsOnSide - 1);
       // Two in a row, and the first place goes to the way back.
-      return (rows * 2 - 1).clamp(3, BarItem.values.length);
+      return (rows * 2 - 1).clamp(below == 0 ? 3 : 1, BarItem.values.length);
     }
     final compact = size.width < AppDesign.compactToolbarBreakpoint;
     final gap = compact ? AppDesign.spaceXs : AppDesign.spaceSm;
@@ -262,8 +268,8 @@ class BarKey extends StatelessWidget {
         controller.hasSolo &&
         !BarMetrics.keys(
           controller.surface,
-          MediaQuery.sizeOf(context),
           actions,
+          MediaQuery.sizeOf(context),
         ).contains(BarItem.solo);
     final label = [
       name,

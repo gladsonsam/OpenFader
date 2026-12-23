@@ -129,6 +129,7 @@ mixin _AppStorePoll on _AppStoreContext {
     final now = _nowMs();
     _pollDestinationEdits(now);
     _pollAssignmentEdit(now);
+    _pollSettings(now);
     for (final key in _nameEdits.keys.toList()) {
       if (now >= (_nameEditDeadlines[key] ?? double.negativeInfinity)) {
         _finishNameEdit(key,

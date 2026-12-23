@@ -286,7 +286,7 @@ class _TapDialogState extends State<_TapDialog> {
                 ),
                 Divider(color: p.line, height: 1),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   child: Row(
                     children: [
                       if (item == null) ...[
@@ -440,7 +440,7 @@ class _TapLine extends StatelessWidget {
         onTap: onToggle,
         child: Container(
           constraints: const BoxConstraints(minHeight: 48),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: p.line)),
           ),

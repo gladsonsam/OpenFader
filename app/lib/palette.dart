@@ -90,9 +90,7 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get arrangementPurple => const Color(0xffc79ae0);
   Color get arrangementGrey => const Color(0xffb5b5b5);
   Color get recorderSurface => pair(0xff181818, 0xffc8c8c8, 0xff000000, 0xffffffff);
-  Color get recorderBorder => pair(0xff3a3a3a, 0xff6a6a6a, 0xffa0a0a0, 0xff2a2a2a);
   Color get recorderOlive => pair(0xff262b14, 0xffe4eeb0);
-  Color get recorderOliveBorder => const Color(0xff5d6b1f);
   Color get recorderMuted => pair(0xffb5b5b5, 0xff101010, 0xffffffff, 0xff000000);
   Color get background => pair(0xff1c1c1c, 0xffa2a2a2, 0xff000000, 0xffb8b8b8);
   Color get selected => pair(0xff232323, 0xffb6b6b6, 0xff1c1c1c, 0xffd4d4d4);
@@ -260,6 +258,9 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
       isLight ? text : const Color(0x00000000);
   Color get menu => isLight ? panel : selected;
 
+  /// A message for a moment, which may lie among panels.
+  Color get notice => isLight ? chip : panel;
+
   /// What is off is dimmed on black only; on grey it could not be read.
   double dimmed(double dark) => isLight ? 1 : dark;
 
@@ -271,7 +272,7 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
 
   /// Around a filled key and a switch, as a bright fill is close to the grey.
   Color? keyEdge(Color fill) =>
-      isLight ? Color.lerp(fill, keyEdgeShade, .6) : null;
+      isLight ? Color.lerp(fill, const Color(0xff000000), .6) : null;
   Color? get switchEdge => isLight ? keyBorder : null;
 
   /// One step heavier on grey.
@@ -287,7 +288,6 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get onKeyPale => const Color(0xff1c1c1c);
   Color get keyPaleEdge => isLight ? capBorder : const Color(0xffa6a6a1);
   Color get keyHighlight => const Color(0x40ffffff);
-  Color get keyEdgeShade => const Color(0xff000000);
   Color bandColor(int band) => switch (band) {
         0 => const Color(0xffa8e05f),
         1 => const Color(0xff59b0c4),

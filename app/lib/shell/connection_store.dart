@@ -430,16 +430,17 @@ class ShellConnectionStore extends ShellStoreAdapter
       return 'No mixer connected';
     }
     final name = engine.linkName.isEmpty ? engine.model : engine.linkName;
-    return name.isEmpty ? 'Connected' : 'Connected to $name';
+    return name.isEmpty ? 'Mixer' : name;
   }
 
   @override
   String get sub {
     if (_probing) return _connectionProgress;
     if (_recovery.status.isNotEmpty) return _recovery.status;
-    if (!isConnected) return 'Find a mixer or enter its address.';
+    if (!isConnected) return '';
     if (_isSim) return 'Nothing is sent to a mixer.';
     return [
+      'Connected',
       if (engine.model != engine.linkName) engine.model,
       engine.linkIp,
     ].where((s) => s.isNotEmpty).join(', ');
@@ -509,10 +510,6 @@ class ShellConnectionStore extends ShellStoreAdapter
         state: 'available',
       ),
   ];
-
-  @override
-  String? get emptyText =>
-      devices.isEmpty ? 'No mixers found yet.' : null;
 
   @override
   String hostOf(String id) {

@@ -409,6 +409,7 @@ impl Engine {
                 allow_select: policy.allow_shared_change().is_ok(),
                 max_fader: policy.max_fader.unwrap_or(0.0),
                 own_mixes: policy.own_mixes.iter().copied().collect(),
+                hidden_strips: entry.hidden_strips(),
             }),
         );
         self.notify.notify_one();
@@ -430,6 +431,9 @@ impl Engine {
     pub fn set_client_policy(&self, id: &str, policy: Policy) -> bool {
         if let Some(client) = self.clients.write().unwrap().get_mut(id) {
             client.grant = None;
+        }
+        if self.apply_sight(id, None) {
+            self.show_again(id);
         }
         self.replace_client_policy(id, policy)
     }

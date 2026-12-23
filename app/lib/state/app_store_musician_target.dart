@@ -21,7 +21,7 @@ typedef _TargetRoute = ({
 
 typedef _TargetProof = ({
   _TargetRoute? route,
-  MusicianBinding binding,
+  PieceBinding binding,
   List<String> strips,
   List<String> outputs,
   List<String> fields,
@@ -39,11 +39,11 @@ final class _MusicianTargets {
   final AppStore store;
   _MusicianTargets(this.store);
 
-  final _notes = <(String?, String), (MusicianTile, _TargetNote)>{};
+  final _notes = <(String?, String), (PagePiece, _TargetNote)>{};
   final _gestures = <_TargetGesture>{};
   MusicianTargetProfile? _profile, _main;
 
-  MusicianTargetProfile? _forTile(MusicianTile tile) =>
+  MusicianTargetProfile? _forTile(PagePiece tile) =>
       tile.mix == 'main' ? _main : _profile;
 
   Object? _owner, _inspecting;
@@ -112,10 +112,10 @@ final class _MusicianTargets {
 
   // Keep a reserved input-to-monitor control on the guarded path even
   // while the profile is loading, interrupted, or unable to be parsed.
-  bool candidate(MusicianTile tile) {
+  bool candidate(PagePiece tile) {
     if (supports(tile)) return true;
     if (!tile.valid ||
-        tile.control != MusicianControl.level ||
+        tile.control != PieceKind.level ||
         !mixerProviderPolicy(store.engine.driver).reviewMonitorTiles) {
       return false;
     }
@@ -134,9 +134,9 @@ final class _MusicianTargets {
                 null);
   }
 
-  bool supports(MusicianTile tile) {
+  bool supports(PagePiece tile) {
     final profile = _forTile(tile);
-    return tile.control == MusicianControl.level &&
+    return tile.control == PieceKind.level &&
         tile.valid &&
         profile != null &&
         (!profile.isMain ||
@@ -147,7 +147,32 @@ final class _MusicianTargets {
         _owner == context;
   }
 
-  String? unavailable(MusicianTile tile) {
+  /// Whether a fader for [strip] can stay in [mix] while another one is open.
+  bool offers(String strip, String mix) {
+    final profile = mix == 'main' ? _main : _profile;
+    return profile != null &&
+        _owner == context &&
+        profile.sources.contains(strip) &&
+        profile.destinations.contains(mix);
+  }
+
+  /// The mixer was read and has no such level.
+  bool missing(PagePiece tile) {
+    if (mixerProviderPolicy(store.engine.driver).offlineValues) return true;
+    final profile = _forTile(tile);
+    return profile != null &&
+        _owner == context &&
+        !(profile.sources.contains(tile.strip) &&
+            profile.destinations.contains(tile.mix));
+  }
+
+  /// Still to be read. After some attempts only the user tries again.
+  bool loading(PagePiece tile) =>
+      _inspecting != null ||
+      _owner != context ||
+      _forTile(tile) == null && _attempts < 3;
+
+  String? unavailable(PagePiece tile) {
     if (tile.mix == 'main' &&
         store.engine.clientPolicy?.allowMainFaders == false) {
       return 'Main faders locked';
@@ -312,7 +337,7 @@ final class _MusicianTargets {
     );
   }
 
-  _TargetProof? resolve(MusicianTile tile) {
+  _TargetProof? resolve(PagePiece tile) {
     if (!supports(tile) ||
         !store._monitorForeground ||
         store.transportError.isNotEmpty) {
@@ -557,7 +582,7 @@ final class _MusicianTargets {
     );
   }
 
-  ValueListenable<MusicianTargetLevel?> note(MusicianTile tile) {
+  ValueListenable<MusicianTargetLevel?> note(PagePiece tile) {
     final entry = _notes.putIfAbsent((
       tile.strip,
       tile.mix,
@@ -578,7 +603,7 @@ final class _MusicianTargets {
     return SendReceipt.number(policy.maxFader) ?? -1;
   }
 
-  MusicianTargetLevel? _level(MusicianTile tile) {
+  MusicianTargetLevel? _level(PagePiece tile) {
     final pending = _gestures
         .where((g) => g.released && g.covers(tile))
         .firstOrNull;
@@ -606,7 +631,7 @@ final class _MusicianTargets {
     }
   }
 
-  _TargetGesture? begin(MusicianTile tile, bool Function() current) {
+  _TargetGesture? begin(PagePiece tile, bool Function() current) {
     final proof = resolve(tile);
     if (proof == null || !current() || _gestures.any((g) => g.covers(tile))) {
       return null;
@@ -776,7 +801,7 @@ typedef _LevelCapture = ({
 
 final class _TargetGesture implements MusicianTargetGesture {
   final _MusicianTargets targets;
-  final MusicianTile tile;
+  final PagePiece tile;
   final _TargetProof proof;
   final _MixScope scope;
   final bool Function() current;
@@ -817,7 +842,7 @@ final class _TargetGesture implements MusicianTargetGesture {
   Completer<void>? _echo;
   bool released = false, dispatched = false, _cancelled = false;
 
-  bool covers(MusicianTile other) =>
+  bool covers(PagePiece other) =>
       proof.outputs.contains(other.mix) && proof.strips.contains(other.strip);
 
   bool valid({bool atDispatch = false}) {

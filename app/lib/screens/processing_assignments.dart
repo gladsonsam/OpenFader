@@ -27,6 +27,7 @@ class _InputAssignments extends StatelessWidget {
       final error =
           target == null ? null : store.assignmentEditError(target, id);
       final button = _ProcessingButton(
+        fill: true,
         fontSize: assignmentFont,
         label: short,
         semanticsLabel: scope?.paired == true ? '$label, linked pair' : label,
@@ -79,6 +80,7 @@ class _InputAssignments extends StatelessWidget {
       rows.add(Row(children: [
         Expanded(
             child: _ProcessingButton(
+                fill: true,
                 fontSize: assignmentFont,
                 label: 'Main',
                 semanticsLabel:
@@ -140,10 +142,7 @@ class _InputAssignments extends StatelessWidget {
             dense: true,
             tilePadding: EdgeInsets.zero,
             childrenPadding: const EdgeInsets.only(bottom: 4),
-            backgroundColor: ConsolePalette.of(context).slot,
-            collapsedBackgroundColor: ConsolePalette.of(context).slot,
-            shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-            collapsedShape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
+            shape: const Border(),
             title: Row(children: [
               Text('Groups',
                   style: consoleTextStyle(context, ConsoleTextRole.controlLabel).copyWith(fontWeight: FontWeight.w600)),
@@ -293,6 +292,10 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
               control: control));
     }
 
+    // A lit group is switched off with its own key.
+    final off = choices
+        .where((choice) => choice.label.toLowerCase() == 'off')
+        .firstOrNull;
     final label = Wrap(
         spacing: 5,
         crossAxisAlignment: WrapCrossAlignment.center,
@@ -326,19 +329,29 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
                               minHeight: AppDesign.touchTarget),
                           child: Align(
                               widthFactor: 1, heightFactor: 1, child: label)))),
-            Wrap(spacing: 6, runSpacing: 6, children: [
+            Wrap(spacing: AppDesign.spaceSm, runSpacing: AppDesign.spaceSm, children: [
               for (final (index, choice) in choices.indexed)
-                KeyedSubtree(
+                if (choice != off) SizedBox(
                     key: ValueKey((captured, index)),
+                    width: math.max(AppDesign.touchTarget,
+                        AppDesign.spaceXl +
+                            MediaQuery.textScalerOf(context)
+                                    .scale(AppDesign.controlLabel) *
+                                choice.label.length * .75),
                     child: _ProcessingButton(
+                        fill: true,
                         fontSize: AppDesign.body,
                         label: choice.label,
                         semanticsLabel: 'Automix ${choice.label}',
                         active: selected == index,
                         enabled: enabled,
-                        onTap: enabled && selected != index
-                            ? () => choose(choice)
-                            : null)),
+                        onTap: !enabled
+                            ? null
+                            : selected != index
+                                ? () => choose(choice)
+                                : off == null
+                                    ? () {}
+                                    : () => choose(off))),
             ]),
           ]),
       ConsoleStatusLine(
@@ -599,16 +612,20 @@ class _ProcessingSendState extends State<_ProcessingSend> {
         : Semantics(
             label: '${send.destName} group assignment'
                 '${group?.paired == true ? ', linked inputs' : ''}',
-            child: ConsoleToggle(
+            child: _PowerKey(
                 label: '${send.destName} group',
-                value: send.grpon!,
-                onChanged: canAssign ? (_) => assignGroup() : null));
+                on: send.grpon!,
+                onTap: canAssign ? assignGroup : null));
     final mute = send.canMute
-        ? _ProcessingButton(
+        ? ConsoleKey(
             label: 'M',
-            active: send.muted,
-            semanticsLabel: '${send.destName} mute',
-            onTap: () {
+            toggle: true,
+            on: send.muted,
+            tone: ConsoleKeyTone.mute,
+            width: AppDesign.touchTarget,
+            horizontalPadding: 0,
+            semanticLabel: '${send.destName} mute',
+            onPressed: () {
               if (current()) store.setSendMute(send.slot, !send.muted);
             })
         : null;
@@ -621,7 +638,6 @@ class _ProcessingSendState extends State<_ProcessingSend> {
               leaf: tapField,
               label: '${send.destName} position',
               fallback: send.tap == null ? '…' : 'Unavailable',
-              compact: true,
               valueOnly: true,
               onOpened: () => _tapAtOpen = tapContext(),
               onChanged: (value) {
@@ -696,6 +712,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
             void focusSend() => onFocus(ChannelFocus(
                 title: 'Sends',
                 label: send.destName,
+                fullLabel: 'Send to ${send.destName}',
                 matchesTarget: current,
                 valueListenable: Listenable.merge([store, note]),
                 editIdentity: () => entryContext(levelField),
@@ -779,6 +796,8 @@ class _ProcessingSendState extends State<_ProcessingSend> {
               void focusPan() => onFocus(ChannelFocus(
                   title: 'Sends',
                   label: '${send.destName} pan (−100 L / +100 R)',
+                  fullLabel: 'Pan to ${send.destName}',
+                  compactLabel: 'Pan',
                   matchesTarget: current,
                   valueListenable: Listenable.merge([store, note]),
                   editIdentity: () => entryContext(panField),

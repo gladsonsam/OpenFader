@@ -685,7 +685,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
               isDense: true,
-              prefixIcon: const Icon(Icons.search),
+              prefixIcon: const ConsoleSearchIcon(),
               hintText: switch (_view) {
                 _View.preserved => 'Search preserved',
                 _View.changes => 'Search edits',

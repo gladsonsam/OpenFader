@@ -247,7 +247,10 @@ abstract class ChannelStore extends ChangeNotifier
 class ChannelFocus {
   final String title;
   final String label;
-  final String? compactLabel;
+
+  /// What the bar calls the control, and the same for a narrow place. Without
+  /// them it is the title with the label, or the label alone.
+  final String? fullLabel, compactLabel;
   /// False when the control no longer describes the selected signal path.
   final bool Function()? matchesTarget;
   final String Function() text;
@@ -275,6 +278,7 @@ class ChannelFocus {
   ChannelFocus get forTyping => ChannelFocus(
     title: title,
     label: label,
+    fullLabel: fullLabel,
     compactLabel: compactLabel,
     matchesTarget: matchesTarget,
     text: text,
@@ -294,6 +298,7 @@ class ChannelFocus {
     this.typing = false,
     required this.title,
     required this.label,
+    this.fullLabel,
     this.compactLabel,
     this.matchesTarget,
     required this.text,
@@ -318,6 +323,10 @@ class ChannelPage extends StatefulWidget {
   final Widget? mixerControls;
   final ValueNotifier<ChannelFocus?>? controlFocus;
 
+  /// The page has its own menu and [mixerControls] a sidebar. Without them a
+  /// [ChannelTabMenu] stands beside the page.
+  final bool rail;
+
   /// Positive steps select the next channel in the shell's bank/layer order.
   final ValueChanged<int>? onChannelStep;
 
@@ -326,6 +335,7 @@ class ChannelPage extends StatefulWidget {
     required this.stripKey,
     required this.store,
     this.mixerControls,
+    this.rail = true,
     this.controlFocus,
     this.onChannelStep,
   });
@@ -385,13 +395,21 @@ class _ChannelPageState extends State<ChannelPage> {
   void _switchTab(ChannelStore store, ChannelTab tab) {
     if (tab == store.tab) return;
     _stopContentScroll();
-    _motionAxis = Axis.vertical;
-    // Advancing brings the next processor in from below on an up swipe.
-    _motionDirection = tab.index >= store.tab.index ? 1 : -1;
-    store.setTab(tab);
-    _focus.value = tab == ChannelTab.eq
-        ? eqFreqFocus(store, store.eq.selectedBand)
-        : null;
+    _openTab(store, _focus, tab);
+  }
+
+  ChannelTab? _shownTab;
+  String? _shownStrip;
+
+  /// The page moves in from the side of the tab it was opened from.
+  void _followTab(ChannelStore store, ChannelTab tab) {
+    final from = _shownTab;
+    if (from != null && from != tab && _shownStrip == store.stripKey) {
+      _motionAxis = Axis.vertical;
+      _motionDirection = tab.index > from.index ? 1 : -1;
+    }
+    _shownTab = tab;
+    _shownStrip = store.stripKey;
   }
 
   ChannelTab _navigationTab(ChannelStore store) =>
@@ -666,12 +684,17 @@ class _ChannelPageState extends State<ChannelPage> {
           listenable: Listenable.merge([widget.store, PrefsService.instance]),
           builder: (context, _) {
             final store = widget.store;
+            final size = MediaQuery.sizeOf(context);
             final wide =
-                MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
+                size.width >= AppDesign.phoneBreakpoint ||
+                AppDesign.landscapePhone(size);
             final selectedTab = _navigationTab(store);
+            final tabbed = _availableTabs(store).length > 1;
+            _followTab(store, selectedTab);
             final content = ValueEntry(
               type: () => _focus.value = _focus.value?.forTyping,
               child: StripProcessorPanel(
+                besideStrip: true,
                 store: store,
                 selectedTab: selectedTab,
                 scrollController: _contentScroll,
@@ -680,7 +703,9 @@ class _ChannelPageState extends State<ChannelPage> {
             );
             return LayoutBuilder(
               builder: (context, bounds) {
-                final stripWidth = wide
+                final stripWidth = !widget.rail
+                    ? MixerGeometry.stripWidth(bounds.maxWidth, false, 8, 0)
+                    : wide
                     ? MixerGeometry.stripWidth(bounds.maxWidth, false) +
                           MixerGeometry.mixerRailWidth(bounds.maxWidth)
                     : bounds.maxWidth * 104 / 466;
@@ -693,13 +718,13 @@ class _ChannelPageState extends State<ChannelPage> {
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (wide)
+                            if (wide && tabbed && widget.rail)
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(
-                                  8,
-                                  12,
-                                  8,
-                                  12,
+                                  AppDesign.spaceMd,
+                                  AppDesign.spaceMd,
+                                  0,
+                                  AppDesign.spaceMd,
                                 ),
                                 child: SizedBox(
                                   width: (bounds.maxWidth * 178 / 1823).clamp(
@@ -729,7 +754,7 @@ class _ChannelPageState extends State<ChannelPage> {
                                       child: content,
                                     ),
                                   ),
-                                  if (!wide)
+                                  if (!wide && tabbed)
                                     _BottomNav(
                                       store: store,
                                       tab: selectedTab,
@@ -761,9 +786,11 @@ class StripProcessorPanel extends StatelessWidget {
   final ChannelTab selectedTab;
   final ValueChanged<ChannelFocus> onFocus;
   final ScrollController? scrollController;
+  final bool besideStrip;
 
   const StripProcessorPanel({
     super.key,
+    this.besideStrip = false,
     required this.store,
     required this.selectedTab,
     required this.onFocus,
@@ -772,7 +799,6 @@ class StripProcessorPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
     final tabContent = switch (selectedTab) {
       ChannelTab.input => _InputTab(store: store, onFocus: onFocus),
       ChannelTab.eq => _EqTab(store: store, onFocus: onFocus),
@@ -795,12 +821,13 @@ class StripProcessorPanel extends StatelessWidget {
           child: KeyedSubtree(
             key: ValueKey((store.connectionEpoch, store.stripKey, selectedTab)),
             child: Padding(
-              padding: wide
-                  ? const EdgeInsets.all(12)
-                  : const EdgeInsets.symmetric(
-                      horizontal: AppDesign.spaceSm,
-                      vertical: AppDesign.spaceMd,
-                    ),
+              padding: EdgeInsets.fromLTRB(
+                AppDesign.spaceMd,
+                AppDesign.spaceMd,
+                // A strip has the rest of the space in its own lane.
+                AppDesign.spaceMd - (besideStrip ? AppDesign.spaceXs : 0),
+                AppDesign.spaceMd,
+              ),
               child: tabContent,
             ),
           ),
@@ -928,6 +955,68 @@ bool _tabOff(ChannelStore store, ChannelTab tab) => switch (tab) {
   ChannelTab.eq => !store.eq.on,
 };
 
+void _openTab(
+  ChannelStore store,
+  ValueNotifier<ChannelFocus?> focus,
+  ChannelTab tab,
+) {
+  store.setTab(tab);
+  focus.value = tab == ChannelTab.eq
+      ? eqFreqFocus(store, store.eq.selectedBand)
+      : null;
+}
+
+/// The parts of a channel under the toolbar of a phone on its side.
+class ChannelTabMenu extends StatelessWidget {
+  final ChannelStore store;
+  final ValueNotifier<ChannelFocus?> focus;
+  const ChannelTabMenu({super.key, required this.store, required this.focus});
+
+  /// What the menu needs under the toolbar.
+  static double heightOf(BuildContext context, ChannelStore store) {
+    final tabs = _availableTabs(store).length;
+    return tabs < 2
+        ? 0
+        : tabs * (ConsoleSectionRow.heightOf(context) + 1) + AppDesign.spaceXs;
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: store,
+    builder: (context, _) {
+      final tabs = _availableTabs(store);
+      if (tabs.length < 2) return const SizedBox.shrink();
+      final open = tabs.contains(store.tab) ? store.tab : ChannelTab.input;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppDesign.spaceXs,
+          0,
+          AppDesign.spaceXs,
+          AppDesign.spaceXs,
+        ),
+        child: ConsoleSections(
+          children: [
+            for (final tab in tabs)
+              SizedBox(
+                height: ConsoleSectionRow.heightOf(context),
+                child: _MenuRow(
+                  store: store,
+                  tab: tab,
+                  active: tab == open,
+                  beside: true,
+                  tight: true,
+                  onTap: () {
+                    if (tab != store.tab) _openTab(store, focus, tab);
+                  },
+                ),
+              ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
 class _SideMenu extends StatelessWidget {
   final ChannelStore store;
   final ChannelTab tab;
@@ -939,62 +1028,63 @@ class _SideMenu extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    return Container(
-      width: 178,
-      padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        color: palette.panel,
-        borderRadius: BorderRadius.all(Radius.circular(18)),
-        border: Border.fromBorderSide(BorderSide(color: palette.lineHeader)),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final tabs = _availableTabs(store);
-          final textScaler = MediaQuery.textScalerOf(context);
-          final minimumHeight =
-              textScaler.scale(24) * 1.2 +
-              textScaler.scale(13) * 1.2 +
-              22 +
-              8 +
-              48;
-          final height = math.max(
-            minimumHeight,
-            (constraints.maxHeight / tabs.length).clamp(110.0, 190.0),
-          );
-          return SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final t in tabs)
-                  SizedBox(
-                    height: height,
-                    child: _MenuRow(
-                      store: store,
-                      tab: t,
-                      active: t == tab,
-                      onTap: () => onTab(t),
-                    ),
-                  ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final tabs = _availableTabs(store);
+      final text = MediaQuery.textScalerOf(context);
+      // Every tab stays in sight where the page is short.
+      final least = math.max(
+        AppDesign.touchTarget,
+        text.scale(AppDesign.controlLabel + AppDesign.smallLabel) * 1.3 +
+            AppDesign.spaceSm * 2,
+      );
+      final stacked =
+          text.scale(AppDesign.entryValue + AppDesign.smallLabel) * 1.3 +
+          AppDesign.spaceMd * 2 +
+          AppDesign.spaceSm +
+          AppDesign.touchTarget;
+      final height = math.max(
+        least,
+        math.min(190.0, box.maxHeight / tabs.length - 1),
+      );
+      return SingleChildScrollView(
+        child: ConsoleSections(
+          children: [
+            for (final t in tabs)
+              SizedBox(
+                height: height,
+                child: _MenuRow(
+                  store: store,
+                  tab: t,
+                  active: t == tab,
+                  beside: height < stacked,
+                  onTap: () => onTab(t),
+                ),
+              ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _MenuRow extends StatelessWidget {
   final ChannelStore store;
   final ChannelTab tab;
   final bool active;
+
+  /// The picture stands beside the name instead of below it.
+  final bool beside;
+
+  /// As low as a key, without On and Off in words.
+  final bool tight;
   final VoidCallback onTap;
   const _MenuRow({
+    this.tight = false,
     required this.store,
     required this.tab,
     required this.active,
+    required this.beside,
     required this.onTap,
   });
 
@@ -1003,72 +1093,88 @@ class _MenuRow extends StatelessWidget {
     final palette = ConsolePalette.of(context);
     final off = _tabOff(store, tab);
     final status = _tabStatus(store, tab);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Semantics(
-        button: true,
-        excludeSemantics: true,
-        selected: active,
-        label: '${_tabLabels[tab]} processing',
-        value: status == null ? null : status ? 'On' : 'Off',
+    final name = FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Text(
+        _tabLabels[tab]!,
+        maxLines: 1,
+        style: AppDesign.type(
+          beside ? AppDesign.controlLabel : AppDesign.entryValue,
+          weight: FontWeight.w600,
+          color: active
+              ? palette.accent
+              : off
+              ? palette.mutedText
+              : palette.textSecondary,
+        ),
+      ),
+    );
+    // Known a moment after the page opens.
+    final state = Text(
+      status == null ? '' : status ? 'On' : 'Off',
+      style: AppDesign.type(
+        AppDesign.smallLabel,
+        weight: FontWeight.w600,
+        color: palette.mutedText,
+      ),
+    );
+    final picture = Opacity(
+      opacity: off ? palette.dimmed(.35) : 1,
+      child: _NavPreview(store: store, tab: tab),
+    );
+    return Semantics(
+      button: true,
+      excludeSemantics: true,
+      selected: active,
+      label: '${_tabLabels[tab]} processing',
+      value: status == null ? null : status ? 'On' : 'Off',
+      onTap: onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: GestureDetector(
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-            decoration: BoxDecoration(
-              color: active ? palette.selectionFill : palette.tileBg,
-              borderRadius: AppDesign.radius,
-              border: Border.all(
-                color: active
-                    ? palette.accent.withValues(alpha: 0.27)
-                    : palette.tileBorder,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _tabLabels[tab]!,
-                    maxLines: 1,
-                    style: AppDesign.text(
-                      family: AppDesign.font,
-                      size: AppDesign.entryValue,
-                      weight: FontWeight.w600,
-                      color: active
-                          ? palette.accent
-                          : off
-                          ? palette.mutedText
-                          : palette.textSecondary,
-                    ),
-                  ),
-                ),
-                // Known a moment after the page opens.
-                Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      status == null ? '' : status ? 'On' : 'Off',
-                      style: AppDesign.text(
-                        family: AppDesign.font,
-                        size: AppDesign.smallLabel,
-                        weight: FontWeight.w600,
-                        color: palette.mutedText,
+        child: Container(
+          color: active ? palette.selectionFill : null,
+          padding: tight
+              ? const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceSm,
+                  vertical: AppDesign.spaceXs,
+                )
+              : beside
+              ? const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceMd,
+                  vertical: AppDesign.spaceSm,
+                )
+              : const EdgeInsets.all(AppDesign.spaceMd),
+          child: beside
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: AppDesign.spaceXs,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [name, if (status != null && !tight) state],
                       ),
                     ),
-                  ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: Opacity(
-                    opacity: off ? palette.dimmed(.35) : 1,
-                    child: _NavPreview(store: store, tab: tab),
-                  ),
+                    SizedBox(
+                      width: tight
+                          ? AppDesign.controlLabel * 2
+                          : AppDesign.touchTarget,
+                      child: picture,
+                    ),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    name,
+                    state,
+                    const SizedBox(height: AppDesign.spaceSm),
+                    Expanded(child: picture),
+                  ],
                 ),
-              ],
-            ),
-          ),
         ),
       ),
     );
@@ -1288,7 +1394,7 @@ class _BottomCell extends StatelessWidget {
               ),
             ),
           ),
-          padding: const EdgeInsets.fromLTRB(7, 9, 7, 5),
+          padding: const EdgeInsets.all(AppDesign.spaceSm),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -1303,7 +1409,7 @@ class _BottomCell extends StatelessWidget {
                   color: active ? palette.accent : palette.mutedText,
                 ),
               ),
-              const SizedBox(height: 7),
+              const SizedBox(height: AppDesign.spaceXs),
               Expanded(
                 child: Opacity(
                   opacity: off ? palette.dimmed(.35) : 1,

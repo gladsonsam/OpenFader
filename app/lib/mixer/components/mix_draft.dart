@@ -195,7 +195,7 @@ class _DraftViewState extends State<_DraftView> {
             if (!popped) _back();
           },
           child: Dialog(
-            insetPadding: const EdgeInsets.all(14),
+            insetPadding: AppDesign.panelPadding,
             shape: const RoundedRectangleBorder(
               borderRadius: AppDesign.radius,
             ),
@@ -212,11 +212,11 @@ class _DraftViewState extends State<_DraftView> {
                         ConsoleIconButton(label: 'Back to draft', onPressed: state.applying ? null : _back, child: const Icon(Icons.arrow_back))
                       else if (!comparing)
                         Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
                           child: Icon(Icons.edit_note_outlined, color: p.bus),
                         )
                       else
-                        const SizedBox(width: 16),
+                        const SizedBox(width: AppDesign.spaceMd),
                       Expanded(
                         child: Text(
                           label,
@@ -368,7 +368,7 @@ class _DraftViewState extends State<_DraftView> {
   Widget _blocked(MixDraftInput row, int index) {
     final p = ConsolePalette.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      padding: const EdgeInsets.all(12),
       child: Row(
         children: [
           Expanded(
@@ -425,7 +425,7 @@ class _DraftViewState extends State<_DraftView> {
                 child: InkWell(
                   onTap: state.busy ? null : expand,
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                    padding: const EdgeInsets.all(12),
                     child: Column(
                       children: [
                         Row(
@@ -695,7 +695,7 @@ class _DraftViewState extends State<_DraftView> {
         MixDraftApplyStatus.unconfirmed => 'Unconfirmed · $verified verified',
       };
       return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
         children: [
           Semantics(
             liveRegion: true,
@@ -718,7 +718,7 @@ class _DraftViewState extends State<_DraftView> {
                 children: [
                   Expanded(
                     child: Text(
-                      '${title(row.key)} · ${row.field == MixDraftField.fader ? 'Level' : 'Mute'}',
+                      '${title(row.key)} · ${row.field == MixDraftField.fader ? 'Fader' : 'Mute'}',
                       style: mixerType(context, 15),
                     ),
                   ),
@@ -802,7 +802,7 @@ class _DraftViewState extends State<_DraftView> {
         child: InkWell(
           onTap: selectable && !state.busy ? choose : null,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(6, 10, 14, 10),
+            padding: const EdgeInsets.fromLTRB(0, 12, 12, 12),
             child: Row(
               children: [
                 SizedBox(

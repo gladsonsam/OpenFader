@@ -9,13 +9,17 @@ class ConsolePreferenceRow extends StatelessWidget {
   final Widget trailing;
   final Color? foreground;
   final double minHeight;
+
+  /// Empty space [trailing] has at its own right end, as an icon in a key.
+  final double endAir;
   const ConsolePreferenceRow(
       {super.key,
       required this.label,
       this.description,
       required this.trailing,
       this.foreground,
-      this.minHeight = AppDesign.settingsRowHeight});
+      this.endAir = 0,
+      this.minHeight = AppDesign.readoutHeight});
 
   @override
   Widget build(BuildContext context) {
@@ -24,8 +28,8 @@ class ConsolePreferenceRow extends StatelessWidget {
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
     return Container(
       constraints: BoxConstraints(minHeight: minHeight),
-      padding: const EdgeInsets.symmetric(
-          horizontal: AppDesign.spaceLg, vertical: AppDesign.spaceMd),
+      padding: EdgeInsets.fromLTRB(AppDesign.spaceMd, AppDesign.spaceXs,
+          AppDesign.spaceMd - endAir, AppDesign.spaceXs),
       child: Row(children: [
         Expanded(
             child:
@@ -37,13 +41,12 @@ class ConsolePreferenceRow extends StatelessWidget {
                       weight: FontWeight.w500)
                   .copyWith(height: 1.3)),
           if (description != null) ...[
-            const SizedBox(height: AppDesign.spaceXs),
             Text(description!,
                 style: AppDesign.type(AppDesign.body, color: palette.mutedText)
                     .copyWith(height: 1.4)),
           ],
         ])),
-        SizedBox(width: wide ? AppDesign.spaceXl : AppDesign.spaceLg),
+        const SizedBox(width: AppDesign.spaceMd),
         trailing,
       ]),
     );

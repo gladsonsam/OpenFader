@@ -167,7 +167,7 @@ class _SceneComparisonState extends State<_SceneComparison> {
                   decoration: InputDecoration(
                     isDense: true,
                     hintText: _skipped ? 'Search skipped' : 'Search',
-                    prefixIcon: const Icon(Icons.search),
+                    prefixIcon: const ConsoleSearchIcon(),
                     suffixIcon: _search.text.isEmpty
                         ? null
                         : ConsoleIconButton(

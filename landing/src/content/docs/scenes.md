@@ -1,53 +1,51 @@
 ---
 title: Scenes
 group: Mixer
-order: 7
+order: 9
 description: Saving and recalling scenes.
 ---
 
-Open **Tools**, then **Scenes**. The screen has two separate libraries:
+Open **Tools**, then **Scenes**. There are up to three lists:
 
-- **The mixer's own library** at the top. These are the scenes and snapshots stored on the mixer itself, the same ones you would see on its own screen or editor.
-- **The OpenFader local library** below it. These are stored on this device, not on the mixer.
+- **Shows:** named sets of scenes, stored on this device.
+- **Local snapshots:** numbered saves of the whole mix, stored on this device.
+- **Mixer snapshots:** the scenes stored on the mixer itself, if OpenFader can read them.
 
 ![The Scenes screen](/screenshots/ipad-2026-11-07/scenes-framed.png)
 
-## OpenFader snapshots
+## Shows
 
-Snapshots are quick numbered saves of the whole mix.
+Use a show for one service or one band, for example.
 
-- **Save:** type a name in **Snapshot name…** and tap **Save**. It goes into the next free number, from 001 to 999.
-- **Recall:** tap **RECALL** on a snapshot, or tap its name, then confirm. Faders move to their saved positions over a short fade.
-- **Rename** and **Delete** are on each snapshot. **Clear all** deletes every numbered snapshot after asking you.
+1. Tap **+**. For the first show, type a name and tap **Capture**. The current mix is saved as its first scene.
+2. Tap **+** again to capture more scenes in the same show.
+3. To start another show, tap the name of the show and choose **New show**.
 
-## OpenFader shows
+Tap a scene for **Recall scene**, **Selective recall…**, **Move…** and **Delete**. Capturing with a name that already exists asks before replacing it.
 
-Shows let you keep a named set of scenes, for example one show per service or per band.
+## Local snapshots
 
-1. Tap **New show**, type a name, and tap **Capture** to save the current mix as the first scene.
-2. With a show selected, type a scene name and tap **Capture** to add more scenes.
-3. Tap **Recall** next to a scene to load it, or **Delete** to remove it.
+Tap **Save snapshot** to save the mix in the next free number, from 001 to 999. Tap a snapshot for **Recall snapshot**, **Selective recall…**, **Rename** and **Delete**. **Manage snapshots** has **Delete all**.
 
-Capturing with a name that already exists asks before replacing it.
+**Selective recall…** lets you choose what comes back.
 
-## The mixer's own library
+## Mixer snapshots
 
-What you can do here depends on the mixer.
+What you can do here depends on the mixer. Tap **Refresh snapshots** to read the list, then tap a snapshot to see its actions, such as **Recall**, **Rename** and **Delete**. Every change asks you first.
 
-1. Tap **Inspect provider** to read what is stored on the mixer.
-2. Tap the refresh button to read the current slot names. Buttons that change the mixer stay greyed out until this has finished.
-3. Use **Recall**, **Rename**, **Delete** or save options on each slot. Every change asks you to confirm first.
+- **X Air:** 64 slots. **Recall scope** chooses which parts come back.
+- **DL32S:** the stored show. **Recall Default** resets the mixer. **Save show file** copies the show to this device, and **Open show file** opens one to look at.
+- **X32 and M32:** scenes, snippets, cues and presets. **Files** exports and imports them as OpenFader files. These are not the files the desk saves to a USB stick.
 
-**Behringer X Air:** 64 snapshot slots. **Recall scope** on a slot lets you choose which parts come back: channels and outputs, effects, parameters and global settings. The mixer does not confirm recalls, so tap refresh before doing anything else.
+## Scene and preset files
 
-**Mackie DL32S:** the stored show, with positions 1 to 99 and a protected **Default 0** that can only be recalled. **Save native show ZIP** keeps a copy of the show file on this device. **Import ZIP for inspection** opens a show file to look at without sending anything to the mixer.
+The folder key, **Open scene or preset**, opens a scene or preset file to look at and edit without a mixer. **Save a copy** writes your changes to a new file.
 
-**Behringer X32:** desk scenes, snippets, cues and library presets, plus export and import of OpenFader archive files. These are not the same as files saved to a USB stick at the desk.
+## Before the gig
 
-## Things to know before the gig
-
-- **Recall is not checked afterwards.** OpenFader sends the recall, but does not read every value back to confirm it landed. The message after a recall says so.
-- **Safes are not checked.** OpenFader does not apply or verify recall safes from your mixer.
-- **Local snapshots and shows cannot be exported.** Backups in Settings do not include them either. They stay on the device that saved them.
-- **Access limits turn this screen off.** With any access limit active, Scenes is unavailable, because a recall could change controls that are meant to be locked.
-- **"Local memory only"** after a save means the library could not be written to the device's storage. That save is lost when the app restarts.
+- A recall can change live levels, routing and locked strips.
+- OpenFader sends a recall but does not check every value afterwards. If it says **Partial recall · Check levels and routing.**, check the mixer.
+- Recall safes on the mixer are not checked for shows and local snapshots.
+- Shows and local snapshots stay on this device. Backups in Settings do not include them.
+- Scenes cannot be used while an access limit is on, because a recall could change controls you locked.
+- **Not saved after the app closes.** means the device could not store the library.

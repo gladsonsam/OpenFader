@@ -1570,6 +1570,9 @@ pub enum Event {
         /// Mix buses whose level and mute this client may change.
         #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
         own_mixes: std::collections::BTreeSet<u16>,
+        /// Strips that this client gets no frames of.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+        hidden_strips: std::collections::BTreeSet<u16>,
     },
     /// Another client selected this strip.
     StripSelected {

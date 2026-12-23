@@ -17,11 +17,8 @@ const double _clockHeroSizeShort = 44;
 const double _clockHeroHeightShort = 52;
 const String _condensed = 'Barlow Condensed';
 
-/// Width above which the header is one row (Record view needs about 1.2k).
-const double _singleRowWidth = 1180;
-
-/// Recessed readout holding a timecode. The well keeps a fixed height and
-/// scales its digits down instead of overflowing a narrow header.
+/// A timecode. It keeps a fixed height and scales its digits down instead of
+/// overflowing a narrow header.
 class RecorderClockWell extends StatelessWidget {
   const RecorderClockWell({
     super.key,
@@ -62,11 +59,6 @@ class RecorderClockWell extends StatelessWidget {
         height: heightOf(context, hero),
         padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
         alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: p.well,
-          border: Border.all(color: p.line),
-          borderRadius: AppDesign.actionCorners,
-        ),
         child: FittedBox(
           fit: BoxFit.scaleDown,
           child: Text(
@@ -120,96 +112,21 @@ class RecorderTitle extends StatelessWidget {
   );
 }
 
-/// Single header row. [lead] holds Home and the mode keys, [info] the take
-/// name, [clock] the timecode cluster, [actions] the transport keys and [tools]
-/// the Tools chip. Below [AppDesign.compactToolbarBreakpoint] the row splits
-/// in two so keys keep their size instead of shrinking.
+/// The keys, the clock and the transport in one panel above the tracks.
 class RecorderHeaderBar extends StatelessWidget {
-  const RecorderHeaderBar({
-    super.key,
-    required this.lead,
-    required this.clock,
-    required this.actions,
-    required this.tools,
-    this.info,
-  });
-  final Widget lead, clock, actions, tools;
-  final Widget? info;
+  const RecorderHeaderBar({super.key, required this.sections});
+  final List<Widget> sections;
 
   @override
-  Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
-    return ColoredBox(
-      color: p.recorderSurface,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppDesign.spaceMd,
-          vertical: AppDesign.spaceSm,
-        ),
-        child: LayoutBuilder(
-          builder: (context, box) {
-            if (box.maxWidth < _singleRowWidth) {
-              final tight = box.maxWidth < AppDesign.compactToolbarBreakpoint;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      if (box.maxWidth < AppDesign.phoneBreakpoint)
-                        Expanded(child: lead)
-                      else
-                        lead,
-                      if (info != null && !tight) ...[
-                        const SizedBox(width: AppDesign.spaceLg),
-                        Expanded(child: info!),
-                      ] else if (box.maxWidth >= AppDesign.phoneBreakpoint)
-                        const Spacer(),
-                      const SizedBox(width: AppDesign.spaceSm),
-                      tools,
-                    ],
-                  ),
-                  if (info != null && tight) info!,
-                  const SizedBox(height: AppDesign.spaceXs),
-                  if (tight) ...[
-                    clock,
-                    const SizedBox(height: AppDesign.spaceXs),
-                    Align(alignment: Alignment.centerRight, child: actions),
-                  ] else
-                    Row(
-                      children: [
-                        Expanded(child: clock),
-                        const SizedBox(width: AppDesign.spaceMd),
-                        actions,
-                      ],
-                    ),
-                ],
-              );
-            }
-            return Row(
-              children: [
-                lead,
-                if (info != null) ...[
-                  const SizedBox(width: AppDesign.spaceLg),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 300),
-                    child: info!,
-                  ),
-                ],
-                const SizedBox(width: AppDesign.spaceLg),
-                Expanded(
-                  child: Align(alignment: Alignment.centerLeft, child: clock),
-                ),
-                const SizedBox(width: AppDesign.spaceLg),
-                actions,
-                const SizedBox(width: AppDesign.spaceLg),
-                tools,
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(
+      AppDesign.spaceMd,
+      AppDesign.spaceMd,
+      AppDesign.spaceMd,
+      0,
+    ),
+    child: ConsoleSections(children: sections),
+  );
 }
 
 /// Live input monitor summary shown in the status bar. Everything comes from
@@ -312,10 +229,18 @@ class RecorderStatusBar extends StatelessWidget {
     required this.device,
     required this.note,
     required this.dropouts,
+    this.format,
+    this.onDevice,
     this.monitor,
     this.onMonitor,
   });
   final String device;
+
+  /// Its channels and rate, where its name does not fit.
+  final String? format;
+
+  /// Opens the page that has the whole name.
+  final VoidCallback? onDevice;
   final String? note;
   final int dropouts;
 
@@ -325,70 +250,92 @@ class RecorderStatusBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
-    final narrow =
-        MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
-    return Container(
-      constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
-      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
-      decoration: BoxDecoration(
-        color: p.well,
-        border: Border.all(color: p.line),
-        borderRadius: AppDesign.radius,
-      ),
-      child: Row(
-        children: [
-          if (note == null || !narrow) ...[
-            Flexible(
-              fit: narrow ? FlexFit.tight : FlexFit.loose,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 360),
+    final narrow = MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
+    final m = monitor;
+    return ConsoleSectionRow(
+      children: [
+        Expanded(
+          child: InkWell(
+            onTap: onDevice,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesign.spaceMd,
+              ),
+              child: Row(
+                spacing: AppDesign.spaceMd,
+                children: [
+                  // A phone has room for one of the two.
+                  if (note == null || !narrow)
+                    Flexible(
+                      child: Semantics(
+                        label: device,
+                        excludeSemantics: true,
+                        child: ConsoleFitText(
+                          [device, ?format],
+                          style: consoleTextStyle(
+                            context,
+                            ConsoleTextRole.body,
+                            tone: ConsoleTextTone.muted,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (note != null)
+                    Expanded(
+                      flex: 2,
+                      child: Tooltip(
+                        message: note!,
+                        child: ConsoleText(
+                          note!,
+                          role: ConsoleTextRole.caption,
+                          tone: ConsoleTextTone.muted,
+                          maxLines: narrow ? 2 : 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (dropouts > 0)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+            child: Center(
+              widthFactor: 1,
+              child: Semantics(
+                label: 'Audio dropouts $dropouts',
+                excludeSemantics: true,
                 child: ConsoleText(
-                  device,
-                  role: ConsoleTextRole.body,
-                  tone: ConsoleTextTone.muted,
+                  'Dropouts $dropouts',
+                  tone: ConsoleTextTone.warning,
                   weight: FontWeight.w600,
                   maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ),
-            const SizedBox(width: AppDesign.spaceLg),
-          ],
-          Expanded(
-            flex: narrow && note == null ? 0 : 1,
-            child: note == null
-                ? const SizedBox.shrink()
-                : Tooltip(
-                    message: note!,
-                    child: ConsoleText(
-                      note!,
-                      role: ConsoleTextRole.caption,
-                      tone: ConsoleTextTone.muted,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
           ),
-          if (monitor case final m?) ...[
-            const SizedBox(width: AppDesign.spaceMd),
-            _monitorGroup(context, m),
-          ],
-          const SizedBox(width: AppDesign.spaceLg),
-          Semantics(
-            label: 'Audio dropouts $dropouts',
-            excludeSemantics: true,
-            child: ConsoleText(
-              'Dropouts $dropouts',
-              role: ConsoleTextRole.body,
-              tone: dropouts == 0
-                  ? ConsoleTextTone.muted
-                  : ConsoleTextTone.warning,
-              weight: FontWeight.w600,
+        if (m != null) ...[
+          if (m.active && (!narrow || m.drops > 0))
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesign.spaceMd,
+              ),
+              child: _monitorGroup(context, m),
             ),
+          ConsoleKey(
+            label: 'Monitor',
+            section: true,
+            width: AppDesign.inlineLabelWidth,
+            toggle: true,
+            on: m.active,
+            onPressed: onMonitor,
+            unavailableReason: 'Input monitoring is unavailable.',
           ),
         ],
-      ),
+      ],
     );
   }
 
@@ -398,7 +345,7 @@ class RecorderStatusBar extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (m.active && wide) ...[
+        if (wide) ...[
           if (output != null)
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 140),
@@ -427,9 +374,9 @@ class RecorderStatusBar extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: AppDesign.spaceSm),
+          if (m.drops > 0) const SizedBox(width: AppDesign.spaceSm),
         ],
-        if (m.active && m.drops > 0) ...[
+        if (m.drops > 0)
           Tooltip(
             message: 'Monitor dropped or underrun frames',
             child: ConsoleText(
@@ -439,16 +386,6 @@ class RecorderStatusBar extends StatelessWidget {
               maxLines: 1,
             ),
           ),
-          const SizedBox(width: AppDesign.spaceSm),
-        ],
-        ConsoleKey(
-          label: 'Monitor',
-          size: ConsoleKeySize.compact,
-          toggle: true,
-          on: m.active,
-          onPressed: onMonitor,
-          unavailableReason: 'Input monitoring is unavailable.',
-        ),
       ],
     );
   }

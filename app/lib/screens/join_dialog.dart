@@ -9,31 +9,46 @@ Future<T?> showJoinDialog<T extends Object>(
   BuildContext context, {
   required JoinLink link,
   String? leaving,
-  required Future<T> Function() onJoin,
+  required String name,
+  required Future<T> Function(String name) onJoin,
   required void Function(T unused) onDrop,
 }) => showConsoleDialog<T>(
   context,
   barrierDismissible: false,
-  builder: (_) => _JoinDialog<T>(link, leaving, onJoin, onDrop),
+  builder: (_) => _JoinDialog<T>(link, leaving, name, onJoin, onDrop),
 );
 
 class _JoinDialog<T extends Object> extends StatefulWidget {
   final JoinLink link;
   final String? leaving;
-  final Future<T> Function() onJoin;
+  final String name;
+  final Future<T> Function(String name) onJoin;
   final void Function(T unused) onDrop;
-  const _JoinDialog(this.link, this.leaving, this.onJoin, this.onDrop);
+  const _JoinDialog(
+    this.link,
+    this.leaving,
+    this.name,
+    this.onJoin,
+    this.onDrop,
+  );
 
   @override
   State<_JoinDialog<T>> createState() => _JoinDialogState<T>();
 }
 
 class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
+  late final _name = TextEditingController(text: widget.name);
   bool _joining = false;
 
   /// A code that was turned down does not work a second time.
   bool _refused = false;
   String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
 
   Future<void> _join() async {
     setState(() {
@@ -41,7 +56,7 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
       _error = null;
     });
     try {
-      final result = await widget.onJoin();
+      final result = await widget.onJoin(_name.text.trim());
       if (mounted) {
         Navigator.pop(context, result);
       } else {
@@ -104,6 +119,17 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
               ),
               if (widget.leaving case final leaving?)
                 line(Icons.logout, 'You leave $leaving'),
+              TextField(
+                controller: _name,
+                enabled: !_joining && !_refused,
+                maxLength: 40,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  labelText: 'Your name',
+                  counterText: '',
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
               // One line for where it is, how it goes and what went wrong.
               Semantics(
                 liveRegion: true,
@@ -124,20 +150,14 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
             ],
           ),
         ),
-        actions: [
-          ConsoleButton(
-            label: 'Cancel',
-            variant: ConsoleButtonVariant.quiet,
-            size: ConsoleButtonSize.regular,
-            onPressed: _joining ? null : () => Navigator.pop(context),
-          ),
-          ConsoleButton(
-            label: 'Join',
-            variant: ConsoleButtonVariant.primary,
-            size: ConsoleButtonSize.regular,
-            onPressed: _joining || _refused ? null : _join,
-          ),
-        ],
+        actions: consoleDialogActions(
+          context,
+          confirmLabel: 'Join',
+          canCancel: !_joining,
+          onConfirm: _joining || _refused || _name.text.trim().isEmpty
+              ? null
+              : _join,
+        ),
       ),
     );
   }

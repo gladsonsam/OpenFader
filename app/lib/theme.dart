@@ -125,6 +125,8 @@ ThemeData u4Theme({
       labelStyle: TextStyle(color: p.mutedText),
       hintStyle: TextStyle(color: p.textSubtle),
       contentPadding: AppDesign.fieldPadding,
+      prefixIconConstraints:
+          const BoxConstraints(minHeight: AppDesign.touchTarget),
       border: OutlineInputBorder(
           borderRadius: AppDesign.radius, borderSide: BorderSide(color: p.lineCtl)),
       enabledBorder: OutlineInputBorder(
@@ -132,6 +134,8 @@ ThemeData u4Theme({
       focusedBorder: OutlineInputBorder(
           borderRadius: AppDesign.radius, borderSide: BorderSide(color: p.accent)),
     ),
+    // The arrow of an open part, which would be bright on grey.
+    expansionTileTheme: ExpansionTileThemeData(iconColor: p.accent),
     progressIndicatorTheme: ProgressIndicatorThemeData(color: p.accent),
     textSelectionTheme: TextSelectionThemeData(cursorColor: p.accent),
     switchTheme: SwitchThemeData(

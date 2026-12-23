@@ -217,7 +217,7 @@ class ShellRecorderStore extends RecorderStore {
   Future<void> setRemoteAccess(RemoteAccessEdit edit) async {
     if (_disposed || !canAdminRemote || _remotePending) return;
     if (!edit.current(_remoteAccess)) {
-      _remoteError = 'Client access changed. Reopen the editor.';
+      _remoteError = 'Device access changed. Reopen the editor.';
       _notify();
       return;
     }
@@ -240,7 +240,7 @@ class ShellRecorderStore extends RecorderStore {
     } catch (_) {
       _remoteAccess = null;
       _remoteError =
-          'Access unconfirmed. Check the client list before retrying.';
+          'Access unconfirmed. Check the device list before retrying.';
     } finally {
       _remotePending = false;
       _notify();

@@ -777,6 +777,10 @@ async fn recorder_request(
     if !recorder_authorized(&app, &headers) {
         return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
+    let part = sees_part(&app, &headers);
+    if part && request["op"] != "state" {
+        return part_reply();
+    }
     let automatic_permit = if app.remote_audience && request["op"] == "command" {
         let Some(permit) =
             remote_token(&app, &headers).and_then(|value| app.remote.access.recorder_permit(value))
@@ -851,7 +855,29 @@ async fn recorder_request(
             }
         }
     }
+    if part {
+        // Whether it records, without the channels it records.
+        if let Some(fields) = value.as_object_mut() {
+            fields.retain(|name, _| {
+                matches!(
+                    name.as_str(),
+                    "ok" | "error" | "transport" | "input_mode" | "soundcheck_pending"
+                )
+            });
+        }
+    }
     (StatusCode::OK, Json(value))
+}
+/// See [`remote_access::RemoteAccess::sees_part`].
+fn sees_part(app: &AppState, headers: &axum::http::HeaderMap) -> bool {
+    app.remote_audience
+        && remote_token(app, headers).is_some_and(|token| app.remote.access.sees_part(token))
+}
+fn part_reply() -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({"ok":false,"error":"Not available for a musician"})),
+    )
 }
 async fn desktop_host(
     AxumState(app): AxumState<AppState>,
@@ -935,6 +961,9 @@ async fn recorder_waveform(
     if !recorder_authorized(&app, &headers) {
         return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
+    if sees_part(&app, &headers) {
+        return part_reply();
+    }
     let Some(root) = recorder::data_dir() else {
         return error_reply(StatusCode::SERVICE_UNAVAILABLE, "recorder unavailable");
     };
@@ -1000,6 +1029,9 @@ async fn recorder_inspect(
 ) -> (StatusCode, Json<serde_json::Value>) {
     if !recorder_authorized(&app, &headers) {
         return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
+    }
+    if sees_part(&app, &headers) {
+        return part_reply();
     }
     let (Some(root), Some(id)) = (recorder::data_dir(), request["take_id"].as_str()) else {
         return error_reply(StatusCode::BAD_REQUEST, "invalid inspection request");
@@ -1332,9 +1364,10 @@ async fn remote_admin(
                 },
                 None => None,
             };
-            let Some((addr, _, _)) = listener.as_ref() else {
+            let addr = listener.as_ref().map(|(addr, _, _)| *addr);
+            if addr.is_none() && app.remote.web_listener.lock().await.is_none() {
                 return error_reply(StatusCode::CONFLICT, "remote access disabled");
-            };
+            }
             let Ok(secret) = app
                 .remote
                 .access
@@ -1342,16 +1375,19 @@ async fn remote_admin(
             else {
                 return error_reply(StatusCode::CONFLICT, "remote access disabled");
             };
-            let hosts: Vec<String> = if addr.ip().is_unspecified() {
-                openfader_transport::discovery::local_ipv4_interfaces()
-                    .into_iter()
-                    .filter(|i| !i.ip.is_loopback())
-                    .map(|i| i.ip.to_string())
-                    .collect()
-            } else {
-                vec![addr.ip().to_string()]
+            // None while only browsers may join.
+            let hosts: Vec<String> = match addr {
+                None => vec![],
+                Some(addr) if addr.ip().is_unspecified() => {
+                    openfader_transport::discovery::local_ipv4_interfaces()
+                        .into_iter()
+                        .filter(|i| !i.ip.is_loopback())
+                        .map(|i| i.ip.to_string())
+                        .collect()
+                }
+                Some(addr) => vec![addr.ip().to_string()],
             };
-            serde_json::json!({"secret":secret,"expires_in":120,"fingerprint":app.remote.access.fingerprint(),"port":addr.port(),"hosts":hosts,"paired":app.remote.access.paired()})
+            serde_json::json!({"secret":secret,"expires_in":120,"fingerprint":app.remote.access.fingerprint(),"port":addr.map_or(0, |addr| addr.port()),"hosts":hosts,"paired":app.remote.access.paired()})
         }
         ("POST", "/api/remote/v1/pairing_end") => {
             app.remote.access.end_pairing();
@@ -1697,22 +1733,23 @@ pub async fn run_with_full(
             )
         })
         .transpose()?;
+    let access = {
+        if let Some(root) = remote_settings_dir.as_ref() {
+            remote_access::RemoteAccess::new(&remote_access::FileIdentity(
+                root.join("remote-identity.json"),
+            ))?
+            .with_password_file(root.join("remote-password.json"))?
+            .with_access_marker(root.join("new-clients-read-only"))?
+            .with_devices_file(root.join("remote-devices.json"))?
+        } else {
+            remote_access::RemoteAccess::new(&MemoryIdentity::default())?
+        }
+    };
     let remote = Arc::new(RemoteHost {
-        access: {
-            if let Some(root) = remote_settings_dir.as_ref() {
-                remote_access::RemoteAccess::new(&remote_access::FileIdentity(
-                    root.join("remote-identity.json"),
-                ))?
-                .with_password_file(root.join("remote-password.json"))?
-                .with_access_marker(root.join("new-clients-read-only"))?
-                .with_devices_file(root.join("remote-devices.json"))?
-            } else {
-                remote_access::RemoteAccess::new(&MemoryIdentity::default())?
-            }
-        },
+        web_clients: std::sync::Mutex::new(access.browsers()),
+        access,
         listener: tokio::sync::Mutex::new(None),
         web_listener: tokio::sync::Mutex::new(None),
-        web_clients: std::sync::Mutex::new(Default::default()),
         web_dir: web_host::resolve_dir(opts.web_dir.clone()),
         web_preferences: remote_settings_dir
             .as_ref()

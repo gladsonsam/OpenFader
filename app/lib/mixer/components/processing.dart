@@ -137,7 +137,6 @@ class MixerProcessingRack extends StatefulWidget {
 
   final Set<StripPreview> previews;
   bool get showGain => previews.contains(StripPreview.gain);
-  bool get showEq => previews.contains(StripPreview.eq);
   final bool showGainValue;
   final List<double>? gainRange;
   final num? gain;

@@ -370,6 +370,7 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
           group: group,
           index: i,
           mode: mode,
+          normal: mode && policy.normalRouteMode(group) == i,
           operationKey: identity,
           current: selected,
         ));

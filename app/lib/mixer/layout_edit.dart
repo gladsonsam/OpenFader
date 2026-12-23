@@ -37,6 +37,9 @@ class LayoutEdit {
   /// The part of the panel that was open last.
   EditTab lastTab = EditTab.strips;
 
+  /// The kind of piece that is added next.
+  PieceKind pieceKind = PieceKind.strip;
+
   /// Strip changes go to the open page only, or to every page.
   bool pageOnly = true;
 
@@ -111,9 +114,10 @@ class LayoutEdit {
   /// Without a tab a narrow window starts with only the strips.
   void begin([EditTab? open]) {
     if (_active || _mixer._disposed) return;
+    _atPiece = null;
     _mixer.endSpill();
     _mixer.choice.stop();
-    _mixer.midi.disarm();
+    _mixer.midi.release();
     final prefs = PrefsService.instance;
     final scope = _mixer.mixerScope;
     if (_states.isEmpty ||
@@ -150,6 +154,33 @@ class LayoutEdit {
     if (_active) _spot = (channel: null, row: null, key: key);
   }
 
+  int? _atPiece;
+
+  /// The piece of its page this edit was opened at, by its place in the
+  /// layout. It calls [arriveAtPiece] once it is on screen.
+  int? get openPiece => _active ? _atPiece : null;
+  bool arriveAtPiece(int index) {
+    if (openPiece != index) return false;
+    _atPiece = null;
+    return true;
+  }
+
+  void beginAtPiece(PagePiece piece) {
+    final at = _mixer.pageLayout?.tiles.indexOf(piece) ?? -1;
+    if (at < 0) return;
+    begin();
+    if (_active) _atPiece = at;
+  }
+
+  /// Begin with [piece] as a new one on the open page.
+  void beginWithPiece(PagePiece piece) {
+    begin();
+    if (!_active) return;
+    final screen = _mixer.pageScreens[page.id] ?? 0;
+    if (addPiece(piece, from: screen) == null) return;
+    _atPiece = _mixer.pageLayout!.tiles.length - 1;
+  }
+
   Future<void> beginAtPage(String key) async {
     await _mixer.openPage(key);
     begin(EditTab.pages);
@@ -164,9 +195,14 @@ class LayoutEdit {
     return true;
   }
 
+  /// The same for a strip that is a piece of its page.
+  bool isAtStrip(String key) => _spot != null && _spot!.channel == key;
+  bool arriveAtStrip(String key) => isAtStrip(key) && arrive(_spot!);
+
   void open(EditTab? next) {
     _pointing = null;
     _spot = null;
+    _atPiece = null;
     tab = next;
     lastTab = next ?? lastTab;
     _mixer._editChanged();
@@ -215,6 +251,7 @@ class LayoutEdit {
 
   void _clear() {
     _spot = null;
+    _atPiece = null;
     final held = _held;
     _held = null;
     _pointing = null;
@@ -223,6 +260,25 @@ class LayoutEdit {
     _start = null;
     _active = false;
     held?.ended();
+  }
+
+  /// Another window saved a layout. An edit without a change goes on from it,
+  /// so that saving a first change does not bring back a deleted page.
+  void _checkSaved() {
+    final start = _start;
+    if (!_active ||
+        start == null ||
+        holding ||
+        changed ||
+        _scope != _mixer.mixerScope) {
+      return;
+    }
+    final saved = PrefsService.instance.layoutOf(_mixer.mixerScope);
+    if (identical(saved, _setup) || saved.encode() == _setup.encode()) return;
+    final page = _mixer.selectionKey;
+    _states = [(setup: saved, from: page, page: page)];
+    _at = 0;
+    _start = (states: _states, at: 0, page: page);
   }
 
   /// Another mixer has its own pages. Leave the edit instead of applying it.
@@ -238,6 +294,12 @@ class LayoutEdit {
   void _apply(MixerSetup next, {String? page}) {
     if (!_active || holding && !_trying) return;
     final from = _mixer.selectionKey;
+    // Undo never has a step that changes nothing. A drag checks at its end.
+    if (!_trying &&
+        (page ?? from) == from &&
+        next.encode() == _setup.encode()) {
+      return;
+    }
     final held = _held;
     final before = (held?.states ?? _states).take((held?.at ?? _at) + 1);
     final states = [...before, (setup: next, from: from, page: page ?? from)];
@@ -545,8 +607,7 @@ class LayoutEdit {
   /// Channels of the page, including ones the mixer does not show now.
   List<String> get pageKeys => _keysOf(page);
 
-  List<String> _keysOf(MixerLayer page) =>
-      page.followsBank ? _mixer.store.bankKeys(page.id) : page.channelKeys;
+  List<String> _keysOf(MixerLayer page) => _mixer._pageKeys(page);
 
   void _putKeys(List<String> keys) => _putPage(
     page.copyWith(channelKeys: List.unmodifiable(keys), followsBank: false),
@@ -590,6 +651,27 @@ class LayoutEdit {
   void putOnPage(String page, String key) {
     final at = _pageAt(page);
     if (at == null || isOnPage(page, key)) return;
+    final endpoint = _mixer.layerEndpoint;
+    if (at.arrangementFor(endpoint) case final layout?) {
+      final (width, height) = PieceKind.strip.normal;
+      final piece = isSpace(key)
+          ? null
+          : layout.free(
+              PagePiece(
+                control: PieceKind.strip,
+                strip: key,
+                x: 0,
+                y: 0,
+                width: width,
+                height: height,
+              ),
+            );
+      if (piece == null) return;
+      final next = layout.withTiles([...layout.tiles, piece]);
+      return _putPage(
+        at.withArrangement(endpoint!, next).copyWith(channelKeys: next.strips),
+      );
+    }
     final group = isSpace(key) ? [freeSpace(_keysOf(at))] : _withPeer(key);
     _putPage(
       at.copyWith(
@@ -765,11 +847,113 @@ class LayoutEdit {
     _apply(next, page: to);
   }
 
-  void arrange(MusicianLayout? controls) {
+  // --- a page built from pieces -----------------------------------------------
+
+  /// Whether a page can be built from pieces on this mixer now.
+  bool get canBuild => _mixer.layerEndpoint != null;
+
+  /// Begin with a new, empty page.
+  void beginNewPage() {
+    begin();
+    if (!_active) return;
+    canBuild ? buildPage() : addPage();
+  }
+
+  /// A new page for pieces: empty, or with the strips that are on screen.
+  void buildPage({bool strips = false}) {
+    final endpoint = _mixer.layerEndpoint;
+    if (endpoint == null) return;
+    final page = strips ? this.page : null;
+    final layout = PageLayout.fromStrips([
+      if (strips)
+        for (final channel in _mixer.placed)
+          channel.spacer ? null : channel.key,
+    ]);
+    tab = lastTab = EditTab.channels;
+    _addPage(
+      MixerLayer(
+        id: MixerLayer.newId(),
+        name: _freeName('My page'),
+        channelKeys: layout.strips,
+        scope: _mixer.mixerScope,
+        strips: page?.strips ?? const {},
+        buttons: page?.buttons ?? const {},
+        color: page?.color,
+      ).withArrangement(endpoint, layout),
+    );
+  }
+
+  /// How the open page looks on other mixers, where it differs from here.
+  Map<String, PageLayout> get otherArrangements =>
+      page.otherArrangements(_mixer.layerEndpoint);
+
+  /// Whether it differed before this edit. What is above the channels to add
+  /// then stays as it is while pieces are added.
+  bool get differedAtStart {
+    final start = _start;
+    return start != null &&
+        start.states[start.at].setup.pages.any(
+          (saved) =>
+              saved.id == page.id &&
+              saved.otherArrangements(_mixer.layerEndpoint).isNotEmpty,
+        );
+  }
+
+  void takeArrangement(String from) {
+    final endpoint = _mixer.layerEndpoint;
+    if (endpoint == null || !page.arrangements.containsKey(from)) return;
+    _putPage(page.takeArrangement(endpoint, from));
+  }
+
+  void putPieces(PageLayout layout) {
     final endpoint = _mixer.layerEndpoint;
     if (endpoint == null || page.builtIn) return;
-    _putPage(page.withArrangement(endpoint, controls));
+    _putPage(
+      page
+          .withArrangement(endpoint, layout)
+          .copyWith(channelKeys: layout.strips),
+    );
   }
+
+  /// Change one piece, or take it off the page without a [next]. False when
+  /// there is no room for it.
+  bool putPiece(PagePiece piece, PagePiece? next) {
+    final layout = _mixer.pageLayout;
+    final index = layout?.tiles.indexOf(piece) ?? -1;
+    if (layout == null || index < 0) return true;
+    if (next == null) {
+      putPieces(layout.withTiles([...layout.tiles]..removeAt(index)));
+      return true;
+    }
+    // One that grew can need another place.
+    final at = layout.fits(next, replacing: index)
+        ? next
+        : layout.near(next, replacing: index);
+    if (at != null) putPieces(layout.replace(index, at));
+    return at != null;
+  }
+
+  /// Put a new piece at the first free place from the screen [from]. Null when
+  /// the page is full.
+  PagePiece? addPiece(PagePiece piece, {int from = 0}) {
+    final layout = _mixer.pageLayout;
+    final at = layout?.free(piece, from: from);
+    if (layout == null || at == null) return null;
+    putPieces(layout.withTiles([...layout.tiles, at]));
+    return at;
+  }
+
+  /// Buttons on a piece of their own are under this and their ID.
+  static const _piece = 'piece:';
+  static ButtonPlace piecePlace(CustomButton button) =>
+      (sidebar: false, strip: '$_piece${button.id}');
+
+  PagePiece? _pieceAt(ButtonPlace place) =>
+      !place.strip.startsWith(_piece) || place.sidebar
+      ? null
+      : _mixer.pageLayout?.tiles
+            .where((tile) => '$_piece${tile.button?.id}' == place.strip)
+            .firstOrNull;
 
   /// Text with every own page, for another device.
   String get sharedPages => MixerLayer.encodeList([
@@ -782,14 +966,9 @@ class LayoutEdit {
     Map<String, String> keys,
   ) => [
     for (final page in pages)
-      page.buttons.isEmpty
+      page.buttons.isEmpty && page.arrangements.isEmpty
           ? page
-          : page.copyWith(
-              buttons: {
-                for (final MapEntry(:key, :value) in page.buttons.entries)
-                  key: [for (final button in value) button.withPageKeys(keys)],
-              },
-            ),
+          : page.withPageKeys(keys),
   ];
 
   /// Add shared pages. Nothing here is replaced: a page that differs from the
@@ -898,7 +1077,7 @@ class LayoutEdit {
 
   List<CustomButton> buttonsAt(ButtonPlace place) => place.sidebar
       ? _mixer.surface.buttons
-      : page.buttons[place.strip] ?? const [];
+      : [?_pieceAt(place)?.button, ...?page.buttons[place.strip]];
 
   void holdButton(ButtonPlace place, CustomButton button, bool hold) =>
       changeButton(place, button.id, (other) => other.copyWith(hold: hold));
@@ -944,6 +1123,11 @@ class LayoutEdit {
   void _putButtons(ButtonPlace place, List<CustomButton> next) {
     if (place.sidebar) {
       return surface(_mixer.surface.copyWith(buttons: List.unmodifiable(next)));
+    }
+    if (_pieceAt(place) case final piece?) {
+      final button = next.firstOrNull;
+      putPiece(piece, button == null ? null : piece.withButton(button));
+      return;
     }
     final page = this.page;
     final buttons = {...page.buttons, place.strip: next}
@@ -1000,6 +1184,7 @@ class LayoutEdit {
                 ? _mixer.surface.buttons
                 : null,
             unseen: _mixer.surface.unseen,
+            me: _mixer.surface.me,
           ),
         )
         .copyWith(strips: {..._setup.strips, ...layout.strips}),

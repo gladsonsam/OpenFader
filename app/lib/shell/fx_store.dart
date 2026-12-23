@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import '../engine.dart';
 import '../core/fx_position_scale.dart';
 import '../core/fx_presets.dart';
+import '../core/mixer_provider_policy.dart';
 import '../core/output_meters.dart';
 import '../core/access_limits.dart';
 import '../mixer/custom_buttons.dart';
@@ -33,6 +34,8 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   bool _linkedBanks = false;
 
   bool get _globalAccessAllowed => _allowed(_cur);
+
+  String? get _emptyType => mixerProviderPolicy(engine.driver).emptyFxType;
 
   bool _allowed(FxSlot? slot) =>
       app.accessFamilyAllowed(AccessFamily.fx) &&
@@ -328,8 +331,9 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   }
 
   @override
-  String typeLabel(String type) =>
-      _typeMetadata(type)?['label'] as String? ?? type;
+  String typeLabel(String type) => type == _emptyType
+      ? 'No effect'
+      : _typeMetadata(type)?['label'] as String? ?? type;
 
   String _parameterText(double normalized, Map<String, dynamic>? metadata) {
     final hall = fxPositionScale(engine.driver, metadata);
@@ -481,7 +485,9 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   @override
   List<FxKnobVm> get knobs {
     final c = _cur;
-    if (c == null || !_globalAccessAllowed) return const [];
+    if (c == null || !_globalAccessAllowed || c.type == _emptyType) {
+      return const [];
+    }
     final definitions = <String, Map<String, dynamic>>{
       for (final parameter
           in _typeMetadata(c.type)?['params'] as List? ?? const [])

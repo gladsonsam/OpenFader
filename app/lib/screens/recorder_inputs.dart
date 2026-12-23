@@ -229,6 +229,7 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
         return ConsoleStatus(
           icon: Icons.usb_off,
           label: hasDevice ? 'No inputs' : 'No interface selected',
+          framed: false,
         );
       }
       final monitorReason = monitor.editReason;
@@ -241,132 +242,151 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: AppDesign.spaceSm,
         children: [
-          Row(
-            spacing: AppDesign.spaceXs,
-            children: [
-              Expanded(
-                child: _finding
-                    ? CallbackShortcuts(
-                        // Escape ends the search instead of closing the panel.
-                        bindings: {
-                          const SingleActivator(
-                            LogicalKeyboardKey.escape,
-                          ): () => setState(() {
-                            _finding = false;
-                            _find.clear();
-                          }),
-                        },
-                        child: TextField(
-                          controller: _find,
-                          autofocus: true,
-                          style: TextStyle(
-                            color: ConsolePalette.of(context).text,
-                          ),
-                          decoration: const InputDecoration(
-                            isDense: true,
-                            hintText: 'Number or name',
-                          ),
-                          onChanged: (_) => setState(() {}),
-                        ),
-                      )
-                    : Row(
-                        spacing: AppDesign.spaceXs,
-                        children: [
-                          ConsoleText(
-                            monitor.hostCanMonitor ? '$monitored' : '$count',
-                            weight: FontWeight.w600,
-                            maxLines: 1,
-                          ),
-                          Flexible(
-                            child: ConsoleText(
-                              monitor.hostCanMonitor
-                                  ? 'of $count monitored'
-                                  : count == 1
-                                  ? 'input'
-                                  : 'inputs',
-                              tone: ConsoleTextTone.muted,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-              ),
-
-              ConsoleIconButton(
-                label: monitorReason == null
-                    ? 'Monitor all inputs'
-                    : 'Monitor all inputs. $monitorReason',
-                onPressed: monitorReason == null && monitored < count
-                    ? () => _setAll(true, count)
-                    : null,
-                filled: true,
-                child: const Icon(Icons.select_all),
-              ),
-              ConsoleIconButton(
-                label: monitorReason == null
-                    ? 'Monitor no inputs'
-                    : 'Monitor no inputs. $monitorReason',
-                onPressed: monitorReason == null && monitored > 0
-                    ? () => _setAll(false, count)
-                    : null,
-                filled: true,
-                child: const Icon(Icons.deselect),
-              ),
-              ConsoleIconButton(
-                label: automatic
-                    ? 'Automatic names are on'
-                    : namesReason ??
-                          (autoReason is String
-                              ? 'Use automatic names. $autoReason'
-                              : 'Use automatic names'),
-                selected: automatic,
-                filled: true,
-                onPressed: namesReason == null && !automatic && !_busy
-                    ? _useAutoNames
-                    : null,
-                child: const Icon(Icons.link),
-              ),
-              ConsoleIconButton(
-                label: _finding ? 'Close find' : 'Find input',
-                selected: _finding,
-                filled: true,
-                onPressed: () => setState(() {
-                  _finding = !_finding;
-                  _find.clear();
-                }),
-                child: Icon(_finding ? Icons.search_off : Icons.search),
-              ),
-            ],
-          ),
-          for (final notice in notices) RecorderNotice(notice),
-          if (monitor.needsReview)
-            Row(
-              spacing: AppDesign.spaceSm,
-              children: [
-                const Expanded(
-                  child: RecorderNotice(
-                    'Input count changed. Review monitors.',
-                  ),
-                ),
-                ConsoleButton(
-                  size: ConsoleButtonSize.dense,
-                  label: 'Save',
-                  onPressed: monitorReason == null ? monitor.apply : null,
-                ),
-              ],
-            ),
           Expanded(
-            child: SingleChildScrollView(
-              child: _InputGrid(
-                monitor: monitor,
-                query: _finding ? _find.text.trim().toLowerCase() : '',
-                namesBusy: _busy,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConsoleSections(
+                children: [
+                  ConsoleSectionRow(
+                    children: [
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppDesign.spaceMd,
+                          ),
+                          child: _finding
+                              ? CallbackShortcuts(
+                                  // Escape ends the search instead of closing the panel.
+                                  bindings: {
+                                    const SingleActivator(
+                                      LogicalKeyboardKey.escape,
+                                    ): () => setState(() {
+                                      _finding = false;
+                                      _find.clear();
+                                    }),
+                                  },
+                                  child: TextField(
+                                    controller: _find,
+                                    autofocus: true,
+                                    style: TextStyle(
+                                      color: ConsolePalette.of(context).text,
+                                    ),
+                                    textAlignVertical: TextAlignVertical.center,
+                                    decoration: const InputDecoration(
+                                      isDense: true,
+                                      filled: false,
+                                      border: InputBorder.none,
+                                      enabledBorder: InputBorder.none,
+                                      focusedBorder: InputBorder.none,
+                                      hintText: 'Number or name',
+                                    ),
+                                    onChanged: (_) => setState(() {}),
+                                  ),
+                                )
+                              : Row(
+                                  spacing: AppDesign.spaceXs,
+                                  children: [
+                                    ConsoleText(
+                                      monitor.hostCanMonitor
+                                          ? '$monitored'
+                                          : '$count',
+                                      weight: FontWeight.w600,
+                                      maxLines: 1,
+                                    ),
+                                    Flexible(
+                                      child: ConsoleText(
+                                        monitor.hostCanMonitor
+                                            ? 'of $count monitored'
+                                            : count == 1
+                                            ? 'input'
+                                            : 'inputs',
+                                        tone: ConsoleTextTone.muted,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                        ),
+                      ),
+                      if (monitor.supported) ...[
+                        ConsoleIconButton(
+                          label: monitorReason == null
+                              ? 'Monitor all inputs'
+                              : 'Monitor all inputs. $monitorReason',
+                          onPressed: monitorReason == null && monitored < count
+                              ? () => _setAll(true, count)
+                              : null,
+                          child: const Icon(Icons.select_all),
+                        ),
+                        ConsoleIconButton(
+                          label: monitorReason == null
+                              ? 'Monitor no inputs'
+                              : 'Monitor no inputs. $monitorReason',
+                          onPressed: monitorReason == null && monitored > 0
+                              ? () => _setAll(false, count)
+                              : null,
+                          child: const Icon(Icons.deselect),
+                        ),
+                      ],
+                      ConsoleIconButton(
+                        label: automatic
+                            ? 'Automatic names are on'
+                            : namesReason ??
+                                  (autoReason is String
+                                      ? 'Use automatic names. $autoReason'
+                                      : 'Use automatic names'),
+                        selected: automatic,
+                        onPressed: namesReason == null && !automatic && !_busy
+                            ? _useAutoNames
+                            : null,
+                        child: const Icon(Icons.link),
+                      ),
+                      ConsoleIconButton(
+                        label: _finding ? 'Close find' : 'Find input',
+                        selected: _finding,
+                        onPressed: () => setState(() {
+                          _finding = !_finding;
+                          _find.clear();
+                        }),
+                        child: Icon(_finding ? Icons.search_off : Icons.search),
+                      ),
+                    ],
+                  ),
+                  for (final notice in notices)
+                    Padding(
+                      padding: AppDesign.controlPadding,
+                      child: RecorderNotice(notice),
+                    ),
+                  if (monitor.needsReview) ...[
+                    const Padding(
+                      padding: AppDesign.controlPadding,
+                      child: RecorderNotice(
+                        'Input count changed. Review monitors.',
+                      ),
+                    ),
+                    ConsoleKey(
+                      label: 'Save',
+                      section: true,
+                      onPressed: monitorReason == null ? monitor.apply : null,
+                      unavailableReason: monitorReason,
+                    ),
+                  ],
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: _InputGrid(
+                        monitor: monitor,
+                        query: _finding ? _find.text.trim().toLowerCase() : '',
+                        namesBusy: _busy,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
           _HintRow(
-            reason: store.connected ? monitorReason : null,
+            reason: store.connected && monitor.supported ? monitorReason : null,
             canMonitor: monitorReason == null,
           ),
         ],
@@ -468,7 +488,8 @@ class _InputGrid extends StatefulWidget {
 }
 
 class _InputGridState extends State<_InputGrid> {
-  static const _gap = AppDesign.spaceSm;
+  /// The hairline between two tiles.
+  static const _gap = 1.0;
 
   double _tileWidth = _tileMinWidth;
   double _tileHeight = _tileNameHeight;
@@ -593,21 +614,35 @@ class _InputGridState extends State<_InputGrid> {
           1,
           ((box.maxWidth + _gap) / (_tileMinWidth + _gap)).floor(),
         );
-        // Exact widths so the last column meets the toolbar's right edge.
+        final p = ConsolePalette.of(context);
         _tileWidth = (box.maxWidth - _gap * (_columns - 1)) / _columns;
         final rows = (count / _columns).ceil();
-        final grid = Column(
-          spacing: _gap,
-          children: [
-            for (var r = 0; r < rows; r++)
-              Row(
-                spacing: _gap,
-                children: [
-                  for (var c = 0; c < _columns && r * _columns + c < count; c++)
-                    _tile(context, r * _columns + c, count, canEdit),
-                ],
-              ),
-          ],
+        final grid = ColoredBox(
+          color: p.line,
+          child: Column(
+            spacing: _gap,
+            children: [
+              for (var r = 0; r < rows; r++)
+                Row(
+                  spacing: _gap,
+                  children: [
+                    for (
+                      var c = 0;
+                      c < _columns && r * _columns + c < count;
+                      c++
+                    )
+                      _tile(context, r * _columns + c, count, canEdit),
+                    if ((r + 1) * _columns > count)
+                      Expanded(
+                        child: ColoredBox(
+                          color: p.well,
+                          child: SizedBox(height: _tileHeight),
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
         );
         void paintDrag(DragGestureRecognizer r) => r
           ..dragStartBehavior = DragStartBehavior.down
@@ -689,35 +724,38 @@ class _InputGridState extends State<_InputGrid> {
     return SizedBox(
       width: _tileWidth,
       height: _tileHeight,
-      child: Opacity(
-        opacity: matches ? 1 : _dimmedOpacity,
-        child: Semantics(
-          container: true,
-          button: true,
-          selected: monitored,
-          label: 'Input ${index + 1}, $name',
-          value: [
-            if (monitor.hostCanMonitor)
-              monitored ? 'Monitored' : 'Not monitored',
-            if (source != null) 'Mixer source $source',
-          ].join(', '),
-          hint: canEdit
-              ? 'Tap to toggle monitoring. Long press to edit.'
-              : 'Tap to edit.',
-          excludeSemantics: true,
-          onTap: () => _toggle(index),
-          onLongPress: () => _openEditor(index),
-          child: Tooltip(
-            message: source == null
-                ? '${index + 1}, $name'
-                : '${index + 1}, $name\nMixer source: $source',
-            triggerMode: TooltipTriggerMode.manual,
-            child: _InputTile(
-              number: index + 1,
-              name: name,
-              source: source,
-              monitored: monitored,
-              store: store,
+      child: ColoredBox(
+        color: ConsolePalette.of(context).well,
+        child: Opacity(
+          opacity: matches ? 1 : _dimmedOpacity,
+          child: Semantics(
+            container: true,
+            button: true,
+            selected: monitored,
+            label: 'Input ${index + 1}, $name',
+            value: [
+              if (monitor.hostCanMonitor)
+                monitored ? 'Monitored' : 'Not monitored',
+              if (source != null) 'Mixer source $source',
+            ].join(', '),
+            hint: canEdit
+                ? 'Tap to toggle monitoring. Long press to edit.'
+                : 'Tap to edit.',
+            excludeSemantics: true,
+            onTap: () => _toggle(index),
+            onLongPress: () => _openEditor(index),
+            child: Tooltip(
+              message: source == null
+                  ? '${index + 1}, $name'
+                  : '${index + 1}, $name\nMixer source: $source',
+              triggerMode: TooltipTriggerMode.manual,
+              child: _InputTile(
+                number: index + 1,
+                name: name,
+                source: source,
+                monitored: monitored,
+                store: store,
+              ),
             ),
           ),
         ),
@@ -755,91 +793,82 @@ class _InputTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: monitored ? p.recorderOlive : p.chip,
-        borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
-        border: Border.all(
-          color: monitored ? p.recorderOliveBorder : p.recorderBorder,
-        ),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
-        child: Stack(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppDesign.spaceSm,
-                AppDesign.spaceXs,
-                AppDesign.spaceSm,
-                AppDesign.spaceXs + AppDesign.valueBarHeight,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ConsoleText(
-                          '$number',
-                          role: ConsoleTextRole.caption,
-                          weight: FontWeight.w700,
-                          tone: monitored
-                              ? ConsoleTextTone.accent
-                              : ConsoleTextTone.muted,
-                          maxLines: 1,
-                        ),
+    return ColoredBox(
+      color: monitored ? p.recorderOlive : p.well,
+      child: Stack(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppDesign.spaceMd,
+              AppDesign.spaceXs,
+              AppDesign.spaceXs,
+              AppDesign.spaceXs + AppDesign.valueBarHeight,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: ConsoleText(
+                        '$number',
+                        role: ConsoleTextRole.caption,
+                        weight: FontWeight.w700,
+                        tone: monitored
+                            ? ConsoleTextTone.accent
+                            : ConsoleTextTone.muted,
+                        maxLines: 1,
                       ),
-                      if (monitored)
-                        Icon(
-                          Icons.headphones,
-                          size: AppDesign.smallLabel,
-                          color: p.accent,
-                        ),
-                    ],
-                  ),
+                    ),
+                    if (monitored)
+                      Icon(
+                        Icons.headphones,
+                        size: AppDesign.smallLabel,
+                        color: p.accent,
+                      ),
+                  ],
+                ),
+                ConsoleText(
+                  name,
+                  role: ConsoleTextRole.smallLabel,
+                  weight: FontWeight.w600,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (source != null)
                   ConsoleText(
-                    name,
-                    role: ConsoleTextRole.smallLabel,
+                    source!,
+                    role: ConsoleTextRole.minor,
+                    tone: ConsoleTextTone.subtle,
                     weight: FontWeight.w600,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  if (source != null)
-                    ConsoleText(
-                      source!,
-                      role: ConsoleTextRole.minor,
-                      tone: ConsoleTextTone.subtle,
-                      weight: FontWeight.w600,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                ],
-              ),
+              ],
             ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: AppDesign.valueBarHeight,
-              child: ColoredBox(
-                color: p.groove(p.arrangementGrid),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: ListenableBuilder(
-                    listenable: store.live,
-                    builder: (context, bar) => FractionallySizedBox(
-                      widthFactor: _level,
-                      heightFactor: 1,
-                      child: bar,
-                    ),
-                    child: ColoredBox(color: p.meter),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: AppDesign.valueBarHeight,
+            child: ColoredBox(
+              color: p.groove(p.arrangementGrid),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: ListenableBuilder(
+                  listenable: store.live,
+                  builder: (context, bar) => FractionallySizedBox(
+                    widthFactor: _level,
+                    heightFactor: 1,
+                    child: bar,
                   ),
+                  child: ColoredBox(color: p.meter),
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -953,7 +982,7 @@ class _InputEditorState extends State<_InputEditor> {
         (name) => name.trim().isNotEmpty,
       );
       final nameLocked = namesReason != null || _saving;
-      final reasons = {?namesReason, ?monitorReason};
+      final reasons = {?namesReason, if (monitor.supported) ?monitorReason};
       return SingleChildScrollView(
         padding: AppDesign.panelPadding,
         child: Column(
@@ -1006,28 +1035,29 @@ class _InputEditorState extends State<_InputEditor> {
               ],
             ),
             ConsoleFeedback(message: _error),
-            Row(
-              children: [
-                const Expanded(child: ConsoleText('Monitor')),
-                Semantics(
-                  hint: monitorReason,
-                  child: Tooltip(
-                    message: monitorReason ?? '',
-                    child: ConsoleToggle(
-                      label: 'Monitor input ${index + 1}',
-                      value: monitored,
-                      onChanged: monitorReason == null
-                          ? (value) {
-                              monitor.setMonitored([index], value);
-                              monitor.apply();
-                            }
-                          : null,
+            if (monitor.supported)
+              Row(
+                children: [
+                  const Expanded(child: ConsoleText('Monitor')),
+                  Semantics(
+                    hint: monitorReason,
+                    child: Tooltip(
+                      message: monitorReason ?? '',
+                      child: ConsoleToggle(
+                        label: 'Monitor input ${index + 1}',
+                        value: monitored,
+                        onChanged: monitorReason == null
+                            ? (value) {
+                                monitor.setMonitored([index], value);
+                                monitor.apply();
+                              }
+                            : null,
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
-            if (monitored) ...[
+                ],
+              ),
+            if (monitored && monitor.supported) ...[
               MonitorDbSlider(
                 label: 'Gain',
                 value: monitor.gainDb(index),

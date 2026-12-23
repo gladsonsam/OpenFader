@@ -152,12 +152,9 @@ class _FlatKeyPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final shade = fill.computeLuminance() < .05
-        ? const Color(0xffffffff)
-        : const Color(0xff000000);
     canvas.drawRRect(
       corners.toRRect(Offset.zero & size),
-      Paint()..color = pressed ? Color.lerp(fill, shade, .15)! : fill,
+      Paint()..color = pressed ? RubberKeyPainter.pressedFill(fill) : fill,
     );
   }
 

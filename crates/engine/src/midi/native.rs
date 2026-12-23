@@ -1,13 +1,9 @@
-//! A native callback copies mapped CCs or the first CC for an explicit
-//! learn request. Only the local owner can authorize a mapping or feedback.
+//! A native callback only copies messages into a queue of limited length.
 
-use super::{Control, Port, Ports};
+use super::{Message, Port, Ports};
 use anyhow::Result;
-use std::collections::BTreeSet;
-use std::time::Instant;
 
-pub use backend::ports;
-pub(super) use backend::Connection;
+pub use backend::{ports, Connection};
 
 #[cfg(any(
     target_os = "linux",
@@ -24,14 +20,14 @@ mod backend {
         Ignore, MidiIO, MidiInput, MidiInputConnection, MidiInputPort, MidiOutput,
         MidiOutputConnection, MidiOutputPort,
     };
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc::{sync_channel, Receiver},
-        Arc,
-    };
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
 
     const IN: &str = "OpenFader Control";
     const OUT: &str = "OpenFader Feedback";
+
+    /// The last ones count, so the oldest go when the app does not keep up.
+    const MOST: usize = 1024;
 
     fn input() -> Result<MidiInput> {
         MidiInput::new(IN).map_err(|_| anyhow!("MIDI input unavailable"))
@@ -41,12 +37,22 @@ mod backend {
         MidiOutput::new(OUT).map_err(|_| anyhow!("MIDI output unavailable"))
     }
 
+    /// Linux puts the ID behind the name. It is another one when the device was
+    /// plugged in again, and the name is what finds it then.
+    fn name<T: MidiIO>(io: &T, port: &T::Port, id: &str) -> Option<String> {
+        let name = io.port_name(port).ok()?;
+        Some(match name.strip_suffix(id) {
+            Some(rest) if rest.ends_with(' ') => rest.trim_end().to_string(),
+            _ => name,
+        })
+    }
+
     fn list<T: MidiIO>(io: &T, id: fn(&T::Port) -> String) -> Vec<Port> {
         io.ports()
             .into_iter()
             .filter_map(|p| {
-                let name = io.port_name(&p).ok()?;
                 let id = id(&p);
+                let name = name(io, &p, &id)?;
                 (!name.is_empty() && !id.is_empty() && id != "0")
                     .then_some(Port::Existing { id, name })
             })
@@ -72,56 +78,32 @@ mod backend {
             && !id.is_empty()
             && id != "0"
             && !name.is_empty()
-            && io.port_name(&port).ok().as_ref() == Some(name))
+            && self::name(io, &port, id).as_ref() == Some(name))
         .then_some(port)
     }
 
-    pub(crate) struct Connection {
+    pub struct Connection {
         _input: MidiInputConnection<()>,
         output: Option<MidiOutputConnection>,
         inputs: Option<(MidiInput, Port)>,
         outputs: Option<(MidiOutput, Port)>,
-        overflow: Arc<AtomicBool>,
-        queue: Receiver<([u8; 3], Instant)>,
+        queue: Arc<Mutex<VecDeque<Message>>>,
     }
 
     impl Connection {
-        pub(crate) fn open(
-            source: Port,
-            destination: Option<Port>,
-            mapped: BTreeSet<Control>,
-        ) -> Result<Self> {
-            Self::connect(source, destination, Some(mapped))
-        }
-
-        pub(crate) fn learn(source: Port) -> Result<Self> {
-            Self::connect(source, None, None)
-        }
-
-        fn connect(
-            source: Port,
-            destination: Option<Port>,
-            mapped: Option<BTreeSet<Control>>,
-        ) -> Result<Self> {
-            let (tx, queue) = sync_channel(128);
-            let overflow = Arc::new(AtomicBool::new(false));
-            let dropped = Arc::clone(&overflow);
-            let mut captured = false;
+        /// A stale port id or name is an error and never opens another port.
+        pub fn open(source: Port, destination: Option<Port>) -> Result<Self> {
+            let queue = Arc::new(Mutex::new(VecDeque::new()));
+            let received = Arc::clone(&queue);
             let receive = move |_: u64, data: &[u8], _: &mut ()| {
-                let Some((key, _)) = Control::decode(data) else {
+                let Some(message) = crate::midi::message(data) else {
                     return;
                 };
-                match &mapped {
-                    Some(controls) if !controls.contains(&key) => return,
-                    Some(_) => {}
-                    None if captured => return,
-                    None => captured = true,
-                }
-                if tx
-                    .try_send(([data[0], data[1], data[2]], Instant::now()))
-                    .is_err()
-                {
-                    dropped.store(true, Ordering::Release);
+                if let Ok(mut queue) = received.lock() {
+                    if queue.len() >= MOST {
+                        queue.pop_front();
+                    }
+                    queue.push_back(message);
                 }
             };
             let mut reader = input()?;
@@ -177,34 +159,36 @@ mod backend {
                 output: writer,
                 inputs,
                 outputs,
-                overflow,
                 queue,
             };
             ensure!(session.current(), "MIDI ports changed while opening");
             Ok(session)
         }
 
-        pub(crate) fn current(&self) -> bool {
-            !self.overflow.load(Ordering::Acquire)
-                && self
-                    .inputs
-                    .as_ref()
-                    .is_none_or(|(io, port)| resolve(io, port, MidiInputPort::id).is_some())
+        /// Whether both ports are still there.
+        pub fn current(&self) -> bool {
+            self.inputs
+                .as_ref()
+                .is_none_or(|(io, port)| resolve(io, port, MidiInputPort::id).is_some())
                 && self
                     .outputs
                     .as_ref()
                     .is_none_or(|(io, port)| resolve(io, port, MidiOutputPort::id).is_some())
         }
 
-        pub(crate) fn next(&self) -> Option<([u8; 3], Instant)> {
-            self.queue.try_recv().ok()
+        /// What came in since the last time, in order.
+        pub fn take(&self) -> Vec<Message> {
+            self.queue
+                .lock()
+                .map(|mut queue| queue.drain(..).collect())
+                .unwrap_or_default()
         }
 
-        pub(crate) fn send(&mut self, cc: &[u8; 3]) -> Result<()> {
+        pub fn send(&mut self, message: &Message) -> Result<()> {
             self.output
                 .as_mut()
                 .ok_or_else(|| anyhow!("No MIDI feedback output"))?
-                .send(cc)
+                .send(message)
                 .map_err(|_| anyhow!("MIDI feedback failed"))
         }
     }
@@ -224,22 +208,19 @@ mod backend {
         anyhow::bail!(UNAVAILABLE)
     }
 
-    pub(crate) struct Connection;
+    pub struct Connection;
 
     impl Connection {
-        pub(crate) fn open(_: Port, _: Option<Port>, _: BTreeSet<Control>) -> Result<Self> {
+        pub fn open(_: Port, _: Option<Port>) -> Result<Self> {
             anyhow::bail!(UNAVAILABLE)
         }
-        pub(crate) fn learn(_: Port) -> Result<Self> {
-            anyhow::bail!(UNAVAILABLE)
-        }
-        pub(crate) fn current(&self) -> bool {
+        pub fn current(&self) -> bool {
             false
         }
-        pub(crate) fn next(&self) -> Option<([u8; 3], Instant)> {
-            None
+        pub fn take(&self) -> Vec<Message> {
+            Vec::new()
         }
-        pub(crate) fn send(&mut self, _: &[u8; 3]) -> Result<()> {
+        pub fn send(&mut self, _: &Message) -> Result<()> {
             anyhow::bail!(UNAVAILABLE)
         }
     }

@@ -574,6 +574,8 @@ mixin _AppStoreChannel on _AppStoreContext {
     _send(Cmds.focus([
       _channel,
       if (pair != null) ...pair.where((ch) => ch != _channel),
+      for (final ch in _settingChannels)
+        if (ch != _channel && pair?.contains(ch) != true) ch,
     ], fx: fx));
   }
 

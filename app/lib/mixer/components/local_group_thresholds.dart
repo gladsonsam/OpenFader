@@ -126,6 +126,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
       builder: (anchor) => ConsoleButton(
         label: kind == DynKind.comp ? 'Comp' : kind?.thresholdLabel ?? 'Processor',
         icon: Icons.expand_more,
+        size: ConsoleButtonSize.compact,
         onPressed: !enabled
             ? null
             : () async {
@@ -165,21 +166,20 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
     final enabled = change != 0 && !dragging && store.current(shown);
     Widget nudge(int by) {
       final to = position + by;
-      return ConsoleIconButton(
+      return ConsoleIconKey(
         label: by > 0 ? 'Raise one step' : 'Lower one step',
+        icon: by > 0 ? Icons.add : Icons.remove,
         onPressed: dragging || to < 0 || to >= steps.length
             ? null
             : () {
                 if (!dragging) adjust(to: position + by);
               },
-        child: Icon(by > 0 ? Icons.add : Icons.remove, size: 19),
       );
     }
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    return ConsoleSectionColumn(
       children: [
-        Row(
+        ConsoleSectionRow(
           children: [
             nudge(-1),
             Expanded(
@@ -202,14 +202,12 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
             nudge(1),
           ],
         ),
-        SizedBox(
-          width: double.infinity,
-          child: ConsoleButton(
-            key: ValueKey((shown, change)),
-            label: change == 0 ? 'Adjust threshold' : 'Apply ${_change(change)}',
-            variant: enabled ? ConsoleButtonVariant.primary : ConsoleButtonVariant.secondary,
-            onPressed: enabled ? () => _apply(shown, change) : null,
-          ),
+        ConsoleKey(
+          key: ValueKey((shown, change)),
+          label: change == 0 ? 'Adjust threshold' : 'Apply ${_change(change)}',
+          section: true,
+          height: AppDesign.controlHeight,
+          onPressed: enabled ? () => _apply(shown, change) : null,
         ),
       ],
     );
@@ -269,7 +267,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
     final before = shown?.before[index];
     final moved = delta != 0 && (!finished || verified);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -355,15 +353,32 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
 
   Widget _footer(ProcessorGroupCapture? shown, ConsolePalette colors) {
     if (writing) {
-      return ConsoleButton(
+      return ConsoleKey(
         label: stopping ? 'Stopping' : 'Stop',
         icon: Icons.stop,
-        variant: ConsoleButtonVariant.destructive,
+        section: true,
+        height: AppDesign.controlHeight,
+        foreground: colors.readable(colors.mute),
         onPressed: stopping ? null : _back,
       );
     }
-    if (finished || !live) return ConsoleButton(label: 'Done', onPressed: _back);
-    if (shown == null) return ConsoleButton(label: 'Read again', icon: Icons.refresh, onPressed: _read);
+    if (finished || !live) {
+      return ConsoleKey(
+        label: 'Done',
+        section: true,
+        height: AppDesign.controlHeight,
+        onPressed: _back,
+      );
+    }
+    if (shown == null) {
+      return ConsoleKey(
+        label: 'Read again',
+        icon: Icons.refresh,
+        section: true,
+        height: AppDesign.controlHeight,
+        onPressed: _read,
+      );
+    }
     return _adjust(shown, colors);
   }
 
@@ -386,57 +401,39 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
       onPopInvokedWithResult: (popped, _) {
         if (!popped) _back();
       },
-      child: Column(
+      child: ConsoleSections(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, 4, 10, 4),
-            child: Row(
-              children: [
-                ConsoleIconButton(
-                  label: 'Back to groups',
-                  onPressed: writing ? null : _back,
-                  child: const Icon(Icons.arrow_back, size: 21),
-                ),
-                Expanded(
-                  child: Text(
-                    'Thresholds',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: mixerType(context, 16, weight: FontWeight.w600),
-                  ),
-                ),
-                Flexible(child: _selector()),
-              ],
+          ConsolePanelTitle(
+            'Thresholds',
+            busy: busy,
+            leading: ConsoleIconButton(
+              label: 'Back to groups',
+              onPressed: writing ? null : _back,
+              child: const Icon(Icons.arrow_back),
             ),
-          ),
-          SizedBox(
-            height: 2,
-            child: busy
-                ? LinearProgressIndicator(color: colors.accent)
-                : Divider(height: 1, color: colors.line),
-          ),
-          ConsoleStatusLine(
-            status,
-            tone: live && result?.outcome == ProcessorGroupOutcome.verified
-                ? ConsoleTextTone.accent
-                : ConsoleTextTone.warning,
-            padding: const EdgeInsets.fromLTRB(
-              AppDesign.spaceMd, AppDesign.spaceXs, AppDesign.spaceMd, 0,
-            ),
+            end: _selector(),
+            endAir: 0,
           ),
           Expanded(
-            child: ConsoleMoreBelow(child: ListView.builder(
-              padding: const EdgeInsets.symmetric(vertical: 5),
-              itemCount: widget.inputs.length,
-              itemBuilder: (context, i) => _member(i, colors),
-            )),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-            child: Visibility.maintain(
-              visible: !reading,
-              child: SizedBox(width: double.infinity, child: _footer(review, colors)),
+            child: ConsoleMoreBelow(
+              child: ListView.separated(
+                padding: EdgeInsets.zero,
+                itemCount: widget.inputs.length,
+                separatorBuilder: (_, _) => const ConsoleSectionLine(),
+                itemBuilder: (context, i) => _member(i, colors),
+              ),
             ),
+          ),
+          if (status != null)
+            ConsolePanelNote(
+              status,
+              tone: live && result?.outcome == ProcessorGroupOutcome.verified
+                  ? ConsoleTextTone.accent
+                  : ConsoleTextTone.warning,
+            ),
+          Visibility.maintain(
+            visible: !reading,
+            child: _footer(review, colors),
           ),
         ],
       ),

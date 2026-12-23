@@ -177,7 +177,7 @@ class _KeyListenButtonState extends State<KeyListenButton>
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 borderRadius: AppDesign.radius,
-                color: active ? palette.amber : palette.panel,
+                color: active ? palette.amber : null,
               ),
               child: _busy
                   ? SizedBox.square(

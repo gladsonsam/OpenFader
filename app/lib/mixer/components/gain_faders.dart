@@ -402,13 +402,14 @@ class _GainLaneState extends State<_GainLane> {
           double y(double db) => 3 + hit / 2 + height * (step.max - db) / span;
           return Stack(
             children: [
-              Positioned(
-                left: 7,
-                top: 6,
-                bottom: 6,
-                width: 12,
-                child: MixerMeter(level: ch.meter),
-              ),
+              if (ch.metered)
+                Positioned(
+                  left: 7,
+                  top: 6,
+                  bottom: 6,
+                  width: 12,
+                  child: MixerMeter(level: ch.meter),
+                ),
               Positioned(
                 left: x - 2,
                 width: 4,

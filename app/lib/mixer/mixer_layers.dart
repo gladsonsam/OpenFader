@@ -1,10 +1,10 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show listEquals, mapEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 
 import '../engine.dart' show EngineState, Strip;
 import 'custom_buttons.dart';
-import 'musician_layout.dart';
+import 'page_layout.dart';
 import 'strip_layout.dart';
 import 'surface_layout.dart';
 
@@ -101,7 +101,7 @@ class MixerLayer {
   final String? deviceHint;
   // Arranged controls for each mixer. A shared copy is filed under the
   // driver and model only, so it never carries the name of a console.
-  final Map<String, MusicianLayout> arrangements;
+  final Map<String, PageLayout> arrangements;
 
   /// The mixer this page belongs to. Null shows it on every mixer.
   final String? scope;
@@ -171,11 +171,26 @@ class MixerLayer {
     return parts.length < 3 ? null : '${parts[0]}:${parts[1]}';
   }
 
-  /// Controls arranged for this mixer, or shared for its model.
-  MusicianLayout? arrangementFor(String? endpoint) =>
-      arrangements[endpoint] ?? arrangements[_modelOf(endpoint)];
+  /// Controls arranged for this mixer, or shared for its model. Another mixer
+  /// starts with those of the one the page was built on, and gets its own with
+  /// the first change there.
+  PageLayout? arrangementFor(String? endpoint) => endpoint == null
+      ? null
+      : arrangements[endpoint] ??
+            arrangements[_modelOf(endpoint)] ??
+            // An earlier version could arrange only some channels of a page.
+            arrangements.values
+                .where(
+                  (layout) =>
+                      setEquals(layout.strips.toSet(), channelKeys.toSet()),
+                )
+                .lastOrNull;
 
-  MixerLayer withArrangement(String endpoint, MusicianLayout? layout) {
+  /// The channels this page shows on a mixer, unless it follows a bank.
+  List<String> keysFor(String? endpoint) =>
+      arrangementFor(endpoint)?.strips ?? channelKeys;
+
+  MixerLayer withArrangement(String endpoint, PageLayout? layout) {
     final next = {...arrangements};
     if (layout == null) {
       next
@@ -187,6 +202,40 @@ class MixerLayer {
     return copyWith(arrangements: next);
   }
 
+  /// How the page looks on other mixers, where that is not as on [endpoint].
+  Map<String, PageLayout> otherArrangements(String? endpoint) {
+    if (builtIn || scope != null) return const {};
+    final here = arrangementFor(endpoint);
+    if (here == null) return const {};
+    final seen = {jsonEncode(here)};
+    return {
+      for (final MapEntry(:key, :value) in arrangements.entries)
+        if (seen.add(jsonEncode(value))) key: value,
+    };
+  }
+
+  /// This page with the controls that [from] has on [endpoint] as well. They
+  /// are those of [from] again, so its later changes show here, unless the
+  /// model of [endpoint] has controls of its own.
+  MixerLayer takeArrangement(String endpoint, String from) {
+    final layout = arrangements[from]!;
+    final shared = copyWith(
+      channelKeys: layout.strips,
+      // The last one with the channels of the page is the one others get.
+      arrangements: {...arrangements}
+        ..remove(endpoint)
+        ..remove(from)
+        ..[from] = layout,
+    );
+    return identical(shared.arrangementFor(endpoint), layout)
+        ? shared
+        : shared.withArrangement(endpoint, layout);
+  }
+
+  /// The model that the key of an arrangement names.
+  static String modelLabel(String key) =>
+      (_modelOf(key) ?? key).split(':').last;
+
   /// A copy for another device. The controls arranged for [endpoint] win over
   /// those for another mixer of the same model.
   MixerLayer shared(String? endpoint) =>
@@ -196,6 +245,18 @@ class MixerLayer {
         ?_modelOf(endpoint): ?arrangementFor(endpoint),
       });
 
+  /// Buttons that open a page follow it to its new key.
+  MixerLayer withPageKeys(Map<String, String> keys) => copyWith(
+        buttons: {
+          for (final MapEntry(:key, :value) in buttons.entries)
+            key: [for (final button in value) button.withPageKeys(keys)],
+        },
+        arrangements: {
+          for (final MapEntry(:key, :value) in arrangements.entries)
+            key: value.withPageKeys(keys),
+        },
+      );
+
   static String newId() =>
       'layer_${DateTime.now().microsecondsSinceEpoch}';
 
@@ -203,7 +264,7 @@ class MixerLayer {
     String? id,
     String? name,
     List<String>? channelKeys,
-    Map<String, MusicianLayout>? arrangements,
+    Map<String, PageLayout>? arrangements,
     String? scope,
     bool? followsBank,
     int? width,
@@ -278,13 +339,13 @@ class MixerLayer {
         ? rawDensity.toInt().clamp(minStripsPerPage, maxStripsPerPage)
         : defaultStripsPerPage;
     final rawHint = json['deviceHint'];
-    final arrangements = <String, MusicianLayout>{};
+    final arrangements = <String, PageLayout>{};
     final saved = json['arrangements'];
     if (saved is Map) {
       for (final entry in saved.entries) {
         final key = entry.key;
         if (key is! String || key.isEmpty || key.length > 512) continue;
-        final layout = MusicianLayout.decode(entry.value);
+        final layout = PageLayout.decode(entry.value);
         if (layout != null) arrangements[key] = layout;
       }
     }

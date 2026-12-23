@@ -789,7 +789,40 @@ class EngineState {
   }
 
   String driver = 'sim';
-  List<Strip> strips = [];
+  List<Strip> _strips = [];
+
+  /// Without those the host does not show to this device.
+  List<Strip> get strips => _strips;
+  set strips(List<Strip> next) {
+    _laidOut = next;
+    _strips = _hidden.isEmpty
+        ? next
+        : [
+            for (final strip in next)
+              if (!_hidden.contains(strip.ch)) strip,
+          ];
+  }
+
+  Set<int> _hidden = const {};
+
+  /// Also the hidden ones, to check what the host says about all strips.
+  List<Strip> _laidOut = [];
+
+  /// True when it changed. The host sends what comes into view again.
+  bool _hide(Object? channels) {
+    final next = {if (channels is List) ...channels.whereType<int>()};
+    if (next.length == _hidden.length && next.containsAll(_hidden)) return false;
+    _hidden = next;
+    next.forEach(params.remove);
+    next.forEach(knownValues.remove);
+    if (topology.isEmpty) {
+      strips = _strips;
+    } else {
+      _layOut();
+    }
+    return true;
+  }
+
   List<GuardedProcessorTargets>? guardedProcessorTargets;
   List<double> meters = [];
   List<String> get outputMeterTargets => _outputMeterTargets;
@@ -819,9 +852,8 @@ class EngineState {
       }
       // Preserve the strip display's existing flat fallback, including when
       // target telemetry is stale or unavailable. Missing levels stay NaN.
-      if (i < meters.length && meters[i].isFinite) {
-        peaks[i] = meters[i].clamp(0.0, 1.0);
-      }
+      final level = _flatLevel(strips[i], i);
+      if (level != null) peaks[i] = level;
     }
     return peaks;
   }
@@ -836,13 +868,49 @@ class EngineState {
     }
     // Existing flat topology meters remain the fallback for other providers.
     final index = strips.indexWhere((strip) => strip.key == target);
-    if (index < 0 || index >= meters.length || !meters[index].isFinite) {
-      return const OutputMeterVm();
-    }
-    return OutputMeterVm(levels: [meters[index].clamp(0.0, 1.0)]);
+    final level = index < 0 ? null : _flatLevel(strips[index], index);
+    return level == null
+        ? const OutputMeterVm()
+        : OutputMeterVm(levels: [level]);
+  }
+
+  /// The levels go by the places of all strips, also those not shown here.
+  double? _flatLevel(Strip strip, int place) {
+    final index = _hidden.isEmpty ? place : strip.ch;
+    return index < meters.length && meters[index].isFinite
+        ? meters[index].clamp(0.0, 1.0)
+        : null;
   }
 
   List<Map<String, dynamic>> topology = [];
+
+  /// The strips of the [topology], with what is known of each.
+  void _layOut() {
+    final previous = {for (final strip in strips) strip.key: strip};
+    strips = [
+      for (final f in topology)
+        for (var i = 0; i < ((f['count'] as num?)?.toInt() ?? 0); i++)
+          (() {
+            final ch = ((f['first'] as num?)?.toInt() ?? 0) + i;
+            final keys = f['strip_keys'] as List?;
+            final key = keys != null && i < keys.length
+                ? keys[i] as String
+                : '${f['key']}/${(i + 1).toString().padLeft(2, '0')}';
+            return previous[key] ??
+                Strip(
+                  ch: ch,
+                  key: key,
+                  name:
+                      '${f['name_prefix'] ?? f['label'] ?? 'CH'}${i + 1}',
+                  fader: 0,
+                  muted: false,
+                );
+          })(),
+    ];
+    for (final entry in params.entries.toList()) {
+      _applyStripValues(entry.key, entry.value);
+    }
+  }
 
   /// Strips of [family] this model has a connector for, counted from the
   /// first. Every strip when the provider reports no limit.
@@ -1451,9 +1519,10 @@ class EngineState {
         if (clientId.isEmpty || e['id'] != clientId) return false;
         _policyAware = true;
         canLeadSelection = e['allow_select'] == true;
+        final hidden = _hide(e['hidden_strips']);
         final next = ClientPolicy.read(e);
         if (identical(_clientPolicy, next) || _clientPolicy?.sameAs(next) == true) {
-          return false;
+          return hidden;
         }
         _clientPolicy = next;
         return true;
@@ -1658,34 +1727,11 @@ class EngineState {
         ];
         final families = e['topology'];
         if (families is List) {
-          final previous = {for (final strip in strips) strip.key: strip};
           topology = [
             for (final f in families)
               if (f is Map<String, dynamic>) f,
           ];
-          strips = [
-            for (final f in topology)
-              for (var i = 0; i < ((f['count'] as num?)?.toInt() ?? 0); i++)
-                (() {
-                  final ch = ((f['first'] as num?)?.toInt() ?? 0) + i;
-                  final keys = f['strip_keys'] as List?;
-                  final key = keys != null && i < keys.length
-                      ? keys[i] as String
-                      : '${f['key']}/${(i + 1).toString().padLeft(2, '0')}';
-                  return previous[key] ??
-                      Strip(
-                        ch: ch,
-                        key: key,
-                        name:
-                            '${f['name_prefix'] ?? f['label'] ?? 'CH'}${i + 1}',
-                        fader: 0,
-                        muted: false,
-                      );
-                })(),
-          ];
-          for (final entry in params.entries.toList()) {
-            _applyStripValues(entry.key, entry.value);
-          }
+          _layOut();
         }
         // Absent means a legacy provider. A malformed advertised descriptor
         // denies every target, rather than falling back to legacy assumptions.
@@ -1693,7 +1739,7 @@ class EngineState {
           guardedProcessorTargets = null;
         } else {
           final raw = e['guarded_processor_targets'];
-          final known = strips.map((strip) => strip.key).toSet();
+          final known = _laidOut.map((strip) => strip.key).toSet();
           final seen = <String>{};
           final parsed = <GuardedProcessorTargets>[];
           var valid = raw is List;
@@ -1739,7 +1785,7 @@ class EngineState {
                 pair.any((v) => v is! int || v < 0) ||
                 pair[0] == pair[1] ||
                 pair.any(
-                  (v) => used.contains(v) || !strips.any((s) => s.ch == v),
+                  (v) => used.contains(v) || !_laidOut.any((s) => s.ch == v),
                 )) {
               validPairs = false;
               break;
@@ -2112,6 +2158,11 @@ class EngineState {
         ];
         return true;
       case 'info':
+        // A mixer that knows its model at once sends it before its first
+        // state, which would clear it again.
+        if (e['driver'] case final String next when _waitingForEpochDriver) {
+          _acceptDriver(next);
+        }
         model = e['model'] as String? ?? model;
         // A later read that found no name does not make this another mixer.
         if (e['console_name'] case final String name when name.isNotEmpty) {
