@@ -209,11 +209,10 @@ impl Engine {
                         .get(&ch)
                         .filter(|lock| lock.expires_at > now)
                         .map(|lock| lock.holder.as_str());
-                    let full = |policy: &Policy| policy.allow_shared_change().is_ok();
                     if let Some(holder) = holder.filter(|holder| *holder != writer) {
                         // Full access takes over from a limited client.
-                        if !full(&client.policy)
-                            || clients.get(holder).is_some_and(|other| full(&other.policy))
+                        if !client.takes_locks()
+                            || clients.get(holder).is_some_and(|other| other.takes_locks())
                         {
                             return Ok(Some(Self::locked_error(ch, holder)));
                         }

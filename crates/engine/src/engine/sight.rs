@@ -140,6 +140,8 @@ impl Hidden {
             | Event::MonitorGroupResult { .. } => Shown::Part,
             // The other mixers and servers on the network.
             Event::Devices { .. } | Event::Servers { .. } => Shown::Nothing,
+            // For who can take a lock over.
+            Event::LimitedLocks { .. } => Shown::Nothing,
             // Answers about the whole mixer, which a musician cannot ask for.
             Event::ConsoleControls { .. }
             | Event::ConsoleControlResult { .. }

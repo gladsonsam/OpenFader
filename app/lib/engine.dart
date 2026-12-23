@@ -1098,6 +1098,10 @@ class EngineState {
   Map<String, bool> subgroupAssign = {};
   Map<String, bool> muteGroupAssign = {};
   Map<int, String> locks = {};
+
+  /// Locks of devices with limited access, which full access can take over.
+  /// Empty from an older host.
+  Set<int> limitedLocks = const {};
   LocalLibraryStatus? localLibrary;
   int _localLibraryRevision = 0;
 
@@ -1433,6 +1437,7 @@ class EngineState {
     solos.clear();
     _observedSolos.clear();
     locks.clear();
+    limitedLocks = const {};
     fx = [];
     routing = [];
     _sourceSockets = const {};
@@ -2410,6 +2415,13 @@ class EngineState {
           for (final kv in holds.entries)
             if (int.tryParse(kv.key.toString()) != null && kv.value is String)
               int.parse(kv.key.toString()): kv.value as String,
+        };
+        limitedLocks = const {};
+        return true;
+      case 'limited_locks':
+        limitedLocks = {
+          for (final ch in e['chs'] as List? ?? const [])
+            if (ch is int) ch,
         };
         return true;
       case 'offline_diff':

@@ -259,11 +259,11 @@ class ChannelToolbar extends StatelessWidget {
                           value: () => onTool(t),
                           child:
                               Text(_toolLabel(t), style: AppDesign.type(AppDesign.controlLabel))),
-                    if (onLock != null)
+                    if (store.lockAction case final action? when onLock != null)
                       PopupMenuItem(
                           value: onLock!,
                           child: Text(
-                              store.lockAction,
+                              action,
                               style: AppDesign.type(AppDesign.controlLabel))),
                   ]),
               ])),

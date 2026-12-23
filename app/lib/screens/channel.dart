@@ -237,7 +237,7 @@ abstract class ChannelStore extends ChangeNotifier
   bool get locked;
 
   /// What the lock of the channel offers now.
-  String get lockAction;
+  String? get lockAction;
   bool get focused;
 
   // --- tab + selection state ---
