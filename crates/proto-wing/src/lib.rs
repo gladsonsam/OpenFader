@@ -14,6 +14,7 @@ pub mod filters;
 pub mod fx;
 pub mod groups;
 mod inserts;
+mod key_listen;
 mod lifecycle;
 pub mod mapping;
 pub mod models;
@@ -31,7 +32,7 @@ pub mod source;
 pub(crate) use catalogue::capabilities;
 pub use processors::validate_complete_native_processor_snapshot;
 pub use routing::{side_names, ROUTING_GROUPS};
-pub use sidechain::loads_later;
+pub use sidechain::{listen as key_listen_of, loads_later};
 
 use lifecycle::Link;
 use openfader_core::ParamUpdate;
@@ -51,6 +52,7 @@ pub struct WingDriver {
     shared_reads: shared_reads::SharedReads,
     changes: changes::Changes,
     outputs: outputs::Outputs,
+    key_listen: key_listen::KeyListen,
     /// Held alone by a change that other strips depend on, and shared by the
     /// plain settings, which only exclude others on the same strip.
     writes: tokio::sync::RwLock<()>,
@@ -74,6 +76,7 @@ impl WingDriver {
             shared_reads: Default::default(),
             changes: Default::default(),
             outputs: Default::default(),
+            key_listen: Default::default(),
             writes: tokio::sync::RwLock::new(()),
             strip_writes: (0..mapping::STRIPS).map(|_| Default::default()).collect(),
             updates: broadcast::channel(2048).0,

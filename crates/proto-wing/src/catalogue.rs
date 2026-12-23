@@ -329,7 +329,7 @@ impl WingDriver {
     /// Firmware 3.0 has a fixed compressor on the aux strips, with settings of
     /// its own. Later firmware lets them load the same models as a channel.
     pub fn extra_param_strips(&self, param: &str) -> Vec<StripId> {
-        let compressor = param == crate::mapping::COMP_LOADED
+        let compressor = matches!(param, crate::mapping::COMP_LOADED | sidechain::COMP_LISTEN)
             || param.starts_with("comp_") && !matches!(param, "comp_on" | "comp_mode");
         let link = self.link.read().unwrap();
         if !compressor

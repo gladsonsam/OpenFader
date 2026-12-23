@@ -120,6 +120,9 @@ impl MixerDriver for WingDriver {
     fn strip_count(&self) -> usize {
         STRIPS
     }
+    fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
+        self.key_listen_controls()
+    }
     fn topology(&self) -> Vec<StripFamily> {
         TOPOLOGY.to_vec()
     }
@@ -222,6 +225,12 @@ impl MixerDriver for WingDriver {
             }));
         }
 
+        if let Some(gate) = crate::sidechain::listen(param) {
+            return self
+                .read_key_listen(strip, gate)
+                .await
+                .map(ParamValue::Bool);
+        }
         if param == "wing:eq_bands" {
             self.session()?;
             let (_, kind) = root(strip)?;

@@ -185,6 +185,10 @@ impl WingDriver {
             return self.set_delay_switch(strip, param, value).await;
         }
         ensure!(param != delay::STATE, "WING: delay state is read-only");
+        ensure!(
+            crate::sidechain::listen(param).is_none(),
+            "WING: use the key listen button"
+        );
         let session = self.session()?;
         let _shared = self.writes.read().await;
         let _strip = self

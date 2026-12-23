@@ -101,6 +101,7 @@ impl WingDriver {
         self.generation
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.link.write().unwrap().take();
+        self.key_listen.reset();
         *self.last_control.lock().unwrap() = None;
     }
     pub(crate) async fn connect_session(&self, addr: &str) -> anyhow::Result<()> {

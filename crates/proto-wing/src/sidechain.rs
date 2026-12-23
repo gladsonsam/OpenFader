@@ -3,11 +3,14 @@
 //! others to buses, mains, matrices and aux strips.
 use crate::{
     mapping::{Mapping, WireKind, COMP_LOADED, GATE_LOADED},
-    presentation::{choice, COMP},
+    presentation::{bool_def, choice, COMP},
 };
 use openfader_core::{params::*, StripKind};
 use std::sync::OnceLock;
 
+/// Whether the mixer plays what the gate or the compressor listens to.
+pub const GATE_LISTEN: &str = "wing:gate_listen";
+pub const COMP_LISTEN: &str = "wing:comp_listen";
 const TYPES: &[&str] = &["OFF", "LP12", "HP12", "BP", "NOTCH"];
 const TYPE_CHOICES: &[ParamChoice] = &[
     choice(0., "Off"),
@@ -94,8 +97,20 @@ fn output_sources() -> &'static Sources {
     })
 }
 
+/// Whether this reads the listen switch of the gate, or of the compressor.
+pub fn listen(param: &str) -> Option<bool> {
+    match param {
+        GATE_LISTEN => Some(true),
+        COMP_LISTEN => Some(false),
+        _ => None,
+    }
+}
+
 /// The processor and the setting, for the controls of this module.
 fn split(param: &str) -> Option<(bool, &str)> {
+    if let Some(gate) = listen(param) {
+        return Some((gate, "listen"));
+    }
     let (gate, leaf) = match param.strip_prefix("gate_") {
         Some(leaf) => (true, leaf),
         None => (false, param.strip_prefix("comp_")?),
@@ -130,6 +145,7 @@ pub fn mapping(root: &str, kind: StripKind, param: &str) -> Option<Mapping> {
         return None;
     }
     let (leaf, wire) = match leaf {
+        "listen" => ("$solo", WireKind::Bool),
         "key_src" => {
             let table = if channel {
                 channel_sources()
@@ -175,6 +191,8 @@ const fn def(
 }
 /// The other controls use the shared parameters.
 pub const DEFS: &[ParamDef] = &[
+    bool_def(GATE_LISTEN, "Gate key listen", SCOPES_INPUT),
+    bool_def(COMP_LISTEN, "Compressor key listen", COMP),
     def(
         "gate_key_tap",
         "Gate key tap",
@@ -261,6 +279,9 @@ const COMP_FILTER: ParamCondition = ParamCondition::Any {
 pub fn presentations() -> Vec<ParamPresentation> {
     let channels = &channel_sources().choices;
     let mut rows = vec![
+        // The pages have a button for these.
+        row(GATE_LISTEN, None, &[], true),
+        row(COMP_LISTEN, None, &[], true),
         row("gate_key_src", None, channels, false),
         row("gate_key_tap", None, CHANNEL_TAP_CHOICES, false),
         row("comp_key_src", taps(0., 7.), channels, false),

@@ -45,7 +45,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
 
     // ---- Strips and parameter catalogue ----
     fn param_read_only(&self, param: &str) -> bool {
-        matches!(param, "wing:input_mode" | "wing:source_mode_writable" | "wing:delay_state" | "source" | "wing:eq_bands" | openfader_proto_wing::mapping::GATE_LOADED | openfader_proto_wing::mapping::COMP_LOADED | "eq2_type" | "eq3_type" | "eq4_type" | "eq5_type" | "eq7_type")
+        openfader_proto_wing::key_listen_of(param).is_some() || matches!(param, "wing:input_mode" | "wing:source_mode_writable" | "wing:delay_state" | "source" | "wing:eq_bands" | openfader_proto_wing::mapping::GATE_LOADED | openfader_proto_wing::mapping::COMP_LOADED | "eq2_type" | "eq3_type" | "eq4_type" | "eq5_type" | "eq7_type")
     }
     fn extra_param_strips(&self, id: &str) -> Vec<StripId> { Self::extra_param_strips(self, id) }
     fn scope_restrictions(&self) -> Vec<(&'static str, &'static [StripKind])> { Self::param_scopes() }
@@ -97,6 +97,19 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     // ---- Solo and monitoring ----
     fn live_solo_bank(&self) -> bool { true }
     async fn clear_solo(&self) -> anyhow::Result<()> { self.clear_solos().await }
+    async fn owned_key_listen(&self, writer: &str, epoch: u64) -> Option<openfader_core::destinations::DestinationControl> {
+        Self::owned_key_listen(self, writer, epoch).await
+    }
+    async fn set_key_listen_guarded(
+        &self,
+        row: &openfader_core::destinations::DestinationControl,
+        value: f32,
+        writer: &str,
+        epoch: u64,
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
+        self.set_key_listen(row, value, writer, epoch, context).await
+    }
 
     // ---- Input routing ----
     fn routing_groups(&self) -> Vec<RoutingGroup> {
