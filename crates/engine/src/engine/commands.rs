@@ -246,6 +246,7 @@ impl Engine {
         cmd: Cmd,
     ) -> Pin<Box<dyn Future<Output = (Applied, Vec<Event>)> + Send + 'a>> {
         Box::pin(async move {
+            let _at_work = self.live_edits.at_work();
             let started = Instant::now();
             let generation = self.connection_gen.load(Ordering::Acquire);
             let mut out = Vec::new();

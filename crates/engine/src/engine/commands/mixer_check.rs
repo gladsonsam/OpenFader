@@ -25,6 +25,7 @@ impl Engine {
             return Ok(());
         }
         anyhow::ensure!(running.is_none(), "A check is already running");
+        let generation = self.connection_gen.load(Ordering::Acquire);
         let driver = self.active_driver();
         let link = self.link.read().unwrap().clone();
         let drv = self.drv(&driver);
@@ -41,10 +42,16 @@ impl Engine {
         let writer = writer.to_string();
         tokio::spawn(async move {
             let running = Running(engine.clone());
+            // False when nobody waits for it any more. The result must not
+            // show under a mixer that was connected meanwhile.
             let tell = |event| {
                 engine.upgrade().is_some_and(|engine| {
-                    let there = engine.clients.read().unwrap().contains_key(&writer);
-                    engine.unicast(&writer, event);
+                    let _sync = engine.sync_state.lock().unwrap();
+                    let there = engine.connection_gen.load(Ordering::Acquire) == generation
+                        && engine.has_client(&writer);
+                    if there {
+                        engine.unicast(&writer, event);
+                    }
                     there
                 })
             };
@@ -54,9 +61,20 @@ impl Engine {
                     total,
                     result: None,
                 });
-                there && !stop.load(Ordering::Acquire)
+                if !there {
+                    Some("the connection changed")
+                } else if stop.load(Ordering::Acquire) {
+                    Some("stopped by the user")
+                } else {
+                    None
+                }
             };
-            let result = match mixer_check::check(row, &address, &progress).await {
+            let used = engine.clone();
+            let busy = Box::new(move || {
+                let engine = used.upgrade();
+                engine.is_some_and(|engine| engine.live_edits.busy())
+            });
+            let result = match mixer_check::check(row, &address, &progress, busy).await {
                 Ok(result) => MixerCheckResult {
                     passed: result.passed,
                     summary: result.summary,

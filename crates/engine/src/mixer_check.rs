@@ -6,7 +6,7 @@
 mod reader;
 
 use crate::drivers::RegisteredDriver;
-use futures::StreamExt;
+use futures::{Future, StreamExt};
 use openfader_core::{
     params::{ParamDef, ParamKind},
     ParamValue,
@@ -19,8 +19,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Long enough for a full load over a slow network.
-const LIMIT: Duration = Duration::from_secs(180);
+/// Long enough to read everything beside other work over a slow network.
+const LIMIT: Duration = Duration::from_secs(300);
 /// A mixer that says nothing for this long is gone.
 const SILENT: Duration = Duration::from_secs(10);
 const METER_WAIT: Duration = Duration::from_secs(3);
@@ -28,8 +28,12 @@ const METER_WAIT: Duration = Duration::from_secs(3);
 const LINES: usize = 40;
 const STEP: Duration = Duration::from_millis(250);
 
-/// Called with the settings read so far and their number. False ends the check.
-pub type Progress<'a> = &'a (dyn Fn(usize, usize) -> bool + Send + Sync);
+/// Called several times a second with the settings read so far and their number.
+/// A reason ends the check.
+pub type Progress<'a> = &'a (dyn Fn(usize, usize) -> Option<&'static str> + Send + Sync);
+
+/// Whether somebody uses the mixer right now. The check waits as long as that.
+pub type Busy = Box<dyn Fn() -> bool + Send + Sync>;
 
 pub struct CheckResult {
     /// Nothing differs from what the driver expects.
@@ -88,19 +92,47 @@ pub async fn check(
     row: RegisteredDriver,
     addr: &str,
     progress: Progress<'_>,
+    busy: Busy,
 ) -> anyhow::Result<CheckResult> {
-    let mixer = match ReadOnlyMixer::open(&row, addr).await {
-        Ok(mixer) => mixer,
-        Err(error) => {
-            return match reader::model_at(&row, addr).await {
-                Some(model) => Ok(not_accepted(&row, &model)),
-                None => Err(error),
+    let opening = ReadOnlyMixer::open(&row, addr, busy);
+    let mixer = match unless_stopped(progress, (0, 0), opening).await {
+        Ok(Ok(mixer)) => mixer,
+        Ok(Err(error)) => {
+            let model = reader::model_at(&row, addr);
+            return match unless_stopped(progress, (0, 0), model).await {
+                Ok(Some(model)) => Ok(not_opened(&row, &model, "this model is not known")),
+                Ok(None) => Err(error),
+                Err(why) => Ok(not_opened(&row, "", why)),
             };
+        }
+        Err(why) => {
+            reader::give_up(&row).await;
+            return Ok(not_opened(&row, "", why));
         }
     };
     let result = run(&row, &mixer, progress).await;
     mixer.close().await;
     Ok(result)
+}
+
+/// The result of `work`, or why the check has to end before.
+async fn unless_stopped<T>(
+    progress: Progress<'_>,
+    (done, total): (usize, usize),
+    work: impl Future<Output = T>,
+) -> Result<T, &'static str> {
+    tokio::pin!(work);
+    let mut step = tokio::time::interval(STEP);
+    loop {
+        tokio::select! {
+            result = &mut work => return Ok(result),
+            _ = step.tick() => {
+                if let Some(why) = progress(done, total) {
+                    return Err(why);
+                }
+            }
+        }
+    }
 }
 
 async fn run(row: &RegisteredDriver, mixer: &ReadOnlyMixer, progress: Progress<'_>) -> CheckResult {
@@ -125,8 +157,8 @@ async fn run(row: &RegisteredDriver, mixer: &ReadOnlyMixer, progress: Progress<'
                 None => break,
             },
             _ = step.tick() => {
-                if !progress(tally.done, settings.len()) {
-                    stopped = Some("stopped by the user");
+                if let Some(why) = progress(tally.done, settings.len()) {
+                    stopped = Some(why);
                 } else if mixer.silent_for() > SILENT {
                     stopped = Some("the mixer stopped answering");
                 } else if begun.elapsed() > LIMIT {
@@ -142,6 +174,7 @@ async fn run(row: &RegisteredDriver, mixer: &ReadOnlyMixer, progress: Progress<'
     let took = begun.elapsed();
 
     let mut counts = Vec::new();
+    let read = (tally.done, settings.len());
     if stopped.is_none() {
         for family in &families {
             let strips = family.first..family.first + family.count;
@@ -150,12 +183,21 @@ async fn run(row: &RegisteredDriver, mixer: &ReadOnlyMixer, progress: Progress<'
                 .count();
             counts.push((family.key, found, family.count));
         }
-        let (found, count) = mixer.mute_groups().await;
-        counts.push(("mute groups", found, count));
-        let (found, count) = mixer.effects().await;
-        counts.push(("effects", found, count));
+        let rest = async { (mixer.mute_groups().await, mixer.effects().await) };
+        match unless_stopped(progress, read, rest).await {
+            Ok((mute_groups, effects)) => {
+                counts.push(("mute groups", mute_groups.0, mute_groups.1));
+                counts.push(("effects", effects.0, effects.1));
+            }
+            Err(why) => stopped = Some(why),
+        }
     }
-    let metering = wait_for_meters(mixer).await;
+    if stopped.is_none() {
+        stopped = unless_stopped(progress, read, wait_for_meters(mixer))
+            .await
+            .err();
+    }
+    let metering = meters_arrive(mixer);
 
     let problems = tally.problems.len()
         + counts
@@ -233,8 +275,8 @@ async fn run(row: &RegisteredDriver, mixer: &ReadOnlyMixer, progress: Progress<'
 }
 
 /// A model the driver does not know is worth a report too.
-fn not_accepted(row: &RegisteredDriver, model: &str) -> CheckResult {
-    let summary = "Not complete: this model is not known".to_string();
+fn not_opened(row: &RegisteredDriver, model: &str, why: &str) -> CheckResult {
+    let summary = format!("Not complete: {why}");
     CheckResult {
         passed: false,
         report: format!(
@@ -355,18 +397,15 @@ fn plain(text: &str) -> String {
     }
 }
 
-async fn wait_for_meters(mixer: &ReadOnlyMixer) -> bool {
+fn meters_arrive(mixer: &ReadOnlyMixer) -> bool {
+    mixer
+        .last_meters()
+        .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+}
+
+async fn wait_for_meters(mixer: &ReadOnlyMixer) {
     let begun = Instant::now();
-    loop {
-        if mixer
-            .last_meters()
-            .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
-        {
-            return true;
-        }
-        if begun.elapsed() > METER_WAIT {
-            return false;
-        }
+    while !meters_arrive(mixer) && begun.elapsed() < METER_WAIT {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }

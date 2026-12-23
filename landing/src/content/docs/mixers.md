@@ -22,7 +22,7 @@ OpenFader can compare your mixer with what it expects. The check only reads. It 
 
 1. Connect to the mixer.
 2. Open **Tools**, then **Diagnostics**.
-3. Press **Check** next to **Check this mixer**. It can take up to three minutes.
+3. Press **Check** next to **Check this mixer**. It can take up to five minutes, and it waits while somebody moves a control.
 4. Press **Save result** and look at the file.
 5. Use **Report a bug** in [Settings](/docs/settings#about--support) and attach the file.
 

@@ -2,6 +2,7 @@
 //!
 //! The driver is private to this file and can only be opened through its
 //! read-only connection. The check itself has no function that writes.
+use super::Busy;
 use crate::drivers::{DynDriver, RegisteredDriver};
 use openfader_core::{
     params::ParamDef, MeterFrame, MixerIdentity, ParamValue, StripFamily, StripId,
@@ -37,11 +38,22 @@ pub(super) struct Setting {
     pub(super) def: ParamDef,
 }
 
+/// End a connection that was not opened completely.
+pub(super) async fn give_up(row: &RegisteredDriver) {
+    let _ = row.driver.disconnect().await;
+}
+
 impl ReadOnlyMixer {
-    pub(super) async fn open(row: &RegisteredDriver, addr: &str) -> anyhow::Result<Self> {
+    /// Its reads wait while `busy` is true.
+    pub(super) async fn open(
+        row: &RegisteredDriver,
+        addr: &str,
+        busy: Busy,
+    ) -> anyhow::Result<Self> {
         let driver = row.driver.clone();
         anyhow::ensure!(driver.can_be_checked(), "This mixer cannot be checked yet");
         let traffic = driver.connect_read_only(addr).await?;
+        traffic.give_way_to(busy);
         Ok(Self { driver, traffic })
     }
 
@@ -61,9 +73,9 @@ impl ReadOnlyMixer {
         self.driver.topology()
     }
 
-    /// Reads under way at once, as many as while loading.
+    /// Reads to prepare at once. The connection lets only a few out.
     pub(super) fn window(&self) -> usize {
-        self.driver.load_inflight().clamp(1, 64)
+        self.driver.load_inflight().clamp(1, 16)
     }
 
     pub(super) fn silent_for(&self) -> Duration {

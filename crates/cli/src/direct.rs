@@ -88,9 +88,10 @@ async fn check(
     };
     let progress = |done: usize, total: usize| {
         eprint!("\r{done} of {total}");
-        true
+        None::<&'static str>
     };
-    let result = openfader_engine::mixer_check::check(driver, addr, &progress).await?;
+    let busy = Box::new(|| false);
+    let result = openfader_engine::mixer_check::check(driver, addr, &progress, busy).await?;
     eprintln!();
     print!("{}", result.report);
     if let Some(file) = file {
