@@ -13,6 +13,7 @@ use scene_recall::{RecallProgress, SceneRecallAccess};
 use std::collections::BTreeSet;
 
 const CHANGED: &str = "The mixer changed since the comparison. Compare again";
+const COMPARED: &str = "Another device has compared since. Compare again";
 const BUSY: &str = "The mixer is busy with another change. Try again in a moment";
 
 /// One setting of one strip of the connected mixer.
@@ -360,7 +361,7 @@ impl Engine {
         let topology = plan.topology();
         let done = self.prepared_work(&driver, &model.id, &topology);
         let edits = done.edited.params.len() + done.edited.effects.len();
-        if edits > 0 && !replace {
+        if done != OfflineWork::default() && !replace {
             return Ok(json!({
                 "ok": true, "taken": false, "edits": edits,
                 "driver": driver, "model": model.id, "label": model.label,
@@ -972,8 +973,9 @@ impl Engine {
         let (driver, drv) = self.mixer_for_show(epoch)?;
         let reviewed = self.prepared.review.lock().unwrap().clone();
         let reviewed = reviewed
-            .filter(|held| held.id == review && held.epoch == epoch && held.driver == driver)
+            .filter(|held| held.epoch == epoch && held.driver == driver)
             .ok_or_else(|| anyhow::anyhow!(CHANGED))?;
+        ensure!(reviewed.id == review, COMPARED);
         let chosen: HashSet<_> = rows.iter().copied().collect();
         let slots: HashSet<_> = slots.iter().copied().collect();
         let rows = reviewed.rows.iter().filter(|row| chosen.contains(&row.id));
@@ -1314,6 +1316,16 @@ impl Row {
             legs: legs.collect(),
             ..self.clone()
         }
+    }
+}
+
+impl Undo {
+    pub(super) fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub(super) fn epoch(&self) -> u64 {
+        self.epoch
     }
 }
 

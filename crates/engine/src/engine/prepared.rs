@@ -50,6 +50,11 @@ impl Prepared {
         Leaving(&self.waiting)
     }
 
+    /// A recall replaces what was sent, so taking that back makes no sense.
+    pub(super) fn forget_undo(&self) {
+        *self.undo.lock().unwrap() = None;
+    }
+
     fn leaving(&self) -> bool {
         *self.waiting.borrow() > 0
     }
@@ -155,7 +160,7 @@ impl Engine {
         self.keep_or_tell(desk.name(), &desk.model.id, &desk.work(), &topology);
     }
 
-    /// Store the work, and tell everybody once when that fails.
+    /// Store the work, and tell who can change it once when that fails.
     fn keep_or_tell(
         &self,
         driver: &str,
@@ -168,11 +173,19 @@ impl Engine {
         if let Err(error) = self.keep_work(driver, model, work, topology) {
             openfader_core::diagnostic!("engine: a prepared show was not saved: {error}");
             if !known {
-                self.broadcast(Event::Error {
-                    message: format!("The show was not saved: {error}"),
-                    locked_by: None,
-                    ch: None,
-                });
+                let clients: Vec<_> = self.clients.read().unwrap().keys().cloned().collect();
+                for client in clients {
+                    if self.policy_of(&client).allow_shared_change().is_ok() {
+                        self.unicast(
+                            &client,
+                            Event::Error {
+                                message: format!("The show was not saved: {error}"),
+                                locked_by: None,
+                                ch: None,
+                            },
+                        );
+                    }
+                }
             }
         }
     }
@@ -262,7 +275,11 @@ impl Engine {
                 }));
             }
         }
-        json!({"ok": true, "models": rows})
+        // Still there for somebody who lost the answer to a send.
+        let epoch = self.connection_gen.load(Ordering::Acquire);
+        let undo = self.prepared.undo.lock().unwrap();
+        let undo = undo.as_ref().filter(|undo| undo.epoch() == epoch);
+        json!({"ok": true, "models": rows, "undo": undo.map(|undo| undo.id())})
     }
 
     /// Read from the mixer until somebody stops it or wants another
