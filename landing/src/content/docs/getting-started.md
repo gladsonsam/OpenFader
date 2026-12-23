@@ -78,7 +78,7 @@ docker build -t openfader-serve .
 docker run --rm -p 8080:8080 -p 8845:8845 -v openfader-data:/data openfader-serve
 ```
 
-Open `http://localhost:8080` on the host, or use the host's address from another device. Native OpenFader clients connect to the host on port `8845`. Both control the same server session. Use **Connections** in the browser to select a mixer reachable from the container. You can also append the server's `--driver` and `--addr` flags to the run command.
+Open `http://localhost:8080` on the host, or use the host's address from another device. The OpenFader app connects to the host on port `8845`. Both control the same server session. Use **Connections** in the browser to select a mixer reachable from the container. You can also append the server's `--driver` and `--addr` flags to the run command.
 
 - Set `OPENFADER_SERVER_PASSWORD` in the container environment to require a password. It is saved in `/data`; leaving the variable unset on a later run keeps the saved password. Setting it to an empty string removes the saved password.
 - To change the browser port, set `PORT=9090` and publish `-p 9090:9090`.

@@ -408,7 +408,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                   const SizedBox(height: AppDesign.spaceLg),
                   ExpansionTile(
                     title: const Text('Technical details'),
-                    subtitle: const Text('Link, mixer and clients'),
+                    subtitle: const Text('Link, mixer and devices'),
                     tilePadding: EdgeInsets.zero,
                     childrenPadding: EdgeInsets.zero,
                     expansionAnimationStyle: AnimationStyle.noAnimation,
@@ -593,7 +593,7 @@ class _InfoCard extends StatelessWidget {
           _line(context, 'Mixer', store.deskInfo),
           _line(
             context,
-            'Clients',
+            'Devices',
             '${store.clientCount}${store.writers.isEmpty ? '' : ', ${store.writers.join(',')}'}',
           ),
           const SizedBox(height: AppDesign.spaceSm),
