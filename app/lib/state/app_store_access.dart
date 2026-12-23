@@ -10,6 +10,7 @@ abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
   bool _accessParamAllowed(int ch, String field, {Map? command});
   bool _accessDestinationAllowed(DestinationControlVm control);
   bool _directEditAllowed(int ch);
+  bool _choosesInput(String field);
   bool _levelsAllowed(int ch);
   bool _ownMix(String target);
   void _expireOpenControls();
@@ -47,6 +48,11 @@ mixin _AppStoreAccess on _AppStoreContext {
     'source_select',
     'usbreturn',
   };
+  /// Whether [field] decides which input a channel gets.
+  @override
+  bool _choosesInput(String field) =>
+      _inputRoutingFields.contains(field) ||
+      mixerProviderPolicy(engine.driver).isInputRoutingField(field);
   static const _micPreampFields = {'gain', 'phantom'};
 
   /// What belongs to a channel itself and is heard in every mix.
@@ -77,6 +83,8 @@ mixin _AppStoreAccess on _AppStoreContext {
       !_blockedAccess.contains(family.key) &&
       (engine.clientPolicy?.allowsChannels != false ||
           !_channelFamilies.contains(family)) &&
+      (engine.clientPolicy?.allowsPatching != false ||
+          family != AccessFamily.inputRouting) &&
       (engine.clientPolicy?.allowMain != false ||
           family != AccessFamily.outputRouting &&
               family != AccessFamily.masterDsp);
@@ -491,8 +499,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     if (_blockedAccess.isEmpty && (policy == null || field != 'link')) {
       return true;
     }
-    if ((_inputRoutingFields.contains(field) ||
-            mixerProviderPolicy(engine.driver).isInputRoutingField(field)) &&
+    if (_choosesInput(field) &&
         !accessFamilyAllowed(AccessFamily.inputRouting)) {
       return false;
     }

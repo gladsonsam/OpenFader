@@ -211,6 +211,16 @@ impl Policy {
         Ok(())
     }
 
+    /// Which input feeds a channel is the wiring of the whole stage.
+    pub fn allow_patch(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.role != Role::Musician,
+            "role {:?}: choosing inputs is blocked",
+            self.role
+        );
+        Ok(())
+    }
+
     /// Any change to the strip itself. For its sends and its fader see
     /// [`Self::allow_source`].
     pub fn allow_direct_edit(

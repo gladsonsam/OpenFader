@@ -432,7 +432,7 @@ impl Engine {
             } => {
                 let strip = self.resolve_strip(strip, key.as_deref())?;
                 policy.allow_strip(StripId(strip))?;
-                policy.allow_channel()?;
+                policy.allow_patch()?;
                 if let Some(locked) = self.foreign_lock(strip, writer) {
                     return Ok(Some(locked));
                 }
@@ -467,7 +467,7 @@ impl Engine {
             Cmd::PatchClear { strip, key, target } => {
                 let strip = self.resolve_strip(strip, key.as_deref())?;
                 policy.allow_strip(StripId(strip))?;
-                policy.allow_channel()?;
+                policy.allow_patch()?;
                 if let Some(locked) = self.foreign_lock(strip, writer) {
                     return Ok(Some(locked));
                 }

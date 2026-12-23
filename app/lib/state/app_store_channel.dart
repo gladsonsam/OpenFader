@@ -195,8 +195,11 @@ mixin _AppStoreChannel on _AppStoreContext {
   }
 
   @override
-  bool paramApplies(String leaf) =>
-      _stripParamApplies(_channel, _providerLeaf(engine, leaf));
+  bool paramApplies(String leaf) {
+    final field = _providerLeaf(engine, leaf);
+    return _stripParamApplies(_channel, field) &&
+        (engine.clientPolicy?.allowsPatching != false || !_choosesInput(field));
+  }
 
   /// Keep a drag across its own level echoes. Text entries and menus also
   /// compare the exact reviewed values through linkedEditContext.

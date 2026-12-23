@@ -46,19 +46,29 @@ mod route_map;
 mod scene_file;
 mod setup_action;
 
+fn routing_field(field: &str) -> bool {
+    matches!(
+        field,
+        "source"
+            | "source_a"
+            | "source_b"
+            | "source_select"
+            | "inputsource"
+            | "usbreturn"
+            | "bank"
+    )
+}
+
+/// Whether a setting decides which input a channel gets. A setting of one
+/// provider has the name of the provider before a colon.
+fn chooses_input(field: &str) -> bool {
+    routing_field(field)
+        || field
+            .split_once(':')
+            .is_some_and(|(_, leaf)| leaf.starts_with("source"))
+}
+
 fn is_routing_mutation(cmd: &Cmd) -> bool {
-    let routing_field = |field: &str| {
-        matches!(
-            field,
-            "source"
-                | "source_a"
-                | "source_b"
-                | "source_select"
-                | "inputsource"
-                | "usbreturn"
-                | "bank"
-        )
-    };
     match cmd {
         Cmd::InputLink(request) => request.operation == "apply",
         Cmd::SetupAction(request) => request.operation == "apply",

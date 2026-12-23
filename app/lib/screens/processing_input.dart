@@ -427,16 +427,16 @@ class _InputTab extends StatelessWidget {
             ? 'Gain · ${preampScope!.consumers.length} channels'
             : 'Gain';
     final hasReturnTrim = store.paramApplies('provider:return_trim');
-    final hasSource =
+    final choosesSource =
         store.inputSource != null ||
-        hasReturnTrim ||
         const [
           'source',
           'source_a',
           'usbreturn',
-          'provider:input_mode',
           'provider:source_auto',
         ].any(store.paramApplies);
+    final hasInputMode = store.paramApplies('provider:input_mode');
+    final hasSource = choosesSource || hasReturnTrim || hasInputMode;
     final hasPreamp = const [
       'gain',
       'trim',
@@ -526,10 +526,10 @@ class _InputTab extends StatelessWidget {
               );
             },
           )
-        else
+        else if (choosesSource)
           _ValueRow(label: 'Source', child: sourceAssignments()),
         if (hasReturnTrim) ...[
-          const SizedBox(height: 10),
+          if (choosesSource) const SizedBox(height: 10),
           _InputPreampControl(
             store: store,
             leaf: 'provider:return_trim',
@@ -540,8 +540,8 @@ class _InputTab extends StatelessWidget {
             onFocus: onFocus,
           ),
         ],
-        if (store.paramApplies('provider:input_mode')) ...[
-          const SizedBox(height: 10),
+        if (hasInputMode) ...[
+          if (choosesSource || hasReturnTrim) const SizedBox(height: 10),
           if (store.sourceMode?.editable == true)
             _ValueRow(
               label: 'Source mode',

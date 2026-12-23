@@ -639,6 +639,9 @@ impl Engine {
                         if !send && field != "fader" {
                             policy.allow_channel()?;
                         }
+                        if chooses_input(&field) {
+                            policy.allow_patch()?;
+                        }
                     } else if send_topology.as_ref().is_some_and(|topology| {
                         topology.iter().any(|family| {
                             family.kind == openfader_core::StripKind::Main

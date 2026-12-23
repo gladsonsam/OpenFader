@@ -24,7 +24,7 @@ impl Engine {
                 "routing session changed"
             );
             let policy = self.policy_of(writer);
-            policy.allow_channel()?;
+            policy.allow_patch()?;
             for member in std::iter::once(StripId(strip)).chain(members.iter().copied()) {
                 policy.allow_strip(member)?;
                 self.ensure_unlocked(member.0, writer)?;
@@ -140,7 +140,7 @@ impl Engine {
             .ok_or_else(|| anyhow::anyhow!("Input routing client disconnected"))?;
         let policy = self.policy_of(writer);
         policy.allow_strip(StripId(strip))?;
-        policy.allow_channel()?;
+        policy.allow_patch()?;
         let drv = self.active_drv();
         let dest = drv
             .routing_planes()

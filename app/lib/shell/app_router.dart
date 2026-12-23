@@ -634,7 +634,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final saved = PrefsService.instance.lastPage(addr);
     final name = saved.split(':').first;
     final tab = _keptPages.where((tab) => tab.name == name).firstOrNull;
-    if (tab == null) return;
+    if (tab == null ||
+        tab == AppTab.routing &&
+            widget.store.engine.clientPolicy?.allowsPatching == false) {
+      return;
+    }
     if (tab == AppTab.channel) {
       final key = saved.substring(name.length).replaceFirst(':', '');
       final strip = widget.store.engine.strips
@@ -2454,7 +2458,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final loading = engine.loadProgress?.finished == false;
     return _absent = {
       if (engine.fx.isEmpty && engine.fxSlotCount == 0) BarItem.effects,
-      if (engine.routingCaps['supported'] == false) BarItem.routing,
+      if (engine.routingCaps['supported'] == false ||
+          engine.clientPolicy?.allowsPatching == false)
+        BarItem.routing,
       if (_talkback == null &&
           (!loading || _absent.contains(BarItem.talkback)))
         BarItem.talkback,

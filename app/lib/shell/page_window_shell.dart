@@ -232,7 +232,10 @@ class _PageWindowShellState extends State<PageWindowShell>
         // What the mixer does not have, as in the main window.
         if (known && engine.fx.isEmpty && engine.fxSlotCount == 0)
           BarItem.effects,
-        if (known && engine.routingCaps['supported'] == false) BarItem.routing,
+        if (known &&
+            (engine.routingCaps['supported'] == false ||
+                engine.clientPolicy?.allowsPatching == false))
+          BarItem.routing,
         if (known && !hasMixTools(_mixer)) BarItem.mixTools,
       },
       // The main window does not know which channels are chosen here.
