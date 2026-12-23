@@ -262,9 +262,9 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                       child: Text(name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
+                          style: AppDesign.text(
                               color: palette.text,
-                              fontWeight: FontWeight.w500))),
+                              weight: FontWeight.w500))),
                   if (active)
                     Icon(Icons.check,
                         color: palette.accent,
@@ -622,9 +622,9 @@ class _ScenePositionPickerState extends State<_ScenePositionPicker> {
               child: Text('Move “${widget.order[widget.from]}”',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+                  style: AppDesign.text(
                       color: ConsolePalette.of(context).text,
-                      fontWeight: FontWeight.w600))),
+                      weight: FontWeight.w600))),
           Flexible(child: LayoutBuilder(builder: (context, box) {
             final visible = (box.maxHeight / _height).floor().clamp(1, count);
             final start = (widget.from - visible ~/ 2).clamp(0, count - visible);
@@ -676,7 +676,7 @@ class _NativeSnapshotsSection extends StatelessWidget {
         children: [
           const _SectionTitle('Mixer snapshots'),
           Text(view.error ?? message,
-              style: TextStyle(fontSize: AppDesign.caption, color: palette.mutedText)),
+              style: AppDesign.text(size: AppDesign.caption, color: palette.mutedText)),
           if (view.status == NativeSnapshotsStatus.ready) ...[
             const SizedBox(height: AppDesign.spaceSm),
             Text(
@@ -684,14 +684,14 @@ class _NativeSnapshotsSection extends StatelessWidget {
                     ? 'No native recall slot reported.'
                     : 'Last reported slot ${view.current}'
                         '${reportedName == null ? '' : ', $reportedName'}',
-                style: TextStyle(
-                    fontSize: AppDesign.smallLabel,
-                    fontWeight: FontWeight.w600,
+                style: AppDesign.text(
+                    size: AppDesign.smallLabel,
+                    weight: FontWeight.w600,
                     color: palette.text)),
             const SizedBox(height: AppDesign.spaceSm),
             if (view.slots.isEmpty)
               Text('No slot names reported yet.',
-                  style: TextStyle(fontSize: AppDesign.caption, color: palette.mutedText)),
+                  style: AppDesign.text(size: AppDesign.caption, color: palette.mutedText)),
             for (final slot in view.slots)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
@@ -699,7 +699,7 @@ class _NativeSnapshotsSection extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text('Slot ${slot.slot}',
-                          style: TextStyle(fontSize: AppDesign.caption, color: palette.textSecondary)),
+                          style: AppDesign.text(size: AppDesign.caption, color: palette.textSecondary)),
                       const SizedBox(width: AppDesign.spaceMd),
                       Expanded(
                         child: Text(
@@ -707,7 +707,7 @@ class _NativeSnapshotsSection extends StatelessWidget {
                                 ? 'Name not reported'
                                 : slot.name,
                             style:
-                                TextStyle(fontSize: AppDesign.smallLabel, color: palette.text)),
+                                AppDesign.text(size: AppDesign.smallLabel, color: palette.text)),
                       ),
                     ]),
               ),
@@ -727,9 +727,9 @@ class _SectionTitle extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Text(text,
-          style: TextStyle(
-              fontSize: AppDesign.caption,
-              fontWeight: FontWeight.w700,
+          style: AppDesign.text(
+              size: AppDesign.caption,
+              weight: FontWeight.w700,
               color: ConsolePalette.of(context).textSecondary)),
     );
   }

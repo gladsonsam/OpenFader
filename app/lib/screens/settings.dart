@@ -361,9 +361,9 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                 title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: AppDesign.sectionTitle,
-                  fontWeight: FontWeight.w600,
+                style: AppDesign.text(
+                  size: AppDesign.sectionTitle,
+                  weight: FontWeight.w600,
                 ),
               ),
             ),
@@ -404,10 +404,10 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
               title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: AppDesign.font,
-                fontSize: wide ? 34 : 22,
-                fontWeight: FontWeight.w600,
+              style: AppDesign.text(
+                family: AppDesign.font,
+                size: wide ? 34 : 22,
+                weight: FontWeight.w600,
                 color: palette.text,
               ),
             ),
@@ -556,11 +556,11 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             padding: const EdgeInsets.only(bottom: 24),
             child: Text(
               s.label,
-              style: TextStyle(
-                fontFamily: AppDesign.font,
-                fontSize: AppDesign.pageTitle,
+              style: AppDesign.text(
+                family: AppDesign.font,
+                size: AppDesign.pageTitle,
                 height: 1.22,
-                fontWeight: FontWeight.w600,
+                weight: FontWeight.w600,
                 color: ConsolePalette.of(context).text,
               ),
             ),

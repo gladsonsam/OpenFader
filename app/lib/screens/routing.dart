@@ -219,7 +219,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                       const Icon(Icons.arrow_forward, size: 18),
                       Text(
                         tile.label,
-                        style: const TextStyle(fontWeight: FontWeight.w700),
+                        style: AppDesign.text(weight: FontWeight.w700),
                       ),
                     ],
                   ),
@@ -720,9 +720,9 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                         child: Center(
                           child: Text(
                             '${index + 1}',
-                            style: TextStyle(
+                            style: AppDesign.text(
                               color: p.mutedText,
-                              fontSize: AppDesign.caption,
+                              size: AppDesign.caption,
                             ),
                           ),
                         ),
@@ -731,18 +731,18 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                         strip.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: AppDesign.controlLabel,
-                          fontWeight: FontWeight.w600,
+                        style: AppDesign.text(
+                          size: AppDesign.controlLabel,
+                          weight: FontWeight.w600,
                         ),
                       ),
                       subtitle: Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: Text(
                           strip.sourceDetail,
-                          style: TextStyle(
+                          style: AppDesign.text(
                             color: p.accent,
-                            fontSize: AppDesign.smallLabel,
+                            size: AppDesign.smallLabel,
                           ),
                         ),
                       ),
@@ -962,10 +962,10 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                                   tile.label,
                                                   textAlign: TextAlign.center,
                                                   maxLines: 2,
-                                                  style: TextStyle(
-                                                    fontSize:
+                                                  style: AppDesign.text(
+                                                    size:
                                                         AppDesign.smallLabel,
-                                                    fontWeight: FontWeight.w600,
+                                                    weight: FontWeight.w600,
                                                     color: tile.current
                                                         ? p.onAccent
                                                         : p.text,
@@ -1151,9 +1151,9 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                 children: [
                   Text(
                     'DESTINATION',
-                    style: TextStyle(
+                    style: AppDesign.text(
                       color: p.mutedText,
-                      fontSize: AppDesign.minorText,
+                      size: AppDesign.minorText,
                     ),
                   ),
                   Icon(Icons.arrow_downward, color: p.mutedText, size: 12),
@@ -1181,9 +1181,9 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                     textAlign: TextAlign.center,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: AppDesign.minorText,
-                      fontWeight: FontWeight.w600,
+                    style: AppDesign.text(
+                      size: AppDesign.minorText,
+                      weight: FontWeight.w600,
                     ),
                   ),
                 ),

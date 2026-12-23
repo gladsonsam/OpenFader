@@ -44,15 +44,15 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
     final options = widget.store.accessOptions;
     final locked = widget.store.accessLocked;
     final blocked = widget.store.blockedAccess;
-    final titleStyle = TextStyle(
-        fontFamily: AppDesign.font,
-        fontSize: AppDesign.sectionTitle,
-        fontWeight: FontWeight.w600,
+    final titleStyle = AppDesign.text(
+        family: AppDesign.font,
+        size: AppDesign.sectionTitle,
+        weight: FontWeight.w600,
         color: palette.text);
-    final detailStyle = TextStyle(
-        fontFamily: AppDesign.font, fontSize: AppDesign.body, color: palette.mutedText, height: 1.4);
+    final detailStyle = AppDesign.text(
+        family: AppDesign.font, size: AppDesign.body, color: palette.mutedText, height: 1.4);
     return DefaultTextStyle(
-      style: TextStyle(fontFamily: AppDesign.font, color: palette.text, fontSize: AppDesign.controlLabel),
+      style: AppDesign.text(family: AppDesign.font, color: palette.text, size: AppDesign.controlLabel),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (widget.store.serverAccessSummary case final summary?) ...[
           Text(summary, style: detailStyle.copyWith(color: palette.text)),

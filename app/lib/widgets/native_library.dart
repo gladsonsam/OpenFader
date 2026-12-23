@@ -742,8 +742,8 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                             children: [
                           Text(view?.label ?? 'Mixer snapshots',
                               maxLines: 1, overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: palette.text,
-                                  fontWeight: FontWeight.w600)),
+                              style: AppDesign.text(color: palette.text,
+                                  weight: FontWeight.w600)),
                           if (summary != null)
                             Text(summary, maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -1367,11 +1367,11 @@ class _DescriptorBanks extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     bool writable = enabled && view.connected && view.complete;
-    TextStyle head = TextStyle(
+    TextStyle head = AppDesign.text(
       color: palette.text,
-      fontWeight: FontWeight.w700,
+      weight: FontWeight.w700,
     );
-    TextStyle sub = TextStyle(color: palette.mutedText, fontSize: AppDesign.caption);
+    TextStyle sub = AppDesign.text(color: palette.mutedText, size: AppDesign.caption);
     Widget bankTitle(String t, String? extra) => Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Text(extra == null ? t : '$t, $extra', style: head),
