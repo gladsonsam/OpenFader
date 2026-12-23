@@ -13,8 +13,12 @@ use std::{
 };
 
 /// How long the moves of a gesture go by one reading. The mixer does not report
-/// changes by itself, so this is short, and each move reads again.
-const RECENT: Duration = Duration::from_millis(300);
+/// changes by itself, so this is short.
+const RECENT: Duration = Duration::from_millis(400);
+
+/// A move that goes by an older reading than this one asks again beside it.
+/// So a gesture asks a few times per second, however many moves it has.
+pub(crate) const RENEW: Duration = Duration::from_millis(200);
 
 #[derive(Clone)]
 struct Reply {
@@ -88,14 +92,20 @@ impl SharedReads {
         Ok(message)
     }
 
-    /// What an earlier move of the same gesture read, if that was just now.
-    pub(crate) fn recent(&self, session: &Arc<OscSession>, path: &str) -> Option<OscMessage> {
+    /// What an earlier move of the same gesture read, if that was just now, and
+    /// how long ago.
+    pub(crate) fn recent(
+        &self,
+        session: &Arc<OscSession>,
+        path: &str,
+    ) -> Option<(Duration, OscMessage)> {
         let recent = self.recent.lock().unwrap();
         let reply = recent.get(path)?;
+        let age = reply.received.elapsed();
         let counts = reply.sent >= self.since.load(Ordering::Acquire)
-            && reply.received.elapsed() <= RECENT
+            && age <= RECENT
             && reply.session.ptr_eq(&Arc::downgrade(session));
-        counts.then(|| reply.message.clone())
+        counts.then(|| (age, reply.message.clone()))
     }
 
     /// Call after a write that may have changed what others depend on.
