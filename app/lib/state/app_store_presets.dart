@@ -114,6 +114,10 @@ mixin _AppStorePresets on _AppStoreContext {
           {bool paste = false}) =>
       _channelProcessingError(target, paste: paste);
   @override
+  bool channelProcessingCopied(ChannelProcessingTarget target) =>
+      _channelClipboard?.driver == target.blocks.first.driver &&
+      _channelClipboard?.family == target.blocks.first.family;
+  @override
   Future<String?> copyChannelProcessing(ChannelProcessingTarget target) =>
       _copyChannelProcessing(target);
   @override
@@ -567,6 +571,10 @@ mixin _AppStorePresets on _AppStoreContext {
           : _inputClipboardDomain != _inputFieldDomain(target)
               ? 'The copied processor has different field domains. Copy it again.'
               : null);
+
+  @override
+  bool inputProcessorCopied(ProcessorPresetTarget target) =>
+      _inputClipboard != null && _presetCompatible(target, _inputClipboard!);
 
   @override
   String? copyInputProcessor(ProcessorPresetTarget target) {

@@ -201,7 +201,7 @@ class _SetupActionDialogState extends State<_SetupActionDialog> {
                 onPressed: _busy || blocked != null || !editing && !stale
                     ? null
                     : () {
-                        FocusScope.of(context).unfocus();
+                        dropFieldFocus(context);
                         _preview();
                       },
               )

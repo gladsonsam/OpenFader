@@ -72,6 +72,9 @@ abstract class ChannelClipboardStore implements Listenable {
     ChannelProcessingTarget target, {
     bool paste = false,
   });
+
+  /// Whether something was copied that a channel like this one can take.
+  bool channelProcessingCopied(ChannelProcessingTarget target);
   Future<String?> copyChannelProcessing(ChannelProcessingTarget target);
   Future<ChannelProcessingPaste> prepareChannelProcessingPaste(
     ChannelProcessingTarget target,

@@ -68,7 +68,7 @@ class _LocalEditorState extends State<_LocalEditor> {
   Future<void> _save({bool remove = false}) async {
     if (saving || (!remove && !valid)) return;
     final target = widget.target;
-    FocusScope.of(context).unfocus();
+    dropFieldFocus(context);
     if (remove) {
       if (target == null) return;
       final ok = await showConsoleConfirmation(

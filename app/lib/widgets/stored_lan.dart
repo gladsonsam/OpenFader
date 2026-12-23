@@ -201,7 +201,7 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
                   onPressed: error != null || (!changed && !snapshot.canApply)
                       ? null
                       : () {
-                          FocusScope.of(context).unfocus();
+                          dropFieldFocus(context);
                           setState(() => _review = values);
                         },
                 )

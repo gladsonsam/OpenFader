@@ -345,6 +345,9 @@ abstract class InputProcessorPresetStore implements ProcessorPresetStore {
     int? accessEpoch,
   });
   String? processorPasteError(ProcessorPresetTarget target);
+
+  /// Whether a processor of this kind was copied.
+  bool inputProcessorCopied(ProcessorPresetTarget target);
   String? copyInputProcessor(ProcessorPresetTarget target);
   Future<ProcessorPresetReview> prepareInputPaste(
     ProcessorPresetTarget target,

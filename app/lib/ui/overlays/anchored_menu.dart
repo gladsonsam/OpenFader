@@ -211,3 +211,8 @@ class _PopoverLayout extends SingleChildLayoutDelegate {
       oldDelegate.room != room ||
       oldDelegate.insets != insets;
 }
+
+/// Ends typing in a field but keeps the focus in the popover or dialog it is
+/// in, so that Escape still closes that.
+void dropFieldFocus(BuildContext context) =>
+    FocusScope.of(context).focusedChild?.unfocus();
