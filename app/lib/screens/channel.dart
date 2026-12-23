@@ -471,14 +471,17 @@ class _ChannelPageState extends State<ChannelPage> {
     widget.onChannelStep?.call(_swipeDistance < 0 ? 1 : -1);
   }
 
+  /// A page that is longer by no more than its margin has nothing to scroll to.
+  static const _scrollRest = AppDesign.spaceMd;
+
   bool _trackScrollEdge(ScrollNotification notification) {
     if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
       return false;
     }
     if (notification is ScrollStartNotification &&
         notification.dragDetails != null) {
-      _scrollStartedAtTop = notification.metrics.extentBefore <= .5;
-      _scrollStartedAtBottom = notification.metrics.extentAfter <= .5;
+      _scrollStartedAtTop = notification.metrics.extentBefore <= _scrollRest;
+      _scrollStartedAtBottom = notification.metrics.extentAfter <= _scrollRest;
       _edgeSwipeDistance = 0;
     }
     final details = switch (notification) {
@@ -493,10 +496,10 @@ class _ChannelPageState extends State<ChannelPage> {
     // page. One that ends there has only scrolled.
     final outward =
         (_scrollStartedAtTop &&
-            notification.metrics.extentBefore <= .5 &&
+            notification.metrics.extentBefore <= _scrollRest &&
             delta > 0) ||
         (_scrollStartedAtBottom &&
-            notification.metrics.extentAfter <= .5 &&
+            notification.metrics.extentAfter <= _scrollRest &&
             delta < 0);
     _edgeSwipeDistance = outward ? _edgeSwipeDistance + delta : 0;
     return false;

@@ -167,13 +167,11 @@ class _EqTabState extends State<_EqTab> {
     final active = _showRta && (measured || demo);
     final resume = _showRta && !active ? store.spectrumResumeToken(this) : null;
     final last = _lastLive;
-    final kept =
-        _showRta &&
-            !active &&
-            resume == null &&
-            _settling?.isActive == true &&
-            last?.$1 == epoch
-        ? last!.$2
+    // The analyzer needs a moment to follow to this channel.
+    final kept = _showRta && !active && _settling?.isActive == true
+        ? last?.$1 == epoch
+              ? last!.$2
+              : 'RTA'
         : null;
     final label = kept ?? (!_showRta
         ? 'RTA off'
