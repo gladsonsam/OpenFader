@@ -389,7 +389,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       p.arrangementPurple,
       p.arrangementGrey,
     ];
-    return colors[i % colors.length];
+    return p.readable(colors[i % colors.length]);
   }
 
   @override

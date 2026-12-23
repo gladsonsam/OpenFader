@@ -678,6 +678,11 @@ class _EqTabState extends State<_EqTab> {
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
                           color: selected ? color : null,
+                          border: switch (p.keyEdge(color)) {
+                            final edge? when selected =>
+                              Border.all(color: edge),
+                            _ => null,
+                          },
                           borderRadius: AppDesign.radius),
                       child: Text(text,
                           maxLines: 1,

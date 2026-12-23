@@ -115,9 +115,7 @@ class _Segment extends StatelessWidget {
     final tint = _bankTint(palette)[bank.key] ?? palette.text;
     final fg = active
         ? bank.text
-        : palette.isLight
-            ? Color.lerp(tint, palette.text, .55)!
-            : tint;
+        : palette.readable(tint);
     return GestureDetector(
       onTap: () => onSelect(bank.key),
       child: Container(

@@ -921,14 +921,15 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
         return Stack(clipBehavior: Clip.none, children: [
               Positioned.fill(
                   child: CustomPaint(
-                      painter: _DynamicsPainter(
+                      painter: _DisplayPainter(ConsolePalette.of(context)),
+                      foregroundPainter: _DynamicsPainter(
                           shown,
                           widget.level,
                           widget.reduction,
                           widget.output,
                           widget.measured,
                           widget.compact,
-                          ConsolePalette.of(context),
+                          ConsolePalette.of(context).display,
                           _held,
                           _focused))),
               for (final prop in geom.handles(widget.dyn))
@@ -1022,6 +1023,19 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                                 child: const SizedBox.expand()))),
             ]);
       });
+}
+
+/// The display a graph lies on.
+class _DisplayPainter extends CustomPainter {
+  final ConsolePalette palette;
+  const _DisplayPainter(this.palette);
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawRRect(
+      AppDesign.radius
+          .toRRect((Offset.zero & size).inflate(AppDesign.spaceXs)),
+      Paint()..color = palette.displayGround);
+  @override
+  bool shouldRepaint(_DisplayPainter old) => old.palette != palette;
 }
 
 class _DynamicsPainter extends CustomPainter {

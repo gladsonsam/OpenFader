@@ -1069,7 +1069,7 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                   },
                   child: Text(entry.value,
                       style: entry.key == 'delete'
-                          ? TextStyle(color: ConsolePalette.of(anchor).mute)
+                          ? TextStyle(color: ConsolePalette.of(anchor).readable(ConsolePalette.of(anchor).mute))
                           : null)),
           ]);
     if (!mounted || action == null || number == null) return;

@@ -116,22 +116,30 @@ class ConsoleButton extends StatelessWidget {
     final danger =
         variant == ConsoleButtonVariant.danger ||
         variant == ConsoleButtonVariant.destructive;
-    final quiet = variant == ConsoleButtonVariant.quiet;
-    final active = danger ? p.mute : accent ?? p.accent;
+    final quiet =
+        variant == ConsoleButtonVariant.quiet && !(selected && p.quietFills);
+    final active = danger ? p.readable(p.mute) : accent ?? p.accent;
     // A quiet button paints no fill, so its text color shows the selection.
     final filled =
         selected && !quiet ||
         variant == ConsoleButtonVariant.primary ||
         variant == ConsoleButtonVariant.destructive;
     final outlined = variant == ConsoleButtonVariant.danger && !filled;
+    // The accent is ink on a light page, where a fill keeps its own colour.
+    final own = accent == p.accent ? null : accent;
+    final fill = danger ? p.mute : own ?? p.accentFill;
     final textColor = filled
-        ? (foreground ?? (danger ? p.onDanger : p.onAccent))
+        ? (foreground ?? (danger
+              ? p.onDanger
+              : own == null
+              ? p.onAccent
+              : p.onFill(fill)))
         : quiet && (selected || accent != null)
         ? active
         : p.text;
     final animationsOff = MediaQuery.disableAnimationsOf(context);
     final skin = filled
-        ? RubberKeySkin.filled(p, active, textColor)
+        ? RubberKeySkin.filled(p, fill, textColor)
         : RubberKeySkin.off(p, border: outlined ? active : null);
     return ConsolePressFeedback(
       enabled: onPressed != null,
@@ -176,7 +184,7 @@ class ConsoleButton extends StatelessWidget {
                   : ConsoleMotion.state,
               side: WidgetStateProperty.resolveWith(
                 (states) => states.contains(WidgetState.focused)
-                    ? BorderSide(color: p.selectedLine)
+                    ? BorderSide(color: p.selectedLine, width: p.focusWidth)
                     : outlined
                     ? BorderSide(color: active)
                     : BorderSide.none,

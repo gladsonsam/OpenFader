@@ -66,7 +66,7 @@ class _Well extends StatelessWidget {
 
 /// The surface of a row, which the panel of the strip gives where it has one.
 BoxDecoration rowSurface(BuildContext context) => PanelSection.of(context)
-    ? BoxDecoration(color: ConsolePalette.of(context).well)
+    ? BoxDecoration(color: ConsolePalette.of(context).rowSurface)
     : BoxDecoration(
         color: ConsolePalette.of(context).well,
         borderRadius: AppDesign.radius,
@@ -431,7 +431,7 @@ class _SendState extends State<_Send> {
                         painter: _BarPainter(
                           p,
                           level == null ? null : dbToPos(level),
-                          editable ? p.bus : p.mutedText,
+                          editable ? p.display.bus : p.display.mutedText,
                           knob: editable,
                         ),
                       ),
@@ -457,7 +457,13 @@ class _BarPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final track = Rect.fromLTWH(0, size.height / 2 - 3, size.width, 6);
-    mixerBox(canvas, track, p.control, radius: 3, border: p.lineCtl);
+    mixerBox(
+      canvas,
+      track,
+      p.groove(p.control),
+      radius: 3,
+      border: p.lineCtl,
+    );
     final amount = this.amount;
     if (amount == null) return;
     final x = (size.width - 3) * amount.clamp(0.0, 1.0);

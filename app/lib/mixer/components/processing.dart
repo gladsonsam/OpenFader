@@ -602,11 +602,11 @@ class MixerEqPreview extends StatelessWidget {
                             context,
                             phantomLabelSize,
                             color: phantom == true
-                                ? ConsolePalette.of(context).phantom
-                                : ConsolePalette.of(context).mutedText,
+                                ? ConsolePalette.of(context).display.phantom
+                                : ConsolePalette.of(context).display.mutedText,
                             weight: FontWeight.w700,
                           ).copyWith(
-                            backgroundColor: ConsolePalette.of(context).eqBg,
+                            backgroundColor: ConsolePalette.of(context).display.eqBg,
                           ),
                     ),
                   ),
@@ -645,7 +645,7 @@ class MixerEqCurve extends StatelessWidget {
     final ch = channel.eqStrip;
     Widget paint(BuildContext context) => CustomPaint(
       painter: _EqPainter(
-        ConsolePalette.of(context),
+        ConsolePalette.of(context).display,
         ch == null ? null : controller.store.eqPreviewFor(ch),
         ch == null ? null : controller.store.eqPreviewBandsFor(ch),
       ),
@@ -683,7 +683,7 @@ class _GainPainter extends CustomPainter {
               text: '48V',
               style: AppDesign.type(
                 phantomLabelSize,
-                color: phantom == true ? palette.phantom : palette.mutedText,
+                color: phantom == true ? palette.phantom : palette.offMark,
                 weight: FontWeight.w700,
               ),
             ),
@@ -777,7 +777,7 @@ class _DynamicsPainter extends CustomPainter {
     mixerBox(
       c,
       track,
-      palette.well,
+      palette.groove(palette.well),
       radius: 3,
       border: palette.line,
       stroke: 1,

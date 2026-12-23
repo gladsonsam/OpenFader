@@ -827,7 +827,7 @@ class _InputTile extends StatelessWidget {
               bottom: 0,
               height: AppDesign.valueBarHeight,
               child: ColoredBox(
-                color: p.arrangementGrid,
+                color: p.groove(p.arrangementGrid),
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: FractionallySizedBox(

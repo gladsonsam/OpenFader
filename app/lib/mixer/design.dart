@@ -153,7 +153,7 @@ TextStyle mixerType(
 }) => AppDesign.type(
   size,
   color: color ?? ConsolePalette.of(context).text,
-  weight: weight,
+  weight: ConsolePalette.of(context).weight(weight),
 );
 
 /// Brand assets are loaded separately and never pass through this mapper.

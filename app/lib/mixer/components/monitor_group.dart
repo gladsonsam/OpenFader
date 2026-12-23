@@ -667,7 +667,7 @@ class _GroupsState extends State<_Groups> {
               if (muted.isNotEmpty && muted.length != members.length)
                 Text(
                   muted.map((m) => menu.identities[m.key] ?? m.key).join(' + '),
-                  style: mixerType(context, 12, color: colors.mute),
+                  style: mixerType(context, 12, color: colors.readable(colors.mute)),
                 ),
               if (muted.isNotEmpty)
                 Padding(
@@ -675,7 +675,7 @@ class _GroupsState extends State<_Groups> {
                   child: Icon(
                     Icons.volume_off_outlined,
                     size: 15,
-                    color: colors.mute,
+                    color: colors.readable(colors.mute),
                     semanticLabel: 'Muted',
                   ),
                 ),

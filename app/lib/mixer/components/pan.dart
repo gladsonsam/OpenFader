@@ -233,7 +233,7 @@ class _PanPainter extends CustomPainter {
     mixerBox(
       c,
       Offset.zero & s,
-      palette.well,
+      palette.rowSurface,
       radius: AppDesign.actionRadius,
       border: held ? palette.selectedLine : null,
     );

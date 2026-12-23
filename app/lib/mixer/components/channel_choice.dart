@@ -60,7 +60,7 @@ class ChoiceOverlay extends StatelessWidget {
                     height: AppDesign.space2xl,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: on ? p.accent : p.panel,
+                      color: on ? p.accentFill : p.panel,
                       border: Border.all(
                         color: on ? p.accent : p.mutedText,
                         width: 2,

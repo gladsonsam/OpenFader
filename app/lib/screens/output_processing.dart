@@ -395,7 +395,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                                             strip.paramBool('eq_on') != true)
                                         : null, child: IconTheme.merge(data: IconThemeData(color: strip.paramBool('eq_on') == true
                                         ? palette.accent
-                                        : palette.mutedText), child: const Icon(Icons.power_settings_new))),
+                                        : palette.offIcon(palette.mutedText)), child: const Icon(Icons.power_settings_new))),
                                 OutputProcessorPresetActions(
                                     store: store, surface: surface),
                                 if (surface == 'output_geq' &&

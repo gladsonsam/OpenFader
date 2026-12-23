@@ -147,7 +147,7 @@ class StripPartPicture extends StatelessWidget {
       StripPart.soloSideways => Icon(
         Icons.stay_current_landscape,
         size: AppDesign.iconSize,
-        color: p.solo,
+        color: p.soloInk,
       ),
       StripPart.phantom => text('48V', p.phantom),
       StripPart.number => text('12', p.text),
@@ -183,7 +183,7 @@ class _PartPainter extends CustomPainter {
         );
     switch (part) {
       case StripPart.gain:
-        bar(0, h / 2 - 4, w, 8, p.control);
+        bar(0, h / 2 - 4, w, 8, p.groove(p.control));
         bar(0, h / 2 - 4, w * .45, 8, p.meter);
         bar(w * .45 - 3, h / 2 - 8, 6, 16, p.panKnob);
       case StripPart.eq:
@@ -228,8 +228,8 @@ class _PartPainter extends CustomPainter {
       case StripPart.sends:
         for (final (i, share) in const [.75, .45].indexed) {
           final y = h * (.25 + i * .5);
-          bar(0, y - 3, w, 6, p.control);
-          bar(0, y - 3, w * share, 6, p.bus);
+          bar(0, y - 3, w, 6, p.groove(p.control));
+          bar(0, y - 3, w * share, 6, p.display.bus);
           bar(w * share - 2, y - 5, 4, 10, p.panKnob);
         }
       // One voice turned up over the others.
@@ -240,7 +240,7 @@ class _PartPainter extends CustomPainter {
             h * (1 - level),
             6,
             h * level,
-            i == 1 ? p.meter : p.control,
+            i == 1 ? p.readable(p.meter) : p.control,
           );
         }
       case StripPart.pan:
@@ -259,7 +259,7 @@ class _PartPainter extends CustomPainter {
       case StripPart.meter:
         for (final (i, level) in const [.55, .85, .4].indexed) {
           final x = w * .2 + i * w * .23;
-          bar(x, 0, 6, h, p.control);
+          bar(x, 0, 6, h, p.groove(p.control));
           bar(x, h * (1 - level), 6, h * level, p.meter);
         }
       case StripPart.scale:
@@ -327,14 +327,14 @@ class _StripPainter extends CustomPainter {
       final rect = Rect.fromLTWH(0, y, w, h);
       switch (row) {
         case StripElement.processing:
-          box(rect, p.well);
+          box(rect, p.display.well);
           final step = h / layout.previews.length;
           for (final (i, part)
               in StripPreview.values.where(layout.previews.contains).indexed) {
             final middle = y + step * (i + .5);
             box(Rect.fromLTWH(3, middle - 1, w - 6, 2), switch (part) {
               StripPreview.gain => p.meter,
-              StripPreview.eq => p.text,
+              StripPreview.eq => p.display.text,
               StripPreview.gate || StripPreview.comp => p.comp,
             });
           }
@@ -343,10 +343,10 @@ class _StripPainter extends CustomPainter {
             StripElement.groups ||
             StripElement.buttons ||
             StripElement.sends:
-          box(rect, p.well);
+          box(rect, p.display.well);
           box(
             Rect.fromLTWH(3, rect.center.dy - 1, w * .6, 2),
-            row == StripElement.automix ? p.meter : p.bus,
+            row == StripElement.automix ? p.meter : p.display.bus,
           );
         case StripElement.pan:
           box(Rect.fromLTWH(3, rect.center.dy - 1, w - 6, 2), p.panShape);
@@ -363,9 +363,13 @@ class _StripPainter extends CustomPainter {
         case StripElement.fader:
           box(rect, p.well);
           if (layout.showMeter) {
+            box(
+              Rect.fromLTWH(3, y + 4, 5, h - 8),
+              p.groove(Colors.transparent),
+            );
             box(Rect.fromLTWH(4, y + h * .4, 3, h * .55), p.meter);
           }
-          box(Rect.fromLTWH(w * .6, y + 4, 2, h - 8), p.control);
+          box(Rect.fromLTWH(w * .6, y + 4, 2, h - 8), p.groove(p.control));
           box(
             Rect.fromCenter(
               center: Offset(w * .6 + 1, y + h * .35),
@@ -454,7 +458,15 @@ class _PagePainter extends CustomPainter {
       }
       box(
         Rect.fromLTWH(strip.left, 0, strip.width, size.height - foot - 2),
-        p.well,
+        main != null && i == places - 1 ? p.masterWell : p.well,
+      );
+      box(
+        Rect.fromCenter(
+          center: Offset(strip.center.dx, (size.height - foot - 2) / 2),
+          width: 1.5,
+          height: size.height - foot - 8,
+        ),
+        p.groove(Colors.transparent),
       );
       box(
         Rect.fromCenter(
