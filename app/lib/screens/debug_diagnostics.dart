@@ -23,55 +23,64 @@ class DebugDiagnostics extends StatelessWidget {
       height: 1.45,
       color: palette.text,
     );
+    Widget text(String value) =>
+        Padding(padding: AppDesign.panelPadding, child: Text(value, style: style));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
+        ConsoleSectionTitle(
           'Provider diagnostics${data == null ? '' : ', ${data.driver}'}',
-          style: style.copyWith(fontSize: AppDesign.caption, color: palette.accent),
         ),
-        if (data == null)
-          Text(
-            'Waiting for provider diagnostics. Use refresh to request again.',
-            style: style,
-          )
-        else ...[
-          Text(data.description, style: style),
-          if (data.supported) ...[
-            const SizedBox(height: 8),
-            ConsoleActionGroup(
-              children: [
-                ConsoleButton(
-                  label: 'Previous values',
-                  onPressed: data.offset > 0
-                      ? () => onPage((data.offset - 64).clamp(0, data.total))
-                      : null,
+        ConsoleSections(
+          children: [
+            if (data == null)
+              text('Nothing received yet. Tap Refresh to ask again.')
+            else ...[
+              text(data.description),
+              if (data.supported) ...[
+                ConsoleSectionRow(
+                  children: [
+                    Expanded(
+                      child: ConsoleKey(
+                        label: 'Previous',
+                        semanticLabel: 'Previous values',
+                        section: true,
+                        onPressed: data.offset > 0
+                            ? () => onPage(
+                                (data.offset - 64).clamp(0, data.total),
+                              )
+                            : null,
+                      ),
+                    ),
+                    Expanded(
+                      child: ConsoleKey(
+                        label: 'Next',
+                        semanticLabel: 'Next values',
+                        section: true,
+                        onPressed:
+                            data.rows.isNotEmpty &&
+                                data.offset + data.rows.length < data.total
+                            ? () => onPage(data.offset + data.rows.length)
+                            : null,
+                      ),
+                    ),
+                  ],
                 ),
-                ConsoleButton(
-                  label: 'Next values',
-                  onPressed:
-                      data.rows.isNotEmpty &&
-                          data.offset + data.rows.length < data.total
-                      ? () => onPage(data.offset + data.rows.length)
-                      : null,
+                text(
+                  '${data.total == 0 ? 0 : data.offset + 1}–${data.offset + data.rows.length} of ${data.total} received entries',
                 ),
+                for (final row in data.rows)
+                  Padding(
+                    padding: AppDesign.panelPadding,
+                    child: SelectableText(
+                      '${row.key}${row.label == null ? '' : ', ${row.label}'}\n${row.value}\n${row.status}',
+                      style: style,
+                    ),
+                  ),
               ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '${data.total == 0 ? 0 : data.offset + 1}–${data.offset + data.rows.length} of ${data.total} received entries',
-              style: style,
-            ),
-            for (final row in data.rows)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: SelectableText(
-                  '${row.key}${row.label == null ? '' : ', ${row.label}'}\n${row.value}\n${row.status}',
-                  style: style,
-                ),
-              ),
+            ],
           ],
-        ],
+        ),
       ],
     );
   }
