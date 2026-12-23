@@ -72,23 +72,31 @@ impl Engine {
 
     /// Send the rows that `changed` to the clients that follow changes, and
     /// the `whole` view to the others. It is not made when nobody wants it.
-    /// A client that is not told everything gets the whole view: only
-    /// there can their rows be taken out.
-    pub(super) fn broadcast_controls(&self, changed: Option<Event>, whole: impl Fn() -> Event) {
+    /// A client that is not told everything has fewer `controls`, so it gets
+    /// its own rows with its own places, and nothing when none is for it.
+    pub(super) fn broadcast_controls(
+        &self,
+        changed: Option<Event>,
+        controls: &[openfader_core::destinations::DestinationControl],
+        whole: impl Fn() -> Event,
+    ) {
         let clients = self.clients.read().unwrap();
         let changed = changed.map(SharedEvent::new);
         let mut all = None;
         for entry in clients.values() {
-            // What only others may see must not send this client its list again.
-            if changed.as_ref().is_some_and(|c| entry.misses(&c.event)) {
-                continue;
-            }
-            let frame = match &changed {
-                Some(changed) if entry.destination_changes && !entry.sees_part() => {
-                    changed.clone()
+            let mut own = changed.clone();
+            if let (Some(changed), Some(hidden)) = (&changed, entry.sight()) {
+                own = hidden
+                    .own_changes(&changed.event, controls)
+                    .map(SharedEvent::new);
+                // What only others may see must not send this client its list again.
+                if own.is_none() {
+                    continue;
                 }
-                _ => all.get_or_insert_with(|| SharedEvent::new(whole())).clone(),
-            };
+            }
+            let frame = own
+                .filter(|_| entry.destination_changes)
+                .unwrap_or_else(|| all.get_or_insert_with(|| SharedEvent::new(whole())).clone());
             Self::push_to(entry, frame);
         }
         drop(clients);
