@@ -46,7 +46,9 @@ class _BarZonesState extends State<_BarZones> {
       if (_rail) _BarZone.sidebar: surface.sidebar,
       _BarZone.tools: [
         for (final item in BarItem.values)
-          if (!toolbar.contains(item) && !surface.sidebar.contains(item)) item,
+          if (!toolbar.contains(item) &&
+              !(_rail && surface.sidebar.contains(item)))
+            item,
       ],
     };
   }
@@ -62,6 +64,7 @@ class _BarZonesState extends State<_BarZones> {
       controller.surface.copyWith(
         toolbar: zones[_BarZone.toolbar],
         sidebar: zones[_BarZone.sidebar] ?? const [],
+        barsChosen: true,
       ),
     );
   }
@@ -199,9 +202,7 @@ class _BarZonesState extends State<_BarZones> {
     final still = MediaQuery.disableAnimationsOf(context);
     final shown = BarItem.fit(surface.bar(rail: _rail), BarMetrics.room(size));
     const start = SurfaceLayout();
-    final changed =
-        !listEquals(surface.toolbar, start.toolbar) ||
-        !listEquals(surface.sidebar, start.sidebar);
+    final changed = surface.barsChosen;
     return LayoutBuilder(
       builder: (context, box) {
         final (across, width) = _columns(
@@ -292,6 +293,7 @@ class _BarZonesState extends State<_BarZones> {
                               controller.surface.copyWith(
                                 toolbar: start.toolbar,
                                 sidebar: start.sidebar,
+                                barsChosen: false,
                               ),
                             ),
                           ),

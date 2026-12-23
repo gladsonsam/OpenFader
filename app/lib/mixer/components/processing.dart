@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import '../../core/output_meters.dart' show MeterReduction;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show LongPressGestureRecognizer;
 import 'package:material_ui/material_ui.dart';
 
 import '../controller.dart';
@@ -15,6 +16,7 @@ import '../design.dart';
 import '../demo.dart';
 import '../../design.dart';
 import '../../ui/text/console_fit_text.dart';
+import 'hold_to_edit.dart';
 
 const _compactPhantomLabelSize = 8.0;
 
@@ -168,6 +170,9 @@ class MixerProcessingRack extends StatefulWidget {
 
 class _MixerProcessingRackState extends State<MixerProcessingRack> {
   double? _gainDrag;
+
+  /// How far a held finger has moved, or null without one.
+  double? _held;
 
   @override
   void didUpdateWidget(covariant MixerProcessingRack oldWidget) {
@@ -480,6 +485,29 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
   ) {
     final waiting = widget.waiting;
     final moves = range != null && gain != null && !waiting;
+    void begin() => _gainDrag = gain?.toDouble();
+    void move(double dx) {
+      final current = _gainDrag;
+      if (current == null || range == null) return;
+      final next = (current + dx / width * (range.last - range.first)).clamp(
+        range.first,
+        range.last,
+      );
+      if (widget.releaseGain) {
+        setState(() => _gainDrag = next);
+      } else {
+        _gainDrag = next;
+        widget.onGain(next);
+      }
+    }
+
+    void end() {
+      final gain = _gainDrag;
+      setState(() => _gainDrag = null);
+      if (widget.releaseGain && gain != null) widget.onGain(gain);
+    }
+
+    void cancel() => setState(() => _gainDrag = null);
     return Semantics(
       label: '${widget.channel.name} input',
       value: waiting
@@ -494,33 +522,48 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
         onTapUp: (tap) => widget.onOpen(
           tap.localPosition.dy > edge ? ChannelTab.eq : ChannelTab.input,
         ),
-        onHorizontalDragStart: !moves
-            ? null
-            : (_) => _gainDrag = gain.toDouble(),
-        onHorizontalDragUpdate: !moves
-            ? null
-            : (d) {
-                final current = _gainDrag;
-                if (current == null) return;
-                final next =
-                    (current + d.delta.dx / width * (range.last - range.first))
-                        .clamp(range.first, range.last);
-                if (widget.releaseGain) {
-                  setState(() => _gainDrag = next);
-                } else {
-                  _gainDrag = next;
-                  widget.onGain(next);
-                }
-              },
-        onHorizontalDragEnd: (_) {
-          final gain = _gainDrag;
-          setState(() => _gainDrag = null);
-          if (widget.releaseGain && gain != null) widget.onGain(gain);
-        },
-        onHorizontalDragCancel: () => setState(() => _gainDrag = null),
-        child: Tooltip(
-          message: waiting ? 'Reading the preamp' : '',
-          child: child,
+        onHorizontalDragStart: !moves ? null : (_) => begin(),
+        onHorizontalDragUpdate: !moves ? null : (d) => move(d.delta.dx),
+        onHorizontalDragEnd: !moves ? null : (_) => end(),
+        onHorizontalDragCancel: !moves ? null : cancel,
+        // A slow drag starts as a hold. It still sets the gain, so it has to
+        // win from holding the strip to edit its layout.
+        child: RawGestureDetector(
+          excludeFromSemantics: true,
+          gestures: {
+            if (moves)
+              LongPressGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<
+                    LongPressGestureRecognizer
+                  >(
+                    () => LongPressGestureRecognizer(
+                      duration: HoldToEdit.delay ~/ 2,
+                    ),
+                    (hold) => hold
+                      ..onLongPressStart = ((_) {
+                        _held = 0;
+                        begin();
+                      })
+                      ..onLongPressMoveUpdate = ((d) {
+                        move(d.offsetFromOrigin.dx - (_held ?? 0));
+                        _held = d.offsetFromOrigin.dx;
+                      })
+                      ..onLongPressEnd = ((_) {
+                        final moved = (_held ?? 0) != 0;
+                        _held = null;
+                        moved ? end() : cancel();
+                      })
+                      ..onLongPressCancel = () {
+                        if (_held == null) return;
+                        _held = null;
+                        cancel();
+                      },
+                  ),
+          },
+          child: Tooltip(
+            message: waiting ? 'Reading the preamp' : '',
+            child: child,
+          ),
         ),
       ),
     );
