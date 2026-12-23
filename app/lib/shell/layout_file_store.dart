@@ -187,7 +187,8 @@ class ShellLayoutFileStore implements LayoutFileStore {
       ButtonKind.page ||
       ButtonKind.scene ||
       ButtonKind.sceneStep ||
-      ButtonKind.snapshot => true,
+      ButtonKind.snapshot ||
+      ButtonKind.undo => true,
     };
     final strips = <String>{};
     var buttons = 0;

@@ -195,6 +195,13 @@ class _ButtonNow {
             return null;
           },
         );
+      case ButtonKind.undo:
+        final last = store.undoName.value;
+        return _ButtonNow(
+          last ?? action.name,
+          reason: last == null ? 'Nothing to undo' : null,
+          act: store.undoChange,
+        );
       case ButtonKind.effect ||
           ButtonKind.tap ||
           ButtonKind.scene ||
@@ -250,6 +257,7 @@ class _ButtonNow {
     return Listenable.merge([
       controller,
       ?controller.buttonTargets?.changes,
+      if (action.kind == ButtonKind.undo) controller.store.undoName,
       if (ch != null) ...[
         controller.store.controlReadyNote(at),
         action.kind == ButtonKind.mute
@@ -663,6 +671,7 @@ IconData buttonActionIcon(
   ButtonKind.scene || ButtonKind.snapshot => Icons.bookmarks_outlined,
   ButtonKind.sceneStep =>
     action.target == stepPrevious ? Icons.skip_previous : Icons.skip_next,
+  ButtonKind.undo => Icons.undo,
 };
 
 IconData _muteIcon(ButtonAction action) =>
@@ -1126,6 +1135,10 @@ List<(String, List<ButtonAction>)> buttonChoices(MixerController controller) {
       ('Snapshots', of(ButtonKind.snapshot)),
       ('Show', of(ButtonKind.sceneStep)),
       ('Scenes', of(ButtonKind.scene)),
+      (
+        'Undo',
+        const [ButtonAction(ButtonKind.undo, 'undo', 'Last change')],
+      ),
     ])
       if (group.$2.isNotEmpty) group,
   ];

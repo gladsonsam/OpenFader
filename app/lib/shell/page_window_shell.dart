@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../boot/boot_controller.dart';
 import '../boot/launch_screen.dart';
+import '../core/held_pointers.dart';
 import '../desktop/page_windows.dart';
 import '../mixer/components/bar_keys.dart';
 import '../mixer/components/meter.dart';
@@ -26,6 +27,7 @@ import 'control_notices.dart';
 import 'fx_store.dart';
 import 'scenes_store.dart';
 import 'shell.dart';
+import 'undo_keys.dart';
 
 /// Joins the engine of the main window, then shows the page.
 class PageWindowGate extends StatefulWidget {
@@ -83,6 +85,8 @@ class _PageWindowShellState extends State<PageWindowShell>
   late final ShellScenesStore _scenes;
   late final MixerController _mixer;
   late final SharedSelection _sharedSelection;
+  late final UndoKeys _undoKeys;
+  final _pointers = HeldPointers();
   Timer? _loop;
   String _title = '';
 
@@ -100,6 +104,15 @@ class _PageWindowShellState extends State<PageWindowShell>
       buttonTargets: ShellButtonTargets(_fx, _scenes),
     )..addListener(_showTitle);
     _sharedSelection = SharedSelection(store, _mixer, away: () => false);
+    store.fingersDown = () => _pointers.any;
+    _undoKeys = UndoKeys(
+      store,
+      allowed: () =>
+          mounted &&
+          !_mixer.edit.active &&
+          !_pointers.any &&
+          ModalRoute.of(context)?.isCurrent != false,
+    );
     WidgetsBinding.instance.addObserver(this);
     _foreground(WidgetsBinding.instance.lifecycleState);
     PrefsService.instance.addListener(_onPrefs);
@@ -112,6 +125,9 @@ class _PageWindowShellState extends State<PageWindowShell>
     _loop?.cancel();
     PrefsService.instance.removeListener(_onPrefs);
     WidgetsBinding.instance.removeObserver(this);
+    widget.store.fingersDown = null;
+    _undoKeys.dispose();
+    _pointers.dispose();
     _sharedSelection.dispose();
     _mixer
       ..removeListener(_showTitle)

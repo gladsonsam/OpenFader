@@ -128,6 +128,7 @@ mixin _AppStorePoll on _AppStoreContext {
     _pollDestinationEdits(now);
     _pollAssignmentEdit(now);
     _pollSettings(now);
+    _pollUndo(now);
     for (final key in _nameEdits.keys.toList()) {
       if (now >= (_nameEditDeadlines[key] ?? double.negativeInfinity)) {
         _finishNameEdit(key,
@@ -431,6 +432,7 @@ mixin _AppStorePoll on _AppStoreContext {
         }
         if (e['type'] == 'local_library_recall_result') {
           _receiveLibraryRecall(e);
+          _clearUndo();
           frameDirty = true;
         } else if (e['type'] == 'local_library_result') {
           _receiveLibraryResult(e);

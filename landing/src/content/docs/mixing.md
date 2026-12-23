@@ -48,6 +48,18 @@ On a computer, select a channel and use:
 | Left / Right | Select the next or previous channel |
 | M | Mute |
 | S | Solo |
+| Ctrl+Z, or Cmd+Z on a Mac | Undo |
+
+## Undo
+
+Tap **Tools**, then **Undo** to take back your last change. The tile shows what it takes back, for example **Lead Vocal fader**. Tap again for the change before it, up to 50.
+
+- It works for faders, mutes, pan, sends, EQ, gate and compressor. One drag is one change.
+- It takes back only what you changed on this device. If something was changed again since, for example on another device, it stays as it is and a notice says so.
+- Gain, phantom power, routing and scenes are not taken back.
+- The list is empty after a recall and when the mixer disconnects.
+
+To have it at hand, add a button for it in **Edit mixer**, **Buttons**, or give it a key on a [MIDI control surface](/docs/midi).
 
 ## Pages
 

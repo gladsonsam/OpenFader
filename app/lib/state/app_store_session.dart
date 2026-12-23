@@ -86,7 +86,10 @@ mixin _AppStoreSession on _AppStoreContext {
   void setOnline(bool v) {
     if (!v) _stopPresetRecalls('Connection changed or lost. Reopen presets.');
     if (_online == v) return;
-    if (!v) _interruptMixDraft();
+    if (!v) {
+      _interruptMixDraft();
+      _clearUndo();
+    }
     _online = v;
 
     _invalidateDerived(); // groups renders an offline placeholder
@@ -204,6 +207,7 @@ mixin _AppStoreSession on _AppStoreContext {
     _invalidatePresetOperations('Connection changed or lost. Reopen presets.');
     _interruptAssignmentEdit('Connection changed or lost. Reopen Quick Assign.');
     _interruptSetting('The mixer changed');
+    _clearUndo();
     _failNameEdits('Connection changed or lost. Reopen the name editor.');
     _coalescer.clear();
     _maps.confirmed.clear();

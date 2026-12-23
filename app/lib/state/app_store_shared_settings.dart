@@ -14,6 +14,13 @@ bool sameSetting(Object? a, Object? b) =>
 
 abstract interface class _AppStoreSharedSettingsContract {
   List<int> get _settingChannels;
+  _SettingEdit? get _settingEdit;
+  Object? settingOf(int channel, String field);
+  Future<({String? error, Object? before})> applySetting(
+    int channel,
+    String field,
+    Object value,
+  );
   void _noteSettingWrite(Map command);
   void _pollSettings(double now);
   void _interruptSetting(String error);
@@ -29,6 +36,7 @@ mixin _AppStoreSharedSettings on _AppStoreContext {
   List<int> _settingChannels = const [];
   ValueChanged<SettledSetting>? _onSettled;
   final _writes = <(int, String), ({Object before, double at})>{};
+  @override
   _SettingEdit? _settingEdit;
 
   /// Follows changes on [channels]. They are read before the other ones.
@@ -82,6 +90,7 @@ mixin _AppStoreSharedSettings on _AppStoreContext {
   }
 
   /// The value the mixer confirmed, or null.
+  @override
   Object? settingOf(int channel, String field) =>
       engine.valueCurrent(channel, field)
       ? (_maps.confirmed[channel]?[field])
@@ -89,6 +98,7 @@ mixin _AppStoreSharedSettings on _AppStoreContext {
 
   /// Puts one confirmed value on another channel and waits for the mixer.
   /// [before] is what it replaced, and null where nothing changed.
+  @override
   Future<({String? error, Object? before})> applySetting(
     int channel,
     String field,
@@ -145,6 +155,12 @@ mixin _AppStoreSharedSettings on _AppStoreContext {
     if (!accessTargetAllowed(target.key) || !_accessParamAllowed(ch, field)) {
       return 'Limited on this device';
     }
+    final policy = engine.clientPolicy;
+    if (field == 'fader' &&
+        policy != null &&
+        (!policy.allowMainFaders || !policy.allowsFader(edit.value))) {
+      return 'Limited on this device';
+    }
     final now = settingOf(ch, field);
     if (now == null) return null;
     final value = edit.value;
@@ -168,6 +184,10 @@ mixin _AppStoreSharedSettings on _AppStoreContext {
   bool _sendLevel(int ch, String field) =>
       _MixSend.levelPattern.hasMatch(field) || _sendProfile(ch, field) != null;
 
+  /// Whether the field has a guarded way of its own.
+  bool _ownWay(int ch, String field) =>
+      field == 'fader' || field == 'mute' || _sendLevel(ch, field);
+
   /// Whether the channel is still being read or changed.
   bool _settingWaits(int ch, String field) {
     final linked = _linkedEditFields(field);
@@ -178,7 +198,7 @@ mixin _AppStoreSharedSettings on _AppStoreContext {
         _settingPresentation(ch, field)?['available'] == false ||
         linked != null && _linkedEdit(ch, field, linked) == null ||
         field.startsWith('send') && _inputScope(ch, field) == null ||
-        _sendLevel(ch, field) && _nativeInputReady(ch, field) == false;
+        _ownWay(ch, field) && _nativeInputReady(ch, field) == false;
   }
 
   void _advanceSetting(double now) {
@@ -212,8 +232,8 @@ mixin _AppStoreSharedSettings on _AppStoreContext {
   void _writeSetting(_SettingEdit edit, Object confirmed) {
     final ch = edit.target.channel, field = edit.field, value = edit.value;
     final context = _paramOutputContext(ch, field);
-    // Sends have their own guarded ways, for the channel they are given.
-    if (_sendLevel(ch, field) && _writeNativeInput(ch, field, value) ||
+    // These have their own guarded ways, for the channel they are given.
+    if (_ownWay(ch, field) && _writeNativeInput(ch, field, value) ||
         _queueScopedSend(ch, field, value)) {
       return;
     }
@@ -233,7 +253,26 @@ mixin _AppStoreSharedSettings on _AppStoreContext {
       _command(
         _clientId,
         expected.isEmpty
-            ? Cmds.param(ch, field, value, relationship: context?.relationship)
+            ? switch (value) {
+                num() when field == 'fader' => Cmds.fader(
+                  ch,
+                  value.toDouble(),
+                  null,
+                  context?.relationship,
+                ),
+                bool() when field == 'mute' => Cmds.mute(
+                  ch,
+                  value,
+                  null,
+                  context?.relationship,
+                ),
+                _ => Cmds.param(
+                  ch,
+                  field,
+                  value,
+                  relationship: context?.relationship,
+                ),
+              }
             : Cmds.paramGuarded(
                 ch,
                 field,

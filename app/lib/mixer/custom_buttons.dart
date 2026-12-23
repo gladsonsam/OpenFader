@@ -15,7 +15,10 @@ enum ButtonKind {
 
   /// To the scene after or before the last one of the open show.
   sceneStep('Show', recalls: true),
-  snapshot('Snapshot', recalls: true);
+  snapshot('Snapshot', recalls: true),
+
+  /// Takes back the last change that was made on this device.
+  undo('Undo');
 
   final String label;
 
