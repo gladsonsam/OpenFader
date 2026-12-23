@@ -149,14 +149,13 @@ impl Engine {
         // prevent disconnecting or selecting another driver.
         let _ = self.active_drv().set_spectrum_target("", None).await;
         let drv = self.drv(driver);
-        self.finish_signals(None).await;
-        let mut lease = self.key_listen.lock().await;
-        self.finish_key_listen(&mut lease, None).await;
+        let lane = self.signal_lane().await;
+        self.finish_signals(&lane).await;
         let handoff = self.live_edits.handoff().await;
         let was_suspended = self.reads_suspended.swap(true, Ordering::AcqRel);
         let generation = self.invalidate_connection();
         drop(handoff);
-        drop(lease);
+        drop(lane);
         if drv.needs_hydration() || (self.hydrate_on_connect && !drv.is_hardware()) {
             self.hydrating.store(generation, Ordering::Release);
         }

@@ -269,14 +269,14 @@ impl Engine {
             // ordinary push delivery. Hydrate within the existing 5s budget;
             // unknowns remain absent if that budget is spent.
             let epoch = self.connection_gen.load(Ordering::Acquire);
-            let mut lease = self.key_listen.lock().await;
+            let lane = self.signal_lane().await;
             if epoch != self.connection_gen.load(Ordering::Acquire)
                 || !self.can_snapshot_desk()
                 || !self.has_client(client_id)
             {
                 return;
             }
-            self.finish_key_listen(&mut lease, None).await;
+            self.finish_key_listen(&lane).await;
             let handoff = self.live_edits.handoff().await;
             let generation = self.invalidate_connection();
             drop(handoff);
@@ -288,7 +288,7 @@ impl Engine {
                 row.params.clear();
             }
             self.hydrating.store(generation, Ordering::Release);
-            drop(lease);
+            drop(lane);
             if let Err(error) = self.active_drv().refresh_streams().await {
                 openfader_core::diagnostic!("engine: resume stream renewal failed: {error}");
             }

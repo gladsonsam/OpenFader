@@ -343,7 +343,8 @@ impl WingDriver {
             }
         }
         ensure!(confirmed, "The mixer did not change key listen");
-        valid()?;
+        // A client that just lost its access still owns it, so that the engine
+        // can end it.
         let mut state = self.key_listen.state.lock().unwrap();
         ensure!(
             state.pending == Some(switch),
