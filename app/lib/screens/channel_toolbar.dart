@@ -30,6 +30,9 @@ class ChannelToolbar extends StatelessWidget {
   /// not the fader of the channel.
   final ChannelFocus? sendFocus;
 
+  /// Opens the names of all channels, where they can be changed.
+  final VoidCallback? onAllNames;
+
   const ChannelToolbar(
       {super.key,
       required this.store,
@@ -37,6 +40,7 @@ class ChannelToolbar extends StatelessWidget {
       required this.onHome,
       required this.onTool,
       this.onLock,
+      this.onAllNames,
       this.controlFocus,
       this.sendFocus,
       this.embedded = false,
@@ -113,7 +117,8 @@ class ChannelToolbar extends StatelessWidget {
               current.session == target?.session &&
               current.key == target?.key &&
               current.accessEpoch == target?.accessEpoch) {
-            showChannelNameEditor(context, store, current);
+            showChannelNameEditor(context, store, current,
+                onAllNames: onAllNames);
           }
         }
         final renameAction = target == null ? null : rename;

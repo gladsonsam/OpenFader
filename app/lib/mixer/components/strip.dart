@@ -126,6 +126,9 @@ class MixerStrip extends StatefulWidget {
   final VoidCallback onOpen;
   final String? Function(ChannelTab)? onOpenProcessing;
   final ValueChanged<BuildContext>? onOpenAt;
+
+  /// Leads to the names of all channels, where they can be changed.
+  final VoidCallback? onAllNames;
   final int? identityChannel;
   final ValueChanged<MixerReadoutControl>? onControlFocus;
   final bool compact;
@@ -153,6 +156,7 @@ class MixerStrip extends StatefulWidget {
     required this.onOpen,
     this.onOpenProcessing,
     this.onOpenAt,
+    this.onAllNames,
     this.identityChannel,
   });
   @override
@@ -876,6 +880,7 @@ class _MixerStripState extends State<MixerStrip> {
           onChoose: widget.alone
               ? null
               : () => controller.choice.start(channel.key),
+          onAllNames: widget.onAllNames,
           muteLock: (
             locked: () => controller.muteLocked(channel),
             toggle: () => controller.setMuteLocked(

@@ -1172,6 +1172,11 @@ class _MixerPageState extends State<MixerPage> {
                               return null;
                             }
                           : null,
+                      onAllNames:
+                          widget.personalMix ||
+                              _bar.absent.contains(BarItem.names)
+                          ? null
+                          : () => widget.onNavigate(MixerDestination.names),
                       onOpenAt: !widget.personalMix && ch.master
                           ? (anchor) => controller.gainOnFaders
                                 ? controller.endGain()

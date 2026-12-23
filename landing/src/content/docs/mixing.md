@@ -91,7 +91,7 @@ If a page has a channel the connected mixer does not have, that channel is left 
 - **Bars:** choose which keys go in the **Toolbar**, in the **Sidebar** or **Not on a bar**. You can also pin channels to every page and add a bar with the meters of all channels.
 - **Buttons:** add a button to the page, to the sidebar or to a strip.
 
-To keep a layout under a name, use **Saved layouts** in **Bars**. To save it to a file or go back to an earlier one, use **Settings**, **Mixes & backups**.
+To keep a layout under a name, use **Saved layouts** in **Bars**. To save it to a file or go back to an earlier one, use **Settings**, **Mixes & layouts**.
 
 ## Monitor mixes
 
@@ -128,7 +128,7 @@ DCAs show up as their own strips when the mixer has them.
 
 ## Channel names
 
-Tap a channel name on the mixer to open its settings. Hold it to change the icon. To name many channels, open **Channel names** in **Edit mixer**, **Pages**. You can choose what tap, double tap and hold do in **Settings**, **Appearance & controls**, under **Touching a channel name**.
+Tap a channel name on the mixer to open its settings. Hold it to change the icon. To name many channels, choose **All channel names** there. The same list is **Channel names** in **Edit mixer**, **Pages**. You can choose what tap, double tap and hold do in **Settings**, **Appearance & controls**, under **Touching a channel name**.
 
 ## Stereo pairs
 

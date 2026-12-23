@@ -272,7 +272,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
       }
     } else if (store.devices.isEmpty) {
       icon = Icons.usb_off;
-      message = 'No interfaces found';
+      message = onInterface ? noRecorderInterface : 'No interfaces found';
       // The list of interfaces has this key itself.
       if (!onInterface) {
         fixLabel = 'Refresh';
