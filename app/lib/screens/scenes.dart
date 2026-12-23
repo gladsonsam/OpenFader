@@ -641,7 +641,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
           builder: (context, page) => SliverToBoxAdapter(
               child: SizedBox(
                   height: math.max(
-                      _leastLibrary,
+                      _leastLibrary(context),
                       page.viewportMainAxisExtent -
                           page.precedingScrollExtent),
                   child: _libraries(context)))),
@@ -649,7 +649,8 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
   }
 
   /// The title, its keys and a few rows of a list.
-  static const _leastLibrary = AppDesign.touchTarget * 7;
+  static double _leastLibrary(BuildContext context) =>
+      ConsoleSectionRow.heightOf(context) * 9;
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -1035,8 +1036,10 @@ class _NativeSnapshotsSection extends StatelessWidget {
               child: Row(children: [
                 const SizedBox(width: AppDesign.spaceMd),
                 SizedBox(
-                    width: AppDesign.space2xl,
+                    width: MediaQuery.textScalerOf(context)
+                        .scale(AppDesign.space2xl),
                     child: Text('${slot.slot}',
+                        maxLines: 1,
                         style: TextStyle(color: palette.mutedText))),
                 Expanded(
                     child: ConsoleShrink(child: Text(
