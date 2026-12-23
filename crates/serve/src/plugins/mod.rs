@@ -66,8 +66,8 @@ type Shown = Arc<Mutex<Arc<Value>>>;
 
 enum Msg {
     Command(Value, Answer),
-    /// Playback of this take is about to start.
-    Prepare(String, Answer),
+    /// A `scope` command; the answer comes when its chains are there.
+    Prepare(Value, Answer),
     /// The take was deleted.
     Forget(String, Answer),
     Stop(Option<Answer>),
@@ -121,12 +121,38 @@ impl Plugins {
     /// playback goes on.
     pub(crate) async fn prepare_take(&self, recorder: &Recorder, take: &str) {
         let prepare = async {
-            // This playback will be refused; the live plugins have to stay.
+            // Else this playback will be refused; the live plugins have to stay.
             let state = recorder.request(json!({"op":"state"})).await;
-            if state["transport"] != "recording" {
-                let msg = |answer| Msg::Prepare(take.to_owned(), answer);
+            if state["transport"] != "recording" && state["inserts"]["running"] != true {
+                let scope = Scope::Take(take.to_owned()).json();
+                let command = json!({ "action": "scope", "scope": scope });
+                let msg = |answer| Msg::Prepare(command, answer);
                 self.ask(PLAYBACK_LIMIT, msg).await;
             }
+        };
+        let _ = tokio::time::timeout(PLAYBACK_LIMIT, prepare).await;
+    }
+
+    /// Load the live plugins, for the rate and block of the interface.
+    pub(crate) async fn prepare_live(&self, recorder: &Recorder) {
+        let prepare = async {
+            let state = recorder.request(json!({"op":"state"})).await;
+            if state["input_mode"] != "live" || state["selected_device_id"].is_null() {
+                return;
+            }
+            let mut command = json!({ "action": "scope", "scope": "live" });
+            if let Some(rate) = state["sample_rate"].as_u64() {
+                command["sample_rate"] = json!(rate);
+            }
+            // 0 until the outputs run.
+            let block = state["inserts"]["block"]
+                .as_u64()
+                .filter(|block| *block > 0);
+            if let Some(block) = block {
+                command["block"] = json!(block.min(MAX_BLOCK as u64));
+            }
+            let msg = |answer| Msg::Prepare(command, answer);
+            self.ask(PLAYBACK_LIMIT, msg).await;
         };
         let _ = tokio::time::timeout(PLAYBACK_LIMIT, prepare).await;
     }
@@ -554,12 +580,13 @@ impl Service {
                 self.answer(answer, Err("OpenFader is closing.".into()));
             }
             Msg::Command(command, answer) => self.execute(command, false, answer),
-            Msg::Prepare(take, answer) => {
-                let scope = Scope::Take(take);
-                let command = json!({ "action": "scope", "scope": scope.json() });
-                self.execute(command, false, oneshot::channel().0);
-                self.prepared.push((scope, answer));
-            }
+            Msg::Prepare(command, answer) => match Scope::read(&command["scope"]) {
+                Ok(scope) => {
+                    self.execute(command, false, oneshot::channel().0);
+                    self.prepared.push((scope, answer));
+                }
+                Err(error) => self.answer(answer, Err(error)),
+            },
             Msg::Forget(take, answer) => {
                 self.forget(take);
                 self.answer(answer, Ok(json!({})));

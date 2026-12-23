@@ -6,6 +6,7 @@
 //! the control thread, never in the realtime callback. The callback itself
 //! performs no allocation, locking or waiting.
 
+use crate::live_insert::{BareInput, InsertTap};
 use crate::monitor::{MonitorRuntime, MonitorStatus, MonitorTap};
 use crate::MAX_CHANNELS;
 use cpal::traits::StreamTrait;
@@ -26,6 +27,11 @@ pub(super) type Frame = [i32; MAX_CHANNELS];
 pub(super) trait Tap: Send {
     fn push(&mut self, frame: &[i32]);
 }
+impl Tap for InsertTap {
+    fn push(&mut self, frame: &[i32]) {
+        InsertTap::push(self, frame);
+    }
+}
 impl Tap for MonitorTap {
     fn push(&mut self, frame: &[i32]) {
         MonitorTap::push(self, frame);
@@ -35,8 +41,10 @@ impl Tap for MonitorTap {
 pub(super) enum Control {
     AttachRecorder(rtrb::Producer<Frame>, RecorderSignal),
     AttachMonitor(Box<dyn Tap>),
+    AttachInsert(Box<dyn Tap>),
     DetachRecorder,
     DetachMonitor,
+    DetachInsert,
 }
 
 // Payloads are never read: they only carry ownership back to the control
@@ -47,10 +55,13 @@ pub(super) enum Retired {
     /// reference count is touched on the callback thread.
     Recorder((rtrb::Producer<Frame>, RecorderSignal)),
     Monitor(Box<dyn Tap>),
+    Insert(Box<dyn Tap>),
     AttachedRecorder,
     AttachedMonitor,
+    AttachedInsert,
     DetachedRecorder,
     DetachedMonitor,
+    DetachedInsert,
 }
 
 /// Per-recorder failure signalling. Monitor overflow never touches these.
@@ -117,6 +128,7 @@ pub(super) struct CaptureCallback {
     pub(super) signal: Arc<StreamSignal>,
     pub(super) recorder: Option<(rtrb::Producer<Frame>, RecorderSignal)>,
     pub(super) monitor: Option<Box<dyn Tap>>,
+    pub(super) insert: Option<Box<dyn Tap>>,
     /// A retired sink that could not be handed back yet. Keeping it here
     /// avoids deallocating it on the callback thread.
     pub(super) pending_retired: Option<Retired>,
@@ -169,6 +181,14 @@ impl CaptureCallback {
                         }
                         self.retire(Retired::AttachedMonitor);
                     }
+                    Ok(Control::AttachInsert(tap)) => {
+                        if let Some(old) = self.insert.replace(tap) {
+                            if !self.retire(Retired::Insert(old)) {
+                                break;
+                            }
+                        }
+                        self.retire(Retired::AttachedInsert);
+                    }
                     Ok(Control::DetachRecorder) => match self.recorder.take() {
                         Some(recorder) => {
                             self.retire(Retired::Recorder(recorder));
@@ -183,6 +203,14 @@ impl CaptureCallback {
                         }
                         None => {
                             self.retire(Retired::DetachedMonitor);
+                        }
+                    },
+                    Ok(Control::DetachInsert) => match self.insert.take() {
+                        Some(tap) => {
+                            self.retire(Retired::Insert(tap));
+                        }
+                        None => {
+                            self.retire(Retired::DetachedInsert);
                         }
                     },
                     Err(_) => break,
@@ -210,7 +238,7 @@ impl CaptureCallback {
                 *dst = super::capture_sample(v);
                 *max = (*max).max(dst.unsigned_abs());
             }
-            // Recorder is served first and monitor overflow never affects it.
+            // Recorder is served first; an overflow of the others never affects it.
             if let Some((producer, signal)) = &mut self.recorder {
                 if !signal.failed.load(Ordering::Relaxed) {
                     signal.clock.observe_first_frame();
@@ -222,6 +250,9 @@ impl CaptureCallback {
                 }
             }
             if let Some(tap) = &mut self.monitor {
+                tap.push(&frame[..self.channels]);
+            }
+            if let Some(tap) = &mut self.insert {
                 tap.push(&frame[..self.channels]);
             }
         }
@@ -360,6 +391,32 @@ impl ControlLink {
     fn detach_monitor(&mut self) -> io::Result<()> {
         self.detach_monitor_with(ACK_ATTEMPTS, ACK_DELAY)
     }
+
+    fn attach_insert(&mut self, tap: Box<dyn Tap>) -> io::Result<()> {
+        self.command(
+            Control::AttachInsert(tap),
+            |r| matches!(r, Retired::AttachedInsert),
+            (
+                "The audio input is busy. Try again.",
+                "The audio input does not answer.",
+            ),
+            ACK_ATTEMPTS,
+            ACK_DELAY,
+        )
+    }
+
+    fn detach_insert(&mut self) -> io::Result<()> {
+        self.command(
+            Control::DetachInsert,
+            |r| matches!(r, Retired::Insert(_) | Retired::DetachedInsert),
+            (
+                "The audio input is busy. Try again.",
+                "The audio input does not answer.",
+            ),
+            ACK_ATTEMPTS,
+            ACK_DELAY,
+        )
+    }
 }
 
 pub(super) struct CaptureSession {
@@ -420,6 +477,14 @@ impl CaptureSession {
         self.control.detach_monitor()
     }
 
+    pub(super) fn attach_insert(&mut self, tap: InsertTap) -> io::Result<()> {
+        self.control.attach_insert(Box::new(tap))
+    }
+
+    pub(super) fn detach_insert(&mut self) -> io::Result<()> {
+        self.control.detach_insert()
+    }
+
     /// True once the stream runs, so its peaks describe live input.
     pub(super) fn playing(&self) -> bool {
         self.playing
@@ -440,6 +505,66 @@ pub(super) fn monitor_status(monitor: Option<&MonitorRuntime>) -> MonitorStatus 
 
 pub(super) fn box_tap(tap: MonitorTap) -> Box<dyn Tap> {
     Box::new(tap)
+}
+
+/// The input callback with a recording under way and without a device, for
+/// checks from outside this crate.
+#[doc(hidden)]
+pub struct BareCapture {
+    callback: CaptureCallback,
+    recorded: rtrb::Consumer<Frame>,
+    failed: Arc<AtomicBool>,
+}
+
+impl BareCapture {
+    pub fn new(channels: usize, rate: u32, insert: Option<BareInput>) -> Self {
+        let (_, control_rx) = rtrb::RingBuffer::new(8);
+        let (retired_tx, _) = rtrb::RingBuffer::new(8);
+        let (producer, recorded) = rtrb::RingBuffer::new(rate as usize);
+        let failed = Arc::new(AtomicBool::new(false));
+        let signal = RecorderSignal {
+            failed: failed.clone(),
+            reason: Arc::new(AtomicU32::new(0)),
+            xruns: Arc::new(AtomicU64::new(0)),
+            clock: Arc::new(crate::annotations::SampleClock::default()),
+            input: Arc::new(super::InputSignal::new()),
+        };
+        let callback = CaptureCallback {
+            channels,
+            rate,
+            input_peaks: InputPeaks::new(),
+            control_rx,
+            retired_tx,
+            signal: Arc::new(StreamSignal {
+                closing: Arc::new(AtomicBool::new(false)),
+                failed: Arc::new(AtomicBool::new(false)),
+                reason: Arc::new(AtomicU32::new(0)),
+                native_error: Arc::new(Mutex::new(None)),
+            }),
+            recorder: Some((producer, signal)),
+            monitor: None,
+            insert: insert.map(|insert| Box::new(insert.0) as Box<dyn Tap>),
+            pending_retired: None,
+        };
+        Self {
+            callback,
+            recorded,
+            failed,
+        }
+    }
+
+    pub fn process(&mut self, data: &[f32]) {
+        self.callback.process(data);
+    }
+
+    /// The next frame the recorder got.
+    pub fn recorded(&mut self) -> Option<[i32; MAX_CHANNELS]> {
+        self.recorded.pop().ok()
+    }
+
+    pub fn failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
+    }
 }
 
 #[cfg(test)]
@@ -543,6 +668,7 @@ mod tests {
             signal: signal.clone(),
             recorder: None,
             monitor: None,
+            insert: None,
             pending_retired: None,
         };
         control_tx
@@ -595,6 +721,7 @@ mod tests {
             signal: signal.clone(),
             recorder: None,
             monitor: None,
+            insert: None,
             pending_retired: None,
         };
         control_tx
@@ -638,6 +765,7 @@ mod tests {
             signal,
             recorder: Some((recorder_tx, recorder_signal)),
             monitor: Some(tap(&frames)),
+            insert: None,
             pending_retired: None,
         };
         control_tx
@@ -670,6 +798,7 @@ mod tests {
             signal: signal.clone(),
             recorder: None,
             monitor: Some(tap(&frames)),
+            insert: None,
             pending_retired: None,
         };
         cb.process(&[256i32, 512, 768]);
@@ -693,6 +822,7 @@ mod tests {
             signal,
             recorder: None,
             monitor: None,
+            insert: None,
             pending_retired: None,
         };
         control_tx

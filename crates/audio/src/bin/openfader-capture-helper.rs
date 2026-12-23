@@ -2,12 +2,43 @@
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn main() {
     use openfader_audio::monitor::MonitorConfig;
-    use openfader_audio::{DeviceInfo, RecorderService};
+    use openfader_audio::{DeviceInfo, InsertRequest, InsertSwitch, RecorderService};
     use serde_json::{json, Value};
     use std::io::{self, BufRead, Write};
+    use std::sync::mpsc;
 
     fn monitor_json(service: &RecorderService) -> Value {
         serde_json::to_value(service.monitor_status()).unwrap_or(Value::Null)
+    }
+
+    fn inserts_json(service: &RecorderService) -> Value {
+        serde_json::to_value(service.insert_status()).unwrap_or(Value::Null)
+    }
+
+    /// Commands with the count of the switch when they came in. The command to
+    /// turn all live inserts off works here, whatever else is under way.
+    fn commands(switch: InsertSwitch) -> io::Result<mpsc::Receiver<(io::Result<Value>, u32)>> {
+        let (sender, commands) = mpsc::channel();
+        let read = move || {
+            for line in io::stdin().lock().lines() {
+                let command =
+                    line.and_then(|line| serde_json::from_str::<Value>(&line).map_err(Into::into));
+                if matches!(&command, Ok(command) if command["op"] == "inserts_off_now") {
+                    switch.off();
+                    continue;
+                }
+                let failed = command.is_err();
+                if sender.send((command, switch.count())).is_err() || failed {
+                    break;
+                }
+            }
+            // Nobody is left who could turn them off.
+            switch.off();
+        };
+        std::thread::Builder::new()
+            .name("commands".into())
+            .spawn(read)?;
+        Ok(commands)
     }
 
     fn send(value: Value) -> io::Result<()> {
@@ -34,11 +65,12 @@ fn main() {
         }
     }
     fn run() -> io::Result<()> {
-        let mut lines = io::stdin().lock().lines();
-        let first = lines
-            .next()
-            .ok_or_else(|| io::Error::other("missing prepare"))??;
-        let request: Value = serde_json::from_str(&first)?;
+        let switch = InsertSwitch::default();
+        let commands = commands(switch.clone())?;
+        let (first, _) = commands
+            .recv()
+            .map_err(|_| io::Error::other("missing prepare"))?;
+        let request = first?;
         let prepare_seq = request["request_seq"].as_u64();
         let playback = request["op"] == "prepare_playback";
         if request["op"] != "prepare" && !playback {
@@ -90,6 +122,7 @@ fn main() {
         }
         let input_channels = usize::from(device.input_channels);
         let mut service = RecorderService::new(root)?;
+        service.set_insert_switch(switch);
         service.select_discovered_device(device)?;
         if playback {
             service.set_playback_mask(mask)?;
@@ -118,8 +151,8 @@ fn main() {
         // session consumes it on commit, so later takes need a fresh queue
         // against the same open input stream.
         let mut prepared = !playback;
-        for line in lines {
-            let request: Value = serde_json::from_str(&line?)?;
+        for (request, switch_count) in commands {
+            let request = request?;
             let seq = request["request_seq"].as_u64();
             if request["generation"].as_u64() != Some(generation) {
                 return Err(io::Error::other("generation mismatch"));
@@ -283,6 +316,48 @@ fn main() {
                         seq,
                     ))?;
                 }
+                Some("arm_insert" | "disarm_insert" | "set_insert_level" | "inserts_off")
+                    if !playback =>
+                {
+                    // Like the monitor: a fault here never ends a recording.
+                    let result = (|| -> io::Result<()> {
+                        let input = || {
+                            request["input"]
+                                .as_u64()
+                                .and_then(|input| usize::try_from(input).ok())
+                                .ok_or_else(|| io::Error::other("missing input"))
+                        };
+                        match request["op"].as_str().unwrap_or("") {
+                            "arm_insert" => {
+                                let insert: InsertRequest =
+                                    serde_json::from_value(request["insert"].clone())?;
+                                service.arm_insert(&insert, switch_count)
+                            }
+                            "disarm_insert" => service.disarm_insert(input()?),
+                            "set_insert_level" => {
+                                let level = request["level_db"]
+                                    .as_f64()
+                                    .ok_or_else(|| io::Error::other("missing level_db"))?;
+                                service.set_insert_level(input()?, level)
+                            }
+                            _ => {
+                                service.all_inserts_off();
+                                Ok(())
+                            }
+                        }
+                    })();
+                    send(with_seq(
+                        json!({
+                            "state":"INSERTS",
+                            "generation":generation,
+                            "error":result.err().map(|e| e.to_string()),
+                            "inserts":inserts_json(&service),
+                            "status":service.status(),
+                            "monitor":monitor_json(&service),
+                        }),
+                        seq,
+                    ))?;
+                }
                 Some("start_meter") if !playback => {
                     // Run the already prepared input so status reports live
                     // input peaks during setup. Nothing is recorded or played.
@@ -308,6 +383,7 @@ fn main() {
                             "generation":generation,
                             "status":service.status(),
                             "monitor":monitor_json(&service),
+                            "inserts":inserts_json(&service),
                             "stop_error":stop_error,
                         }),
                         seq,
@@ -319,6 +395,7 @@ fn main() {
                         "generation":generation,
                         "status":service.status(),
                         "monitor":monitor_json(&service),
+                        "inserts":inserts_json(&service),
                     }),
                     seq,
                 ))?,

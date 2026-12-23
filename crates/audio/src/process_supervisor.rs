@@ -3,6 +3,7 @@ use std::{
     ffi::OsStr,
     io::{self, Read, Write},
     process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
+    sync::{Arc, Mutex, PoisonError, Weak},
     thread,
     time::{Duration, Instant},
 };
@@ -43,10 +44,34 @@ impl std::error::Error for SupervisorError {
     }
 }
 
+/// Sends lines to a child from any thread, between those of its owner. Does not
+/// keep the child or its stdin open.
+#[derive(Clone)]
+pub struct ChildLine(Weak<Mutex<ChildStdin>>);
+
+impl ChildLine {
+    pub fn is_open(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+
+    pub fn send(&self, value: &serde_json::Value) -> io::Result<()> {
+        let stdin = self.0.upgrade().ok_or(io::ErrorKind::BrokenPipe)?;
+        send_line(&stdin, value)
+    }
+}
+
+fn send_line(stdin: &Mutex<ChildStdin>, value: &serde_json::Value) -> io::Result<()> {
+    let mut line = serde_json::to_vec(value)?;
+    line.push(b'\n');
+    let mut stdin = stdin.lock().unwrap_or_else(PoisonError::into_inner);
+    stdin.write_all(&line)?;
+    stdin.flush()
+}
+
 /// Owns a child and reaps it on drop. Stderr is discarded to avoid pipe deadlocks.
 pub struct ProcessSupervisor {
     child: Child,
-    stdin: ChildStdin,
+    stdin: Arc<Mutex<ChildStdin>>,
     stdout: ChildStdout,
     pending: Vec<u8>,
 }
@@ -80,7 +105,7 @@ impl ProcessSupervisor {
         }
         Ok(Self {
             child,
-            stdin,
+            stdin: Arc::new(Mutex::new(stdin)),
             stdout,
             pending: Vec::new(),
         })
@@ -88,9 +113,12 @@ impl ProcessSupervisor {
 
     /// Send a small protocol command to the child.
     pub fn send(&mut self, value: &serde_json::Value) -> io::Result<()> {
-        serde_json::to_writer(&mut self.stdin, value)?;
-        self.stdin.write_all(b"\n")?;
-        self.stdin.flush()
+        send_line(&self.stdin, value)
+    }
+
+    /// For lines that cannot wait for the owner.
+    pub fn line(&self) -> ChildLine {
+        ChildLine(Arc::downgrade(&self.stdin))
     }
 
     pub fn id(&self) -> u32 {

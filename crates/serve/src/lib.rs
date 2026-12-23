@@ -700,7 +700,9 @@ async fn recorder_request(
     if !recorder_authorized(&app, &headers) {
         return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
-    let automatic_permit = if app.remote_audience && request["op"] == "command" {
+    // Everybody who may see the recorder may make the live inserts silent.
+    let inserts_off = request["command"]["action"] == "inserts_off";
+    let automatic_permit = if app.remote_audience && request["op"] == "command" && !inserts_off {
         let Some(permit) =
             remote_token(&app, &headers).and_then(|value| app.remote.access.recorder_permit(value))
         else {
@@ -731,7 +733,10 @@ async fn recorder_request(
     }
     if app.remote_audience
         && request["op"] == "command"
-        && request["command"]["action"] == "start_recording"
+        && matches!(
+            request["command"]["action"].as_str(),
+            Some("start_recording" | "arm_insert")
+        )
         && !app
             .remote
             .microphone_authorized
@@ -762,12 +767,30 @@ async fn recorder_request(
             plugins.prepare_take(recorder, take).await;
         }
     }
+    let arms = request["op"] == "command" && command["action"] == "arm_insert";
+    let live = app.plugins.clone().zip(app.recorder.clone());
+    let live = live.filter(|_| arms);
+    let mut request = request;
+    if arms {
+        // From before the plugins are loaded, which takes a while.
+        request["inserts_off_count"] = serde_json::json!(capture_client::inserts_off_count());
+    }
+    if let Some((plugins, recorder)) = &live {
+        plugins.prepare_live(recorder).await;
+    }
     let mut value = app
         .recorder
         .as_ref()
         .unwrap()
         .request_with_permit(request, automatic_permit)
         .await;
+    if let Some((plugins, recorder)) = live.filter(|_| value["ok"] == true) {
+        // The block size is known when the outputs run.
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            plugins.prepare_live(&recorder).await;
+        });
+    }
     if value["ok"] == true {
         if let Some((plugins, take)) = plugins.filter(|_| deletes) {
             plugins.forget_take(&take).await;

@@ -8,15 +8,16 @@
 //! Frames are counted from the last seek (`out`, `fed` and so on), so a loop
 //! is one long stream; [`Source::place`] says where in the take a frame is.
 use crate::{
+    plugin_links::{Links, Want},
     service::{edge_gain, playback_worker_inner, PlaybackCommand, PlaybackPacket},
     TakeManifest, MAX_CHANNELS,
 };
 use openfader_plugins::{
     fallback::Fallback,
-    link::{Block, ChainClient, LinkInfo, PLACES},
+    link::{Block, ChainClient, PLACES},
     model::MAX_CHAIN_CHANNELS,
 };
-use serde::Deserialize;
+use serde_json::json;
 use std::{
     collections::VecDeque,
     fs::{self, File},
@@ -30,10 +31,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How often the list of chains is looked at.
-const LOOK: Duration = Duration::from_millis(200);
-/// A list larger than this is not ours.
-const LONGEST_LIST: u64 = 1 << 20;
 /// Start and seek wait this long for connections, and this long in all. The
 /// caller gives up after a second.
 const CONNECT: Duration = Duration::from_millis(300);
@@ -51,62 +48,6 @@ const LONGEST_DELAY: usize = 10;
 const FARTHEST_BEHIND: u64 = 5;
 /// Missing audio is forgiven at a twentieth of the time that goes well.
 const FORGIVE: u64 = 20;
-
-/// One chain of the list.
-#[derive(Clone, Debug, PartialEq)]
-struct Want {
-    tracks: Vec<usize>,
-    link: LinkInfo,
-}
-
-#[derive(Deserialize)]
-struct List {
-    version: u32,
-    scope: serde_json::Value,
-    #[serde(default)]
-    chains: Vec<serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-struct Entry {
-    channels: Vec<usize>,
-    link: LinkInfo,
-}
-
-/// `None` when this is no list. Entries that do not fit the take are left out.
-fn read_list(text: &[u8], take: &str, manifest: &TakeManifest) -> Option<Vec<Want>> {
-    let list: List = serde_json::from_slice(text).ok()?;
-    if list.version != 1 {
-        return None;
-    }
-    let mut wanted = Vec::new();
-    if list.scope["take"].as_str() != Some(take) {
-        return Some(wanted);
-    }
-    let mut used = [false; MAX_CHANNELS];
-    for chain in list.chains {
-        let Ok(Entry { channels, link }) = serde_json::from_value(chain) else {
-            continue;
-        };
-        let mut taken = used;
-        let fits = (1..=MAX_CHAIN_CHANNELS).contains(&channels.len())
-            && channels.len() == usize::from(link.channels)
-            && link.sample_rate == manifest.sample_rate
-            && link.max_block > 0
-            && channels.iter().all(|&track| {
-                track < usize::from(manifest.channels)
-                    && !std::mem::replace(&mut taken[track], true)
-            });
-        if fits {
-            used = taken;
-            wanted.push(Want {
-                tracks: channels,
-                link,
-            });
-        }
-    }
-    Some(wanted)
-}
 
 /// The recorded audio as one stream: loops go round, silence follows the end.
 struct Source {
@@ -275,7 +216,7 @@ struct Chain {
 impl Chain {
     fn new(want: Want, client: Option<ChainClient>) -> Self {
         Self {
-            have: vec![VecDeque::new(); want.tracks.len()],
+            have: vec![VecDeque::new(); want.channels.len()],
             want,
             client,
             latency: 0,
@@ -333,7 +274,7 @@ impl Chain {
             for (output, buffer) in outputs.iter_mut().zip(&mut work.wet) {
                 *output = &mut buffer[..sent.frames];
             }
-            let outputs = &mut outputs[..self.want.tracks.len()];
+            let outputs = &mut outputs[..self.want.channels.len()];
             match client.wait(sent.number, outputs, std::mem::take(&mut wait)) {
                 Block::Pending => break,
                 Block::Failed => {
@@ -387,11 +328,11 @@ impl Chain {
             source.fill(self.fed + frames as u64)?;
             let mut inputs: [&[f32]; MAX_CHAIN_CHANNELS] = [&[]; MAX_CHAIN_CHANNELS];
             let buffers = inputs.iter_mut().zip(&mut work.input);
-            for ((input, buffer), &track) in buffers.zip(&self.want.tracks) {
+            for ((input, buffer), &track) in buffers.zip(&self.want.channels) {
                 source.copy(self.fed, track, &mut buffer[..frames]);
                 *input = &buffer[..frames];
             }
-            let inputs = &inputs[..self.want.tracks.len()];
+            let inputs = &inputs[..self.want.channels.len()];
             let Some(number) = client.submit(inputs, frames, self.reset) else {
                 if self.sent.is_empty() {
                     // Nothing is on the way and still it takes nothing.
@@ -464,17 +405,31 @@ impl Chain {
     }
 }
 
-/// What is heard of one track of the take.
-struct Track {
+/// What is heard of one track of the take, or of one live input.
+pub(crate) struct Track {
     fallback: Fallback,
     /// A chain is meant to be here.
-    covered: bool,
-    /// 1 is the chain or what replaces it, 0 the recording as it is.
-    presence: f32,
+    pub(crate) covered: bool,
+    /// 1 is the chain or what replaces it, 0 the signal as it is.
+    pub(crate) presence: f32,
 }
 
 impl Track {
-    fn render(&mut self, dry: &[f32], wet: Option<&[f32]>, out: &mut [f32], rate: usize) {
+    pub(crate) fn new(sample_rate: u32) -> Self {
+        Self {
+            fallback: Fallback::new(sample_rate),
+            covered: false,
+            presence: 0.0,
+        }
+    }
+
+    pub(crate) fn render(
+        &mut self,
+        dry: &[f32],
+        wet: Option<&[f32]>,
+        out: &mut [f32],
+        rate: usize,
+    ) {
         // A new chain comes in with its first block.
         let comes = self.covered && wet.is_some();
         if self.presence == 0.0 && !comes {
@@ -499,15 +454,7 @@ impl Track {
 
 /// The plugin side of the playback worker.
 pub(crate) struct PluginPlayback {
-    list: Option<PathBuf>,
-    take: String,
-    text: Vec<u8>,
-    looked: Option<Instant>,
-    absent: bool,
-    wanted: Vec<Want>,
-    connecting: Vec<Want>,
-    sender: mpsc::Sender<(Want, Option<ChainClient>)>,
-    connected: mpsc::Receiver<(Want, Option<ChainClient>)>,
+    links: Links,
     chains: Vec<Chain>,
     tracks: Vec<Track>,
     source: Source,
@@ -536,28 +483,18 @@ impl PluginPlayback {
         let target = (rate / 10).max(2048).min(capacity);
         let channels = usize::from(manifest.channels);
         let buffers = || vec![vec![0.0; CHUNK]; MAX_CHAIN_CHANNELS];
-        let (sender, connected) = mpsc::channel();
-        let track = || Track {
-            fallback: Fallback::new(manifest.sample_rate),
-            covered: false,
-            presence: 0.0,
-        };
+        let take = dir.file_name().unwrap_or_default().to_string_lossy();
         let mut new = Self {
-            list: dir.parent().map(|root| root.join("plugins/links.json")),
-            take: dir
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
-            text: Vec::new(),
-            looked: None,
-            absent: false,
-            wanted: Vec::new(),
-            connecting: Vec::new(),
-            sender,
-            connected,
+            links: Links::new(
+                dir.parent().map(|root| root.join("plugins/links.json")),
+                json!({ "take": take }),
+                channels,
+                manifest.sample_rate,
+            ),
             chains: Vec::new(),
-            tracks: (0..channels).map(|_| track()).collect(),
+            tracks: (0..channels)
+                .map(|_| Track::new(manifest.sample_rate))
+                .collect(),
             source: Source {
                 dir: dir.to_owned(),
                 manifest: manifest.clone(),
@@ -595,7 +532,7 @@ impl PluginPlayback {
     /// While this is false the worker plays the take without this module.
     pub(crate) fn active(&self) -> bool {
         !self.chains.is_empty()
-            || !self.connecting.is_empty()
+            || self.links.connecting()
             || self.tracks.iter().any(|track| track.presence > 0.0)
     }
 
@@ -606,73 +543,26 @@ impl PluginPlayback {
 
     /// Read the list if it is time to, and connect to what is new in it.
     pub(crate) fn look(&mut self) {
-        if self.looked.is_none_or(|at| at.elapsed() >= LOOK) {
-            self.looked = Some(Instant::now());
-            self.read();
-        }
-        while let Ok((want, client)) = self.connected.try_recv() {
-            self.connecting.retain(|other| *other != want);
-            if self.wanted.contains(&want) {
-                self.install(want, client);
-            }
-        }
-        for want in &self.wanted {
-            let known = self.connecting.contains(want)
-                || self.chains.iter().any(|chain| chain.want == *want);
-            if known {
-                continue;
-            }
-            // Connecting may take a while when the other side hangs.
-            let (sender, new) = (self.sender.clone(), want.clone());
-            let connect = move || {
-                let client = ChainClient::attach(&new.link).ok();
-                let _ = sender.send((new, client));
-            };
-            let thread = thread::Builder::new().name("plugin link".into());
-            if thread.spawn(connect).is_err() {
-                let _ = self.sender.send((want.clone(), None));
-            }
-            self.connecting.push(want.clone());
-        }
-    }
-
-    /// A list that cannot be read or understood changes nothing.
-    fn read(&mut self) {
-        let Some(path) = &self.list else {
-            return;
-        };
-        let mut text = Vec::new();
-        let read = File::open(path).and_then(|file| file.take(LONGEST_LIST).read_to_end(&mut text));
-        let wanted = match read {
-            Ok(_) if text == self.text => return,
-            Ok(_) => read_list(&text, &self.take, &self.source.manifest),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                // Once may be the moment in which it is replaced.
-                if !std::mem::replace(&mut self.absent, true) {
-                    return;
-                }
-                Some(Vec::new())
-            }
-            Err(_) => return,
-        };
-        if !text.is_empty() {
-            self.absent = false;
-        }
-        self.text = text;
-        if let Some(wanted) = wanted {
-            self.wanted = wanted;
+        if self.links.look() {
             for (index, track) in self.tracks.iter_mut().enumerate() {
-                track.covered = self.wanted.iter().any(|want| want.tracks.contains(&index));
+                let mut wanted = self.links.wanted().iter();
+                track.covered = wanted.any(|want| want.channels.contains(&index));
             }
         }
+        while let Some((want, client)) = self.links.connected() {
+            self.install(want, client);
+        }
+        let chains = &self.chains;
+        self.links
+            .connect(|want| chains.iter().all(|chain| chain.want != *want));
     }
 
     /// The tracks keep their levels, so a restarted chain is replaced and
     /// comes back without a jump.
     fn install(&mut self, want: Want, client: Option<ChainClient>) {
         self.chains.retain(|chain| {
-            let mut tracks = chain.want.tracks.iter();
-            !tracks.any(|track| want.tracks.contains(track))
+            let mut tracks = chain.want.channels.iter();
+            !tracks.any(|track| want.channels.contains(track))
         });
         let mut chain = Chain::new(want, client);
         chain.restart(self.out + self.gap());
@@ -715,7 +605,7 @@ impl PluginPlayback {
         }
         self.starting &= buffered < self.enough();
         self.look();
-        if self.starting && !self.connecting.is_empty() && self.began.elapsed() < CONNECT {
+        if self.starting && self.links.connecting() && self.began.elapsed() < CONNECT {
             thread::sleep(Duration::from_millis(1));
             return Ok((0, at));
         }
@@ -755,7 +645,7 @@ impl PluginPlayback {
         self.out += n as u64;
         let tracks = &self.tracks;
         self.chains.retain(|chain| {
-            let mut own = chain.want.tracks.iter().map(|&track| &tracks[track]);
+            let mut own = chain.want.channels.iter().map(|&track| &tracks[track]);
             own.any(|track| track.covered || track.presence > 0.0)
         });
         let live = self.chains.iter().filter(|chain| chain.client.is_some());
@@ -823,7 +713,7 @@ impl PluginPlayback {
         };
         for chain in &mut self.chains {
             let good = chain.take(out, n, wet, *rate);
-            for (&track, wet) in chain.want.tracks.iter().zip(wet.iter()) {
+            for (&track, wet) in chain.want.channels.iter().zip(wet.iter()) {
                 done[track] = true;
                 put(track, good.then_some(&wet[..n]));
             }
