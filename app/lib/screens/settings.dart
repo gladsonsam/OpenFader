@@ -458,38 +458,55 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       children: [
         _topbar(title: 'Settings', showBack: true),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          padding: const EdgeInsets.all(AppDesign.spaceMd),
           child: _search,
         ),
         Expanded(
           child: _results != null
               ? Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDesign.spaceMd,
+                  ),
                   child: _results,
                 )
               : SingleChildScrollView(
-            key: const PageStorageKey('settings-overview'),
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 36),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (!widget.embedded) ...[
-                  _OverviewBrand(onHome: widget.onHome),
-                  const SizedBox(height: AppDesign.spaceXl),
-                ],
-                for (final s in SettingsSection.values)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: _OverviewCard(section: s, onTap: () => _select(s)),
+                  key: const PageStorageKey('settings-overview'),
+                  padding: const EdgeInsets.fromLTRB(
+                    AppDesign.spaceMd,
+                    0,
+                    AppDesign.spaceMd,
+                    AppDesign.spaceXl,
                   ),
-                if (widget.desktop != null)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: _SettingsQuit(onQuit: widget.desktop!.requestQuit),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (!widget.embedded) ...[
+                        _OverviewBrand(onHome: widget.onHome),
+                        const SizedBox(height: AppDesign.spaceXl),
+                      ],
+                      ConsoleSections(
+                        children: [
+                          for (final s in SettingsSection.values)
+                            _SectionRow(
+                              icon: s.icon,
+                              label: s.label,
+                              chevron: true,
+                              onTap: () => _select(s),
+                            ),
+                        ],
+                      ),
+                      if (widget.desktop != null) ...[
+                        const SizedBox(height: AppDesign.spaceMd),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: _SettingsQuit(
+                            onQuit: widget.desktop!.requestQuit,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-              ],
-            ),
-          ),
+                ),
         ),
       ],
     );
@@ -510,12 +527,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
 
   Widget _detailScroll(SettingsSection section, {required bool wide}) {
     final about = section == SettingsSection.about;
-    final padding = EdgeInsets.fromLTRB(
-      wide ? 24 : 16,
-      wide ? 20 : 16,
-      wide ? 24 : 16,
-      wide ? 24 : (about ? 12 : 24),
-    );
+    const padding = EdgeInsets.all(AppDesign.spaceMd);
     return LayoutBuilder(
       builder: (context, viewport) {
         final detail = ConstrainedBox(
@@ -542,29 +554,9 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
   }
 
   Widget _detail(SettingsSection s) {
-    return _SettingsLayout(section: s, child: _detailBody(s));
-  }
-
-  Widget _detailBody(SettingsSection s) {
-    final wide =
-        MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (wide)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 24),
-            child: Text(
-              s.label,
-              style: TextStyle(
-                fontFamily: AppDesign.font,
-                fontSize: AppDesign.pageTitle,
-                height: 1.22,
-                fontWeight: FontWeight.w600,
-                color: ConsolePalette.of(context).text,
-              ),
-            ),
-          ),
         switch (s) {
           SettingsSection.layout => const ConsoleStatus(
             label: 'Open a mixer first',

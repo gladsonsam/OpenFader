@@ -140,10 +140,9 @@ List<_Found> _findSettings(String query, SettingsStore store, bool desktop) {
     for (final found in all)
       if (!named(found) &&
           words.every(
-            (word) =>
-                '${found.row} ${found.words} ${found.section.label}'
-                    .toLowerCase()
-                    .contains(word),
+            (word) => '${found.row} ${found.words} ${found.section.label}'
+                .toLowerCase()
+                .contains(word),
           ))
         found,
   ];
@@ -190,20 +189,20 @@ class _SettingsResults extends StatelessWidget {
           padding: AppDesign.panelPadding,
           child: ConsoleText('No setting found', tone: ConsoleTextTone.muted),
         ),
-      for (final entry in found)
-        Padding(
-          padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-          child: ConsoleNavigationTile(
-            label: entry.row,
-            detail: entry.row == entry.section.label
-                ? null
-                : entry.section.label,
-            leading: Icon(
-              entry.section.icon,
-              color: ConsolePalette.of(context).mutedText,
-            ),
-            onTap: () => onOpen(entry),
-          ),
+      if (found.isNotEmpty)
+        ConsoleSections(
+          children: [
+            for (final entry in found)
+              _SectionRow(
+                icon: entry.section.icon,
+                label: entry.row,
+                detail: entry.row == entry.section.label
+                    ? null
+                    : entry.section.label,
+                chevron: true,
+                onTap: () => onOpen(entry),
+              ),
+          ],
         ),
     ],
   );

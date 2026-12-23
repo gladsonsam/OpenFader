@@ -50,7 +50,7 @@ class _MixerSetupDetail extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        MixerIdentityRow(store: store.mixerName),
+        ConsoleSections(children: [MixerIdentityRow(store: store.mixerName)]),
         for (final group in groups.values) ...[
           _section(context, group, first: false),
           if (group.first.surface == 'clock_rate')
@@ -148,45 +148,39 @@ class _MixerSetupDetail extends StatelessWidget {
   }
 
   Widget _routes(BuildContext context, List<DestinationControlVm> routes) {
-    return Padding(
-      padding: AppDesign.panelPadding,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const ConsoleText('Send to', role: ConsoleTextRole.controlLabel),
-          const SizedBox(height: AppDesign.spaceSm),
-          LayoutBuilder(
-            builder: (context, box) {
-              const gap = AppDesign.spaceSm;
-              final minWidth = MediaQuery.textScalerOf(context)
-                  .scale(AppDesign.inlineLabelWidth);
-              final columns = ((box.maxWidth + gap) / (minWidth + gap))
-                  .floor()
-                  .clamp(1, routes.length);
-              final width = (box.maxWidth + gap) / columns - gap;
-              return ConsoleActionGroup(
-                spacing: gap,
-                runSpacing: AppDesign.spaceXs,
-                children: [
-                  for (final route in routes) _routeKey(context, route, width),
-                ],
-              );
-            },
+    final p = ConsolePalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: AppDesign.spaceMd,
+            vertical: AppDesign.spaceSm,
           ),
-        ],
-      ),
+          child: ConsoleText('Send to', role: ConsoleTextRole.controlLabel),
+        ),
+        ColoredBox(color: p.line, child: const SizedBox(height: 1)),
+        LayoutBuilder(
+          builder: (context, box) => ConsoleSectionGrid(
+            columns:
+                (box.maxWidth /
+                        MediaQuery.textScalerOf(context)
+                            .scale(AppDesign.inlineLabelWidth))
+                    .floor()
+                    .clamp(1, routes.length),
+            height: ConsoleSectionRow.heightOf(context),
+            children: [for (final route in routes) _routeKey(context, route)],
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _routeKey(
-    BuildContext context,
-    DestinationControlVm route,
-    double width,
-  ) {
+  Widget _routeKey(BuildContext context, DestinationControlVm route) {
     final on = route.valueLabel == 'On';
     final known = route.authority == 'verified' && route.valueLabel != null;
     return ConsoleKey(
-      width: width,
+      section: true,
       horizontalPadding: AppDesign.spaceXs,
       label: route.label.substring('Assign '.length),
       semanticLabel: '${route.destinationName}, ${route.label}',
