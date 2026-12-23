@@ -202,6 +202,7 @@ async fn caps_and_params_snapshot() {
         strip_params: None,
         output_levels: None,
         destination_changes: None,
+        binary_outputs: None,
     })
     .await
     .unwrap();
@@ -223,6 +224,7 @@ async fn caps_and_params_snapshot() {
         strip_params: None,
         output_levels: None,
         destination_changes: None,
+        binary_outputs: None,
     })
     .await
     .unwrap();

@@ -177,6 +177,8 @@ struct Outbox {
     /// R2 taps preference (`hello {"taps":true}`): taps frames encode as
     /// WS BINARY type 3 when set, JSON text otherwise.
     taps_binary: bool,
+    /// Output levels without names go as binary frames.
+    outputs_binary: bool,
     seq: u32,
     meters: Option<openfader_engine::SharedEvent>,
     meters_sent: u64,
@@ -305,13 +307,21 @@ impl Outbox {
                 StreamKind::Control,
             ));
         }
-        if let Some(frame) = self.outputs.take() {
-            return Some((
-                Message::Text(frame.json.to_string().into()),
-                StreamKind::Meters,
-            ));
-        }
         let t_ms = engine.now_ms();
+        if let Some(frame) = self.outputs.take() {
+            let binary = self
+                .outputs_binary
+                .then(|| frame.event.levels_to_binary(self.seq, t_ms))
+                .flatten();
+            let message = match binary {
+                Some(bytes) => {
+                    self.seq = self.seq.wrapping_add(1);
+                    Message::Binary(bytes.into())
+                }
+                None => Message::Text(frame.json.to_string().into()),
+            };
+            return Some((message, StreamKind::Meters));
+        }
         if let Some(event) = self.meters.take() {
             return Some((
                 encode_stream(event, &mut self.seq, t_ms, self.binary),
@@ -525,6 +535,7 @@ async fn handle_socket(
                     let mut outbox = outbox.lock().await;
                     outbox.binary = engine.client_binary_meters(&id);
                     outbox.taps_binary = engine.client_taps(&id);
+                    outbox.outputs_binary = engine.client_binary_outputs(&id);
                 }
             }
             engine.detach_client(&id).await;

@@ -388,6 +388,9 @@ pub(super) struct ClientEntry {
     /// Only the changed rows of the destination controls. Set by
     /// `hello {"destination_changes":true}`; default off.
     pub(super) destination_changes: bool,
+    /// Output levels as binary frames. Set by
+    /// `hello {"binary_outputs":true}`; default off.
+    pub(super) binary_outputs: bool,
     /// No full `state` after a name, fader or mute write. Set by
     /// `hello {"strip_params":true}`; default off.
     pub(super) strip_params: bool,

@@ -140,7 +140,7 @@ class FfiEngine implements LocalSceneFileEngine, LocalMidiEngine {
       // second state/FX/routing/master/parameter snapshot before first paint.
       // Consume this shortcut before awaiting so retries use a full refresh.
       _initialSnapshotPending = false;
-      await frb.cmd(clientId: clientId, json: Cmds.hello(false, null, true));
+      await frb.cmd(clientId: clientId, json: Cmds.hello(false, null, true, true));
       return;
     }
     await frb.resync(clientId: clientId);
