@@ -39,7 +39,11 @@ class ConsolePreferenceRow extends StatelessWidget {
       child: Row(children: [
         Expanded(
             child:
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Column(
+                    // A key can be taller than its text.
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
           Text(label,
               style: AppDesign.type(
                       wide ? AppDesign.rowLabel : AppDesign.controlLabel,
