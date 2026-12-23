@@ -33,9 +33,15 @@ class ConsoleGroup extends StatelessWidget {
     children: [
       Padding(
         // A switch or key is taller than the name and brings room of its own,
-        // so the names of all groups keep the same place.
+        // so the names of all groups keep the same place. Alone, it has the
+        // same room above and below.
         padding: end == null
             ? AppDesign.panelPadding
+            : children.isEmpty
+            ? AppDesign.panelPadding.copyWith(
+                top: AppDesign.spaceSm,
+                bottom: AppDesign.spaceSm,
+              )
             : AppDesign.panelPadding.copyWith(top: AppDesign.spaceXs),
         child: Column(
           mainAxisSize: MainAxisSize.min,

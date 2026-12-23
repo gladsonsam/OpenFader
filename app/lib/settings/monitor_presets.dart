@@ -227,13 +227,11 @@ final class MonitorPresetLibrary {
     final stem = item.name.replaceAll(RegExp(r'[^a-zA-Z0-9 _-]+'), '_');
     final bytes = MonitorPresetFile.encode(item);
     try {
-      await saveDialog(
-        () => FilePicker.saveFile(
-          dialogTitle: 'Export monitor preset',
-          fileName: 'OpenFader-$stem.monitor.json',
-          mimeType: 'application/json',
-          bytes: bytes,
-        ),
+      await saveFileAs(
+        title: 'Export monitor preset',
+        name: 'OpenFader-$stem.monitor.json',
+        mimeType: 'application/json',
+        bytes: bytes,
       );
     } on FileDialogException {
       rethrow;

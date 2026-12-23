@@ -322,6 +322,10 @@ class Strip {
     fader: ((j['fader'] as num?) ?? 0.0).toDouble(),
     muted: (j['muted'] as bool?) ?? false,
   );
+
+  /// The name, or CH02 for a strip without one.
+  String get shownName =>
+      name.trim().isEmpty ? key.replaceAll('/', '').toUpperCase() : name;
 }
 
 // ---------------------------------------------------------------------------

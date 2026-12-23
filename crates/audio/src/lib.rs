@@ -244,6 +244,40 @@ fn publish(dir: &Path, manifest: &TakeManifest) -> io::Result<()> {
     File::open(dir)?.sync_all()?;
     Ok(())
 }
+/// What a take can hold before its first audio frame.
+const WITHOUT_AUDIO: [&str; 5] = [
+    "manifest.tmp",
+    "annotations.lock",
+    "capture-integrity.jsonl",
+    "annotations-source-gaps.jsonl",
+    // Last, so that a folder that cannot be emptied still shows as a take.
+    "manifest.json",
+];
+/// Remove the folder of a take that could not start. Only for a folder that
+/// the caller has just made. It stays as it is when it holds audio, a link or
+/// anything else that a start does not write.
+pub(crate) fn discard_unstarted(dir: &Path) -> io::Result<()> {
+    transfer::reject_link(dir)?;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let known =
+            live_waveform::owns(&name) || WITHOUT_AUDIO.iter().any(|expected| name == *expected);
+        if !known || !entry.file_type()?.is_file() {
+            return Err(invalid("the take holds more than an unstarted recording"));
+        }
+        transfer::reject_link(&entry.path())?;
+    }
+    live_waveform::discard(dir);
+    for name in WITHOUT_AUDIO {
+        match fs::remove_file(dir.join(name)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    // Fails when something was added meanwhile.
+    fs::remove_dir(dir)
+}
 pub fn read_manifest(dir: impl AsRef<Path>) -> io::Result<TakeManifest> {
     let file = File::open(dir.as_ref().join("manifest.json"))?;
     let manifest: TakeManifest =
@@ -370,7 +404,10 @@ impl TakeWriter {
                 })
                 .unwrap_or_default(),
         };
-        publish(&dir, &manifest)?;
+        if let Err(e) = publish(&dir, &manifest) {
+            let _ = discard_unstarted(&dir);
+            return Err(e);
+        }
         Ok(Self {
             dir,
             manifest,

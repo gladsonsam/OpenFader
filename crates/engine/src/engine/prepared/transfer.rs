@@ -200,6 +200,12 @@ pub(super) fn effect_arrived(row: &EffectRow, now: &OfflineEffect) -> bool {
 /// those. Without them on the mixer the value would be another one.
 fn needs_of(drv: &dyn DynDriver, rows: &[Row]) -> Vec<Vec<usize>> {
     let mut deciding = HashMap::new();
+    let mut of_strip = HashMap::<Place, Vec<usize>>::new();
+    for row in rows {
+        for &strip in &row.members {
+            of_strip.entry((strip, row.param)).or_default().push(row.id);
+        }
+    }
     rows.iter()
         .map(|row| {
             let mut found = vec![row.id];
@@ -209,18 +215,13 @@ fn needs_of(drv: &dyn DynDriver, rows: &[Row]) -> Vec<Vec<usize>> {
                     .entry(rows[id].param)
                     .or_insert_with(|| deciding_params(drv, rows[id].param));
                 next += 1;
-                if ids.is_empty() {
-                    continue;
-                }
-                for other in rows {
-                    if other
-                        .members
-                        .iter()
-                        .any(|strip| row.members.contains(strip))
-                        && ids.contains(other.param)
-                        && !found.contains(&other.id)
-                    {
-                        found.push(other.id);
+                for &param in ids.iter() {
+                    for &strip in &row.members {
+                        for other in of_strip.get(&(strip, param)).into_iter().flatten() {
+                            if !found.contains(other) {
+                                found.push(*other);
+                            }
+                        }
                     }
                 }
             }

@@ -12,6 +12,7 @@ import 'value_entry.dart';
 import '../../core/channel_views.dart' show ParameterStep;
 import '../../core/control_reset.dart';
 import '../../core/parameter_marks.dart';
+import '../../core/steps.dart';
 import '../../design.dart';
 import '../density.dart';
 import '../text/console_shrink.dart';
@@ -161,13 +162,16 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
           : (at - widget.min) / span;
     }
 
-    double moved(double from, double by) {
-      final n = (unit(from) + by).clamp(0.0, 1.0);
+    double at(double n) {
       final to = log
           ? widget.min * math.pow(widget.max / widget.min, n)
           : widget.min + span * n;
       return to.clamp(widget.min, widget.max).toDouble();
     }
+
+    double moved(double from, double by) =>
+        at((unit(from) + by).clamp(0.0, 1.0));
+    double step(double by) => at(stepped(unit(_drag ?? widget.value), by));
 
     final usable = widget.enabled && !widget.sent;
     final lit = widget.enabled || widget.sent;
@@ -196,7 +200,7 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
           );
     void nudge(double by) {
       widget.onFocus?.call();
-      _commit(moved(v, by));
+      _commit(step(by));
     }
 
     final type = usable && widget.onFocus != null
@@ -214,8 +218,8 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
       enabled: usable,
       label: widget.semanticLabel ?? widget.label,
       value: widget.text,
-      increasedValue: usable ? spoken(moved(v, widget.increment)) : null,
-      decreasedValue: usable ? spoken(moved(v, -widget.increment)) : null,
+      increasedValue: usable ? spoken(step(widget.increment)) : null,
+      decreasedValue: usable ? spoken(step(-widget.increment)) : null,
       customSemanticsActions: {
         if (type != null)
           const CustomSemanticsAction(label: 'Type a value'): enter,
