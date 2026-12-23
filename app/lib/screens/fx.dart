@@ -144,6 +144,10 @@ abstract class FxStore extends ChangeNotifier implements FxPresetStore {
   List<FxSlotVm> get slots;
   int get selected;
   List<String> get typeOptions;
+
+  /// Whether the open slot has a choice of effects, also while it cannot be
+  /// used for a moment.
+  bool get typeShown;
   String typeLabel(String type);
   List<FxKnobVm> get knobs;
   List<String> get banks;
@@ -1287,7 +1291,7 @@ class _LegacyFxDetail extends StatelessWidget {
     final owners = mode?.description ?? slot.effect?.inserts ?? '';
     return _FxGroups(
       children: [
-        if (store.typeOptions.isNotEmpty ||
+        if (store.typeShown ||
             keys.isNotEmpty ||
             mode != null ||
             slot.effect != null ||
@@ -1299,13 +1303,15 @@ class _LegacyFxDetail extends StatelessWidget {
             children: [
               if (slot.processorMeters.isNotEmpty) _FxSignalPath(slot),
               _FxRows(children: [
-                if (store.typeOptions.isNotEmpty)
+                if (store.typeShown)
                   Builder(
                     builder: (anchor) => ConsoleChoiceRow(
                       label: 'Effect',
                       semanticLabel: 'Effect type',
                       value: store.typeLabel(slot.type),
-                      onTap: () => _chooseType(anchor),
+                      onTap: store.typeOptions.isEmpty
+                          ? null
+                          : () => _chooseType(anchor),
                     ),
                   ),
                 if (mode != null && !mode.readOnly && mode.choices.length == 2)
