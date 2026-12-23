@@ -1432,8 +1432,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// The host gave this device mixes, so there is no other role to choose.
   bool get _assignedMix =>
       widget.api is RemoteHost &&
-      _personalMix.assigned &&
-      (!_personalMix.allRead || _personalMix.choices.isNotEmpty);
+      (_personalMix.rightsUnknown ||
+          _personalMix.assigned &&
+              (!_personalMix.allRead || _personalMix.choices.isNotEmpty));
 
   bool _enterMix(MonitorChoice choice) {
     if (!_personalMix.enter(choice)) return false;
@@ -1448,6 +1449,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         !_personalMix.active &&
         _choosingRole &&
         _assignedMix &&
+        !_personalMix.rightsUnknown &&
         _personalMix.allRead &&
         _personalMix.choices.length == 1;
     if (_openingMix || !only()) return;
@@ -1590,7 +1592,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   : _assignedMix
                   ? AssignedMixEntry(
                       store: _personalMix,
-                      ready: _personalMix.allRead,
+                      ready: !_personalMix.rightsUnknown && _personalMix.allRead,
                       onSettings: _openDisplaySettings,
                       onMonitor: _enterMix,
                       onBack: _leaveRoleChoice,

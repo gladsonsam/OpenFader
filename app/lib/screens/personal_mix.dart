@@ -219,7 +219,7 @@ class AssignedMixEntry extends StatelessWidget {
     );
     if (!ready || choices.length == 1) {
       return ConsoleStatus(
-        label: 'Reading your mix',
+        label: 'Opening the mixer',
         loading: true,
         action: back,
       );

@@ -30,6 +30,9 @@ class ShellPersonalMixStore implements PersonalMixStore {
         (id: row.id, name: row.name, authority: authority),
   ];
 
+  /// Whether the host has not said yet what this device may do.
+  bool get rightsUnknown => _app.engine.clientPolicy?.waiting == true;
+
   /// Whether the host gave this device a mix instead of the whole mixer.
   bool get assigned =>
       _app.engine.clientPolicy?.role == 'musician' &&
