@@ -114,8 +114,6 @@ class ButtonFace extends StatelessWidget {
   /// The picture says something the words do not.
   final bool pictured;
 
-  /// The name comes before the line.
-  final bool nameFirst;
   final Color? color;
 
   /// In place of all this where there is no room for it.
@@ -128,7 +126,6 @@ class ButtonFace extends StatelessWidget {
     this.lines = const [],
     required this.picture,
     this.pictured = false,
-    this.nameFirst = false,
     this.color,
     required this.small,
   });
@@ -167,7 +164,8 @@ class ButtonFace extends StatelessWidget {
             SizedBox(height: size.icon, child: picture(size)),
             const SizedBox(height: AppDesign.spaceXs),
           ],
-          if (nameFirst) ...[name, ?line] else ...[?line, name],
+          ?line,
+          name,
         ],
       );
     },
