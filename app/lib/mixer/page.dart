@@ -233,6 +233,18 @@ class _MixerPageState extends State<MixerPage> {
     return position != null && position.hasPixels ? position : null;
   }
 
+  /// Up and down on a wheel goes along the strips. A list inside a strip and
+  /// a wheel that goes sideways come first.
+  void _wheel(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || event.scrollDelta.dy == 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      if (widget.controller.faderTouchActive.value || _gestures.dragging) {
+        return;
+      }
+      _viewport?.pointerScroll(event.scrollDelta.dy);
+    });
+  }
+
   void _stopScroll() {
     final position = _viewport;
     if (position != null) position.jumpTo(position.pixels);
@@ -1258,51 +1270,54 @@ class _MixerPageState extends State<MixerPage> {
                     PointerDeviceKind.trackpad,
                   },
                 ),
-                child: ClipRect(
-                  child: ValueListenableBuilder<double>(
-                    valueListenable: _gestures.shift,
-                    builder: (context, shift, child) => Transform.translate(
-                      offset: Offset(shift, 0),
-                      child: child,
-                    ),
-                    // Keeps its place during an edit and while the mixer
-                    // reconnects.
-                    child: KeyedSubtree(
-                      key: PageStorageKey(('mixer-strips', widget.personalMix)),
-                      child: NotificationListener<ScrollEndNotification>(
-                        onNotification: (_) {
-                          _reportShown();
-                          return false;
-                        },
-                        child: ValueListenableBuilder<bool>(
-                          valueListenable: controller.faderTouchActive,
-                          builder: (context, touched, _) => ListView.builder(
-                            physics: touched && !editing
-                                ? const NeverScrollableScrollPhysics()
-                                : null,
-                            controller: _scroll,
-                            scrollDirection: Axis.horizontal,
-                            itemExtent: stripWidth,
-                            itemCount: channels.length,
-                            findChildIndexCallback: !editing
-                                ? null
-                                : (key) {
-                                    final index = key is ValueKey<String>
-                                        ? order.indexOf(key.value)
-                                        : -1;
-                                    return index < 0 ? null : index;
-                                  },
-                            itemBuilder: (context, i) => !editing
-                                ? strip(channels[i])
-                                : EditStripSlot(
-                                    key: ValueKey(order[i]),
-                                    index: i,
-                                    width: stripWidth,
-                                    child: held(
-                                      order[i],
-                                      strip(channels[i], index: i),
+                child: Listener(
+                  onPointerSignal: _wheel,
+                  child: ClipRect(
+                    child: ValueListenableBuilder<double>(
+                      valueListenable: _gestures.shift,
+                      builder: (context, shift, child) => Transform.translate(
+                        offset: Offset(shift, 0),
+                        child: child,
+                      ),
+                      // Keeps its place during an edit and while the mixer
+                      // reconnects.
+                      child: KeyedSubtree(
+                        key: PageStorageKey(('mixer-strips', widget.personalMix)),
+                        child: NotificationListener<ScrollEndNotification>(
+                          onNotification: (_) {
+                            _reportShown();
+                            return false;
+                          },
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable: controller.faderTouchActive,
+                            builder: (context, touched, _) => ListView.builder(
+                              physics: touched && !editing
+                                  ? const NeverScrollableScrollPhysics()
+                                  : null,
+                              controller: _scroll,
+                              scrollDirection: Axis.horizontal,
+                              itemExtent: stripWidth,
+                              itemCount: channels.length,
+                              findChildIndexCallback: !editing
+                                  ? null
+                                  : (key) {
+                                      final index = key is ValueKey<String>
+                                          ? order.indexOf(key.value)
+                                          : -1;
+                                      return index < 0 ? null : index;
+                                    },
+                              itemBuilder: (context, i) => !editing
+                                  ? strip(channels[i])
+                                  : EditStripSlot(
+                                      key: ValueKey(order[i]),
+                                      index: i,
+                                      width: stripWidth,
+                                      child: held(
+                                        order[i],
+                                        strip(channels[i], index: i),
+                                      ),
                                     ),
-                                  ),
+                            ),
                           ),
                         ),
                       ),
