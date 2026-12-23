@@ -19,6 +19,8 @@ class HeldPointers {
     }
   }
 
+  bool get any => _held.isNotEmpty;
+
   /// Ends each gesture as if the system had taken it. What the system reports
   /// about these pointers later goes nowhere.
   void release() {

@@ -95,6 +95,7 @@ part 'app_store_setup_action.dart';
 part 'app_store_appearance.dart';
 part 'app_store_assignments.dart';
 part 'app_store_shared_settings.dart';
+part 'app_store_undo.dart';
 part 'app_store_presets.dart';
 part 'app_store_preset_pairs.dart';
 part 'app_store_input_clipboard.dart';
@@ -169,6 +170,7 @@ abstract class _AppStoreContext extends ChangeNotifier
         _AppStoreAppearanceContract,
         _AppStoreAssignmentsContract,
         _AppStoreSharedSettingsContract,
+        _AppStoreUndoContract,
         _AppStorePresetsContract,
         _AppStoreSessionContract,
         _AppStorePollContract,
@@ -231,6 +233,7 @@ class AppStore extends _AppStoreContext
         _AppStoreAppearance,
         _AppStoreAssignments,
         _AppStoreSharedSettings,
+        _AppStoreUndo,
         _AppStorePresets,
         _AppStoreChannelPresets,
         _AppStoreSession,
@@ -391,6 +394,8 @@ class AppStore extends _AppStoreContext
     _invalidatePresetOperations('The connection was closed.');
     _interruptAssignmentEdit('The connection was closed.');
     _interruptSetting('The connection was closed.');
+    _clearUndo();
+    _undoName.dispose();
     _failNameEdits('The connection was closed.');
     _coalescer.clear();
     for (final note in <ChangeNotifier>[

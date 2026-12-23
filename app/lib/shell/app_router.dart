@@ -102,6 +102,7 @@ import 'fx_store.dart';
 import 'join_host_store.dart';
 import 'debug_store.dart';
 import 'console_controls_store.dart';
+import 'undo_keys.dart';
 
 /// Takes the place of a last view without a movement.
 class _ServerRoute extends MaterialPageRoute<RemoteHost> {
@@ -184,6 +185,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   // Soft-close resume: host stashed while backgrounded, verdict after return.
   final _pointers = HeldPointers();
+  late final UndoKeys _undoKeys;
 
   /// The app is not on the screen.
   bool _away = false;
@@ -379,6 +381,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       away: () => _personalMix.active || _showStart,
     );
     _settings.layouts = ShellLayoutFileStore(_mixer);
+    widget.store.fingersDown = () => _pointers.any;
+    _undoKeys = UndoKeys(
+      widget.store,
+      allowed: () =>
+          mounted &&
+          !_showStart &&
+          (_personalMix.active ||
+              const {
+                AppTab.home,
+                AppTab.mixer,
+                AppTab.channel,
+              }.contains(_tab)) &&
+          !_mixer.edit.active &&
+          !_pointers.any &&
+          ModalRoute.of(context)?.isCurrent != false,
+    );
     _debug = ShellDebugStore(widget.store);
     _consoleControls = ShellConsoleControlsStore(widget.store);
     _applyMeterTuning();
@@ -1323,6 +1341,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     widget.store.removeListener(_updateDesktopStatus);
     _recorder.removeListener(_updateDesktopStatus);
     WidgetsBinding.instance.removeObserver(this);
+    widget.store.fingersDown = null;
+    _undoKeys.dispose();
     _pointers.dispose();
     WifiNet.unwatch(_checkConnection);
     widget.store.removeListener(_watchColdReconnect);
@@ -2908,6 +2928,20 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           controller: _mixer,
           actions: _barActions(context),
           tile: true,
+        ),
+        undo: ValueListenableBuilder(
+          valueListenable: store.undoName,
+          builder: (context, last, _) => ConsoleTile(
+            label: 'Undo',
+            detail: last ?? '',
+            reason: last == null ? 'Nothing to undo' : null,
+            icon: Icon(
+              Icons.undo,
+              size: AppDesign.iconSize,
+              color: ConsolePalette.of(context).mutedText,
+            ),
+            onTap: last == null ? null : () => undoMixChange(store),
+          ),
         ),
       ),
       AppTab.mixer => _mixerPage(),

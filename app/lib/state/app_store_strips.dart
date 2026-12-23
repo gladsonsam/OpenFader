@@ -36,6 +36,7 @@ abstract interface class _AppStoreStripsContract {
   Object? _directFaderIdentity(int ch);
   void setFader(int ch, double v);
   bool? _nativeInputReady(int ch, String field);
+  int? _outputIndex(String target, String family);
   bool _writeNativeInput(int ch, String field, Object value);
   void _syncSendParamNotes();
   void _noteEq(int ch, String field);
@@ -1058,6 +1059,7 @@ mixin _AppStoreStrips on _AppStoreContext {
       ? null
       : _canonicalOutput(_processingTargetForAccessBus(_busId), 'master');
 
+  @override
   int? _outputIndex(String target, String family) =>
       target.startsWith('$family/')
       ? (int.tryParse(target.substring(family.length + 1)) ?? 0) - 1
@@ -2203,6 +2205,7 @@ mixin _AppStoreStrips on _AppStoreContext {
       engine.mainFader = protocolValue;
       command = Cmds.mainFader(protocolValue);
     }
+    _noteUndoMaster(context.target, 'fader', previous);
     _masterFaderNote.value = nv;
     _coalescer.offer('master_fader:${context.target}', () {
       if (guard?.call() == false) {
@@ -2244,6 +2247,15 @@ mixin _AppStoreStrips on _AppStoreContext {
     final group = _outputIndex(context.target, 'subgroup');
     final bus = _outputIndex(context.target, 'bus');
     final String command;
+    _noteUndoMaster(
+      context.target,
+      'mute',
+      group != null
+          ? engine.subgroupMuted[group]
+          : bus != null
+          ? engine.busMuted[bus]
+          : engine.mainMuted,
+    );
     if (group != null) {
       engine.subgroupMuted[group] = muted;
       command = Cmds.subgroupMute(

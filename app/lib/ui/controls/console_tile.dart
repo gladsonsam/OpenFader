@@ -11,6 +11,10 @@ import '../text/console_text.dart';
 class ConsoleTile extends StatelessWidget {
   final String label;
 
+  /// A line in small letters below the name. Its place is kept while it is
+  /// empty.
+  final String? detail;
+
   /// Scaled to the tile.
   final Widget icon;
   final VoidCallback? onTap;
@@ -20,6 +24,7 @@ class ConsoleTile extends StatelessWidget {
   const ConsoleTile({
     super.key,
     required this.label,
+    this.detail,
     required this.icon,
     required this.onTap,
     this.reason,
@@ -29,9 +34,16 @@ class ConsoleTile extends StatelessWidget {
       MediaQuery.textScalerOf(context).scale(AppDesign.sectionTitle) *
       AppDesign.textHeight;
 
-  /// Room for the smallest picture and one line of the name.
+  static double _detailHeight(BuildContext context) =>
+      MediaQuery.textScalerOf(context).scale(AppDesign.caption) *
+      AppDesign.textHeight;
+
+  /// Room for the smallest picture, one line of the name and its detail.
   static double leastHeight(BuildContext context) =>
-      AppDesign.space2xl + AppDesign.spaceSm * 3 + _nameHeight(context);
+      AppDesign.space2xl +
+      AppDesign.spaceSm * 3 +
+      _nameHeight(context) +
+      _detailHeight(context);
 
   @override
   Widget build(BuildContext context) {
@@ -39,7 +51,10 @@ class ConsoleTile extends StatelessWidget {
     return Semantics(
       button: true,
       enabled: onTap != null,
-      label: [label, ?reason].join('. '),
+      label: [
+        [label, if (detail?.isNotEmpty == true) detail].join(': '),
+        ?reason,
+      ].join('. '),
       excludeSemantics: true,
       child: Material(
         type: MaterialType.transparency,
@@ -52,7 +67,10 @@ class ConsoleTile extends StatelessWidget {
               child: LayoutBuilder(
                 builder: (context, box) {
                   final room =
-                      box.maxHeight - AppDesign.spaceSm - _nameHeight(context);
+                      box.maxHeight -
+                      AppDesign.spaceSm -
+                      _nameHeight(context) -
+                      (detail == null ? 0 : _detailHeight(context));
                   return Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
@@ -76,6 +94,17 @@ class ConsoleTile extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      if (detail case final detail?)
+                        SizedBox(
+                          height: _detailHeight(context),
+                          child: ConsoleText(
+                            detail,
+                            role: ConsoleTextRole.caption,
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                     ],
                   );
                 },
