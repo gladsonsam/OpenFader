@@ -5,6 +5,7 @@
 //! means depends on the effect, which is in [`catalogue`]; [`wire`] converts the
 //! values. A write reads the effect again afterwards and fails if it changed.
 pub mod catalogue;
+mod units;
 pub mod wire;
 
 use crate::X32Driver;

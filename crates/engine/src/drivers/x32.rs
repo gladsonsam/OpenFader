@@ -473,9 +473,8 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
             for (position, name) in table.iter().enumerate() {
                 // Full documented catalogue: actual counts, names, wire
                 // types, ranges and options from the Effects Parameters
-                // tables (no raw-`parNN`-only rows). Units are absent from
-                // the doc, so none are advertised; tap targets are not
-                // documented either. Defaults are neutral UI midpoints
+                // tables (no raw-`parNN`-only rows). A unit is empty where
+                // it is not known; tap targets are not documented. Defaults are neutral UI midpoints
                 // (0.5 continuous, first option), never desk defaults.
                 let effect = xfx::catalogue::effect_by_code(name);
                 let count = effect
@@ -509,7 +508,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                         position: None,
                         id: format!("par{par:02}"),
                         label: info.label,
-                        unit: String::new(),
+                        unit: info.unit.into(),
                         min: info.min,
                         max: info.max,
                         default: if is_enum { 0.0 } else { 0.5 },
@@ -520,6 +519,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                         } else {
                             "lin".to_string()
                         },
+                        whole: false,
                     });
                 }
                 out.push(crate::protocol::FxTypeCaps {

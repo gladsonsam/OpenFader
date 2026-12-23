@@ -199,6 +199,7 @@ fn examples() -> Vec<(String, Value)> {
                             max: 100.0,
                             default: 1.0,
                             scale: "lin".to_string(),
+                            whole: false,
                         }],
                     }],
                     ..Default::default()

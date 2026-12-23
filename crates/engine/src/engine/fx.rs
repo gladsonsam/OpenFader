@@ -37,6 +37,7 @@ impl Engine {
                             max: p.max,
                             default: p.default,
                             scale: p.scale.to_string(),
+                            whole: false,
                         })
                         .collect(),
                 })

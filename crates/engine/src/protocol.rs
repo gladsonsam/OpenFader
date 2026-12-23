@@ -1179,6 +1179,9 @@ pub struct FxParamCaps {
     pub max: f32,
     pub default: f32,
     pub scale: String,
+    /// The mixer takes whole numbers only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
 }
 
 /// One `caps.fx` FX type row (R2).
