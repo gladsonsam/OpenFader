@@ -553,7 +553,10 @@ class _MixerStripState extends State<MixerStrip> {
       // the faders line up.
       final hasMute =
           isMaster ||
-          chIndex != null && controller.store.stripOffers(chIndex, 'mute');
+          chIndex != null &&
+              controller.store.stripOffers(chIndex, 'mute') &&
+              // A musician has no use for a mute that belongs to the channel.
+              (!personal || controller.store.surfaceMuteOffered(chIndex));
       final hasSolo =
           !personal &&
           (!isMaster || controller.store.showMasterSolo) &&
