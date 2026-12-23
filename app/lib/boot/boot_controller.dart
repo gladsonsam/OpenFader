@@ -12,8 +12,18 @@ import 'remote_host.dart';
 import '../core/timings.dart';
 import '../engine.dart';
 import '../ffi_engine.dart';
+import '../settings/prefs.dart';
+import '../shell/connection_store.dart';
+import '../shell/last_view.dart';
 import '../state/app_store.dart';
 import 'fake_sim_engine.dart';
+
+/// The connection to the last mixer, null when there is none to make, and the
+/// recorder that has seen all its frames.
+typedef OpenedMixer = ({
+  ShellConnectionStore? connection,
+  LastViewRecorder views,
+});
 
 class BootController extends ChangeNotifier {
   /// Saved settings are there once [settings] completes. The engine starts
@@ -49,6 +59,20 @@ class BootController extends ChangeNotifier {
   EngineApi? _api;
   AppStore? _store;
   bool _isRealEngine;
+  OpenedMixer? _opened;
+
+  /// What [start] has already asked for. The caller owns it from here on.
+  OpenedMixer? takeOpened() {
+    final opened = _opened;
+    _opened = null;
+    return opened;
+  }
+
+  void _dropOpened() {
+    final opened = takeOpened();
+    opened?.connection?.dispose();
+    opened?.views.dispose();
+  }
 
   // Index of the running step, or steps.length once done.
   int get step => _done ? steps.length : _step;
@@ -127,6 +151,16 @@ class BootController extends ChangeNotifier {
         throw StateError('Could not sync mixer state: ${store.transportError}');
       }
       store.setOnline(true);
+      // The engine inside this app takes the mixer to connect to before the app
+      // has read its offline one. A host first says what this device may do,
+      // and access limits are reported by the shell.
+      if (api is FfiEngine && PrefsService.instance.blockedAccess.isEmpty) {
+        final views = LastViewRecorder(store);
+        _opened = (connection: null, views: views);
+        final connection = await ShellConnectionStore.openLast(api, store);
+        _opened = (connection: connection, views: views);
+        if (_disposed) return;
+      }
       // One upfront drain paints strips on arrival instead of flashing one empty frame first.
       await store.pollMeters();
       // A mixer may be connected once the host has named its permissions.
@@ -151,6 +185,7 @@ class BootController extends ChangeNotifier {
     } catch (e) {
       if (!_disposed) _error = '$e';
     } finally {
+      if (pendingStore != null || _disposed) _dropOpened();
       pendingStore?.dispose();
       _running = false;
       // One terminal notify covers both outcomes after _running clears so Retry rebuilds.
@@ -163,6 +198,7 @@ class BootController extends ChangeNotifier {
     _disposed = true;
     // An in-flight start disposes its pending store once the awaited work ends.
     // A successful store has already been handed to AppShell by BootGate.
+    if (!_running) _dropOpened();
     super.dispose();
   }
 }
