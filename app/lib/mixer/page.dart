@@ -73,7 +73,7 @@ class MixerPage extends StatefulWidget {
 enum _Over { strips, panel, page, itsPage }
 
 class _MixerPageState extends State<MixerPage> {
-  late final ScrollController _scroll;
+  late final _StripScroll _scroll;
   /// Has the keyboard while no control of the page has it. The arrows then go
   /// to the selected strip.
   final _focus = FocusNode(debugLabel: 'Mixer keyboard', skipTraversal: true);
@@ -184,7 +184,7 @@ class _MixerPageState extends State<MixerPage> {
     super.initState();
     // Retain horizontal scroll across tab switches (channel home returns
     // to the same mixer state).
-    _scroll = ScrollController(
+    _scroll = _StripScroll(
       initialScrollOffset: widget.personalMix
           ? 0
           : widget.controller.scrollOffset,
@@ -664,7 +664,7 @@ class _MixerPageState extends State<MixerPage> {
   }) {
     final old = _ownPlace;
     _ownPlace = (order: order, pinned: pinned, width: width);
-    final position = _scroll.positions.singleOrNull;
+    final position = _scroll.positions.singleOrNull as _StripPosition?;
     if (old == null ||
         old.width != width ||
         old.pinned == pinned && listEquals(old.order, order) ||
@@ -682,7 +682,7 @@ class _MixerPageState extends State<MixerPage> {
       final most = order.length * width - (position.viewportDimension - pins);
       final next = position.pixels + (now - was) * width + pins;
       // The list is laid out after this, so nothing is seen to move.
-      position.correctPixels(next.clamp(0.0, math.max(0.0, most)).toDouble());
+      position.shiftTo(next.clamp(0.0, math.max(0.0, most)).toDouble());
       return;
     }
   }
@@ -1877,4 +1877,43 @@ class _StripGrid {
   /// Places before the list.
   int get before => pins.length + (mainLeft ? 1 : 0);
   int get count => pins.length + order.length + 1;
+}
+
+class _StripScroll extends ScrollController {
+  _StripScroll({super.initialScrollOffset, super.onAttach, super.onDetach});
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _StripPosition(
+    physics: physics,
+    context: context,
+    initialPixels: initialScrollOffset,
+    keepScrollOffset: keepScrollOffset,
+    oldPosition: oldPosition,
+  );
+}
+
+class _StripPosition extends ScrollPositionWithSingleContext {
+  _StripPosition({
+    required super.physics,
+    required super.context,
+    super.initialPixels,
+    super.keepScrollOffset,
+    super.oldPosition,
+  });
+
+  /// Goes along with strips that get another place, before they are laid out.
+  /// A list that still runs has its way from the old place, so it goes on from
+  /// here with the same speed.
+  void shiftTo(double pixels) {
+    correctPixels(pixels);
+    final run = activity;
+    if (run is! BallisticScrollActivity && run is! DrivenScrollActivity) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (identical(activity, run)) goBallistic(run!.velocity);
+    });
+  }
 }
