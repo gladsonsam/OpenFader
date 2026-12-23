@@ -280,88 +280,84 @@ class BarKey extends StatelessWidget {
       ?activity?.label,
       ?access?.label,
     ].join(', ');
-    // Nothing to clear is no question; what a mixer lacks is.
-    final tap = reason == null
-        ? action
-        : solo
-        ? null
-        : () {
-            showConsoleNotice(
-              context,
-              ConsoleNotice(reason, icon: Icons.block, problem: true),
-            );
-          };
-    if (tile) {
-      return ConsoleTile(
-        label: name,
-        reason: reason,
-        icon: BarItemIcon(item, on: on, color: on ? p.accent : null),
-        onTap: tap,
-      );
-    }
-    if (wide) {
-      return ConsoleKey(
-        label: name,
-        icon: null,
-        onPressed: tap,
-        unavailableReason: reason,
-        on: soloed || open || on,
-        // The open page is no more than a place.
-        outlined: open && !soloed && !on,
-        tone: solo ? ConsoleKeyTone.solo : ConsoleKeyTone.accent,
-        foreground: reason != null && !solo ? p.mutedText : null,
-        size: ConsoleDensity.of(context).largeTargets
-            ? ConsoleKeySize.regular
-            : ConsoleKeySize.compact,
-        expand: true,
-        horizontalPadding: AppDesign.spaceXs,
-      );
-    }
-    Widget icon = BarItemIcon.draw(
-      context,
-      item,
-      soloed
-          ? p.soloInk
-          : on
-          ? p.accent
-          : null,
-      on,
-    );
-    // The key itself dims when it cannot be tapped at all.
-    if (reason != null && tap != null) icon = ConsoleDimmed(child: icon);
-    if (access != null) {
-      icon = Badge(
-        backgroundColor: access.color,
-        smallSize: AppDesign.spaceSm,
-        alignment: AlignmentDirectional.topStart,
-        child: icon,
-      );
-    }
-    final key = ConsoleIconButton(
-      label: reason == null ? label : '$label. $reason',
-      selected: open || on,
-      filled: true,
-      onPressed: tap,
-      child: activity == null && !hiddenSolo
-          ? icon
-          : Badge(
-              backgroundColor: hiddenSolo ? p.soloMark : activity!.color,
-              smallSize: AppDesign.spaceSm,
-              child: icon,
+    return ConsoleReason(
+      // Nothing to clear is no question; what a mixer lacks is.
+      reason: solo ? null : reason,
+      builder: (context, say) {
+        final tap = reason == null ? action : say;
+        if (tile) {
+          return ConsoleTile(
+            label: name,
+            reason: reason,
+            icon: BarItemIcon(item, on: on, color: on ? p.accent : null),
+            onTap: tap,
+          );
+        }
+        if (wide) {
+          return ConsoleKey(
+            label: name,
+            icon: null,
+            onPressed: tap,
+            unavailableReason: reason,
+            on: soloed || open || on,
+            // The open page is no more than a place.
+            outlined: open && !soloed && !on,
+            tone: solo ? ConsoleKeyTone.solo : ConsoleKeyTone.accent,
+            foreground: reason != null && !solo ? p.mutedText : null,
+            size: ConsoleDensity.of(context).largeTargets
+                ? ConsoleKeySize.regular
+                : ConsoleKeySize.compact,
+            expand: true,
+            horizontalPadding: AppDesign.spaceXs,
+          );
+        }
+        Widget icon = BarItemIcon.draw(
+          context,
+          item,
+          soloed
+              ? p.soloInk
+              : on
+              ? p.accent
+              : null,
+          on,
+        );
+        // The key itself dims when it cannot be tapped at all.
+        if (reason != null && tap != null) icon = ConsoleDimmed(child: icon);
+        if (access != null) {
+          icon = Badge(
+            backgroundColor: access.color,
+            smallSize: AppDesign.spaceSm,
+            alignment: AlignmentDirectional.topStart,
+            child: icon,
+          );
+        }
+        final key = ConsoleIconButton(
+          label: reason == null ? label : '$label. $reason',
+          selected: open || on,
+          filled: true,
+          onPressed: tap,
+          child: activity == null && !hiddenSolo
+              ? icon
+              : Badge(
+                  backgroundColor: hiddenSolo ? p.soloMark : activity!.color,
+                  smallSize: AppDesign.spaceSm,
+                  child: icon,
+                ),
+        );
+        final steps = item == BarItem.tools ? actions.onSnapshotSteps : null;
+        if (steps == null) return key;
+        return MergeSemantics(
+          child: Semantics(
+            onLongPressHint: 'Step snapshots',
+            onLongPress: steps,
+            child: GestureDetector(
+              excludeFromSemantics: true,
+              onLongPress: steps,
+              child: key,
             ),
-    );
-    final steps = item == BarItem.tools ? actions.onSnapshotSteps : null;
-    if (steps == null) return key;
-    return MergeSemantics(
-      child: Semantics(
-        onLongPressHint: 'Step snapshots',
-        onLongPress: steps,
-        child: GestureDetector(
-          excludeFromSemantics: true,
-          onLongPress: steps,
-          child: key,
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
