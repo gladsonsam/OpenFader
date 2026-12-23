@@ -2463,14 +2463,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           context,
           _mixer,
           _navigateMixer,
-          locked: widget.store.locked,
+          lockAction: widget.store.lockAction,
           onLock: _toggleLock,
         );
     }
   }
 
   void _toggleLock() =>
-      widget.store.locked ? widget.store.cmdUnlock() : widget.store.cmdLock();
+      widget.store.locked && !widget.store.lockTakable
+      ? widget.store.cmdUnlock()
+      : widget.store.cmdLock();
 
   VoidCallback? Function(int) _openMeter() {
     final shown = {for (final lane in _mixer.meterLanes) lane.channel};

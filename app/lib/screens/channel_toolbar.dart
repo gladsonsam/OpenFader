@@ -263,7 +263,7 @@ class ChannelToolbar extends StatelessWidget {
                       PopupMenuItem(
                           value: onLock!,
                           child: Text(
-                              store.locked ? 'Unlock channel' : 'Lock channel',
+                              store.lockAction,
                               style: AppDesign.type(AppDesign.controlLabel))),
                   ]),
               ])),
