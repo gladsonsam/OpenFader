@@ -436,7 +436,10 @@ pub(crate) async fn state(
         return denied;
     }
     let result = tokio::time::timeout(WAIT, async {
-        let mut client = app.engine.attach(Some("Automation status".into())).await;
+        let mut client = app
+            .engine
+            .attach_to_read(Some("Automation status".into()))
+            .await;
         let _ = client
             .send_json(r#"{"cmd":"hello","binary_meters":false}"#)
             .await;
@@ -732,7 +735,9 @@ async fn execute_inner(
     let action = text(request, "action")?;
     let args = &request["args"];
     let made = made(request).unwrap_or_else(Instant::now);
-    let mut client = engine.attach(Some("Local automation".into())).await;
+    let mut client = engine
+        .attach_to_command(Some("Local automation".into()))
+        .await;
     let initial = drain(&mut client);
     let caps =
         frame(&initial, "caps").ok_or_else(|| anyhow::anyhow!("Capabilities unavailable"))?;
@@ -1040,16 +1045,8 @@ async fn execute_inner(
             }
             // The engine rejects a missing output relationship witness. Expose
             // the current provider descriptor and pass its exact witness along.
-            if let Some(relationships) = frame(&initial, "destination_controls")
-                .and_then(|f| f["output_relationships"].as_array())
-            {
-                if let Some(relationship) = relationships.iter().find(|r| {
-                    r["members"]
-                        .as_array()
-                        .is_some_and(|members| members.iter().any(|member| member == target))
-                }) {
-                    command["output_relationship"] = relationship.clone();
-                }
+            if let Some(relationship) = engine.output_relationship(target) {
+                command["output_relationship"] = json!(relationship);
             }
             command
         }
