@@ -568,57 +568,77 @@ class _EqTabState extends State<_EqTab> {
       widget.onFocus(eqFreqFocus(store, 0));
     }
 
+    final height = alone
+        ? _EqValueTile.heightOf(context)
+        : AppDesign.touchTarget;
+    final tile = _EqValueTile(
+        icon: const Icon(Icons.swap_horiz),
+        label: 'HPF frequency',
+        text: _hz(eq.hpfF),
+        unit: _hzUnit(eq.hpfF),
+        value: eq.hpfF,
+        min: range?.first ?? 0,
+        max: range?.last ?? 1,
+        color: color,
+        enabled: range != null,
+        unavailableReason: 'Not available now',
+        onFocus: () {
+          _pick(0);
+          widget.onFocus(eqFreqFocus(store, 0));
+        },
+        // A guarded edit waits for its readback: send it on release.
+        beginDrag: () {
+          if (frequency == null) return null;
+          double? last;
+          return (
+            move: (v) {
+              last = v;
+              return frequency == store.inputStageContext('hpf_freq');
+            },
+            finish: () {
+              if (last case final v?) setHpf(v);
+            },
+            cancel: () {},
+          );
+        },
+        onChanged: setHpf);
+    final power = ConsoleKey(
+        section: true,
+        height: height,
+        horizontalPadding: 0,
+        label: 'HPF',
+        glyph: const Icon(Icons.power_settings_new,
+            size: AppDesign.iconSize),
+        toggle: true,
+        on: eq.hpfOn,
+        onColor: color,
+        unavailableReason: 'High-pass switch is read only',
+        onPressed: store.supports('hpf_on')
+            ? () {
+                if (bypass == store.inputStageContext('hpf_on')) {
+                  store.setEqBandOn(0, !eq.hpfOn);
+                }
+              }
+            : null);
+    // The switch closes the row, one key wide.
+    Widget switched(Widget first) => SizedBox(
+        height: height,
+        child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: first),
+              ColoredBox(
+                  color: ConsolePalette.of(context).line,
+                  child: const SizedBox(width: 1)),
+              SizedBox(width: AppDesign.touchTarget, child: power),
+            ]));
+    if (alone) return [switched(tile)];
+    // Beside the bands the row is too narrow for both.
     return [
-              if (!alone) _header('HPF', color),
-              // Line the frequency up with that of the bands.
-              if (!alone && _shapeRows > 0) _noShapes(_shapeRows),
-              _EqValueTile(
-                  icon: const Icon(Icons.swap_horiz),
-                  label: 'HPF frequency',
-                  text: _hz(eq.hpfF),
-                  unit: _hzUnit(eq.hpfF),
-                  value: eq.hpfF,
-                  min: range?.first ?? 0,
-                  max: range?.last ?? 1,
-                  color: color,
-                  enabled: range != null,
-                  unavailableReason: 'Not available now',
-                  onFocus: () {
-                    _pick(0);
-                    widget.onFocus(eqFreqFocus(store, 0));
-                  },
-                  // A guarded edit waits for its readback: send it on release.
-                  beginDrag: () {
-                    if (frequency == null) return null;
-                    double? last;
-                    return (
-                      move: (v) {
-                        last = v;
-                        return frequency == store.inputStageContext('hpf_freq');
-                      },
-                      finish: () {
-                        if (last case final v?) setHpf(v);
-                      },
-                      cancel: () {},
-                    );
-                  },
-                  onChanged: setHpf),
-              ConsoleKey(
-                  section: true,
-                  label: 'HPF',
-                  glyph: const Icon(Icons.power_settings_new,
-                      size: AppDesign.iconSize),
-                  toggle: true,
-                  on: eq.hpfOn,
-                  onColor: color,
-                  unavailableReason: 'High-pass switch is read only',
-                  onPressed: store.supports('hpf_on')
-                      ? () {
-                          if (bypass == store.inputStageContext('hpf_on')) {
-                            store.setEqBandOn(0, !eq.hpfOn);
-                          }
-                        }
-                      : null),
+      switched(_header('HPF', color, on: eq.hpfOn)),
+      // Line the frequency up with that of the bands.
+      if (_shapeRows > 0) _noShapes(_shapeRows),
+      tile,
     ];
   }
 
@@ -816,7 +836,6 @@ class _EqTabState extends State<_EqTab> {
                       leaf: 'hpf_slope',
                       label: 'Low cut slope',
                       fallback: '–',
-                      compact: true,
                       onChanged: (value) =>
                           store.cmdParam('hpf_slope', value)),
             if (store.paramApplies('provider:hcf_on')) ...[
@@ -832,7 +851,6 @@ class _EqTabState extends State<_EqTab> {
                   leaf: 'provider:hcf_slope',
                   label: 'High cut slope',
                   fallback: '–',
-                  compact: true,
                   onChanged: (value) =>
                       store.cmdParam('provider:hcf_slope', value)),
             ],
@@ -844,7 +862,6 @@ class _EqTabState extends State<_EqTab> {
                         leaf: 'provider:filter_model',
                         label: 'Tool filter',
                         fallback: '–',
-                        compact: true,
                         onChanged: (value) =>
                             store.cmdParam('provider:filter_model', value))),
                 const SizedBox(width: AppDesign.spaceSm),

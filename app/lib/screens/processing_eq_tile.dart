@@ -63,6 +63,11 @@ class _EqValueTile extends StatefulWidget {
       this.unavailableReason,
       this.resetValue,
       this.onFocus});
+  static double heightOf(BuildContext context) =>
+      ConsoleDensity.of(context).largeTargets
+          ? AppDesign.readoutHeight
+          : AppDesign.touchTarget;
+
   @override
   State<_EqValueTile> createState() => _EqValueTileState();
 }
@@ -87,9 +92,6 @@ class _EqValueTileState extends State<_EqValueTile> {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final height = ConsoleDensity.of(context).largeTargets
-        ? AppDesign.readoutHeight
-        : AppDesign.touchTarget;
     final scale = _TileScale(widget.min, widget.max);
     final v = _drag ?? widget.value;
     final enabled = widget.enabled;
@@ -154,7 +156,7 @@ class _EqValueTileState extends State<_EqValueTile> {
                 child: Opacity(
                     opacity: enabled ? 1 : .4,
                     child: SizedBox(
-                        height: math.max(height, AppDesign.touchTarget),
+                        height: _EqValueTile.heightOf(context),
                         child: Stack(children: [
                                   Positioned.fill(
                                       child: CustomPaint(

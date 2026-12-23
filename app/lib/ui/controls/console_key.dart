@@ -263,9 +263,8 @@ class ConsoleKey extends StatelessWidget {
             )
           : RubberKeySkin.off(p, text: foreground);
     }
-    final visual = section
-        ? ConsoleSectionRow.heightOf(context)
-        : height ?? size.height;
+    final visual =
+        height ?? (section ? ConsoleSectionRow.heightOf(context) : size.height);
     if (section && !on) {
       skin = RubberKeySkin(
         fill: p.well,
