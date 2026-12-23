@@ -278,20 +278,33 @@ class _OutputGeqBankState extends State<OutputGeqBank> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (scrollable) ...[
-                GestureDetector(
-                  onTapUp: (details) => reveal(details.localPosition.dx),
-                  onHorizontalDragUpdate: (details) =>
-                      reveal(details.localPosition.dx),
-                  child: SizedBox(
-                    height: AppDesign.controlHeight,
-                    child: CustomPaint(
-                      painter: _Overview(
-                        bands,
-                        palette.display,
-                        _scroll,
-                        total,
-                        _active?.band.id,
-                        _active?.shown,
+                ConsoleScrollMap(
+                  label: 'Shown bands',
+                  controller: _scroll,
+                  view: box.maxWidth,
+                  total: total,
+                  text: (from, to) {
+                    final last = bands.length - 1;
+                    final first = (from * bands.length).round().clamp(0, last);
+                    final end = (to * bands.length).round() - 1;
+                    return '${bands[first].label} to '
+                        '${bands[end.clamp(first, last)].label}';
+                  },
+                  child: GestureDetector(
+                    onTapUp: (details) => reveal(details.localPosition.dx),
+                    onHorizontalDragUpdate: (details) =>
+                        reveal(details.localPosition.dx),
+                    child: SizedBox(
+                      height: AppDesign.controlHeight,
+                      child: CustomPaint(
+                        painter: _Overview(
+                          bands,
+                          palette.display,
+                          _scroll,
+                          total,
+                          _active?.band.id,
+                          _active?.shown,
+                        ),
                       ),
                     ),
                   ),

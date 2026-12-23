@@ -1293,10 +1293,14 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                       final offset = _horizontal.hasClients
                           ? _horizontal.offset
                           : 0.0;
-                      void move(double x, double overviewWidth) {
+                      void free() {
                         if (_followRecording) {
                           setState(() => _followRecording = false);
                         }
+                      }
+
+                      void move(double x, double overviewWidth) {
+                        free();
                         if (_horizontal.hasClients) {
                           _horizontal.jumpTo(
                             (x / math.max(1, overviewWidth) * total - view / 2)
@@ -1333,7 +1337,15 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                       return Padding(
                         padding: AppDesign.panelPadding,
                         child: LayoutBuilder(
-                          builder: (context, overviewBox) => ExcludeSemantics(
+                          builder: (context, overviewBox) => ConsoleScrollMap(
+                            label: 'Shown part',
+                            controller: _horizontal,
+                            view: view,
+                            total: total,
+                            text: (from, to) =>
+                                '${_clock(from * frames / rate)} to '
+                                '${_clock(to * frames / rate)}',
+                            onMove: free,
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
                               onTapDown: (d) => move(
