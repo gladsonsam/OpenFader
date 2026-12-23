@@ -26,11 +26,9 @@ class RecorderClockWell extends StatelessWidget {
     this.hero = false,
     this.danger = false,
     this.dim = false,
-    this.semanticLabel,
   });
   final String text;
   final bool hero, danger, dim;
-  final String? semanticLabel;
 
   static bool shortWindow(BuildContext context) =>
       MediaQuery.sizeOf(context).height < _shortWindowHeight;
@@ -53,7 +51,7 @@ class RecorderClockWell extends StatelessWidget {
         ? p.textSubtle
         : p.text;
     return Semantics(
-      label: semanticLabel ?? 'Time $text',
+      label: 'Time $text',
       excludeSemantics: true,
       child: Container(
         height: heightOf(context, hero),

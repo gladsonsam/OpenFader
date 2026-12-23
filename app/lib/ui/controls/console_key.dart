@@ -420,8 +420,6 @@ class ConsoleIconKey extends StatelessWidget {
   final IconData icon;
   final VoidCallback? onPressed;
   final Color? foreground;
-  final bool on;
-  final ConsoleKeyTone tone;
   final String? unavailableReason;
 
   /// Of its row, where that is not one touch target high.
@@ -433,8 +431,6 @@ class ConsoleIconKey extends StatelessWidget {
     required this.icon,
     required this.onPressed,
     this.foreground,
-    this.on = false,
-    this.tone = ConsoleKeyTone.neutral,
     this.unavailableReason,
   });
 
@@ -446,8 +442,6 @@ class ConsoleIconKey extends StatelessWidget {
     height: height,
     horizontalPadding: 0,
     foreground: foreground,
-    on: on,
-    tone: tone,
     onPressed: onPressed,
     unavailableReason: unavailableReason,
     glyph: Icon(icon, size: AppDesign.iconSize),

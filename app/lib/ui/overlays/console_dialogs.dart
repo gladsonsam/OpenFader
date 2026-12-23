@@ -110,9 +110,6 @@ class ConsolePanelTitle extends StatelessWidget {
   /// A key before the title, such as one that goes back.
   final Widget? leading;
 
-  /// Keys before the last one.
-  final List<Widget> actions;
-
   /// The last key. Closes the dialog when null.
   final Widget? end;
 
@@ -127,7 +124,6 @@ class ConsolePanelTitle extends StatelessWidget {
     super.key,
     this.child,
     this.leading,
-    this.actions = const [],
     this.end,
     this.endAir = AppDesign.keyAir,
     this.busy = false,
@@ -161,7 +157,6 @@ class ConsolePanelTitle extends StatelessWidget {
                       ),
                     ),
               ),
-              ...actions,
               end ??
                   ConsoleIconButton(
                     label: 'Close',
@@ -228,38 +223,8 @@ class ConsolePanelNote extends StatelessWidget {
   );
 }
 
-/// A panel whose parts stand on surfaces of their own under one [title]. One
-/// of the [children] is [Expanded] and gives way where the panel is lower.
-class ConsolePanelBody extends StatelessWidget {
-  final Widget title;
-  final List<Widget> children;
-  const ConsolePanelBody({
-    super.key,
-    required this.title,
-    required this.children,
-  });
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      title,
-      Expanded(
-        child: Padding(
-          padding: AppDesign.panelPadding.copyWith(top: 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: AppDesign.spaceMd,
-            children: children,
-          ),
-        ),
-      ),
-    ],
-  );
-}
-
-/// A long list on its surface in a [ConsolePanelBody], with an arrow while
-/// there is more of it.
+/// A long list on its surface in a column, with an arrow while there is more
+/// of it.
 class ConsolePanelList extends StatelessWidget {
   final int itemCount;
   final IndexedWidgetBuilder itemBuilder;
@@ -294,15 +259,11 @@ class ConsolePanelList extends StatelessWidget {
 /// it, then [sections] from edge to edge. A list among them is [Flexible].
 class ConsolePanelDialog extends StatelessWidget {
   final String title;
-
-  /// In place of the plain title.
-  final Widget? header;
   final List<Widget> sections;
   final double maxWidth;
   const ConsolePanelDialog({
     super.key,
     required this.title,
-    this.header,
     required this.sections,
     this.maxWidth = AppDesign.dialogMaxWidth,
   });
@@ -312,7 +273,7 @@ class ConsolePanelDialog extends StatelessWidget {
     title: title,
     maxWidth: maxWidth,
     child: ConsoleSections(
-      children: [header ?? ConsolePanelTitle(title), ...sections],
+      children: [ConsolePanelTitle(title), ...sections],
     ),
   );
 }
@@ -664,7 +625,6 @@ Future<String?> showConsoleTextInput(
   String initialValue = '',
   String? fieldLabel,
   String? hintText,
-  TextInputType? keyboardType,
   int? maxLength,
   String? Function(String value)? validate,
   bool typeOver = false,
@@ -676,7 +636,6 @@ Future<String?> showConsoleTextInput(
     initialValue: initialValue,
     fieldLabel: fieldLabel,
     hintText: hintText,
-    keyboardType: keyboardType,
     maxLength: maxLength,
     validate: validate,
     typeOver: typeOver,
@@ -686,7 +645,6 @@ Future<String?> showConsoleTextInput(
 class _TextInputDialog extends StatefulWidget {
   final String title, confirmLabel, initialValue;
   final String? fieldLabel, hintText;
-  final TextInputType? keyboardType;
   final int? maxLength;
   final String? Function(String value)? validate;
   final bool typeOver;
@@ -696,7 +654,6 @@ class _TextInputDialog extends StatefulWidget {
     required this.initialValue,
     this.fieldLabel,
     this.hintText,
-    this.keyboardType,
     this.maxLength,
     this.validate,
     required this.typeOver,
@@ -746,7 +703,6 @@ class _TextInputDialogState extends State<_TextInputDialog> {
         controller: controller,
         autofocus: true,
         maxLength: widget.maxLength,
-        keyboardType: widget.keyboardType,
         decoration: InputDecoration(
           labelText: widget.fieldLabel,
           hintText: widget.hintText,

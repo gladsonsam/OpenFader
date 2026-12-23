@@ -428,10 +428,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       shrinkWrap: true,
       padding: EdgeInsets.zero,
       itemCount: count,
-      separatorBuilder: (context, _) => ColoredBox(
-        color: ConsolePalette.of(context).line,
-        child: const SizedBox(height: 1),
-      ),
+      separatorBuilder: (context, _) => const ConsoleSectionLine(),
       itemBuilder: (_, index) => row(index),
     ),
   );
@@ -1030,52 +1027,41 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                       ),
                       if (store.canClear ||
                           store.routingControls.isNotEmpty) ...[
-                        ColoredBox(
-                          color: p.line,
-                          child: const SizedBox(height: 1),
-                        ),
-                        Padding(
-                          padding: AppDesign.panelPadding,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            spacing: AppDesign.spaceSm,
-                            children: [
-                              for (final control in store.routingControls)
-                                if (!control.readOnly)
-                                  ConsoleChoiceRow(
-                                    label: control.label,
-                                    value: control.valueLabel ?? '–',
-                                    onTap:
-                                        valid &&
-                                            control.value != null &&
-                                            store.routingControlIsCurrent(
-                                              control,
-                                            )
-                                        ? () => Navigator.pop(
-                                            sheetContext,
+                        const ConsoleSectionLine(),
+                        ConsoleSectionBody(
+                          children: [
+                            for (final control in store.routingControls)
+                              if (!control.readOnly)
+                                ConsoleChoiceRow(
+                                  label: control.label,
+                                  value: control.valueLabel ?? '–',
+                                  onTap:
+                                      valid &&
+                                          control.value != null &&
+                                          store.routingControlIsCurrent(
                                             control,
                                           )
-                                        : null,
-                                  ),
-                              if (store.canClear)
-                                ConsoleKey(
-                                  expand: true,
-                                  icon: Icons.link_off,
-                                  onPressed: valid
                                       ? () => Navigator.pop(
                                           sheetContext,
-                                          _SourceAction.unpatch,
+                                          control,
                                         )
                                       : null,
-                                  label: 'Unpatch',
                                 ),
-                            ],
-                          ),
+                            if (store.canClear)
+                              ConsoleKey(
+                                expand: true,
+                                icon: Icons.link_off,
+                                onPressed: valid
+                                    ? () => Navigator.pop(
+                                        sheetContext,
+                                        _SourceAction.unpatch,
+                                      )
+                                    : null,
+                                label: 'Unpatch',
+                              ),
+                          ],
                         ),
-                        ColoredBox(
-                          color: p.line,
-                          child: const SizedBox(height: 1),
-                        ),
+                        const ConsoleSectionLine(),
                       ],
                       if (!valid)
                         const Padding(

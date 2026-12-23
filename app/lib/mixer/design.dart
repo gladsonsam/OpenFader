@@ -3,9 +3,6 @@ import '../palette.dart';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_svg/flutter_svg.dart';
-import 'package:vector_graphics/vector_graphics_compat.dart'
-    show RenderingStrategy;
 
 import '../u4law.dart';
 
@@ -62,47 +59,6 @@ abstract final class MixerFaderScale {
   }
 }
 
-class MixerArtwork extends StatelessWidget {
-  final String name;
-  final double width, height;
-  final BoxFit fit;
-  const MixerArtwork(
-    this.name, {
-    super.key,
-    this.width = 28,
-    this.height = 28,
-    this.fit = BoxFit.contain,
-  });
-  @override
-  Widget build(BuildContext context) {
-    final (w, h) = name.startsWith('instrument_')
-        ? (120.0, 120.0)
-        : name == 'connection'
-        ? (60.0, 70.0)
-        : (60.0, 60.0);
-    return SizedBox(
-      width: width,
-      height: height,
-      child: FittedBox(
-        fit: fit,
-        child: SvgPicture.asset(
-          renderingStrategy: RenderingStrategy.raster,
-          'assets/mixer/$name.svg',
-          width: w,
-          height: h,
-          colorMapper: _ArtworkColors(ConsolePalette.of(context)),
-          colorFilter: name == 'connection'
-              ? ColorFilter.mode(
-                  ConsolePalette.of(context).mutedText,
-                  BlendMode.srcIn,
-                )
-              : null,
-        ),
-      ),
-    );
-  }
-}
-
 void mixerBox(
   Canvas c,
   Rect rect,
@@ -131,7 +87,6 @@ void mixerText(
   double size, {
   required Color color,
   FontWeight weight = FontWeight.w400,
-  double? width,
 }) {
   final p = TextPainter(
     text: TextSpan(
@@ -146,7 +101,7 @@ void mixerText(
     textDirection: TextDirection.ltr,
     textAlign: TextAlign.left,
     maxLines: 1,
-  )..layout(minWidth: width ?? 0, maxWidth: width ?? double.infinity);
+  )..layout();
   p.paint(c, offset);
 }
 
@@ -161,28 +116,3 @@ TextStyle mixerType(
   weight: ConsolePalette.of(context).weight(weight),
 );
 
-/// Brand assets are loaded separately and never pass through this mapper.
-class _ArtworkColors extends ColorMapper {
-  final ConsolePalette palette;
-  const _ArtworkColors(this.palette);
-  @override
-  Color substitute(
-    String? id,
-    String elementName,
-    String attributeName,
-    Color color,
-  ) => switch (color.toARGB32()) {
-    0xff233306 => palette.eqBg,
-    0xff969d88 => palette.panFill,
-    0xff526c1b => palette.greenBack,
-    0xffeef2e9 || 0xfff1f3e9 => palette.text,
-    0xffb5b5b5 => palette.mutedText,
-    0xff222222 => palette.background,
-    _ => color,
-  };
-  @override
-  bool operator ==(Object other) =>
-      other is _ArtworkColors && other.palette == palette;
-  @override
-  int get hashCode => palette.hashCode;
-}

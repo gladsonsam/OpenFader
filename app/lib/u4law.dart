@@ -73,17 +73,6 @@ double faderFromDrag(double start, double dyPx, double trackH, bool fine) {
   return clamp01(start + (dyPx / h) * (fine ? 0.25 : 1.0));
 }
 
-/// Port of the pan branch of move(): horizontal drag -> -1..1, snap to 0.
-double panFromDrag(double start, double dxPx, double trackW, bool fine) {
-  final w = math.max(1.0, trackW);
-  var v = (start + (dxPx / w) * 2 * (fine ? 0.25 : 1.0)).clamp(-1.0, 1.0);
-  if (v.abs() < 0.03) v = 0;
-  return (v * 100).round() / 100;
-}
-
-/// Pan marker geometry (signalGeometry.ts): left = 50 + pan * 44 (percent).
-double panMarkerLeft(double pan) => 50 + pan * 44;
-
 /// Fader scale marks: pct = pos * 100.
 const List<({double pct, String label})> scaleMarks = [
   (pct: 100, label: '10'),
@@ -96,27 +85,3 @@ const List<({double pct, String label})> scaleMarks = [
   (pct: 12.5, label: '-50'),
 ];
 
-/// Strip-variant fader anatomy (signalGeometry.ts `strip` branch).
-abstract final class StripFaderGeo {
-  /// Insets of the track inside the fader area (below the readout).
-  static const insetT = 26.0;
-  static const insetB = 28.0;
-
-  /// Cap size (strip variant 36x50) + grip insets.
-  static const capW = 36.0;
-  static const capH = 50.0;
-  static const gripLR = 4.0;
-  static const gripTB = 5.0;
-  static const gripH = 14.0;
-
-  /// Readout strip above the track.
-  static const readH = 15.0;
-  static const readFont = 12.0;
-
-  /// Grab pad around the cap (pad = 8).
-  static const grabPad = 8.0;
-
-  /// Direction-lock slop (10px vertical, 12px horizontal).
-  static const lockV = 10.0;
-  static const lockH = 12.0;
-}

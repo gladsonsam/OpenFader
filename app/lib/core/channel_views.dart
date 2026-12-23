@@ -435,42 +435,6 @@ List<double>? canonicalSimDspRange(String leaf) {
   };
 }
 
-/// EQ drag math port (eq.ts eqParamFromDrag).
-double eqParamFromDrag(
-  String param,
-  int band,
-  double start,
-  double dyPx,
-  bool fine, {
-  required List<double> range,
-}) {
-  final dy = dyPx * (fine ? 0.25 : 1.0);
-  final lo = range.first;
-  final hi = range.last;
-  double clamp(double v) => v < lo ? lo : (v > hi ? hi : v);
-  if (param == 'f') return clamp(start * math.pow(2, dy / 30).toDouble());
-  if (param == 'g') return clamp((clamp(start + dy * 0.1) * 10).round() / 10);
-  return clamp(
-      (clamp(start * math.pow(2, dy / 60).toDouble()) * 100).round() / 100);
-}
-
-/// Graph-node drag port (eq.ts eqNodeFromPos): unit plot pos -> freq/gain.
-({double f, double g}) eqNodeFromPos(double x, double y) {
-  final cx = x.clamp(0.0, 1.0);
-  final cy = y.clamp(0.0, 1.0);
-  return (
-    f: 20 * math.pow(1000, cx).toDouble(),
-    g: ((15 - 30 * cy) * 10).round() / 10
-  );
-}
-
-/// Spec-knob drag port (inputDyn.ts specFromDrag): normalised drag -> value.
-double specFromDrag(
-    double min, double max, double startN, double dyPx, bool fine) {
-  final n = (startN + dyPx / 180 * (fine ? 0.25 : 1.0)).clamp(0.0, 1.0);
-  return min + (max - min) * n;
-}
-
 /// Independently selected display model; never the mixer's sample rate.
 enum EqCutModel { unavailable, xairButterworth96k }
 
@@ -547,8 +511,6 @@ class EqBandVm {
       cutModel == EqCutModel.xairButterworth96k &&
       (type == EqFilterShape.lowCut.value ||
           type == EqFilterShape.highCut.value);
-
-  double get graphGain => fixedCut ? 0 : g;
 
   const EqBandVm({
     required this.band,
@@ -1230,7 +1192,6 @@ class ChannelSourceVm {
   final int? selected; // DL32S: 0 = A, 1 = B.
   final int? usbReturn; // XR18 USB return channel; not an A/B selector.
   final String srcName;
-  final String srcGroup;
   final double levelDb;
 
   const ChannelSourceVm({
@@ -1239,7 +1200,6 @@ class ChannelSourceVm {
     this.selected,
     this.usbReturn,
     this.srcName = '-',
-    this.srcGroup = '',
     this.levelDb = -90,
   });
 }

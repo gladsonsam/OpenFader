@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../design.dart';
 import '../../palette.dart';
 import '../density.dart';
+import '../text/console_text.dart';
 
 /// One surface for controls that belong together, like the panel of a strip:
 /// flat sections from edge to edge with a hairline between them, instead of a
@@ -51,6 +52,48 @@ class ConsoleSections extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The inside of one section: controls under each other, clear of its edges.
+class ConsoleSectionBody extends StatelessWidget {
+  final List<Widget> children;
+  const ConsoleSectionBody({super.key, required this.children});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: AppDesign.panelPadding,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceSm,
+      children: children,
+    ),
+  );
+}
+
+/// The name at the left of a [ConsoleSectionRow], for the control behind it.
+class ConsoleSectionLabel extends StatelessWidget {
+  final String label;
+  final double width;
+  const ConsoleSectionLabel(
+    this.label, {
+    super.key,
+    this.width = AppDesign.touchTarget * 2,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: width,
+    padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+    alignment: Alignment.centerLeft,
+    child: ExcludeSemantics(
+      child: ConsoleText(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    ),
+  );
 }
 
 /// The hairline between two sections or two rows of a list in one.
@@ -128,79 +171,3 @@ class ConsoleSectionRow extends StatelessWidget {
   );
 }
 
-/// Equal cells in one section, with hairlines between them. The lines lie over
-/// the cells, so a grid is exactly as tall as its rows.
-class ConsoleSectionGrid extends StatelessWidget {
-  final int columns;
-
-  /// Of each row.
-  final double height;
-
-  /// The last row shares the whole width when it has fewer cells.
-  final bool fill;
-  final List<Widget> children;
-  const ConsoleSectionGrid({
-    super.key,
-    required this.columns,
-    required this.height,
-    this.fill = false,
-    required this.children,
-  });
-
-  /// As many columns as it takes to keep a cell no wider than [widest].
-  static int columnsFor(double width, double widest) =>
-      (width / widest).ceil().clamp(1, 99);
-
-  @override
-  Widget build(BuildContext context) {
-    final line = BorderSide(color: ConsolePalette.of(context).line);
-    // Fewer cells than columns share the whole width.
-    final across = children.length.clamp(1, columns);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var row = 0; row < children.length; row += across)
-          SizedBox(
-            height: height,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (
-                  var i = row;
-                  i < row + across && (!fill || i < children.length);
-                  i++
-                )
-                  Expanded(
-                    child: i < children.length
-                        ? DecoratedBox(
-                            position: DecorationPosition.foreground,
-                            decoration: BoxDecoration(
-                              border: Border(
-                                top: row > 0 ? line : BorderSide.none,
-                                left: i > row ? line : BorderSide.none,
-                                // Closes the last row against empty places.
-                                right:
-                                    !fill &&
-                                        i == children.length - 1 &&
-                                        i < row + across - 1
-                                    ? line
-                                    : BorderSide.none,
-                              ),
-                            ),
-                            child: children[i],
-                          )
-                        : DecoratedBox(
-                            decoration: BoxDecoration(
-                              border: Border(
-                                top: row > 0 ? line : BorderSide.none,
-                              ),
-                            ),
-                          ),
-                  ),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
-}

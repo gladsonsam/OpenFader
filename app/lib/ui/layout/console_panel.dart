@@ -6,19 +6,17 @@ import '../../palette.dart';
 class ConsolePanel extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
-  final Color? color;
   const ConsolePanel(
       {super.key,
       required this.child,
-      this.padding = AppDesign.panelPadding,
-      this.color});
+      this.padding = AppDesign.panelPadding});
 
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     return Material(
         animationDuration: Duration.zero,
-        color: color ?? palette.panel,
+        color: palette.panel,
         shape: RoundedRectangleBorder(
             borderRadius: AppDesign.radius,
             side: BorderSide(color: palette.linePanel)),

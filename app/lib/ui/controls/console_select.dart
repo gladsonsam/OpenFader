@@ -5,7 +5,7 @@ import '../text/console_shrink.dart';
 import '../../palette.dart';
 import '../layout/console_edges.dart';
 import '../layout/console_sections.dart';
-import '../text/console_text.dart';
+import '../text/console_row_name.dart';
 import 'console_key.dart';
 
 /// The arrow of everything that opens a list of choices, in the ink of the key
@@ -25,18 +25,14 @@ class ConsoleSelectArrow extends StatelessWidget {
 class ConsoleSelectFace extends StatelessWidget {
   final String text;
 
-  /// Before the text, such as a small picture of the choice.
-  final Widget? leading;
-
   /// Before the arrow.
   final Widget? mark;
-  const ConsoleSelectFace(this.text, {super.key, this.leading, this.mark});
+  const ConsoleSelectFace(this.text, {super.key, this.mark});
 
   @override
   Widget build(BuildContext context) => Row(
     spacing: AppDesign.spaceSm,
     children: [
-      ?leading,
       Expanded(
         child: Align(
           alignment: Alignment.centerLeft,
@@ -180,17 +176,7 @@ class ConsoleSelectRow<T> extends StatelessWidget {
       : Row(
           spacing: AppDesign.spaceSm,
           children: [
-            SizedBox(
-              width: AppDesign.inlineLabelWidth,
-              child: ExcludeSemantics(
-                child: ConsoleText(
-                  label,
-                  tone: ConsoleTextTone.muted,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
+            ConsoleRowName(label, width: AppDesign.inlineLabelWidth),
             Expanded(child: _select()),
             ?end,
           ],
@@ -208,18 +194,7 @@ class ConsoleSelectRow<T> extends StatelessWidget {
 
   Widget _row() => ConsoleSectionRow(
     children: [
-      Container(
-        width: labelWidth,
-        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-        alignment: Alignment.centerLeft,
-        child: ExcludeSemantics(
-          child: ConsoleText(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ),
+      ConsoleSectionLabel(label, width: labelWidth),
       Expanded(child: _select()),
       ?end,
     ],

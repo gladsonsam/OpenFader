@@ -87,14 +87,7 @@ class _ValueRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(children: [
-        SizedBox(
-            width: AppDesign.inlineLabelWidth,
-            child: ExcludeSemantics(
-                child: ConsoleText(label,
-                    role: ConsoleTextRole.body,
-                    tone: ConsoleTextTone.muted,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis))),
+        ConsoleRowName(label, width: AppDesign.inlineLabelWidth),
         const SizedBox(width: AppDesign.spaceSm),
         Expanded(child: child),
       ]);

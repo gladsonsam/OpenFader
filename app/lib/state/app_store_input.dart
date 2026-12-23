@@ -487,8 +487,6 @@ mixin _AppStoreInput on _AppStoreContext {
   bool? get preampPhantomAvailable =>
       _activePreampState?['phantom_available'] as bool?;
   @override
-  String? get preampGainReason => _preampReason('gain_reason');
-  @override
   String? get preampPhantomReason => _preampReason('phantom_reason');
 
   String? _preampReason(String key) {

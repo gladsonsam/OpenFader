@@ -92,7 +92,6 @@ abstract class MixerProviderPolicy {
           String field) =>
       null;
   bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => false;
-  String get channelSpectrumUnavailableReason => 'No analyzer data for this channel.';
   bool get masterChannelProcessing => false;
   OutputEqSelector? outputEqSelector(
       Iterable<DestinationControlVm> controls) => null;
@@ -378,9 +377,6 @@ class X32ProviderPolicy extends MixerProviderPolicy {
 
 class Dl32sProviderPolicy extends MixerProviderPolicy {
   const Dl32sProviderPolicy();
-  @override
-  String get channelSpectrumUnavailableReason =>
-      'The analyzer waits for this channel.';
   @override
   bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => true;
   @override

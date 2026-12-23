@@ -82,7 +82,7 @@ class _CompactChoicePickerState<T> extends State<CompactChoicePicker<T>> {
                 padding: EdgeInsets.zero,
                 itemCount: choices.length,
                 separatorBuilder: (_, _) =>
-                    ColoredBox(color: p.line, child: const SizedBox(height: 1)),
+                    const ConsoleSectionLine(),
                 itemBuilder: (context, index) => _row(context, choices[index]),
               ),
             ),
@@ -113,7 +113,7 @@ class _CompactChoicePickerState<T> extends State<CompactChoicePicker<T>> {
       children: [
         if (search != null) ...[
           search,
-          ColoredBox(color: p.line, child: const SizedBox(height: 1)),
+          const ConsoleSectionLine(),
         ],
         Flexible(child: list),
       ],

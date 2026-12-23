@@ -11,33 +11,6 @@ part 'local_group_editor.dart';
 part 'local_group_levels.dart';
 part 'local_group_thresholds.dart';
 
-/// The surface that takes the rest of the height of the panel.
-class _GroupList extends StatelessWidget {
-  final int count;
-  final IndexedWidgetBuilder row;
-  const _GroupList({required this.count, required this.row});
-
-  @override
-  Widget build(BuildContext context) => Expanded(
-    child: ConsoleSections(
-      children: [
-        Expanded(
-          child: ConsoleMoreBelow(
-            surface: ConsolePalette.of(context).well,
-            child: ListView.separated(
-              padding: EdgeInsets.zero,
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              itemCount: count,
-              separatorBuilder: (_, _) => const ConsoleSectionLine(),
-              itemBuilder: row,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
 /// One short text on a surface of its own.
 class _GroupNote extends StatelessWidget {
   final String text;
@@ -273,48 +246,42 @@ class _InputGroupsState extends State<_InputGroups> {
         store.processorGroups.unavailable(menu, target.strips) == null;
     return ConsoleSections(
       children: [
-        Padding(
-          padding: AppDesign.panelPadding,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: AppDesign.spaceSm,
-            children: [
-              Builder(
-                builder: (anchor) => ConsoleChoiceRow(
-                  label: 'Group',
-                  value: target.name,
-                  onTap: canEdit ? () => _choose(anchor, target) : null,
+        ConsoleSectionBody(
+          children: [
+            Builder(
+              builder: (anchor) => ConsoleChoiceRow(
+                label: 'Group',
+                value: target.name,
+                onTap: canEdit ? () => _choose(anchor, target) : null,
+              ),
+            ),
+            ConsoleKeys(
+              leastWidth: AppDesign.touchTarget * 2,
+              children: [
+                ConsoleKey(
+                  expand: true,
+                  label: 'Edit',
+                  semanticLabel: 'Edit group',
+                  onPressed: canEdit ? () => _edit(target) : null,
                 ),
-              ),
-              ConsoleKeys(
-                leastWidth: AppDesign.touchTarget * 2,
-                children: [
+                ConsoleKey(
+                  expand: true,
+                  label: 'New',
+                  semanticLabel: 'New group',
+                  onPressed: canEdit ? () => _edit(null) : null,
+                ),
+                if (thresholds)
                   ConsoleKey(
                     expand: true,
-                    label: 'Edit',
-                    semanticLabel: 'Edit group',
-                    onPressed: canEdit ? () => _edit(target) : null,
+                    label: 'Thresholds',
+                    horizontalPadding: AppDesign.spaceXs,
+                    onPressed: canEdit
+                        ? () => _thresholds(target.strips)
+                        : null,
                   ),
-                  ConsoleKey(
-                    expand: true,
-                    label: 'New',
-                    semanticLabel: 'New group',
-                    onPressed: canEdit ? () => _edit(null) : null,
-                  ),
-                  if (thresholds)
-                    ConsoleKey(
-                      expand: true,
-                      label: 'Thresholds',
-                      horizontalPadding: AppDesign.spaceXs,
-                      onPressed: canEdit
-                          ? () => _thresholds(target.strips)
-                          : null,
-                    ),
-                ],
-              ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ),
       ],
     );
@@ -408,9 +375,9 @@ class _InputGroupsState extends State<_InputGroups> {
                               ),
                             )
                           else if (live && selected != null)
-                            _GroupList(
-                              count: selected.strips.length,
-                              row: (_, index) => Padding(
+                            ConsolePanelList(
+                              itemCount: selected.strips.length,
+                              itemBuilder: (_, index) => Padding(
                                 padding: AppDesign.panelPadding,
                                 child: ConsoleText(
                                   menu.label(selected.strips[index]),

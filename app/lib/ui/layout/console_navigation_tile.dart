@@ -14,7 +14,6 @@ class ConsoleNavigationTile extends StatelessWidget {
   final Widget? leading;
   final Widget? trailing;
   final VoidCallback? onTap;
-  final bool selected, showChevron;
 
   /// Panel background with a hairline border and a bold label, for tiles that
   /// stand alone on a page rather than in a list.
@@ -26,8 +25,6 @@ class ConsoleNavigationTile extends StatelessWidget {
     this.detail,
     this.leading,
     this.trailing,
-    this.selected = false,
-    this.showChevron = true,
     this.outlined = false,
   });
 
@@ -38,16 +35,14 @@ class ConsoleNavigationTile extends StatelessWidget {
     final tone = enabled ? ConsoleTextTone.normal : ConsoleTextTone.subtle;
     final end =
         trailing ??
-        (!showChevron
-            ? null
-            : ConsoleEndIcon(
-                Icons.chevron_right,
-                color: consoleTextColor(context, tone),
-              ));
+        ConsoleEndIcon(
+          Icons.chevron_right,
+          color: consoleTextColor(context, tone),
+        );
     return Semantics(
       button: true,
       enabled: enabled,
-      selected: selected,
+      selected: false,
       label: label,
       value: detail,
       onTap: onTap,
@@ -58,18 +53,12 @@ class ConsoleNavigationTile extends StatelessWidget {
           animationDuration: MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
               : ConsoleMotion.state,
-          color: selected
-              ? palette.selected
-              : outlined
-              ? palette.panel
-              : palette.navigationTile,
+          color: outlined ? palette.panel : palette.navigationTile,
           shape: RoundedRectangleBorder(
             borderRadius: outlined
                 ? BorderRadius.circular(AppDesign.panelRadius)
                 : AppDesign.radius,
-            side: selected
-                ? BorderSide(color: palette.accent)
-                : outlined
+            side: outlined
                 ? BorderSide(color: palette.linePanel)
                 : BorderSide.none,
           ),
@@ -120,10 +109,8 @@ class ConsoleNavigationTile extends StatelessWidget {
                         ],
                       ),
                     ),
-                    if (end != null) ...[
-                      const SizedBox(width: AppDesign.spaceMd),
-                      end,
-                    ],
+                    const SizedBox(width: AppDesign.spaceMd),
+                    end,
                   ],
                 ),
               ),

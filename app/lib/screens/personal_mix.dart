@@ -126,13 +126,7 @@ class MixerEntry extends StatelessWidget {
 
     return Column(
       children: [
-        Align(
-          alignment: Alignment.centerRight,
-          child: Padding(
-            padding: const EdgeInsets.all(AppDesign.spaceSm),
-            child: MixerSettingsButton(onPressed: onSettings),
-          ),
-        ),
+        _SettingsCorner(onSettings),
         Expanded(
           child: Center(
             child: SingleChildScrollView(
@@ -256,13 +250,7 @@ class AssignedMixEntry extends StatelessWidget {
         : 1;
     return Column(
       children: [
-        Align(
-          alignment: Alignment.centerRight,
-          child: Padding(
-            padding: const EdgeInsets.all(AppDesign.spaceSm),
-            child: MixerSettingsButton(onPressed: onSettings),
-          ),
-        ),
+        _SettingsCorner(onSettings),
         Expanded(
           child: Center(
             child: SingleChildScrollView(
@@ -434,4 +422,19 @@ class PersonalMixPage extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The way to Settings on a page without a bar.
+class _SettingsCorner extends StatelessWidget {
+  final VoidCallback onPressed;
+  const _SettingsCorner(this.onPressed);
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.centerRight,
+    child: Padding(
+      padding: const EdgeInsets.all(AppDesign.spaceSm),
+      child: MixerSettingsButton(onPressed: onPressed),
+    ),
+  );
 }

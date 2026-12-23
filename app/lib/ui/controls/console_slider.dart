@@ -25,7 +25,6 @@ import '../../palette.dart';
 class ConsoleSlider extends StatefulWidget {
   final String label, text;
   final double value, min, max;
-  final double fontSize;
   final bool enabled, pan, showValue, inline, compact, solidFill, fillFromStart;
   final Widget? trailing;
   final Color? color;
@@ -80,7 +79,6 @@ class ConsoleSlider extends StatefulWidget {
     this.onChangeEnd,
     this.onChangeCancel,
     this.increment = .01,
-    this.fontSize = 14,
     this.trailing,
     this.onFocus,
     this.resetValue,
@@ -294,7 +292,7 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
       text,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: AppDesign.type(widget.fontSize, color: color, weight: weight),
+      style: AppDesign.type(AppDesign.body, color: color, weight: weight),
     ));
     final palette = ConsolePalette.of(context);
     final name = text(widget.label, palette.mutedText);

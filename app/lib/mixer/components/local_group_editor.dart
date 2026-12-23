@@ -159,9 +159,9 @@ class _LocalEditorState extends State<_LocalEditor> {
               ),
             ],
           ),
-          _GroupList(
-            count: keys.length,
-            row: (context, index) {
+          ConsolePanelList(
+            itemCount: keys.length,
+            itemBuilder: (context, index) {
                   final key = keys[index], unit = menu.unit(key);
                   final selected = unit.any(chosen.contains), allowed = _available(key);
                   final stale = changed.contains(key);

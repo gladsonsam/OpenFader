@@ -57,13 +57,14 @@ String eqShapeName(String label) => switch (label.toLowerCase()) {
 /// Small line drawing of a filter response in the surrounding icon colour.
 class EqShapeGlyph extends StatelessWidget {
   final EqGlyph glyph;
-  final double size;
-  const EqShapeGlyph(this.glyph, {super.key, this.size = 28});
+  const EqShapeGlyph(this.glyph, {super.key});
+
+  static const _size = Size(28, 28 * .7);
 
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
       child: CustomPaint(
-          size: Size(size, size * .7),
+          size: _size,
           painter: _GlyphPainter(
               glyph,
               IconTheme.of(context).color ??

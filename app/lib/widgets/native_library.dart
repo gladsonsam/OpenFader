@@ -344,11 +344,10 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
     required String title,
     required int min,
     required int max,
-    String initialName = '',
   }) async {
     final formKey = GlobalKey<FormState>();
     final slotCtl = TextEditingController();
-    final nameCtl = TextEditingController(text: initialName);
+    final nameCtl = TextEditingController();
     try {
       final result = await showConsoleDialog<Map<String, dynamic>>(
         context,
@@ -1360,13 +1359,12 @@ class _DescriptorBanks extends StatelessWidget {
     Object? slot,
     Object? name,
     String? bank,
-    Object? number,
   }) {
     return template
         .replaceAll('{slot}', '${slot ?? ''}')
         .replaceAll('{name}', '${name ?? ''}')
         .replaceAll('{bank}', bank ?? '')
-        .replaceAll('{number}', '${number ?? slot ?? ''}');
+        .replaceAll('{number}', '${slot ?? ''}');
   }
 
   Future<void> _save(

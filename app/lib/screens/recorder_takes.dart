@@ -136,10 +136,7 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                 : ListView.separated(
                     shrinkWrap: true,
                     itemCount: takes.length,
-                    separatorBuilder: (_, _) => ColoredBox(
-                      color: p.line,
-                      child: const SizedBox(height: 1),
-                    ),
+                    separatorBuilder: (_, _) => const ConsoleSectionLine(),
                     itemBuilder: (context, index) {
                       final take = takes[index];
                       final id = take['id'] as String;

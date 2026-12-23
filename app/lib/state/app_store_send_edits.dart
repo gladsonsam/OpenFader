@@ -57,11 +57,6 @@ class EditNotSent {
 }
 
 mixin _AppStoreSendEdits on _AppStoreContext {
-  final _editNotSent = ValueNotifier<EditNotSent?>(null);
-
-  /// The last edit that was not sent. Every dropped edit sets a new one.
-  ValueListenable<EditNotSent?> get editNotSent => _editNotSent;
-
   final _sendEdits = <String, _SendEdit>{};
   final _sendNotice = ValueNotifier<String?>(null);
   ValueListenable<String?> get sendNotice => _sendNotice;
@@ -202,7 +197,6 @@ mixin _AppStoreSendEdits on _AppStoreContext {
       _invalidateDerived();
     }
     if (_retryLinkedEdit(frame)) return null;
-    _editNotSent.value = edit;
     _reportControlNotice(edit.message);
     return edit;
   }

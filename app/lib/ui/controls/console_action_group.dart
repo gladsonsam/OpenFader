@@ -7,15 +7,9 @@ import '../../design.dart';
 class ConsoleActionGroup extends Wrap {
   const ConsoleActionGroup({
     super.key,
-    super.direction,
-    super.alignment,
     super.spacing = AppDesign.spaceSm,
-    super.runAlignment,
     super.runSpacing = AppDesign.spaceSm,
     super.crossAxisAlignment = WrapCrossAlignment.center,
-    super.textDirection,
-    super.verticalDirection,
-    super.clipBehavior,
     super.children,
   });
 }

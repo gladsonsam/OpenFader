@@ -86,7 +86,7 @@ mixin _AppStoreStrips on _AppStoreContext {
   // of the whole shell + all strips. Global notifyListeners() is reserved
   // for structural changes (strips add/remove, bank/bus select, connection).
   // Solo keeps its notifier AND a global notify (infrequent taps; the page
-  // solo banner reads hasSolo/soloCount off the store).
+  // solo banner reads hasSolo off the store).
   final Map<int, ValueNotifier<MixerGroupNote>> _controlGroupNotes = {};
   @override
   ValueListenable<MixerGroupNote> controlGroupNoteOf(int ch) =>
@@ -1444,8 +1444,6 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   bool get hasSolo => _hasAnySolo;
-  @override
-  int get soloCount => _hardSoloCount;
 
   void _ensureStripNotes(int ch) {
     _faderNotes.putIfAbsent(ch, () {
@@ -1860,22 +1858,11 @@ mixin _AppStoreStrips on _AppStoreContext {
       ? 'muted'
       : 'open';
 
-  /// "Bus 1-6" names the family and its range. Null without bus strips.
-  String? get _busFamilyLabel {
-    final label = engine.topology
-        .where((family) => family['kind'] == 'bus')
-        .firstOrNull?['label'];
-    if (label is! String) return null;
-    final word = label.replaceFirst(RegExp(r'\s*\d.*$'), '').trim();
-    return word.isEmpty ? null : word;
-  }
-
   @override
   List<MixerBusRow> get busRows {
     final cached = _busRowsCache;
     if (cached != null) return cached;
     final mainTarget = _primaryMainTarget;
-    final busLabel = _busFamilyLabel;
     final built = List<MixerBusRow>.unmodifiable([
       if (mainTarget.isNotEmpty)
         MixerBusRow(
@@ -1907,7 +1894,6 @@ mixin _AppStoreStrips on _AppStoreContext {
             ),
             role: MixerBusRole.aux,
             kind: MixKind.bus,
-            roleLabel: busLabel,
           ),
       ..._stripMixRows,
       if (engine.capsReady)
@@ -2071,7 +2057,7 @@ mixin _AppStoreStrips on _AppStoreContext {
         _send(Cmds.solo(ch, on));
       }
     });
-    // Solo stays global: the page solo banner reads hasSolo/soloCount.
+    // Solo stays global: the page solo banner reads hasSolo.
     _invalidateDerived();
     notifyListeners();
   }

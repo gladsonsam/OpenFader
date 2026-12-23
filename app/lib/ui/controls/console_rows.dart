@@ -1,27 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
+import '../text/console_row_name.dart';
 import '../text/console_text.dart';
 import 'console_key.dart';
 import 'console_select.dart';
 import 'console_switch.dart';
-
-/// The name of a control at the left of its row in a group.
-class _RowName extends StatelessWidget {
-  final String label;
-  const _RowName(this.label);
-
-  @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: ConsoleText(
-      label,
-      role: ConsoleTextRole.body,
-      tone: ConsoleTextTone.muted,
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-    ),
-  );
-}
 
 /// A choice in a group: its name, and a key with the value that opens the
 /// others.
@@ -47,7 +31,7 @@ class ConsoleChoiceRow extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     spacing: AppDesign.spaceSm,
     children: [
-      SizedBox(width: AppDesign.inlineLabelWidth, child: _RowName(label)),
+      ConsoleRowName(label, width: AppDesign.inlineLabelWidth),
       Expanded(
         child: ConsoleKey(
           expand: true,
@@ -80,7 +64,7 @@ class ConsoleSwitchRow extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     spacing: AppDesign.spaceSm,
     children: [
-      Expanded(child: _RowName(label)),
+      Expanded(child: ConsoleRowName(label)),
       ConsoleSwitch(
         label: semanticLabel ?? label,
         value: value,
@@ -117,7 +101,7 @@ class ConsoleChoicesRow<T> extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     spacing: AppDesign.spaceSm,
     children: [
-      SizedBox(width: AppDesign.inlineLabelWidth, child: _RowName(label)),
+      ConsoleRowName(label, width: AppDesign.inlineLabelWidth),
       for (final (value, name) in options)
         Expanded(
           child: ConsoleKey(
@@ -159,7 +143,7 @@ class ConsoleReadoutRow extends StatelessWidget {
       child: Row(
         spacing: AppDesign.spaceSm,
         children: [
-          Expanded(child: _RowName(label)),
+          Expanded(child: ConsoleRowName(label)),
           Flexible(
             child: ConsoleText(
               value,

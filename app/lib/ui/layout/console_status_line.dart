@@ -13,14 +13,11 @@ class ConsoleBusyBar extends StatelessWidget {
   /// How far it is, from 0 to 1, or null where that is not known.
   final double? value;
 
-  /// Draws a line in its place while nothing happens.
-  final bool divider;
   final Color? color;
   const ConsoleBusyBar({
     super.key,
     required this.busy,
     this.value,
-    this.divider = false,
     this.color,
   });
 
@@ -36,8 +33,6 @@ class ConsoleBusyBar extends StatelessWidget {
               color: color ?? p.accent,
               backgroundColor: p.linePanel,
             )
-          : divider
-          ? ColoredBox(color: p.line)
           : null,
     );
   }
@@ -49,13 +44,11 @@ class ConsoleBusyBar extends StatelessWidget {
 class ConsoleStatusLine extends StatelessWidget {
   final String? message;
   final ConsoleTextTone tone;
-  final ConsoleTextRole role;
   final EdgeInsets padding;
   const ConsoleStatusLine(
     this.message, {
     super.key,
     this.tone = ConsoleTextTone.warning,
-    this.role = ConsoleTextRole.controlLabel,
     this.padding = EdgeInsets.zero,
   });
 
@@ -74,7 +67,7 @@ class ConsoleStatusLine extends StatelessWidget {
     return Padding(
       padding: padding,
       child: SizedBox(
-        height: heightOf(context, role),
+        height: heightOf(context),
         child: AnimatedSwitcher(
           duration: MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
@@ -90,7 +83,7 @@ class ConsoleStatusLine extends StatelessWidget {
                   builder: (context, box) {
                     final style = consoleTextStyle(
                       context,
-                      role,
+                      ConsoleTextRole.controlLabel,
                       tone: tone,
                     ).copyWith(height: _lineHeight);
                     final painter = TextPainter(

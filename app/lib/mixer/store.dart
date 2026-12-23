@@ -78,8 +78,6 @@ class MixerBusRow {
   final MixerBusRole role;
   final MixKind kind;
 
-  /// The mixer's own word for this kind of output, when it reports one.
-  final String? roleLabel;
   final bool insert;
   final ValueNotifier<double> meter; // 0..1 fill fraction
 
@@ -94,7 +92,6 @@ class MixerBusRow {
     required this.meter,
     this.role = MixerBusRole.other,
     this.kind = MixKind.other,
-    this.roleLabel,
   });
 }
 
@@ -134,7 +131,6 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   double panOf(int ch);
   bool soloOf(int ch);
   bool get hasSolo;
-  int get soloCount;
   ValueNotifier<double> meterOf(int ch);
 
   /// The meters of every channel, as on the Meters page.

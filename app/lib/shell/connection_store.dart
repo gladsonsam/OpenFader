@@ -592,9 +592,6 @@ class ShellConnectionStore extends ShellStoreAdapter
   MixerType get lastMixerType => _lastMixerType;
 
   @override
-  String get connectionProgress => _connectionProgress;
-
-  @override
   bool get probing => _probing || _opening;
 
   @override

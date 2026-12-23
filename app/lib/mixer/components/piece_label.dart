@@ -4,8 +4,34 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
 import '../../palette.dart';
+import '../controller.dart';
 import '../design.dart';
+import '../page_layout.dart';
+import 'hold_to_edit.dart';
 import 'nameplate.dart' show StripNames;
+
+/// The names of a piece with a fader. Holding them opens the layout editor.
+class PieceHead extends StatelessWidget {
+  final MixerController controller;
+  final PagePiece tile;
+  final List<Widget> children;
+  const PieceHead(
+    this.controller,
+    this.tile, {
+    super.key,
+    required this.children,
+  });
+
+  @override
+  Widget build(BuildContext context) => HoldToEdit(
+    controller: controller,
+    onEdit: () => controller.edit.beginAtPiece(tile),
+    child: ColoredBox(
+      color: ConsolePalette.of(context).panel,
+      child: Column(children: children),
+    ),
+  );
+}
 
 class PieceLabel extends StatelessWidget {
   final String text;

@@ -384,7 +384,6 @@ abstract class ConnectionStore extends ChangeNotifier {
 
   String? checkStatusOf(String host);
   MixerType get lastMixerType;
-  String get connectionProgress;
   void probe(
     String addr, {
     MixerType mixerType = MixerType.automatic,
