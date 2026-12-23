@@ -258,6 +258,9 @@ extension MusicianSurface on AppStore {
     );
   }
 
+  bool hasMusicianMix(String key) =>
+      busRows.any((row) => _musicianTarget(row) == key);
+
   MusicianBinding? musicianBinding(MusicianTile tile, {bool midi = false}) {
     final owner = _musicianOwner;
     if (owner == null || !tile.valid) return null;

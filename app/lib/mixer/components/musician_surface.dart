@@ -9,82 +9,64 @@ import '../controller.dart';
 import '../musician_layout.dart';
 import 'fader.dart';
 import 'layer_action_review.dart';
-import 'musician_grid.dart';
+import 'musician_label.dart';
 import 'musician_target_fader.dart';
 import 'toggle.dart';
 
-/// Render saved positions even when the mix has changed. A different strip
-/// must never fill an unavailable slot.
-class MusicianSurfaceView extends StatefulWidget {
-  final MixerController controller;
-  final MusicianLayout layout;
-  const MusicianSurfaceView({super.key, required this.controller, required this.layout});
-
-  @override
-  State<MusicianSurfaceView> createState() => _MusicianSurfaceState();
+/// Shared by the pieces of a page: one is changed at a time, and none while a
+/// review is open.
+class MixPieceGuard {
+  final pointers = <int, MusicianTile>{};
+  bool reviewing = false;
 }
 
-class _MusicianSurfaceState extends State<MusicianSurfaceView> {
-  final _pointers = <int, int>{};
-  bool _reviewing = false;
-  Object? _inspected;
+/// A piece that belongs to one mix. A different strip must never fill the place
+/// of one that is unavailable.
+class MixPiece extends StatelessWidget {
+  final MixerController controller;
+  final MusicianTile tile;
+  final MixPieceGuard guard;
+  const MixPiece({
+    super.key,
+    required this.controller,
+    required this.tile,
+    required this.guard,
+  });
 
-  @override
-  void initState() {
-    super.initState();
-    _inspect();
-  }
-
-  @override
-  void didUpdateWidget(MusicianSurfaceView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _inspect();
-  }
-
-  void _inspect() {
-    final owner = widget.controller.musicianTargetsContext;
-    if (owner == _inspected) return;
-    _inspected = owner;
-    if (owner == null || !widget.layout.tiles.any((t) =>
-        t.control == MusicianControl.level && t.mix != 'main')) {
+  Future<void> _review(
+    BuildContext context,
+    MusicianHandle handle,
+    String focus,
+  ) async {
+    if (guard.reviewing ||
+        guard.pointers.length > 1 ||
+        guard.pointers.values.any((held) => held != tile)) {
       return;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.controller.musicianTargetsContext == owner) {
-        unawaited(widget.controller.inspectMusicianTargets());
-      }
-    });
-  }
-
-  Future<void> _review(int index, MusicianHandle handle, String focus) async {
-    if (_reviewing || _pointers.length > 1 || _pointers.values.any((i) => i != index)) return;
-    _reviewing = true;
+    guard.reviewing = true;
     try {
       await showLayerActionReview(
         context,
         handle,
-        widget.controller.musicianMixName('main'),
+        controller.musicianMixName('main'),
         focus,
-        () => mounted && widget.layout.tiles.contains(handle.tile),
+        () =>
+            context.mounted &&
+            controller.musicianLayout?.tiles.contains(tile) == true,
       );
     } finally {
-      _reviewing = false;
+      guard.reviewing = false;
     }
   }
 
   @override
-  Widget build(BuildContext context) => InlineFeedbackScope(
-    expand: true,
-    builder: (context) => MusicianGrid(
-      layout: widget.layout,
-      builder: (index, _) {
-        final tile = widget.layout.tiles[index];
-        final controller = widget.controller;
+  Widget build(BuildContext context) => Builder(
+      builder: (context) {
         Widget track(Object identity, Widget child) => Listener(
           key: ValueKey(identity),
-          onPointerDown: (e) => _pointers[e.pointer] = index,
-          onPointerUp: (e) => _pointers.remove(e.pointer),
-          onPointerCancel: (e) => _pointers.remove(e.pointer),
+          onPointerDown: (e) => guard.pointers[e.pointer] = tile,
+          onPointerUp: (e) => guard.pointers.remove(e.pointer),
+          onPointerCancel: (e) => guard.pointers.remove(e.pointer),
           child: child,
         );
         if (controller.isMusicianTarget(tile)) {
@@ -93,7 +75,7 @@ class _MusicianSurfaceState extends State<MusicianSurfaceView> {
             MusicianTargetFader(
               controller: controller,
               tile: tile,
-              available: () => mounted && !_reviewing,
+              available: () => context.mounted && !guard.reviewing,
             ),
           );
         }
@@ -118,7 +100,11 @@ class _MusicianSurfaceState extends State<MusicianSurfaceView> {
             ? tile.actionCaption(main)
             : focus;
         void run(bool Function() action) {
-          if (_reviewing || _pointers.isNotEmpty && _pointers.values.first != index) return;
+          if (guard.reviewing ||
+              guard.pointers.isNotEmpty &&
+                  guard.pointers.values.first != tile) {
+            return;
+          }
           if (!action()) InlineFeedbackScope.show(context, 'Control changed. Check the mix.');
         }
 
@@ -149,7 +135,7 @@ class _MusicianSurfaceState extends State<MusicianSurfaceView> {
                   ? null
                   : onTap ??
                         (steps > 0
-                            ? () => _review(index, handle, focus)
+                            ? () => _review(context, handle, focus)
                             : () => run(handle.press)),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -248,6 +234,5 @@ class _MusicianSurfaceState extends State<MusicianSurfaceView> {
 
         return track(handle?.revision ?? tile, content());
       },
-    ),
   );
 }

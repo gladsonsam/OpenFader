@@ -1,41 +1,5 @@
 part of 'layout_panel.dart';
 
-Future<void> _arrange(BuildContext context, MixerController controller) async {
-  final page = controller.activeLayer;
-  final catalog = controller.layoutCatalog(page.channelKeys);
-  if (catalog == null ||
-      catalog.mixes.isEmpty && controller.musicianLayout == null) {
-    InlineFeedbackScope.show(context, 'No mix can be arranged on this mixer.');
-    return;
-  }
-  await arrangeMusicianLayer(
-    context,
-    catalog: catalog,
-    layer: page,
-    channels: controller.layerChannels,
-    save: (next) async {
-      final fresh = controller.layoutCatalog(page.channelKeys);
-      if (!controller.edit.active ||
-          controller.activeLayer != page ||
-          fresh == null ||
-          fresh.owner != catalog.owner) {
-        throw StateError('Mixer, page or access changed. Reopen Arrange.');
-      }
-      final saved = page.arrangementFor(catalog.endpoint);
-      if (next != null &&
-          (!next.valid ||
-              next.tiles.any(
-                (tile) =>
-                    !fresh.supports(tile) &&
-                    saved?.tiles.contains(tile) != true,
-              ))) {
-        throw StateError('A control is unavailable. Check the mix and access.');
-      }
-      controller.edit.arrange(next);
-    },
-  );
-}
-
 /// Which channels are on the page.
 class _ChannelsTab extends StatelessWidget {
   final MixerController controller;
@@ -172,6 +136,11 @@ class _PagesTab extends StatelessWidget {
 
   Future<void> _add(BuildContext anchor) async {
     final action = await showAnchoredMenu<VoidCallback>(anchor, [
+      if (edit.canBuild)
+        PopupMenuItem(
+          value: edit.buildPage,
+          child: const Text('Build your own'),
+        ),
       PopupMenuItem(
         value: () => edit.addPage(),
         child: const Text('Empty page'),
@@ -208,11 +177,6 @@ class _PagesTab extends StatelessWidget {
         value: () => edit.movePage(1),
         child: const Text('Move forward'),
       ),
-      if (own)
-        PopupMenuItem(
-          value: () => _arrange(context, controller),
-          child: const Text('Arrange controls'),
-        ),
       if (own)
         PopupMenuItem(
           value: () => edit.shareWithMixers(page.scope != null),

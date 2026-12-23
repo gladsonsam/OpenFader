@@ -212,6 +212,9 @@ class MixerController extends ChangeNotifier {
   /// Horizontal scroll offset, retained across tab switches so returning
   /// home lands on the same mixer view.
   double scrollOffset = 0;
+
+  /// The screen each page built from pieces was left on.
+  final pageScreens = <String, int>{};
   bool _disposed = false;
   String _driver;
   /// What a button can act on outside the strips.
@@ -551,6 +554,13 @@ class MixerController extends ChangeNotifier {
       keys,
     ).where((s) => store.accessTargetAllowed(s.key)).toList(),
   ).map(_channel).toList();
+
+  /// The strip of a piece, or null when it has none here. A linked channel is
+  /// the strip of its pair.
+  MixerChannel? pieceStrip(String key) {
+    final strip = stripsOf(edit._withPeer(key)).firstOrNull;
+    return strip?.unavailable == null ? strip : null;
+  }
 
   /// The strip with this key for a button, or why there is none. The main strip
   /// belongs to the selected mix.
@@ -1765,8 +1775,7 @@ class MixerController extends ChangeNotifier {
         !following && !store.accessTargetAllowed(strip.key)) {
       return;
     }
-    bool shown() =>
-        musicianLayout == null && _viewMembers.any((s) => s.key == strip.key);
+    bool shown() => _viewMembers.any((s) => s.key == strip.key);
     if (!shown()) {
       final having = pages.where((e) => _pageKeys(e.page).contains(strip.key));
       final page =

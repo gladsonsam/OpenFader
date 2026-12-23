@@ -286,11 +286,13 @@ class CustomButtonKey extends StatefulWidget {
   final MixerController controller;
   final CustomButton button;
   final ValueChanged<BuildContext>? onEdit;
+  final double height;
   const CustomButtonKey({
     super.key,
     required this.controller,
     required this.button,
     this.onEdit,
+    this.height = CustomButtonMetrics.face,
   });
 
   @override
@@ -429,7 +431,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
             ].join(', '),
             on: running != null,
             foreground: off ? p.mutedText : null,
-            height: CustomButtonMetrics.face,
+            height: widget.height,
             expand: true,
             horizontalPadding: AppDesign.spaceXs,
             onPressed: edit != null ? () => edit(context) : _run,
@@ -524,7 +526,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
                 _ => ConsoleKeyTone.accent,
               },
               foreground: off ? p.mutedText : null,
-              height: CustomButtonMetrics.face,
+              height: widget.height,
               expand: true,
               horizontalPadding: AppDesign.spaceXs,
               onPressed: edit != null ? () => edit(context) : _run,
@@ -938,55 +940,81 @@ Future<void> showButtonSteps(
   ),
 );
 
-/// Everything a button can do that is not a strip, for what cannot be tapped
-/// on the screen.
-Future<void> showButtonActions(
-  BuildContext anchor,
-  MixerController controller,
-) async {
+/// Whether this mixer has something that [button] does.
+bool hasButtonTarget(MixerController controller, CustomButton button) =>
+    button.actions.any(
+      (action) => switch (action.kind) {
+        ButtonKind.mute ||
+        ButtonKind.solo => controller.buttonStrip(action.target).$1 != null,
+        ButtonKind.muteGroup =>
+          (int.tryParse(action.target) ?? -1) < controller.muteGroupCount,
+        ButtonKind.page => controller.pages.any(
+          (page) => page.key == action.target,
+        ),
+        ButtonKind.mix => controller.store.busRows.any(
+          (row) => row.id == action.target,
+        ),
+        _ =>
+          controller.buttonTargets?.targets.any(
+                (t) => t.kind == action.kind && t.key == action.target,
+              ) ??
+              false,
+      },
+    );
+
+/// Everything a button can do that is not a strip, by kind. A kind that this
+/// mixer does not have is left out.
+List<(String, List<ButtonAction>)> buttonChoices(MixerController controller) {
   final store = controller.store;
   final targets = controller.buttonTargets?.targets ?? const <ButtonTarget>[];
   List<ButtonAction> of(ButtonKind kind) => [
     for (final target in targets)
       if (target.kind == kind) ButtonAction(kind, target.key, target.name),
   ];
-  final groups = <(String, List<ButtonAction>)>[
-    (
-      'Mute groups',
-      [
-        for (var g = 0; g < controller.muteGroupCount; g++)
-          ButtonAction(
-            ButtonKind.muteGroup,
-            '$g',
-            controller.muteGroupLabel(g),
-          ),
-      ],
-    ),
-    (
-      'Pages',
-      [
-        for (final (:key, :page) in controller.pages)
-          ButtonAction(ButtonKind.page, key, page.name),
-      ],
-    ),
-    (
-      'Mixes',
-      [
-        for (final row in store.busRows)
-          ButtonAction(ButtonKind.mix, row.id, row.name),
-      ],
-    ),
-    ('Effects on and off', of(ButtonKind.effect)),
-    ('Tap tempo', of(ButtonKind.tap)),
-    ('Snapshots', of(ButtonKind.snapshot)),
-    ('Scenes', of(ButtonKind.scene)),
+  return [
+    for (final group in <(String, List<ButtonAction>)>[
+      (
+        'Mute groups',
+        [
+          for (var g = 0; g < controller.muteGroupCount; g++)
+            ButtonAction(
+              ButtonKind.muteGroup,
+              '$g',
+              controller.muteGroupLabel(g),
+            ),
+        ],
+      ),
+      (
+        'Pages',
+        [
+          for (final (:key, :page) in controller.pages)
+            ButtonAction(ButtonKind.page, key, page.name),
+        ],
+      ),
+      (
+        'Mixes',
+        [
+          for (final row in store.busRows)
+            ButtonAction(ButtonKind.mix, row.id, row.name),
+        ],
+      ),
+      ('Effects on and off', of(ButtonKind.effect)),
+      ('Tap tempo', of(ButtonKind.tap)),
+      ('Snapshots', of(ButtonKind.snapshot)),
+      ('Scenes', of(ButtonKind.scene)),
+    ])
+      if (group.$2.isNotEmpty) group,
   ];
+}
+
+/// The same as a list, for what cannot be tapped on the screen.
+Future<void> showButtonActions(
+  BuildContext anchor,
+  MixerController controller,
+) async {
   final chosen = await showAnchoredPopover<ButtonAction>(
     anchor,
-    (_) => _ActionList([
-      for (final group in groups)
-        if (group.$2.isNotEmpty) group,
-    ]),
+    (_) => _ActionList(buttonChoices(controller)),
   );
   if (chosen != null) controller.edit.choose(chosen);
 }

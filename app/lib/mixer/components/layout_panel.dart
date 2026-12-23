@@ -12,19 +12,22 @@ import '../../state/app_store.dart' show StripParts;
 import '../controller.dart';
 import '../custom_buttons.dart';
 import '../mixer_layers.dart';
+import '../musician_layout.dart';
 import '../strip_layout.dart';
 import '../surface_layout.dart';
-import 'arrange_musician.dart';
 import 'bar_keys.dart';
 import 'custom_button.dart';
 import 'layout_gestures.dart';
 import 'layout_pictures.dart';
 import 'nameplate.dart';
+import 'own_page.dart' show channelPieces;
+import 'piece_button.dart';
 
 part 'layout_panel_strips.dart';
 part 'layout_panel_bars.dart';
 part 'layout_panel_buttons.dart';
 part 'layout_panel_pages.dart';
+part 'layout_panel_pieces.dart';
 
 /// Leaves the edit without saving, and asks first if that loses something.
 Future<void> cancelLayoutEdit(
@@ -59,7 +62,15 @@ abstract final class LayoutPanelMetrics {
   static const coverage = .48;
 }
 
-IconData _tabIcon(EditTab tab) => switch (tab) {
+/// On a page built from pieces this adds them.
+String _tabLabel(EditTab tab, MixerController controller) =>
+    tab == EditTab.channels && controller.musicianLayout != null
+    ? 'Add'
+    : tab.label;
+
+IconData _tabIcon(EditTab tab, MixerController controller) => switch (tab) {
+  EditTab.channels when controller.musicianLayout != null =>
+    Icons.add_box_outlined,
   EditTab.strips => Icons.tune,
   EditTab.channels => Icons.apps,
   EditTab.pages => Icons.layers_outlined,
@@ -219,8 +230,8 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
                     for (final tab in EditTab.values)
                       Expanded(
                         child: ConsoleKey(
-                          label: tab.label,
-                          icon: _tabIcon(tab),
+                          label: _tabLabel(tab, widget.controller),
+                          icon: _tabIcon(tab, widget.controller),
                           toggle: true,
                           on: tab == edit.tab,
                           tone: ConsoleKeyTone.accent,
@@ -247,6 +258,7 @@ class LayoutPanel extends StatelessWidget {
 
   /// Begins to carry a channel from the panel to the strips.
   final LayoutDrag? Function(MixerChannel channel, Offset at) onCarry;
+  final PieceDrop pieces;
   final bool overlay;
   final double? height;
 
@@ -264,6 +276,7 @@ class LayoutPanel extends StatelessWidget {
     required this.controller,
     required this.gestures,
     required this.onCarry,
+    required this.pieces,
     this.overlay = false,
     this.height,
     this.toolbar,
@@ -279,12 +292,12 @@ class LayoutPanel extends StatelessWidget {
     final tab = edit.tab ?? edit.lastTab;
     Widget choice(EditTab option) => Expanded(
       child: _Tile(
-        label: option.label,
+        label: _tabLabel(option, controller),
         height: AppDesign.controlHeight,
-        caption: option.label,
+        caption: _tabLabel(option, controller),
         selected: option == tab,
         onTap: () => edit.open(option),
-        child: Icon(_tabIcon(option), size: AppDesign.iconSize),
+        child: Icon(_tabIcon(option, controller), size: AppDesign.iconSize),
       ),
     );
     final body = InlineFeedbackScope(
@@ -301,6 +314,8 @@ class LayoutPanel extends StatelessWidget {
         ),
         child: switch (tab) {
           EditTab.strips => _StripsTab(controller),
+          EditTab.channels when controller.musicianLayout != null =>
+            _PiecesTab(controller, gestures, pieces),
           EditTab.channels => _ChannelsTab(controller, gestures, onCarry),
           EditTab.pages => _PagesTab(controller, gestures),
           EditTab.bars => _BarsTab(controller, gestures, unavailable),
@@ -326,8 +341,8 @@ class LayoutPanel extends StatelessWidget {
                   children: [
                     for (final option in EditTab.values)
                       ConsoleKey(
-                        label: option.label,
-                        icon: _tabIcon(option),
+                        label: _tabLabel(option, controller),
+                        icon: _tabIcon(option, controller),
                         toggle: true,
                         on: option == tab,
                         expand: true,

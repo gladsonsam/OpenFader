@@ -67,6 +67,13 @@ class MusicianHandle implements LayerActionHandle {
         return true;
       case MusicianControl.shortcut:
         return _focus();
+      case MusicianControl.strip ||
+          MusicianControl.fader ||
+          MusicianControl.meter ||
+          MusicianControl.meters ||
+          MusicianControl.eq ||
+          MusicianControl.button:
+        return false;
     }
   }
 
@@ -154,6 +161,24 @@ extension MusicianControls on MixerController {
 
   MusicianCatalog? layoutCatalog(Iterable<String> keys) =>
       _disposed ? null : store.musicianCatalog(keys.where((key) => !isSpace(key)));
+
+  /// Whether this mixer has what [piece] shows. One it does not have is left
+  /// out, also while another mix is open.
+  bool hasPiece(MusicianTile piece) {
+    if (piece.control.ofMix && !store.hasMusicianMix(piece.mix)) return false;
+    if (piece.strip case final key?) {
+      final strip = pieceStrip(key);
+      if (strip == null) return false;
+      return switch (piece.control) {
+        MusicianControl.eq => hasProcessor(strip, ChannelTab.eq),
+        MusicianControl.meter => store.groups.any(
+          (group) => group.ladders.any((lane) => lane.ch == strip.channel),
+        ),
+        _ => true,
+      };
+    }
+    return true;
+  }
 
   MusicianLayout? get musicianLayout {
     if (_disposed || !isCustomLayerActive) return null;

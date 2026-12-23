@@ -98,7 +98,10 @@ class _ButtonsTab extends StatelessWidget {
         _place('Add to this page', pagePlace),
         const _Heading('In the sidebar'),
         _place('Add to the sidebar', sidebarPlace),
-        if (controller.musicianLayout == null) ...[
+        if (controller.musicianLayout?.tiles.any(
+              (tile) => tile.control == MusicianControl.strip,
+            ) !=
+            false) ...[
           const _Heading('On a strip'),
           _Tiles(
             least: _least,

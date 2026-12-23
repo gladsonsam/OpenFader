@@ -8,7 +8,7 @@ import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
 import '../musician_layout.dart';
 import 'fader.dart';
-import 'musician_grid.dart';
+import 'musician_label.dart';
 
 /// This tile controls one send, even while another mix is selected. The
 /// moving cap is a preview. Only release can commit a single verified value.

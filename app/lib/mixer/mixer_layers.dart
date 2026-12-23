@@ -196,6 +196,18 @@ class MixerLayer {
         ?_modelOf(endpoint): ?arrangementFor(endpoint),
       });
 
+  /// Buttons that open a page follow it to its new key.
+  MixerLayer withPageKeys(Map<String, String> keys) => copyWith(
+        buttons: {
+          for (final MapEntry(:key, :value) in buttons.entries)
+            key: [for (final button in value) button.withPageKeys(keys)],
+        },
+        arrangements: {
+          for (final MapEntry(:key, :value) in arrangements.entries)
+            key: value.withPageKeys(keys),
+        },
+      );
+
   static String newId() =>
       'layer_${DateTime.now().microsecondsSinceEpoch}';
 
