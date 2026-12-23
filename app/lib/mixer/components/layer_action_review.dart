@@ -517,7 +517,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                       Flexible(child: ConsoleMoreBelow(child: _picker(options!, p))),
                     ] else
                       Flexible(
-                        child: ConsoleMoreBelow(child: _RemapPicker(
+                        child: ConsoleSections(children: [Flexible(child: ConsoleMoreBelow(surface: p.well, child: _RemapPicker(
                           menu: mapped,
                           field: field,
                           mapping: mapping,
@@ -538,7 +538,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                               }
                             });
                           },
-                        )),
+                        )))]),
                       ),
                   ],
                   if (excluded.isNotEmpty) _RemapExclusions(excluded),

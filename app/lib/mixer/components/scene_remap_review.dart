@@ -3,6 +3,7 @@ part of 'layer_action_review.dart';
 String _identity(SceneRemapTarget input) =>
     [input.strip, if (input.name.trim().isNotEmpty) input.name, input.source].join(', ');
 
+/// A name with its value beside it, and where it comes from under it.
 Widget _inputLabel(
   BuildContext context,
   SceneRemapTarget input, {
@@ -16,22 +17,31 @@ Widget _inputLabel(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Wrap(
-        spacing: 7,
-        crossAxisAlignment: WrapCrossAlignment.center,
+      Row(
+        spacing: AppDesign.spaceSm,
         children: [
-          Text(
-            name.isEmpty ? input.strip : name,
-            style: mixerType(context, 15, color: color, weight: FontWeight.w600),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          Flexible(
+            child: ConsoleShrink(
+              child: Text(
+                name.isEmpty ? input.strip : name,
+                style: mixerType(
+                  context,
+                  AppDesign.controlLabel,
+                  color: color,
+                  weight: FontWeight.w600,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ),
           if (value != null)
             Text(
               value.label,
+              maxLines: 1,
               style: mixerType(
                 context,
-                13,
+                AppDesign.smallLabel,
                 color: skipped
                     ? p.mutedText
                     : value.value == false
@@ -41,41 +51,64 @@ Widget _inputLabel(
             ),
         ],
       ),
-      Text(
-        name.isEmpty ? input.source : '${input.strip} · ${input.source}',
-        style: mixerType(context, 12, color: p.mutedText),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+      ConsoleShrink(
+        child: ConsoleText(
+          name.isEmpty ? input.source : '${input.strip} · ${input.source}',
+          role: ConsoleTextRole.caption,
+          tone: ConsoleTextTone.muted,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
       ),
     ],
   );
 }
 
-/// The picker and readback use the same left-to-right channel identities.
+/// The picker and the readback name the two inputs in the same order: side by
+/// side, or under each other where large text needs the width.
 Widget _routeLabels(
   BuildContext context,
   SceneRemapTarget from,
   SceneRemapTarget? to, {
   LayerValue? value,
-  bool enabled = true,
 }) {
   final p = ConsolePalette.of(context);
+  final source = _inputLabel(context, from, value: value, skipped: to == null);
+  final target = to == null
+      ? const ConsoleText(
+          'Skip',
+          role: ConsoleTextRole.controlLabel,
+          tone: ConsoleTextTone.muted,
+        )
+      : _inputLabel(context, to, color: p.accent);
+  Widget arrow(IconData icon) => Icon(
+    icon,
+    size: AppDesign.iconSize,
+    color: to == null ? p.mutedText : p.accent,
+  );
+  if (consoleLargeText(context)) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceXs,
+      children: [
+        source,
+        Row(
+          spacing: AppDesign.spaceSm,
+          children: [
+            arrow(Icons.subdirectory_arrow_right),
+            Expanded(child: target),
+          ],
+        ),
+      ],
+    );
+  }
   return Row(
+    spacing: AppDesign.spaceSm,
     children: [
-      Expanded(
-        child: _inputLabel(context, from, value: value, skipped: to == null),
-      ),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        child: Icon(Icons.arrow_forward, size: 18, color: to == null ? p.mutedText : p.accent),
-      ),
-      Expanded(
-        child: to == null
-            ? Text('Skip', style: mixerType(context, 15, color: p.mutedText))
-            : _inputLabel(context, to, color: p.accent),
-      ),
-      if (value != null)
-        ConsoleSelectArrow(color: enabled ? p.text : p.disabledText),
+      Expanded(child: source),
+      arrow(Icons.arrow_forward),
+      Expanded(child: target),
     ],
   );
 }
@@ -92,6 +125,37 @@ class _RemapPicker extends StatelessWidget {
     required this.onChanged,
   });
 
+  Future<void> _choose(BuildContext anchor, String from, SceneRemapTarget? to) async {
+    final p = ConsolePalette.of(anchor);
+    final height = ConsoleSectionRow.twoLinesOf(anchor);
+    // Strip keys cannot be empty. Closing the menu keeps the choice; Skip
+    // removes it.
+    final key = await showAnchoredMenu<String>(anchor, [
+      PopupMenuItem(
+        value: '',
+        child: Row(
+          children: [
+            const Expanded(child: Text('Skip')),
+            if (to == null) _check(p),
+          ],
+        ),
+      ),
+      for (final input in menu.destinations)
+        if (menu.canMap(field, from, input.strip))
+          _choice(anchor, input, to, height),
+    ]);
+    if (key != null && anchor.mounted) {
+      onChanged(from, key.isEmpty ? null : key);
+    }
+  }
+
+  static Widget _check(ConsolePalette p) => Icon(
+    Icons.check,
+    size: AppDesign.iconSize,
+    color: p.accent,
+    semanticLabel: 'Selected',
+  );
+
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
@@ -101,50 +165,52 @@ class _RemapPicker extends StatelessWidget {
       key: PageStorageKey((menu, field)),
       shrinkWrap: true,
       itemCount: inputs.length,
-      separatorBuilder: (_, _) => Divider(color: p.line, height: 1),
-      itemBuilder: (context, index) {
+      separatorBuilder: (_, _) => const ConsoleSectionLine(),
+      // The menu opens at the row, not at the list.
+      itemBuilder: (_, index) => Builder(builder: (context) {
         final row = inputs[index];
         final from = (strip: row.action.strip, name: row.name, source: row.source);
         final to = targets[mapping[from.strip]];
         final enabled = to != null || mapping.length < menu.limit;
         final target = row.action.target;
+        void choose() => _choose(context, from.strip, to);
         return Semantics(
+          key: ValueKey((menu, field, from.strip)),
           container: true,
-          child: PopupMenuButton<String>(
-            key: ValueKey((menu, field, from.strip)),
-            color: p.panel,
-            enabled: enabled,
-            popUpAnimationStyle: AnimationStyle.noAnimation,
-            tooltip: enabled ? 'Choose destination' : 'Selection full',
-            initialValue: to?.strip ?? '',
-            onSelected: (key) => onChanged(from.strip, key.isEmpty ? null : key),
-            itemBuilder: (_) => [
-              // Strip keys cannot be empty. Dismissing the menu retains
-              // the current choice. Skip explicitly removes the mapping.
-              PopupMenuItem(
-                value: '',
+          button: true,
+          enabled: enabled,
+          excludeSemantics: true,
+          label: '${_identity(from)}, ${target.label}',
+          value: to == null ? 'Skip' : 'To ${_identity(to)}',
+          hint: enabled ? 'Choose destination' : 'Selection full',
+          onTap: enabled ? choose : null,
+          child: InkWell(
+            onTap: enabled ? choose : null,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: ConsoleSectionRow.twoLinesOf(context),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceMd,
+                  vertical: AppDesign.spaceXs,
+                ),
                 child: Row(
+                  spacing: AppDesign.spaceSm,
                   children: [
-                    const Expanded(child: Text('Skip')),
-                    if (to == null) Icon(Icons.check, size: 18, color: p.accent),
+                    Expanded(
+                      child: _routeLabels(context, from, to, value: target),
+                    ),
+                    ConsoleSelectArrow(
+                      color: enabled ? p.text : p.disabledText,
+                    ),
                   ],
                 ),
-              ),
-              for (final input in menu.destinations)
-                if (menu.canMap(field, from.strip, input.strip)) _choice(context, input, to, p),
-            ],
-            child: Semantics(
-              excludeSemantics: true,
-              label: '${_identity(from)}, ${target.label}',
-              value: to == null ? 'Skip' : 'To ${_identity(to)}',
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: _routeLabels(context, from, to, value: target, enabled: enabled),
               ),
             ),
           ),
         );
-      },
+      }),
     );
   }
 
@@ -152,21 +218,33 @@ class _RemapPicker extends StatelessWidget {
     BuildContext context,
     SceneRemapTarget input,
     SceneRemapTarget? current,
-    ConsolePalette p,
+    double height,
   ) {
+    final p = ConsolePalette.of(context);
     final selected = input == current;
     final used = !selected && mapping.containsValue(input.strip);
     return PopupMenuItem(
       value: input.strip,
       enabled: !used,
-      height: 54,
+      height: height,
       child: Row(
+        spacing: AppDesign.spaceSm,
         children: [
-          Expanded(child: _inputLabel(context, input, color: used ? p.mutedText : p.text)),
+          Expanded(
+            child: _inputLabel(
+              context,
+              input,
+              color: used ? p.mutedText : p.text,
+            ),
+          ),
           if (selected)
-            Icon(Icons.check, size: 18, color: p.accent, semanticLabel: 'Selected')
+            _check(p)
           else if (used)
-            Text('In use', style: mixerType(context, 12, color: p.mutedText)),
+            const ConsoleText(
+              'In use',
+              role: ConsoleTextRole.caption,
+              tone: ConsoleTextTone.muted,
+            ),
         ],
       ),
     );
@@ -188,7 +266,7 @@ class _RemapExclusions extends StatelessWidget {
       message: detail,
       child: Text(
         reasons.entries.map((e) => '${e.value.length} ${e.key.toLowerCase()}').join(' · '),
-        style: mixerType(context, 12, color: ConsolePalette.of(context).mutedText),
+        style: mixerType(context, AppDesign.caption, color: ConsolePalette.of(context).mutedText),
       ),
     );
   }
@@ -222,7 +300,7 @@ class _RemapReceipt extends StatelessWidget {
       label: '${_identity(origin)} to ${_identity(to)}',
       value: [change.replaceFirst(' → ', ' to '), ?status].join(', '),
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceSm),
         child: Row(
           children: [
             marker,
@@ -231,9 +309,9 @@ class _RemapReceipt extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   _routeLabels(context, origin, to),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: AppDesign.spaceXs),
                   Wrap(
-                    spacing: 10,
+                    spacing: AppDesign.spaceSm,
                     children: [
                       Text(
                         change,
