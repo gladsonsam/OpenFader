@@ -3,7 +3,7 @@
 use super::*;
 
 /// Longer than the delay and jitter of a usable network.
-const SETTLE_DELAY: Duration = Duration::from_millis(600);
+pub(super) const SETTLE_DELAY: Duration = Duration::from_millis(600);
 
 impl Engine {
     pub(super) fn queue_strip_repair(&self, ch: u16) {
@@ -49,8 +49,8 @@ impl Engine {
         }
     }
 
-    /// Move the settle reads that are due to the front of the focus lane.
-    pub(super) fn queue_settled(&self, driver: &str) {
+    /// The settle reads that are due. The caller has to do them.
+    pub(super) fn take_settled(&self) -> Vec<(u16, String)> {
         let now = Instant::now();
         let mut due = Vec::new();
         self.settle_reads.lock().unwrap().retain(|key, at| {
@@ -60,6 +60,12 @@ impl Engine {
             }
             waiting
         });
+        due
+    }
+
+    /// Move the settle reads that are due to the front of the focus lane.
+    pub(super) fn queue_settled(&self, driver: &str) {
+        let due = self.take_settled();
         if due.is_empty() {
             return;
         }

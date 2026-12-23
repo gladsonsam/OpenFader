@@ -809,6 +809,7 @@ class _MixerStripState extends State<MixerStrip> {
               if (!controller.canHoldToEdit) return;
               controller.edit.beginAtRow(ch, StripElement.nameplate);
             },
+            onChoose: isMaster ? null : () => controller.choice.start(ch.key),
             onMute: () => toggleStripMute(context, controller, ch, ready),
             onSolo: () => toggleStripSolo(context, controller, ch, ready),
           ),

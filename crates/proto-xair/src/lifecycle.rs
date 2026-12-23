@@ -77,7 +77,7 @@ impl XAirDriver {
         let model = strings.get(2).cloned().unwrap_or_default();
         anyhow::ensure!(
             models::facts(&model).is_some(),
-            "not an X-Air mixer (model {model:?} at {peer}) - refusing to apply X-Air maps"
+            openfader_core::unsupported_model("X Air", &model)
         );
         session.set_meter_decoder(meter_banks::primary)?;
         // Never pair an old session with a new desk's FX routing profile.

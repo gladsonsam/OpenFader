@@ -1,4 +1,5 @@
 import '../design.dart';
+import 'channel_choice.dart';
 import 'layout_panel.dart';
 import '../../core/selected_control_readout.dart';
 import '../../core/channel_views.dart' show ParameterStepValues;
@@ -89,6 +90,8 @@ class MixerToolbar extends StatelessWidget {
             for (final item in _items(context)) _key(item),
           ]))
             pair(keys.first, keys.length > 1 ? keys.last : const _NoKey()),
+          // The keys while channels are chosen need two rows here.
+          if (_items(context).length < 2) pair(const _NoKey(), const _NoKey()),
           box(_page()),
           box(
             Stack(
@@ -172,11 +175,24 @@ class MixerToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (pageTitle == null && readoutContent == null && controller.edit.active) {
-      return LayoutEditBar(
-        controller: controller,
-        compact: compact,
-        side: side,
+    final instead = pageTitle != null || readoutContent != null
+        ? null
+        : controller.choice.active
+        ? ChoiceBar(controller: controller, compact: compact, side: side)
+        : controller.edit.active
+        ? LayoutEditBar(controller: controller, compact: compact, side: side)
+        : null;
+    if (instead != null) {
+      // Beside its open panel the edit bar has no sidebar under it.
+      if (!side || controller.edit.active && controller.edit.tab != null) {
+        return instead;
+      }
+      // As tall as the keys it lies over, so nothing under them moves.
+      return Stack(
+        children: [
+          Visibility.maintain(visible: false, child: _side(context)),
+          Positioned.fill(child: instead),
+        ],
       );
     }
     final readout = ValueListenableBuilder<MixerReadoutFocus>(

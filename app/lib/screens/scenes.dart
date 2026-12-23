@@ -509,6 +509,23 @@ class SceneRecallBar extends StatelessWidget {
           return const SizedBox.shrink();
         }
         final p = ConsolePalette.of(context);
+        final text = SingleChildScrollView(
+            key: ValueKey(notice.text),
+            primary: false,
+            padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceSm),
+            child: Semantics(
+                liveRegion: true,
+                child: Text(notice.text, style: TextStyle(color: p.text))));
+        Widget action({bool narrow = false}) => notice.pending
+            ? ConsoleButton(
+                variant: ConsoleButtonVariant.quiet,
+                onPressed: store.canStopRecall ? store.stopRecall : null,
+                icon: narrow ? null : Icons.stop,
+                label: 'Stop recall')
+            : ConsoleIconButton(
+                label: 'Dismiss recall result',
+                onPressed: store.dismissRecallNotice,
+                child: const Icon(Icons.close));
         return ColoredBox(
             color: notice.warning
                 ? Color.alphaBlend(p.amber.withValues(alpha: .16), p.panel)
@@ -517,29 +534,28 @@ class SceneRecallBar extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-              Flexible(child: Row(children: [
-                const SizedBox(width: AppDesign.spaceMd),
-                Expanded(
-                    child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                            maxHeight: MediaQuery.sizeOf(context).height * .2),
-                        child: SingleChildScrollView(
-                            key: ValueKey(notice.text),
-                            primary: false,
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            child: Semantics(
-                                liveRegion: true,
-                                child: Text(notice.text,
-                                    style: TextStyle(color: p.text)))))),
-                if (notice.pending)
-                  ConsoleButton(
-                      variant: ConsoleButtonVariant.quiet,
-                      onPressed: store.canStopRecall ? store.stopRecall : null,
-                      icon: Icons.stop,
-                      label: 'Stop recall')
-                else
-                  ConsoleIconButton(label: 'Dismiss recall result', onPressed: store.dismissRecallNotice, child: const Icon(Icons.close)),
-              ])),
+              Flexible(child: LayoutBuilder(builder: (context, box) {
+                // In the sidebar of a phone on its side.
+                if (box.maxWidth < AppDesign.touchTarget * 5) {
+                  return Column(children: [
+                    Expanded(
+                        child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: AppDesign.spaceXs),
+                            child: text)),
+                    action(narrow: true),
+                  ]);
+                }
+                return Row(children: [
+                  const SizedBox(width: AppDesign.spaceMd),
+                  Expanded(
+                      child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                              maxHeight: MediaQuery.sizeOf(context).height * .2),
+                          child: text)),
+                  action(),
+                ]);
+              })),
               if (notice.pending) const LinearProgressIndicator(minHeight: 2),
             ]));
       });

@@ -120,7 +120,6 @@ class _AccentRow extends StatelessWidget {
             ('lime', 'Lime'),
             ('ocean', 'Ocean'),
             ('violet', 'Violet'),
-            ('amber', 'Amber'),
           ])
             _Swatch(
               label: label,

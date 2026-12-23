@@ -5,6 +5,9 @@
 //! a feature was checked on that hardware. The numbers are from the makers'
 //! product pages and manuals.
 
+/// What the app calls these mixers when it refuses another one.
+pub const FAMILY: &str = "X32 or M32";
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct ModelFacts {
     pub name: &'static str,

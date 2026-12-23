@@ -27,6 +27,7 @@ import 'surface_layout.dart';
 import 'musician_layout.dart';
 import 'pan_control.dart';
 
+part 'channel_choice.dart';
 part 'layout_edit.dart';
 part 'midi_controls.dart';
 part 'musician_controls.dart';
@@ -122,6 +123,7 @@ class MixerController extends ChangeNotifier {
   final AppStore store;
   late final MidiControls midi = MidiControls._(this);
   late final LayoutEdit edit = LayoutEdit._(this);
+  late final ChannelChoice choice = ChannelChoice._(this);
   String? _selectedKey;
   String? _monitorKey;
 
@@ -169,6 +171,7 @@ class MixerController extends ChangeNotifier {
   /// does not get it, nor anyone while the limits of this device are locked.
   bool get canHoldToEdit =>
       !edit.active &&
+      !choice.active &&
       _spill == null &&
       store.engine.strips.isNotEmpty &&
       store.engine.clientPolicy?.role != 'musician' &&
@@ -538,6 +541,13 @@ class MixerController extends ChangeNotifier {
     ).map(_channel).toList(),
     page,
   );
+
+  /// The strips of these keys that this device may use.
+  List<MixerChannel> stripsOf(Iterable<String> keys) => _collapseLinked(
+    _resolveKeys(
+      keys,
+    ).where((s) => store.accessTargetAllowed(s.key)).toList(),
+  ).map(_channel).toList();
 
   /// The strip with this key for a button, or why there is none. The main strip
   /// belongs to the selected mix.
@@ -970,6 +980,7 @@ class MixerController extends ChangeNotifier {
     }
     _checkSpill();
     edit._checkMixer();
+    choice._checkMixer();
     if (_driver != store.engine.driver) {
       _driver = store.engine.driver;
       _selectedKey = null;
@@ -995,14 +1006,13 @@ class MixerController extends ChangeNotifier {
               store.banks.isNotEmpty;
   }
 
-  /// Whether the open page has its names and colors.
-  bool identityRead({required bool personalMix}) {
+  /// Whether the open page has its names, colors and faders.
+  bool pageRead({required bool personalMix}) {
     if (!_pagesReady) return false;
     final master = _masterStrip;
-    return [
-      ...personalMix ? _monitorSources : _effectiveStrips,
-      ?master,
-    ].every((strip) =>
+    final strips = personalMix ? _monitorSources : _effectiveStrips;
+    return strips.every((strip) => !store.mixerFaderPending(strip.ch)) &&
+        [...strips, ?master].every((strip) =>
         !store.identityPending(strip.ch, 'name') &&
         !store.identityPending(strip.ch, 'color'));
   }
@@ -1384,6 +1394,22 @@ class MixerController extends ChangeNotifier {
       enteredDb: db,
       guard: current,
       reviewedMotion: true,
+    );
+  }
+
+  /// Sets a level without selecting the channel.
+  void _setQuietly(MixerChannel ch, double db) {
+    final scope = faderScope(ch);
+    bool current() => _faderCurrent(ch, scope);
+    final position = store.mixerEntryPosition(ch.channel, db);
+    if (position == null || !current()) return;
+    _setLevel(
+      ch,
+      position,
+      enteredDb: db,
+      guard: current,
+      reviewedMotion: true,
+      selectChannel: false,
     );
   }
 
@@ -1793,6 +1819,7 @@ class MixerController extends ChangeNotifier {
     _disposed = true;
     edit._clear();
     midi.dispose();
+    choice.dispose();
     store.removeListener(_changed);
     PrefsService.instance.removeListener(_layersChanged);
     readoutFocus.dispose();

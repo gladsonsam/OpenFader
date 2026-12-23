@@ -20,13 +20,15 @@ class _ButtonsTab extends StatelessWidget {
   Widget _tile(ButtonPlace place, CustomButton button, {String? on}) => Builder(
     builder: (anchor) => _Tile(
       label: [
-        '${button.action.kind.label} ${button.action.name}',
+        if (button.many) button.title,
+        for (final action in button.actions) buttonActionLabel(action),
         if (on != null) 'on $on',
         if (button.hold) 'while held',
       ].join(', '),
-      caption:
-          button.action.kind != ButtonKind.muteGroup ||
-              button.action.name.length > 2
+      caption: button.many
+          ? button.title
+          : button.action.kind != ButtonKind.muteGroup ||
+                button.action.name.length > 2
           ? button.action.name
           : 'Group ${button.action.name}',
       height: _height,
@@ -35,7 +37,19 @@ class _ButtonsTab extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         spacing: AppDesign.spaceXs,
         children: [
-          Icon(_icon(button.action), size: AppDesign.iconSize),
+          if (button.many)
+            Expanded(
+              child: ButtonStepIcons(
+                controller,
+                button.actions,
+                size: AppDesign.iconSize,
+              ),
+            )
+          else
+            Icon(
+              buttonActionIcon(controller, button.action),
+              size: AppDesign.iconSize,
+            ),
           if (on != null)
             Flexible(
               child: ConsoleText(
@@ -51,23 +65,6 @@ class _ButtonsTab extends StatelessWidget {
       ),
     ),
   );
-
-  bool _mutes(ButtonAction action) =>
-      controller.buttonTargets?.targets.any(
-        (t) => t.kind == action.kind && t.key == action.target && t.mutes,
-      ) ??
-      false;
-
-  IconData _icon(ButtonAction action) => switch (action.kind) {
-    ButtonKind.effect when _mutes(action) => Icons.volume_off_outlined,
-    ButtonKind.mute || ButtonKind.muteGroup => Icons.volume_off_outlined,
-    ButtonKind.solo => Icons.headset_outlined,
-    ButtonKind.effect => Icons.power_settings_new,
-    ButtonKind.tap => Icons.av_timer,
-    ButtonKind.page => Icons.layers_outlined,
-    ButtonKind.mix => Icons.call_split,
-    ButtonKind.scene || ButtonKind.snapshot => Icons.bookmarks_outlined,
-  };
 
   Widget _place(String label, ButtonPlace place) {
     final edit = controller.edit;

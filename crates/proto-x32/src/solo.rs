@@ -23,9 +23,14 @@ use std::{
 /// How long a verified solo observation stays servable to sync readers.
 pub const SOLO_CACHE_TTL: Duration = Duration::from_secs(5);
 /// Renewal cadence for the session-owned maintenance task.
-const SOLO_RENEW_EVERY: Duration = Duration::from_secs(2);
-const SOLO_RENEW_AFTER: Duration = Duration::from_secs(3);
-const SOLO_FANOUT: usize = 8;
+const SOLO_RENEW_EVERY: Duration = Duration::from_secs(1);
+/// Less the time that reading all of them took, so none expires meanwhile.
+const SOLO_RENEW_AFTER: Duration = Duration::from_millis(3500);
+/// Reads at once. A slow network takes more, as far as the session allows.
+const SOLO_FANOUT: std::ops::RangeInclusive<usize> = 8..=40;
+
+/// Long enough to wait behind the first load on a slow network.
+const SOLO_RENEW_TIMEOUT: Duration = Duration::from_secs(2);
 
 struct CachedSolo {
     value: bool,
@@ -296,12 +301,15 @@ async fn refresh_solo_on(
         "x32: solo session changed during refresh"
     );
     let path = format!("/-stat/solosw/{index:02}");
-    let reply = session.query_timeout(&path, crate::QUERY_TIMEOUT).await?;
+    let reply = session.query_timeout(&path, SOLO_RENEW_TIMEOUT).await?;
     anyhow::ensure!(
         crate::routing::generation_for_session(session)? == generation,
         "x32: solo session changed during refresh"
     );
-    let value = crate::mapping::strict_bool(&reply).map_err(|e| anyhow::anyhow!("x32: {e}"))?;
+    let value = crate::mapping::strict_bool(&reply).map_err(|e| {
+        invalidate_one(generation, index);
+        anyhow::anyhow!("x32: {e}")
+    })?;
     crate::routing::with_proof(proof, || remember_solo(index, generation, value))?;
     Ok(())
 }
@@ -311,15 +319,16 @@ async fn refresh_ids(
     generation: u64,
     ids: &[u8],
 ) {
+    let fanout = session.read_window().clamp(*SOLO_FANOUT.start(), *SOLO_FANOUT.end());
     let mut set = tokio::task::JoinSet::new();
-    for chunk in ids.chunks(ids.len().div_ceil(SOLO_FANOUT).max(1)) {
+    for chunk in ids.chunks(ids.len().div_ceil(fanout).max(1)) {
         let session = std::sync::Arc::clone(session);
         let chunk = chunk.to_vec();
         set.spawn(async move {
             for index in &chunk {
+                // Without an answer the last value stays until its time is up.
                 if let Err(error) = refresh_solo_on(&session, generation, *index).await {
                     openfader_core::diagnostic!("x32: solo refresh {index:02} unavailable: {error:#}");
-                    invalidate_one(generation, *index);
                 }
             }
         });
@@ -343,7 +352,9 @@ pub(crate) async fn solo_maintenance_task(
     generation: u64,
     mut dirty: tokio::sync::mpsc::UnboundedReceiver<SoloRefresh>,
 ) {
+    let began = Instant::now();
     hydrate_all_solos(session.clone(), generation).await;
+    let mut took = began.elapsed();
     let mut ticker = tokio::time::interval(SOLO_RENEW_EVERY);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     ticker.tick().await;
@@ -379,9 +390,11 @@ pub(crate) async fn solo_maintenance_task(
                 }
             }
             _ = ticker.tick() => {
-                let stale = stale_solo_ids(generation, SOLO_RENEW_AFTER);
+                let stale = stale_solo_ids(generation, SOLO_RENEW_AFTER.saturating_sub(took));
                 if !stale.is_empty() {
+                    let began = Instant::now();
                     refresh_ids(&session, generation, &stale).await;
+                    took = began.elapsed();
                 }
             }
         }

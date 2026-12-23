@@ -133,6 +133,9 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   void setMixerFader(int ch, double value);
   ValueNotifier<bool> muteOf(int ch);
 
+  /// Whether [muteOf] is what the mixer reported, not what was asked of it.
+  bool muteConfirmed(int ch);
+
   /// The mute of the channel itself, also while the faders show a mix.
   ValueNotifier<bool> channelMuteOf(int ch);
 

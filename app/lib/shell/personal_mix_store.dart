@@ -1,8 +1,9 @@
 import '../screens/personal_mix.dart';
 import '../state/app_store.dart';
 
-/// A local, session-bound projection. No permissions are granted by selecting
-/// a role. The regular device limits and command checks remain in force.
+/// A local projection. No permissions are granted by selecting a role. The
+/// regular device limits and command checks remain in force. The mix belongs
+/// to one connection. [follow] takes it along to the next one to the same mixer.
 class ShellPersonalMixStore implements PersonalMixStore {
   ShellPersonalMixStore(this._app);
 
@@ -10,6 +11,14 @@ class ShellPersonalMixStore implements PersonalMixStore {
   MonitorChoice? _choice;
   String? _previousDestination;
   int? _previousSession;
+
+  /// What the chosen mix was on which mixer, while it was last valid.
+  PersonalMixRoute? _route;
+  (String, String, String)? _mixer;
+
+  /// Runs while a connected mixer has not shown yet whether it has the mix.
+  final _asked = Stopwatch();
+  static const _patience = Duration(seconds: 6);
 
   bool get active => _choice != null;
   String get id => _choice?.id ?? '';
@@ -43,11 +52,75 @@ class ShellPersonalMixStore implements PersonalMixStore {
       return false;
     }
     _choice = choice;
+    _mixer = null;
+    follow();
     return true;
+  }
+
+  (String, String, String)? get _connected {
+    final engine = _app.engine;
+    return engine.connected && _app.mixerIdentified
+        ? (engine.linkIp, engine.driver, engine.model)
+        : null;
+  }
+
+  /// The mix was lost with the connection, and the mixer that answers can
+  /// still turn out to have it.
+  @override
+  bool get waiting {
+    final choice = _choice, mixer = _mixer, before = _route;
+    if (choice == null || mixer == null || before == null || valid) {
+      return false;
+    }
+    final connected = _connected;
+    if (connected == null) return _app.engine.connected && !_overdue;
+    if (connected != mixer) return false;
+    final now = _app.personalMixRoute(choice.id);
+    // An output pair that is not read yet looks like no pair at all.
+    if (now != null && (now.link == null) == (before.link == null)) {
+      return now == before && !_sameConnection(choice);
+    }
+    final load = _app.engine.loadProgress;
+    return load == null ? !_overdue : !load.finished;
+  }
+
+  bool get _overdue => _asked.elapsed >= _patience;
+
+  /// Goes on with the same mix once a new connection to the same mixer shows
+  /// the same route and this device may still use it.
+  void follow() {
+    final choice = _choice;
+    if (choice == null) return;
+    if (valid) {
+      _asked
+        ..stop()
+        ..reset();
+      _route = _app.personalMixRoute(choice.id);
+      _mixer = _connected ?? _mixer;
+      return;
+    }
+    if (!_app.engine.connected) {
+      _asked
+        ..stop()
+        ..reset();
+      return;
+    }
+    _asked.start();
+    if (_mixer == null || _connected != _mixer || _sameConnection(choice)) {
+      return;
+    }
+    final now = _app.personalMixRoute(choice.id);
+    final authority = _app.personalMixAuthority(choice.id);
+    if (now == null || now != _route || authority == null) return;
+    _choice = (id: choice.id, name: choice.name, authority: authority);
+    _previousSession = _app.connectionEpoch;
+    _app.selectBus(choice.id);
   }
 
   void leave() {
     _choice = null;
+    _route = null;
+    _mixer = null;
     final previous = _previousDestination;
     _previousDestination = null;
     if (previous != null && _previousSession == _app.connectionEpoch) {
@@ -56,9 +129,11 @@ class ShellPersonalMixStore implements PersonalMixStore {
     _previousSession = null;
   }
 
-  bool _current(MonitorChoice choice) =>
-      _app.mixerFaderDestination == choice.id &&
+  bool _sameConnection(MonitorChoice choice) =>
       _app.personalMixAuthority(choice.id) == choice.authority;
+
+  bool _current(MonitorChoice choice) =>
+      _app.mixerFaderDestination == choice.id && _sameConnection(choice);
 
   @override
   String get name => valid ? _app.masterName : _choice?.name ?? '';
