@@ -485,7 +485,7 @@ pub fn scopes() -> Vec<(&'static str, &'static [StripKind])> {
                 DSP
             } else if id.starts_with("eq7") || id.starts_with("eq8") {
                 crate::mapping::OUTPUTS
-            } else if id.starts_with("eq") || id == "comp_on" || id == "pan" {
+            } else if id.starts_with("eq") || matches!(id, "comp_on" | "pan" | "trim" | "polarity") {
                 DSP
             } else if id.starts_with("comp_") {
                 COMP
@@ -500,9 +500,7 @@ pub fn scopes() -> Vec<(&'static str, &'static [StripKind])> {
                 }
             } else if matches!(
                 id,
-                "trim"
-                    | "polarity"
-                    | "source"
+                "source"
                     | "source_select"
                     | "source_a"
                     | "source_b"

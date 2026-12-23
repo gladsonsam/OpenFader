@@ -243,7 +243,7 @@ pub const DEFS: &[ParamDef] = &[
         -9.,
         9.,
         "dB",
-        SCOPES_INPUT_AUX,
+        crate::presentation::DSP,
     ),
     def(
         WIDTH,
