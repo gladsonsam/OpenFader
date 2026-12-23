@@ -8,6 +8,7 @@ import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
 import '../musician_layout.dart';
 import 'fader.dart';
+import 'hold_to_edit.dart';
 import 'layer_action_review.dart';
 import 'musician_label.dart';
 import 'musician_target_fader.dart';
@@ -220,8 +221,17 @@ class MixPiece extends StatelessWidget {
                   padding: const EdgeInsets.all(4),
                   child: Column(
                     children: [
-                      MusicianName(name, color: live.selected ? p.accent : p.text),
-                      MusicianLabel(mix, secondary: true),
+                      HoldToEdit(
+                        controller: controller,
+                        onEdit: () => controller.edit.beginAtPiece(tile),
+                        child: ColoredBox(
+                          color: p.panel,
+                          child: Column(children: [
+                            MusicianName(name, color: live.selected ? p.accent : p.text),
+                            MusicianLabel(mix, secondary: true),
+                          ]),
+                        ),
+                      ),
                       Expanded(
                         child: Center(
                           child: ConstrainedBox(

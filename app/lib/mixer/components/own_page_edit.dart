@@ -359,8 +359,14 @@ extension OwnPageEdit on OwnPageState {
     );
   }
 
-  /// Holding a strip on the mixer opened this edit at it.
+  /// Holding a strip or a piece on the mixer opened this edit at it.
   void _arrive(BuildContext anchor, int index, MusicianTile tile) {
+    if (edit.openPiece == index) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && edit.arriveAtPiece(index)) _chosen.value = index;
+      });
+      return;
+    }
     if (tile.strip == null || !edit.isAtStrip(tile.strip!)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && edit.arriveAtStrip(tile.strip!)) {

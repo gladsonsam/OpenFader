@@ -327,6 +327,34 @@ class ChannelChoice extends ChangeNotifier {
     ];
   }
 
+  /// One fader for all of them, as a new piece of the open page. Null where
+  /// the page is not built from pieces.
+  MusicianTile? get newGroup {
+    final layout = _mixer.musicianLayout, chosen = channels;
+    if (layout == null ||
+        !_mixer.canEditLayout ||
+        chosen.length < 2 ||
+        chosen.length > MusicianLayout.maxActions) {
+      return null;
+    }
+    const kind = MusicianControl.group;
+    final piece = MusicianTile(
+      control: kind,
+      members: List.unmodifiable([for (final channel in chosen) channel.key]),
+      x: 0,
+      y: 0,
+      width: kind.normal.$1,
+      height: kind.normal.$2,
+    );
+    return layout.free(piece) == null ? null : piece;
+  }
+
+  /// Opens the layout editor with the new group fader on the page.
+  void makeGroup() {
+    final piece = newGroup;
+    if (_progress == null && piece != null) _mixer.edit.beginWithPiece(piece);
+  }
+
   Future<String?> setGroup(String id, bool member) {
     if (_progress != null) return Future.value();
     return _each(keep: true, channels, (channel) async {
@@ -412,19 +440,32 @@ class ChannelChoice extends ChangeNotifier {
   /// What went wrong with the last shared setting, for a notice.
   final problem = ValueNotifier<String?>(null);
 
+  /// The chosen channels that have more than a fader.
+  List<MixerChannel> get settingsChannels => [
+    for (final channel in channels)
+      if (_hasSettings(channel.channel!)) channel,
+  ];
+  bool _hasSettings(int ch) =>
+      _store.stripHasProcessor(ch, ChannelTab.eq) ||
+      _store.stripHasProcessor(ch, ChannelTab.gate) ||
+      _store.stripHasProcessor(ch, ChannelTab.comp) ||
+      _store.stripOffers(ch, 'gain') ||
+      _store.stripHasSource(ch) ||
+      _store.stripSends.any((send) => _store.stripHasSend(ch, send.key));
+
   List<int> _membersOf(MixerChannel channel) =>
       _mixer._linkedPair(channel.channel!) ?? [channel.channel!];
 
   /// The chosen channel whose page is open.
   MixerChannel? get settingsChannel => !_settingsOpen
       ? null
-      : channels
+      : settingsChannels
             .where((c) => _membersOf(c).contains(_store.channelIndex))
             .firstOrNull;
 
   /// Opens the page of one of them. What is changed there goes to all.
   void openSettings() {
-    final chosen = channels;
+    final chosen = settingsChannels;
     if (chosen.isEmpty) return;
     _settingsOpen = true;
     _store.shareSettings([
@@ -444,7 +485,7 @@ class ChannelChoice extends ChangeNotifier {
 
   /// To the page of the next chosen channel.
   void stepSettings(int delta) {
-    final chosen = channels;
+    final chosen = settingsChannels;
     final at = chosen.indexWhere(
       (c) => _membersOf(c).contains(_store.channelIndex),
     );
@@ -494,7 +535,7 @@ class ChannelChoice extends ChangeNotifier {
       return (await _store.applySetting(ch, field, old)).error;
     };
     final done = _done.length;
-    final result = await _each(keep: true, channels, (item) async {
+    final result = await _each(keep: true, settingsChannels, (item) async {
       final ch = item.channel!;
       if (_membersOf(item).contains(channel)) {
         had.putIfAbsent(channel, () => before);

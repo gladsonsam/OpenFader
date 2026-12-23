@@ -19,6 +19,8 @@ The controls on the page do nothing while you edit, so you cannot change the mix
 
 ### Change a piece
 
+On the mixer, hold a meter, an EQ graph or the name of a fader or group to start editing at that piece.
+
 - **Move it:** drag it. With a finger, hold it for a moment first. A swipe sideways goes to the next screen.
 - **Resize it:** tap it, then drag one of the two round handles.
 - **Turn it into another kind:** tap it and choose from the keys beside it.
@@ -44,7 +46,9 @@ A group fader moves several channels together and keeps the balance between them
 2. Tap the channels that belong together.
 3. Tap **Add group**.
 
-Tap the group to change its **Channels** or its **Name**. When it is tall enough, it also has a **Mute** key for all its channels.
+You can also start on the mixer: tap **Tools**, then **Several channels**, tap the channels, then **Groups** and **Group fader**. The page has to be one you built yourself.
+
+In the layout editor, tap the group to change its **Channels** or its **Name**. When it is tall enough, it also has a **Mute** key for all its channels.
 
 - The group moves the levels of the mix that is open. In a monitor mix it moves the sends to that mix.
 - If you move one channel by itself, the group keeps that new balance.

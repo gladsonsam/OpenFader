@@ -7,6 +7,7 @@ import '../../ui/console.dart';
 import '../controller.dart';
 import '../musician_layout.dart';
 import 'fader.dart';
+import 'hold_to_edit.dart';
 import 'musician_label.dart';
 import 'toggle.dart';
 
@@ -166,10 +167,21 @@ class _GroupPieceState extends State<GroupPiece> {
                               ),
                       ),
                     ),
-                    MusicianName(name),
-                    if (store.sendsOnFaders)
-                      MusicianLabel(store.masterName, secondary: true),
-                    const SizedBox(height: AppDesign.spaceXs),
+                    HoldToEdit(
+                      controller: controller,
+                      onEdit: () => controller.edit.beginAtPiece(widget.tile),
+                      child: ColoredBox(
+                        color: p.panel,
+                        child: Column(
+                          children: [
+                            MusicianName(name),
+                            if (store.sendsOnFaders)
+                              MusicianLabel(store.masterName, secondary: true),
+                            const SizedBox(height: AppDesign.spaceXs),
+                          ],
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
