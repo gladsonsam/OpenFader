@@ -1762,6 +1762,7 @@ async fn new_xair_strip_ids_roundtrip_on_sim() {
             meter_batches: None,
             strip_params: None,
             output_levels: None,
+            destination_changes: None,
         })
         .await
         .unwrap();

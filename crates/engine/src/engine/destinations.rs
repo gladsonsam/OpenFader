@@ -178,19 +178,28 @@ impl Engine {
         if !changed && (replay.is_none() || (controls.is_empty() && extras_empty)) {
             return;
         }
-        let (output_relationships, fx_reset_targets, factory_fx_presets) = extras.clone();
-        let event = Event::DestinationControls {
-            output_relationships,
-            fx_reset_targets,
-            factory_fx_presets,
-            epoch: self.connection_gen.load(Ordering::Acquire),
-            controls: Self::destination_rows(&controls),
+        let epoch = self.connection_gen.load(Ordering::Acquire);
+        // The same rows in the same order: the values alone say it all.
+        let moved = (sync.destination_extras.as_ref() == Some(&extras))
+            .then(|| Self::moved_rows(&sync.destination_controls, &controls))
+            .flatten()
+            .map(|rows| Event::DestinationChanges {
+                epoch,
+                count: controls.len(),
+                rows,
+            });
+        let whole = || {
+            let (output_relationships, fx_reset_targets, factory_fx_presets) = extras.clone();
+            Event::DestinationControls {
+                output_relationships,
+                fx_reset_targets,
+                factory_fx_presets,
+                epoch,
+                controls: Self::destination_rows(&controls),
+            }
         };
-        sync.destination_controls = controls;
-        sync.destination_extras = Some(extras);
-        sync.destination_sent = Some(Instant::now());
         if let Some((requester, clients)) = replay {
-            let shared = SharedEvent::new(event);
+            let shared = SharedEvent::new(whole());
             for (id, entry) in clients {
                 if changed || id == requester {
                     Self::push_to(entry, shared.clone());
@@ -198,8 +207,41 @@ impl Engine {
             }
             self.notify.notify_one();
         } else {
-            self.broadcast(event);
+            self.broadcast_controls(moved, whole);
         }
+        sync.destination_controls = controls;
+        sync.destination_extras = Some(extras);
+        sync.destination_sent = Some(Instant::now());
+    }
+
+    /// The changed rows with their places. None when the view has other rows
+    /// than before, or when most of them changed.
+    fn moved_rows(
+        before: &[openfader_core::destinations::DestinationControl],
+        now: &[openfader_core::destinations::DestinationControl],
+    ) -> Option<Vec<(usize, Value)>> {
+        let same = before.len() == now.len()
+            && before
+                .iter()
+                .zip(now)
+                .all(|(a, b)| a.target == b.target && a.id == b.id);
+        if !same {
+            return None;
+        }
+        let moved: Vec<usize> = (0..now.len()).filter(|&i| before[i] != now[i]).collect();
+        if moved.len() * 2 > now.len() {
+            return None;
+        }
+        Some(
+            moved
+                .into_iter()
+                .flat_map(|i| {
+                    Self::destination_rows(&now[i..=i])
+                        .into_iter()
+                        .map(move |row| (i, row))
+                })
+                .collect(),
+        )
     }
 
     /// Current native slot view, with the engine epoch sampled first.

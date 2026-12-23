@@ -55,7 +55,7 @@ mixin HostMailbox implements SessionEngineApi {
       } else if (_binary) {
         // The host may use a different wire version.
         _binary = false;
-        send(Cmds.hello(false));
+        send(Cmds.hello(false, null, true));
       }
     }
   }

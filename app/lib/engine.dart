@@ -1380,6 +1380,30 @@ class EngineState {
         if (!relationshipsChanged && !resetChanged && !changed) return false;
         destinationControls = List.unmodifiable(controls);
         return true;
+      case 'destination_changes':
+        final rows = e['rows'];
+        if (e['epoch'] is! int || e['epoch'] != _syncEpoch || rows is! List) {
+          return false;
+        }
+        final next = destinationControls.toList();
+        var fits = e['count'] == next.length;
+        for (final row in rows) {
+          if (!fits) break;
+          fits = false;
+          if (row case [final int at, final Map data]
+              when at >= 0 && at < next.length) {
+            final control = DestinationControlVm.fromJson(_syncEpoch!, data);
+            if (control != null &&
+                control.target == next[at].target &&
+                control.id == next[at].id) {
+              next[at] = control;
+              fits = true;
+            }
+          }
+        }
+        // Never show a value that may be an old one.
+        destinationControls = fits ? List.unmodifiable(next) : const [];
+        return true;
       case 'state':
         final nextDriver = e['driver'] as String? ?? driver;
         final before = (session, driver, _hostStateSeen);

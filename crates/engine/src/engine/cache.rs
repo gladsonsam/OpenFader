@@ -18,6 +18,8 @@ impl Engine {
         sync.epoch = Instant::now();
         sync.revision += 1;
         sync.typed.clear();
+        // Clients drop their controls on this event and need all of them again.
+        sync.destination_extras = None;
         let mut cache = self.param_cache.write().unwrap();
         let invalidated: Vec<(u16, Vec<String>)> = cache
             .iter()

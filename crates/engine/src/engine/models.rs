@@ -488,6 +488,7 @@ pub(super) struct SyncState {
     pub(super) destination_sample: Option<Instant>,
     pub(super) destination_sent: Option<Instant>,
     pub(super) destination_refresh: bool,
+    /// None until the whole view went out, and again when clients drop it.
     pub(super) destination_extras: Option<DestinationExtras>,
     /// Driver and labels in the catalogue that opened this session.
     pub(super) caps_labels: Option<(String, Vec<(&'static str, String)>)>,

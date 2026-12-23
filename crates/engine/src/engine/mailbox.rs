@@ -385,6 +385,9 @@ pub(super) struct ClientEntry {
     /// Output meters without their names. Set by
     /// `hello {"output_levels":true}`; default off.
     pub(super) output_levels: bool,
+    /// Only the changed rows of the destination controls. Set by
+    /// `hello {"destination_changes":true}`; default off.
+    pub(super) destination_changes: bool,
     /// No full `state` after a name, fader or mute write. Set by
     /// `hello {"strip_params":true}`; default off.
     pub(super) strip_params: bool,

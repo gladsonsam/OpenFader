@@ -366,7 +366,8 @@ class _LinkedMotion {
     if (kind == 'locks' ||
         kind == 'caps' ||
         kind == 'link' ||
-        kind == 'destination_controls') {
+        kind == 'destination_controls' ||
+        kind == 'destination_changes') {
       checkScope();
       return;
     }

@@ -337,7 +337,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         if (identical(_socket, socket)) _socket = null;
         client.close(force: true);
       });
-      socket.add(Cmds.hello());
+      socket.add(Cmds.hello(true, null, true));
     } catch (error) {
       client.close(force: true);
       // The host answered but did not let it in.

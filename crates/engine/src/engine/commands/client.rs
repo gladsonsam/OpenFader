@@ -244,6 +244,7 @@ impl Engine {
                 meter_batches,
                 strip_params,
                 output_levels,
+                destination_changes,
             } => {
                 if let Some(v) = binary_meters {
                     if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
@@ -268,6 +269,11 @@ impl Engine {
                 if let Some(v) = output_levels {
                     if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
                         entry.output_levels = v;
+                    }
+                }
+                if let Some(v) = destination_changes {
+                    if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
+                        entry.destination_changes = v;
                     }
                 }
                 // Slim-caps completion (see `caps_slim_message`): attach
