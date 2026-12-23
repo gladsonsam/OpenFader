@@ -311,7 +311,7 @@ class LayoutPanel extends StatelessWidget {
       expand: true,
       builder: (context) => SingleChildScrollView(
         key: PageStorageKey(('layout-panel', tab)),
-        primary: false,
+        controller: gestures.panelList,
         padding: EdgeInsets.fromLTRB(
           AppDesign.spaceSm,
           // The tabs over it have a gap of their own.

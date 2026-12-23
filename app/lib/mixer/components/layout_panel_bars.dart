@@ -303,7 +303,7 @@ class _SurfacePicture extends StatefulWidget {
 
 class _SurfacePictureState extends State<_SurfacePicture> {
   /// The part under the pointer and how far it has moved.
-  ({String part, double dx})? _held;
+  ({String part, double dx, bool left})? _held;
 
   /// Follows the pointer. The side changes on the drop, since the panel with
   /// this picture moves to the other side with the sidebar.
@@ -314,7 +314,9 @@ class _SurfacePictureState extends State<_SurfacePicture> {
     return LayoutDrag(
       move: (now) {
         last = now;
-        setState(() => _held = (part: part, dx: now.dx - at.dx));
+        setState(
+          () => _held = (part: part, dx: now.dx - at.dx, left: now.dx < middle),
+        );
       },
       drop: () => widget.controller.edit.attempt(() => put(last.dx < middle)),
       end: () {
@@ -346,8 +348,10 @@ class _SurfacePictureState extends State<_SurfacePicture> {
           ),
       ],
     );
+    const sideWidth = AppDesign.touchTarget * 1.4;
+    const mainWidth = AppDesign.touchTarget;
     final side = SizedBox(
-      width: AppDesign.touchTarget * 1.4,
+      width: sideWidth,
       child: _Tile(
         label: 'Sidebar, on the ${surface.railLeft ? 'left' : 'right'}',
         height: AppDesign.touchTarget * 3,
@@ -368,7 +372,7 @@ class _SurfacePictureState extends State<_SurfacePicture> {
       ),
     );
     final main = SizedBox(
-      width: AppDesign.touchTarget,
+      width: mainWidth,
       child: _Tile(
         label: 'Main, on the ${surface.masterLeft ? 'left' : 'right'}',
         height: AppDesign.touchTarget * 3,
@@ -389,7 +393,12 @@ class _SurfacePictureState extends State<_SurfacePicture> {
     );
     void putSide(bool left) => edit.surface(surface.copyWith(railLeft: left));
     void putMain(bool left) => edit.surface(surface.copyWith(masterLeft: left));
-    Widget movable(String part, Widget child, void Function(bool) put) {
+    Widget movable(
+      String part,
+      Widget child,
+      bool isLeft,
+      void Function(bool) put,
+    ) {
       final held = _held?.part == part;
       return Listener(
         onPointerDown: (event) => widget.gestures.press(
@@ -398,15 +407,25 @@ class _SurfacePictureState extends State<_SurfacePicture> {
           (at) => _across(part, at, put),
           axis: Axis.horizontal,
         ),
-        child: Transform.translate(
-          offset: Offset(held ? _held!.dx : 0, 0),
-          child: held ? LiftedCard(child: child) : child,
-        ),
+        child: !held
+            ? child
+            : Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  // Where it lands when it is let go on this side.
+                  if (_held!.left == isLeft)
+                    const Positioned.fill(child: EmptySlot()),
+                  Transform.translate(
+                    offset: Offset(_held!.dx, 0),
+                    child: LiftedCard(child: child),
+                  ),
+                ],
+              ),
       );
     }
 
-    final sidebar = movable('side', side, putSide);
-    final mainStrip = movable('main', main, putMain);
+    final sidebar = movable('side', side, surface.railLeft, putSide);
+    final mainStrip = movable('main', main, surface.masterLeft, putMain);
     final strips = Expanded(
       child: SizedBox(
         height: AppDesign.touchTarget * 3,
@@ -420,6 +439,17 @@ class _SurfacePictureState extends State<_SurfacePicture> {
       'side' => surface.railLeft,
       'main' => surface.masterLeft,
       _ => false,
+    };
+    // The sidebar is always the outer one.
+    final lands = switch (_held) {
+      (:final part, dx: _, :final left) when left != onLeft => (
+        left: left,
+        inset: part == 'main' && wide && surface.railLeft == left
+            ? sideWidth + AppDesign.spaceXs
+            : 0.0,
+        width: part == 'main' ? mainWidth : sideWidth,
+      ),
+      _ => null,
     };
     final parts = [
       if (wide && surface.railLeft) sidebar,
@@ -456,10 +486,24 @@ class _SurfacePictureState extends State<_SurfacePicture> {
         children: [
           if (surface.meters == MeterBarPlace.top) meters,
           // The held part is drawn last, above what it passes over.
-          Row(
-            spacing: AppDesign.spaceXs,
-            textDirection: onLeft ? TextDirection.rtl : TextDirection.ltr,
-            children: onLeft ? parts.reversed.toList() : parts,
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Row(
+                spacing: AppDesign.spaceXs,
+                textDirection: onLeft ? TextDirection.rtl : TextDirection.ltr,
+                children: onLeft ? parts.reversed.toList() : parts,
+              ),
+              if (lands != null)
+                Positioned(
+                  top: 0,
+                  bottom: 0,
+                  left: lands.left ? lands.inset : null,
+                  right: lands.left ? null : lands.inset,
+                  width: lands.width,
+                  child: const IgnorePointer(child: EmptySlot()),
+                ),
+            ],
           ),
           if (surface.meters == MeterBarPlace.bottom) meters,
         ],
