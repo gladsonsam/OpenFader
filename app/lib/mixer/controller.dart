@@ -1809,6 +1809,7 @@ class MixerController extends ChangeNotifier {
   /// without jumping to the master or a different strip family.
   void moveProcessingSelection(int delta) {
     if (delta == 0 || store.outputProcessingTarget != null) return;
+    if (choice.settingsOpen) return choice.stepSettings(delta);
     final family = store.stripKey.split('/').first;
     final siblings = _processingMembers
         .where((s) => s.key.split('/').first == family)

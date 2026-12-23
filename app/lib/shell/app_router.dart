@@ -1530,6 +1530,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _go(AppTab t) {
     if (_personalMix.active) return;
     if (t != _tab) _leaveTab();
+    if (t != AppTab.channel) _mixer.choice.closeSettings();
     if (t == AppTab.scenes) widget.store.refreshLocalLibrary();
     setState(() {
       if (t == AppTab.settings && _tab != AppTab.settings) {
@@ -2323,7 +2324,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 onClose: () => _go(AppTab.mixer),
                 embedded: true,
               )
-            : ChannelPage(
+            : _withShared(ChannelPage(
                 key: ValueKey((
                   store.bank,
                   store.engine.driver,
@@ -2334,7 +2335,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 mixerControls: _processingMixerControls(),
                 controlFocus: _channelFocus,
                 onChannelStep: _mixer.moveProcessingSelection,
-              ),
+              )),
       AppTab.scenes => U4ScenesPage(
         store: _scenes,
         onOpenSceneFile: _openSceneFile,
@@ -2395,6 +2396,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.consoleControls => ConsoleControlsPage(store: _consoleControls),
     };
   }
+
+  /// The page with a bar above it while it changes several channels.
+  Widget _withShared(Widget page) => Column(
+    children: [
+      ListenableBuilder(
+        listenable: _mixer.choice,
+        builder: (context, _) => _mixer.choice.settingsOpen
+            ? SharedSettingsBar(
+                controller: _mixer,
+                onDone: () => _go(AppTab.mixer),
+              )
+            : const SizedBox.shrink(),
+      ),
+      Expanded(child: page),
+    ],
+  );
 
   Widget _processingMixerControls() => LayoutBuilder(
     builder: (context, box) {

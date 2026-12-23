@@ -60,6 +60,7 @@ class ChannelChoice extends ChangeNotifier {
 
   void stop() {
     if (!_active) return;
+    closeSettings();
     _active = false;
     _keys.clear();
     _done.clear();
@@ -114,10 +115,12 @@ class ChannelChoice extends ChangeNotifier {
     if (!canUndo) return null;
     final changes = _done.removeLast().changes;
     _levels = null;
-    return _each(changes, (change) async {
+    final result = await _each(changes, (change) async {
       final failed = await change.undo?.call();
       return (name: change.name, undo: null, failed: failed != null);
     });
+    unawaited(_shareNext());
+    return result;
   }
 
   /// Goes through [items] one after the other and says which did not change.
@@ -335,6 +338,119 @@ class ChannelChoice extends ChangeNotifier {
     }
     notifyListeners();
     return _failed(failed);
+  }
+
+  // --- settings -------------------------------------------------------------
+  /// Whether a channel page is open that changes all chosen channels.
+  bool get settingsOpen => _settingsOpen;
+  bool _settingsOpen = false;
+  final _settled = <SettledSetting>[];
+  bool _sharing = false;
+
+  /// What went wrong with the last shared setting, for a notice.
+  final problem = ValueNotifier<String?>(null);
+
+  List<int> _membersOf(MixerChannel channel) =>
+      _mixer._linkedPair(channel.channel!) ?? [channel.channel!];
+
+  /// The chosen channel whose page is open.
+  MixerChannel? get settingsChannel => !_settingsOpen
+      ? null
+      : channels
+            .where((c) => _membersOf(c).contains(_store.channelIndex))
+            .firstOrNull;
+
+  /// Opens the page of one of them. What is changed there goes to all.
+  void openSettings() {
+    final chosen = channels;
+    if (chosen.isEmpty) return;
+    _settingsOpen = true;
+    _store.shareSettings([
+      for (final channel in chosen) ..._membersOf(channel),
+    ], _settle);
+    _mixer.select(chosen.where((c) => c.selected).firstOrNull ?? chosen.first);
+    notifyListeners();
+  }
+
+  void closeSettings() {
+    if (!_settingsOpen) return;
+    _settingsOpen = false;
+    _store.shareSettings(const [], null);
+    _settled.clear();
+    notifyListeners();
+  }
+
+  /// To the page of the next chosen channel.
+  void stepSettings(int delta) {
+    final chosen = channels;
+    final at = chosen.indexWhere(
+      (c) => _membersOf(c).contains(_store.channelIndex),
+    );
+    final next = at + delta.sign;
+    if (at < 0 || next < 0 || next >= chosen.length) return;
+    _mixer.select(chosen[next]);
+    notifyListeners();
+  }
+
+  void _settle(SettledSetting setting) {
+    _settled.add(setting);
+    unawaited(_shareNext());
+  }
+
+  Future<void> _shareNext() async {
+    if (_sharing) return;
+    _sharing = true;
+    while (_settingsOpen && _progress == null && _settled.isNotEmpty) {
+      final failed = await _share(_settled.removeAt(0));
+      if (failed != null) {
+        // The same words twice are two notices.
+        problem
+          ..value = null
+          ..value = failed;
+      }
+    }
+    _sharing = false;
+  }
+
+  /// The last shared setting and what its channels had before. Moving it again
+  /// is the same change to undo.
+  ({String field, List<_Changed> changes, Map<int, Object> before})? _shared;
+
+  Future<String?> _share(SettledSetting setting) async {
+    final (:channel, :field, :before, :value) = setting;
+    final last = _shared;
+    final again =
+        last != null &&
+        last.field == field &&
+        _done.isNotEmpty &&
+        identical(_done.last.changes, last.changes);
+    final had = {...?(again ? last.before : null)};
+    Future<String?> Function() back(int ch) => () async {
+      final now = _store.settingOf(ch, field), old = had[ch]!;
+      if (sameSetting(now, old)) return null;
+      if (!sameSetting(now, value)) return 'Changed since';
+      return (await _store.applySetting(ch, field, old)).error;
+    };
+    final done = _done.length;
+    final result = await _each(keep: true, channels, (item) async {
+      final ch = item.channel!;
+      if (_membersOf(item).contains(channel)) {
+        had.putIfAbsent(channel, () => before);
+        return (name: item.name, undo: back(channel), failed: false);
+      }
+      final applied = await _store.applySetting(ch, field, value);
+      if (applied.before case final before?) had.putIfAbsent(ch, () => before);
+      return (
+        name: item.name,
+        undo: had.containsKey(ch) ? back(ch) : null,
+        failed: applied.error != null,
+      );
+    });
+    if (_done.length > done) {
+      if (again) _done.removeAt(done - 1);
+      _shared = (field: field, changes: _done.last.changes, before: had);
+    }
+    return result;
   }
 
   // --- level ----------------------------------------------------------------

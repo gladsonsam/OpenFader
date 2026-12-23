@@ -89,9 +89,11 @@ class ChoiceOverlay extends StatelessWidget {
 class ChoiceBar extends StatelessWidget {
   final MixerController controller;
   final bool compact, side;
+  final VoidCallback onSettings;
   const ChoiceBar({
     super.key,
     required this.controller,
+    required this.onSettings,
     required this.compact,
     this.side = false,
   });
@@ -202,6 +204,7 @@ class ChoiceBar extends StatelessWidget {
         tone: ConsoleKeyTone.mute,
         reason: muteReason,
       ),
+      key('Settings', Icons.tune, (_) => onSettings(), reason: none),
       key('Undo', Icons.undo, (_) async {
         final error = await choice.undo();
         if (context.mounted) _say(context, error);
@@ -270,6 +273,107 @@ class ChoiceBar extends StatelessWidget {
     ]);
     action?.call();
   }
+}
+
+/// Above the page of one channel whose settings go to all chosen ones.
+class SharedSettingsBar extends StatefulWidget {
+  final MixerController controller;
+  final VoidCallback onDone;
+  const SharedSettingsBar({
+    super.key,
+    required this.controller,
+    required this.onDone,
+  });
+
+  @override
+  State<SharedSettingsBar> createState() => _SharedSettingsBarState();
+}
+
+class _SharedSettingsBarState extends State<SharedSettingsBar> {
+  ChannelChoice get choice => widget.controller.choice;
+
+  @override
+  void initState() {
+    super.initState();
+    choice.problem.addListener(_tell);
+  }
+
+  @override
+  void dispose() {
+    choice.problem.removeListener(_tell);
+    super.dispose();
+  }
+
+  void _tell() => _say(choice.problem.value);
+  void _say(String? problem) {
+    if (problem == null || !mounted) return;
+    showConsoleNotice(
+      context,
+      ConsoleNotice(problem, icon: Icons.block, problem: true),
+    );
+  }
+
+  Future<void> _pick(BuildContext anchor) async {
+    final open = choice.settingsChannel?.key;
+    final channel = await showAnchoredMenu<MixerChannel>(anchor, [
+      for (final channel in choice.channels)
+        CheckedPopupMenuItem(
+          checked: channel.key == open,
+          value: channel,
+          child: Text(
+            channel.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+    ]);
+    if (channel != null && choice.settingsOpen) {
+      widget.controller.select(channel);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([widget.controller, choice]),
+    builder: (context, _) {
+      final p = ConsolePalette.of(context);
+      final progress = choice.progress;
+      final others = choice.count - 1;
+      return Container(
+        color: p.selectionFill,
+        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
+        child: Row(
+          spacing: AppDesign.spaceXs,
+          children: [
+            Expanded(
+              child: Builder(
+                builder: (anchor) => ConsoleButton(
+                  label: progress == null
+                      ? others == 0
+                            ? 'This channel only'
+                            : 'Also on $others more'
+                      : 'Changing ${progress.done + 1} of ${progress.all}',
+                  variant: ConsoleButtonVariant.quiet,
+                  accent: p.accent,
+                  icon: Icons.checklist,
+                  alignment: MainAxisAlignment.start,
+                  onPressed: () => unawaited(_pick(anchor)),
+                ),
+              ),
+            ),
+            ConsoleIconButton(
+              label: choice.undoReason ?? 'Undo',
+              onPressed: choice.canUndo
+                  ? () async => _say(await choice.undo())
+                  : null,
+              child: const Icon(Icons.undo),
+            ),
+            ConsoleButton(label: 'Done', onPressed: widget.onDone),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 /// A key with a picture and its name below.
