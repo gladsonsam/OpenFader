@@ -18,7 +18,7 @@ Only effects your mixer offers for that slot are listed.
 
 ## Adjust an effect
 
-Each effect shows its settings as knobs. Drag a knob up or down to change it. To type a value instead, tap the knob, then tap the value in the top bar.
+Each effect shows its settings as rows with a name and a value. Drag a row left or right to change it. To type a value instead, tap the value.
 
 Some settings are a list of options rather than a number. Tapping those opens the list.
 
