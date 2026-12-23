@@ -220,7 +220,7 @@ class _PartPainter extends CustomPainter {
             false,
           ),
           Paint()
-            ..color = p.comp
+            ..color = p.readable(p.comp)
             ..style = PaintingStyle.stroke
             ..strokeJoin = StrokeJoin.round
             ..strokeWidth = 2.5,

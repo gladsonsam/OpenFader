@@ -1077,7 +1077,7 @@ class _SurfacePictureState extends State<_SurfacePicture> {
             Expanded(
               child: Container(
                 height: AppDesign.spaceXs + i * 5 % 9,
-                color: palette.meterGreen,
+                color: palette.readable(palette.meterGreen),
               ),
             ),
         ],
