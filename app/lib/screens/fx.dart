@@ -1463,17 +1463,21 @@ class _FxRows extends StatelessWidget {
         spacing: AppDesign.spaceSm,
         children: [
           for (var from = 0; from < children.length; from += columns)
-            Row(
-              spacing: AppDesign.spaceLg,
-              children: [
-                for (var i = from; i < from + columns; i++)
-                  Expanded(
-                    child: i < children.length
-                        ? children[i]
-                        : const SizedBox.shrink(),
-                  ),
-              ],
-            ),
+            // Keys left over at the end share the whole width.
+            if (from == children.length - 1 && children[from] is ConsoleKeys)
+              children[from]
+            else
+              Row(
+                spacing: AppDesign.spaceLg,
+                children: [
+                  for (var i = from; i < from + columns; i++)
+                    Expanded(
+                      child: i < children.length
+                          ? children[i]
+                          : const SizedBox.shrink(),
+                    ),
+                ],
+              ),
         ],
       );
     },
