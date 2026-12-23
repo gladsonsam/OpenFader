@@ -5,6 +5,9 @@ class MixerCheck {
   final bool running, passed;
   final String summary;
 
+  /// Functions that may not work, one line each.
+  final List<String> affected;
+
   /// The text to attach to a report. Null when the check could not start.
   final String? report;
 
@@ -14,6 +17,7 @@ class MixerCheck {
     this.running = false,
     this.passed = false,
     this.summary = '',
+    this.affected = const [],
     this.report,
   });
 
@@ -23,9 +27,11 @@ class MixerCheck {
     final result = frame['result'];
     if (result is Map) {
       final report = result['report'];
+      final affected = result['affected'];
       return MixerCheck._(
         passed: result['passed'] == true,
         summary: '${result['summary'] ?? ''}',
+        affected: affected is List ? List.unmodifiable(affected.whereType<String>()) : const [],
         report: report is String ? report : null,
       );
     }

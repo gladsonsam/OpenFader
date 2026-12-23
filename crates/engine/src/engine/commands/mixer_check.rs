@@ -78,6 +78,7 @@ impl Engine {
                 Ok(result) => MixerCheckResult {
                     passed: result.passed,
                     summary: result.summary,
+                    affected: result.affected,
                     report: Some(result.report),
                 },
                 Err(error) => failed(&error),
@@ -94,6 +95,7 @@ fn failed(error: &anyhow::Error) -> MixerCheckResult {
     MixerCheckResult {
         passed: false,
         summary: format!("{error:#}"),
+        affected: Vec::new(),
         report: None,
     }
 }

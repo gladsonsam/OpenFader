@@ -3,9 +3,11 @@
 //! Loads everything the driver expects from the mixer and compares it with what
 //! came back. The result is a short text that a person can attach to a report.
 //! It holds no names, addresses or serial numbers.
+mod affected;
 mod reader;
 
 use crate::drivers::RegisteredDriver;
+use affected::Affected;
 use futures::{Future, StreamExt};
 use openfader_core::{
     params::{ParamDef, ParamKind},
@@ -39,6 +41,9 @@ pub struct CheckResult {
     /// Nothing differs from what the driver expects.
     pub passed: bool,
     pub summary: String,
+    /// Functions that may not work, one line each, for the person at the mixer.
+    pub affected: Vec<String>,
+    /// The details for whoever looks into it, with addresses.
     pub report: String,
 }
 
@@ -61,7 +66,8 @@ impl Problem {
 
 /// The same problem on several strips of a family is one line.
 struct Finding {
-    count: usize,
+    label: &'static str,
+    strips: Vec<u16>,
     example: String,
 }
 
@@ -199,18 +205,31 @@ async fn run(row: &RegisteredDriver, mixer: &ReadOnlyMixer, progress: Progress<'
     }
     let metering = meters_arrive(mixer);
 
-    let problems = tally.problems.len()
-        + counts
-            .iter()
-            .filter(|(_, found, count)| found != count)
-            .count()
-        + usize::from(!metering);
+    let mut affected = Affected::default();
+    for ((_, _, id), finding) in &tally.problems {
+        affected.add(id, finding.label, &finding.strips);
+    }
+    let whole = tally.problems.is_empty();
+    for (name, found, count) in &counts {
+        // Settings that failed tell more than the number of their strips.
+        match (*name, found == count) {
+            (_, true) => {}
+            ("mute groups", _) => affected.add("", "Mute group switches", &[]),
+            ("effects", _) => affected.add("", "Effects", &[]),
+            _ if whole => affected.add("", "Some strips", &[]),
+            _ => {}
+        }
+    }
+    if stopped.is_none() && !metering {
+        affected.add("", "Meters", &[]);
+    }
+    let affected = affected.lines(&families);
     let refused = mixer.traffic().refused();
-    let summary = match (stopped, problems) {
+    let summary = match (stopped, affected.len()) {
         (Some(why), _) => format!("Not complete: {why}"),
         (None, 0) => "No problems found".to_string(),
-        (None, 1) => "1 problem found".to_string(),
-        (None, n) => format!("{n} problems found"),
+        (None, 1) => "1 function may not work".to_string(),
+        (None, n) => format!("{n} functions may not work"),
     };
 
     let mut text = String::new();
@@ -239,6 +258,12 @@ async fn run(row: &RegisteredDriver, mixer: &ReadOnlyMixer, progress: Progress<'
         "Meters: {}",
         if metering { "arriving" } else { "not arriving" }
     );
+    if !affected.is_empty() {
+        let _ = writeln!(text, "\nMay not work");
+        for line in &affected {
+            let _ = writeln!(text, "  {line}");
+        }
+    }
     if !counts.is_empty() {
         let _ = writeln!(text, "\nAnswered, of the expected number");
         for (name, found, count) in &counts {
@@ -260,7 +285,8 @@ async fn run(row: &RegisteredDriver, mixer: &ReadOnlyMixer, progress: Progress<'
             let _ = writeln!(
                 text,
                 "  {family} {id}, {} times: {}",
-                finding.count, finding.example
+                finding.strips.len(),
+                finding.example
             );
         }
         if rows.len() > LINES {
@@ -268,8 +294,9 @@ async fn run(row: &RegisteredDriver, mixer: &ReadOnlyMixer, progress: Progress<'
         }
     }
     CheckResult {
-        passed: stopped.is_none() && problems == 0,
+        passed: stopped.is_none() && affected.is_empty(),
         summary,
+        affected,
         report: text,
     }
 }
@@ -279,6 +306,7 @@ fn not_opened(row: &RegisteredDriver, model: &str, why: &str) -> CheckResult {
     let summary = format!("Not complete: {why}");
     CheckResult {
         passed: false,
+        affected: Vec::new(),
         report: format!(
             "OpenFader mixer check\nApp version: {}\nMixer: {}\nDriver: {}\nResult: {summary}\n",
             env!("CARGO_PKG_VERSION"),
@@ -309,8 +337,12 @@ impl Tally {
         }
         self.problems
             .entry((problem, setting.family, setting.def.id))
-            .and_modify(|finding| finding.count += 1)
-            .or_insert(Finding { count: 1, example });
+            .and_modify(|finding| finding.strips.push(setting.strip))
+            .or_insert(Finding {
+                label: setting.def.label,
+                strips: vec![setting.strip],
+                example,
+            });
     }
 }
 

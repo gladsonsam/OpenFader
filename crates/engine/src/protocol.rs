@@ -1443,6 +1443,9 @@ pub struct DeviceCheck {
 pub struct MixerCheckResult {
     pub passed: bool,
     pub summary: String,
+    /// Functions that may not work, one line each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affected: Vec<String>,
     /// The text to attach to a report. `None` when the check could not start.
     pub report: Option<String>,
 }
