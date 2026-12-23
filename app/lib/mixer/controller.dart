@@ -433,6 +433,14 @@ class MixerController extends ChangeNotifier {
     ];
   }
 
+  /// The page that comes with the mixer and has every channel on it.
+  bool get onFullPage {
+    final page = activeLayer;
+    return page.builtIn &&
+        page.followsBank &&
+        store.bank == store.banks.firstOrNull?.key;
+  }
+
   /// The pages to choose from. A hidden one is there while it is open.
   List<({String key, MixerLayer page})> get shownPages {
     final open = selectionKey;
