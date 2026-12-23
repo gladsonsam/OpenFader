@@ -37,6 +37,9 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   String get fingerprint => '';
   String? get deviceToken => null;
   final ValueNotifier<bool> removed = ValueNotifier(false);
+
+  /// The name in the code it was joined with, or empty.
+  String name = '';
   WebSocketChannel? _socket;
   Future<void>? _connecting;
   bool _disposed = false;

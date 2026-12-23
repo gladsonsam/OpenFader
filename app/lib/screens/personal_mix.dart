@@ -14,6 +14,9 @@ abstract interface class PersonalMixStore {
 
   /// After a reconnect, until the mixer has shown whether it has the mix.
   bool get waiting;
+
+  /// A mix is stereo now, and the host opened one side of it.
+  bool get halfMix;
   String get name;
 }
 
@@ -190,6 +193,113 @@ class MixerEntry extends StatelessWidget {
   }
 }
 
+const _halfMix = 'One side of your stereo mix is missing';
+const _halfMixHelp = 'Ask the host to add the other side.';
+
+/// For a device that the host gave mixes: which of them.
+class AssignedMixEntry extends StatelessWidget {
+  const AssignedMixEntry({
+    super.key,
+    required this.store,
+    required this.ready,
+    required this.onSettings,
+    required this.onMonitor,
+    required this.onBack,
+  });
+
+  final PersonalMixStore store;
+
+  /// Whether every mix is known. One alone opens by itself.
+  final bool ready;
+  final VoidCallback onSettings, onBack;
+  final bool Function(MonitorChoice) onMonitor;
+
+  @override
+  Widget build(BuildContext context) {
+    final choices = store.choices;
+    final back = ConsoleButton(
+      label: 'Back',
+      variant: ConsoleButtonVariant.quiet,
+      size: ConsoleButtonSize.regular,
+      onPressed: onBack,
+    );
+    if (ready && store.halfMix && choices.isEmpty) {
+      return ConsoleStatus(
+        label: _halfMix,
+        detail: _halfMixHelp,
+        icon: Icons.headset_off,
+        action: back,
+      );
+    }
+    if (!ready || choices.length == 1 && !store.halfMix) {
+      return ConsoleStatus(
+        label: 'Opening the mixer',
+        loading: true,
+        action: back,
+      );
+    }
+    return Column(
+      children: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.all(AppDesign.spaceSm),
+            child: MixerSettingsButton(onPressed: onSettings),
+          ),
+        ),
+        Expanded(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: AppDesign.pagePadding,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: AppDesign.dialogMaxWidth,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: AppDesign.spaceMd,
+                  children: [
+                    const ConsoleText(
+                      'Choose your mix',
+                      role: ConsoleTextRole.pageTitle,
+                      textAlign: TextAlign.center,
+                    ),
+                    for (final choice in choices)
+                      ConsoleNavigationTile(
+                        label: choice.name,
+                        leading: Icon(
+                          Icons.headphones,
+                          color: ConsolePalette.of(context).bus,
+                        ),
+                        outlined: true,
+                        onTap: () {
+                          if (!onMonitor(choice)) {
+                            showConsoleFeedback(
+                              context,
+                              'The mixer changed. Choose your mix again.',
+                            );
+                          }
+                        },
+                      ),
+                    if (store.halfMix)
+                      const ConsoleText(
+                        '$_halfMix. $_halfMixHelp',
+                        tone: ConsoleTextTone.muted,
+                        textAlign: TextAlign.center,
+                      ),
+                    back,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class PersonalMixPage extends StatelessWidget {
   const PersonalMixPage({
     super.key,
@@ -217,6 +327,14 @@ class PersonalMixPage extends StatelessWidget {
         label: 'Reading your mix',
         loading: true,
         action: ConsoleButton(label: 'Choose mix', onPressed: onLeave),
+      );
+    }
+    if (!store.valid && store.halfMix) {
+      return ConsoleStatus(
+        label: _halfMix,
+        detail: _halfMixHelp,
+        icon: Icons.headset_off,
+        action: ConsoleButton(label: 'Leave mix', onPressed: onLeave),
       );
     }
     if (!store.valid) {

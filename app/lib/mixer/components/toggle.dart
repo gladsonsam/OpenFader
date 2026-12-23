@@ -73,7 +73,9 @@ void toggleStripSolo(
     : mixerSoloAction(context, controller, ch);
 
 String _muteUnavailable(MixerController controller, MixerChannel ch) =>
-    ch.master ||
+    controller.store.controlLocked(ch.master ? -1 : ch.channel ?? -1, 'mute')
+    ? 'Mute is not open to you'
+    : ch.master ||
         ch.channel == null ||
         controller.store.surfaceMuteOffered(ch.channel!)
     ? 'Mute unavailable'
@@ -280,7 +282,9 @@ class MixerToggle extends StatelessWidget {
           // Holding locks the key where it can be locked.
           triggerMode: onLock == null ? null : TooltipTriggerMode.manual,
           message: mutedBy ?? unavailableReason ?? '$label $channelName',
-          child: ConsoleKeyBody(
+          child: ConsoleReasonTap(
+              reason: onPressed == null ? mutedBy ?? unavailableReason : null,
+              child: ConsoleKeyBody(
               onPressed: onPressed,
               onLongPress: onLock,
               skin: on
@@ -297,7 +301,7 @@ class MixerToggle extends StatelessWidget {
               // One letter where the word does not fit.
               child: ConsoleFitText([label, ?short, ?initial],
                   style: TextStyle(fontSize: fontSize),
-                  leastSize: AppDesign.caption)))));
+                  leastSize: AppDesign.caption))))));
 
   /// Marks sit on the upper corners, above the height of the word, so nothing
   /// moves or is covered when one appears.

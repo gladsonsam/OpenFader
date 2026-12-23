@@ -24,11 +24,61 @@ class ShellPersonalMixStore implements PersonalMixStore {
   String get id => _choice?.id ?? '';
 
   @override
-  List<MonitorChoice> get choices => [
-    for (final row in _app.busRows)
-      if (_app.personalMixAuthority(row.id) case final authority?)
-        (id: row.id, name: row.name, authority: authority),
-  ];
+  List<MonitorChoice> get choices {
+    final list = <MonitorChoice>[];
+    final seen = <String>{};
+    for (final row in _app.busRows) {
+      final authority = _app.personalMixAuthority(row.id);
+      if (authority == null) continue;
+      // To someone with a mix of their own both sides of it are one.
+      if (assigned) {
+        final sides = _app.mixMembers(_app.personalMixRoute(row.id)!.target);
+        if (sides.isNotEmpty && seen.containsAll(sides)) continue;
+        seen.addAll(sides);
+      }
+      list.add((id: row.id, name: row.name, authority: authority));
+    }
+    return list;
+  }
+
+  /// Whether the host has not said yet what this device may do.
+  bool get rightsUnknown => _app.engine.clientPolicy?.waiting == true;
+
+  /// Whether the host gave this device a mix instead of the whole mixer.
+  bool get assigned =>
+      _app.engine.clientPolicy?.role == 'musician' &&
+      _app.engine.clientPolicy?.allowedStrips?.isNotEmpty == true;
+
+  /// Whether [choices] has every mix the host gave. One that never answers
+  /// does not hold the others.
+  bool get allRead => _allRead;
+  bool _allRead = false;
+  final _reading = Stopwatch();
+
+  @override
+  bool get halfMix => _half;
+  bool _half = false;
+
+  /// Looks at what is read by now. True when [allRead] or [halfMix] changed.
+  bool look() {
+    final engine = _app.engine;
+    final before = (_allRead, _half);
+    _half = assigned && engine.capsReady && _app.halfMix(_route?.target);
+    if (!assigned || !engine.capsReady) {
+      _allRead = false;
+      _reading
+        ..stop()
+        ..reset();
+    } else {
+      _reading.start();
+      _allRead =
+          engine.loadProgress?.finished == true ||
+          _app.ownMixesRead ||
+          _half ||
+          _reading.elapsed >= _patience;
+    }
+    return (_allRead, _half) != before;
+  }
 
   @override
   String? get unavailableReason {
@@ -69,7 +119,7 @@ class ShellPersonalMixStore implements PersonalMixStore {
   @override
   bool get waiting {
     final choice = _choice, mixer = _mixer, before = _route;
-    if (choice == null || mixer == null || before == null || valid) {
+    if (choice == null || mixer == null || before == null || valid || _half) {
       return false;
     }
     final connected = _connected;

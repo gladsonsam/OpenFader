@@ -162,16 +162,17 @@ class _MixerStripState extends State<MixerStrip> {
       final personal = widget.personalMixValid != null;
       final kind = controller.stripKind(channel);
       final saved = personal
-          ? controller.setup.strip(kind)
+          // The master has the rows of the channels, so the scales line up.
+          ? controller.setup.strip(StripKind.input)
           : controller.stripLayout(kind);
-      final chosen = personal && !channel.master
+      final chosen = personal
           ? saved.copyWith(
               visible: {
                 StripElement.fader,
                 StripElement.nameplate,
                 StripElement.mute,
                 if (saved.showMeter) StripElement.meter,
-                if (saved.shows(StripElement.pan) && ready & 4 != 0)
+                if (saved.shows(StripElement.pan) && controller.personalPan)
                   StripElement.pan,
               },
               showArtwork: false,

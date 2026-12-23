@@ -447,6 +447,10 @@ pub enum Cmd {
         ch: Option<u16>,
         chs: Option<Vec<serde_json::Value>>,
     },
+    /// The user selected this strip. Clients that follow select it too.
+    SelectStrip {
+        key: String,
+    },
     /// The values behind the faders on screen, such as the send levels of one
     /// mix. Every load reads them right after the levels of the strips.
     ReadFirst {
@@ -872,6 +876,7 @@ impl Cmd {
             "input_processor",
             "focus",
             "read_first",
+            "select_strip",
             "spectrum_target",
             "lock",
             "unlock",
@@ -1492,7 +1497,16 @@ pub enum Event {
         allow_rename: bool,
         allow_recall: bool,
         allow_files: bool,
+        /// Whether `select_strip` of this client reaches the others.
+        allow_select: bool,
         max_fader: f32,
+        /// Mix buses whose level and mute this client may change.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+        own_mixes: std::collections::BTreeSet<u16>,
+    },
+    /// Another client selected this strip.
+    StripSelected {
+        key: String,
     },
     State {
         driver: String,
@@ -2224,6 +2238,7 @@ impl Event {
         match self {
             Event::You { .. } => "you",
             Event::ClientPolicy { .. } => "client_policy",
+            Event::StripSelected { .. } => "strip_selected",
             Event::State { .. } => "state",
             Event::Param { .. } => "param",
             Event::Shows { .. } => "shows",

@@ -788,7 +788,7 @@ class _DeviceRow extends StatelessWidget {
         ? row.mixerType.label
         : row.name;
     final detail = row.mixerType == MixerType.server
-        ? 'OpenFader server, ${row.addr}'
+        ? Uri.tryParse(row.addr)?.authority ?? row.addr
         : row.addr;
     final label = connecting
         ? 'Connecting…'

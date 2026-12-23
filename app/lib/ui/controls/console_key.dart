@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../design.dart';
 import '../../palette.dart';
 import '../motion.dart';
+import '../overlays/console_notice.dart';
 
 /// Colour a [ConsoleKey] takes when it is on. An off key is always the matte
 /// neutral body; tones never tint the off state.
@@ -295,84 +296,84 @@ class ConsoleKey extends StatelessWidget {
       label: reason == null ? name : '$name, $reason',
       child: Tooltip(
         message: reason ?? '',
-        // A tap and a longer press on a grey key both say why.
-        triggerMode: reason == null ? null : TooltipTriggerMode.tap,
-        showDuration: const Duration(seconds: 2),
-        child: ConsolePressFeedback(
-          enabled: onPressed != null,
-          child: SizedBox(
-            width: width,
-            height: math.max(AppDesign.touchTarget, visual),
-            child: Center(
-              widthFactor: width == null ? 1 : null,
-              child: TextButton(
-                onPressed: onPressed,
-                style:
-                    TextButton.styleFrom(
-                      backgroundColor: Colors.transparent,
-                      foregroundColor: skin.text,
-                      disabledForegroundColor: p.disabledText,
-                      minimumSize: Size(
-                        width ?? (expand ? double.infinity : 0),
-                        visual,
-                      ),
-                      maximumSize: Size(width ?? double.infinity, visual),
-                      padding: EdgeInsets.symmetric(
-                        horizontal: horizontalPadding,
-                      ),
-                      tapTargetSize: MaterialTapTargetSize.padded,
-                      shape: const RoundedRectangleBorder(
-                        borderRadius: AppDesign.actionCorners,
-                      ),
-                      textStyle: AppDesign.type(
-                        size == ConsoleKeySize.hero
-                            ? AppDesign.entryValue
-                            : AppDesign.controlLabel,
-                        weight: FontWeight.w600,
-                      ),
-                    ).copyWith(
-                      animationDuration: MediaQuery.disableAnimationsOf(context)
-                          ? Duration.zero
-                          : ConsoleMotion.state,
-                      backgroundBuilder: rubberBackground(
-                        skin,
-                        disabledSkin: skin.disabled(p),
-                      ),
-                    ),
-                child: ExcludeSemantics(
-                  child: Row(
-                    mainAxisSize: width == null
-                        ? MainAxisSize.min
-                        : MainAxisSize.max,
-                    mainAxisAlignment: trailing == null
-                        ? MainAxisAlignment.center
-                        : MainAxisAlignment.spaceBetween,
-                    children: [
-                      Flexible(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (icon != null) ...[
-                              Icon(icon, size: AppDesign.removeIconSize),
-                              const SizedBox(width: AppDesign.spaceSm),
-                            ],
-                            Flexible(
-                              child:
-                                  glyph ??
-                                  Text(
-                                    label,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                            ),
-                          ],
+        child: ConsoleReasonTap(
+          reason: reason,
+          child: ConsolePressFeedback(
+            enabled: onPressed != null,
+            child: SizedBox(
+              width: width,
+              height: math.max(AppDesign.touchTarget, visual),
+              child: Center(
+                widthFactor: width == null ? 1 : null,
+                child: TextButton(
+                  onPressed: onPressed,
+                  style:
+                      TextButton.styleFrom(
+                        backgroundColor: Colors.transparent,
+                        foregroundColor: skin.text,
+                        disabledForegroundColor: p.disabledText,
+                        minimumSize: Size(
+                          width ?? (expand ? double.infinity : 0),
+                          visual,
+                        ),
+                        maximumSize: Size(width ?? double.infinity, visual),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: horizontalPadding,
+                        ),
+                        tapTargetSize: MaterialTapTargetSize.padded,
+                        shape: const RoundedRectangleBorder(
+                          borderRadius: AppDesign.actionCorners,
+                        ),
+                        textStyle: AppDesign.type(
+                          size == ConsoleKeySize.hero
+                              ? AppDesign.entryValue
+                              : AppDesign.controlLabel,
+                          weight: FontWeight.w600,
+                        ),
+                      ).copyWith(
+                        animationDuration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : ConsoleMotion.state,
+                        backgroundBuilder: rubberBackground(
+                          skin,
+                          disabledSkin: skin.disabled(p),
                         ),
                       ),
-                      if (trailing != null) ...[
-                        const SizedBox(width: AppDesign.spaceSm),
-                        trailing!,
+                  child: ExcludeSemantics(
+                    child: Row(
+                      mainAxisSize: width == null
+                          ? MainAxisSize.min
+                          : MainAxisSize.max,
+                      mainAxisAlignment: trailing == null
+                          ? MainAxisAlignment.center
+                          : MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (icon != null) ...[
+                                Icon(icon, size: AppDesign.removeIconSize),
+                                const SizedBox(width: AppDesign.spaceSm),
+                              ],
+                              Flexible(
+                                child:
+                                    glyph ??
+                                    Text(
+                                      label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (trailing != null) ...[
+                          const SizedBox(width: AppDesign.spaceSm),
+                          trailing!,
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),

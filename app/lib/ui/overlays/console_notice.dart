@@ -192,6 +192,26 @@ VoidCallback showConsoleNotice(BuildContext context, ConsoleNotice notice) {
   return dismiss;
 }
 
+/// Says why a grey control cannot be used when it is tapped.
+class ConsoleReasonTap extends StatelessWidget {
+  final String? reason;
+  final Widget child;
+  const ConsoleReasonTap({super.key, required this.reason, required this.child});
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    excludeFromSemantics: true,
+    behavior: reason == null ? null : HitTestBehavior.opaque,
+    onTap: reason == null
+        ? null
+        : () => showConsoleNotice(
+            context,
+            ConsoleNotice(reason!, icon: Icons.block, problem: true),
+          ),
+    child: child,
+  );
+}
+
 class _NoticeView extends StatelessWidget {
   final ConsoleNotice notice;
   final VoidCallback dismiss;
