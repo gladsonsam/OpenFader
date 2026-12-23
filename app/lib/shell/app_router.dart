@@ -1885,8 +1885,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               ],
             ),
             bottomSafeArea:
-                _tab != AppTab.mixer && !(narrow && _tab == AppTab.channel),
-            child: ConsolePageReveal(token: _tab, child: _pageFor(_tab, store)),
+                !_sideToolbar &&
+                _tab != AppTab.mixer &&
+                !(narrow && _tab == AppTab.channel),
+            child: _besideToolbar(
+              ConsolePageReveal(token: _tab, child: _pageFor(_tab, store)),
+            ),
           );
           return Stack(
             fit: StackFit.expand,
@@ -2121,11 +2125,60 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         }.contains(tab);
   }
 
-  /// A phone on its side has the toolbar in the sidebar of the mixer.
+  /// A phone on its side has the toolbar beside the page, at the same place on
+  /// each. The recorder has keys of its own.
   bool get _sideToolbar =>
-      _tab == AppTab.mixer &&
-      !_needsMixer(_tab) &&
+      _tab != AppTab.recorder &&
       AppDesign.landscapePhone(MediaQuery.sizeOf(context));
+
+  /// The mixer has the toolbar in its own sidebar.
+  Widget _besideToolbar(Widget page) {
+    if (!_sideToolbar || _tab == AppTab.mixer && !_needsMixer(_tab)) {
+      return page;
+    }
+    final outputs =
+        _tab == AppTab.channel &&
+        !_needsMixer(_tab) &&
+        widget.store.outputProcessingTarget == null;
+    return LayoutBuilder(
+      builder: (context, box) => ListenableBuilder(
+        listenable: _mixer,
+        builder: (context, _) {
+          final left = _mixer.surface.railLeft;
+          final toolbar = _workspaceToolbar(side: true);
+          final side = SizedBox(
+            width: MixerGeometry.mixerRailWidth(box.maxWidth),
+            child: Material(
+              color: ConsolePalette.of(context).railSurface,
+              child: SafeArea(
+                left: false,
+                right: false,
+                child: outputs
+                    ? MixerRail(
+                        controller: _mixer,
+                        actions: _barActions(context),
+                        toolbar: toolbar,
+                        left: left,
+                      )
+                    : Align(alignment: Alignment.topCenter, child: toolbar),
+              ),
+            ),
+          );
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (left) side,
+              Expanded(
+                key: const ValueKey('page'),
+                child: SafeArea(left: false, right: false, child: page),
+              ),
+              if (!left) side,
+            ],
+          );
+        },
+      ),
+    );
+  }
 
   Widget _recallBar() =>
       SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes);
@@ -2160,7 +2213,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (data != null) {
         readout = SelectedControlReadout(
           data: data,
-          compact: compact,
+          stacked: side,
+          compact: compact || side,
           connectionName: _mixer.demo ? '' : _mixer.connectionDisplayName,
           onConnection: () => _go(AppTab.connect),
         );
@@ -2173,8 +2227,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         readout = ChannelToolbar(
           key: ValueKey((store.stripKey, store.bank, store.engine.driver)),
           store: store,
-          compact: compact,
+          compact: compact || side,
           embedded: true,
+          stacked: side,
           controlFocus: _channelFocus,
           onHome: () => _go(AppTab.mixer),
           onTool: _channelTool,
@@ -2463,6 +2518,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 stripKey: store.stripKey,
                 store: store,
                 mixerControls: _processingMixerControls(),
+                rail: !_sideToolbar,
                 controlFocus: _channelFocus,
                 onChannelStep: _mixer.moveProcessingSelection,
               )),
@@ -2546,6 +2602,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget _processingMixerControls() => LayoutBuilder(
     builder: (context, box) {
       final wide =
+          _sideToolbar ||
           MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
       return ListenableBuilder(
         listenable: _mixer,
@@ -2610,7 +2667,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             );
           }
 
-          if (!wide) {
+          if (!wide || _sideToolbar) {
             return selected == null ? const SizedBox.shrink() : strip(selected);
           }
           final screen =

@@ -323,6 +323,9 @@ class ChannelPage extends StatefulWidget {
   final Widget? mixerControls;
   final ValueNotifier<ChannelFocus?>? controlFocus;
 
+  /// Whether [mixerControls] have a sidebar beside the strip.
+  final bool rail;
+
   /// Positive steps select the next channel in the shell's bank/layer order.
   final ValueChanged<int>? onChannelStep;
 
@@ -331,6 +334,7 @@ class ChannelPage extends StatefulWidget {
     required this.stripKey,
     required this.store,
     this.mixerControls,
+    this.rail = true,
     this.controlFocus,
     this.onChannelStep,
   });
@@ -671,8 +675,10 @@ class _ChannelPageState extends State<ChannelPage> {
           listenable: Listenable.merge([widget.store, PrefsService.instance]),
           builder: (context, _) {
             final store = widget.store;
+            final size = MediaQuery.sizeOf(context);
             final wide =
-                MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
+                size.width >= AppDesign.phoneBreakpoint ||
+                AppDesign.landscapePhone(size);
             final selectedTab = _navigationTab(store);
             final tabbed = _availableTabs(store).length > 1;
             final content = ValueEntry(
@@ -689,7 +695,9 @@ class _ChannelPageState extends State<ChannelPage> {
               builder: (context, bounds) {
                 final stripWidth = wide
                     ? MixerGeometry.stripWidth(bounds.maxWidth, false) +
-                          MixerGeometry.mixerRailWidth(bounds.maxWidth)
+                          (widget.rail
+                              ? MixerGeometry.mixerRailWidth(bounds.maxWidth)
+                              : 0)
                     : bounds.maxWidth * 104 / 466;
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
