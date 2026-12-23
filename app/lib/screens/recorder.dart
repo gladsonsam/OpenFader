@@ -948,7 +948,7 @@ class _RecorderPageState extends State<RecorderPage> {
     });
     String? staged;
     String? exportDestination;
-    var safeToClean = false;
+    var safeToClean = false, failed = false;
     try {
       final hostRoot = store.state['transfer_directory'];
       if (hostRoot is! String || !path.isAbsolute(hostRoot)) {
@@ -1007,7 +1007,13 @@ class _RecorderPageState extends State<RecorderPage> {
         'transfer_name': name,
         'format': format,
       });
-      if (store.error != null) return;
+      if (store.error != null) {
+        failed = true;
+        // The recorder answers in order. Once it is heard again, it is done
+        // with this copy. The file it was made from stays.
+        safeToClean = importing && store.connected && !store.pending;
+        return;
+      }
       // The host acknowledged the transfer. A failed destination copy can
       // discard staging; the source take and import source remain intact.
       safeToClean = true;
@@ -1022,6 +1028,7 @@ class _RecorderPageState extends State<RecorderPage> {
         await _selectImportedTake(id, selected, format);
       }
     } catch (e) {
+      failed = true;
       debugPrint('Take transfer failed: $e; staging: $staged');
       final reason = switch (e) {
         StateError(:final message) => message,
@@ -1043,7 +1050,11 @@ class _RecorderPageState extends State<RecorderPage> {
           }
           if (entity == FileSystemEntityType.file) await File(staged).delete();
         } catch (e) {
-          _fail('Transfer finished, but temporary files remain at $staged.');
+          debugPrint('Transfer files remain at $staged: $e');
+          // A transfer that failed has said why.
+          if (!failed) {
+            _fail('Transfer finished, but temporary files remain at $staged.');
+          }
         }
       }
       if (mounted) {
