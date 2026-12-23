@@ -211,6 +211,8 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         openfader_proto_wing::fx::MODELS.iter().enumerate().map(|(number, model)| crate::protocol::FxTypeCaps {
             number: Some(number as u32),
             tap_target: None,
+            // Its effects only have switches for their sections.
+            switches: Vec::new(),
             id: model.id.into(), label: model.title(), slots: (1..=if model.premium { 8 } else { 16 }).collect(),
             params: model.params.iter().enumerate().map(|(index, p)| crate::protocol::FxParamCaps {
                 bank: None,

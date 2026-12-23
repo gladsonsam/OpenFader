@@ -186,6 +186,7 @@ fn examples() -> Vec<(String, Value)> {
                     types: vec![openfader_engine::protocol::FxTypeCaps {
                 number: None,
                         tap_target: None,
+                        switches: Vec::new(),
                         slots: Vec::new(),
                         id: "hall".to_string(),
                         label: "Hall".to_string(),

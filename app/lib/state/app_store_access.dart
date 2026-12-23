@@ -740,6 +740,19 @@ mixin _AppStoreAccess on _AppStoreContext {
                 free(strip.ch);
           });
     }
+    // The key of an effect only switches the inserts of the strips that hold it.
+    if (control.surface == 'fx_insert') {
+      return accessFamilyAllowed(AccessFamily.fx) &&
+          (lasting || control.authority == 'verified') &&
+          control.members.isNotEmpty &&
+          control.members.every((key) {
+            final strip = engine.strips.where((s) => s.key == key).singleOrNull;
+            return strip != null &&
+                _directEditAllowed(strip.ch) &&
+                accessTargetAllowed(key) &&
+                free(strip.ch);
+          });
+    }
     // Provider descriptor identifies main_return separately from FX globals.
     if (control.surface == 'fx' && control.id == 'main_return') {
       return accessTargetAllowed('main');
@@ -770,7 +783,8 @@ mixin _AppStoreAccess on _AppStoreContext {
         if (d['output'] == true && d['key'] is String && d['label'] is String)
           d['key'] as String: d['label'] as String,
       for (final control in engine.destinationControls)
-        _targetKey(control.target): control.targetLabel,
+        if (control.surface != 'fx_insert')
+          _targetKey(control.target): control.targetLabel,
       if (engine.mainFader != null || engine.mainMuted != null)
         'main': 'Main LR',
       for (final bus in {...engine.busFaders.keys, ...engine.busMuted.keys})

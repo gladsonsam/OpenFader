@@ -10,6 +10,7 @@ mod control;
 pub mod delay;
 mod discovery;
 mod driver;
+mod effect_inserts;
 pub mod filters;
 pub mod fx;
 mod gain_reduction;
@@ -62,6 +63,7 @@ pub struct WingDriver {
     key_listen: key_listen::KeyListen,
     shared: Arc<openfader_core::shared_controls::SharedControls>,
     shared_defs: shared::Definitions,
+    inserts: Arc<openfader_core::effect_inserts::EffectInserts>,
     rta: openfader_core::analyzer::Analyzer,
     rta_loan: rta::SharedLoan,
     rta_resting: watch::Sender<bool>,
@@ -91,6 +93,7 @@ impl WingDriver {
             key_listen: Default::default(),
             shared: Default::default(),
             shared_defs: Default::default(),
+            inserts: Default::default(),
             rta: Default::default(),
             rta_loan: Default::default(),
             rta_resting: watch::channel(false).0,

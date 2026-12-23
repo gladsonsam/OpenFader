@@ -45,6 +45,8 @@ pub(super) struct Cache {
     serial: u64,
     blocks: BTreeMap<String, Block>,
     matrix: Option<assignment::Matrix>,
+    /// The connection, and what the effect keys switched off on it.
+    taken: assignment::Taken,
 }
 type Shared = Arc<StdMutex<Cache>>;
 struct PendingGuard {
@@ -204,6 +206,7 @@ impl XAirDriver {
             serial: 0,
             blocks: BTreeMap::new(),
             matrix: guarded.then(assignment::Matrix::default),
+            taken: Default::default(),
         };
         let mut rx = session.subscribe_received_updates();
         let active = self.connection_generation.clone();

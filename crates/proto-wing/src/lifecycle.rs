@@ -13,20 +13,25 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{sync::broadcast, task::JoinHandle};
+/// By then the search for changes has told the inserts of every strip. Only a
+/// mixer without that search needs a request for each.
+const INSERTS_AFTER: Duration = Duration::from_secs(20);
+
 pub(crate) struct Link {
     pub(crate) session: Arc<OscSession>,
     pub(crate) info: MixerInfo,
     pub(crate) facts: &'static models::ModelFacts,
     pub(crate) updates: JoinHandle<()>,
     pub(crate) shared: Option<JoinHandle<()>>,
+    pub(crate) inserts: Option<JoinHandle<()>>,
     pub(crate) meters: Option<openfader_transport::wing::WingMeterSession>,
     pub(crate) gate_scales: crate::gain_reduction::GateScales,
 }
 impl Drop for Link {
     fn drop(&mut self) {
         self.updates.abort();
-        if let Some(shared) = &self.shared {
-            shared.abort();
+        for task in [&self.shared, &self.inserts].into_iter().flatten() {
+            task.abort();
         }
     }
 }
@@ -110,6 +115,7 @@ impl WingDriver {
         self.link.write().unwrap().take();
         self.key_listen.reset();
         self.shared.end();
+        self.inserts.end();
         *self.last_control.lock().unwrap() = None;
     }
     /// Connect over a session that refuses everything but reads.
@@ -162,6 +168,7 @@ impl WingDriver {
         let gate_scales = crate::gain_reduction::GateScales::default();
         let reported_gates = gate_scales.clone();
         let note_shared = self.note_shared();
+        let note_inserts = self.note_inserts();
         let updates = tokio::spawn(async move {
             let told = crate::told::told_by_address(&firmware);
             loop {
@@ -172,6 +179,7 @@ impl WingDriver {
                 };
                 reported_gates.note(&msg);
                 note_shared(at, &msg);
+                note_inserts(at, &msg);
                 for (strip, id, m) in told.get(&msg.addr).into_iter().flatten() {
                     if let Ok(value) = m.decode(&msg) {
                         *last_control.lock().unwrap() = Some(at);
@@ -196,10 +204,16 @@ impl WingDriver {
             .generation
             .load(std::sync::atomic::Ordering::Acquire);
         self.shared.begin(generation, &info.addr);
+        self.inserts
+            .begin(generation, crate::effect_inserts::points());
         // A connection that only reads offers nothing to change.
         let shared = (access == Access::Full).then(|| {
             let desk = crate::shared::SharedDesk::new(session.clone(), self.shared_defs.clone());
             tokio::spawn(self.shared.clone().follow(desk, generation))
+        });
+        let inserts = (access == Access::Full).then(|| {
+            let rack = crate::effect_inserts::InsertRack::new(session.clone());
+            tokio::spawn(self.inserts.clone().follow(rack, generation, INSERTS_AFTER))
         });
         self.start_rta(session.clone(), peer, generation);
         *self.link.write().unwrap() = Some(Link {
@@ -208,6 +222,7 @@ impl WingDriver {
             facts,
             updates,
             shared,
+            inserts,
             meters,
             gate_scales,
         });

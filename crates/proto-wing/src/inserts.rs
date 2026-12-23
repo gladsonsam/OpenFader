@@ -8,11 +8,11 @@ use openfader_core::{params::*, StripKind};
 
 pub const PRE_ON: &str = "insert_on";
 pub const PRE_SLOT: &str = "insert_sel";
-const POST_ON: &str = "wing:post_insert_on";
-const POST_SLOT: &str = "wing:post_insert_sel";
-const POST_MODE: &str = "wing:post_insert_mode";
+pub const POST_ON: &str = "wing:post_insert_on";
+pub const POST_SLOT: &str = "wing:post_insert_sel";
+pub const POST_MODE: &str = "wing:post_insert_mode";
 
-const SLOTS: &[&str] = &[
+pub const SLOTS: &[&str] = &[
     "NONE", "FX1", "FX2", "FX3", "FX4", "FX5", "FX6", "FX7", "FX8", "FX9", "FX10", "FX11", "FX12",
     "FX13", "FX14", "FX15", "FX16",
 ];
