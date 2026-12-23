@@ -31,6 +31,8 @@ import 'toggle.dart';
 
 part 'own_page_piece.dart';
 part 'own_page_edit.dart';
+part 'own_page_edit_widgets.dart';
+part 'own_page_tools.dart';
 
 typedef StripBuilder = Widget Function(
   MixerChannel channel, {
