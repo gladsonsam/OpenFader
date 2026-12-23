@@ -153,7 +153,7 @@ class MixerNameplate extends StatelessWidget {
             final artworkSize = math.min((compact ? 48 : 86) * sx, math.min(
                 paired ? middle : double.infinity,
                 math.max(0.0, identityHeight - AppDesign.spaceXs * 2)));
-            const nameInset = AppDesign.spaceXs / 2;
+            const nameInset = AppDesign.spaceXs;
             final nameStyle = mixerType(context, fontSize,
                 color: ink, weight: FontWeight.w600);
             final names =
