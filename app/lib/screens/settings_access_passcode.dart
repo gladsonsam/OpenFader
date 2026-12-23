@@ -5,19 +5,19 @@ import '../ui/console.dart';
 
 enum AccessPasscodeAction { set, unlock, change, remove }
 
-/// Dialog captures the policy epoch so an older editor cannot change a new lock.
+/// Dialog captures the policy revision so an older editor cannot change a new lock.
 Future<void> editAccessPasscode(
   BuildContext context,
   AccessLimitsStore store,
   AccessPasscodeAction action,
 ) async {
-  final epoch = store.controlAccessEpoch;
+  final revision = store.accessRevision;
   final values = await showConsoleDialog<_Passcodes>(
     context,
     builder: (_) => _AccessPasscodeDialog(action: action),
   );
   if (values == null) return;
-  if (store.controlAccessEpoch != epoch) {
+  if (store.accessRevision != revision) {
     throw StateError('Access policy changed. Reopen the passcode editor.');
   }
   switch (action) {
