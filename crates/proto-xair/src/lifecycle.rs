@@ -52,9 +52,10 @@ impl XAirDriver {
         } else {
             Self::sweep_peer(addr).await?
         };
-        let session = std::sync::Arc::new(
-            OscSession::connect_as(peer, Some(KeepaliveConfig::xremote()), access).await?,
-        );
+        // A mixer reports its changes to a few clients only, so a check takes
+        // none of their places.
+        let changes = (access == Access::Full).then(KeepaliveConfig::xremote);
+        let session = std::sync::Arc::new(OscSession::connect_as(peer, changes, access).await?);
         let traffic = session.traffic();
         session.retry_reads();
         // Authoritative discovery ping: a UDP "connect" always succeeds, so

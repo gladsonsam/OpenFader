@@ -4,7 +4,7 @@
 //! and `/info`-style string discovery.
 use crate::meters::parse_meter_message;
 use crate::osc;
-use crate::read_only::{note_answer, Access, Traffic, Wire};
+use crate::read_only::{note_answer, Access, Guard, Traffic, Wire};
 use openfader_core::MeterFrame;
 use rosc::{OscMessage, OscType};
 use std::collections::{HashMap, HashSet};
@@ -52,6 +52,9 @@ const QUERY_WINDOW_FAR: u64 = 80_000;
 /// `QUERY_WINDOW_MOST` times while no more replies get lost than before.
 const QUERY_WINDOW_GROWS: u64 = 10_000;
 const QUERY_WINDOW_MOST: u32 = 4;
+/// Reads in flight at once on a session that only reads. It works beside the
+/// session in use and must not slow that one down.
+const QUERY_WINDOW_ASIDE: usize = 4;
 /// What the whole window is divided into.
 const QUERY_WINDOW_PARTS: usize = QUERY_WINDOW * QUERY_WINDOW_MOST as usize;
 /// Replies that one decision about the window is based on.
@@ -71,6 +74,8 @@ const KEEPALIVE_AGAIN: [Duration; 2] = [Duration::from_millis(100), Duration::fr
 struct ReadRetry {
     enabled: AtomicBool,
     window: tokio::sync::Semaphore,
+    /// Keeps the window at `QUERY_WINDOW_ASIDE`.
+    aside: bool,
     /// How many times the usual window is open.
     growth: AtomicU32,
     pace: std::sync::Mutex<Pace>,
@@ -149,6 +154,7 @@ impl Default for ReadRetry {
         Self {
             enabled: AtomicBool::default(),
             window: tokio::sync::Semaphore::new(QUERY_WINDOW_PARTS),
+            aside: false,
             growth: AtomicU32::new(1),
             pace: Default::default(),
             round_trip: AtomicU64::default(),
@@ -244,6 +250,9 @@ impl ReadRetry {
 
     /// The part of the window that one read takes.
     fn share(&self) -> u32 {
+        if self.aside {
+            return (QUERY_WINDOW_PARTS / QUERY_WINDOW_ASIDE) as u32;
+        }
         self.narrowing() * QUERY_WINDOW_MOST / self.growth.load(Ordering::Relaxed)
     }
 
@@ -604,7 +613,10 @@ impl OscSession {
         let received_address_forwarding = Arc::new(std::sync::OnceLock::<HashSet<String>>::new());
 
         let started = std::time::Instant::now();
-        let retry = Arc::new(ReadRetry::default());
+        let retry = Arc::new(ReadRetry {
+            aside: socket.guard().reads_only(),
+            ..Default::default()
+        });
         let silence = Arc::new(crate::edit::Silence::default());
         let back = Arc::new(tokio::sync::Notify::new());
         let written = Arc::new(std::sync::Mutex::new(None::<WriteLog>));
@@ -782,6 +794,9 @@ impl OscSession {
     /// How many reads may be under way now: more of them over a long round
     /// trip, for the same number per second.
     pub fn read_window(&self) -> usize {
+        if self.retry.aside {
+            return QUERY_WINDOW_ASIDE;
+        }
         QUERY_WINDOW / self.retry.narrowing() as usize
     }
 
@@ -1094,7 +1109,9 @@ impl OscSession {
         // The few reads of an edit do not queue behind a load or a poll.
         let background = asks == Asks::Again && read && crate::edit::current().is_none();
         let (_slot, _guard) = if background {
-            self.background_turn(addr).await?
+            let turn = self.background_turn(addr).await?;
+            self.socket.traffic().way_is_free().await;
+            turn
         } else {
             let turn = self.query_locks.of(addr, repeats);
             let turn = turn.urgent();
@@ -1378,6 +1395,16 @@ impl OscSession {
     /// Raw socket access for driver-specific fire-and-forget flows.
     pub fn socket(&self) -> &Arc<Wire> {
         &self.socket
+    }
+
+    /// Whether this session refuses everything but reads.
+    pub fn reads_only(&self) -> bool {
+        self.socket.guard().reads_only()
+    }
+
+    /// For another connection to the same mixer.
+    pub fn guard(&self) -> Guard {
+        self.socket.guard().clone()
     }
 
     /// Counts of what this session sent.

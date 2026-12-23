@@ -108,9 +108,10 @@ impl X32Driver {
     ) -> anyhow::Result<Arc<Traffic>> {
         let _guard = self.lifecycle.lock().await;
         let peer = openfader_transport::session::resolve_peer(addr, addrs::PORT)?;
-        let session = Arc::new(
-            OscSession::connect_as(peer, Some(KeepaliveConfig::xremote()), access).await?,
-        );
+        // A mixer reports its changes to a few clients only, so a check takes
+        // none of their places.
+        let changes = (access == Access::Full).then(KeepaliveConfig::xremote);
+        let session = Arc::new(OscSession::connect_as(peer, changes, access).await?);
         let traffic = session.traffic();
         session.retry_reads();
         // Meter blobs need raw forwarding to the ordered receive plane
