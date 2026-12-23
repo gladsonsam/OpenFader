@@ -695,32 +695,81 @@ class MixerController extends ChangeNotifier {
       );
 
   /// The channel of the musician in the open mix, or null. Until one is chosen
-  /// it is the only one with the first name of the mix or of who joined.
+  /// or a fader was used it is the only one with the name of the mix or of who
+  /// joined.
   String? get monitorMe {
-    final chosen = surface.me[store.mixerFaderDestination];
-    if (chosen != null) {
-      return _monitorRoster.any((strip) => strip.key == chosen) ? chosen : null;
+    final chosen =
+        surface.me[store.mixerFaderDestination] ?? _heldMe[_monitorMix];
+    if (chosen == null) return _namedMe;
+    return _monitorRoster.any((strip) => strip.key == chosen) ? chosen : null;
+  }
+
+  (String, String) get _monitorMix => (mixerScope, store.mixerFaderDestination);
+
+  /// What [monitorMe] was when a fader of the mix was first used, '' for none.
+  /// New names do not move the faders under the fingers after that.
+  final Map<(String, String), String> _heldMe = {};
+
+  void _holdMe() {
+    if (surface.me.containsKey(store.mixerFaderDestination) ||
+        _heldMe.containsKey(_monitorMix)) {
+      return;
     }
-    List<String> words(String name) => [
-      for (final word in name.toLowerCase().split(_noLetters))
-        if (word.length > 1) word,
-    ];
-    final names = {
-      ?words(sendsOnFadersBusName ?? '').firstOrNull,
-      ?words(PrefsService.instance.joinName).firstOrNull,
-    };
-    if (names.isEmpty) return null;
+    final me = _namedMe;
+    _heldMe[_monitorMix] = me ?? '';
+    // Another channel may still turn out to have the same name.
+    if (me != null && store.engine.loadProgress?.finished != false) {
+      unawaited(setMonitorMe(me));
+    }
+  }
+
+  String? get _namedMe {
     final roster = [
-      for (final strip in _monitorRoster) (strip.key, words(strip.name)),
+      for (final strip in _monitorRoster) (strip.key, _nameWords(strip.name)),
     ];
-    for (final name in names) {
-      final same = roster.where((row) => row.$2.contains(name));
+    for (final name in [
+      sendsOnFadersBusName ?? '',
+      PrefsService.instance.joinName,
+    ]) {
+      final words = _nameWords(name);
+      if (words.isEmpty) continue;
+      // The whole name tells two people with the same first name apart.
+      final whole = roster.where((row) => listEquals(row.$2, words));
+      if (whole.length == 1) return whole.single.$1;
+      final (first, number) = words.first;
+      if (first.length < 2) continue;
+      final same = roster.where(
+        (row) => row.$2.any(
+          (word) =>
+              word.$1 == first &&
+              (word.$2 == number || word.$2.isEmpty || number.isEmpty),
+        ),
+      );
       if (same.length == 1) return same.single.$1;
     }
     return null;
   }
 
-  static final _noLetters = RegExp(r'[^\p{L}]+', unicode: true);
+  /// The words of a name, each with the number after it, without the ones that
+  /// only say that it is a mix.
+  static List<(String, String)> _nameWords(String name) => [
+    for (final match in _word.allMatches(name.toLowerCase()))
+      if (!_mixWords.contains(match[1])) (match[1]!, match[2]!),
+  ];
+
+  static final _word = RegExp(r'(\p{L}+)[\s_-]*(\d*)', unicode: true);
+  static const _mixWords = {
+    'mix',
+    'bus',
+    'aux',
+    'send',
+    'monitor',
+    'mon',
+    'wedge',
+    'iem',
+    'ear',
+    'ears',
+  };
 
   /// Sets [monitorMe]. Null is for none, also where a name fits.
   Future<void> setMonitorMe(String? key) => _saveMonitor(
@@ -1349,6 +1398,7 @@ class MixerController extends ChangeNotifier {
 
   void selectMonitorSource(MixerChannel channel) {
     if (sendsOnFadersBusName == null) return;
+    _holdMe();
     if (_monitorKey == channel.key) return;
     _monitorKey = channel.key;
     notifyListeners();

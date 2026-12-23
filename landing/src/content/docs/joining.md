@@ -36,7 +36,7 @@ The musician gets only these channels and no others.
 
 A musician can also hide channels from their own view. Tap **Choose channels** in the top bar of the monitor mix, then tap a channel to hide it or show it again.
 
-The musician's own channel is called **Me** and stays first. OpenFader finds it by the name of the mix or the name you joined with. To set it yourself, tap **Choose channels** and pick a channel next to **Me**.
+The musician's own channel is called **Me** and stays first. OpenFader finds it by the name of the mix or the name you joined with. After you move a fader, it stays the same channel, even if someone renames it. To set it yourself, tap **Choose channels** and pick a channel next to **Me**.
 
 ## Change or remove a device
 
