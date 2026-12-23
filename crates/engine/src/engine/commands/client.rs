@@ -108,6 +108,11 @@ impl Engine {
                     message,
                 }))
             }
+            Cmd::ReadFirst { mut fields } => {
+                fields.truncate(16);
+                *self.read_first.write().unwrap() = fields;
+                Ok(None)
+            }
             Cmd::Focus { ch, chs } => {
                 // Poll-priority hint: either `{"cmd":"focus","ch":N}` or
                 // `{"cmd":"focus","chs":[...]}`. Entries may be indices or
@@ -220,6 +225,7 @@ impl Engine {
                 taps,
                 meter_batches,
                 strip_params,
+                output_levels,
             } => {
                 if let Some(v) = binary_meters {
                     if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
@@ -239,6 +245,11 @@ impl Engine {
                 if let Some(v) = strip_params {
                     if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
                         entry.strip_params = v;
+                    }
+                }
+                if let Some(v) = output_levels {
+                    if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
+                        entry.output_levels = v;
                     }
                 }
                 // Slim-caps completion (see `caps_slim_message`): attach
@@ -276,6 +287,12 @@ impl Engine {
                         .unwrap()
                         .get(writer)
                         .is_some_and(|e| e.strip_params),
+                    output_levels: self
+                        .clients
+                        .read()
+                        .unwrap()
+                        .get(writer)
+                        .is_some_and(|e| e.output_levels),
                 }))
             }
 

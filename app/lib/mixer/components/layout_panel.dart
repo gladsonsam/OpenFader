@@ -491,16 +491,14 @@ class _Tile extends StatelessWidget {
           width: double.infinity,
           color: foot,
           padding: const EdgeInsets.fromLTRB(
-            AppDesign.spaceXs,
+            AppDesign.spaceXs / 2,
             1,
-            AppDesign.spaceXs,
+            AppDesign.spaceXs / 2,
             AppDesign.spaceXs,
           ),
-          child: Text(
-            caption,
-            maxLines: 1,
-            textAlign: TextAlign.center,
-            overflow: TextOverflow.ellipsis,
+          child: ConsoleFitText(
+            [caption],
+            leastSize: AppDesign.microText,
             style: AppDesign.type(
               AppDesign.caption,
               weight: FontWeight.w600,
@@ -663,7 +661,10 @@ class _SortTilesState extends State<_SortTiles> {
               patient: true,
             ),
             child: held
-                ? LiftedCard(child: widget.tile(key))
+                ? LiftedCard(
+                    by: widget.gestures.raise,
+                    child: widget.tile(key),
+                  )
                 : widget.tile(key),
           ),
         );
@@ -674,6 +675,15 @@ class _SortTilesState extends State<_SortTiles> {
         child: Stack(
           clipBehavior: Clip.none,
           children: [
+            if (widget.keys.indexOf(_held ?? '') case final index
+                when index >= 0)
+              Positioned(
+                left: _place(index).dx,
+                top: _place(index).dy,
+                width: _width,
+                height: widget.height,
+                child: const EmptySlot(),
+              ),
             for (final (index, key) in widget.keys.indexed)
               if (key != _held) slot(index, key),
             if (widget.last case final last?)
@@ -694,16 +704,17 @@ class _SortTilesState extends State<_SortTiles> {
   );
 }
 
-/// A channel under the pointer while it is over the panel.
+/// A channel under the pointer while it is over the panel. [icon] tells what
+/// letting go of it there does.
 class CarriedTile extends StatelessWidget {
   final MixerChannel channel;
-  final bool removes;
-  const CarriedTile(this.channel, {super.key, this.removes = false});
+  final IconData? icon;
+  const CarriedTile(this.channel, {super.key, this.icon});
 
   @override
   Widget build(BuildContext context) => _ChannelTile(
     channel,
-    icon: removes ? Icons.visibility_off_outlined : null,
+    icon: icon,
     onTap: () {},
   );
 }
@@ -730,8 +741,8 @@ class _ChannelTile extends StatelessWidget {
     caption: channel.name,
     foot: mixerTapeColor(ConsolePalette.of(context), channel),
     onTap: onTap,
-    child: icon != null
-        ? Icon(icon, size: AppDesign.iconSize)
+    child: icon != null || channel.spacer
+        ? Icon(icon ?? Icons.space_bar, size: AppDesign.iconSize)
         : channel.showsArtwork
         ? SizedBox.square(
             dimension: AppDesign.space2xl,

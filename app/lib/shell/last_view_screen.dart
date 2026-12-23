@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/timings.dart';
 import '../mixer/components/bar_keys.dart';
+import '../mixer/components/layout_panel.dart' show MonitorChannelsButton;
 import '../mixer/components/toolbar.dart';
 import '../mixer/page.dart';
 import '../screens/personal_mix.dart';
@@ -216,6 +217,7 @@ class _LastMixer extends StatelessWidget {
           store: view.personal,
           onSettings: () {},
           onLeave: () {},
+          tools: [MonitorChannelsButton(mixer)],
           readout: ConsoleText(
             'My mix · ${view.personal.name}',
             role: ConsoleTextRole.sectionTitle,

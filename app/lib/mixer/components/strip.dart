@@ -16,6 +16,7 @@ import '../strip_layout.dart';
 import 'banks.dart';
 import 'custom_button.dart';
 import 'fader.dart';
+import 'hold_to_edit.dart';
 import 'layout_gestures.dart';
 import 'nameplate.dart';
 import 'pan.dart';
@@ -210,9 +211,13 @@ class _MixerStripState extends State<MixerStrip> {
       final paired =
           short &&
           visible.contains(StripElement.mute) &&
-          visible.contains(StripElement.solo) &&
-          box.maxWidth >= AppDesign.touchTarget * 2 - AppDesign.spaceSm;
+          visible.contains(StripElement.solo);
       if (paired) heights[StripElement.solo] = 0;
+      // Halves of a narrow strip are too small to hit the right one. Mute
+      // takes the row, and Solo is in the channel.
+      final half = box.maxWidth / 2 + AppDesign.spaceXs / 2;
+      final muteOnly =
+          paired && half - 2 * AppDesign.spaceXs < AppDesign.space2xl;
       var minimumFaderHeight = math.max(
         200.0,
         added
@@ -290,7 +295,9 @@ class _MixerStripState extends State<MixerStrip> {
       if (widget.edit != null) {
         controller.edit.report(kind, {
           for (final row in layout.visibleOrder)
-            if (!visible.contains(row)) row,
+            if (!visible.contains(row) ||
+                muteOnly && row == StripElement.solo)
+              row,
           if (sends.length < chosenSends.length) StripElement.sends,
           if (layout.shows(StripElement.processing))
             for (final preview in layout.previews)
@@ -326,7 +333,8 @@ class _MixerStripState extends State<MixerStrip> {
           (visible.contains(StripElement.mute) ? extraToggleHeight : 0) +
           (visible.contains(StripElement.solo) ? extraToggleHeight : 0);
       final roomy =
-          box.maxWidth >= AppDesign.touchTarget * 2 &&
+          // A width may not move the rows of a short strip.
+          (short || box.maxWidth >= AppDesign.touchTarget * 2) &&
           !faderNeedsSpace(extraHeight);
       final largerIdentity =
           roomy &&
@@ -516,12 +524,20 @@ class _MixerStripState extends State<MixerStrip> {
         final row = Rect.fromLTWH(0, y, box.maxWidth, height);
         if (paired && element == StripElement.mute) {
           final alone =
+              muteOnly ||
               ch.channel == null &&
               !(ch.master && controller.store.showMasterSolo);
-          final half = row.width / 2;
-          positions[element] = alone ? row : Rect.fromLTWH(0, y, half, height);
+          // Each half has an inset of its own; one gap between them is enough.
+          positions[element] = alone
+              ? row
+              : Rect.fromLTWH(0, y, half, height);
           if (!alone) {
-            positions[StripElement.solo] = Rect.fromLTWH(half, y, half, height);
+            positions[StripElement.solo] = Rect.fromLTWH(
+              row.width - half,
+              y,
+              half,
+              height,
+            );
           }
         } else {
           positions[element] = row;
@@ -586,21 +602,32 @@ class _MixerStripState extends State<MixerStrip> {
           isMaster || personal || chIndex == null || !has(chIndex)
           ? const SizedBox.shrink()
           : build();
+      // Not on what a hand rests on: levels, pan, Mute, Solo and own buttons.
+      Widget hold(StripElement row, Widget child) => personal || edit != null
+          ? child
+          : HoldToEdit(
+              controller: controller,
+              onEdit: () => controller.edit.beginAtRow(ch, row),
+              child: child,
+            );
       final rows = <StripElement, Widget>{
         StripElement.processing: place(
           StripElement.processing,
-          IgnorePointer(
-            ignoring: personal,
-            child: ExcludeSemantics(
-              excluding: personal,
-              child: MixerProcessingCell(
-                channel: ch,
-                controller: controller,
-                previews: previews,
-                showPhantom: layout.showPhantom,
-                showGainValue: layout.showGainValue,
-                roomy: roomy,
-                onOpen: _openProcessing,
+          hold(
+            StripElement.processing,
+            IgnorePointer(
+              ignoring: personal,
+              child: ExcludeSemantics(
+                excluding: personal,
+                child: MixerProcessingCell(
+                  channel: ch,
+                  controller: controller,
+                  previews: previews,
+                  showPhantom: layout.showPhantom,
+                  showGainValue: layout.showGainValue,
+                  roomy: roomy,
+                  onOpen: _openProcessing,
+                ),
               ),
             ),
           ),
@@ -643,10 +670,13 @@ class _MixerStripState extends State<MixerStrip> {
           StripElement.source,
           part(
             controller.store.stripHasSource,
-            () => StripSourceCell(
-              channel: ch,
-              store: controller.store,
-              onTap: () => _openProcessing(ChannelTab.input),
+            () => hold(
+              StripElement.source,
+              StripSourceCell(
+                channel: ch,
+                store: controller.store,
+                onTap: () => _openProcessing(ChannelTab.input),
+              ),
             ),
           ),
         ),
@@ -654,10 +684,13 @@ class _MixerStripState extends State<MixerStrip> {
           StripElement.automix,
           part(
             controller.store.stripHasAutomix,
-            () => StripAutomixCell(
-              channel: ch,
-              store: controller.store,
-              onTap: () => _openProcessing(ChannelTab.input),
+            () => hold(
+              StripElement.automix,
+              StripAutomixCell(
+                channel: ch,
+                store: controller.store,
+                onTap: () => _openProcessing(ChannelTab.input),
+              ),
             ),
           ),
         ),
@@ -665,10 +698,13 @@ class _MixerStripState extends State<MixerStrip> {
           StripElement.groups,
           part(
             controller.store.stripHasGroups,
-            () => StripGroupsCell(
-              channel: ch,
-              store: controller.store,
-              onTap: () => _openProcessing(ChannelTab.input),
+            () => hold(
+              StripElement.groups,
+              StripGroupsCell(
+                channel: ch,
+                store: controller.store,
+                onTap: () => _openProcessing(ChannelTab.input),
+              ),
             ),
           ),
         ),
@@ -763,8 +799,17 @@ class _MixerStripState extends State<MixerStrip> {
             onRename: personal ? null : _nameplateRename(isMaster, chIndex),
             // The name of the master chooses the mix.
             gestures: isMaster
-                ? standardNameGestures
+                ? (
+                    tap: standardNameGestures.tap,
+                    doubleTap: NameAction.none,
+                    hold: NameAction.layout,
+                  )
                 : PrefsService.instance.nameGestures,
+            onEditLayout: () {
+              if (!controller.canHoldToEdit) return;
+              controller.edit.beginAtRow(ch, StripElement.nameplate);
+            },
+            onChoose: isMaster ? null : () => controller.choice.start(ch.key),
             onMute: () => toggleStripMute(context, controller, ch, ready),
             onSolo: () => toggleStripSolo(context, controller, ch, ready),
           ),

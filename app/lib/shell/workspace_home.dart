@@ -86,6 +86,7 @@ class WorkspaceHome extends StatelessWidget {
                             if (talkback) item(BarItem.talkback),
                             item(BarItem.mixTools),
                             item(BarItem.names),
+                            item(BarItem.channels),
                             Builder(
                                 builder: (anchor) => tile(
                                     'Pages',

@@ -153,7 +153,7 @@ extension MusicianControls on MixerController {
   String? get layerEndpoint => _disposed ? null : store.musicianEndpoint;
 
   MusicianCatalog? layoutCatalog(Iterable<String> keys) =>
-      _disposed ? null : store.musicianCatalog(keys);
+      _disposed ? null : store.musicianCatalog(keys.where((key) => !isSpace(key)));
 
   MusicianLayout? get musicianLayout {
     if (_disposed || !isCustomLayerActive) return null;

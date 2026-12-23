@@ -81,7 +81,8 @@ mixin _AppStorePresets on _AppStoreContext {
       }
     }
     final fields = _presetVerifiedFields.putIfAbsent(channel, () => {});
-    if (verified) {
+    // A saved view shows every value it has. It can send nothing.
+    if (verified || _api is LastKnownEngine) {
       fields.add(field);
     } else {
       fields.remove(field);

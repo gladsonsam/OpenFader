@@ -5,6 +5,8 @@ enum NameAction {
   channel('Open channel'),
   mute('Mute'),
   solo('Solo'),
+  layout('Edit layout'),
+  choose('Choose several'),
   select('Select only'),
   none('Nothing');
 

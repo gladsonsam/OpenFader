@@ -82,6 +82,7 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   final Map<int, ValueNotifier<double>> _faderNotes = {};
   final Map<int, ValueNotifier<bool>> _muteNotes = {};
+  final Map<int, ValueNotifier<bool>> _channelMuteNotes = {};
   final Map<int, ValueNotifier<double>> _panNotes = {};
   @override
   final Map<int, _StripPanMotion> _panMotions = {};
@@ -225,7 +226,8 @@ mixin _AppStoreStrips on _AppStoreContext {
               ? 2
               : 0) |
           (_canEditMixerPan(ch) ? 4 : 0) |
-          (canEditControl(ch, 'solo') ? 8 : 0);
+          (canEditControl(ch, 'solo') ? 8 : 0) |
+          (mixerFaderKnown(ch) ? 16 : 0);
 
   ValueNotifier<int> controlReadyNote(int ch) => _controlReadyNotes.putIfAbsent(
     ch,
@@ -311,8 +313,18 @@ mixin _AppStoreStrips on _AppStoreContext {
     return engine.strips.where((strip) => strip.key == key).firstOrNull;
   }
 
+  /// The mixer has this name or color, but has not sent it yet.
+  bool identityPending(int ch, String field) =>
+      !mixerProviderPolicy(engine.driver).offlineValues &&
+      !engine.valueKnown(ch, field) &&
+      _stripParamApplies(ch, field);
+
+  /// Until a name is read, a strip carries one made from its number.
+  String _readName(Strip strip) =>
+      identityPending(strip.ch, 'name') ? '' : strip.name.trim();
+
   String _mixName(_MixSend route, Strip strip) {
-    final name = strip.name.trim();
+    final name = _readName(strip);
     return name.isEmpty ? route.label : name;
   }
 
@@ -434,6 +446,29 @@ mixin _AppStoreStrips on _AppStoreContext {
     final field = _mixerSendLevel(ch);
     return _hasFaderLaw && field != null &&
         (_nativeInputReady(ch, field) ?? _mixRange(ch, field) != null);
+  }
+
+  /// The level on this fader was read, so it can be shown even while it may
+  /// not be moved.
+  bool mixerFaderKnown(int ch) {
+    final field = sendsOnFaders ? _mixerSendLevel(ch) : 'fader';
+    return field != null &&
+        engine.capsReady &&
+        engine.valueKnown(ch, field) &&
+        _accessParamAllowed(ch, field);
+  }
+
+  /// The mixer has not sent all it takes to move this fader. One that is
+  /// locked or that the mixer does not have waits for nothing.
+  bool mixerFaderPending(int ch) {
+    final field = sendsOnFaders ? _mixerSendLevel(ch) : 'fader';
+    return field != null &&
+        !mixerProviderPolicy(engine.driver).offlineValues &&
+        _stripParamApplies(ch, field) &&
+        _accessParamAllowed(ch, field) &&
+        !engine.locks.containsKey(ch) &&
+        faderLockedReason(ch) == null &&
+        !canEditMixerFader(ch);
   }
 
   bool _scopeReady(_InputScope scope, String field) {
@@ -1272,6 +1307,28 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   @override
+  bool muteConfirmed(int ch) {
+    final field =
+        (sendsOnFaders ? _mixerSendLevel(ch) : null)?.replaceFirst(
+          '_level',
+          '_on',
+        ) ??
+        'mute';
+    return ![
+      ch,
+      ?_canonicalParamChannel(ch, field),
+      ...?mixerFaderScope(ch)?.members,
+    ].any((member) => ps.isPending(_maps, member, field));
+  }
+
+  @override
+  ValueNotifier<bool> channelMuteOf(int ch) =>
+      _channelMuteNotes.putIfAbsent(ch, () {
+        final strip = engine.strips.where((s) => s.ch == ch).firstOrNull;
+        return ValueNotifier(_stripMuteValue(ch, strip?.muted ?? false));
+      });
+
+  @override
   ValueNotifier<double> panNoteOf(int ch) {
     _ensureStripNotes(ch);
     return _panNotes[ch]!;
@@ -1296,6 +1353,11 @@ mixin _AppStoreStrips on _AppStoreContext {
     final f = _faderNotes[ch];
     if (f != null) {
       strip ??= engine.strips.where((s) => s.ch == ch).firstOrNull;
+    }
+    final own = _channelMuteNotes[ch];
+    if (own != null) {
+      strip ??= engine.strips.where((s) => s.ch == ch).firstOrNull;
+      if (strip != null) own.value = _stripMuteValue(ch, strip.muted);
     }
     if (strip != null && f != null) {
       final s = strip;
@@ -1456,12 +1518,9 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   String _busDisplayName(int index) {
     final key = 'bus/${(index + 1).toString().padLeft(2, '0')}';
-    final name = engine.strips
-        .where((s) => s.key == key)
-        .firstOrNull
-        ?.name
-        .trim();
-    if (name != null && name.isNotEmpty) return name;
+    final strip = engine.strips.where((s) => s.key == key).firstOrNull;
+    final name = strip == null ? '' : _readName(strip);
+    if (name.isNotEmpty) return name;
     // Providers without bus strips expose the desk name on destination controls.
     for (final control in engine.destinationControls) {
       final reported = control.targetName?.trim();
@@ -1481,12 +1540,9 @@ mixin _AppStoreStrips on _AppStoreContext {
     if (family?['count'] == 1 && label is String && label.trim().isNotEmpty) {
       return label.trim();
     }
-    final name = engine.strips
-        .where((s) => s.key == target)
-        .firstOrNull
-        ?.name
-        .trim();
-    return name != null && name.isNotEmpty ? name : 'Main';
+    final strip = engine.strips.where((s) => s.key == target).firstOrNull;
+    final name = strip == null ? '' : _readName(strip);
+    return name.isNotEmpty ? name : 'Main';
   }
 
   @override
@@ -1553,13 +1609,15 @@ mixin _AppStoreStrips on _AppStoreContext {
       return '${engine.driver}:${engine.model}:';
     }
     _scopeIdentity = identity;
-    return _scope = prefs.mixerScope(
+    _scope = prefs.mixerScope(
       driver: engine.driver,
       model: engine.model,
       name: engine.consoleName,
       address: engine.linkIp,
       offline: mixerProviderPolicy(engine.driver).offlineValues,
     );
+    prefs.keepLastMixerScope(_scope);
+    return _scope;
   }
 
   /// False while a connection is new and has not said which mixer it is.
@@ -2008,6 +2066,27 @@ mixin _AppStoreStrips on _AppStoreContext {
     _invalidateDerived();
   }
 
+  /// The next connection reads the faders of this mix before anything else
+  /// of a send. A host reads for many devices and keeps its own order.
+  void _readMixFirst() {
+    if (_api is RemoteClientEngine || _api is LastKnownEngine) return;
+    final route = _mixRoute;
+    final targets = {
+      ?route?.target,
+      if (route != null)
+        for (final control in engine.destinationControls)
+          if (control.surface.startsWith('bus_link') &&
+              control.members.contains(route.target))
+            ...control.members,
+    };
+    _send(Cmds.readFirst([
+      for (final send in _routes.values)
+        if (targets.contains(send.target))
+          for (final field in [send.level, send.pan, 'send${send.slot}_on'])
+            if (engine.supportedParams.contains(field)) field,
+    ]));
+  }
+
   @override
   void selectBus(String id) {
     if (!_mixViewAllowed(id)) return;
@@ -2021,6 +2100,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     _panMotions.clear();
     _mixLayerRevision++;
     _busId = id;
+    _readMixFirst();
     _syncControlNotes();
     _syncMeters(_nowMs());
     _invalidateDerived();

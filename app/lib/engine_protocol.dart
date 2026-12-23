@@ -120,6 +120,7 @@ class Cmds {
     'binary_meters': binaryMeters,
     'meter_batches': true,
     'strip_params': true,
+    'output_levels': true,
     'taps': ?taps,
   });
   static String fader(
@@ -232,6 +233,8 @@ class Cmds {
   static String focus(List<int> chs) => chs.length == 1
       ? '{"cmd":"focus","ch":${chs.first}}'
       : '{"cmd":"focus","chs":[${chs.join(',')}]}';
+  static String readFirst(List<String> fields) =>
+      jsonEncode({'cmd': 'read_first', 'fields': fields});
   static String lock(int ch) => '{"cmd":"lock","ch":$ch}';
   static String unlock(int ch) => '{"cmd":"unlock","ch":$ch}';
   static String listShows() => '{"cmd":"list_shows"}';

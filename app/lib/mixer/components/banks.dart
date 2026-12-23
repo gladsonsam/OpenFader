@@ -26,7 +26,7 @@ Future<void> showMixerLayout(BuildContext context, MixerController controller,
           height: 48,
           value: onLock,
           child: Text(locked ? 'Unlock channel' : 'Lock channel')),
-    for (final (:key, :page) in controller.pages)
+    for (final (:key, :page) in controller.shownPages)
       PopupMenuItem(
           height: 48,
           value: () => controller.openPage(key),
@@ -293,17 +293,24 @@ class MixerMixPicker extends StatelessWidget {
         enabled: canPick,
         label: '${active ? 'Sends' : 'Mix'}, ${controller.store.masterName}',
         onTap: action,
-        child: LayoutBuilder(
-            // The word says more than the arrow where only one of them fits.
-            builder: (context, box) => ConsoleButton(
-                label: active ? 'Sends' : 'Mix',
-                selected: active,
-                padding: ConsoleButtonPadding.tight,
-                trailing: canPick &&
-                        box.maxWidth >= AppDesign.touchTarget * 1.5
-                    ? const Icon(Icons.expand_more, size: 18)
-                    : null,
-                onPressed: action)));
+        child: LayoutBuilder(builder: (context, box) {
+          final style = AppDesign.type(ConsoleButtonSize.compact.fontSize,
+              weight: FontWeight.w600);
+          final room = box.maxWidth - 2 * AppDesign.spaceSm;
+          bool fits(String word, [double beside = 0]) =>
+              consoleTextFits(context, word, style, room - beside);
+          const arrow = 18.0;
+          final word = active && fits('Sends') ? 'Sends' : 'Mix';
+          return ConsoleButton(
+              label: word,
+              selected: active,
+              padding: ConsoleButtonPadding.tight,
+              // The word says more than the arrow where only one of them fits.
+              trailing: canPick && fits(word, arrow + AppDesign.spaceSm)
+                  ? const Icon(Icons.expand_more, size: arrow)
+                  : null,
+              onPressed: action);
+        }));
   }
 }
 
@@ -334,7 +341,8 @@ VoidCallback? mixerGroupAction(BuildContext context, MixerMuteGroup state) {
   return review == null ? state.toggle : () => reviewMixerAction(context, review);
 }
 
-Future<void> reviewMixerAction(
+/// Whether it was confirmed.
+Future<bool> reviewMixerAction(
     BuildContext context, MixerActionReview review) async {
   final approved = await showConsoleDialog<bool>(
     context,
@@ -346,7 +354,9 @@ Future<void> reviewMixerAction(
           onConfirm: () => Navigator.pop(context, true)),
     ),
   );
-  if (context.mounted && approved == true) review.confirm();
+  if (!context.mounted || approved != true) return false;
+  review.confirm();
+  return true;
 }
 
 Widget _sheetGroup(BuildContext context, MixerController controller, int g) {

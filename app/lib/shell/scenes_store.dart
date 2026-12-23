@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert' show jsonEncode;
 
-import 'package:flutter/foundation.dart' show VoidCallback;
 // Shell adapter: scenes responsibility. The shell owns polling.
 import '../engine.dart';
 import '../core/layer_action.dart';
@@ -181,8 +180,9 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     }
   }
 
-  Future<void> _recall(String name, {int? number, String? show}) async {
-    if (!_canRun || fullRecallUnavailable != null) return;
+  /// Returns what went wrong.
+  Future<String?> _recall(String name, {int? number, String? show}) async {
+    if (!_canRun || fullRecallUnavailable != null) return 'Not possible now';
     final scene = LocalRecallTarget(engine.localLibrary!.revision, name,
         number: number, show: show);
     final target = number == null
@@ -216,12 +216,14 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
           LocalRecallStatus.unconfirmed => 'Recall unconfirmed · Check the mixer.',
         }, warning: result.status != LocalRecallStatus.success ||
             result.overrides > 0 || result.skipped.isNotEmpty);
+        if (result.status == LocalRecallStatus.success) return null;
       }
     } catch (_) {
       if (!isDisposed && run == _runId) {
         _finish('Recall unconfirmed. Check the mixer.');
       }
     }
+    return 'The recall is not complete';
   }
 
   @override
@@ -408,12 +410,14 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
 
   @override
   void recallShow(String name) {
-    if (show case final selected?) _recallFrom(selected, name);
+    if (show case final selected?) unawaited(_recallFrom(selected, name));
   }
 
-  void _recallFrom(String show, String name) {
-    if (!(engine.shows[show]?.contains(name) ?? false)) return;
-    unawaited(_recall(name, show: show));
+  Future<String?> _recallFrom(String show, String name) async {
+    if (!(engine.shows[show]?.contains(name) ?? false)) {
+      return 'No longer in the library';
+    }
+    return _recall(name, show: show);
   }
 
   /// The scenes and snapshots a button can recall, after the same question.
@@ -427,20 +431,22 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
       ButtonKind kind,
       String key,
       String name,
-      VoidCallback recall,
+      Future<String?> Function() recall,
     ) {
       final captured = actionContext;
+      Future<String?>? recalled;
       return ButtonTarget(
         kind,
         key,
         name,
         reason: reason,
+        result: () => recalled ?? Future.value('Mixer or scene changed'),
         review: (
           title: recallTitle(name),
           detail: recallDetail,
           action: recallLabel,
           confirm: () {
-            if (validateActionContext(captured)) recall();
+            if (validateActionContext(captured)) recalled = recall();
           },
         ),
       );
@@ -452,7 +458,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
           ButtonKind.snapshot,
           '${entry.number}',
           entry.name,
-          () => recall(entry.number),
+          () => _recall(entry.name, number: entry.number),
         ),
       for (final MapEntry(key: show, value: scenes) in engine.shows.entries)
         for (final name in scenes)

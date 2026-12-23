@@ -95,7 +95,15 @@ class RubberKeySkin {
   }
 
   RubberKeySkin disabled(ConsolePalette p) =>
-      RubberKeySkin.off(p, text: p.mutedText);
+      p.contrast
+      // Hollow, as the colors of the two are too close to tell.
+      ? RubberKeySkin(
+          fill: p.background,
+          text: p.disabledText,
+          border: p.disabledText.withValues(alpha: .5),
+          highlight: p.keyHighlight,
+        )
+      : RubberKeySkin.off(p, text: p.disabledText);
 
   @override
   bool operator ==(Object other) =>
@@ -300,7 +308,7 @@ class ConsoleKey extends StatelessWidget {
                     TextButton.styleFrom(
                       backgroundColor: Colors.transparent,
                       foregroundColor: skin.text,
-                      disabledForegroundColor: p.mutedText,
+                      disabledForegroundColor: p.disabledText,
                       minimumSize: Size(
                         width ?? (expand ? double.infinity : 0),
                         visual,

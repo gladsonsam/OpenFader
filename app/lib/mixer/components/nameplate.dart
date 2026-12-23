@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/semantics.dart';
 import '../../palette.dart';
 import '../../design.dart';
+import '../../ui/text/console_fit_text.dart';
 import 'package:material_ui/material_ui.dart';
 import '../controller.dart';
 import '../design.dart';
@@ -10,18 +11,42 @@ import '../icons.dart';
 import '../../widgets/channel_symbol.dart';
 import '../../core/channel_icon.dart';
 import '../../core/name_action.dart';
+import '../mixer_layers.dart' show MixerLayer;
 
 /// Per-channel identity colour shared by the strip's top bar and nameplate:
 /// the provider's native colour when it has one, otherwise a stable tape
-/// colour per channel. It is never derived from the selected output.
+/// colour per channel. It is never derived from the selected output. A colour
+/// that is still being read is not shown as another one.
 Color mixerTapeColor(ConsolePalette palette, MixerChannel channel) =>
-    channel.master && channel.colorChoice == null
+    channel.spacer || channel.colorPending
+        ? palette.panel
+        : channel.master && channel.colorChoice == null
         ? palette.bus
         : channel.colorChoice != null
             ? channel.colorChoice!.rgb == null
                 ? palette.panel
                 : Color(0xff000000 | channel.colorChoice!.rgb!)
             : palette.tapes[(channel.channel ?? 0) % palette.tapes.length];
+
+/// The colour chosen for a page.
+Color? mixerPageColor(ConsolePalette palette, MixerLayer page) =>
+    page.color == null
+        ? null
+        : palette.tapes[page.color! % palette.tapes.length];
+
+/// A page's colour beside its name.
+class PageMark extends StatelessWidget {
+  final Color color;
+  const PageMark(this.color, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: AppDesign.spaceXs,
+        height: AppDesign.space2xl,
+        decoration:
+            BoxDecoration(color: color, borderRadius: AppDesign.radius),
+      );
+}
 
 class MixerNameplate extends StatelessWidget {
   final MixerChannel channel;
@@ -39,7 +64,7 @@ class MixerNameplate extends StatelessWidget {
 
   /// Which action a gesture starts, and what mute and solo do.
   final NameGestures gestures;
-  final VoidCallback? onMute, onSolo;
+  final VoidCallback? onMute, onSolo, onEditLayout, onChoose;
   const MixerNameplate(
       {super.key,
       required this.channel,
@@ -60,7 +85,9 @@ class MixerNameplate extends StatelessWidget {
       this.onOpenAt,
       this.gestures = standardNameGestures,
       this.onMute,
-      this.onSolo});
+      this.onSolo,
+      this.onEditLayout,
+      this.onChoose});
   @override
   Widget build(BuildContext context) => Semantics(
       button: !readOnly,
@@ -121,6 +148,8 @@ class MixerNameplate extends StatelessWidget {
                 MediaQuery.textScalerOf(context).scale(fontSize) *
                         wrappedLineHeight * 2 <=
                     nameHeight;
+            final nameStyle = mixerType(context, fontSize,
+                color: ink, weight: FontWeight.w600);
             return Stack(clipBehavior: Clip.none, children: [
               if (showNumber && !channel.master && members.isEmpty)
                 Positioned(
@@ -169,16 +198,12 @@ class MixerNameplate extends StatelessWidget {
                       color: tape,
                       child: Padding(
                           padding: EdgeInsets.symmetric(
-                              horizontal: allowNameWrap ? AppDesign.spaceXs : 0),
+                              horizontal: allowNameWrap ? AppDesign.spaceXs : 2),
                           child: Center(
-                              child: Text(channel.name,
-                                  maxLines: wrapName ? 2 : 1,
-                                  textAlign: TextAlign.center,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: mixerType(context, fontSize,
-                                      color: ink,
-                                      weight: FontWeight.w600).copyWith(
-                                          height: wrapName ? wrappedLineHeight : null)))))),
+                              child: ConsoleFitText([channel.name],
+                                  style: nameStyle,
+                                  wrap: true,
+                                  wrapFirst: wrapName))))),
               if (showNumber && channel.master)
                 Positioned(
                     right: 0,
@@ -210,6 +235,8 @@ class MixerNameplate extends StatelessWidget {
               NameAction.channel => onOpen,
               NameAction.mute => onMute,
               NameAction.solo => onSolo,
+              NameAction.layout => onEditLayout,
+              NameAction.choose => onChoose,
               NameAction.select || NameAction.none => null,
             };
 

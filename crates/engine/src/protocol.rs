@@ -447,6 +447,11 @@ pub enum Cmd {
         ch: Option<u16>,
         chs: Option<Vec<serde_json::Value>>,
     },
+    /// The values behind the faders on screen, such as the send levels of one
+    /// mix. Every load reads them right after the levels of the strips.
+    ReadFirst {
+        fields: Vec<String>,
+    },
     Lock {
         ch: u16,
         /// Stable strip key (see [`Cmd::Fader`]).
@@ -710,6 +715,8 @@ pub enum Cmd {
     /// `"meter_batches":true` replaces the per-channel `gr` and
     /// `automix_gain` frames with one `gr_batch` and one
     /// `automix_gain_batch` per meter tick.
+    /// `"output_levels":true` replaces `output_meters` with `output_levels`,
+    /// which names its outputs only now and then.
     /// `"strip_params":true`: the client follows `param` and `params` for
     /// strip names, faders and mutes, so it needs no full `state` after such
     /// a write. Every other `state` still arrives.
@@ -721,6 +728,8 @@ pub enum Cmd {
         meter_batches: Option<bool>,
         #[serde(default)]
         strip_params: Option<bool>,
+        #[serde(default)]
+        output_levels: Option<bool>,
     },
     /// Provider-backed complete-block capture or guarded input recall step.
     InputProcessor {
@@ -862,6 +871,7 @@ impl Cmd {
             "param_guarded",
             "input_processor",
             "focus",
+            "read_first",
             "spectrum_target",
             "lock",
             "unlock",
@@ -1620,6 +1630,21 @@ pub enum Event {
         age_ms: u64,
         frames: Vec<serde_json::Value>,
     },
+    /// The levels of `output_meters` in the order of `targets`. The names come
+    /// again about once a second and belong to every frame with the same
+    /// `layout`. A target is a name, or a row of `output_meters` without its
+    /// readings. `reduction_db` has compressor readings as `[index, dB]`.
+    OutputLevels {
+        epoch: u64,
+        source_generation: u64,
+        age_ms: u64,
+        layout: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        targets: Option<Vec<serde_json::Value>>,
+        levels: Vec<Vec<f64>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        reduction_db: Vec<(usize, Vec<f64>)>,
+    },
     DynamicsMeters {
         frames: Vec<serde_json::Value>,
     },
@@ -2189,6 +2214,8 @@ pub enum Event {
         meter_batches: bool,
         #[serde(default, skip_serializing_if = "is_false")]
         strip_params: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        output_levels: bool,
     },
 }
 
@@ -2216,6 +2243,7 @@ impl Event {
             Event::GrBatch { .. } => "gr_batch",
             Event::AutomixGainBatch { .. } => "automix_gain_batch",
             Event::OutputMeters { .. } => "output_meters",
+            Event::OutputLevels { .. } => "output_levels",
             Event::DynamicsMeters { .. } => "dynamics_meters",
             Event::Caps { .. } => "caps",
             Event::Params { .. } => "params",

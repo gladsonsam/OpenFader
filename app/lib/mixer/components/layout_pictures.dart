@@ -124,13 +124,16 @@ class StripPartPicture extends StatelessWidget {
         size: AppDesign.iconSize,
         color: p.text,
       ),
-      StripPart.groups => Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: AppDesign.spaceXs / 2,
-        children: [
-          mark('D1', p.bus, p.inkOn(p.bus)),
-          mark('M2', p.mute, p.onDanger),
-        ],
+      StripPart.groups => FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: AppDesign.spaceXs / 2,
+          children: [
+            mark('D1', p.bus, p.inkOn(p.bus)),
+            mark('M2', p.mute, p.onDanger),
+          ],
+        ),
       ),
       StripPart.button => Icon(
         Icons.crop_16_9,
@@ -180,7 +183,7 @@ class _PartPainter extends CustomPainter {
       case StripPart.gain:
         bar(0, h / 2 - 4, w, 8, p.control);
         bar(0, h / 2 - 4, w * .45, 8, p.meter);
-        bar(w * .45 - 3, h / 2 - 8, 6, 16, p.knob);
+        bar(w * .45 - 3, h / 2 - 8, 6, 16, p.panKnob);
       case StripPart.eq:
         final path = Path()
           ..moveTo(0, h * .55)
@@ -225,7 +228,7 @@ class _PartPainter extends CustomPainter {
           final y = h * (.25 + i * .5);
           bar(0, y - 3, w, 6, p.control);
           bar(0, y - 3, w * share, 6, p.bus);
-          bar(w * share - 2, y - 5, 4, 10, p.knob);
+          bar(w * share - 2, y - 5, 4, 10, p.panKnob);
         }
       // One voice turned up over the others.
       case StripPart.automix:
@@ -250,7 +253,7 @@ class _PartPainter extends CustomPainter {
             ..close(),
           fill..color = p.panShape,
         );
-        bar(w / 2 - 4, h * .1, 8, h * .8, p.knob);
+        bar(w / 2 - 4, h * .1, 8, h * .8, p.panKnob);
       case StripPart.meter:
         for (final (i, level) in const [.55, .85, .4].indexed) {
           final x = w * .2 + i * w * .23;
@@ -347,7 +350,7 @@ class _StripPainter extends CustomPainter {
           box(Rect.fromLTWH(3, rect.center.dy - 1, w - 6, 2), p.panShape);
           box(
             Rect.fromCenter(center: rect.center, width: 4, height: h),
-            p.knob,
+            p.panKnob,
           );
         case StripElement.mute:
           box(rect, p.mute);
@@ -367,7 +370,7 @@ class _StripPainter extends CustomPainter {
               width: w * .4,
               height: 6,
             ),
-            p.knob,
+            p.panKnob,
           );
         case StripElement.meter:
       }
@@ -380,10 +383,10 @@ class _StripPainter extends CustomPainter {
       old.layout != layout || old.color != color || old.p != p;
 }
 
-/// A page in small: one bar for each channel in the colour of its name, or the
-/// arranged controls where they are.
+/// A page in small: one bar for each channel in the colour of its name, none for
+/// an empty place, or the arranged controls where they are.
 class PagePicture extends StatelessWidget {
-  final List<Color> channels;
+  final List<Color?> channels;
   final MusicianLayout? arranged;
 
   /// Colour of the main strip at the end. Without one it is not drawn.
@@ -398,7 +401,7 @@ class PagePicture extends StatelessWidget {
 }
 
 class _PagePainter extends CustomPainter {
-  final List<Color> channels;
+  final List<Color?> channels;
   final MusicianLayout? arranged;
   final Color? main;
   final ConsolePalette p;
@@ -457,7 +460,7 @@ class _PagePainter extends CustomPainter {
           width: step - 3,
           height: 4,
         ),
-        p.knob,
+        p.panKnob,
       );
       box(
         Rect.fromLTWH(strip.left, size.height - foot, strip.width, foot),

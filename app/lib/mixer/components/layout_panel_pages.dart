@@ -52,7 +52,7 @@ class _ChannelsTab extends StatelessWidget {
     final shown = keys.toSet();
     final missing = <String, List<String>>{};
     for (final key in keys) {
-      if (known.contains(key)) continue;
+      if (known.contains(key) || isSpace(key)) continue;
       (missing[controller.missingReason(key)] ??= []).add(key);
     }
     const least = AppDesign.touchTarget + AppDesign.spaceLg;
@@ -116,6 +116,30 @@ class _ChannelsTab extends StatelessWidget {
               ],
             ),
           ],
+        const _Heading('Between strips'),
+        _Tiles(
+          least: least,
+          children: [
+            Builder(
+              builder: (context) => Listener(
+                onPointerDown: (event) => gestures.press(
+                  context,
+                  event,
+                  (at) => onCarry(edit.newSpace, at),
+                  axis: event.kind == PointerDeviceKind.mouse
+                      ? null
+                      : Axis.horizontal,
+                  patient: true,
+                ),
+                child: _ChannelTile(
+                  edit.newSpace,
+                  label: 'Add a space',
+                  onTap: () => edit.addSpace(const []),
+                ),
+              ),
+            ),
+          ],
+        ),
         // On the page, but not on screen now. A tap takes it off the page.
         for (final MapEntry(key: reason, value: keys) in missing.entries) ...[
           _Heading(reason),
@@ -167,6 +191,7 @@ class _PagesTab extends StatelessWidget {
     final page = controller.activeLayer;
     final own = !page.builtIn;
     final action = await showAnchoredMenu<VoidCallback>(anchor, [
+      PopupMenuItem(value: edit.copyPage, child: const Text('Copy page')),
       if (page.builtIn)
         PopupMenuItem(
           enabled: edit.canRestore,
@@ -207,6 +232,58 @@ class _PagesTab extends StatelessWidget {
     ]);
     if (context.mounted) action?.call();
   }
+
+  Future<void> _color(BuildContext anchor) async {
+    // Null closes without a choice; -1 is no colour.
+    final color = await showAnchoredPopover<int>(anchor, (context) {
+      final tapes = ConsolePalette.of(context).tapes;
+      final now = controller.activeLayer.color;
+      return Padding(
+        padding: const EdgeInsets.all(AppDesign.spaceSm),
+        child: _Tiles(
+          least: AppDesign.touchTarget,
+          children: [
+            _Tile(
+              label: 'No color',
+              selected: now == null,
+              onTap: () => Navigator.pop(context, -1),
+              child: const Icon(
+                Icons.format_color_reset_outlined,
+                size: AppDesign.iconSize,
+              ),
+            ),
+            for (final (index, name) in _colorNames.indexed)
+              _Tile(
+                label: name,
+                selected: now == index,
+                onTap: () => Navigator.pop(context, index),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: tapes[index],
+                    borderRadius: AppDesign.radius,
+                  ),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+          ],
+        ),
+      );
+    }, width: AppDesign.touchTarget * 4);
+    if (color == null || !edit.active) return;
+    edit.colorPage(color < 0 ? null : color);
+  }
+
+  /// In the order of the tape colours.
+  static const _colorNames = [
+    'Orange',
+    'Amber',
+    'Yellow',
+    'Green',
+    'Teal',
+    'Blue',
+    'Purple',
+    'Pink',
+  ];
 
   Future<void> _rename(BuildContext context) async {
     final page = controller.activeLayer;
@@ -308,7 +385,28 @@ class _PagesTab extends StatelessWidget {
                 ),
               ),
             ),
-            _action('Copy page', Icons.copy_outlined, edit.copyPage),
+            Builder(
+              builder: (anchor) => ConsoleIconButton(
+                label: 'Page color',
+                onPressed: () => _color(anchor),
+                child: Icon(
+                  page.color == null ? Icons.palette_outlined : Icons.palette,
+                  size: AppDesign.iconSize,
+                  color: mixerPageColor(palette, page),
+                ),
+              ),
+            ),
+            _action(
+              page.hidden
+                  ? 'Show page'
+                  : edit.canHidePage
+                  ? 'Hide page'
+                  : 'Hide page. One page has to stay',
+              page.hidden
+                  ? Icons.visibility_off_outlined
+                  : Icons.visibility_outlined,
+              edit.canHidePage ? () => edit.hidePage(!page.hidden) : null,
+            ),
             if (!page.builtIn)
               _action('Delete page', Icons.delete_outline, edit.deletePage),
             Builder(
@@ -327,11 +425,28 @@ class _PagesTab extends StatelessWidget {
           height: AppDesign.touchTarget * 2,
           keys: pages.keys.toList(),
           place: edit.placePage,
-          tile: (key) => _PageTile(
-            controller,
-            pages[key]!,
-            selected: key == controller.selectionKey,
-            onTap: () => controller.openPage(key),
+          tile: (key) => MetaData(
+            metaData: PageDrop(key),
+            behavior: HitTestBehavior.opaque,
+            child: ValueListenableBuilder(
+              valueListenable: gestures.page,
+              builder: (context, over, tile) => DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  borderRadius: AppDesign.actionCorners,
+                  border: over == key
+                      ? Border.all(color: palette.accent, width: 3)
+                      : null,
+                ),
+                child: tile,
+              ),
+              child: _PageTile(
+                controller,
+                pages[key]!,
+                selected: key == controller.selectionKey,
+                onTap: () => controller.openPage(key),
+              ),
+            ),
           ),
           last: Builder(
             builder: (anchor) => _Tile(
@@ -366,16 +481,18 @@ class _PageTile extends StatelessWidget {
     final palette = ConsolePalette.of(context);
     final endpoint = controller.layerEndpoint;
     return _Tile(
-      label: page.name,
+      label: page.hidden ? '${page.name}, hidden' : page.name,
       caption: page.name,
       height: AppDesign.touchTarget * 2,
       padding: const EdgeInsets.all(AppDesign.spaceSm),
       selected: selected,
+      on: page.hidden ? false : null,
+      foot: mixerPageColor(palette, page),
       onTap: onTap,
       child: PagePicture(
         [
           for (final channel in controller.channelsOf(page))
-            mixerTapeColor(palette, channel),
+            channel.spacer ? null : mixerTapeColor(palette, channel),
         ],
         main: palette.bus,
         arranged: endpoint == null ? null : page.arrangementFor(endpoint),
@@ -399,7 +516,7 @@ Future<bool> showMixerPages(
           child: _Tiles(
             least: AppDesign.touchTarget * 2,
             children: [
-              for (final (:key, :page) in controller.pages)
+              for (final (:key, :page) in controller.shownPages)
                 _PageTile(
                   controller,
                   page,
@@ -415,6 +532,121 @@ Future<bool> showMixerPages(
       ),
     ) ??
     false;
+
+/// Which channels a musician sees in the open mix. A tap shows or hides one.
+Future<void> showMonitorChannels(
+  BuildContext anchor,
+  MixerController controller,
+) => showAnchoredPopover<void>(
+  anchor,
+  (_) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) {
+      final options = controller.monitorOptions;
+      Widget all(String label, bool on) => ConsoleButton(
+        label: label,
+        size: ConsoleButtonSize.compact,
+        variant: ConsoleButtonVariant.quiet,
+        onPressed: options.every((option) => option.shown == on)
+            ? null
+            : () => controller.showMonitorSources([
+                for (final option in options) option.channel.key,
+              ], on),
+      );
+      return SingleChildScrollView(
+        primary: false,
+        padding: const EdgeInsets.all(AppDesign.spaceSm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _Heading(
+              'Channels you see',
+              actions: [all('All', true), all('None', false)],
+            ),
+            _Tiles(
+              least: AppDesign.touchTarget + AppDesign.spaceLg,
+              children: [
+                for (final (:channel, :shown) in options)
+                  _ChannelTile(
+                    channel,
+                    on: shown,
+                    onTap: () =>
+                        controller.showMonitorSources([channel.key], !shown),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      );
+    },
+  ),
+);
+
+/// Opens [showMonitorChannels]. Marked while a channel is hidden.
+class MonitorChannelsButton extends StatelessWidget {
+  final MixerController controller;
+  const MonitorChannelsButton(this.controller, {super.key});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) {
+      final locked = controller.store.accessLocked;
+      final some = controller.monitorOptions.any((option) => !option.shown);
+      return ConsoleIconButton(
+        label: locked ? '$_label. $_reason' : _label,
+        filled: true,
+        selected: some,
+        onPressed: () => locked
+            ? showConsoleNotice(
+                context,
+                const ConsoleNotice(_reason, icon: Icons.lock),
+              )
+            : showMonitorChannels(context, controller),
+        child: Opacity(
+          opacity: locked ? .4 : 1,
+          child: Icon(
+            some ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+            size: AppDesign.iconSize,
+            color: ConsolePalette.of(context).mutedText,
+          ),
+        ),
+      );
+    },
+  );
+
+  static const _label = 'Choose channels';
+  static const _reason = 'The limits of this device are locked.';
+}
+
+/// Puts a channel on the page that is tapped. The ones that have it already
+/// are marked.
+Future<void> showPutOnPage(
+  BuildContext anchor,
+  MixerController controller,
+  String channel,
+) => showAnchoredPopover<void>(
+  anchor,
+  (popup) => SingleChildScrollView(
+    primary: false,
+    padding: const EdgeInsets.all(AppDesign.spaceSm),
+    child: _Tiles(
+      least: AppDesign.touchTarget * 2,
+      children: [
+        for (final (:key, :page) in controller.pages)
+          _PageTile(
+            controller,
+            page,
+            selected: controller.edit.isOnPage(key, channel),
+            onTap: () {
+              controller.edit.putOnPage(key, channel);
+              Navigator.pop(popup);
+            },
+          ),
+      ],
+    ),
+  ),
+);
 
 /// What stays around the strips on this mixer.
 class _BarsTab extends StatelessWidget {
@@ -496,6 +728,25 @@ class _BarsTab extends StatelessWidget {
         _BarZones(controller, gestures, unavailable),
         const SizedBox(height: AppDesign.spaceMd),
         _SurfacePicture(controller, gestures),
+        const _Heading('Meters of all channels'),
+        _Tiles(
+          least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
+          children: [
+            for (final place in MeterBarPlace.values)
+              _Tile(
+                label: 'Meters: ${place.label}',
+                caption: place.label,
+                selected: surface.meters == place,
+                height: AppDesign.controlHeight + AppDesign.spaceLg,
+                onTap: () => edit.surface(surface.copyWith(meters: place)),
+                child: Icon(switch (place) {
+                  MeterBarPlace.off => Icons.visibility_off_outlined,
+                  MeterBarPlace.top => Icons.vertical_align_top,
+                  MeterBarPlace.bottom => Icons.vertical_align_bottom,
+                }),
+              ),
+          ],
+        ),
         const _Heading('Sidebar parts'),
         _SortTiles(
           gestures: gestures,
@@ -813,6 +1064,22 @@ class _SurfacePictureState extends State<_SurfacePicture> {
       if (!surface.masterLeft) mainStrip,
       if (!surface.railLeft) sidebar,
     ];
+    final meters = SizedBox(
+      height: AppDesign.spaceMd,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        spacing: AppDesign.spaceXs,
+        children: [
+          for (var i = 0; i < 20; i++)
+            Expanded(
+              child: Container(
+                height: AppDesign.spaceXs + i * 5 % 9,
+                color: palette.meterGreen,
+              ),
+            ),
+        ],
+      ),
+    );
     return Container(
       padding: const EdgeInsets.all(AppDesign.spaceXs),
       decoration: BoxDecoration(
@@ -820,11 +1087,18 @@ class _SurfacePictureState extends State<_SurfacePicture> {
         borderRadius: AppDesign.radius,
         border: Border.all(color: palette.line),
       ),
-      // The held part is drawn last, above what it passes over.
-      child: Row(
+      child: Column(
         spacing: AppDesign.spaceXs,
-        textDirection: onLeft ? TextDirection.rtl : TextDirection.ltr,
-        children: onLeft ? parts.reversed.toList() : parts,
+        children: [
+          if (surface.meters == MeterBarPlace.top) meters,
+          // The held part is drawn last, above what it passes over.
+          Row(
+            spacing: AppDesign.spaceXs,
+            textDirection: onLeft ? TextDirection.rtl : TextDirection.ltr,
+            children: onLeft ? parts.reversed.toList() : parts,
+          ),
+          if (surface.meters == MeterBarPlace.bottom) meters,
+        ],
       ),
     );
   }

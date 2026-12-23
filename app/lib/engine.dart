@@ -1229,6 +1229,8 @@ class EngineState {
           return false;
         }
         _resetDesk();
+        // The load that ended was that of the older connection.
+        if (loadProgress?.finished == true) loadProgress = null;
         _waitingForEpochDriver = true;
         return true;
       case 'you':
@@ -1591,6 +1593,7 @@ class EngineState {
         }
         return true;
       case 'output_meters':
+      case 'output_levels':
         _outputTelemetry.apply(
           e,
           epoch: _syncEpoch,

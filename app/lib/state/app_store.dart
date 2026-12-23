@@ -396,6 +396,7 @@ class AppStore extends _AppStoreContext
       ..._controlGroupNotes.values,
       ..._faderNotes.values,
       ..._muteNotes.values,
+      ..._channelMuteNotes.values,
       ..._panNotes.values,
       ..._soloNotes.values,
       ..._sendParamNotes.values,

@@ -26,7 +26,7 @@ class _AboutDetail extends StatelessWidget {
             padding: EdgeInsets.fromLTRB(4, 2, 4, 12),
             child: Row(
               children: [
-                SizedBox(width: 64, height: 64, child: SvgPictureAssetLogo()),
+                BrandLogo(size: 64, semanticsLabel: 'OpenFader'),
                 SizedBox(width: 18),
                 Text(
                   'OpenFader',
@@ -186,46 +186,49 @@ class _LinkRow extends StatelessWidget {
       child: GestureDetector(
         onTap: () => _runSettingsAction(context, onTap),
         behavior: HitTestBehavior.opaque,
-        child: Container(
-          constraints: BoxConstraints(minHeight: wide ? 96 : 76),
-          padding: EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: wide ? 22 : 16,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      label,
-                      style: TextStyle(
-                        fontFamily: AppDesign.font,
-                        fontSize: AppDesign.rowLabel,
-                        height: wide ? 1.25 : 24 / 18,
-                        fontWeight: FontWeight.w500,
-                        color: palette.text,
-                      ),
-                    ),
-                    if (desc != null) ...[
-                      SizedBox(height: wide ? 7 : 4),
+        child: _Findable(
+          label: label,
+          child: Container(
+            constraints: BoxConstraints(minHeight: wide ? 96 : 76),
+            padding: EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: wide ? 22 : 16,
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Text(
-                        desc!,
+                        label,
                         style: TextStyle(
                           fontFamily: AppDesign.font,
-                          fontSize: AppDesign.body,
-                          height: wide ? 1.4 : 21 / 15,
-                          color: palette.mutedText,
+                          fontSize: AppDesign.rowLabel,
+                          height: wide ? 1.25 : 24 / 18,
+                          fontWeight: FontWeight.w500,
+                          color: palette.text,
                         ),
                       ),
+                      if (desc != null) ...[
+                        SizedBox(height: wide ? 7 : 4),
+                        Text(
+                          desc!,
+                          style: TextStyle(
+                            fontFamily: AppDesign.font,
+                            fontSize: AppDesign.body,
+                            height: wide ? 1.4 : 21 / 15,
+                            color: palette.mutedText,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: AppDesign.spaceLg),
-              _SettingsIcon(icon, size: 22, color: palette.mutedText),
-            ],
+                const SizedBox(width: AppDesign.spaceLg),
+                _SettingsIcon(icon, size: 22, color: palette.mutedText),
+              ],
+            ),
           ),
         ),
       ),

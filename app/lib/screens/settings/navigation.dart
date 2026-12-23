@@ -3,12 +3,18 @@ part of '../settings.dart';
 class _Sidebar extends StatelessWidget {
   final SettingsSection active;
   final ValueChanged<SettingsSection> onSelect;
+  final Widget search;
+
+  /// In place of the sections while searching.
+  final Widget? results;
   final VoidCallback onHome;
   final Future<void> Function()? onQuit;
   const _Sidebar({
     required this.active,
     required this.onSelect,
     required this.onHome,
+    required this.search,
+    this.results,
     this.onQuit,
   });
 
@@ -27,8 +33,10 @@ class _Sidebar extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          search,
+          const SizedBox(height: AppDesign.spaceMd),
           Expanded(
-            child: SingleChildScrollView(
+            child: results ?? SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -122,7 +130,7 @@ class _OverviewBrand extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
             child: Row(
               children: [
-                SizedBox(width: 54, height: 54, child: SvgPictureAssetLogo()),
+                BrandLogo(size: 54, semanticsLabel: 'OpenFader'),
                 SizedBox(width: 14),
                 Text(
                   'OpenFader',
@@ -136,15 +144,6 @@ class _OverviewBrand extends StatelessWidget {
               ],
             ),
           )));
-}
-
-class SvgPictureAssetLogo extends StatelessWidget {
-  const SvgPictureAssetLogo({super.key});
-  @override
-  Widget build(BuildContext context) => SvgPicture.asset(
-        'assets/brand/open-fader-logo.svg',
-        semanticsLabel: 'OpenFader',
-      );
 }
 
 class _OverviewCard extends StatelessWidget {

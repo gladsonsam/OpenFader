@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderMetaData;
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/console.dart';
@@ -18,11 +19,14 @@ import 'surface_layout.dart';
 import '../settings/prefs.dart';
 import 'components/banks.dart';
 import 'components/bar_keys.dart';
+import 'components/channel_choice.dart';
 import 'components/layout_gestures.dart';
 import 'components/layout_panel.dart';
+import 'components/meter_bar.dart';
 import 'components/rail.dart';
 import 'components/midi_sheet.dart';
 import 'components/musician_surface.dart';
+import 'components/space_strip.dart';
 import 'components/strip.dart';
 import 'components/toggle.dart' show showMuteLocked;
 import 'components/strip_edit.dart';
@@ -59,6 +63,9 @@ class MixerPage extends StatefulWidget {
   @override
   State<MixerPage> createState() => _MixerPageState();
 }
+
+/// What a held strip is above. A page can have the channel already.
+enum _Over { strips, panel, page, itsPage }
 
 class _MixerPageState extends State<MixerPage> {
   late final ScrollController _scroll;
@@ -126,7 +133,9 @@ class _MixerPageState extends State<MixerPage> {
     // page that should reset its horizontal position.
     _shownPage = widget.controller.selectionKey;
     _spillId = widget.controller.spill?.group.id;
-    _followRevision = widget.controller.followRevision;
+    _followRevision =
+        widget.controller.followRevision -
+        (widget.controller.revealPending ? 1 : 0);
     _gestures = LayoutGestures(widget.controller)
       ..stopScroll = _stopScroll
       ..onPinch = _pinch;
@@ -134,6 +143,7 @@ class _MixerPageState extends State<MixerPage> {
 
   @override
   void dispose() {
+    widget.controller.clearTouches();
     _gestures.dispose();
     if (!widget.personalMix) {
       widget.controller.scrollOffset = _scroll.hasClients ? _scroll.offset : 0;
@@ -261,8 +271,8 @@ class _MixerPageState extends State<MixerPage> {
     required Offset at,
     required String slot,
     required Rect from,
-    required Widget Function(bool overPanel) picture,
-    required Object? Function(double middle, bool overPanel) target,
+    required Widget Function(_Over over) picture,
+    required Object? Function(double middle, _Over over, String? page) target,
     required VoidCallback? Function(Object? target) change,
     required double Function() settleLeft,
     bool scrolls = false,
@@ -279,22 +289,30 @@ class _MixerPageState extends State<MixerPage> {
     const tile = Size.square(AppDesign.touchTarget * 1.5);
     var last = at;
     Object? shown = const Object();
-    var overPanel = false;
+    var over = _Over.strips;
     // Built once each, so a move does not build the strip again.
-    late final onStrips = picture(false), onPanel = picture(true);
+    final pictures = <_Over, Widget>{};
     void ghost(Rect rect, {bool settling = false}) =>
         _gestures.ghost.value = LayoutGhost(
           slot,
           rect.shift(-origin),
-          overPanel ? onPanel : onStrips,
+          pictures[over] ??= picture(over),
           settling: settling,
         );
     final listLeft = strips.left + grid.before * grid.width;
     final listRight = strips.right - (grid.mainLeft ? 0 : grid.width);
     void move(Offset now) {
       last = now;
-      overPanel = _global(_panel).contains(now);
-      final rect = overPanel
+      final page = scrolls ? _pageUnder(now) : null;
+      over = page != null
+          ? widget.controller.edit.isOnPage(page, slot) && shown != (page: page)
+                ? _Over.itsPage
+                : _Over.page
+          : _global(_panel).contains(now)
+          ? _Over.panel
+          : _Over.strips;
+      _gestures.page.value = page;
+      final rect = over != _Over.strips
           ? Rect.fromCenter(center: now, width: tile.width, height: tile.height)
           : Rect.fromLTWH(
               now.dx - grab.dx,
@@ -302,14 +320,15 @@ class _MixerPageState extends State<MixerPage> {
               grid.width,
               strips.height,
             );
-      final next = target(rect.center.dx, overPanel);
+      final next = target(rect.center.dx, over, page);
       ghost(rect);
       if (next != shown) {
         shown = next;
         widget.controller.edit.attempt(change(next));
       }
-      // Crossing the main strip on the way to the panel is not a scroll.
-      if (!scrolls || now.dx < listLeft || now.dx > listRight) {
+      // Only a finger over the strips scrolls them. Crossing the main strip or
+      // choosing a page tile does not.
+      if (over != _Over.strips || now.dx < listLeft || now.dx > listRight) {
         _edgeScroll?.stopAutoScroll();
       } else {
         _edgeScroll?.startAutoScrollIfNecessary(
@@ -334,7 +353,7 @@ class _MixerPageState extends State<MixerPage> {
       end: () {
         _edgeScroll?.stopAutoScroll();
         _edgeScroll = null;
-        if (overPanel || still || !mounted) {
+        if (over != _Over.strips || still || !mounted) {
           _gestures.ghost.value = null;
           return;
         }
@@ -363,22 +382,44 @@ class _MixerPageState extends State<MixerPage> {
     );
   }
 
-  Widget _carried(MixerChannel channel, bool overPanel) => overPanel
-      ? CarriedTile(channel, removes: true)
+  /// The page whose tile in the panel is at [at].
+  String? _pageUnder(Offset at) {
+    final hits = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(hits, at, View.of(context).viewId);
+    for (final hit in hits.path) {
+      if (hit.target case RenderMetaData(metaData: PageDrop(:final key))) {
+        return key;
+      }
+    }
+    return null;
+  }
+
+  Widget _carried(MixerChannel channel, _Over over) => over != _Over.strips
+      ? CarriedTile(
+          channel,
+          icon: switch (over) {
+            _Over.page => Icons.add,
+            _Over.itsPage => Icons.check,
+            _ => Icons.visibility_off_outlined,
+          },
+        )
       : FittedBox(
           fit: BoxFit.fill,
           child: SizedBox.fromSize(
             size: Size(_grid.width, _global(_strips).height) / _gestures.zoom,
-            child: MixerStrip(
-              channel: channel,
-              controller: widget.controller,
-              onOpen: () {},
-            ),
+            child: channel.spacer
+                ? const SpaceStrip()
+                : MixerStrip(
+                    channel: channel,
+                    controller: widget.controller,
+                    onOpen: () {},
+                  ),
           ),
         );
 
-  /// A channel on its way to a place in the list. From the panel, the panel
-  /// means no change; from the strips it means off the page.
+  /// A channel on its way to a place in the list, or to a page in the panel.
+  /// From the panel, and beside those pages, the rest of the panel means no
+  /// change; from the strips it means off the page.
   LayoutDrag? _carryChannel(
     MixerChannel channel,
     Offset at, {
@@ -389,6 +430,7 @@ class _MixerPageState extends State<MixerPage> {
     final from = order.indexOf(channel.key);
     final count = order.length + (from < 0 ? 1 : 0);
     const off = 'off', same = 'same';
+    final keeps = fromPanel || widget.controller.edit.tab == EditTab.pages;
     return _carry(
       at: at,
       slot: channel.key,
@@ -401,11 +443,13 @@ class _MixerPageState extends State<MixerPage> {
               grid.width,
               _global(_strips).height,
             ),
-      picture: (overPanel) => overPanel && fromPanel
+      picture: (over) => over == _Over.panel && keeps
           ? CarriedTile(channel)
-          : _carried(channel, overPanel),
-      target: (middle, overPanel) {
-        if (overPanel) return fromPanel ? same : off;
+          : _carried(channel, over),
+      target: (middle, over, page) {
+        if (over == _Over.itsPage) return same;
+        if (page != null) return (page: page);
+        if (over == _Over.panel) return keeps ? same : off;
         final to = ((middle - _slotLeft(grid, grid.before)) / grid.width)
             .floor()
             .clamp(0, count - 1);
@@ -413,6 +457,10 @@ class _MixerPageState extends State<MixerPage> {
       },
       change: (target) => switch (target) {
         same => null,
+        (page: final String page) => () => widget.controller.edit.putOnPage(
+          page,
+          channel.key,
+        ),
         final int to => () => widget.controller.edit.placeChannel(
           order,
           channel.key,
@@ -447,8 +495,8 @@ class _MixerPageState extends State<MixerPage> {
         grid.width,
         strips.height,
       ),
-      picture: (overPanel) => _carried(channel, overPanel),
-      target: (middle, overPanel) => overPanel ? -1 : place(middle),
+      picture: (over) => _carried(channel, over),
+      target: (middle, over, _) => over == _Over.panel ? -1 : place(middle),
       change: (target) {
         if (target == from) return null;
         final pins = [...surface.pins]..remove(channel.key);
@@ -482,8 +530,8 @@ class _MixerPageState extends State<MixerPage> {
         width,
         strips.height,
       ),
-      picture: (_) => _carried(channel, false),
-      target: (middle, _) => middle < strips.center.dx,
+      picture: (_) => _carried(channel, _Over.strips),
+      target: (middle, _, _) => middle < strips.center.dx,
       change: (target) => target == surface.masterLeft
           ? null
           : () => widget.controller.edit.surface(
@@ -640,7 +688,14 @@ class _MixerPageState extends State<MixerPage> {
       BarActions(onNavigate: widget.onNavigate, onOpenTools: widget.onHome);
 
   @override
-  Widget build(BuildContext context) => Material(
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: (event) => widget.controller.touch(event.pointer, true),
+    onPointerUp: (event) => widget.controller.touch(event.pointer, false),
+    onPointerCancel: (event) => widget.controller.touch(event.pointer, false),
+    child: _page(context),
+  );
+
+  Widget _page(BuildContext context) => Material(
     key: _body,
     color: ConsolePalette.of(context).background,
     child: SafeArea(
@@ -691,7 +746,7 @@ class _MixerPageState extends State<MixerPage> {
               final editing = !widget.personalMix && controller.edit.active;
               final pageChannels = widget.personalMix
                   ? controller.personalChannels
-                  : controller.channels;
+                  : controller.placed;
               final layout = controller.surface;
               final page = controller.activeLayer;
               final pointing = editing && controller.edit.pointing;
@@ -707,6 +762,12 @@ class _MixerPageState extends State<MixerPage> {
               ];
               // Height is what a phone on its side has least of.
               final column = buttons.isNotEmpty && widget.sideToolbar != null;
+              final meters = widget.personalMix
+                  ? MeterBarPlace.off
+                  : layout.meters;
+              final meterRow = meters == MeterBarPlace.off
+                  ? 0.0
+                  : MeterBar.height;
               final buttonRow = buttons.isNotEmpty && !column
                   ? CustomButtonMetrics.rowHeight
                   : 0.0;
@@ -760,7 +821,7 @@ class _MixerPageState extends State<MixerPage> {
                       widget.sideToolbar != null);
               final bottomInset = MediaQuery.paddingOf(context).bottom;
               final bodyHeight =
-                  constraints.maxHeight - bottomInset - buttonRow;
+                  constraints.maxHeight - bottomInset - buttonRow - meterRow;
               _gestures.zoom = !panel || sidePanel
                   ? 1
                   : 1 -
@@ -799,6 +860,7 @@ class _MixerPageState extends State<MixerPage> {
               if (!widget.personalMix &&
                   _followRevision != controller.followRevision) {
                 final revision = _followRevision = controller.followRevision;
+                controller.revealPending = false;
                 final index = channels.indexWhere((ch) => ch.selected);
                 if (index >= 0) {
                   final key = channels[index].key;
@@ -839,8 +901,26 @@ class _MixerPageState extends State<MixerPage> {
                       builder: (context, ghost, strip) =>
                           ghost?.slot == slot ? const EmptySlot() : strip!,
                     );
-              Widget newStrip(MixerChannel ch, {int? index}) =>
-                  ch.unavailable != null
+              Widget newStrip(MixerChannel ch, {int? index}) => ch.spacer
+                  ? SpaceStrip(
+                      key: ValueKey(ch.key),
+                      overlay: !editing || pointing
+                          ? null
+                          : StripEditOverlay(
+                              controller: controller,
+                              gestures: _gestures,
+                              channel: ch,
+                              rows: const {},
+                              room: 0,
+                              scrolls: false,
+                              index: index,
+                              order: order,
+                              onLift: (at) =>
+                                  _carryChannel(ch, at, fromPanel: false),
+                              onWidth: (_) => null,
+                            ),
+                    )
+                  : ch.unavailable != null
                   ? UnavailableStrip(key: ValueKey(ch.key), channel: ch)
                   : MixerStrip(
                       key: ValueKey(ch.key),
@@ -939,12 +1019,23 @@ class _MixerPageState extends State<MixerPage> {
                       },
                     );
               Widget strip(MixerChannel ch, {int? index}) =>
-                  editing || widget.personalMix
+                  editing || widget.personalMix || ch.spacer
                   ? newStrip(ch, index: index)
+                  : controller.choice.active && controller.choice.canChoose(ch)
+                  ? ChoiceOverlay(
+                      controller: controller,
+                      channel: ch,
+                      child: _keepStrip(ch, mobile, () => newStrip(ch)),
+                    )
                   : _keepStrip(ch, mobile, () => newStrip(ch));
               Widget emptyState() {
                 if (widget.personalMix) {
-                  return const ConsoleStatus(label: 'No sources for this mix');
+                  return controller.monitorOptions.isEmpty
+                      ? const ConsoleStatus(label: 'No sources for this mix')
+                      : const ConsoleStatus(
+                          label: 'No channels chosen',
+                          icon: Icons.visibility_off_outlined,
+                        );
                 }
                 if (editing ||
                     controller.isCustomLayerActive ||
@@ -1131,7 +1222,9 @@ class _MixerPageState extends State<MixerPage> {
                 },
                 onKeyEvent: editing
                     ? (_, event) => _editShortcut(event)
-                    : widget.personalMix || arrangement != null
+                    : widget.personalMix ||
+                          arrangement != null ||
+                          controller.choice.active
                     ? null
                     : (_, event) => _shortcut(
                         event,
@@ -1154,6 +1247,8 @@ class _MixerPageState extends State<MixerPage> {
                                 constraints.maxWidth <
                                 AppDesign.compactToolbarBreakpoint,
                           ),
+                        if (meters == MeterBarPlace.top)
+                          MeterBar(controller: controller),
                         if (buttonRow > 0) buttonStrip(Axis.horizontal),
                         if (arrangement != null && !editing)
                           _ArrangementBar(controller: controller),
@@ -1265,6 +1360,8 @@ class _MixerPageState extends State<MixerPage> {
                                   ),
                           ),
                         ),
+                        if (meters == MeterBarPlace.bottom)
+                          MeterBar(controller: controller),
                         // The system gesture area belongs to no channel.
                         if (bottomInset > 0)
                           SizedBox(

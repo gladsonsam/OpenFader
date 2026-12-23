@@ -644,6 +644,8 @@ class MixerFaderCell extends StatelessWidget {
     bool current() =>
         controller.onStripLayer(layer) && personalMixValid?.call() != false;
     final enabled = ready & 1 != 0 && faderScope != null;
+    // A level that was read stays in view while it cannot be moved.
+    final shown = enabled || ready & 16 != 0;
     final locked = enabled || isMaster || chIndex == null
         ? null
         : controller.store.faderLockedReason(chIndex);
@@ -657,7 +659,11 @@ class MixerFaderCell extends StatelessWidget {
               child: IgnorePointer(
                 ignoring: !enabled,
                 child: Opacity(
-                  opacity: enabled ? 1 : 0,
+                  opacity: enabled
+                      ? 1
+                      : shown && locked == null
+                      ? AppDesign.lastKnownOpacity
+                      : 0,
                   child: ValueListenableBuilder(
                     valueListenable: controller.store.controlGroupNoteOf(
                       isMaster ? -1 : chIndex ?? -1,
@@ -740,7 +746,7 @@ class MixerFaderCell extends StatelessWidget {
                       ),
                 child: Center(
                   child: Text(
-                    locked ?? '-',
+                    locked ?? (shown ? '' : '-'),
                     textAlign: TextAlign.center,
                     semanticsLabel: locked == null
                         ? null

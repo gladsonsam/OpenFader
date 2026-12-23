@@ -14,6 +14,7 @@ import '../strip_layout.dart';
 import '../design.dart';
 import '../demo.dart';
 import '../../design.dart';
+import '../../ui/text/console_fit_text.dart';
 
 const _compactPhantomLabelSize = 8.0;
 
@@ -46,8 +47,9 @@ class MixerProcessingCell extends StatelessWidget {
     final phantom = preamp?.phantom;
     if (channel.master && controller.store.stripSendMaster) {
       return Center(
-        child: Text(
-          controller.store.mixModeLabel,
+        child: ConsoleFitText(
+          [controller.store.mixModeLabel],
+          wrap: true,
           style: mixerType(
             context,
             AppDesign.controlLabel,

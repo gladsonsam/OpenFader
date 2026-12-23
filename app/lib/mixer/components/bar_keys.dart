@@ -7,6 +7,7 @@ import '../../widgets/channel_symbol.dart';
 import '../controller.dart';
 import '../surface_layout.dart';
 import 'banks.dart' show mixerSoloAction, showMixTools;
+import 'hold_to_edit.dart';
 import 'layout_setup_menu.dart';
 import 'talkback_key.dart';
 
@@ -26,6 +27,9 @@ class BarActions {
   final VoidCallback? onHome;
   final String? pageTitle;
   final VoidCallback? onOpenTools, onSnapshotSteps, onRecorder, onEditLayout;
+
+  /// Opens the layout editor at a key.
+  final ValueChanged<BarItem>? onEditKey;
   final BarActivity? activity;
 
   /// Null when the mixer has no talkback to switch.
@@ -41,6 +45,7 @@ class BarActions {
     this.onSnapshotSteps,
     this.onRecorder,
     this.onEditLayout,
+    this.onEditKey,
     this.activity,
     this.talkback,
     this.unavailable = const {},
@@ -88,7 +93,14 @@ class BarItemIcon extends StatelessWidget {
   const BarItemIcon(this.item, {super.key, this.color, this.on = false});
 
   @override
-  Widget build(BuildContext context) => switch (item) {
+  Widget build(BuildContext context) => draw(context, item, color, on);
+
+  static Widget draw(
+    BuildContext context,
+    BarItem item,
+    Color? color,
+    bool on,
+  ) => switch (item) {
     BarItem.effects => const EffectsIcon(),
     _ => Icon(
       switch (item) {
@@ -103,6 +115,7 @@ class BarItemIcon extends StatelessWidget {
           on ? Icons.record_voice_over : Icons.record_voice_over_outlined,
         BarItem.mixTools => Icons.handyman_outlined,
         BarItem.names => Icons.label_outline,
+        BarItem.channels => Icons.checklist,
         BarItem.setups => Icons.switch_account_outlined,
         BarItem.connections => Icons.router_outlined,
         BarItem.layout => Icons.dashboard_customize_outlined,
@@ -150,7 +163,19 @@ class BarKey extends StatelessWidget {
     if (item != BarItem.talkback ||
         talkback == null ||
         actions.unavailable[item] != null) {
-      return _key(context);
+      final edit = actions.onEditKey;
+      // Holding these already does something, or could end what is heard.
+      if (edit == null ||
+          item == BarItem.solo ||
+          item == BarItem.talkback ||
+          item == BarItem.tools && !tile && actions.onSnapshotSteps != null) {
+        return _key(context);
+      }
+      return HoldToEdit(
+        controller: controller,
+        onEdit: () => edit(item),
+        child: _key(context),
+      );
     }
     return TalkbackKey(
       talkback: talkback,
@@ -164,10 +189,12 @@ class BarKey extends StatelessWidget {
     final on = live ?? false;
     final solo = item == BarItem.solo;
     final soloed = solo && controller.hasSolo;
+    final open = actions.pageTitle == _page;
     final reason = solo && !soloed
         ? 'No channel is soloed'
+        : open
+        ? null
         : actions.unavailable[item];
-    final open = actions.pageTitle == _page;
     VoidCallback go(MixerDestination to) =>
         () => actions.onNavigate(to);
     final action = open
@@ -191,6 +218,10 @@ class BarKey extends StatelessWidget {
               showMixTools(context, controller),
             ),
             BarItem.names => go(MixerDestination.names),
+            BarItem.channels => () {
+              actions.onHome?.call();
+              controller.choice.start();
+            },
             BarItem.setups => () => unawaited(
               showLayoutSetups(context, controller),
             ),
@@ -249,19 +280,18 @@ class BarKey extends StatelessWidget {
         horizontalPadding: AppDesign.spaceXs,
       );
     }
-    final icon = Opacity(
-      // The key itself dims when it cannot be tapped at all.
-      opacity: reason == null || tap == null ? 1 : .4,
-      child: BarItemIcon(
-        item,
-        on: on,
-        color: soloed
-            ? p.solo
-            : on
-            ? p.mute
-            : null,
-      ),
+    Widget icon = BarItemIcon.draw(
+      context,
+      item,
+      soloed
+          ? p.solo
+          : on
+          ? p.mute
+          : null,
+      on,
     );
+    // The key itself dims when it cannot be tapped at all.
+    if (reason != null && tap != null) icon = ConsoleDimmed(child: icon);
     final key = ConsoleIconButton(
       label: reason == null ? label : '$label. $reason',
       selected: open || on,

@@ -27,6 +27,7 @@ import 'surface_layout.dart';
 import 'musician_layout.dart';
 import 'pan_control.dart';
 
+part 'channel_choice.dart';
 part 'layout_edit.dart';
 part 'midi_controls.dart';
 part 'musician_controls.dart';
@@ -69,6 +70,9 @@ class MixerChannel {
   /// Legacy simulation processing fixture index; never icon identity.
   final int artwork;
   final ChannelColorChoice? colorChoice;
+
+  /// The color was not read yet, so none is shown.
+  final bool colorPending;
   final ResolvedChannelIcon icon;
   final double fader, pan;
   final bool muted, solo, selected, master;
@@ -89,6 +93,7 @@ class MixerChannel {
     required this.channel,
     required this.artwork,
     this.colorChoice,
+    this.colorPending = false,
     this.icon = const ResolvedChannelIcon(
       ChannelIconSelection.followProvider(),
     ),
@@ -106,6 +111,9 @@ class MixerChannel {
   });
   String get levelLabel => '${fmtDb(fader)} dB';
 
+  /// An empty place between strips.
+  bool get spacer => isSpace(key);
+
   bool get showsArtwork => icon.selection.kind != ChannelIconKind.none;
 }
 
@@ -115,6 +123,7 @@ class MixerController extends ChangeNotifier {
   final AppStore store;
   late final MidiControls midi = MidiControls._(this);
   late final LayoutEdit edit = LayoutEdit._(this);
+  late final ChannelChoice choice = ChannelChoice._(this);
   String? _selectedKey;
   String? _monitorKey;
 
@@ -148,6 +157,25 @@ class MixerController extends ChangeNotifier {
     }
     faderTouchActive.value = _heldFaderPointers.isNotEmpty;
   }
+
+  final _touches = <int>{};
+
+  /// Every finger on the mixer, whatever it is on.
+  void touch(int pointer, bool down) =>
+      down ? _touches.add(pointer) : _touches.remove(pointer);
+  void clearTouches() => _touches.clear();
+  bool touchedBeside(int? pointer) =>
+      faderTouchActive.value || _touches.any((other) => other != pointer);
+
+  /// Whether holding a part of the mixer opens the editor at it. A musician
+  /// does not get it, nor anyone while the limits of this device are locked.
+  bool get canHoldToEdit =>
+      !edit.active &&
+      !choice.active &&
+      _spill == null &&
+      store.engine.strips.isNotEmpty &&
+      store.engine.clientPolicy?.role != 'musician' &&
+      !store.accessLocked;
 
   /// Readout focus is independent of strip selection. Focus changes rebuild
   /// only the toolbar; control writes retain their existing store behavior.
@@ -223,8 +251,9 @@ class MixerController extends ChangeNotifier {
   ({String? key, MixerReadoutFocus focus, String bank, String layer})?
   _beforeSpill;
   void _alignPageSelection() {
-    // A lost connection empties the surface. Keep the operator's place.
-    if (store.engine.strips.isEmpty) return;
+    // A lost connection empties the surface, and a new one first has to say
+    // which mixer it is. Keep the operator's place until then.
+    if (!_pagesReady) return;
     final visible = _effectiveStrips;
     bool present(String? key) =>
         key == 'master' ||
@@ -283,6 +312,11 @@ class MixerController extends ChangeNotifier {
     _beforeSpill = null;
     if (previous == null) return;
     _selectedKey = previous.key;
+    if (!_pagesReady) {
+      // The connection was lost. The strips from before come back with it.
+      readoutFocus.value = previous.focus;
+      return;
+    }
     final keys = {'master', for (final s in _effectiveStrips) s.key};
     _selectedKey = keys.contains(previous.key)
         ? previous.key
@@ -343,7 +377,17 @@ class MixerController extends ChangeNotifier {
   /// Pages, strips and surface as shown now, including an unfinished edit.
   MixerSetup get setup =>
       edit._draft ?? PrefsService.instance.layoutOf(mixerScope);
-  SurfaceLayout get surface => setup.surface(mixerScope);
+  SurfaceLayout get surface {
+    if (!edit.active && !store.mixerIdentified) {
+      // Without a mixer every key keeps the place it had with the last one.
+      final prefs = PrefsService.instance;
+      if (prefs.lastMixerScope case final last?) {
+        return prefs.layoutOf(last).surface(last);
+      }
+    }
+    return setup.surface(mixerScope);
+  }
+
 
   /// The page on the mixer. The choice belongs to this mixer, so another one
   /// never inherits it.
@@ -382,6 +426,48 @@ class MixerController extends ChangeNotifier {
       ...all.where((page) => !order.contains(page.key)),
     ];
   }
+
+  /// The pages to choose from. A hidden one is there while it is open.
+  List<({String key, MixerLayer page})> get shownPages {
+    final open = selectionKey;
+    return [
+      for (final entry in pages)
+        if (!entry.page.hidden || entry.key == open) entry,
+    ];
+  }
+
+  /// [strips] with the empty places of [page] between them.
+  List<MixerChannel> _spaced(List<MixerChannel> strips, MixerLayer page) {
+    if (page.followsBank || !page.channelKeys.any(isSpace)) return strips;
+    final spaced = [...strips];
+    var at = 0;
+    for (final key in page.channelKeys) {
+      if (isSpace(key)) {
+        spaced.insert(at++, space(key));
+        continue;
+      }
+      final index = spaced.indexWhere((channel) => channel.key == key);
+      if (index >= at) at = index + 1;
+    }
+    return spaced;
+  }
+
+  static final _noMeter = ValueNotifier<double>(0);
+  MixerChannel space(String key) => MixerChannel(
+    key: key,
+    name: 'Space',
+    number: '',
+    channel: null,
+    artwork: 0,
+    fader: 0,
+    pan: 0,
+    muted: false,
+    solo: false,
+    selected: false,
+    master: false,
+    meter: _noMeter,
+    params: const {},
+  );
 
   bool get isCustomLayerActive => _spill == null && !activeLayer.builtIn;
 
@@ -447,10 +533,20 @@ class MixerController extends ChangeNotifier {
   }
 
   /// The strips of any page, for its picture. Linked channels show once.
-  List<MixerChannel> channelsOf(MixerLayer page) => _collapseLinked(
-    _resolveKeys(page.followsBank ? store.bankKeys(page.id) : page.channelKeys)
-        .where((s) => store.accessTargetAllowed(s.key))
-        .toList(),
+  List<MixerChannel> channelsOf(MixerLayer page) => _spaced(
+    _collapseLinked(
+      _resolveKeys(
+        page.followsBank ? store.bankKeys(page.id) : page.channelKeys,
+      ).where((s) => store.accessTargetAllowed(s.key)).toList(),
+    ).map(_channel).toList(),
+    page,
+  );
+
+  /// The strips of these keys that this device may use.
+  List<MixerChannel> stripsOf(Iterable<String> keys) => _collapseLinked(
+    _resolveKeys(
+      keys,
+    ).where((s) => store.accessTargetAllowed(s.key)).toList(),
   ).map(_channel).toList();
 
   /// The strip with this key for a button, or why there is none. The main strip
@@ -531,9 +627,51 @@ class MixerController extends ChangeNotifier {
   List<MixerChannel> get channels =>
       _effectiveStrips.map(_channel).toList(growable: false);
 
+  /// What the mixer draws: the channels and the empty places between them.
+  List<MixerChannel> get placed =>
+      _spill == null ? _spaced(channels, activeLayer) : channels;
+
   /// Personal monitors follow the complete routable roster independently
   /// of the engineer's bank, layer or page. No master is part of this list.
   List<Strip> get _monitorSources {
+    final unseen = _unseen;
+    return unseen.isEmpty
+        ? _monitorRoster
+        : _monitorRoster.where((s) => !unseen.contains(s.key)).toList();
+  }
+
+  /// Channels that were taken out of the mix a musician has open.
+  List<String> get _unseen =>
+      surface.unseen[store.mixerFaderDestination] ?? const [];
+
+  /// Every channel a musician can have in this mix, and whether it shows.
+  List<({MixerChannel channel, bool shown})> get monitorOptions => [
+    for (final strip in _monitorRoster)
+      (
+        channel: _channel(strip, monitor: true),
+        shown: !_unseen.contains(strip.key),
+      ),
+  ];
+
+  /// Show or hide [keys] in the mix a musician has open.
+  Future<void> showMonitorSources(Iterable<String> keys, bool on) async {
+    final group = {for (final key in keys) ...edit._withPeer(key)};
+    final next = {
+      ...surface.unseen,
+      store.mixerFaderDestination: [
+        for (final key in {..._unseen, if (!on) ...group})
+          if (!on || !group.contains(key)) key,
+      ],
+    }..removeWhere((_, keys) => keys.isEmpty);
+    final layout = surface.copyWith(unseen: next);
+    if (edit.active) return edit.surface(layout);
+    await PrefsService.instance.saveLayout(
+      setup.withSurface(mixerScope, layout),
+      mixerScope,
+    );
+  }
+
+  List<Strip> get _monitorRoster {
     if (sendsOnFadersBusName == null) return const [];
     final strips = store.assignmentStrips
         .where(store.isMixerStripVisible)
@@ -633,11 +771,14 @@ class MixerController extends ChangeNotifier {
     key: s.key,
     name:
         nameOverride ??
-        (s.name.isEmpty ? s.key.replaceAll('/', '').toUpperCase() : s.name),
+        (store.identityPending(s.ch, 'name')
+            ? _stripNumber(s)
+            : s.name.isEmpty ? s.key.replaceAll('/', '').toUpperCase() : s.name),
     number: _stripNumber(s),
     channel: s.ch,
     artwork: demo ? s.ch.clamp(0, 7) : -1,
     colorChoice: store.channelColorChoice(s.ch),
+    colorPending: store.identityPending(s.ch, 'color'),
     icon: _icon(s.ch),
     fader: levelOverride ?? store.mixerFaderOf(s.ch).value,
     pan: store.panOf(s.ch),
@@ -697,6 +838,7 @@ class MixerController extends ChangeNotifier {
           ? const ResolvedChannelIcon(ChannelIconSelection.followProvider())
           : _icon(strip.ch),
       colorChoice: strip != null ? store.channelColorChoice(strip.ch) : null,
+      colorPending: strip != null && store.identityPending(strip.ch, 'color'),
       fader: store.masterFader,
       pan: 0,
       muted: store.masterMuted,
@@ -739,6 +881,9 @@ class MixerController extends ChangeNotifier {
       const {};
   int _followRevision = 0;
   int get followRevision => _followRevision;
+
+  /// A strip was chosen from another screen and is not in view yet.
+  bool revealPending = false;
   bool _gridAttached = false;
 
   // A custom musician view and processing pages have no strip list to
@@ -835,6 +980,7 @@ class MixerController extends ChangeNotifier {
     }
     _checkSpill();
     edit._checkMixer();
+    choice._checkMixer();
     if (_driver != store.engine.driver) {
       _driver = store.engine.driver;
       _selectedKey = null;
@@ -849,12 +995,26 @@ class MixerController extends ChangeNotifier {
     _notifySelection();
   }
 
-  /// Whether the mixer has reported the pages it comes with.
+  /// Whether the mixer has said which one it is and which pages it has.
   bool get _pagesReady {
     final engine = store.engine;
     return engine.driver == 'sim'
         ? engine.connected && engine.strips.isNotEmpty
-        : engine.connected && engine.capsReady && store.banks.isNotEmpty;
+        : engine.connected &&
+              engine.capsReady &&
+              store.mixerIdentified &&
+              store.banks.isNotEmpty;
+  }
+
+  /// Whether the open page has its names, colors and faders.
+  bool pageRead({required bool personalMix}) {
+    if (!_pagesReady) return false;
+    final master = _masterStrip;
+    final strips = personalMix ? _monitorSources : _effectiveStrips;
+    return strips.every((strip) => !store.mixerFaderPending(strip.ch)) &&
+        [...strips, ?master].every((strip) =>
+        !store.identityPending(strip.ch, 'name') &&
+        !store.identityPending(strip.ch, 'color'));
   }
 
   /// Restore the saved layer/view for this exact mixer connection once the
@@ -955,6 +1115,7 @@ class MixerController extends ChangeNotifier {
       // strip can send a focus command to the desk, and a saved view must not
       // write mixer state or routing when it is restored.
       _selectedKey = channels.firstOrNull?.key;
+      readoutFocus.value = _noFocus;
       notifyListeners();
     } catch (error) {
       // A failed local write must not break the connection; keep the current
@@ -1098,6 +1259,17 @@ class MixerController extends ChangeNotifier {
     if (selectionChanged) _notifySelection();
   }
 
+  /// Mark the strip that is selected in another view of the same mixer.
+  void selectLike(MixerController other) {
+    _secondMembers
+      ..clear()
+      ..addAll(other._secondMembers);
+    _selectedKey = other._selectedKey;
+    readoutFocus.value = other.readoutFocus.value;
+    _alignPageSelection();
+    notifyListeners();
+  }
+
   void selectFader(MixerChannel channel) {
     if (PrefsService.instance.selectOnFaderTouch) {
       select(channel);
@@ -1222,6 +1394,22 @@ class MixerController extends ChangeNotifier {
       enteredDb: db,
       guard: current,
       reviewedMotion: true,
+    );
+  }
+
+  /// Sets a level without selecting the channel.
+  void _setQuietly(MixerChannel ch, double db) {
+    final scope = faderScope(ch);
+    bool current() => _faderCurrent(ch, scope);
+    final position = store.mixerEntryPosition(ch.channel, db);
+    if (position == null || !current()) return;
+    _setLevel(
+      ch,
+      position,
+      enteredDb: db,
+      guard: current,
+      reviewedMotion: true,
+      selectChannel: false,
     );
   }
 
@@ -1535,6 +1723,46 @@ class MixerController extends ChangeNotifier {
     await saving;
   }
 
+  List<String> _pageKeys(MixerLayer page) =>
+      page.followsBank ? store.bankKeys(page.id) : page.channelKeys;
+
+  /// The channels with a meter that [goTo] can show, in the mixer's order.
+  List<MixerChannel> get meterLanes {
+    final paged = {for (final entry in pages) ..._pageKeys(entry.page)};
+    final strips = {for (final strip in store.engine.strips) strip.ch: strip};
+    return [
+      for (final group in store.groups)
+        for (final ladder in group.ladders)
+          if (strips[ladder.ch] case final strip?
+              when paged.contains(strip.key) &&
+                  store.accessTargetAllowed(strip.key))
+            _channel(strip),
+    ];
+  }
+
+  /// Select a channel and bring its strip into view, on the page with all
+  /// channels when this one is without it.
+  void goTo(int channel) {
+    if (edit.active) return;
+    final strip = store.engine.strips.where((s) => s.ch == channel).firstOrNull;
+    if (strip == null || !store.accessTargetAllowed(strip.key)) return;
+    bool shown() =>
+        musicianLayout == null && _viewMembers.any((s) => s.key == strip.key);
+    if (!shown()) {
+      final having = pages.where((e) => _pageKeys(e.page).contains(strip.key));
+      final page =
+          having.where((e) => e.key == 'view:all').firstOrNull ??
+          having.firstOrNull;
+      if (page == null) return;
+      unawaited(openPage(page.key));
+      if (!shown()) return;
+    }
+    select(_channel(strip));
+    _followRevision++;
+    revealPending = true;
+    _notifySelection();
+  }
+
   void _selectFirst() {
     final first = channels.firstOrNull;
     if (first != null) select(first);
@@ -1591,6 +1819,7 @@ class MixerController extends ChangeNotifier {
     _disposed = true;
     edit._clear();
     midi.dispose();
+    choice.dispose();
     store.removeListener(_changed);
     PrefsService.instance.removeListener(_layersChanged);
     readoutFocus.dispose();

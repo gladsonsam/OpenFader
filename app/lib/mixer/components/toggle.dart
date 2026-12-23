@@ -12,6 +12,7 @@ import '../../ui/controls/console_key.dart';
 import '../../ui/overlays/console_notice.dart';
 import '../../core/haptics.dart';
 import '../../design.dart';
+import '../../ui/text/console_fit_text.dart';
 import 'banks.dart' show mixerSoloAction;
 
 /// Which live state a [MixerToggleCell] binds to. Both kinds share the same
@@ -127,30 +128,55 @@ class MixerToggleCell extends StatelessWidget {
           isMaster ? -1 : chIndex ?? -1,
         );
         final locked = controller.muteLocked(ch);
+        // A mix without its own mute shows the one of the channel. It mutes
+        // the channel for everyone, so it cannot be used from here.
+        final send =
+            !isMaster &&
+            chIndex != null &&
+            controller.store.sendsOnFaders;
+        final ownMute = !send || controller.store.surfaceMuteOffered(chIndex);
+        final channelNote = send
+            ? controller.store.channelMuteOf(chIndex)
+            : null;
         void lock() {
           if (current()) switchMuteLock(context, controller, ch);
         }
 
         return ListenableBuilder(
-          listenable: Listenable.merge([muteNote, groupNote]),
+          listenable: Listenable.merge([muteNote, groupNote, channelNote]),
           builder: (context, _) => MixerToggle(
             locked: locked,
+            reserved: !ownMute,
             onLock: ready & 2 != 0 ? lock : null,
             key: ValueKey(layer),
-            label: !isMaster && controller.store.sendsOnFaders
-                ? 'Ch mute'
-                : 'Mute',
+            label: !send
+                ? 'Mute'
+                : ownMute
+                ? 'Send mute'
+                : 'Ch mute',
+            short: !send
+                ? null
+                : ownMute
+                ? 'Mute'
+                : 'Ch M',
             initial: 'M',
             unavailableReason: ready & 2 != 0
                 ? null
                 : _muteUnavailable(controller, ch),
-            mutedBy: groupNote.value.mutedBy,
+            mutedBy:
+                groupNote.value.mutedBy ??
+                (ownMute && channelNote?.value == true
+                    ? 'Channel muted'
+                    : null),
             visualHeight: visualHeight,
             fontSize: fontSize,
-            channelName: isMaster || controller.sendsOnFadersBusName == null
+            channelName:
+                isMaster || !ownMute || controller.sendsOnFadersBusName == null
                 ? ch.name
                 : '${ch.name} send to ${controller.sendsOnFadersBusName}',
-            on: ready & 2 != 0 && muteNote.value,
+            on: ownMute
+                ? ready & 2 != 0 && muteNote.value
+                : channelNote!.value,
             activeColor: ConsolePalette.of(context).mute,
             activeForeground: ConsolePalette.of(context).onDanger,
             onPressed: ready & 2 != 0
@@ -198,6 +224,7 @@ class MixerToggleCell extends StatelessWidget {
 /// the strip density, and screen readers receive both name and toggle state.
 class MixerToggle extends StatelessWidget {
   final String label, channelName;
+  final String? short;
   final String? initial;
   final String? unavailableReason;
   final String? mutedBy;
@@ -205,6 +232,9 @@ class MixerToggle extends StatelessWidget {
 
   /// Whether taps are kept off, and what holding the key does about it.
   final bool locked;
+
+  /// Shows what is set elsewhere and cannot be changed from here.
+  final bool reserved;
   final VoidCallback? onLock;
   final Color activeColor, activeForeground;
   final double visualHeight, fontSize;
@@ -212,12 +242,14 @@ class MixerToggle extends StatelessWidget {
   const MixerToggle(
       {super.key,
       required this.label,
+      this.short,
       this.initial,
       required this.channelName,
       this.unavailableReason,
       this.mutedBy,
       required this.on,
       this.locked = false,
+      this.reserved = false,
       this.onLock,
       this.visualHeight = AppDesign.touchTarget,
       this.fontSize = AppDesign.sectionTitle,
@@ -261,13 +293,14 @@ class MixerToggle extends StatelessWidget {
                                 ? RubberKeySkin.filled(
                                     p, activeColor, activeForeground)
                                 : RubberKeySkin.off(p);
-                            return _mark(bounds.maxWidth, TextButton(
+                            return _mark(p, TextButton(
                               onPressed: onPressed,
                               onLongPress: onLock,
                               style: TextButton.styleFrom(
                                       backgroundColor: Colors.transparent,
                                       foregroundColor: skin.text,
-                                      disabledForegroundColor: p.mutedText,
+                                      disabledForegroundColor:
+                                          on ? skin.text : p.disabledText,
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: AppDesign.spaceXs),
                                       minimumSize:
@@ -285,7 +318,8 @@ class MixerToggle extends StatelessWidget {
                                         ? Duration.zero
                                         : ConsoleMotion.state,
                                 backgroundBuilder: rubberBackground(skin,
-                                    disabledSkin: skin.disabled(p)),
+                                    disabledSkin:
+                                        on ? skin : skin.disabled(p)),
                                 overlayColor:
                                     WidgetStateProperty.resolveWith((states) {
                                   if (states.contains(WidgetState.pressed)) {
@@ -311,41 +345,45 @@ class MixerToggle extends StatelessWidget {
                               ),
                               child:
                                   ExcludeSemantics(
-                                      // One letter where the word is cut off.
-                                      child: Text(
-                                          bounds.maxWidth < AppDesign.controlHeight
-                                              ? initial ?? label
-                                              : label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis))));
+                                      // One letter where the word does not fit.
+                                      child: ConsoleFitText(
+                                          [label, ?short, ?initial],
+                                          style: TextStyle(fontSize: fontSize),
+                                          leastSize: AppDesign.caption))));
                           })))))));
 
-  /// Marks lie over the corners, so the key and its word stay where they are.
-  Widget _mark(double width, Widget button) {
+  /// Marks sit on the upper corners, above the height of the word, so nothing
+  /// moves or is covered when one appears.
+  Widget _mark(ConsolePalette p, Widget button) {
+    final locked = this.locked || (on || reserved) && onPressed == null;
     if (mutedBy == null && !locked) return button;
-    final color = on ? activeForeground : activeColor;
     // The key can be lower than the room it takes taps in.
     final above = math.max(0.0, (AppDesign.touchTarget - visualHeight) / 2);
-    final narrow = width < AppDesign.controlHeight;
+    const lock = AppDesign.spaceMd, dot = AppDesign.spaceSm;
     return Stack(children: [
-      button,
-      if (locked)
-        Positioned(
-            top: above + (narrow ? 2 : 3),
-            left: narrow ? 1 : 3,
-            child: IgnorePointer(
-                child: Icon(Icons.lock,
-                    size: narrow ? 10 : AppDesign.spaceMd,
-                    color: on ? color : null))),
-      if (mutedBy != null)
-        Positioned(
-            top: above + 4,
-            right: 4,
-            child: IgnorePointer(
-                child: DecoratedBox(
-                    decoration:
-                        BoxDecoration(color: color, shape: BoxShape.circle),
-                    child: const SizedBox.square(dimension: 7)))),
-    ]);
+        button,
+        if (locked)
+          Positioned(
+              top: math.max(0, above - lock / 2),
+              left: 0,
+              child: IgnorePointer(
+                  child: DecoratedBox(
+                      decoration: BoxDecoration(
+                          color: p.text, shape: BoxShape.circle),
+                      child: SizedBox.square(
+                          dimension: lock,
+                          child: Icon(Icons.lock,
+                              size: dot, color: p.background))))),
+        if (mutedBy != null)
+          Positioned(
+              top: math.max(0, above - dot / 2),
+              right: 0,
+              child: IgnorePointer(
+                  child: DecoratedBox(
+                      decoration: BoxDecoration(
+                          color: on ? activeForeground : activeColor,
+                          shape: BoxShape.circle),
+                      child: const SizedBox.square(dimension: dot)))),
+      ]);
   }
 }

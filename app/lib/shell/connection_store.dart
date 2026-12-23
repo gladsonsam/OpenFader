@@ -16,6 +16,15 @@ import '../state/app_store.dart';
 import '../screens/connection.dart';
 import 'store_adapter.dart';
 
+typedef _ConnectionView = ({
+  RecoveryTarget target,
+  String name,
+  String model,
+  String bank,
+  String mix,
+  String? output,
+});
+
 class ShellConnectionStore extends ShellStoreAdapter
     implements ConnectionStore {
   ShellConnectionStore(super.app) {
@@ -30,18 +39,21 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   // Only view identifiers survive an automatic redial. Wait for the new
   // catalogue and row before exposing faders, including on a slow fill.
-  ({
-    RecoveryTarget target,
-    String name,
-    String model,
-    String bank,
-    String mix,
-    String? output,
-  })? _view;
+  _ConnectionView? _view;
+
+  /// [from] has the mix that goes on: this app, or the view from before.
+  static _ConnectionView _viewOf(AppStore from, RecoveryTarget target) => (
+    target: target,
+    name: from.engine.linkName,
+    model: from.engine.model,
+    bank: from.bank,
+    mix: from.selectedMixId,
+    output: from.outputProcessingTarget,
+  );
   final _fillWait = Stopwatch();
 
   /// A mixer that sends its faders slower than this opens without them.
-  static const _levelsLimit = Duration(seconds: 6);
+  static const levelsLimit = Duration(seconds: 6);
   bool _viewUnavailable = false;
   bool get viewUnavailable => _viewUnavailable;
   bool get waitingForView => _view != null || _viewUnavailable || _refilling;
@@ -66,7 +78,9 @@ class ShellConnectionStore extends ShellStoreAdapter
   void _restoreView() {
     final view = _view;
     if (view == null) return;
-    if (!_maySwitch || _probing || engine.linkState == 'offline' ||
+    // The new connection to the same mixer is still on its way.
+    if (_probing) return;
+    if (!_maySwitch || engine.linkState == 'offline' ||
         engine.linkState == 'disconnected') {
       _forgetView();
       notifyListeners();
@@ -104,18 +118,27 @@ class ShellConnectionStore extends ShellStoreAdapter
     notifyListeners();
   }
 
-  /// The connection was lost, and the mixer has not sent its faders and mutes
-  /// again. Until then there is nothing to show but the view from before.
+  /// The connection was lost or made anew, and the mixer has not sent its
+  /// faders and mutes again. Until then there is nothing to show but the view
+  /// from before.
   bool _refilling = false;
+
+  /// The engine session whose faders and mutes were read last.
+  int? _readSession;
   final _refillWait = Stopwatch();
 
   void _watchRefill() {
-    if (engine.driver == 'sim' ||
-        const {'offline', 'disconnected'}.contains(engine.linkState)) {
+    // A failed attempt says "disconnected" too, so that ends nothing.
+    if (engine.driver == 'sim') {
       _refilling = false;
-    } else if (engine.linkState == 'reconnecting') {
+      _readSession = null;
+    } else if (engine.linkState == 'reconnecting' ||
+        _readSession != null && _readSession != engine.session) {
       _refilling = true;
     }
+    final ready =
+        engine.connected && engine.loadProgress?.levelsReady == true;
+    if (ready) _readSession = engine.session;
     if (!_refilling || !engine.connected || engine.mixerSilent) {
       _refillWait
         ..stop()
@@ -123,9 +146,9 @@ class ShellConnectionStore extends ShellStoreAdapter
       return;
     }
     _refillWait.start();
-    if (engine.loadProgress?.levelsReady == true ||
-        _refillWait.elapsed > _levelsLimit) {
+    if (ready || _refillWait.elapsed > levelsLimit) {
       _refilling = false;
+      _readSession = engine.session;
       notifyListeners();
     }
   }
@@ -194,14 +217,7 @@ class ShellConnectionStore extends ShellStoreAdapter
       );
     }
     if (engine.linkIp == target.host && engine.capsReady) {
-      _view ??= (
-        target: target,
-        name: engine.linkName,
-        model: engine.model,
-        bank: app.bank,
-        mix: app.selectedMixId,
-        output: app.outputProcessingTarget,
-      );
+      _view ??= _viewOf(app, target);
     }
     app.clearErrors();
     await app.sendCommand(Cmds.connect(target.driver, target.host));
@@ -681,11 +697,17 @@ class ShellConnectionStore extends ShellStoreAdapter
     String addr, {
     MixerType mixerType = MixerType.automatic,
     String name = '',
+    AppStore? keepMix,
   }) {
     // Ignore repeated submissions for the same pending target and type.
 
     if (_probing || addr.trim().isEmpty || _blockedByServer()) return;
+    final engine = keepMix?.engine;
+    final view = engine == null || !engine.capsReady
+        ? null
+        : _viewOf(keepMix!, (driver: engine.driver, host: engine.linkIp));
     _cancelConnection();
+    _view = view;
     _lastProbe = addr.trim();
     _targetName = name.trim().isEmpty ? _savedName(_lastProbe) : name.trim();
     _lastMixerType = mixerType;
@@ -773,7 +795,7 @@ class ShellConnectionStore extends ShellStoreAdapter
             final at = engine.loadProgress;
             if (at == null ||
                 at.levelsReady ||
-                linked.elapsed > _levelsLimit) {
+                linked.elapsed > levelsLimit) {
               break;
             }
           }

@@ -16,7 +16,9 @@ import '../core/talkback_gesture.dart';
 import '../core/monitor_group.dart';
 import '../core/name_action.dart';
 import '../mixer/layout_file.dart';
+import '../palette.dart';
 import '../mixer/layout_setups.dart';
+import '../mixer/start_layout.dart';
 import '../mixer/mixer_layers.dart';
 import '../mixer/mixer_setup.dart';
 import 'channel_icons.dart';
@@ -35,7 +37,10 @@ class PrefsService extends ChangeNotifier {
   static Future<void> ensureInitialized() => _initializing ??= _initialize();
   static Future<void> _initialize() async {
     try {
-      instance._prefs = await SharedPreferences.getInstance();
+      final prefs = instance._prefs = await SharedPreferences.getInstance();
+      if (!prefs.containsKey(_newKey)) {
+        await prefs.setBool(_newKey, prefs.getKeys().isEmpty);
+      }
       instance._scopes = MixerScopes(instance._prefs!);
       instance.channelIcons = ChannelIconRepository(instance._prefs!);
       await instance.channelIcons!.initialize();
@@ -48,6 +53,9 @@ class PrefsService extends ChangeNotifier {
     instance._applyWakeLock();
     instance.notifyListeners();
   }
+
+  /// Whether this version is the first one here. An update asks nothing new.
+  static const _newKey = 'openfader.newInstall';
 
   static const _accessKey = 'openfader.accessPolicy.v2';
   AccessPolicy? _accessPolicy;
@@ -133,6 +141,15 @@ class PrefsService extends ChangeNotifier {
     await _saveAccess(accessPolicy.copyWith(passcode: ''));
   }
 
+  /// The mixer that was here last. Its layout stays while there is none.
+  String? get lastMixerScope => _prefs?.getString(_lastScopeKey);
+  static const _lastScopeKey = 'openfader.lastMixerScope';
+  void keepLastMixerScope(String scope) {
+    if (scope != lastMixerScope) {
+      unawaited(_prefs?.setString(_lastScopeKey, scope));
+    }
+  }
+
   /// Where layouts for this mixer are saved. The first call for a mixer
   /// copies what an earlier version saved under its network address.
   String mixerScope({
@@ -179,9 +196,31 @@ class PrefsService extends ChangeNotifier {
 
   // --- appearance -----------------------------------------------------------
   static const _appearances = ['dark', 'light', 'system'];
-  static const _accents = ['lime', 'ocean', 'violet', 'amber'];
-  String get appearance => _choice('openfader.appearance', _appearances, 'dark');
-  String get accent => _choice('openfader.accent', _accents, 'lime');
+  static const _accents = ['lime', 'ocean', 'violet'];
+
+  /// Too close to the solo color. Whoever had it gets the first one.
+  static const _formerAccent = 'amber';
+  String get appearance =>
+      _choice('openfader.appearance', _appearances, 'dark');
+  static bool _isAccent(String? value) =>
+      value == _formerAccent ||
+      _accents.contains(value) ||
+      ConsolePalette.isAccentCode(value);
+  String get accent {
+    final value = _prefs?.getString('openfader.accent');
+    return _isAccent(value) ? _allowedAccent(value!) : 'lime';
+  }
+
+  static String _allowedAccent(String value) =>
+      value == _formerAccent
+      ? _accents.first
+      : _accents.contains(value)
+      ? value
+      : ConsolePalette.allowedAccent(value);
+
+  bool get highContrast => _prefs?.getBool('openfader.highContrast') ?? false;
+  Future<void> setHighContrast(bool v) => _set('openfader.highContrast', v);
+
   String _choice(String key, List<String> choices, String fallback) {
     final value = _prefs?.getString(key);
     return choices.contains(value) ? value! : fallback;
@@ -369,6 +408,36 @@ class PrefsService extends ChangeNotifier {
     await _useColors(file);
   }
 
+  static String _content(MixerSetup shared) =>
+      jsonEncode(jsonDecode(shared.encode()));
+
+  /// Whether nobody edited the layout of this mixer, so choosing what to do
+  /// can still choose how it looks.
+  bool canStartWith(String scope) {
+    if (_prefs?.getBool(_newKey) != true || _hasSetups(scope)) return false;
+    final present = _content(layoutOf(scope).share(scope));
+    return StartLayout.values.any(
+      (start) => _content(start.file.setup) == present,
+    );
+  }
+
+  /// The starting layout for [start], unless the present one was edited.
+  Future<void> startWith(StartLayout start, String scope) async {
+    if (!canStartWith(scope)) return;
+    final own = _own(scope);
+    if (_content(layoutOf(scope).share(scope)) == _content(start.file.setup)) {
+      return;
+    }
+    // The untouched layout is the shared one, as long as that is untouched.
+    final shared =
+        _content(setup.share(scope)) == _content(start.file.setup);
+    await _saveOwn(
+      scope,
+      shared ? null : OwnLayout(layoutSetup(scope), start.file),
+      own.before,
+    );
+  }
+
   /// Swaps, so doing it twice changes nothing.
   Future<void> restorePreviousLayout(String scope) async {
     final OwnLayouts(:now, :before) = _own(scope);
@@ -394,8 +463,7 @@ class PrefsService extends ChangeNotifier {
     // Without setups, and back at the shared layout, it is shared again.
     final shared =
         !_hasSetups(scope) &&
-        jsonEncode(jsonDecode(setup.share(scope).encode())) ==
-            jsonEncode(jsonDecode(before.file.setup.encode()));
+        _content(setup.share(scope)) == _content(before.file.setup);
     await _saveOwn(
       scope,
       shared ? null : OwnLayout(before.setup, before.file),
@@ -424,7 +492,7 @@ class PrefsService extends ChangeNotifier {
     if (_appearances.contains(file.appearance)) {
       await setAppearance(file.appearance!);
     }
-    if (_accents.contains(file.accent)) await setAccent(file.accent!);
+    if (_isAccent(file.accent)) await setAccent(file.accent!);
   }
 
   /// The setup in use for [scope]. Its layout is the present one.
@@ -674,8 +742,8 @@ class PrefsService extends ChangeNotifier {
   }
 
   Future<void> setAccent(String v) {
-    if (!_accents.contains(v)) throw ArgumentError.value(v);
-    return _set('openfader.accent', v);
+    if (!_isAccent(v)) throw ArgumentError.value(v);
+    return _set('openfader.accent', _allowedAccent(v));
   }
 
   Future<void> setInterfaceSize(String v) => _set('openfader.interfaceSize', v);
@@ -726,6 +794,7 @@ class PrefsService extends ChangeNotifier {
       'openfader.startupDest',
       'openfader.appearance',
       'openfader.accent',
+      'openfader.highContrast',
       'openfader.interfaceSize',
       'openfader.keepAwake',
       'openfader.meterRate',

@@ -1,5 +1,6 @@
 import '../mixer/layout_file.dart';
 import '../mixer/layout_setups.dart';
+import '../mixer/start_layout.dart';
 
 /// A layout file someone chose, not used yet.
 typedef PickedLayout = ({String name, LayoutFile file});
@@ -24,6 +25,9 @@ abstract interface class LayoutFileStore {
 
   /// Returns what to say: that it is open, and what this mixer does not have.
   Future<String> open(LayoutFile file);
+
+  /// Replaces the layout with one to start from.
+  Future<void> startFrom(StartLayout start);
 
   /// Swaps the present layout with the one from before.
   Future<void> goBack();

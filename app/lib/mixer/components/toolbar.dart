@@ -1,11 +1,10 @@
 import '../design.dart';
+import 'channel_choice.dart';
 import 'layout_panel.dart';
 import '../../core/selected_control_readout.dart';
 import '../../core/channel_views.dart' show ParameterStepValues;
 
 import 'package:material_ui/material_ui.dart';
-
-import 'package:flutter_svg/flutter_svg.dart';
 
 import '../controller.dart';
 import '../../u4law.dart';
@@ -13,7 +12,9 @@ import '../../u4law.dart';
 import '../../ui/console.dart';
 import '../surface_layout.dart' show BarItem;
 import 'bar_keys.dart';
+import 'hold_to_edit.dart';
 import 'monitor_group.dart' show showMonitorGroups;
+import 'nameplate.dart' show PageMark, mixerPageColor;
 
 class MixerToolbar extends StatelessWidget {
   final MixerController controller;
@@ -89,6 +90,8 @@ class MixerToolbar extends StatelessWidget {
             for (final item in _items(context)) _key(item),
           ]))
             pair(keys.first, keys.length > 1 ? keys.last : const _NoKey()),
+          // The keys while channels are chosen need two rows here.
+          if (_items(context).length < 2) pair(const _NoKey(), const _NoKey()),
           box(_page()),
           box(
             Stack(
@@ -114,7 +117,8 @@ class MixerToolbar extends StatelessWidget {
     );
   }
 
-  bool get _silent => controller.connected && controller.store.engine.mixerSilent;
+  bool get _silent =>
+      controller.connected && controller.store.engine.mixerSilent;
 
   Widget _page() => switch (controller.spill) {
     final spill? => _SpillButton(controller, spill),
@@ -133,8 +137,12 @@ class MixerToolbar extends StatelessWidget {
       caption: channel == null
           ? null
           : focus.control == MixerReadoutControl.volume
-          ? _targetLabel(channel)
-          : '${_targetLabel(channel)} ${_controlLabel(focus.control)}',
+          ? [_targetLabel(channel), channel.number]
+          : [
+              for (final name in [_targetLabel(channel), channel.number])
+                '$name ${_controlLabel(focus.control)}',
+              _controlLabel(focus.control),
+            ],
     );
   }
 
@@ -167,11 +175,24 @@ class MixerToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (pageTitle == null && readoutContent == null && controller.edit.active) {
-      return LayoutEditBar(
-        controller: controller,
-        compact: compact,
-        side: side,
+    final instead = pageTitle != null || readoutContent != null
+        ? null
+        : controller.choice.active
+        ? ChoiceBar(controller: controller, compact: compact, side: side)
+        : controller.edit.active
+        ? LayoutEditBar(controller: controller, compact: compact, side: side)
+        : null;
+    if (instead != null) {
+      // Beside its open panel the edit bar has no sidebar under it.
+      if (!side || controller.edit.active && controller.edit.tab != null) {
+        return instead;
+      }
+      // As tall as the keys it lies over, so nothing under them moves.
+      return Stack(
+        children: [
+          Visibility.maintain(visible: false, child: _side(context)),
+          Positioned.fill(child: instead),
+        ],
       );
     }
     final readout = ValueListenableBuilder<MixerReadoutFocus>(
@@ -684,8 +705,8 @@ class _SelectedLevel extends StatefulWidget {
   final MixerReadoutControl control;
   final bool compact;
 
-  /// What the value belongs to, over it.
-  final String? caption;
+  /// What the value belongs to, over it, and shorter forms of that.
+  final List<String>? caption;
   const _SelectedLevel({
     this.caption,
     required this.controller,
@@ -1009,10 +1030,9 @@ class _SelectedLevelState extends State<_SelectedLevel> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (widget.caption case final caption?)
-                  Text(
+                  ConsoleFitText(
                     caption,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    leastSize: AppDesign.microText,
                     style: mixerType(
                       context,
                       AppDesign.caption,
@@ -1050,6 +1070,10 @@ class _PageButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = controller.activeLayer.name;
+    final color = mixerPageColor(
+      ConsolePalette.of(context),
+      controller.activeLayer,
+    );
     void open() => showMixerPages(context, controller);
     return Semantics(
       button: true,
@@ -1059,28 +1083,36 @@ class _PageButton extends StatelessWidget {
       onTap: open,
       child: InkWell(
         onTap: open,
-        child: SizedBox(
-          height: AppDesign.touchTarget,
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: mixerType(
-                    context,
-                    AppDesign.caption,
-                    weight: FontWeight.w600,
+        child: HoldToEdit(
+          controller: controller,
+          onEdit: () => controller.edit.beginAtPage(controller.selectionKey),
+          child: SizedBox(
+            height: AppDesign.touchTarget,
+            child: Row(
+              children: [
+                if (color != null) ...[
+                  PageMark(color),
+                  const SizedBox(width: AppDesign.spaceXs),
+                ],
+                Expanded(
+                  child: Text(
+                    name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: mixerType(
+                      context,
+                      AppDesign.caption,
+                      weight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-              Icon(
-                Icons.expand_more,
-                size: AppDesign.removeIconSize,
-                color: ConsolePalette.of(context).mutedText,
-              ),
-            ],
+                Icon(
+                  Icons.expand_more,
+                  size: AppDesign.removeIconSize,
+                  color: ConsolePalette.of(context).mutedText,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1095,11 +1127,7 @@ class _BrandButton extends StatelessWidget {
   const _BrandButton({required this.onHome, required this.label});
   @override
   Widget build(BuildContext context) {
-    final logo = SizedBox(
-      width: AppDesign.touchTarget,
-      height: AppDesign.touchTarget,
-      child: SvgPicture.asset('assets/brand/open-fader-logo.svg'),
-    );
+    const logo = BrandLogo(size: AppDesign.touchTarget);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [

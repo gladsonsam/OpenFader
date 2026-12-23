@@ -50,7 +50,7 @@ import '../screens/channel_names.dart';
 import '../screens/output_processing.dart';
 import '../mixer/components/banks.dart';
 import '../mixer/components/layout_panel.dart'
-    show cancelLayoutEdit, showMixerPages;
+    show MonitorChannelsButton, cancelLayoutEdit, showMixerPages;
 import '../mixer/components/rail.dart';
 import '../mixer/components/strip.dart';
 import '../screens/channel_toolbar.dart';
@@ -64,6 +64,7 @@ import '../screens/personal_mix.dart';
 import 'personal_mix_store.dart';
 import '../mixer/controller.dart';
 import '../mixer/page.dart';
+import '../mixer/start_layout.dart';
 import '../screens/routing.dart';
 import '../screens/recorder.dart';
 import 'recorder_store.dart';
@@ -530,6 +531,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// Keep the view of a mixer that was read, show it when the connection is
   /// lost, and drop it when another mixer answers.
   void _followView() {
+    _personalMix.follow();
+    if (_personalMix.active) _conn.acceptCurrentView();
     if (widget.api is RemoteHost) return;
     final engine = widget.store.engine;
     final read = engine.connected && engine.loadProgress?.finished == true;
@@ -538,13 +541,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (read) unawaited(_saveView());
     }
     final view = _lastView;
+    if (view == null ||
+        !engine.connected ||
+        engine.mixerSilent ||
+        _personalMix.waiting) {
+      _viewWait
+        ..stop()
+        ..reset();
+    } else {
+      _viewWait.start();
+    }
     if (view != null) {
       final live = !_showStart && !_needsMixer(AppTab.mixer);
       final left = _showStart
           ? _coldReconnectAddr == null
           : engine.driver == 'sim' ||
                 const {'offline', 'disconnected'}.contains(engine.linkState);
-      if (live || left || view.contradicts(engine)) {
+      if (live || left || _conn.viewUnavailable || view.contradicts(engine)) {
         _dropView();
       } else {
         _updateViewNote();
@@ -572,6 +585,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         !_personalMix.active && _choosingRole) {
       return view.dispose();
     }
+    view.mixer.selectLike(_mixer);
     _viewNote = _ownNote;
     setState(() => _lastView = view);
     _updateViewNote();
@@ -615,6 +629,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _conn.probe(
         host,
         mixerType: MixerType.fromDriver(widget.store.engine.driver),
+        keepMix: _lastView?.store,
       );
       // The same mix goes on. The role was chosen already.
       _frontOfHouseRun = _conn.connectionRun;
@@ -631,7 +646,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final at = _conn.loadProgress.value;
     final error = _conn.connectError;
     final hint = _conn.progressHint;
-    final waiting = _showStart || _conn.probing || _conn.recovering;
+    final waiting = _showStart ||
+        _conn.probing ||
+        _conn.recovering ||
+        widget.store.engine.connected && _viewWaits;
     final failed = error != null || !waiting;
     final reading = at != null && !at.finished &&
         (_showStart || _conn.probing || widget.store.engine.connected);
@@ -683,6 +701,24 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) shown.value = note;
     });
+  }
+
+  void _startMixing(StartLayout start) {
+    _rememberRole('front');
+    final run = _conn.connectionRun;
+    setState(() => _frontOfHouseRun = run);
+    // Layouts belong to a mixer, so wait until it has said which one it is.
+    void apply() {
+      final current = mounted && run == _conn.connectionRun;
+      if (current && !widget.store.mixerIdentified) return;
+      _conn.removeListener(apply);
+      if (current && !_mixer.edit.active) {
+        unawaited(PrefsService.instance.startWith(start, _mixer.mixerScope));
+      }
+    }
+
+    _conn.addListener(apply);
+    apply();
   }
 
   void _rememberRole(String role) {
@@ -786,7 +822,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     // Traffic since resume proves the session survived suspension untouched.
     if (store.engine.connected && store.lastTrafficMs >= resumeWall) return;
-    _conn.probe(host, mixerType: MixerType.fromDriver(store.engine.driver));
+    final mixing = _frontOfHouseRun == _conn.connectionRun;
+    _conn.probe(
+      host,
+      mixerType: MixerType.fromDriver(store.engine.driver),
+      keepMix: _lastView?.store ?? store,
+    );
+    // The same mix goes on. The role was chosen already.
+    if (mixing) _frontOfHouseRun = _conn.connectionRun;
   }
 
   // Meter cadence and peak behavior follow the Appearance prefs.
@@ -821,7 +864,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         unawaited(_mixer.midi.tick());
       }
       _conn.tickRecovery();
-      _updateViewNote();
+      final waiting = _personalMix.waiting;
+      _viewWait.isRunning || waiting ? _followView() : _updateViewNote();
+      if (_mixWaited != waiting && mounted) setState(() => _mixWaited = waiting);
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       _conn.look(
         enabled:
@@ -1134,6 +1179,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   SettingsSection? _settingsSection;
+  final _settingsPlace = SettingsPlace();
 
   void _openDisplaySettings() {
     Navigator.of(context).push<void>(
@@ -1182,6 +1228,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       } else {
         unawaited(cancelLayoutEdit(context, _mixer));
       }
+    } else if (_mixer.choice.active) {
+      _mixer.choice.stop();
     } else if (_mixer.spill != null) {
       _mixer.endSpill();
     } else {
@@ -1267,6 +1315,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         setState(_personalMix.leave);
                       },
                       readout: _monitorReadout(),
+                      tools: [MonitorChannelsButton(_mixer)],
                       child: MixerPage(
                         controller: _mixer,
                         embedded: true,
@@ -1278,7 +1327,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   : MixerEntry(
                       store: _personalMix,
                       onSettings: _openDisplaySettings,
-                      onEngineer: () {
+                      freshLayout:
+                          store.mixerIdentified &&
+                          PrefsService.instance.canStartWith(_mixer.mixerScope),
+                      onEngineer: () => _startMixing(StartLayout.frontOfHouse),
+                      onMonitors: () => _startMixing(StartLayout.monitors),
+                      onSkip: () {
+                        // Coming back after a restart must not ask again.
                         _rememberRole('front');
                         setState(() => _frontOfHouseRun = _conn.connectionRun);
                       },
@@ -1426,6 +1481,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _toggleLock() =>
       widget.store.locked ? widget.store.cmdUnlock() : widget.store.cmdLock();
 
+  VoidCallback? Function(int) _openMeter() {
+    final shown = {for (final lane in _mixer.meterLanes) lane.channel};
+    return (ch) => !shown.contains(ch)
+        ? null
+        : () {
+            _mixer.goTo(ch);
+            _go(AppTab.mixer);
+          };
+  }
+
   void _navigateMixer(MixerDestination destination) =>
       _go(switch (destination) {
         MixerDestination.meters => AppTab.meters,
@@ -1443,9 +1508,26 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       ? () => unawaited(openSceneFileEditor(context, widget.store))
       : null;
 
+  final _viewWait = Stopwatch();
+
+  /// The view from before knows the names, colors and levels that the mixer
+  /// has not sent yet, so it stays until they are in.
+  bool get _viewWaitsForPage =>
+      _lastView != null &&
+      _viewWait.elapsed < ShellConnectionStore.levelsLimit &&
+      !_mixer.pageRead(personalMix: _personalMix.active);
+
+  /// Nor does a musician lose sight of the mix while the mixer shows whether
+  /// it is still there.
+  bool get _viewWaits =>
+      _lastView != null && _personalMix.waiting || _viewWaitsForPage;
+  bool _mixWaited = false;
+
   bool _needsMixer(AppTab tab) {
     final engine = widget.store.engine;
-    return (!engine.connected || _conn.waitingForView) &&
+    return (!engine.connected ||
+            _conn.waitingForView ||
+            tab == AppTab.mixer && _viewWaits) &&
         engine.driver != 'sim' &&
         engine.linkState != 'offline' &&
         const {
@@ -1547,10 +1629,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     },
   );
 
-  void _editLayout() {
+  void _editLayout([BarItem? key]) {
     _settingsSection = null;
     _go(AppTab.mixer);
-    _mixer.edit.begin();
+    key == null ? _mixer.edit.begin() : _mixer.edit.beginAtKey(key);
   }
 
   Talkback? get _talkback {
@@ -1587,9 +1669,20 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           : null,
       onRecorder: () => _go(AppTab.recorder),
       onEditLayout: _editLayout,
+      onEditKey: _needsMixer(AppTab.mixer) ? null : _editLayout,
       activity: _activity(context),
       talkback: _talkback,
       unavailable: {
+        if (_needsMixer(AppTab.mixer))
+          for (final item in const [
+            BarItem.effects,
+            BarItem.meters,
+            BarItem.routing,
+            BarItem.names,
+            BarItem.channels,
+            BarItem.mixTools,
+          ])
+            item: 'Connect a mixer first.',
         if (known && engine.fx.isEmpty)
           BarItem.effects: 'This mixer has no effects.',
         if (known && engine.routingCaps['supported'] == false)
@@ -1733,6 +1826,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.meters => U4MetersPage(
         store: store,
         onClose: () => _go(AppTab.mixer),
+        openChannel: _openMeter(),
       ),
       AppTab.names => ChannelNamesPage(
         key: ValueKey((store.engine.driver, store.connectionEpoch)),
@@ -1791,6 +1885,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.settings => U4SettingsPage(
         desktop: widget.desktop,
         initialSection: _settingsSection,
+        place: _settingsPlace,
         embedded: !_showStart,
         store: _settings,
         onClose: () {

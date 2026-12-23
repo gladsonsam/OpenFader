@@ -6,6 +6,7 @@ import 'dart:ui' show Color;
 import 'package:flutter/foundation.dart';
 
 import '../engine.dart';
+import '../screens/meters.dart' show BridgeGroup, BridgeTap;
 
 typedef MixerActionReview = ({
   String title,
@@ -102,6 +103,10 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   bool get hasSolo;
   int get soloCount;
   ValueNotifier<double> meterOf(int ch);
+
+  /// The meters of every channel, as on the Meters page.
+  List<BridgeGroup> get groups;
+  BridgeTap tapOf(int ch);
   ValueNotifier<double> get masterMeter;
   double get masterFader;
   bool get masterMuted;
@@ -127,6 +132,12 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   ValueNotifier<double> mixerFaderOf(int ch);
   void setMixerFader(int ch, double value);
   ValueNotifier<bool> muteOf(int ch);
+
+  /// Whether [muteOf] is what the mixer reported, not what was asked of it.
+  bool muteConfirmed(int ch);
+
+  /// The mute of the channel itself, also while the faders show a mix.
+  ValueNotifier<bool> channelMuteOf(int ch);
 
   /// Fires when the frequency, gain or Q of an EQ band on the strip moves.
   ValueListenable<int> eqChangesOf(int ch);

@@ -14,6 +14,7 @@ import '../mixer/layout_file.dart';
 import '../mixer/layout_setups.dart';
 import '../mixer/mixer_layers.dart';
 import '../mixer/mixer_setup.dart';
+import '../mixer/start_layout.dart';
 import '../settings/prefs.dart';
 
 /// Layout files over the system's own file and share dialogs.
@@ -116,6 +117,12 @@ class ShellLayoutFileStore implements LayoutFileStore {
   }
 
   @override
+  Future<void> startFrom(StartLayout start) async {
+    _check();
+    await _prefs.openLayout(start.file, _mixer.mixerScope);
+  }
+
+  @override
   Future<void> goBack() {
     if (_mixer.edit.active) {
       throw StateError('Finish editing the layout first.');
@@ -191,7 +198,9 @@ class ShellLayoutFileStore implements LayoutFileStore {
     MixerLayer page(MixerLayer page) {
       final keys = <String>[];
       for (final key in page.channelKeys) {
-        key == 'main' || known.contains(key) ? keys.add(key) : strips.add(key);
+        key == 'main' || isSpace(key) || known.contains(key)
+            ? keys.add(key)
+            : strips.add(key);
       }
       final fit = {
         for (final MapEntry(:key, :value) in page.buttons.entries)

@@ -14,6 +14,9 @@ enum EditTab {
 /// The change that led to [setup] was made on page [from] and left [page] open.
 typedef _EditState = ({MixerSetup setup, String from, String page});
 
+/// What an edit was opened at: a row of one strip, or a key of the bars.
+typedef EditSpot = ({String? channel, StripElement? row, BarItem? key});
+
 /// Edit mode of the mixer. Every change makes a new [MixerSetup]; undo and
 /// redo walk the list of them. Nothing here is sent to the mixer, and nothing
 /// is saved before [done].
@@ -109,6 +112,7 @@ class LayoutEdit {
   void begin([EditTab? open]) {
     if (_active || _mixer._disposed) return;
     _mixer.endSpill();
+    _mixer.choice.stop();
     _mixer.midi.disarm();
     final prefs = PrefsService.instance;
     final scope = _mixer.mixerScope;
@@ -127,8 +131,42 @@ class LayoutEdit {
     _mixer._layersChanged();
   }
 
+  EditSpot? _spot;
+
+  /// Begin with the tools of [row] on the strip [channel].
+  void beginAtRow(MixerChannel channel, StripElement row) {
+    // The main strip has no place of its own to change.
+    if (channel.master && row == StripElement.nameplate) {
+      begin(EditTab.strips);
+      if (_active) target(kind: StripKind.main);
+      return;
+    }
+    begin();
+    if (_active) _spot = (channel: channel.key, row: row, key: null);
+  }
+
+  void beginAtKey(BarItem key) {
+    begin(EditTab.bars);
+    if (_active) _spot = (channel: null, row: null, key: key);
+  }
+
+  Future<void> beginAtPage(String key) async {
+    await _mixer.openPage(key);
+    begin(EditTab.pages);
+  }
+
+  /// Whether the edit was opened at [spot]. The part itself then calls
+  /// [arrive], once it is on screen.
+  bool isAt(EditSpot spot) => _spot == spot;
+  bool arrive(EditSpot spot) {
+    if (_spot != spot || !_active) return false;
+    _spot = null;
+    return true;
+  }
+
   void open(EditTab? next) {
     _pointing = null;
+    _spot = null;
     tab = next;
     lastTab = next ?? lastTab;
     _mixer._editChanged();
@@ -176,6 +214,7 @@ class LayoutEdit {
   }
 
   void _clear() {
+    _spot = null;
     final held = _held;
     _held = null;
     _pointing = null;
@@ -488,6 +527,8 @@ class LayoutEdit {
         next.width == 0 &&
         next.strips.isEmpty &&
         next.buttons.isEmpty &&
+        !next.hidden &&
+        next.color == null &&
         !_renamed(next);
     _apply(plain ? setup.withoutPage(next) : setup.withPage(next));
   }
@@ -502,7 +543,9 @@ class LayoutEdit {
   void restorePage() => _apply(_setup.withoutPage(page));
 
   /// Channels of the page, including ones the mixer does not show now.
-  List<String> get pageKeys =>
+  List<String> get pageKeys => _keysOf(page);
+
+  List<String> _keysOf(MixerLayer page) =>
       page.followsBank ? _mixer.store.bankKeys(page.id) : page.channelKeys;
 
   void _putKeys(List<String> keys) => _putPage(
@@ -525,6 +568,35 @@ class LayoutEdit {
     final group = _withPeer(key);
     final keys = [...pageKeys]..removeWhere(group.contains);
     _putKeys(on ? [...keys, ...group] : keys);
+  }
+
+  /// A new empty place, to put on the page.
+  MixerChannel get newSpace => _mixer.space(freeSpace(pageKeys));
+
+  /// An empty place before [index] of the channels on screen, or at the end.
+  void addSpace(List<String> visible, [int? index]) =>
+      placeChannel(visible, newSpace.key, index ?? visible.length);
+
+  MixerLayer? _pageAt(String key) =>
+      _mixer.pages.where((entry) => entry.key == key).firstOrNull?.page;
+
+  /// Whether the page [page] has the channel [key].
+  bool isOnPage(String page, String key) {
+    final at = _pageAt(page);
+    return at != null && !isSpace(key) && _keysOf(at).contains(key);
+  }
+
+  /// Put a channel on another page as well. The open page keeps it.
+  void putOnPage(String page, String key) {
+    final at = _pageAt(page);
+    if (at == null || isOnPage(page, key)) return;
+    final group = isSpace(key) ? [freeSpace(_keysOf(at))] : _withPeer(key);
+    _putPage(
+      at.copyWith(
+        channelKeys: List.unmodifiable({..._keysOf(at), ...group}),
+        followsBank: false,
+      ),
+    );
   }
 
   /// Show or hide every one of [channels].
@@ -580,6 +652,17 @@ class LayoutEdit {
     ]);
   }
 
+  /// One page always stays in sight.
+  bool get canHidePage =>
+      page.hidden ||
+      _mixer.pages.where((entry) => !entry.page.hidden).length > 1;
+  void hidePage(bool hidden) {
+    if (!hidden || canHidePage) _putPage(page.copyWith(hidden: hidden));
+  }
+
+  void colorPage(int? color) =>
+      _putPage(page.copyWith(color: color, clearColor: color == null));
+
   void renamePage(String name) => _putPage(page.copyWith(name: name));
 
   String _freeName(String name) {
@@ -621,6 +704,7 @@ class LayoutEdit {
       strips: page.strips,
       buttons: page.buttons,
       arrangements: page.arrangements,
+      color: page.color,
     ),
   );
 
@@ -752,16 +836,17 @@ class LayoutEdit {
 
   // --- buttons ----------------------------------------------------------------
 
-  ({ButtonPlace? place, CustomButton? replaces})? _pointing;
+  ({ButtonPlace? place, CustomButton? replaces, bool adds})? _pointing;
 
   /// The next tap on the mixer says what a button does or, without a place,
   /// which strip it goes on.
   bool get pointing => _pointing != null;
   bool get pointsAtStrip => pointing && _pointing!.place == null;
 
-  void point(ButtonPlace? place, {CustomButton? replaces}) {
+  /// With [adds] the action comes after the ones [replaces] has.
+  void point(ButtonPlace? place, {CustomButton? replaces, bool adds = false}) {
     if (!_active || holding) return;
-    _pointing = (place: place, replaces: replaces);
+    _pointing = (place: place, replaces: replaces, adds: adds);
     _mixer._editChanged();
   }
 
@@ -772,10 +857,12 @@ class LayoutEdit {
 
   /// The button that is being placed does [action].
   void choose(ButtonAction action) {
-    final (:place, :replaces) = _pointing ?? (place: null, replaces: null);
+    final (:place, :replaces, :adds) =
+        _pointing ?? (place: null, replaces: null, adds: false);
     if (place == null) return;
     _pointing = null;
     final buttons = buttonsAt(place);
+    if (adds && replaces != null) return addStep(place, replaces.id, action);
     // A strip has room for one.
     final old = place.strip == pageButtons ? replaces : buttons.firstOrNull;
     final next = CustomButton(old?.id ?? CustomButton.newId(), [
@@ -788,15 +875,33 @@ class LayoutEdit {
     ]);
   }
 
+  void addStep(ButtonPlace place, String id, ButtonAction action) =>
+      changeButton(place, id, (button) {
+        if (button.actions.length >= CustomButton.mostSteps) return button;
+        return button.copyWith(
+          hold: false,
+          actions: [
+            for (final step in button.actions) step.asStep,
+            action.asStep,
+          ],
+        );
+      });
+
+  void changeButton(
+    ButtonPlace place,
+    String id,
+    CustomButton Function(CustomButton button) change,
+  ) => _putButtons(place, [
+    for (final other in buttonsAt(place))
+      other.id == id ? change(other) : other,
+  ]);
+
   List<CustomButton> buttonsAt(ButtonPlace place) => place.sidebar
       ? _mixer.surface.buttons
       : page.buttons[place.strip] ?? const [];
 
   void holdButton(ButtonPlace place, CustomButton button, bool hold) =>
-      _putButtons(place, [
-        for (final other in buttonsAt(place))
-          other.id == button.id ? other.copyWith(hold: hold) : other,
-      ]);
+      changeButton(place, button.id, (other) => other.copyWith(hold: hold));
 
   void removeButton(ButtonPlace place, CustomButton button) =>
       _putButtons(place, [
@@ -888,10 +993,14 @@ class LayoutEdit {
     from: _setup
         .withSurface(
           _mixer.mixerScope,
-          // One without buttons leaves the ones there are.
-          layout.surface.buttons.isEmpty
-              ? layout.surface.copyWith(buttons: _mixer.surface.buttons)
-              : layout.surface,
+          // One without buttons leaves the ones there are. What musicians see
+          // is not part of a look.
+          layout.surface.copyWith(
+            buttons: layout.surface.buttons.isEmpty
+                ? _mixer.surface.buttons
+                : null,
+            unseen: _mixer.surface.unseen,
+          ),
         )
         .copyWith(strips: {..._setup.strips, ...layout.strips}),
   );
