@@ -14,12 +14,71 @@ pub(super) struct LiveEdits {
     controls: std::sync::Mutex<HashMap<(String, String), Arc<Control>>>,
 }
 
+/// How long a mixer may take to show what was written to it.
+const APPLIED: Duration = Duration::from_millis(100);
+
+/// How long after a move its lost write is sent again.
+const RESEND: Duration = Duration::from_secs(2);
+
+/// How long the values of a control stay known after its last move.
+const KNOWN: Duration = Duration::from_secs(5);
+
+/// More moves than can be on their way at once.
+const EARLIER: usize = 32;
+
 /// The moves of one control by one client.
-#[derive(Default)]
 struct Control {
     newest: AtomicU64,
     // Held until the write of a move leaves.
     lane: tokio::sync::Mutex<()>,
+    /// Wakes a move that waits for its last check when a newer one comes.
+    moved: Notify,
+    /// What the mixer held before these moves, and what they wrote.
+    earlier: std::sync::Mutex<VecDeque<Value>>,
+    /// The level that the newest of these moves sets.
+    level: std::sync::Mutex<Option<(u16, String, Value)>>,
+    used: std::sync::Mutex<Instant>,
+}
+
+impl Default for Control {
+    fn default() -> Self {
+        Self {
+            newest: AtomicU64::new(0),
+            lane: Default::default(),
+            moved: Notify::new(),
+            earlier: Default::default(),
+            level: Default::default(),
+            used: std::sync::Mutex::new(Instant::now()),
+        }
+    }
+}
+
+impl Control {
+    fn next(&self) -> u64 {
+        let turn = self.newest.fetch_add(1, Ordering::AcqRel) + 1;
+        self.moved.notify_waiters();
+        turn
+    }
+
+    fn held(&self, value: Value) {
+        let mut earlier = self.earlier.lock().unwrap();
+        if earlier.back() != Some(&value) {
+            earlier.push_back(value);
+        }
+        if earlier.len() > EARLIER {
+            earlier.pop_front();
+        }
+    }
+}
+
+/// What a move sets that is sent again when it got lost: a level, or a mute
+/// that goes on. A lost unmute only shows, so that nothing gets loud late.
+struct Wanted {
+    ch: u16,
+    field: String,
+    value: Value,
+    /// The command itself reads nothing back.
+    unread: bool,
 }
 
 struct Binding {
@@ -198,17 +257,29 @@ impl Engine {
             }
             return self.finish_cmd(writer, applied, out, false);
         };
-        let key = (writer.to_string(), key);
-        let control = self
-            .live_edits
-            .controls
-            .lock()
-            .unwrap()
-            .entry(key.clone())
-            .or_default()
-            .clone();
-        let turn = control.newest.fetch_add(1, Ordering::AcqRel) + 1;
+        let control = {
+            let mut controls = self.live_edits.controls.lock().unwrap();
+            controls.retain(|_, control| {
+                Arc::strong_count(control) > 1 || control.used.lock().unwrap().elapsed() < KNOWN
+            });
+            controls
+                .entry((writer.to_string(), key))
+                .or_default()
+                .clone()
+        };
+        let turn = control.next();
         let newest = || control.newest.load(Ordering::Acquire) == turn;
+        let wanted = self.wanted(&cmd);
+        if let Some(value) = wanted.as_ref().and_then(|wanted| self.known_value(wanted)) {
+            control.held(value);
+        }
+        if let Some(wanted) = wanted.as_ref().filter(|_| cmd.moves_level()) {
+            let level = (wanted.ch, wanted.field.clone(), wanted.value.clone());
+            let before = control.level.lock().unwrap().replace(level);
+            if let Some((.., value)) = before {
+                control.held(value);
+            }
+        }
         let mut lane = Some(control.lane.lock().await);
         while newest() {
             let moves = control.clone();
@@ -227,8 +298,39 @@ impl Engine {
             };
             let lost = window.maybe_lost();
             if !lost && !(window.not_sent() && applied.result.is_err()) {
-                self.finish_cmd(writer, applied, out, false);
-                break;
+                let failed = applied.result.is_err();
+                if failed && window.wrote() && wanted.is_some() && !newest() {
+                    // The newer move tells how it went.
+                    break;
+                }
+                let doubt = wanted.as_ref().and_then(|wanted| {
+                    let unread = wanted.unread && !failed;
+                    let wrote = unread.then(|| window.wrote_at()).flatten();
+                    Some((wanted, window.contradicted_since().or(wrote)?))
+                });
+                let Some((wanted, wrote)) = doubt else {
+                    self.finish_cmd(writer, applied, out, false);
+                    break;
+                };
+                let mut failure = Some((applied, out));
+                if !failed {
+                    let (applied, out) = failure.take().unwrap();
+                    self.finish_cmd(writer, applied, out, false);
+                }
+                let resend = made.elapsed() < RESEND
+                    && self
+                        .holds_earlier(wanted, &control, turn, wrote, window.take_shown())
+                        .await;
+                if !resend {
+                    if let Some((applied, out)) = failure.filter(|_| newest()) {
+                        self.finish_cmd(writer, applied, out, false);
+                    }
+                    break;
+                }
+                if lane.is_none() {
+                    lane = Some(control.lane.lock().await);
+                }
+                continue;
             }
             if !newest() {
                 break;
@@ -243,12 +345,126 @@ impl Engine {
             }
         }
         drop(lane);
-        // `work` and its window are gone, so only live moves hold the control.
-        let mut controls = self.live_edits.controls.lock().unwrap();
-        // The map and this move hold the last two references.
-        if Arc::strong_count(&control) == 2 {
-            controls.remove(&key);
+        *control.used.lock().unwrap() = Instant::now();
+    }
+
+    /// Whether the mixer shows a value, in the steps in which it keeps it.
+    fn reads_as(&self, field: &str, read: &ParamValue, value: &Value) -> bool {
+        json_to_param_value(value)
+            .ok()
+            .and_then(|value| {
+                self.active_drv()
+                    .param_readback_equivalent(field, read, &value)
+            })
+            .unwrap_or_else(|| refresh_agrees(&param_value_json(read), value))
+    }
+
+    /// Whether this report only shows an earlier step of a level that moves
+    /// right now. The mixer may report each write as well as answer the read
+    /// after it, and the later of the two comes when the next step is out.
+    /// If someone else did set that value, the settle read shows it.
+    pub(super) fn earlier_step(&self, ch: u16, field: &str, value: &ParamValue) -> bool {
+        let controls = self.live_edits.controls.lock().unwrap();
+        controls.values().any(|control| {
+            let used = *control.used.lock().unwrap();
+            let moving = Arc::strong_count(control) > 1 || used.elapsed() < APPLIED;
+            let level = control.level.lock().unwrap();
+            let same = level
+                .as_ref()
+                .filter(|level| moving && level.0 == ch && level.1 == field);
+            same.is_some_and(|(.., newest)| !self.reads_as(field, value, newest))
+                && control
+                    .earlier
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|step| self.reads_as(field, value, step))
+        })
+    }
+
+    fn wanted(&self, cmd: &Cmd) -> Option<Wanted> {
+        if !self.active_drv().readback_confirms_writes() {
+            return None;
         }
+        let strip = |ch: u16, key: &Option<String>| self.resolve_strip(ch, key.as_deref()).ok();
+        let (ch, field, value) = match cmd {
+            Cmd::Fader { ch, value, key, .. } => {
+                (strip(*ch, key)?, "fader".to_string(), json!(value))
+            }
+            Cmd::Param {
+                ch,
+                field,
+                value,
+                key,
+                ..
+            } if cmd.moves_level() => {
+                let field = self.active_drv().canonical_send_field(field).into_owned();
+                (strip(*ch, key)?, field, value.clone())
+            }
+            Cmd::MainFader { value }
+            | Cmd::BusFader { value, .. }
+            | Cmd::SubgroupFader { value, .. } => {
+                let (ch, field) = self.group_write_field(cmd)?;
+                (ch, field, json!(value))
+            }
+            Cmd::Mute {
+                ch,
+                muted: true,
+                key,
+                ..
+            } => (strip(*ch, key)?, "mute".to_string(), json!(true)),
+            Cmd::MainMute { muted: true }
+            | Cmd::BusMute { muted: true, .. }
+            | Cmd::SubgroupMute { muted: true, .. } => {
+                let (ch, field) = self.group_write_field(cmd)?;
+                (ch, field, json!(true))
+            }
+            _ => return None,
+        };
+        Some(Wanted {
+            ch,
+            unread: field.starts_with('_'),
+            field,
+            value,
+        })
+    }
+
+    fn known_value(&self, wanted: &Wanted) -> Option<Value> {
+        let cache = self.param_cache.read().unwrap();
+        cache.get(&wanted.ch)?.get(&wanted.field).cloned()
+    }
+
+    /// Whether the mixer goes on holding a value from before this move, so
+    /// that the write got lost. Any other value came from someone else, or
+    /// is what the mixer made of this one. It stays.
+    async fn holds_earlier(
+        &self,
+        wanted: &Wanted,
+        control: &Control,
+        turn: u64,
+        wrote: Instant,
+        shown: Option<f32>,
+    ) -> bool {
+        let driver = self.active_driver();
+        let read = match shown {
+            Some(shown) => ParamValue::Float(shown),
+            None => {
+                // A newer move ends the wait, but never a read that has left:
+                // the next read would take its reply.
+                tokio::select! {
+                    biased;
+                    () = replaced(control, turn) => return false,
+                    () = tokio::time::sleep_until((wrote + APPLIED).into()) => {}
+                }
+                let read = self.read_param(&driver, StripId(wanted.ch), &wanted.field);
+                let Ok(read) = read.await else {
+                    return false;
+                };
+                read
+            }
+        };
+        let agrees = |value: &Value| self.reads_as(&wanted.field, &read, value);
+        !agrees(&wanted.value) && control.earlier.lock().unwrap().iter().any(agrees)
     }
 
     /// A newer move of a control waits outside the engine. See
@@ -256,7 +472,7 @@ impl Engine {
     pub fn note_newer_move(&self, writer: &str, control: String) {
         let controls = self.live_edits.controls.lock().unwrap();
         if let Some(control) = controls.get(&(writer.to_string(), control)) {
-            control.newest.fetch_add(1, Ordering::AcqRel);
+            control.next();
         }
     }
 
@@ -304,5 +520,18 @@ impl Engine {
         for (ch, field) in unsent {
             self.settle_read(ch, &field);
         }
+    }
+}
+
+/// Ends when a newer move of the control comes.
+async fn replaced(control: &Control, turn: u64) {
+    loop {
+        let moved = control.moved.notified();
+        tokio::pin!(moved);
+        moved.as_mut().enable();
+        if control.newest.load(Ordering::Acquire) != turn {
+            return;
+        }
+        moved.await;
     }
 }
