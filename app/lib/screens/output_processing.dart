@@ -198,9 +198,9 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
               !surfaces.contains('output_comp');
           if (stripCompressor) surfaces.add('output_comp');
           final labels = {
-            'output_peq': 'PEQ',
+            'output_peq': 'Parametric',
             'output_geq': selector == null ? 'Graphic EQ' : 'EQ',
-            'output_comp': stripCompressor ? 'Comp' : 'Comp / Limit',
+            'output_comp': 'Comp',
             'output_delay': 'Delay',
             'output_controls': 'Output',
           };
@@ -389,7 +389,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                               expand: true,
                               toggle: true,
                               on: item == surface,
-                              tone: ConsoleKeyTone.accent,
+                              outlined: true,
                               horizontalPadding: AppDesign.spaceXs,
                               label: labels[item] ?? item,
                               onPressed: () {
@@ -402,7 +402,6 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                             ? null
                             : OutputLevelMeter(
                                 meter: store.outputMeterFor(target),
-                                compact: selector != null,
                                 showCompressorGr:
                                     surface == 'output_comp' &&
                                     !stripCompressor,

@@ -213,7 +213,7 @@ class _Part extends StatelessWidget {
       children: [
         if (part != null && talk != null) _talk(context, part, talk),
         if (mode) _mode(),
-        if (level != null) _range(context, level),
+        if (level != null) _setting(context, level),
         if (switches.isNotEmpty) _keys(context, switches),
         for (final control in rest)
           if (control != level &&
@@ -306,7 +306,9 @@ class _Part extends StatelessWidget {
     if (control.readOnly) {
       return ConsoleReadoutRow(
         label: _label(control),
-        value: control.valueLabel ?? '–',
+        value: control.numeric
+            ? _text(control, store.value(control))
+            : control.valueLabel ?? '–',
       );
     }
     if (control.numeric) return _range(context, control);
