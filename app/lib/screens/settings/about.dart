@@ -82,7 +82,7 @@ class _AboutDetail extends StatelessWidget {
                   children: [
                     _HelpAccordion(
                       title: 'My mixer does not appear',
-                      body: 'Connect this device and the mixer or server to the same network. Tap Find mixers on Connection. Enable app or browser access on the hosting computer for server discovery.\n\nYou can also add a mixer or app server manually with its address.',
+                      body: 'Connect this device and the mixer or server to the same network. Tap Search on Connections. Enable app or browser access on the hosting computer for server discovery.\n\nYou can also add a mixer or app server manually with its address.',
                     ),
                     _HelpAccordion(
                       title: 'A mixer will not reconnect',

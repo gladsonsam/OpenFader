@@ -120,7 +120,7 @@ enum AppTab {
   monitor('Monitor'),
   channel('Channel'),
   scenes('Scenes'),
-  fx('FX'),
+  fx('Effects'),
   routing('Routing'),
   names('Channel names'),
   connect('Connection'),
