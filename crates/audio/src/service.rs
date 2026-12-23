@@ -200,7 +200,10 @@ impl CaptureWriter {
             channels,
         } = self;
         let mut waveform = crate::live_waveform::Writer::create(&waveform_dir, rate, channels)
-            .map_err(|e| eprintln!("live waveform unavailable: {e}"))
+            .map_err(|e| {
+                eprintln!("live waveform unavailable: {e}");
+                crate::live_waveform::discard(&waveform_dir);
+            })
             .ok();
         // Mark the take failed and journal the reason with the durable count.
         let record_failure = |reason: String| {
@@ -314,10 +317,8 @@ impl CaptureWriter {
             Err(e) => record_failure(format!("Audio finalization failed: {e}"))?,
             Ok(_) => durable_frames.store(worker_frames.load(Ordering::Acquire), Ordering::Release),
         }
+        // Its extrema stay beside the take, for the next time it is drawn.
         drop(waveform);
-        if result.is_ok() {
-            crate::live_waveform::discard(&waveform_dir);
-        }
         result
     }
 }
@@ -982,6 +983,7 @@ impl RecorderService {
         crate::transfer::reject_link(&dir.join("manifest.json"))?;
         // Only remove a recognized take, never an arbitrary recorder directory.
         read_manifest(&dir)?;
+        crate::live_waveform::cancel(&dir);
         fs::remove_dir_all(dir)?;
         if self.take.as_deref() == Some(id) {
             self.take = None;
@@ -1032,6 +1034,8 @@ impl RecorderService {
             }
         }
         let mut manifest = recover(&dir)?;
+        // Nothing says how much of these reached the disk. The audio does.
+        crate::live_waveform::discard(&dir);
         manifest.complete = true;
         crate::publish(&dir, &manifest)?;
         Ok(manifest)

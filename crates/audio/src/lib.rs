@@ -26,6 +26,57 @@ pub struct DeviceInfo {
     pub sample_rate: u32,
 }
 
+/// How much more can be stored where `path` is.
+#[cfg(unix)]
+pub fn available_storage_bytes(path: &Path) -> io::Result<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    let mut info = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: path is NUL terminated and info points to valid writable storage.
+    if unsafe { libc::statvfs(path.as_ptr(), info.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: statvfs initialized info on the successful call above.
+    let info = unsafe { info.assume_init() };
+    Ok(u64::try_from(u128::from(info.f_bavail) * u128::from(info.f_frsize)).unwrap_or(u64::MAX))
+}
+/// How much more can be stored where `path` is.
+#[cfg(windows)]
+pub fn available_storage_bytes(path: &Path) -> io::Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDiskFreeSpaceExW(
+            directory: *const u16,
+            available: *mut u64,
+            total: *mut u64,
+            free: *mut u64,
+        ) -> i32;
+    }
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut available = 0u64;
+    // SAFETY: path is NUL terminated; available is writable, other outputs optional.
+    if unsafe {
+        GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(available)
+}
+/// How much more can be stored where `path` is.
+#[cfg(not(any(unix, windows)))]
+pub fn available_storage_bytes(_: &Path) -> io::Result<u64> {
+    Err(io::Error::other(
+        "Available storage is unsupported on this platform",
+    ))
+}
+
 // An explicit 18-channel storage fixture; production layouts come from the device.
 #[cfg(test)]
 const CHANNELS: usize = 18;
@@ -615,18 +666,16 @@ fn check_take_id(id: &str) -> io::Result<()> {
     }
     Ok(())
 }
+/// The most audio that one request reads.
+const MAX_PCM_FRAMES: u64 = 1_000_000;
+
 /// Validate a waveform request and return its frame length.
 fn waveform_range(id: &str, start: u64, end: u64, buckets: usize) -> io::Result<u64> {
     check_take_id(id)?;
     let length = end
         .checked_sub(start)
         .ok_or_else(|| invalid("invalid range"))?;
-    if length == 0
-        || length > 1_000_000
-        || buckets == 0
-        || buckets > 2048
-        || buckets as u64 > length
-    {
+    if length == 0 || buckets == 0 || buckets > 2048 || buckets as u64 > length {
         return Err(invalid("invalid waveform range or resolution"));
     }
     Ok(length)
@@ -640,23 +689,39 @@ pub fn waveform_peaks(
     end: u64,
     buckets: usize,
 ) -> io::Result<Vec<Vec<[f32; 2]>>> {
-    use std::io::BufReader;
-    let length = waveform_range(id, start, end, buckets)?;
+    if waveform_range(id, start, end, buckets)? > MAX_PCM_FRAMES {
+        return Err(invalid("invalid waveform range or resolution"));
+    }
     let dir = root.join(id);
     let manifest = read_manifest(&dir)?;
     if !manifest.complete || end > manifest.frames {
         return Err(invalid("take incomplete or waveform range exceeds take"));
     }
+    let mut result = vec![vec![[1.0f32, -1.0f32]; buckets]; manifest.channels as usize];
+    fold_pcm(&dir, &manifest, (start, end), (start, end), &mut result)?;
+    Ok(result)
+}
+
+/// Add the audio of `part` to the buckets that divide `range`.
+fn fold_pcm(
+    dir: &Path,
+    manifest: &TakeManifest,
+    part: (u64, u64),
+    range: (u64, u64),
+    result: &mut [Vec<[f32; 2]>],
+) -> io::Result<()> {
+    let (start, length) = (range.0, range.1 - range.0);
+    let buckets = result.first().map_or(0, Vec::len) as u64;
     let channels = manifest.channels as usize;
     let frame_bytes = channels as u64 * 3;
-    let mut result = vec![vec![[1.0f32, -1.0f32]; buckets]; channels];
     for segment in &manifest.segments {
-        let lo = start.max(segment.start_frame);
-        let hi = end.min(segment.start_frame + segment.frames);
+        let lo = part.0.max(segment.start_frame);
+        let hi = part.1.min(segment.start_frame + segment.frames);
         if lo >= hi {
             continue;
         }
-        let mut file = BufReader::new(File::open(dir.join(&segment.file))?);
+        let mut file =
+            io::BufReader::with_capacity(64 * 1024, File::open(dir.join(&segment.file))?);
         file.seek(SeekFrom::Start(
             HEADER_BYTES + (lo - segment.start_frame) * frame_bytes,
         ))?;
@@ -664,7 +729,7 @@ pub fn waveform_peaks(
         for frame in lo..hi {
             file.read_exact(&mut bytes)?;
             // The inverse of floor(bucket * length / buckets).
-            let bucket = (((frame - start + 1) * buckets as u64 - 1) / length) as usize;
+            let bucket = (((frame - start + 1) * buckets - 1) / length) as usize;
             for (channel, sample) in bytes.as_chunks::<3>().0.iter().enumerate() {
                 let value = pcm24_sample(sample) as f32 / 8_388_608.0;
                 result[channel][bucket][0] = result[channel][bucket][0].min(value);
@@ -672,7 +737,7 @@ pub fn waveform_peaks(
             }
         }
     }
-    Ok(result)
+    Ok(())
 }
 
 mod live_waveform;
@@ -685,8 +750,10 @@ pub struct WaveformPreview {
     pub channels: Vec<Vec<[f32; 2]>>,
 }
 
-/// Live previews use disk-worker PCM extrema; completed takes use their WAVs.
-/// The live end is the last published full bin, never fabricated future audio.
+/// The extrema of a take. Wide ranges come from the small files beside it and
+/// narrow ones from its audio. While a take is recorded, or while the extrema
+/// of an older one are made, the end is the last published full bin and
+/// `complete` is false: never fabricated future audio.
 pub fn waveform_preview(
     root: &Path,
     id: &str,
@@ -698,6 +765,17 @@ pub fn waveform_preview(
     let manifest = read_manifest(root.join(id))?;
     if !manifest.complete {
         return live_waveform::read(&root.join(id), &manifest, start, end, buckets);
+    }
+    if end > manifest.frames {
+        return Err(invalid("take incomplete or waveform range exceeds take"));
+    }
+    let dir = root.join(id);
+    let wide =
+        live_waveform::finished(&dir, &manifest, (start, end), buckets, |from, to, sums| {
+            fold_pcm(&dir, &manifest, (from, to), (start, end), sums)
+        })?;
+    if let Some(preview) = wide {
+        return Ok(preview);
     }
     Ok(WaveformPreview {
         start_frame: start,
