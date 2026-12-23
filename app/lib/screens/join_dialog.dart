@@ -150,22 +150,14 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
             ],
           ),
         ),
-        actions: [
-          ConsoleButton(
-            label: 'Cancel',
-            variant: ConsoleButtonVariant.quiet,
-            size: ConsoleButtonSize.regular,
-            onPressed: _joining ? null : () => Navigator.pop(context),
-          ),
-          ConsoleButton(
-            label: 'Join',
-            variant: ConsoleButtonVariant.primary,
-            size: ConsoleButtonSize.regular,
-            onPressed: _joining || _refused || _name.text.trim().isEmpty
-                ? null
-                : _join,
-          ),
-        ],
+        actions: consoleDialogActions(
+          context,
+          confirmLabel: 'Join',
+          canCancel: !_joining,
+          onConfirm: _joining || _refused || _name.text.trim().isEmpty
+              ? null
+              : _join,
+        ),
       ),
     );
   }

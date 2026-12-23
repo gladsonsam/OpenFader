@@ -167,6 +167,7 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
                                           textInputAction: TextInputAction.go,
                                           decoration: const InputDecoration(
                                             labelText: 'Your name',
+                                            counterText: '',
                                           ),
                                           onChanged: (_) => setState(() {}),
                                           onSubmitted: (_) => _join(),

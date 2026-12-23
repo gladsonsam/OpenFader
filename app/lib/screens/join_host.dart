@@ -34,6 +34,8 @@ class JoinHostPage extends StatefulWidget {
 class _JoinHostPageState extends State<JoinHostPage> {
   bool _browser = false;
 
+  static const _choiceHeight = AppDesign.controlHeight + AppDesign.spaceLg;
+
   JoinHostStore get store => widget.store;
 
   /// The part of the choice that is a mix, or that is channels.
@@ -259,13 +261,13 @@ class _JoinHostPageState extends State<JoinHostPage> {
       child: Visibility.maintain(
         visible: visible,
         child: ConsoleKey(
+          section: true,
           label: label,
           toggle: true,
           on: on,
           tone: ConsoleKeyTone.accent,
-          expand: true,
           horizontalPadding: AppDesign.spaceSm,
-          height: AppDesign.controlHeight + AppDesign.spaceLg,
+          height: _choiceHeight,
           onPressed: onTap,
           glyph: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -287,105 +289,123 @@ class _JoinHostPageState extends State<JoinHostPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: AppDesign.spaceMd,
       children: [
-        Row(
-          spacing: AppDesign.spaceMd,
+        ConsoleSections(
           children: [
-            big('App', Icons.phone_android, !_browser, () {
-              setState(() => _browser = false);
-            }),
-            big('Browser', Icons.language, _browser, () {
-              setState(() => _browser = true);
-              // Only the app can be given that.
-              if (store.role == RemoteRole.full) {
-                store.choose(RemoteRole.readOnly);
-              }
-            }),
-          ],
-        ),
-        Row(
-          spacing: AppDesign.spaceMd,
-          children: [
-            for (final (role, icon) in const [
-              (RemoteRole.readOnly, Icons.visibility_outlined),
-              (RemoteRole.musician, Icons.headphones),
-              (RemoteRole.full, Icons.tune),
-            ])
-              big(
-                role.label,
-                icon,
-                store.role == role,
-                () => _chooseRole(role),
-                visible: !_browser || role != RemoteRole.full,
-              ),
+            ConsoleSectionRow(
+              height: _choiceHeight,
+              children: [
+                big('App', Icons.phone_android, !_browser, () {
+                  setState(() => _browser = false);
+                }),
+                big('Browser', Icons.language, _browser, () {
+                  setState(() => _browser = true);
+                  // Only the app can be given that.
+                  if (store.role == RemoteRole.full) {
+                    store.choose(RemoteRole.readOnly);
+                  }
+                }),
+              ],
+            ),
+            ConsoleSectionRow(
+              height: _choiceHeight,
+              children: [
+                for (final (role, icon) in const [
+                  (RemoteRole.readOnly, Icons.visibility_outlined),
+                  (RemoteRole.musician, Icons.headphones),
+                  (RemoteRole.full, Icons.tune),
+                ])
+                  big(
+                    role.label,
+                    icon,
+                    store.role == role,
+                    () => _chooseRole(role),
+                    visible: !_browser || role != RemoteRole.full,
+                  ),
+              ],
+            ),
           ],
         ),
         Visibility.maintain(
           visible: musician,
-          child: Row(
-            spacing: AppDesign.spaceMd,
+          child: ConsoleSections(
             children: [
-              Expanded(
-                flex: 2,
-                child: Builder(
-                  builder: (anchor) => ConsoleKey(
-                    label: mix ?? 'Mix',
-                    semanticLabel: 'Mix, ${mix ?? 'none'}',
-                    icon: Icons.speaker_outlined,
-                    expand: true,
-                    trailing: const Icon(Icons.expand_more),
-                    unavailableReason: 'No mix on this mixer',
-                    onPressed: mixes.isEmpty
-                        ? null
-                        : () => _pickMix(anchor, mixes),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: Builder(
-                  builder: (anchor) => ConsoleKey(
-                    label: '$chosen',
-                    semanticLabel: '$chosen channels',
-                    icon: Icons.mic_none,
-                    expand: true,
-                    trailing: Icon(
-                      widget.onStrips ? Icons.chevron_right : Icons.expand_more,
+              ConsoleSectionRow(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: Builder(
+                      builder: (anchor) => ConsoleKey(
+                        section: true,
+                        width: double.infinity,
+                        label: mix ?? 'Mix',
+                        semanticLabel: 'Mix, ${mix ?? 'none'}',
+                        icon: Icons.speaker_outlined,
+                        trailing: ConsoleEndIcon(
+                          Icons.expand_more,
+                          color: p.mutedText,
+                        ),
+                        unavailableReason: 'No mix on this mixer',
+                        onPressed: mixes.isEmpty
+                            ? null
+                            : () => _pickMix(anchor, mixes),
+                      ),
                     ),
-                    unavailableReason: 'No channels on this mixer',
-                    onPressed: sources.isEmpty
-                        ? null
-                        : widget.onStrips
-                        ? () => Navigator.pop(
-                            context,
-                            StripsAsked({
-                              for (final t in sources) t.key,
-                            }, _sources),
-                          )
-                        : () => _pickChannels(anchor),
                   ),
-                ),
+                  Expanded(
+                    child: Builder(
+                      builder: (anchor) => ConsoleKey(
+                        section: true,
+                        width: double.infinity,
+                        label: '$chosen',
+                        semanticLabel: '$chosen channels',
+                        icon: Icons.mic_none,
+                        trailing: ConsoleEndIcon(
+                          widget.onStrips
+                              ? Icons.chevron_right
+                              : Icons.expand_more,
+                          color: p.mutedText,
+                        ),
+                        unavailableReason: 'No channels on this mixer',
+                        onPressed: sources.isEmpty
+                            ? null
+                            : widget.onStrips
+                            ? () => Navigator.pop(
+                                context,
+                                StripsAsked({
+                                  for (final t in sources) t.key,
+                                }, _sources),
+                              )
+                            : () => _pickChannels(anchor),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
         ),
         Visibility.maintain(
           visible: store.protectsNew,
-          child: Row(
-            spacing: AppDesign.spaceSm,
-            children: [
-              Icon(
-                Icons.lock_outline,
-                size: AppDesign.iconSize,
-                color: p.mutedText,
-              ),
-              const Expanded(
-                child: ConsoleText(
-                  'Other new devices will start read only',
-                  role: ConsoleTextRole.body,
-                  tone: ConsoleTextTone.muted,
-                  maxLines: 2,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+            child: Row(
+              spacing: AppDesign.spaceSm,
+              children: [
+                Icon(
+                  Icons.lock_outline,
+                  size: AppDesign.iconSize,
+                  color: p.mutedText,
                 ),
-              ),
-            ],
+                const Expanded(
+                  child: ConsoleText(
+                    'Other new devices will start read only',
+                    role: ConsoleTextRole.body,
+                    tone: ConsoleTextTone.muted,
+                    maxLines: 2,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -455,30 +475,33 @@ class _JoinHostPageState extends State<JoinHostPage> {
             store.chooseStrips({...next, ..._chosen(source: false)});
 
         return SingleChildScrollView(
-          padding: const EdgeInsets.all(AppDesign.spaceMd),
-          child: Wrap(
-            spacing: AppDesign.spaceXs,
-            runSpacing: AppDesign.spaceXs,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ConsoleKey(
+                section: true,
                 label: all ? 'None' : 'All',
                 onPressed: () => change({
                   if (!all)
                     for (final t in sources) t.key,
                 }),
               ),
-              for (final source in sources)
-                ConsoleKey(
-                  label: store.labelOf(source),
-                  toggle: true,
-                  on: chosen.contains(source.key),
-                  tone: ConsoleKeyTone.accent,
-                  onPressed: () => change(
-                    chosen.contains(source.key)
-                        ? chosen.difference({source.key})
-                        : {...chosen, source.key},
-                  ),
+              ColoredBox(
+                color: ConsolePalette.of(context).line,
+                child: const SizedBox(height: 1),
+              ),
+              ConsoleChoiceGrid<String>(
+                options: [
+                  for (final source in sources)
+                    (source.key, store.labelOf(source)),
+                ],
+                isOn: chosen.contains,
+                onTap: (key) => change(
+                  chosen.contains(key)
+                      ? chosen.difference({key})
+                      : {...chosen, key},
                 ),
+              ),
             ],
           ),
         );
@@ -536,6 +559,7 @@ class _CodeLine extends StatelessWidget {
           const SizedBox(height: AppDesign.spaceXs),
           Row(
             children: [
+              const SizedBox(width: AppDesign.spaceMd),
               Expanded(
                 child: ConsoleText(
                   text ?? '',
@@ -560,6 +584,7 @@ class _CodeLine extends StatelessWidget {
                   child: const Icon(Icons.copy),
                 ),
               ),
+              const SizedBox(width: AppDesign.spaceMd - AppDesign.keyAir),
             ],
           ),
         ],
@@ -587,7 +612,7 @@ class _Empty extends StatelessWidget {
       decoration: BoxDecoration(
         color: p.panel,
         borderRadius: AppDesign.radius,
-        border: Border.all(color: p.line),
+        border: Border.all(color: p.panelLine),
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -864,7 +889,15 @@ class _DevicesPageState extends State<_DevicesPage> {
                               onAskStrips: widget.onStrips ? _ask : null,
                             ),
                           if (store.error case final error?)
-                            Text(error, style: TextStyle(color: p.amber)),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppDesign.spaceMd,
+                              ),
+                              child: Text(
+                                error,
+                                style: TextStyle(color: p.amber),
+                              ),
+                            ),
                         ],
                       ),
                     ),
