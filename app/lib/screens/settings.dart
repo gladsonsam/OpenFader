@@ -9,6 +9,7 @@ import '../core/layout_file_store.dart';
 import '../core/plain_error.dart';
 import '../widgets/inline_feedback.dart';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:url_launcher/url_launcher.dart';

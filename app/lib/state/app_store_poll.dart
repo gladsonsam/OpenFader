@@ -7,6 +7,7 @@ abstract interface class _AppStorePollContract {
   Future<void> pollMeters();
   void Function(Map<String, dynamic> frame)? get onFrame;
   Future<void> Function()? get beforeLoss;
+  Future<void> _loseHost();
 }
 
 mixin _AppStorePoll on _AppStoreContext {
@@ -14,6 +15,34 @@ mixin _AppStorePoll on _AppStoreContext {
 
   /// Counts the connections to a host. Null without a host.
   int? get hostConnection => _hostSession;
+
+  /// The host does not answer, so nothing that is changed here arrives. The
+  /// values are the last ones.
+  bool get hostLost => _hostLost;
+  bool _hostLost = false, _losingHost = false;
+
+  /// Also for the moment before it, in which the open page is kept.
+  bool get losingHost => _hostLost || _losingHost;
+
+  @override
+  Future<void> _loseHost() async {
+    if (_hostLost ||
+        _losingHost ||
+        _api is! SessionEngineApi ||
+        !engine.connected ||
+        engine.driver == 'sim') {
+      return;
+    }
+    _losingHost = true;
+    try {
+      _emptyMeters();
+      await beforeLoss?.call();
+    } finally {
+      _losingHost = false;
+      _hostLost = true;
+      notifyListeners();
+    }
+  }
 
   // ------------------------------------------------------------------
   // Single shared 80 ms ticker target (driven ONLY by the AppShell loop).
@@ -209,7 +238,7 @@ mixin _AppStorePoll on _AppStoreContext {
           }
         }
       }
-      if (refused && engine.connected) {
+      if (refused && engine.connected && !losingHost) {
         _reportControlNotice(
           engine.mixerSilent
               ? 'There was no answer in time.'
@@ -247,7 +276,9 @@ mixin _AppStorePoll on _AppStoreContext {
           'Connection lost. The assignment result is uncertain.');
       _failNameEdits(
           'Connection lost while waiting for the name confirmation. ${plainError(e)}');
+      final lost = _loseHost();
       _noteTransportError(e);
+      await lost;
       // Binary telemetry may already have arrived before the control drain
       // failed. Publish it once even on this early-return path.
       _syncMeters(now);
@@ -567,6 +598,10 @@ mixin _AppStorePoll on _AppStoreContext {
     // failure so a transient hiccup does not stick forever.
     if (_transportError.isNotEmpty && frames.isNotEmpty) {
       _transportError = '';
+      dirty = true;
+    }
+    if (_hostLost && frames.isNotEmpty) {
+      _hostLost = false;
       dirty = true;
     }
     _pollGainFaders();

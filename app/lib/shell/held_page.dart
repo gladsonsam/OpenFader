@@ -59,6 +59,12 @@ class PageHold {
   bool has(BuildContext context, Object place) =>
       _held?.place == place && _held?.window == MediaQuery.sizeOf(context);
 
+  /// Whether there is a picture of [place], whatever the window is now.
+  bool holds(Object place) => _held?.place == place;
+
+  /// The place that is kept.
+  Object? get place => _held?.place;
+
   /// The mixer is back, but the page would still be half empty.
   bool waits(EngineState engine, Object place) =>
       _held?.place == place &&
@@ -103,11 +109,13 @@ class PageHold {
   }
 
   /// Called after each poll. [live] when the page of [place] can be shown
-  /// again, [gone] when it is not to come back. True when something changed.
+  /// again, [gone] when it is not to come back. With [hostLost] the values in
+  /// [engine] are old. True when something changed.
   bool follow(
     EngineState engine, {
     required bool Function(Object place) live,
     required bool gone,
+    required bool hostLost,
     required VoidCallback changed,
   }) {
     final held = _held;
@@ -121,7 +129,7 @@ class PageHold {
       _drop();
       return true;
     }
-    if (!engine.connected || engine.mixerSilent) {
+    if (hostLost || !engine.connected || engine.mixerSilent) {
       _wait
         ..stop()
         ..reset();
@@ -290,11 +298,16 @@ class LinkLostBar extends StatelessWidget {
   /// Null where this device cannot connect the mixer itself.
   final VoidCallback? onReconnect;
   final VoidCallback? onConnections;
+
+  /// For someone who has no Connections. The only key then, also while
+  /// something still looks for the mixer.
+  final VoidCallback? onTryAgain;
   const LinkLostBar({
     super.key,
     required this.stopped,
     this.onReconnect,
     this.onConnections,
+    this.onTryAgain,
   });
 
   @override
@@ -302,7 +315,7 @@ class LinkLostBar extends StatelessWidget {
     final p = ConsolePalette.of(context);
     final text = stopped ? 'Mixer disconnected' : 'Reconnecting…';
     final again = stopped ? onReconnect : null;
-    final onPressed = again ?? onConnections;
+    final onPressed = onTryAgain ?? again ?? onConnections;
     Widget words(TextAlign align) => Semantics(
       liveRegion: true,
       label: text,
@@ -325,7 +338,11 @@ class LinkLostBar extends StatelessWidget {
       ),
     );
     final key = ConsoleButton(
-      label: again == null ? 'Connections' : 'Reconnect',
+      label: onTryAgain != null
+          ? 'Try again'
+          : again == null
+          ? 'Connections'
+          : 'Reconnect',
       size: ConsoleButtonSize.compact,
       onPressed: onPressed,
     );

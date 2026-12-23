@@ -879,8 +879,12 @@ class MixerBarFrame extends StatelessWidget {
     required this.actions,
     this.startsWithKey = false,
     this.endKey,
+    this.homeStays = false,
   });
   final bool compact;
+
+  /// A notice leaves [onHome] free too. It is the only way out of the page.
+  final bool homeStays;
 
   /// The readout begins with a key, which has its own space around the icon.
   final bool startsWithKey;
@@ -898,6 +902,7 @@ class MixerBarFrame extends StatelessWidget {
     final gap = SizedBox(
       width: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
     );
+    final home = [_BrandButton(onHome: onHome, label: homeLabel), gap];
     return ConsoleControlBar(
         verticalPadding: AppDesign.toolbarVerticalPadding,
         minHeight: compact
@@ -911,14 +916,14 @@ class MixerBarFrame extends StatelessWidget {
         ),
         child: Row(
           children: [
+            if (homeStays) ...home,
             // A notice leaves the keys free, as Tools leads to other pages.
             Expanded(
               child: ConsoleNoticeSlot(
                 corners: AppDesign.radius,
                 child: Row(
                   children: [
-            _BrandButton(onHome: onHome, label: homeLabel),
-            gap,
+            if (!homeStays) ...home,
             Expanded(
               child: Container(
                 padding: EdgeInsets.only(

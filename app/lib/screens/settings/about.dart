@@ -92,6 +92,8 @@ class _AboutDetail extends StatelessWidget {
                 ),
               ],
             ),
+            if (_KeyboardKeys.useful)
+              const _Section(title: 'Keyboard', children: [_KeyboardKeys()]),
             _Section(
               title: 'Project',
               children: [
@@ -192,6 +194,65 @@ class _AboutDetail extends StatelessWidget {
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// The same lines as in the guide on the website.
+class _KeyboardKeys extends StatelessWidget {
+  const _KeyboardKeys();
+
+  /// On a computer, in a browser too.
+  static bool get useful => switch (defaultTargetPlatform) {
+    TargetPlatform.linux ||
+    TargetPlatform.macOS ||
+    TargetPlatform.windows => true,
+    _ => false,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final undo = defaultTargetPlatform == TargetPlatform.macOS
+        ? 'Cmd+Z'
+        : 'Ctrl+Z';
+    return ConsoleSectionColumn(
+      children: [
+        for (final (keys, does) in [
+          ('Up / Down', 'Nudge the fader. Hold Shift for fine steps'),
+          ('Left / Right', 'Select the next or previous channel'),
+          ('M', 'Mute'),
+          ('S', 'Solo'),
+          (undo, 'Undo'),
+          (
+            'F6 / Shift+F6',
+            'Go to the next or previous area: strips, main strip, sidebar, '
+                'top bar',
+          ),
+          (
+            'Page Down / Page Up',
+            'Go to the same control of the next or previous channel',
+          ),
+          ('Tab', 'Go to the next control. A line shows where you are'),
+          ('Enter or Space', 'Press it'),
+          ('Arrows', 'Change its value, or go to another control'),
+          ('Shift+F10', 'Same as holding it'),
+          ('Escape', 'Back to the strips, or close the open page'),
+        ])
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceSm),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: AppDesign.spaceMd,
+              children: [
+                Expanded(flex: 2, child: ConsoleText(keys)),
+                Expanded(
+                  flex: 3,
+                  child: ConsoleText(does, tone: ConsoleTextTone.muted),
+                ),
+              ],
+            ),
+          ),
       ],
     );
   }
