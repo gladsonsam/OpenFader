@@ -78,8 +78,9 @@ abstract class SettingsStore extends ChangeNotifier {
   LocalMixStore get mixes;
   bool get mixerConnected;
 
-  /// Whether this device may set up the mixer that is open.
-  bool get mixerSetupOpen;
+  /// Whether this device may set up the mixer that is open. Null while there
+  /// is no mixer, or its host has not said it yet.
+  bool? get mixerSetupOpen;
   String? get exclusiveSoloScope;
   StoredLanStore get storedLan;
   SetupActionStore get setup;
@@ -157,16 +158,26 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
   final _query = TextEditingController();
   final _target = ValueNotifier<String?>(null);
 
-  /// The sections with something in them. An open one stays while its mixer
-  /// is away.
-  List<SettingsSection> _sections({required bool wide}) => [
-    for (final section in SettingsSection.values)
-      if (section == (wide ? _sel : _page) || _offered(section)) section,
-  ];
+  /// Sections that were in the list. They stay while the mixer is away, so
+  /// that nothing moves under a finger.
+  final _listed = <SettingsSection>{};
+
+  /// The sections with something in them, and the open one.
+  List<SettingsSection> _sections({required bool wide}) {
+    _listed.addAll(SettingsSection.values.where(_offered));
+    if (widget.store.mixerSetupOpen == false) {
+      _listed.remove(SettingsSection.mixer);
+    }
+    return [
+      for (final section in SettingsSection.values)
+        if (section == (wide ? _sel : _page) || _listed.contains(section))
+          section,
+    ];
+  }
 
   bool _offered(SettingsSection section) => switch (section) {
     SettingsSection.layout => widget.onEditLayout != null,
-    SettingsSection.mixer => widget.store.mixerSetupOpen,
+    SettingsSection.mixer => widget.store.mixerSetupOpen == true,
     SettingsSection.mixes =>
       widget.store.mixes.unavailableReason == null ||
           widget.store.layouts.unavailable == null ||

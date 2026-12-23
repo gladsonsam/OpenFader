@@ -114,8 +114,10 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   @override
   bool get mixerConnected => engine.connected;
   @override
-  bool get mixerSetupOpen =>
-      engine.connected && engine.clientPolicy?.allowsSharedChanges != false;
+  bool? get mixerSetupOpen =>
+      !engine.connected || engine.clientPolicy?.waiting == true
+      ? null
+      : engine.clientPolicy?.allowsSharedChanges != false;
   @override
   String? get exclusiveSoloScope => app.exclusiveSoloScope;
   @override

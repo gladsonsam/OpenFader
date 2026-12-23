@@ -1021,6 +1021,21 @@ class _SlotBrowserState extends State<_SlotBrowser> {
     });
   }
 
+  /// What can be done with the slot in [row], by operation.
+  Map<String, String> _entries(NativeLibraryVm view, Map<String, dynamic> row) =>
+      {
+        if (view.supports('recall')) 'recall': 'Recall',
+        if (view.supports('replace') && view.replaceUnavailable == null)
+          'replace': widget.policy.replaceLabel,
+        if (view.supports('set_scope') && view.hasScope(row))
+          'set_scope': 'Recall scope',
+        if (view.supports('rename')) 'rename': 'Rename',
+        if (view.supports('delete')) 'delete': 'Delete',
+      };
+
+  bool _acts(NativeLibraryVm view, Map<String, dynamic> row) =>
+      row['needs_review'] == true || _entries(view, row).isNotEmpty;
+
   Future<void> _choose(BuildContext anchor, Map<String, dynamic> row) async {
     final view = _view;
     if (_busy) return;
@@ -1037,15 +1052,8 @@ class _SlotBrowserState extends State<_SlotBrowser> {
       return;
     }
     final number = row['slot'];
-    final entries = <String, String>{
-      if (view.supports('recall')) 'recall': 'Recall',
-      if (view.supports('replace') && view.replaceUnavailable == null)
-        'replace': widget.policy.replaceLabel,
-      if (view.supports('set_scope') && view.hasScope(row)) 'set_scope': 'Recall scope',
-      if (view.supports('rename')) 'rename': 'Rename',
-      if (view.supports('delete')) 'delete': 'Delete',
-    };
-    if (entries.isEmpty && row['needs_review'] != true) return;
+    final entries = _entries(view, row);
+    if (!_acts(view, row)) return;
     final action = row['needs_review'] == true
         ? 'review_slot'
         : await showAnchoredMenu<String>(anchor, [
@@ -1105,13 +1113,14 @@ class _SlotBrowserState extends State<_SlotBrowser> {
             final row = rows[index];
             final number = row['slot'];
             final preview = !writable && _view.connected && _view.hasScope(row);
-            final enabled = !_busy && (writable || preview);
+            final acts = writable && _acts(_view, row);
+            final enabled = !_busy && (acts || preview);
             return Semantics(
               button: true,
               enabled: enabled,
               label: 'Unnamed slot $number',
               child: InkWell(
-                onTap: !enabled ? null : writable
+                onTap: !enabled ? null : acts
                     ? () => _choose(anchor, row)
                     : () => widget.preview(row),
                 child: Center(
@@ -1189,6 +1198,7 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                             final protected = row['write_warning'] != null;
                             final preview = view.connected && !writable &&
                                 !protected && view.hasScope(row);
+                            final acts = writable && _acts(view, row);
                             final name = row['name'] as String?;
                             final last = (view.guard['current'] ??
                                 view.guard['last_slot']) == number;
@@ -1199,7 +1209,7 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                                     ? 'Unnamed' : name;
                             return InkWell(
                                 onTap: _busy ? null
-                                    : writable ? () => _choose(anchor, row)
+                                    : acts ? () => _choose(anchor, row)
                                     : preview ? () => widget.preview(row) : null,
                                 child: SizedBox(
                                     height: 48,
@@ -1218,7 +1228,7 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                                         Icon(Icons.check, color: palette.accent,
                                             semanticLabel: 'Last loaded or saved',
                                             size: AppDesign.iconSize),
-                                      if (writable || preview)
+                                      if (acts || preview)
                                         Padding(padding: const EdgeInsets.symmetric(
                                                 horizontal: AppDesign.keyAir),
                                             child: Icon(preview ? Icons.chevron_right : Icons.more_horiz,

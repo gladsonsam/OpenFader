@@ -86,6 +86,9 @@ class _PageWindowShellState extends State<PageWindowShell>
   Timer? _loop;
   String _title = '';
 
+  /// Kept while the mixer is away, so no key moves.
+  Set<BarItem> _closed = const {};
+
   @override
   void initState() {
     super.initState();
@@ -235,7 +238,7 @@ class _PageWindowShellState extends State<PageWindowShell>
         BarItem.talkback,
         BarItem.monitor,
         // As in the main window.
-        ...?closedKeys(_mixer),
+        ..._closed = closedKeys(_mixer, widget.store.blockedAccess) ?? _closed,
       },
       // The main window does not know which channels are chosen here.
       sharedSettings: false,

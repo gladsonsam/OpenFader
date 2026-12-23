@@ -22,7 +22,10 @@ class _MixesDetail extends StatelessWidget {
         _LayoutSetupSection(store: store, toast: toast),
       if (store.layouts.unavailable == null || store.layouts.hasPrevious)
         _LayoutFileSection(store: store, toast: toast),
-      if (store.mixes.unavailableReason == null) _mixes(context),
+      if (store.mixes.unavailableReason == null)
+        _mixes(context)
+      else if (store.layouts.unavailable != null && !store.layouts.hasPrevious)
+        const _Note('Connect to a mixer to see its layouts.'),
     ],
   );
 

@@ -56,6 +56,9 @@ class _ChannelNamesPageState extends State<ChannelNamesPage> {
             store.canChange(target, 'color') &&
             store.colorsForChannel(target).isNotEmpty,
       );
+      final icons = targets.values.any(
+        (target) => store.canChange(target, 'icon'),
+      );
       void next(int channel) {
         final at = order.indexOf(channel) + 1;
         if (at > 0 && at < order.length) {
@@ -108,6 +111,7 @@ class _ChannelNamesPageState extends State<ChannelNamesPage> {
                       strip: strip,
                       target: target,
                       colors: colors,
+                      icons: icons,
                       focus: _nameOf(strip.channel),
                       onNext: () => next(strip.channel),
                       last: strip.channel == order.last,
@@ -131,8 +135,9 @@ class _Row extends StatefulWidget {
   final NamedStrip strip;
   final ChannelNameTarget target;
 
-  /// Whether the mixer has colors. The room is then kept in every row.
-  final bool colors, last;
+  /// Whether any strip has a color or an icon to choose. The room is then
+  /// kept in every row.
+  final bool colors, icons, last;
   final FocusNode focus;
   final VoidCallback onNext;
   const _Row({
@@ -141,6 +146,7 @@ class _Row extends StatefulWidget {
     required this.strip,
     required this.target,
     required this.colors,
+    required this.icons,
     required this.last,
     required this.focus,
     required this.onNext,
@@ -265,17 +271,20 @@ class _RowState extends State<_Row> {
             textAlign: TextAlign.center,
           ),
         ),
-        if (store.canChange(target, 'icon')) ...[
-          key(
-            'Icon',
-            iconError,
-            (context) =>
-                showChannelNameEditor(context, store, target, icons: true),
-            SizedBox.square(
-              dimension: AppDesign.space2xl,
-              child: ChannelIconArtwork(store.resolveChannelIcon(target)),
+        if (widget.icons) ...[
+          if (!store.canChange(target, 'icon'))
+            const SizedBox.square(dimension: AppDesign.touchTarget)
+          else
+            key(
+              'Icon',
+              iconError,
+              (context) =>
+                  showChannelNameEditor(context, store, target, icons: true),
+              SizedBox.square(
+                dimension: AppDesign.space2xl,
+                child: ChannelIconArtwork(store.resolveChannelIcon(target)),
+              ),
             ),
-          ),
           const SizedBox(width: AppDesign.spaceXs),
         ],
         if (widget.colors) ...[

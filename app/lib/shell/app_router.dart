@@ -662,7 +662,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     AppTab.consoleControls =>
       widget.store.engine.clientPolicy?.allowsSharedChanges == false,
     _ =>
-      closedKeys(_mixer)?.contains(switch (tab) {
+      closedKeys(_mixer, widget.store.blockedAccess)?.contains(switch (tab) {
             AppTab.fx => BarItem.effects,
             AppTab.routing => BarItem.routing,
             AppTab.scenes => BarItem.scenes,
@@ -2500,7 +2500,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Set<BarItem> _mixerLacks() {
-    final closed = closedKeys(_mixer);
+    final closed = closedKeys(_mixer, widget.store.blockedAccess);
     if (closed == null) return _absent;
     final engine = widget.store.engine;
     // The switch of the talkback is read while the mixer loads.
