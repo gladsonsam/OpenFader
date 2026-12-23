@@ -20,10 +20,11 @@ class _MixerSetupDetail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!store.mixerConnected) {
+    final kept = store.keptMixerSetup;
+    if (!store.mixerConnected && kept == null) {
       return const _Note('Connect to a mixer to view its setup.');
     }
-    final controls = store.mixerSetupControls;
+    final controls = kept?.controls ?? store.mixerSetupControls;
     final lanBlock = store.storedLan.lanUnavailable;
     final groups = <(String, String), List<DestinationControlVm>>{};
     for (final control in controls) {
@@ -35,15 +36,24 @@ class _MixerSetupDetail extends StatelessWidget {
       (groups[key] ??= []).add(control);
     }
     final actions = <String, List<SetupAction>>{};
-    for (final action in store.setup.setupActions) {
+    for (final action in _actions) {
       // Bus links keep their rows, which open the review.
       if (action.id != 'bus_link' && action.unavailable == null) {
         (actions[action.group] ??= []).add(action);
       }
     }
-    return _Sections(
+    final page = _Sections(
       children: [
-        ConsoleSections(children: [MixerIdentityRow(store: store.mixerName)]),
+        ConsoleSections(
+          children: [
+            MixerIdentityRow(
+              store: store.mixerName,
+              kept: kept == null
+                  ? null
+                  : (name: kept.name, model: kept.model, renames: kept.renames),
+            ),
+          ],
+        ),
         for (final group in groups.values) _section(context, group),
         for (final MapEntry(key: name, value: group) in actions.entries)
           _Section(
@@ -62,7 +72,7 @@ class _MixerSetupDetail extends StatelessWidget {
               ),
             ],
           ),
-        if (store.storedLan.lanOffered)
+        if (kept?.lan ?? store.storedLan.lanOffered)
           _Section(
             title: 'Network',
             children: [
@@ -75,7 +85,15 @@ class _MixerSetupDetail extends StatelessWidget {
           ),
       ],
     );
+    // As it was left, until the mixer is back.
+    return Opacity(
+      opacity: kept == null ? 1 : AppDesign.lastKnownOpacity,
+      child: page,
+    );
   }
+
+  List<SetupAction> get _actions =>
+      store.keptMixerSetup?.actions ?? store.setup.setupActions;
 
   Widget _section(BuildContext context, List<DestinationControlVm> group) {
     final head = group.first;
@@ -171,7 +189,7 @@ class _MixerSetupDetail extends StatelessWidget {
     final enabled = store.mixerSetupControlIsCurrent(control);
     final binary = _binary(control);
     final review = control.surface == 'bus_link'
-        ? store.setup.setupActions
+        ? _actions
               .where((a) => a.id == 'bus_link' && a.unavailable == null)
               .firstOrNull
         : null;
