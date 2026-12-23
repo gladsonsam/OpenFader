@@ -90,15 +90,18 @@ class WorkspaceHome extends StatelessWidget {
             ],
           ),
         );
-        final rows = (places.length / columns).ceil();
-        final free = box.maxHeight - rows * (height + gap) - gap;
+        final all = places.length + [?undo, ?notice].length;
+        double free(int tiles) =>
+            box.maxHeight - (tiles / columns).ceil() * (height + gap) - gap;
+        // What comes after the places moves them only when it needs the room.
+        final top = math.min(free(places.length) / 2, free(all));
         return SingleChildScrollView(
           primary: false,
           padding: const EdgeInsets.all(gap),
           child: phone
               ? grid
               : Padding(
-                  padding: EdgeInsets.only(top: math.max(0, free / 2)),
+                  padding: EdgeInsets.only(top: math.max(0, top)),
                   child: Align(alignment: Alignment.topCenter, child: grid),
                 ),
         );
