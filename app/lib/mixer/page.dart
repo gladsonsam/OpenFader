@@ -1,7 +1,7 @@
 import 'dart:async' show scheduleMicrotask;
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show setEquals;
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderMetaData;
 import 'package:material_ui/material_ui.dart';
@@ -651,6 +651,42 @@ class _MixerPageState extends State<MixerPage> {
     return position;
   }
 
+  ({List<String> order, int pinned, double width})? _ownPlace;
+
+  /// The channels of a musician can change at any moment. The first one on
+  /// screen that is still there stays under the finger. The start of the list
+  /// stays the start for what is [chosenHere], in the list of channels.
+  void _keepOwnPlace(
+    List<String> order,
+    int pinned,
+    double width, {
+    required bool chosenHere,
+  }) {
+    final old = _ownPlace;
+    _ownPlace = (order: order, pinned: pinned, width: width);
+    final position = _scroll.positions.singleOrNull;
+    if (old == null ||
+        old.width != width ||
+        old.pinned == pinned && listEquals(old.order, order) ||
+        position == null ||
+        !position.hasPixels ||
+        !position.hasViewportDimension ||
+        chosenHere && position.pixels <= 0) {
+      return;
+    }
+    final first = math.max(0, (position.pixels / width).floor());
+    for (var was = first; was < old.order.length; was++) {
+      final now = order.indexOf(old.order[was]);
+      if (now < 0) continue;
+      final pins = (pinned - old.pinned) * width;
+      final most = order.length * width - (position.viewportDimension - pins);
+      final next = position.pixels + (now - was) * width + pins;
+      // The list is laid out after this, so nothing is seen to move.
+      position.correctPixels(next.clamp(0.0, math.max(0.0, most)).toDouble());
+      return;
+    }
+  }
+
   // Item offsets run from the leading edge of the list in either direction.
   // Only navigation can scroll the surface. A shortcut that changes audio
   // needs the selected strip to be in view already.
@@ -1142,6 +1178,14 @@ class _MixerPageState extends State<MixerPage> {
                 (_) => _reportShown(),
               );
               final order = [for (final ch in channels) ch.key];
+              if (widget.personalMix) {
+                _keepOwnPlace(
+                  order,
+                  pinned.length,
+                  stripWidth,
+                  chosenHere: ModalRoute.of(this.context)?.isCurrent == false,
+                );
+              }
               if (editing) {
                 // A channel that was just added is not left out of sight.
                 if (controller.edit.takeAdded() case final added?) {
@@ -1330,9 +1374,18 @@ class _MixerPageState extends State<MixerPage> {
                 if (widget.personalMix) {
                   return controller.monitorOptions.isEmpty
                       ? const ConsoleStatus(label: 'No sources for this mix')
-                      : const ConsoleStatus(
+                      : ConsoleStatus(
                           label: 'No channels chosen',
                           icon: Icons.visibility_off_outlined,
+                          action: controller.store.accessLocked
+                              ? null
+                              : Builder(
+                                  builder: (anchor) => ConsoleButton(
+                                    label: 'Choose channels',
+                                    onPressed: () =>
+                                        showMonitorChannels(anchor, controller),
+                                  ),
+                                ),
                         );
                 }
                 if (editing ||
@@ -1496,7 +1549,7 @@ class _MixerPageState extends State<MixerPage> {
                               scrollDirection: Axis.horizontal,
                               itemExtent: stripWidth,
                               itemCount: channels.length,
-                              findChildIndexCallback: !editing
+                              findChildIndexCallback: !editing && !widget.personalMix
                                   ? null
                                   : (key) {
                                       final index = key is ValueKey<String>
