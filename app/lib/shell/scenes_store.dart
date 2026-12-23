@@ -17,7 +17,6 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   }
 
   String? _show;
-  bool _newShow = false;
   bool _busy = false;
   int _runId = 0;
   int _surfaceRevision = 0;
@@ -32,7 +31,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
 
   Object get _mixer => (engine.session, engine.syncEpoch, engine.driver,
       engine.clientId, app.controlAccessEpoch);
-  Object get _context => (engine.session, _show, _newShow);
+  Object get _context => (engine.session, _show);
   bool get _canRun => !isDisposed && !_busy && !nativeBusy && online && app.libraryWritable;
 
   @override
@@ -426,11 +425,9 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   }
 
   @override
-  String? get show => _newShow
-      ? null
-      : engine.shows.containsKey(_show)
-          ? _show
-          : engine.shows.keys.firstOrNull;
+  String? get show => engine.shows.containsKey(_show)
+      ? _show
+      : engine.shows.keys.firstOrNull;
 
   // Each shows event already includes all scene names. Switching between
   // these lists neither queries the mixer nor grants permission to recall.
@@ -556,15 +553,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
         !engine.shows.containsKey(show)) {
       return;
     }
-    _newShow = false;
     _show = show;
-    notifyListeners();
-  }
-
-  @override
-  void beginShow() {
-    if (isDisposed || _busy) return;
-    _newShow = true;
     notifyListeners();
   }
 
@@ -573,13 +562,11 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
       engine.shows[inShow]?.contains(name) ?? false;
 
   @override
-  void captureShow(String name) {
+  void captureShow(String name, {required String inShow}) {
     name = name.trim();
-    if (!_canRun || name.isEmpty) return;
-    final selected = show ?? name;
-    _newShow = false;
-    _show = selected;
-    unawaited(_mutate(LocalLibraryAction.capture(selected, name)));
+    if (!_canRun || name.isEmpty || inShow.isEmpty) return;
+    _show = inShow;
+    unawaited(_mutate(LocalLibraryAction.capture(inShow, name)));
   }
 
   @override

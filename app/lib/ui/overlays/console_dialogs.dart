@@ -631,8 +631,10 @@ Future<String?> showConsoleNameDialog(
   String? fieldLabel,
   int? maxLength,
   Iterable<String> taken = const [],
+  bool typeOver = false,
 }) => showConsoleTextInput(
   context,
+  typeOver: typeOver,
   title: title,
   confirmLabel: confirmLabel,
   initialValue: initialValue,
@@ -648,7 +650,8 @@ Future<String?> showConsoleNameDialog(
 );
 
 /// Returns the raw entered text; callers parse and apply it. A non-null
-/// [validate] result is shown inline and keeps the dialog open.
+/// [validate] result is shown inline and keeps the dialog open. With
+/// [typeOver] the first letter replaces [initialValue].
 Future<String?> showConsoleTextInput(
   BuildContext context, {
   required String title,
@@ -659,6 +662,7 @@ Future<String?> showConsoleTextInput(
   TextInputType? keyboardType,
   int? maxLength,
   String? Function(String value)? validate,
+  bool typeOver = false,
 }) => showConsoleDialog<String>(
   context,
   builder: (context) => _TextInputDialog(
@@ -670,6 +674,7 @@ Future<String?> showConsoleTextInput(
     keyboardType: keyboardType,
     maxLength: maxLength,
     validate: validate,
+    typeOver: typeOver,
   ),
 );
 
@@ -679,6 +684,7 @@ class _TextInputDialog extends StatefulWidget {
   final TextInputType? keyboardType;
   final int? maxLength;
   final String? Function(String value)? validate;
+  final bool typeOver;
   const _TextInputDialog({
     required this.title,
     required this.confirmLabel,
@@ -688,6 +694,7 @@ class _TextInputDialog extends StatefulWidget {
     this.keyboardType,
     this.maxLength,
     this.validate,
+    required this.typeOver,
   });
 
   @override
@@ -697,6 +704,17 @@ class _TextInputDialog extends StatefulWidget {
 class _TextInputDialogState extends State<_TextInputDialog> {
   late final controller = TextEditingController(text: widget.initialValue);
   String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.typeOver) {
+      controller.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: controller.text.length,
+      );
+    }
+  }
 
   @override
   void dispose() {

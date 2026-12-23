@@ -46,7 +46,13 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
       ('Earlier layouts', 'backup history restore'),
       ('Local mixes', 'import export saved offline'),
       ('Back up changes automatically', 'backup'),
-      ('Backups', 'export import mix'),
+    ],
+  ),
+  (
+    SettingsSection.backup,
+    [
+      ('Export backup', 'save file copy shows scenes layouts presets mixes'),
+      ('Import backup', 'restore add file open'),
     ],
   ),
   (
@@ -130,7 +136,8 @@ List<_Found> _findSettings(
   const withFiles = {
     'Local mixes',
     'Back up changes automatically',
-    'Backups',
+    'Export backup',
+    'Import backup',
     'App storage',
     'Clear cache',
     'Delete local mixes',

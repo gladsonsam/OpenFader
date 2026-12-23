@@ -82,7 +82,7 @@ class _MixesDetail extends StatelessWidget {
         ],
       ),
       _Section(
-        title: 'Backups',
+        title: 'Automatic backup',
         children: [
           _PrefRow(
             label: 'Back up changes automatically',
@@ -109,39 +109,52 @@ class _MixesDetail extends StatelessWidget {
                   : 'Saved on this device',
             ),
           ),
-          _Keys(
-            children: [
-              _ActionRow(
-                label: 'Export backup',
-                desc: _listed(store.backupParts),
-                icon: Icons.download_outlined,
-                onTap: () async {
-                  await store.exportBackup();
-                  toast('Backup exported');
-                },
-              ),
-              _ActionRow(
-                label: 'Import backup',
-                icon: Icons.upload_outlined,
-                onTap: () async {
-                  final file = await store.pickBackup();
-                  if (file == null || !context.mounted) return;
-                  if (file.parts.isEmpty) return toast('This backup is empty');
-                  final parts = await showConsoleDialog<Set<BackupPart>>(
-                    context,
-                    builder: (_) => _BackupParts(store: store, file: file),
-                  );
-                  if (parts == null) return;
-                  await store.addBackup(file, parts);
-                  toast('${_listed(parts)} added');
-                },
-              ),
-            ],
-          ),
         ],
       ),
     ];
   }
+}
+
+/// Everything of this device in one file, to keep or to take elsewhere.
+class _BackupDetail extends StatelessWidget {
+  final SettingsStore store;
+  final void Function(String) toast;
+  const _BackupDetail({required this.store, required this.toast});
+
+  @override
+  Widget build(BuildContext context) => _Sections(
+    children: [
+      _Keys(
+        children: [
+          _ActionRow(
+            label: 'Export backup',
+            desc: _listed(store.backupParts),
+            icon: Icons.download_outlined,
+            onTap: () async {
+              await store.exportBackup();
+              toast('Backup exported');
+            },
+          ),
+          _ActionRow(
+            label: 'Import backup',
+            icon: Icons.upload_outlined,
+            onTap: () async {
+              final file = await store.pickBackup();
+              if (file == null || !context.mounted) return;
+              if (file.parts.isEmpty) return toast('This backup is empty');
+              final parts = await showConsoleDialog<Set<BackupPart>>(
+                context,
+                builder: (_) => _BackupParts(store: store, file: file),
+              );
+              if (parts == null) return;
+              await store.addBackup(file, parts);
+              toast('${_listed(parts)} added');
+            },
+          ),
+        ],
+      ),
+    ],
+  );
 }
 
 /// The names of [parts] as one line.

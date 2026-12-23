@@ -47,7 +47,7 @@ If your mixer does not show up, use **Connect by address**. The mixer shows its 
 1. Tap **Add mixer**.
 2. Enter the **Address**. A join link works too.
 3. Choose the **Type**, or leave it on **Automatic**.
-4. Tap **Add mixer**.
+4. Tap **Connect**.
 
 ![The Add mixer window](/screenshots/ipad-2026-11-07/connect-add-detail.png)
 
