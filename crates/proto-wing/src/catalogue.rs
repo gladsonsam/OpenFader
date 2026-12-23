@@ -1,5 +1,6 @@
 //! Static capabilities, engineering ranges and native color identities.
-use crate::{filters, inserts, sends, sidechain, source};
+use crate::{filters, inserts, sends, sidechain, source, WingDriver};
+use openfader_core::{StripId, StripKind};
 const CAPABILITIES: &[&str] = &[
     "_mg1",
     "_mg2",
@@ -321,6 +322,30 @@ pub(crate) fn capabilities_for(firmware: &str) -> &'static [&'static str] {
         capabilities()
     } else {
         capabilities_without_legacy_dynamics_selectors()
+    }
+}
+
+impl WingDriver {
+    /// Firmware 3.0 has a fixed compressor on the aux strips, with settings of
+    /// its own. Later firmware lets them load the same models as a channel.
+    pub fn extra_param_strips(&self, param: &str) -> Vec<StripId> {
+        let compressor = param == crate::mapping::COMP_LOADED
+            || param.starts_with("comp_") && !matches!(param, "comp_on" | "comp_mode");
+        let link = self.link.read().unwrap();
+        if !compressor
+            || !link
+                .as_ref()
+                .is_some_and(|link| !has_legacy_dynamics_selectors(&link.info.firmware))
+        {
+            return Vec::new();
+        }
+        crate::mapping::TOPOLOGY
+            .iter()
+            .filter(|family| family.kind == StripKind::Ret)
+            .flat_map(|family| family.first..family.first + family.count)
+            .map(|strip| StripId(strip as u16))
+            .filter(|strip| crate::mapping::mapping(*strip, param).is_ok())
+            .collect()
     }
 }
 

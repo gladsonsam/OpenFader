@@ -287,7 +287,6 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
     let (r, kind) = root(strip)?;
     let input = matches!(kind, StripKind::In | StripKind::Ret);
     let dsp = kind != StripKind::Dca;
-    let comp = dsp && kind != StripKind::Ret;
     if kind == StripKind::In {
         if let Some(mapping) = crate::filters::mapping(&r, param) {
             return Ok(mapping);
@@ -326,14 +325,14 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
         "hpf_on" if kind == StripKind::In => ("flt/lc".into(), WireKind::Bool),
         "hpf_freq" if kind == StripKind::In => ("flt/lcf".into(), WireKind::Float(20., 2000.)),
         "gate_mode" if kind == StripKind::In => ("gate/mdl".into(), WireKind::Enum(GATE_MODELS)),
-        "comp_mode" if comp => ("dyn/mdl".into(), WireKind::Enum(COMP_MODELS)),
+        "comp_mode" if dsp => ("dyn/mdl".into(), WireKind::Enum(COMP_MODELS)),
         GATE_LOADED if kind == StripKind::In => ("gate/mdl".into(), WireKind::Model("GATE")),
-        COMP_LOADED if comp => ("dyn/mdl".into(), WireKind::Model("COMP")),
+        COMP_LOADED if dsp => ("dyn/mdl".into(), WireKind::Model("COMP")),
         "eq_mode" if dsp => ("eq/mdl".into(), WireKind::Enum(EQ_MODELS)),
         "eq_on" if dsp => ("eq/on".into(), WireKind::Bool),
         "gate_on" if kind == StripKind::In => ("gate/on".into(), WireKind::Bool),
         "comp_on" if dsp => ("dyn/on".into(), WireKind::Bool),
-        "comp_mix" if comp => ("dyn/mix".into(), WireKind::Float(0., 100.)),
+        "comp_mix" if dsp => ("dyn/mix".into(), WireKind::Float(0., 100.)),
         "delay_on" if dsp => {
             return Ok(Mapping {
                 path: crate::delay::path(strip, "on")?,
@@ -348,7 +347,7 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
                 model: None,
             })
         }
-        "comp_makeup" if comp => ("dyn/gain".into(), WireKind::Float(-6., 12.)),
+        "comp_makeup" if dsp => ("dyn/gain".into(), WireKind::Float(-6., 12.)),
         _ if param.starts_with("send") => {
             let (n, leaf) = param[4..]
                 .split_once('_')
@@ -437,7 +436,7 @@ pub fn mapping(strip: StripId, param: &str) -> anyhow::Result<Mapping> {
             model = Some(("gate", "GATE"));
             (format!("gate/{leaf}"), wire)
         }
-        _ if param.starts_with("comp_") && comp => {
+        _ if param.starts_with("comp_") && dsp => {
             let (leaf, wire) = match &param[5..] {
                 "thr" => ("thr", WireKind::Float(-60., 0.)),
                 "ratio" => ("ratio", WireKind::Ratio),

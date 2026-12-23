@@ -2,7 +2,7 @@
 //! and a filter. Only channels have a gate. Channels listen to channels, all
 //! others to buses, mains, matrices and aux strips.
 use crate::{
-    mapping::{Mapping, WireKind, COMP_LOADED, GATE_LOADED, OUTPUTS},
+    mapping::{Mapping, WireKind, COMP_LOADED, GATE_LOADED},
     presentation::{choice, COMP},
 };
 use openfader_core::{params::*, StripKind};
@@ -16,7 +16,8 @@ const TYPE_CHOICES: &[ParamChoice] = &[
     choice(3., "Band-pass"),
     choice(4., "Notch"),
 ];
-/// The same number always means the same tap or source, whatever the strip.
+/// The same number always means the same source. The number of a tap also tells
+/// whether it is one of a channel, and with it which sources there are.
 const CHANNEL_TAPS: &[(&str, f32)] = &[
     ("IN", 0.),
     ("FILT", 1.),
@@ -30,8 +31,8 @@ const CHANNEL_TAPS: &[(&str, f32)] = &[
 const OUTPUT_TAPS: &[(&str, f32)] = &[
     ("BUS", 8.),
     ("DYN", 9.),
-    ("PFL", 5.),
-    ("AFL", 6.),
+    ("PFL", 12.),
+    ("AFL", 13.),
     ("EQ", 10.),
     ("INS2", 11.),
 ];
@@ -50,8 +51,8 @@ const OUTPUT_TAP_CHOICES: &[ParamChoice] = &[
     choice(9., "Dynamics"),
     choice(10., "EQ"),
     choice(11., "Post insert"),
-    choice(5., "Pre-fader"),
-    choice(6., "Post-fader"),
+    choice(12., "Pre-fader"),
+    choice(13., "Post-fader"),
 ];
 pub const MAX_CHANNEL_SOURCE: f32 = 40.;
 pub const MAX_SOURCE: f32 = 76.;
@@ -125,7 +126,7 @@ pub fn filter_block(param: &str) -> Option<&'static str> {
 pub fn mapping(root: &str, kind: StripKind, param: &str) -> Option<Mapping> {
     let (gate, leaf) = split(param)?;
     let channel = kind == StripKind::In;
-    if !channel && (gate || !OUTPUTS.contains(&kind)) {
+    if kind == StripKind::Dca || !channel && gate {
         return None;
     }
     let (leaf, wire) = match leaf {
@@ -193,7 +194,7 @@ pub const DEFS: &[ParamDef] = &[
         "Compressor key tap",
         ParamKind::Enum,
         COMP,
-        (0., 11., 0.),
+        (0., 13., 0.),
     ),
     def(
         "comp_filter_q",
@@ -220,10 +221,11 @@ const fn row(
         curve: None,
     }
 }
-const fn bands(value: f32) -> Option<ParamCondition> {
-    Some(ParamCondition::Equals {
-        id: "wing:eq_bands",
-        value,
+const fn taps(min: f32, max: f32) -> Option<ParamCondition> {
+    Some(ParamCondition::Range {
+        id: "comp_key_tap",
+        min,
+        max,
     })
 }
 /// The combined model has no key filter. It is the last of the old selector
@@ -261,11 +263,15 @@ pub fn presentations() -> Vec<ParamPresentation> {
     let mut rows = vec![
         row("gate_key_src", None, channels, false),
         row("gate_key_tap", None, CHANNEL_TAP_CHOICES, false),
-        // Channels have six EQ bands and outputs have eight.
-        row("comp_key_src", bands(6.), channels, false),
-        row("comp_key_src", bands(8.), &output_sources().choices, false),
-        row("comp_key_tap", bands(6.), CHANNEL_TAP_CHOICES, false),
-        row("comp_key_tap", bands(8.), OUTPUT_TAP_CHOICES, false),
+        row("comp_key_src", taps(0., 7.), channels, false),
+        row(
+            "comp_key_src",
+            taps(8., 13.),
+            &output_sources().choices,
+            false,
+        ),
+        row("comp_key_tap", taps(0., 7.), CHANNEL_TAP_CHOICES, false),
+        row("comp_key_tap", taps(8., 13.), OUTPUT_TAP_CHOICES, false),
     ];
     for (ids, when) in [
         (

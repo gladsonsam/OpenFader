@@ -47,6 +47,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn param_read_only(&self, param: &str) -> bool {
         matches!(param, "wing:input_mode" | "wing:source_mode_writable" | "wing:delay_state" | "source" | "wing:eq_bands" | openfader_proto_wing::mapping::GATE_LOADED | openfader_proto_wing::mapping::COMP_LOADED | "eq2_type" | "eq3_type" | "eq4_type" | "eq5_type" | "eq7_type")
     }
+    fn extra_param_strips(&self, id: &str) -> Vec<StripId> { Self::extra_param_strips(self, id) }
     fn scope_restrictions(&self) -> Vec<(&'static str, &'static [StripKind])> { Self::param_scopes() }
 
     // ---- Parameter reads and writes ----
