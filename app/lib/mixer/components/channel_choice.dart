@@ -211,9 +211,11 @@ class ChoiceBar extends StatelessWidget {
     if (side) {
       return Container(
         color: p.panel,
-        padding: const EdgeInsets.all(AppDesign.spaceXs),
+        // Four rows of keys fill the height of the toolbar below.
+        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
           spacing: AppDesign.spaceXs,
           children: [
             for (var i = 0; i < keys.length; i += 2)

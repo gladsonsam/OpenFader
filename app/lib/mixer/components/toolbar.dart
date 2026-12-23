@@ -69,6 +69,10 @@ class MixerToolbar extends StatelessWidget {
   Widget _side(BuildContext context) {
     Widget pair(Widget a, Widget b) =>
         Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [a, b]);
+    final page = switch (_page(named: true)) {
+      final page? => SizedBox(height: AppDesign.touchTarget, child: page),
+      null => null,
+    };
     return Padding(
       padding: const EdgeInsets.all(AppDesign.spaceXs),
       child: Column(
@@ -87,10 +91,13 @@ class MixerToolbar extends StatelessWidget {
           // The open page and the value in use, in one panel.
           ConsoleSections(
             children: [
-              if (_page(named: true) case final page?)
-                SizedBox(height: AppDesign.touchTarget, child: page),
+              ?page,
               Container(
-                height: AppDesign.touchTarget,
+                // As tall with one page as with many, so that the keys of an
+                // edit fit over it and nothing below has two places.
+                height: page == null
+                    ? AppDesign.touchTarget * 2 + 1
+                    : AppDesign.touchTarget,
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppDesign.spaceSm,
                 ),
