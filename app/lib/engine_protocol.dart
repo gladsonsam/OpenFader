@@ -142,6 +142,10 @@ class Cmds {
   /// then. Everything else still arrives.
   static String quiet(bool on) => '{"cmd":"hello","quiet":$on}';
 
+  /// Whether this device shows an analyzer now. The host sends it no spectrum
+  /// otherwise.
+  static String spectrum(bool on) => '{"cmd":"hello","spectrum":$on}';
+
   /// Ask for all outputs again. The host sends only changes otherwise.
   static String wholeDestinations() =>
       '{"cmd":"hello","destination_changes":true}';

@@ -84,7 +84,7 @@ use cache::*;
 use discovery::{device_row, push_row};
 pub use discovery::{DeviceScanner, RealScanner};
 use library_status::*;
-use mailbox::{rt_slot_key, ClientEntry, RtSlots};
+use mailbox::{rt_slot_key, ClientEntry, RtSlot, RtSlots};
 pub use mailbox::{ClientHandle, ClientMailbox};
 pub use models::{
     check_filename, now_unix, param_scope_group, validate_scene_n, EngineConfig, LinkState,

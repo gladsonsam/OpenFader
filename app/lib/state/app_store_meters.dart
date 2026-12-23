@@ -4,8 +4,8 @@ part of 'app_store.dart';
 // This contract exposes only state and hooks needed by other responsibilities.
 // Private access stays inside the AppStore library; screens use store contracts.
 abstract interface class _AppStoreMetersContract {
-  ValueNotifier<List<double>> get _spectrum;
-  ValueNotifier<AudioSpectrumFrame?> get _audioSpectrum;
+  _SpectrumNote<List<double>> get _spectrum;
+  _SpectrumNote<AudioSpectrumFrame?> get _audioSpectrum;
   void _clearAudioSpectrumPeaks();
   void _syncMeters(double nowMs);
   void _emptyMeters();
@@ -29,6 +29,14 @@ void _setMeterLevel(ValueNotifier<double> notifier, double value) {
   if (value.isNaN && notifier.value.isNaN) return;
   notifier.value = value;
 }
+
+class _SpectrumNote<T> extends ValueNotifier<T> {
+  _SpectrumNote(super.value);
+
+  /// Whether an open page draws it.
+  bool get shown => hasListeners;
+}
+
 typedef _SpectrumReceipt = ({
   int request, int access, int epoch, int target,
   List<int> sources, bool? priority, String position,
@@ -70,10 +78,10 @@ mixin _AppStoreMeters on _AppStoreContext {
   @override
   final ValueNotifier<double> _levelDb = ValueNotifier(double.nan);
   @override
-  final ValueNotifier<List<double>> _spectrum = ValueNotifier(const []);
+  final _SpectrumNote<List<double>> _spectrum = _SpectrumNote(const []);
   List<double>? _lastSyntheticBins;
   @override
-  final ValueNotifier<AudioSpectrumFrame?> _audioSpectrum = ValueNotifier(null);
+  final _SpectrumNote<AudioSpectrumFrame?> _audioSpectrum = _SpectrumNote(null);
   final ValueNotifier<AudioSpectrumPeaks> _audioSpectrumPeaks = ValueNotifier(
     const AudioSpectrumPeaks.empty(),
   );
