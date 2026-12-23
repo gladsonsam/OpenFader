@@ -15,6 +15,8 @@ pub const MODE: &str = "wing:source_mode";
 pub const WRITABLE: &str = "wing:source_mode_writable";
 pub const EFFECTIVE: &str = "wing:input_mode";
 pub const AUTO: &str = "wing:source_auto";
+/// The strip shows the name, icon and color of its source.
+pub const LINK: &str = "wing:source_link";
 pub const BALANCE: &str = "wing:input_balance";
 pub const WIDTH: &str = "wing:width";
 pub const NAME: &str = "wing:source_name";
@@ -26,7 +28,7 @@ pub const MUTE: &str = "wing:source_mute";
 fn label(param: &str) -> Option<(&'static str, WireKind)> {
     Some(match param {
         NAME => ("name", WireKind::Text(16)),
-        COLOR => ("col", WireKind::Int(1, 18)),
+        COLOR => ("col", WireKind::Color),
         MUTE => ("mute", WireKind::Bool),
         _ => return None,
     })
@@ -250,6 +252,15 @@ pub const DEFS: &[ParamDef] = &[
     def(
         AUTO,
         "Automatic alternate source",
+        ParamKind::Bool,
+        0.,
+        1.,
+        "",
+        SCOPES_INPUT_AUX,
+    ),
+    def(
+        LINK,
+        "Follow source name",
         ParamKind::Bool,
         0.,
         1.,

@@ -435,8 +435,6 @@ class WingProviderPolicy extends MixerProviderPolicy {
   @override
   bool get meterSpectrumTarget => true;
   @override
-  int get legacyAuxCount => 16;
-  @override
   bool get hpfInResponse => false;
   static const _sourceCodes = ['M', 'ST', 'M/S'];
   static const _delayCodes = ['M', 'FT', 'MS', 'SMP'];

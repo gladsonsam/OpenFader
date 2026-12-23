@@ -11,27 +11,33 @@ pub struct ModelFacts {
     pub local_inputs: u8,
     /// Line inputs in the `AUX` source group.
     pub aux_inputs: u8,
+    /// Line outputs in the `AUX` output group.
+    pub aux_outputs: u8,
 }
 
 static WING: ModelFacts = ModelFacts {
     name: "WING",
     local_inputs: 8,
     aux_inputs: 8,
+    aux_outputs: 8,
 };
 static WING_BK: ModelFacts = ModelFacts {
     name: "WING Black",
     local_inputs: 8,
     aux_inputs: 8,
+    aux_outputs: 8,
 };
 static COMPACT: ModelFacts = ModelFacts {
     name: "WING Compact",
     local_inputs: 24,
     aux_inputs: 0,
+    aux_outputs: 0,
 };
 static RACK: ModelFacts = ModelFacts {
     name: "WING Rack",
     local_inputs: 24,
     aux_inputs: 0,
+    aux_outputs: 0,
 };
 
 /// Facts for the model string in an identity reply. An unknown model has none,
@@ -53,6 +59,14 @@ impl ModelFacts {
         match group {
             "LCL" => self.local_inputs,
             "AUX" => self.aux_inputs,
+            _ => shared,
+        }
+    }
+
+    /// Outputs of an output group.
+    pub(crate) fn outputs(&self, group: &str, shared: u8) -> u8 {
+        match group {
+            "AUX" => self.aux_outputs,
             _ => shared,
         }
     }

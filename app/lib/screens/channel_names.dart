@@ -210,8 +210,13 @@ class _RowState extends State<_Row> {
     final target = _editing;
     _editing = null;
     if (target == null || _text.text == target.name) return;
+    final followed = widget.store.followsSourceName(target) == true;
     final error = await widget.store.renameChannel(target, _text.text);
-    if (quiet || !mounted || error == null) return;
+    if (quiet || !mounted) return;
+    if (error == null) {
+      if (followed) showSourceNameEnded(context, widget.store, target);
+      return;
+    }
     if (_editing == null) _showCurrent();
     _say(error);
   }
@@ -225,9 +230,7 @@ class _RowState extends State<_Row> {
     final nameError = store.nameEditError(target);
     final iconError = store.iconEditError(target);
     final choices = store.colorsForChannel(target);
-    final colorError =
-        store.colorEditError(target) ??
-        (choices.isEmpty ? 'This strip has no colors.' : null);
+    final colorError = store.colorEditError(target);
     final color = choices
         .where((c) => c.value == store.colorForChannel(target))
         .firstOrNull;
@@ -270,15 +273,19 @@ class _RowState extends State<_Row> {
         ),
         const SizedBox(width: AppDesign.spaceXs),
         if (widget.colors) ...[
-          key(
-            'Color',
-            colorError,
-            (context) =>
-                showChannelNameEditor(context, store, target, colors: true),
-            color == null
-                ? Icon(Icons.palette_outlined, color: p.mutedText)
-                : ChannelColorChip(color, size: AppDesign.space2xl),
-          ),
+          if (choices.isEmpty)
+            // Keeps the names in one column.
+            const SizedBox.square(dimension: AppDesign.touchTarget)
+          else
+            key(
+              'Color',
+              colorError,
+              (context) =>
+                  showChannelNameEditor(context, store, target, colors: true),
+              color == null
+                  ? Icon(Icons.palette_outlined, color: p.mutedText)
+                  : ChannelColorChip(color, size: AppDesign.space2xl),
+            ),
           const SizedBox(width: AppDesign.spaceXs),
         ],
         Expanded(

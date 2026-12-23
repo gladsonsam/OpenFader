@@ -568,7 +568,8 @@ class _ChooseTileState extends State<_ChooseTile> {
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(labelText: 'Button name', counterText: ''),
               ),
-              LayerStepEditor(
+              if (widget.catalog.inspectActions != null || steps.isNotEmpty)
+                LayerStepEditor(
                 main: widget.catalog.mixes['main']?.name ?? 'Main',
                 menu: menu,
                 steps: steps,

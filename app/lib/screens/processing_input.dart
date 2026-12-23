@@ -618,6 +618,10 @@ class _InputTab extends StatelessWidget {
             onTap: () => store.setSourceMuted(socket, socket.muted != true),
           ),
         ],
+        if (store.paramApplies('provider:source_link')) ...[
+          const SizedBox(height: AppDesign.spaceSm),
+          onOffRow('provider:source_link', 'Follow source name'),
+        ],
         if (store.paramApplies('provider:source_auto')) ...[
           const SizedBox(height: 8),
           onOffRow('provider:source_auto', 'Auto alternate source'),

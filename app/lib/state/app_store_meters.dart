@@ -96,7 +96,6 @@ mixin _AppStoreMeters on _AppStoreContext {
       _setMeterLevel(_meters[i], lv);
       final ch = engine.strips[i].ch;
       final tap = _taps.putIfAbsent(ch, () => BridgeTap());
-      final db = _linToDb(lv);
       if (lv.isNaN) {
         _setMeterLevel(tap.db, double.nan);
         _setMeterLevel(tap.peakDb, double.nan);
@@ -104,6 +103,11 @@ mixin _AppStoreMeters on _AppStoreContext {
         _peakAtMs.remove(ch);
         continue;
       }
+      // Below the scale every level looks the same, so noise there must not
+      // paint the ladders again.
+      final db = lv > 0
+          ? math.max(bridgeFloorDb, _linToDb(lv))
+          : double.negativeInfinity;
       _setMeterLevel(tap.db, db);
       final prevPeak = tap.peakDb.value;
       if (!prevPeak.isFinite || db > prevPeak) {
@@ -111,7 +115,8 @@ mixin _AppStoreMeters on _AppStoreContext {
         _peakAtMs[ch] = nowMs;
       } else if (nowMs - (_peakAtMs[ch] ?? nowMs) > 1200) {
         // ~12 dB/s peak fall after a 1.2 s hold.
-        tap.peakDb.value = prevPeak - 1.0;
+        tap.peakDb.value =
+            math.max(prevPeak - 1.0, math.max(db, bridgeFloorDb));
       }
       tap.clip.value = db.isFinite && db >= -0.5;
     }
@@ -258,28 +263,8 @@ mixin _AppStoreMeters on _AppStoreContext {
   @override
   bool get demo => _demo;
 
-  int _measuredStrips = 0;
-
-  /// Some mixers send no level for a DCA, which has no signal of its own.
-  bool _measured(int index, Strip strip) =>
-      index < _measuredStrips ||
-      _measuredStrips == 0 ||
-      engine.outputMeterTargets.contains(strip.key) ||
-      !engine.topology.any(
-        (family) =>
-            family['kind'] == 'dca' &&
-            strip.ch >= (family['first'] as num) &&
-            strip.ch < (family['first'] as num) + (family['count'] as num),
-      );
-
   @override
   List<BridgeGroup> get groups {
-    final measured = engine.meters.length;
-    // Without a stream for a moment the page stays as it is.
-    if (measured != 0 && measured != _measuredStrips) {
-      _measuredStrips = measured;
-      _groupsCache = null;
-    }
     final cached = _groupsCache;
     if (cached != null) return cached;
     BridgeLadder ladder(Strip strip) {
@@ -306,8 +291,9 @@ mixin _AppStoreMeters on _AppStoreContext {
               key: 'in',
               title: 'Channels',
               ladders: [
-                for (final (i, s) in engine.strips.indexed)
-                  if (engine.hasConnector(s.ch) && _measured(i, s)) ladder(s),
+                for (final s in engine.strips)
+                  if (engine.hasConnector(s.ch) && engine.hasMeter(s.ch))
+                    ladder(s),
               ],
             ),
           ]);

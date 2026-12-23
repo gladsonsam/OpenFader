@@ -190,7 +190,9 @@ impl Engine {
                 continue;
             };
             for id in &caps {
-                if !is_priority_id(id) {
+                if !is_priority_id(id)
+                    || provider.param_loads_later(id) && vis.first() != Some(&ch)
+                {
                     continue;
                 }
                 let scoped = reg
@@ -321,7 +323,7 @@ pub(super) fn is_core_id(id: &str, first: bool) -> bool {
 pub(super) fn safe_order_key(id: &str) -> (u8, u8, &str) {
     let lane = if matches!(
         id,
-        "source_a" | "source_b" | "source_select" | "wing:source_mode"
+        "source_a" | "source_b" | "source_select" | "wing:source_mode" | "wing:source_link"
     ) {
         1u8
     } else if [
@@ -341,9 +343,9 @@ pub(super) fn safe_order_key(id: &str) -> (u8, u8, &str) {
     } else if id.starts_with("hpf") || id.starts_with("wing:hcf_") || id.starts_with("wing:filter_")
     {
         3
-    } else if id.starts_with("gate_") {
+    } else if id.starts_with("gate_") || id == "wing:gate_model" {
         4
-    } else if id.starts_with("comp_") {
+    } else if id.starts_with("comp_") || id == "wing:comp_model" {
         5
     } else if id == "eq_on" || id.starts_with("eq") {
         6
@@ -355,7 +357,7 @@ pub(super) fn safe_order_key(id: &str) -> (u8, u8, &str) {
         9
     };
     let priority = match id {
-        "gate_mode" | "comp_mode" | "eq_mode" | "wing:delay_unit" | "wing:filter_model" => 0,
+        "gate_mode" | "comp_mode" | "eq_mode" | "wing:gate_model" | "wing:comp_model" | "wing:delay_unit" | "wing:filter_model" => 0,
         "delay_on" | "hpf_on" | "wing:hcf_on" | "wing:filter_on" | "wing:source_mode" => 2,
         // A subgroup switch needs its send tap set first.
         _ if id.ends_with("_grpon") => 2,

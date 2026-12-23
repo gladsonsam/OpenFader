@@ -14,21 +14,25 @@ pub mod filters;
 pub mod fx;
 pub mod groups;
 mod inserts;
+mod key_listen;
 mod lifecycle;
 pub mod mapping;
 pub mod models;
 pub mod native;
+pub mod outputs;
 mod presentation;
 mod processors;
 mod routing;
 pub mod sends;
 mod shared_reads;
 mod show_library;
+mod sidechain;
 pub mod soundcheck;
 pub mod source;
 pub(crate) use catalogue::capabilities;
 pub use processors::validate_complete_native_processor_snapshot;
-pub use routing::ROUTING_GROUPS;
+pub use routing::{side_names, ROUTING_GROUPS};
+pub use sidechain::{listen as key_listen_of, loads_later};
 
 use lifecycle::Link;
 use openfader_core::ParamUpdate;
@@ -44,10 +48,11 @@ pub struct WingDriver {
     generation: AtomicU64,
     native_revision: AtomicU64,
     show_library: Mutex<show_library::State>,
-    color_domains: Mutex<std::collections::HashMap<String, (i32, i32)>>,
     lifecycle: tokio::sync::Mutex<()>,
     shared_reads: shared_reads::SharedReads,
     changes: changes::Changes,
+    outputs: outputs::Outputs,
+    key_listen: key_listen::KeyListen,
     /// Held alone by a change that other strips depend on, and shared by the
     /// plain settings, which only exclude others on the same strip.
     writes: tokio::sync::RwLock<()>,
@@ -67,10 +72,11 @@ impl WingDriver {
             generation: AtomicU64::new(0),
             native_revision: AtomicU64::new(0),
             show_library: Mutex::new(show_library::State::default()),
-            color_domains: Mutex::new(std::collections::HashMap::new()),
             lifecycle: tokio::sync::Mutex::new(()),
             shared_reads: Default::default(),
             changes: Default::default(),
+            outputs: Default::default(),
+            key_listen: Default::default(),
             writes: tokio::sync::RwLock::new(()),
             strip_writes: (0..mapping::STRIPS).map(|_| Default::default()).collect(),
             updates: broadcast::channel(2048).0,
@@ -82,12 +88,10 @@ impl WingDriver {
         link.as_ref()
             .is_some_and(|link| catalogue::has_legacy_dynamics_selectors(&link.info.firmware))
     }
-    /// Advance the native barrier under the cache lock and drop cached proof.
+    /// What was proven about the mixer before this no longer holds.
     pub(crate) fn invalidate_native(&self) {
-        let mut cache = self.color_domains.lock().unwrap();
         self.native_revision
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        cache.clear();
     }
     pub fn param_scopes() -> Vec<(&'static str, &'static [openfader_core::StripKind])> {
         presentation::scopes()

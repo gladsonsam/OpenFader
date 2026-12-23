@@ -77,6 +77,9 @@ class MixerChannel {
   final double fader, pan;
   final bool muted, solo, selected, master;
   final ValueListenable<double> meter;
+
+  /// The mixer reports a level for this strip.
+  final bool metered;
   final ValueListenable<MeterReduction?>? reduction;
   final Map<String, Object> params;
 
@@ -104,6 +107,7 @@ class MixerChannel {
     required this.selected,
     required this.master,
     required this.meter,
+    this.metered = true,
     this.reduction,
     required this.params,
     this.eqStrip,
@@ -755,13 +759,17 @@ class MixerController extends ChangeNotifier {
         (family['first'] as num).toInt() +
         (int.tryParse(range?.group(1) ?? '') ?? 1);
     if (family['kind'] == 'in') return '$index';
+    final single = family['count'] == 1;
+    final prefix = '${family['name_prefix'] ?? ''}'.trim();
     return switch (family['key']) {
-      'aux' => 'AUX',
+      'aux' => single ? 'AUX' : 'AUX $index',
       'fxret' => 'FX $index',
       'fxsnd' => 'FX $index',
       'bus' => 'BUS $index',
       'dca' => 'DCA $index',
-      _ => '${range == null ? label : label.substring(0, range.start)} $index',
+      _ when single => label,
+      _ when range != null => '${label.substring(0, range.start)} $index',
+      _ => '${prefix.isEmpty ? label : prefix} $index',
     };
   }
 
@@ -816,6 +824,7 @@ class MixerController extends ChangeNotifier {
     selected: selected ?? _selectedKey == s.key,
     master: false,
     meter: store.meterOf(s.ch),
+    metered: store.engine.hasMeter(s.ch),
     reduction: store.reductionOf(s.ch),
     eqStrip: monitor ? null : s.ch,
     params: monitor
