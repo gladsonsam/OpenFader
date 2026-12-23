@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 
 import '../design.dart';
 import 'channel_choice.dart';
@@ -1162,6 +1161,8 @@ class _SelectedLevelState extends State<_SelectedLevel> {
     required bool beside,
   }) {
     final p = ConsolePalette.of(context);
+    // Without the space under the letters, which would set them too low.
+    if (beside) style = style.copyWith(height: 1);
     // Sized for the longest value, so it does not change with it.
     final value = FittedBox(
       fit: BoxFit.scaleDown,
@@ -1183,23 +1184,24 @@ class _SelectedLevelState extends State<_SelectedLevel> {
         AppDesign.minorText,
         color: p.mutedText,
       ).copyWith(height: 1);
-      // Alone it stands in the middle of the bar.
-      Widget lane(String? over, Widget child, CrossAxisAlignment side) =>
-          over == null
-          ? Align(
-              alignment: side == CrossAxisAlignment.end
-                  ? Alignment.centerRight
-                  : Alignment.centerLeft,
-              widthFactor: 1,
-              child: child,
-            )
-          : Column(
-              crossAxisAlignment: side,
+      final channel = widget.channel;
+      // Always two lines, so the name keeps its place when another control is
+      // in use.
+      final over = [
+        ?widget.page,
+        if (widget.page == null || control != MixerReadoutControl.volume)
+          _controlLabel(control),
+      ].join(' · ');
+      return Row(
+        children: [
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: AppDesign.spaceXs / 2,
               children: [
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.bottomLeft,
-                    widthFactor: 1,
+                if (channel != null)
+                  Flexible(
                     child: ConsoleShrink(child: Text(
                       over,
                       maxLines: 1,
@@ -1207,50 +1209,20 @@ class _SelectedLevelState extends State<_SelectedLevel> {
                       style: small,
                     )),
                   ),
-                ),
-                SizedBox(
-                  height: math.max(
-                    AppDesign.spaceLg + AppDesign.spaceXs,
-                    MediaQuery.textScalerOf(context).scale(AppDesign.body) *
-                        1.25,
-                  ),
-                  child: Align(
-                    alignment: side == CrossAxisAlignment.end
-                        ? Alignment.centerRight
-                        : Alignment.centerLeft,
-                    widthFactor: 1,
-                    child: child,
+                ConsoleFitText(
+                  [channel == null ? '' : _targetLabel(channel)],
+                  textAlign: TextAlign.start,
+                  style: mixerType(
+                    context,
+                    AppDesign.body,
+                    weight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: AppDesign.spaceSm),
               ],
-            );
-      final channel = widget.channel;
-      return Row(
-        children: [
-          Expanded(
-            child: lane(
-              widget.page,
-              ConsoleFitText(
-                [channel == null ? '' : _targetLabel(channel)],
-                textAlign: TextAlign.start,
-                style: mixerType(
-                  context,
-                  AppDesign.body,
-                  weight: FontWeight.w600,
-                ),
-              ),
-              CrossAxisAlignment.start,
             ),
           ),
           const SizedBox(width: AppDesign.spaceSm),
-          lane(
-            control == MixerReadoutControl.volume
-                ? null
-                : _controlLabel(control),
-            value,
-            CrossAxisAlignment.end,
-          ),
+          value,
         ],
       );
     }
