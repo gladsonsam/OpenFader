@@ -40,7 +40,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn needs_hydration(&self) -> bool { true }
     /// Every value is a read of its own here, so a slow network needs more
     /// of them under way. Not confirmed on a real mixer.
-    fn load_inflight(&self) -> usize { self.read_window() }
+    fn load_inflight(&self) -> usize { self.load_window() }
     fn param_section(&self, strip: StripId, param: &str) -> Option<String> {
         openfader_proto_x32::X32Driver::param_section(self, strip, param)
     }

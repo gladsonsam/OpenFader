@@ -384,6 +384,12 @@ impl WingDriver {
     pub fn read_window(&self) -> usize {
         self.session().map_or(12, |session| session.read_window())
     }
+    /// Values the load asks for at the same time. Many take several requests one
+    /// after the other, and the session limits how many of those are under way.
+    pub fn load_window(&self) -> usize {
+        self.session()
+            .map_or(12, |session| session.load_window() * 3)
+    }
     /// Strips or processors that are read or set at the same time. A long round
     /// trip allows more of them, for the same number of packets per second.
     pub fn blocks_at_once(&self) -> usize {
