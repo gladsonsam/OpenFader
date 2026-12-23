@@ -147,6 +147,11 @@ class U4SettingsPage extends StatefulWidget {
   State<U4SettingsPage> createState() => _U4SettingsPageState();
 }
 
+/// The sections stand beside the open one.
+bool _hasSidebar(Size size) =>
+    size.width > AppDesign.settingsSidebarBreakpoint ||
+    AppDesign.landscapePhone(size);
+
 class _U4SettingsPageState extends State<U4SettingsPage> {
   late final _place = widget.place ?? SettingsPlace();
   SettingsSection get _sel => _place._section;
@@ -261,8 +266,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final wide =
-        MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
+    final wide = _hasSidebar(MediaQuery.sizeOf(context));
     return PageStorage(
       bucket: _place._scrolls,
       child: _SettingsTarget(notifier: _target, child: _scaffold(wide)),
@@ -373,12 +377,18 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
         ),
       );
     }
-    final wide =
-        MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
+    final wide = _hasSidebar(MediaQuery.sizeOf(context));
+    final sideways = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
     final palette = ConsolePalette.of(context);
     return Container(
-      height: wide ? 104 : 88,
-      padding: wide
+      height: sideways
+          ? AppDesign.controlBarMinHeight
+          : wide
+          ? 104
+          : 88,
+      padding: sideways
+          ? const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd)
+          : wide
           ? const EdgeInsets.symmetric(horizontal: AppDesign.spaceXl)
           : const EdgeInsets.fromLTRB(
               AppDesign.spaceMd,
@@ -413,7 +423,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
               overflow: TextOverflow.ellipsis,
               style: AppDesign.text(
                 family: AppDesign.font,
-                size: wide ? 34 : 22,
+                size: wide && !sideways ? 34 : 22,
                 weight: FontWeight.w600,
                 color: palette.text,
               ),

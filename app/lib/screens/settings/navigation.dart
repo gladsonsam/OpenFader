@@ -21,8 +21,10 @@ class _Sidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
+    // Without the height to hold still, the search moves with the sections.
+    final short = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
     return Container(
-      width: 260,
+      width: short ? AppDesign.touchTarget * 5 : 260,
       padding: const EdgeInsets.all(AppDesign.spaceMd),
       decoration: BoxDecoration(
         color: palette.headerBg,
@@ -31,8 +33,10 @@ class _Sidebar extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          search,
-          const SizedBox(height: AppDesign.spaceMd),
+          if (!short || results != null) ...[
+            search,
+            const SizedBox(height: AppDesign.spaceMd),
+          ],
           Expanded(
             child:
                 results ??
@@ -40,6 +44,10 @@ class _Sidebar extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (short) ...[
+                        search,
+                        const SizedBox(height: AppDesign.spaceMd),
+                      ],
                       ConsoleSections(
                         children: [
                           for (final s in SettingsSection.values)
