@@ -192,7 +192,9 @@ pub(super) async fn collect_showdump(session: &Arc<OscSession>) -> Vec<String> {
         if now >= deadline {
             break;
         }
-        match tokio::time::timeout(deadline - now, socket.recv_from(&mut buf)).await {
+        let left = deadline - now;
+        let wait = if lines.is_empty() { left } else { left.min(SHOWDUMP_QUIET) };
+        match tokio::time::timeout(wait, socket.recv_from(&mut buf)).await {
             Ok(Ok((n, _))) => {
                 if let Some(text) = decode_node_text(&buf[..n]) {
                     lines.push(text);

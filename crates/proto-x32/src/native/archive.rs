@@ -325,6 +325,7 @@ impl X32Driver {
                 }
             }
         }
+        self.scene_names.lock().unwrap().read_again(0..SCENE_SLOTS as u8);
         if let Ok(mut cache) = state.lock() {
             cache.revision += 1;
             cache.generation = cache.revision;

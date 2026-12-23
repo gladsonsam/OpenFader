@@ -7,9 +7,11 @@ mod tables;
 
 mod archive;
 mod inventory;
+mod scene_names;
 mod showdump;
 
 pub use archive::validate_archive;
+pub(crate) use scene_names::{follow_scene_names, scene_slot_of, SceneNames};
 
 use openfader_core::native_library::Check;
 use openfader_transport::OscSession;
@@ -38,8 +40,10 @@ pub const ARCHIVE_SCHEMA: &str = "openfader-x32-native/1";
 const FANOUT: usize = 8;
 /// Per-leaf timeout inside bulk reads.
 const LEAF_TIMEOUT: Duration = Duration::from_millis(700);
-/// `/showdump` answers with many messages. They are collected for this long.
+/// `/showdump` answers with many messages. They are collected for this long at most.
 const SHOWDUMP_WINDOW: Duration = Duration::from_millis(1200);
+/// The dump is over when nothing more came for this long. What it lacks is read alone.
+const SHOWDUMP_QUIET: Duration = Duration::from_millis(300);
 
 // ---------------------------------------------------------------------------
 // state
@@ -567,41 +571,13 @@ impl X32Driver {
         }
     }
 
-    /// Read-only desk snapshot slots for `MixerDriver::native_snapshots`:
-    /// X32 scenes with mixer data, in desk slot order. Names come from the
-    /// desk inventory; nothing is invented for unobserved slots. A live
-    /// session without an owned cache reads `connected:true` with no slots
-    /// (engine `loading`); only a missing session reads disconnected.
-    pub fn native_snapshots_with(&self, state: &NativeState) -> openfader_core::NativeSnapshots {
-        let session = self.session().ok();
-        if session.is_none() {
+    /// Stored scenes for `MixerDriver::native_snapshots`, in the order of their
+    /// slots. They are read after connecting and do not wait for the library.
+    pub fn native_snapshots(&self) -> openfader_core::NativeSnapshots {
+        let Ok(session) = self.session() else {
             return openfader_core::NativeSnapshots::default();
-        }
-        let owned = session.as_ref().is_some_and(|s| state.is_owner(s));
-        if !owned {
-            return openfader_core::NativeSnapshots {
-                connected: true,
-                ..openfader_core::NativeSnapshots::default()
-            };
-        }
-        let mut slots: Vec<openfader_core::NativeSnapshotSlot> = state
-            .scenes
-            .iter()
-            .filter(|s| s.hasdata || !s.name.is_empty())
-            .map(|s| openfader_core::NativeSnapshotSlot {
-                slot: u32::from(s.slot),
-                name: s.name.clone(),
-            })
-            .collect();
-        slots.sort_by_key(|s| s.slot);
-        openfader_core::NativeSnapshots {
-            complete: state.complete,
-            error: state.error.clone(),
-            received: !slots.is_empty() || state.complete,
-            connected: true,
-            current: None,
-            slots,
-        }
+        };
+        self.scene_names.lock().unwrap().view(&session)
     }
 
     /// Guarded native operation dispatch. `expected` must equal the current
@@ -788,6 +764,11 @@ impl X32Driver {
         // instead of trusting our dispatch. Pre-dispatch rejections leave
         // the cache untouched.
         if dispatched {
+            // The mixer may not report what was asked for from here.
+            let slot = action["slot"].as_u64().and_then(|slot| u8::try_from(slot).ok());
+            if let Some(slot) = slot.filter(|_| op.starts_with("scene_")) {
+                self.scene_names.lock().unwrap().read_again([slot]);
+            }
             if let Ok(mut cache) = state.lock() {
                 cache.revision += 1;
                 cache.generation = cache.revision;
