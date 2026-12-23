@@ -169,18 +169,18 @@ class MixerEntry extends StatelessWidget {
                         spacing: AppDesign.spaceMd,
                         children: roles,
                       ),
-                    const SizedBox(height: AppDesign.spaceSm),
+                    const SizedBox(height: AppDesign.spaceMd),
                     Row(
+                      spacing: AppDesign.spaceMd,
                       children: [
                         for (final (label, action) in [
                           ('Back', onBack),
                           if (freshLayout) ('Skip', onSkip),
                         ])
                           Expanded(
-                            child: ConsoleButton(
+                            child: ConsoleKey(
                               label: label,
-                              variant: ConsoleButtonVariant.quiet,
-                              size: ConsoleButtonSize.regular,
+                              expand: true,
                               onPressed: action,
                             ),
                           ),
@@ -222,12 +222,7 @@ class AssignedMixEntry extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final choices = store.choices;
-    final back = ConsoleButton(
-      label: 'Back',
-      variant: ConsoleButtonVariant.quiet,
-      size: ConsoleButtonSize.regular,
-      onPressed: onBack,
-    );
+    final back = ConsoleKey(label: 'Back', onPressed: onBack);
     if (ready && store.halfMix && choices.isEmpty) {
       return ConsoleStatus(
         label: _halfMix,
@@ -314,7 +309,7 @@ class AssignedMixEntry extends StatelessWidget {
                         tone: ConsoleTextTone.muted,
                         textAlign: TextAlign.center,
                       ),
-                    back,
+                    ConsoleKey(label: 'Back', expand: true, onPressed: onBack),
                   ],
                 ),
               ),
