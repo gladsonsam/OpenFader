@@ -72,8 +72,7 @@ String _tabLabel(EditTab tab, MixerController controller) =>
     : tab.label;
 
 IconData _tabIcon(EditTab tab, MixerController controller) => switch (tab) {
-  EditTab.channels when controller.pageLayout != null =>
-    Icons.add_box_outlined,
+  EditTab.channels when controller.pageLayout != null => Icons.add_box_outlined,
   EditTab.strips => Icons.tune,
   EditTab.channels => Icons.apps,
   EditTab.pages => Icons.layers_outlined,
@@ -327,8 +326,11 @@ class LayoutPanel extends StatelessWidget {
         ),
         child: switch (tab) {
           EditTab.strips => _StripsTab(controller),
-          EditTab.channels when controller.pageLayout != null =>
-            _PiecesTab(controller, gestures, pieces),
+          EditTab.channels when controller.pageLayout != null => _PiecesTab(
+            controller,
+            gestures,
+            pieces,
+          ),
           EditTab.channels => _ChannelsTab(controller, gestures, onCarry),
           EditTab.pages => _PagesTab(controller, gestures, absent, onNames),
           EditTab.bars => _BarsTab(controller, gestures, unavailable, absent),
@@ -678,13 +680,14 @@ class _SortTilesState extends State<_SortTiles> {
       _width = width;
       final count = widget.keys.length + (widget.last == null ? 0 : 1);
       final rows = (count / _across).ceil();
-      final still = MediaQuery.disableAnimationsOf(context);
+      // Only what makes way for a held one slides.
+      final still = _held == null || MediaQuery.disableAnimationsOf(context);
       Widget slot(int index, String key) {
         final held = key == _held;
         final at = held ? _at : _place(index);
         return AnimatedPositioned(
           key: ValueKey(key),
-          duration: held || still ? Duration.zero : ConsoleMotion.page,
+          duration: held || still ? Duration.zero : ConsoleMotion.press,
           curve: Curves.easeOutCubic,
           left: at.dx,
           top: at.dy,
@@ -702,10 +705,7 @@ class _SortTilesState extends State<_SortTiles> {
               patient: true,
             ),
             child: held
-                ? LiftedCard(
-                    by: widget.gestures.raise,
-                    child: widget.tile(key),
-                  )
+                ? LiftedCard(by: widget.gestures.raise, child: widget.tile(key))
                 : widget.tile(key),
           ),
         );
@@ -753,11 +753,8 @@ class CarriedTile extends StatelessWidget {
   const CarriedTile(this.channel, {super.key, this.icon});
 
   @override
-  Widget build(BuildContext context) => _ChannelTile(
-    channel,
-    icon: icon,
-    onTap: () {},
-  );
+  Widget build(BuildContext context) =>
+      _ChannelTile(channel, icon: icon, onTap: () {});
 }
 
 class _ChannelTile extends StatelessWidget {

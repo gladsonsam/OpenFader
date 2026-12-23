@@ -387,7 +387,7 @@ class _SurfacePictureState extends State<_SurfacePicture> {
           children: [
             Expanded(
               child: StripPicture(
-                controller.stripLayout(StripKind.main),
+                edit.pictured(StripKind.main),
                 color: palette.bus,
               ),
             ),
@@ -705,7 +705,8 @@ class _BarZonesState extends State<_BarZones> {
     _rail = BarMetrics.hasSidebar(size);
     final p = ConsolePalette.of(context);
     final surface = controller.surface;
-    final still = MediaQuery.disableAnimationsOf(context);
+    // Only what makes way for a held one slides.
+    final still = _held == null || MediaQuery.disableAnimationsOf(context);
     final shown = BarItem.fit(
       _shown(surface.bar(rail: _rail)),
       BarMetrics.room(size),
@@ -745,7 +746,7 @@ class _BarZonesState extends State<_BarZones> {
           );
           return AnimatedPositioned(
             key: ValueKey(item),
-            duration: held || still ? Duration.zero : ConsoleMotion.page,
+            duration: held || still ? Duration.zero : ConsoleMotion.press,
             curve: Curves.easeOutCubic,
             left: at.dx,
             top: at.dy,
@@ -769,7 +770,7 @@ class _BarZonesState extends State<_BarZones> {
         }
 
         return AnimatedSize(
-          duration: still ? Duration.zero : ConsoleMotion.page,
+          duration: still ? Duration.zero : ConsoleMotion.press,
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
           clipBehavior: Clip.none,
@@ -784,7 +785,7 @@ class _BarZonesState extends State<_BarZones> {
                 for (final MapEntry(key: zone, value: top) in tops.entries)
                   AnimatedPositioned(
                     key: ValueKey(zone),
-                    duration: still ? Duration.zero : ConsoleMotion.page,
+                    duration: still ? Duration.zero : ConsoleMotion.press,
                     curve: Curves.easeOutCubic,
                     left: 0,
                     right: 0,

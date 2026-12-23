@@ -673,6 +673,57 @@ class MixerController extends ChangeNotifier {
   StripLayout stripLayout(StripKind kind) =>
       activeLayer.strips[kind] ?? setup.strip(kind);
 
+  /// Whether [ch] has anything in [row] that this client may use.
+  bool stripHas(MixerChannel ch, StripElement row, {bool personal = false}) {
+    if (row == StripElement.fader || row == StripElement.nameplate) return true;
+    final main = ch.master, at = main ? -1 : ch.channel;
+    if (at == null) return false;
+    return switch (row) {
+      StripElement.mute =>
+        store.muteOpen(at) &&
+            (main ||
+                store.stripOffers(at, 'mute') &&
+                    // A musician has no use for a mute that belongs to the
+                    // channel.
+                    (!personal || store.surfaceMuteOffered(at))),
+      StripElement.solo =>
+        !personal &&
+            (!main || store.showMasterSolo) &&
+            !store.controlLocked(at, 'solo') &&
+            (store.stripOffers(at, 'solo') ||
+                store.controlReadyNote(at).value & 8 != 0),
+      StripElement.pan =>
+        !main &&
+            store.surfacePanOffered(at) &&
+            (store.sendsOnFaders || !store.controlLocked(at, 'pan')),
+      StripElement.processing when main && store.stripSendMaster => true,
+      _ => !personal && edit.hasRow(ch, row),
+    };
+  }
+
+  /// The rows in which none of [strips] has anything.
+  Set<StripElement> emptyRows(
+    Iterable<MixerChannel> strips, {
+    bool personal = false,
+  }) {
+    final empty = {...StripElement.values}
+      ..removeAll(const [
+        StripElement.fader,
+        StripElement.nameplate,
+        StripElement.meter,
+      ]);
+    for (final ch in strips) {
+      if (ch.spacer || ch.unavailable != null) continue;
+      final layout = personal ? null : stripLayout(stripKind(ch));
+      empty.removeWhere(
+        (row) =>
+            layout?.shows(row) != false && stripHas(ch, row, personal: personal),
+      );
+      if (empty.isEmpty) break;
+    }
+    return empty;
+  }
+
   /// The mixes the sends row of [layout] shows, as far as this mixer has them.
   List<StripSend> stripSends(StripLayout layout) {
     if (!layout.shows(StripElement.sends)) return const [];

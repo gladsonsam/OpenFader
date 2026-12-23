@@ -105,6 +105,15 @@ mixin _AppStoreOutputs on _AppStoreContext {
       '';
 
   @override
+  int? mixChannel(String id) {
+    final target = _canonicalOutput(
+      _processingTargetForAccessBus(id),
+      'processing',
+    );
+    return engine.strips.where((s) => s.key == target).firstOrNull?.ch;
+  }
+
+  @override
   String get _primaryMainTarget {
     for (final family in engine.topology) {
       if (family['kind'] != 'main' ||

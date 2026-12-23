@@ -10,6 +10,7 @@ import '../design.dart';
 import '../icons.dart';
 import '../../widgets/channel_symbol.dart';
 import '../../core/channel_icon.dart';
+import '../../core/channel_name.dart' show ChannelColorChoice;
 import '../../core/name_action.dart';
 import '../mixer_layers.dart' show MixerLayer;
 
@@ -23,10 +24,26 @@ Color mixerTapeColor(ConsolePalette palette, MixerChannel channel) =>
         : channel.master && channel.colorChoice == null
         ? palette.bus
         : channel.colorChoice != null
-            ? channel.colorChoice!.rgb == null
-                ? palette.panel
-                : Color(0xff000000 | channel.colorChoice!.rgb!)
+            ? _nativeColor(channel.colorChoice!) ?? palette.panel
             : palette.tapes[(channel.channel ?? 0) % palette.tapes.length];
+
+Color? _nativeColor(ChannelColorChoice choice) =>
+    choice.rgb == null ? null : Color(0xff000000 | choice.rgb!);
+
+/// The colour of the output [id], as the main strip has it in that mix. Muted
+/// where it has none, or while it is read.
+Color mixerMixColor(
+    ConsolePalette palette, MixerController controller, String id) {
+  final store = controller.store;
+  final at = store.mixChannel(id);
+  final choice = at == null ? null : store.channelColorChoice(at);
+  if (choice == null && (at == null || !store.identityPending(at, 'color'))) {
+    return palette.bus;
+  }
+  return choice == null
+      ? palette.mutedText
+      : _nativeColor(choice) ?? palette.mutedText;
+}
 
 /// The colour chosen for a page.
 Color? mixerPageColor(ConsolePalette palette, MixerLayer page) =>
@@ -78,6 +95,9 @@ class MixerNameplate extends StatelessWidget {
   final void Function(BuildContext, Rect, {required bool icons})? onRename;
   final ValueChanged<BuildContext>? onOpenAt;
 
+  /// What a tap does, where that is not to open the channel.
+  final String? opens;
+
   /// Which action a gesture starts, and what mute and solo do.
   final NameGestures gestures;
   final VoidCallback? onMute, onSolo, onEditLayout, onChoose;
@@ -99,6 +119,7 @@ class MixerNameplate extends StatelessWidget {
       required this.onOpen,
       this.onRename,
       this.onOpenAt,
+      this.opens,
       this.gestures = standardNameGestures,
       this.onMute,
       this.onSolo,
@@ -117,6 +138,7 @@ class MixerNameplate extends StatelessWidget {
               const CustomSemanticsAction(label: 'Change icon'): () =>
                   _rename(context, icons: true),
             },
+      onTapHint: readOnly ? null : opens,
       label: '${channel.shownName}${channel.rememberedName == null ? '' : ', name from last time'}, channel ${members.where((m) => m.active).singleOrNull?.number ?? channel.number}',
       child: GestureDetector(
           onTap: readOnly ? null : () {

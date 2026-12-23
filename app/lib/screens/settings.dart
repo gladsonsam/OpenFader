@@ -5,7 +5,6 @@ library;
 
 import 'dart:async';
 
-
 import '../core/layout_file_store.dart';
 import '../core/plain_error.dart';
 import '../widgets/inline_feedback.dart';
@@ -278,16 +277,12 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       ? null
       : _SettingsResults(found: _found, onOpen: _openFound);
 
-  bool _forward = true;
-
   void _select(SettingsSection? section) {
     FocusScope.of(context).unfocus();
     if (section == SettingsSection.layout) {
       if (widget.onEditLayout case final edit?) return edit();
     }
     setState(() {
-      _forward =
-          section != null && (_page == null || section.index > _sel.index);
       _place._page = section;
       if (section != null) _place._section = section;
     });
@@ -393,7 +388,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                 },
                 child: wide
                     ? _tablet()
-                    : _slide(
+                    : _paged(
                         _page,
                         _page == null ? _overviewList() : _subpage(_page!),
                       ),
@@ -405,43 +400,9 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
     );
   }
 
-  Widget _slide(SettingsSection? section, Widget child) {
-    final key = ValueKey<SettingsSection?>(section);
-    final direction = _forward ? 1.0 : -1.0;
-    return ClipRect(
-      child: AnimatedSwitcher(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : ConsoleMotion.slide,
-        // The outgoing animation runs backwards. Mirror the curve so the
-        // two pages stay edge to edge throughout the transition.
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeOutCubic.flipped,
-        transitionBuilder: (page, animation) {
-          final leaving = page.key != key;
-          return SlideTransition(
-            textDirection: Directionality.of(context),
-            position: Tween<Offset>(
-              begin: Offset(leaving ? -direction : direction, 0),
-              end: Offset.zero,
-            ).animate(animation),
-            child: ExcludeFocus(
-              excluding: leaving,
-              child: ExcludeSemantics(
-                excluding: leaving,
-                child: IgnorePointer(ignoring: leaving, child: page),
-              ),
-            ),
-          );
-        },
-        layoutBuilder: (current, previous) => Stack(
-          fit: StackFit.expand,
-          children: [if (previous.isNotEmpty) previous.last, ?current],
-        ),
-        child: KeyedSubtree(key: key, child: child),
-      ),
-    );
-  }
+  /// Each section has a scroll position of its own.
+  Widget _paged(SettingsSection? section, Widget child) =>
+      SizedBox.expand(key: ValueKey<SettingsSection?>(section), child: child);
 
   Widget _topbar({required String title, required bool showBack}) {
     if (widget.embedded) {
@@ -458,15 +419,17 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
               child: const Icon(Icons.chevron_left),
             ),
             Expanded(
-              child: ConsoleShrink(child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppDesign.text(
-                  size: AppDesign.sectionTitle,
-                  weight: FontWeight.w600,
+              child: ConsoleShrink(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppDesign.text(
+                    size: AppDesign.sectionTitle,
+                    weight: FontWeight.w600,
+                  ),
                 ),
-              )),
+              ),
             ),
           ],
         ),
@@ -512,17 +475,19 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             const SizedBox(width: 14),
           ],
           Expanded(
-            child: ConsoleShrink(child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppDesign.text(
-                family: AppDesign.font,
-                size: wide && !sideways ? 34 : 22,
-                weight: FontWeight.w600,
-                color: palette.text,
+            child: ConsoleShrink(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppDesign.text(
+                  family: AppDesign.font,
+                  size: wide && !sideways ? 34 : 22,
+                  weight: FontWeight.w600,
+                  color: palette.text,
+                ),
               ),
-            )),
+            ),
           ),
           _IconBtn(
             tooltip: 'Close Settings',
@@ -555,7 +520,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                 results: _results,
                 onQuit: widget.desktop?.requestQuit,
               ),
-              Expanded(child: _slide(_sel, _detailScroll(_sel, wide: true))),
+              Expanded(child: _paged(_sel, _detailScroll(_sel, wide: true))),
             ],
           ),
         ),

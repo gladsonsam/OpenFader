@@ -2,7 +2,7 @@ import '../../widgets/channel_name_editor.dart';
 
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/name_action.dart';
@@ -14,7 +14,6 @@ import '../../screens/channel.dart' show ChannelTab;
 import '../geometry.dart';
 import '../design.dart' show MixerStripMetrics, mixerBox, mixerType;
 import '../strip_layout.dart';
-import 'banks.dart';
 import 'custom_button.dart';
 import 'fader.dart';
 import 'gain_faders.dart';
@@ -25,6 +24,20 @@ import 'pan.dart';
 import 'processing.dart';
 import 'strip_parts.dart';
 import 'toggle.dart';
+
+/// The rows that no strip of the page has anything in. They are left out on
+/// all of them, so what is left lines up.
+class StripRows extends InheritedWidget {
+  final Set<StripElement> empty;
+  const StripRows({super.key, required this.empty, required super.child});
+
+  static Set<StripElement>? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<StripRows>()?.empty;
+
+  @override
+  bool updateShouldNotify(StripRows oldWidget) =>
+      !setEquals(empty, oldWidget.empty);
+}
 
 /// Stands in for a saved channel this mixer has no input for. It keeps the
 /// channel's place in the layout and has no controls.
@@ -160,12 +173,25 @@ class _MixerStripState extends State<MixerStrip> {
   }
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<int>(
-    valueListenable: controller.store.controlReadyNote(channel.channel ?? -1),
-    builder: (context, ready, _) => _buildStrip(ready),
-  );
+  Widget build(BuildContext context) {
+    final page = StripRows.of(context);
+    return ValueListenableBuilder<int>(
+      valueListenable: controller.store.controlReadyNote(channel.channel ?? -1),
+      builder: (context, ready, _) => _buildStrip(
+        ready,
+        page ??
+            // Until the mixer says what it has, all may be there.
+            (controller.store.engine.capsReady
+                ? controller.emptyRows(
+                    [channel],
+                    personal: widget.personalMixValid != null,
+                  )
+                : const {}),
+      ),
+    );
+  }
 
-  Widget _buildStrip(int ready) => LayoutBuilder(
+  Widget _buildStrip(int ready, Set<StripElement> empty) => LayoutBuilder(
     builder: (context, box) {
       final g = MixerGeometry(phone: compact, height: box.maxHeight);
       final personal = widget.personalMixValid != null;
@@ -227,7 +253,10 @@ class _MixerStripState extends State<MixerStrip> {
         StripElement.solo: AppDesign.touchTarget,
         StripElement.nameplate: AppDesign.space2xl + AppDesign.spaceXl,
       };
-      final visible = [...layout.visibleOrder];
+      final visible = [
+        for (final row in layout.visibleOrder)
+          if (!empty.contains(row)) row,
+      ];
       if (sends.isEmpty) visible.remove(StripElement.sends);
       // The cap needs room at both ends of the rail. Keep a usable well
       // while still allowing the compact dynamics rack at short heights.
@@ -343,11 +372,13 @@ class _MixerStripState extends State<MixerStrip> {
       if (widget.edit != null) {
         controller.edit.report(kind, {
           for (final row in layout.visibleOrder)
-            if (!visible.contains(row) ||
-                muteOnly && row == StripElement.solo)
+            if (!empty.contains(row) &&
+                (!visible.contains(row) ||
+                    muteOnly && row == StripElement.solo))
               row,
           if (sends.length < chosenSends.length) StripElement.sends,
-          if (layout.shows(StripElement.processing))
+          if (layout.shows(StripElement.processing) &&
+              !empty.contains(StripElement.processing))
             for (final preview in layout.previews)
               if (!visible.contains(StripElement.processing) ||
                   !previews.contains(preview))
@@ -578,38 +609,51 @@ class _MixerStripState extends State<MixerStrip> {
       final chIndex = ch.channel;
       // What a strip does not have is not drawn. The row keeps its height, so
       // the faders line up.
-      final hasMute =
-          isMaster && controller.store.muteOpen(-1) ||
-          !isMaster &&
-              chIndex != null &&
-              controller.store.stripOffers(chIndex, 'mute') &&
-              controller.store.muteOpen(chIndex) &&
-              // A musician has no use for a mute that belongs to the channel.
-              (!personal || controller.store.surfaceMuteOffered(chIndex));
-      final hasSolo =
-          !personal &&
-          (!isMaster || controller.store.showMasterSolo) &&
-          !controller.store.controlLocked(isMaster ? -1 : chIndex ?? -1, 'solo') &&
-          (ready & 8 != 0 ||
-              (isMaster || chIndex != null) &&
-                  controller.store.stripOffers(
-                    isMaster ? -1 : chIndex!,
-                    'solo',
-                  ));
-      final store = controller.store;
-      final hasMixes = MixerMixPicker.canPick(controller);
-      final hasPan =
-          chIndex != null &&
-          !isMaster &&
-          store.surfacePanOffered(chIndex) &&
-          (store.sendsOnFaders || !store.controlLocked(chIndex, 'pan'));
+      bool has(StripElement row) =>
+          controller.stripHas(ch, row, personal: personal);
+      final hasSolo = has(StripElement.solo);
+      // The main strip has fewer rows than the channels beside it. What it
+      // lacks above the fader makes its processing taller, so Mute stays in
+      // line; the rest goes to the fader.
+      final spare = <StripElement, double>{};
+      final left = {
+        if (isMaster)
+          for (final row in visible)
+            if (!has(row) &&
+                !(paired && row == StripElement.mute && hasSolo))
+              row,
+      };
+      if (left.isNotEmpty) {
+        final fader = visible.indexOf(StripElement.fader);
+        final rack = visible.indexOf(StripElement.processing);
+        for (final (index, row) in visible.indexed) {
+          if (!left.contains(row)) continue;
+          bool open(int from, int to) =>
+              visible.sublist(from, to).every(left.contains);
+          final to =
+              index > fader ||
+                  open(index, fader) ||
+                  rack < 0 ||
+                  rack > fader ||
+                  left.contains(StripElement.processing) ||
+                  !(index > rack
+                      ? open(rack + 1, index)
+                      : open(index, rack))
+              ? StripElement.fader
+              : StripElement.processing;
+          spare[to] = (spare[to] ?? 0) + (heights[row] ?? 0);
+        }
+      }
       final positions = <StripElement, Rect>{};
       var y = barHeight;
       for (final (index, element) in visible.indexed) {
         y += gapBefore(index);
-        final height = element == StripElement.fader
-            ? contentHeight - fixed - spacing
-            : heights[element] ?? 0;
+        if (left.contains(element)) continue;
+        final height =
+            (element == StripElement.fader
+                ? contentHeight - fixed - spacing
+                : heights[element] ?? 0) +
+            (spare[element] ?? 0);
         final row = Rect.fromLTWH(0, y, box.maxWidth, height);
         if (paired && element == StripElement.mute) {
           final alone = muteOnly || !hasSolo;
@@ -631,15 +675,6 @@ class _MixerStripState extends State<MixerStrip> {
         y += height;
       }
       // The rows next to the fader are sections of its panel.
-      bool has(StripElement row) => switch (row) {
-        StripElement.fader || StripElement.nameplate => true,
-        StripElement.mute => hasMute,
-        StripElement.solo => hasSolo,
-        StripElement.pan when isMaster => !personal && hasMixes,
-        StripElement.pan => hasPan,
-        StripElement.processing when isMaster && store.stripSendMaster => true,
-        _ => !personal && controller.edit.hasRow(ch, row),
-      };
       final sections = [
         for (final row in joined)
           if (has(row)) ?positions[row]?.deflateX(AppDesign.spaceXs),
@@ -770,37 +805,30 @@ class _MixerStripState extends State<MixerStrip> {
         ),
         StripElement.pan: place(
           StripElement.pan,
-          isMaster && !personal
-              ? MixerMixPicker(controller: controller)
-              : MixerPanCell(
-                  personalMixValid: widget.personalMixValid,
-                  channel: ch,
-                  controller: controller,
-                  ready: ready,
-                  faceHeight: panHeight,
-                  leadingHitInset: panReach,
-                  onMeterTap:
-                      !personal &&
-                          panOverhang > 0 &&
-                          controller.hasProcessor(ch, meterLane!)
-                      ? () => _openProcessing(
-                          MixerProcessingRack.isCompact(
-                                previews,
-                                heights[StripElement.processing]!,
-                              )
-                              ? MixerProcessingRack.entry(
-                                  controller,
-                                  ch,
-                                  previews,
-                                )
-                              : meterLane,
+          MixerPanCell(
+            personalMixValid: widget.personalMixValid,
+            channel: ch,
+            controller: controller,
+            ready: ready,
+            faceHeight: panHeight,
+            leadingHitInset: panReach,
+            onMeterTap:
+                !personal &&
+                    panOverhang > 0 &&
+                    controller.hasProcessor(ch, meterLane!)
+                ? () => _openProcessing(
+                    MixerProcessingRack.isCompact(
+                          previews,
+                          heights[StripElement.processing]!,
                         )
-                      : null,
-                  onControlFocus: onControlFocus,
-                ),
-          leadingHitInset: isMaster && !personal ? 0 : panReach,
+                        ? MixerProcessingRack.entry(controller, ch, previews)
+                        : meterLane,
+                  )
+                : null,
+            onControlFocus: onControlFocus,
+          ),
+          leadingHitInset: panReach,
           live: true,
-          reaches: isMaster && !personal,
         ),
         // A strip without these keeps their height, so the faders line up.
         StripElement.source: place(
@@ -950,6 +978,7 @@ class _MixerStripState extends State<MixerStrip> {
             onSelect: () => controller.select(ch),
             onOpen: onOpen,
             onOpenAt: onOpenAt,
+            opens: isMaster ? 'choose a mix' : null,
             readOnly: personal,
             onRename: personal ? null : _nameplateRename(isMaster, chIndex),
             // The name of the master chooses the mix.
@@ -1050,9 +1079,18 @@ class _MixerStripState extends State<MixerStrip> {
                       in positions.entries)
                     row: (
                       rect: rect,
-                      least: limits[row]?.least ?? rect.height,
-                      automatic: limits[row]?.automatic ?? rect.height,
-                      most: limits[row]?.most ?? rect.height,
+                      least: switch (limits[row]?.least) {
+                        final least? => least + (spare[row] ?? 0),
+                        null => rect.height,
+                      },
+                      automatic: switch (limits[row]?.automatic) {
+                        final automatic? => automatic + (spare[row] ?? 0),
+                        null => rect.height,
+                      },
+                      most: switch (limits[row]?.most) {
+                        final most? => most + (spare[row] ?? 0),
+                        null => rect.height,
+                      },
                     ),
                 },
                 room: math.max(

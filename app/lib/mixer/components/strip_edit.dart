@@ -53,9 +53,6 @@ class StripEditOverlay extends StatelessWidget {
   LayoutEdit get _edit => controller.edit;
   StripKind get _kind => controller.stripKind(channel);
 
-  String _label(StripElement row) =>
-      row == StripElement.pan && channel.master ? 'Mix picker' : row.label;
-
   /// Changes start from the strip that was touched. A choice for one type
   /// moves to the type of this strip.
   void _aim() {
@@ -189,7 +186,7 @@ class StripEditOverlay extends StatelessWidget {
                       }),
                     if (!row.mandatory)
                       tool(
-                        'Hide ${_label(row)}',
+                        'Hide ${row.label}',
                         Icons.visibility_off_outlined,
                         () {
                           _aim();
@@ -495,7 +492,7 @@ class StripEditOverlay extends StatelessWidget {
       top: edge - half,
       height: AppDesign.touchTarget,
       child: _Grip(
-        label: '${_label(row)} height',
+        label: '${row.label} height',
         stop: gestures.stop,
         stopped: (kind: _kind, row: row),
         cursor: SystemMouseCursors.resizeRow,
@@ -554,7 +551,7 @@ class StripEditOverlay extends StatelessWidget {
       _arrive(anchor, row, (anchor) => _tap(anchor, row));
       return Semantics(
         button: true,
-        label: 'Edit ${_label(row)} row',
+        label: 'Edit ${row.label} row',
         child: MouseRegion(
           cursor: SystemMouseCursors.grab,
           child: Listener(
