@@ -2,7 +2,7 @@
 
 The authenticated desktop recorder host runs on macOS, Windows and Linux. Audio recording and manual playback use an OS-supported interface independent of the network mixer. A compatible driver and supported interface layout are required; Windows currently uses ASIO, macOS CoreAudio and Linux ALSA. Layouts support at most 64 channels and playback requires the take and interface sample rates to match. Physical devices and mixers have not all been tested.
 
-All responses are JSON. `GET /api/recorder/v1/state` reports `input_mode`, `transport`, `selected_device_id`, `selected_take_id`, telemetry and `capabilities`. `manual_routing` is true while the persistent manual-routing marker exists. `input_mode` is `soundcheck` while a manual playback helper is open and `manual_recovery_required` after it closes or the host restarts. `GET /devices` asynchronously scans interfaces; `POST /devices/refresh` starts a refresh. `GET /takes` lists takes.
+All responses are JSON. `GET /api/recorder/v1/state` reports `input_mode`, `transport`, `selected_device_id`, `selected_take_id`, telemetry and `capabilities`. `manual_routing` is true while the persistent manual-routing marker exists. `input_mode` is `soundcheck` while a manual playback helper is open and `manual_recovery_required` after it closes or the host restarts. `GET /devices` asynchronously scans interfaces; `POST /devices/refresh` starts a refresh. `GET /takes` lists takes; its `revision` equals `takes_revision` in the state until a take is added, changed or removed. While a take is imported or exported, `transfer` in the state holds `action`, `take_id`, `done_bytes`, `total_bytes` and `waiting`; a recording or playback has the disk first.
 
 `POST /command` accepts `{ "request_id": string, "action": string, "args": object }`. Request IDs replay their result within the same host process. `select_device` takes `device_id`, `start_recording` takes `take_id` and an optional `name` (trimmed, 1–120 characters and at most 512 bytes, without control characters), `seek` takes `position_frames`, and `set_loop` takes `start_frame`, `end_frame`, and `enabled`. `set_track_mix` takes `take_id`, `muted` and/or `solo`, and `track` counted from zero, or no `track` for all of them; the state lists the result under `track_mix`, and it lasts until the host quits. `play`, `pause`, and `stop` operate on the active transport. Import/export uses local staging with `take_id`, `transfer_name` and `format` (`wav`, `native`, or `tracks`); tracks folders currently require the OpenFader export manifest.
 
@@ -39,6 +39,8 @@ from actual stored samples. A missing, incomplete, corrupt, or out-of-range take
 returns an error, never synthetic peaks. The endpoint is read-only and does not
 use the audio callback or send raw audio samples. Clients request only their
 visible range and should discard stale responses when zooming or changing takes.
+With `"packed":true` each channel is a base64 string instead: signed 16-bit
+little-endian pairs of min and max, where 32767 is full scale.
 Bounded concurrency may return HTTP 503; clients can retry.
 
 During capture, `state.live_peaks` is an array of normalized absolute peak

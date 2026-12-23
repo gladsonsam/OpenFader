@@ -486,6 +486,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         // or a paired client may have started recording since the last frame.
         var state = await api.recorderRequest('state');
         if (state['error'] != null) throw StateError('${state['error']}');
+        if (state['transfer'] != null) {
+          throw StateError(
+            'A take is being copied. Wait until it is done before quitting.',
+          );
+        }
         if (state['soundcheck_pending'] == true ||
             (state['input_mode'] == 'recovery_required' &&
                 state['manual_routing'] != true)) {
