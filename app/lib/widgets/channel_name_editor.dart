@@ -1027,9 +1027,10 @@ class _NameEditorState extends State<_NameEditor> {
             ? AppDesign.controlHeight : AppDesign.touchTarget;
         final columns = ((box.maxWidth + gap) / (min + gap)).floor().clamp(1, openFaderIcons.length);
         final size = (box.maxWidth + gap) / columns - gap;
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (error != null || missing)
-            Text(error ?? resolved.reason ?? 'Icon unavailable',
+        return ConsoleReasonTap(reason: error, child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (missing)
+            Text(resolved.reason ?? 'Icon unavailable',
                 style: AppDesign.type(AppDesign.body, color: p.readable(p.mute))),
           if (matches.isEmpty && imported.isEmpty)
             const Center(child: Text('No matching icons')),
@@ -1051,7 +1052,7 @@ class _NameEditorState extends State<_NameEditor> {
                 ]),
             ]),
           ],
-        ]);
+        ]));
       });
   }
 
@@ -1269,9 +1270,8 @@ class _NameEditorState extends State<_NameEditor> {
       ConsoleKeys(columns: 2, children: [
       _option('Save', Icons.add, () => _editPresetName(),
           reason: error, navigates: false, section: false),
-      if (error == null)
-        _option('Reload', Icons.refresh, () => _run(_reloadLibrary),
-            navigates: false, section: false),
+      _option('Reload', Icons.refresh, () => _run(_reloadLibrary),
+          reason: error, navigates: false, section: false),
       _option('Copy', Icons.copy_outlined, _copyProcessor,
           reason: error, navigates: false, section: false),
       if (_presetStore.inputProcessorCopied(target))

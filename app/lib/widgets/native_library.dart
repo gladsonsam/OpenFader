@@ -281,7 +281,15 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
 
   /// Opens the next and previous snapshot, where the mixer has them.
   final VoidCallback? steps;
-  const NativeLibrarySection({super.key, required this.store, this.steps});
+
+  /// Keeps the place of [steps] while they cannot be used for a moment.
+  final bool showSteps;
+  const NativeLibrarySection({
+    super.key,
+    required this.store,
+    this.steps,
+    this.showSteps = false,
+  });
 
   Future<void> _confirm(
     BuildContext context,
@@ -774,12 +782,15 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
               expand: true,
               onPressed: busy ? store.cancelNativeAction : () => _load(context),
             ),
-            if (steps case final steps?)
+            if (steps != null || showSteps)
               ConsoleKey(
                 label: 'Snapshot steps',
                 icon: Icons.view_carousel_outlined,
                 expand: true,
-                onPressed: steps,
+                onPressed: busy ? null : steps,
+                unavailableReason: busy
+                    ? 'Wait until this is done'
+                    : 'The mixer is not connected',
               ),
           ],
         ),

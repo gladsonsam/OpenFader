@@ -52,18 +52,12 @@ class _MixerSetupDetail extends StatelessWidget {
               _Keys(
                 children: [
                   for (final action in group)
-                    if (store.setup.setupUnavailable case final reason?)
-                      _PrefRow(
-                        label: action.label,
-                        desc: reason,
-                        trailing: const SizedBox.shrink(),
-                      )
-                    else
-                      _ActionRow(
-                        label: action.label,
-                        onTap: () =>
-                            showSetupAction(context, store.setup, action),
-                      ),
+                    _ActionRow(
+                      label: action.label,
+                      unavailableReason: store.setup.setupUnavailable,
+                      onTap: () =>
+                          showSetupAction(context, store.setup, action),
+                    ),
                 ],
               ),
             ],
@@ -74,7 +68,7 @@ class _MixerSetupDetail extends StatelessWidget {
             children: [
               _ActionRow(
                 label: 'Stored LAN settings',
-                desc: lanBlock,
+                unavailableReason: lanBlock,
                 onTap: () => showStoredLan(context, store.storedLan),
               ),
             ],

@@ -1031,22 +1031,24 @@ class _InputEditorState extends State<_InputEditor> {
                     ),
                   ],
                 ),
-                if (namesReason != null) _reason(namesReason),
               ],
             ),
             ConsoleFeedback(message: _error),
             if (monitor.supported)
               ConsoleGroup(
                 title: 'Monitor',
-                end: ConsoleSwitch(
-                  label: 'Monitor input ${index + 1}',
-                  value: monitored,
-                  onChanged: monitorReason == null
-                      ? (value) {
-                          monitor.setMonitored([index], value);
-                          monitor.apply();
-                        }
-                      : null,
+                end: ConsoleReasonTap(
+                  reason: monitorReason,
+                  child: ConsoleSwitch(
+                    label: 'Monitor input ${index + 1}',
+                    value: monitored,
+                    onChanged: monitorReason == null
+                        ? (value) {
+                            monitor.setMonitored([index], value);
+                            monitor.apply();
+                          }
+                        : null,
+                  ),
                 ),
                 children: [
                   if (monitored) ...[
@@ -1064,19 +1066,11 @@ class _InputEditorState extends State<_InputEditor> {
                       onChangeEnd: (_) => monitor.apply(),
                     ),
                   ],
-                  if (monitorReason != null && monitorReason != namesReason)
-                    _reason(monitorReason),
                 ],
               ),
           ],
         ),
       );
     },
-  );
-
-  Widget _reason(String reason) => ConsoleText(
-    reason,
-    role: ConsoleTextRole.caption,
-    tone: ConsoleTextTone.muted,
   );
 }

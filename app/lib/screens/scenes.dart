@@ -34,6 +34,7 @@ class U4ScenesPage extends StatefulWidget {
 }
 
 class _U4ScenesPageState extends State<U4ScenesPage> {
+  bool _stepsShown = false;
   bool? _localTab;
 
   Future<void> _confirm({
@@ -529,13 +530,15 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
   Widget _mixer(BuildContext context) {
     final store = widget.store;
     final passive = store.nativeSnapshots;
+    final steps = snapshotStepShortcut(context, store, widget.onSteps);
+    // Without a link it is not known, so what was there stays.
+    if (store.nativeEndpoint != null) _stepsShown = steps != null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: AppDesign.spaceMd,
       children: [
         NativeLibrarySection(
-            store: store,
-            steps: snapshotStepShortcut(context, store, widget.onSteps)),
+            store: store, steps: steps, showSteps: _stepsShown),
         if (passive.supported &&
             (passive.error != null ||
                 passive.slots.isNotEmpty ||

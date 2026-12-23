@@ -689,8 +689,8 @@ class _GroupMembershipState extends State<_GroupMembership> {
                               _member(store, name, target, id),
                         ]))),
                       ],
-                      if (status case final status?)
-                        ConsoleText(status, tone: ConsoleTextTone.warning),
+                      const SizedBox(height: AppDesign.spaceSm),
+                      ConsoleStatusLine(status),
                     ])),
                 actions: [
                   ConsoleButton(
