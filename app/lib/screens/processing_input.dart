@@ -642,13 +642,25 @@ class _InputTab extends StatelessWidget {
             ),
         ],
         if (store.paramApplies('trim')) ...[
-          Builder(
-            builder: (context) {
+          LayoutBuilder(
+            builder: (context, box) {
               final phantom = store.paramApplies('phantom')
                   ? phantomKey(context)
                   : null;
+              final keys = Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: AppDesign.spaceSm,
+                children: [
+                  if (compensationField == 'trim') ?compensate,
+                  polarityKey,
+                  ?phantom,
+                ],
+              );
+              // Beside the keys a narrow card has no room for the name.
+              final narrow = box.maxWidth < AppDesign.touchTarget * 5;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: AppDesign.spaceSm,
                 children: [
                   _InputPreampControl(
                     store: store,
@@ -660,19 +672,10 @@ class _InputTab extends StatelessWidget {
                         ? trimLabel
                         : 'Trim',
                     onFocus: onFocus,
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (compensationField == 'trim' && compensate != null)
-                          compensate,
-                        polarityKey,
-                        if (phantom != null) ...[
-                          const SizedBox(width: AppDesign.spaceSm),
-                          phantom,
-                        ],
-                      ],
-                    ),
+                    trailing: narrow ? null : keys,
                   ),
+                  if (narrow)
+                    Align(alignment: Alignment.centerRight, child: keys),
                 ],
               );
             },
