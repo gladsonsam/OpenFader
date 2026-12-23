@@ -804,9 +804,13 @@ class MixerController extends ChangeNotifier {
     key: s.key,
     name:
         nameOverride ??
-        (store.identityPending(s.ch, 'name')
-            ? _stripNumber(s)
-            : s.name.isEmpty ? s.key.replaceAll('/', '').toUpperCase() : s.name),
+        switch (store.identityPending(s.ch, 'name')
+            ? store.rememberedName(s)
+            : s.name) {
+          null => _stripNumber(s),
+          '' => s.key.replaceAll('/', '').toUpperCase(),
+          final name => name,
+        },
     number: _stripNumber(s),
     channel: s.ch,
     artwork: demo ? s.ch.clamp(0, 7) : -1,

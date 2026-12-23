@@ -1,5 +1,14 @@
 part of 'app_store.dart';
 
+/// The strip names of one mixer from an earlier connection, by strip key.
+typedef KnownNames = ({
+  String addr,
+  String driver,
+  String model,
+  String console,
+  Map<String, String> names,
+});
+
 // Mixer banks, bus selection and stable strip control notifiers.
 // This contract exposes only state and hooks needed by other responsibilities.
 // Private access stays inside the AppStore library; screens use store contracts.
@@ -21,6 +30,7 @@ abstract interface class _AppStoreStripsContract {
   Map<String, _MixSend> get _routes;
   Map<String, (int, int)> get _bankRanges;
   List<MixerBank> get banks;
+  String? rememberedName(Strip strip);
   ValueNotifier<double> faderOf(int ch);
   Object? _directFaderIdentity(int ch);
   void setFader(int ch, double v);
@@ -322,7 +332,36 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   /// Until a name is read, a strip carries one made from its number.
   String _readName(Strip strip) =>
-      identityPending(strip.ch, 'name') ? '' : strip.name.trim();
+      (identityPending(strip.ch, 'name') ? rememberedName(strip) : strip.name)
+          ?.trim() ??
+      '';
+
+  KnownNames? _knownNames;
+
+  /// The names this mixer had when it was last here. Null once it has sent
+  /// everything, so a name that never came is not made up.
+  void rememberNames(KnownNames? names) {
+    if (names == null && _knownNames == null) return;
+    bool shown() => engine.strips.any((s) => rememberedName(s) != null);
+    final before = shown();
+    _knownNames = names;
+    _busRowsCache = null;
+    if (before || shown()) notifyListeners();
+  }
+
+  /// Only to look at, until the mixer has sent the name.
+  @override
+  String? rememberedName(Strip strip) {
+    final known = _knownNames;
+    return known != null &&
+            identityPending(strip.ch, 'name') &&
+            known.addr == engine.linkIp &&
+            known.driver == engine.driver &&
+            known.model == engine.model &&
+            known.console == engine.consoleName
+        ? known.names[strip.key]
+        : null;
+  }
 
   String _mixName(_MixSend route, Strip strip) {
     final name = _readName(strip);
