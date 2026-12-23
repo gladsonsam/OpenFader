@@ -171,31 +171,39 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Widget _fields(Map<LayerField, List<SavedInput>> inputs) => Wrap(
-    spacing: 8,
-    children: [
-      for (final option in LayerField.values)
-        ChoiceChip(
-          label: Text(option.title),
-          showCheckmark: false,
-          selected: option == field,
-          tooltip: inputs.containsKey(option) ? null : 'No eligible inputs',
-          onSelected: !inputs.containsKey(option)
-              ? null
-              : (chosen) {
-                  if (!chosen || field == option) return;
-                  setState(() {
-                    field = option;
-                    if (remap == null) {
-                      selected.clear();
-                    } else {
-                      mapping.clear();
-                    }
-                  });
-                },
-        ),
-    ],
-  );
+  /// Only what the scene has inputs for.
+  Widget _fields(Map<LayerField, List<SavedInput>> inputs) {
+    final options = LayerField.values.where(inputs.containsKey).toList();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
+      child: ConsoleKeys(
+        fill: true,
+        columns: options.length,
+        children: [
+          for (final option in options)
+            ConsoleKey(
+              label: option.title,
+              on: option == field,
+              toggle: true,
+              outlined: true,
+              expand: true,
+              horizontalPadding: AppDesign.spaceSm,
+              onPressed: () {
+                if (field == option) return;
+                setState(() {
+                  field = option;
+                  if (remap == null) {
+                    selected.clear();
+                  } else {
+                    mapping.clear();
+                  }
+                });
+              },
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _picker(SceneRecallMenu options, ConsolePalette p) {
     final inputs = options.inputs[field]!;
