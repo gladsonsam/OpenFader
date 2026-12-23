@@ -1104,6 +1104,10 @@ pub struct TopologyFamily {
     /// when all of them have one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connected: Option<usize>,
+    /// Strips with a level of their own, counted from `first`. Absent when
+    /// all of them have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metered: Option<usize>,
 }
 
 /// One `caps.fx` param row (R2): a design FX type's param table entry.

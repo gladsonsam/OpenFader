@@ -49,6 +49,8 @@ pub struct X32Driver {
     writes: tokio::sync::RwLock<()>,
     /// Writes to one setting take turns when they share `writes`.
     setting_writes: [tokio::sync::Mutex<()>; 64],
+    /// Edits that need the same stereo link read it once.
+    link_reads: [tokio::sync::Mutex<()>; link::STEREO_PAIRS.len()],
     console_epoch: std::sync::atomic::AtomicU64,
     updates: broadcast::Sender<ParamUpdate>,
     last_control: Arc<Mutex<Option<Instant>>>,
@@ -69,6 +71,7 @@ impl X32Driver {
             lifecycle: tokio::sync::Mutex::new(()),
             writes: tokio::sync::RwLock::new(()),
             setting_writes: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
+            link_reads: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
             console_epoch: std::sync::atomic::AtomicU64::new(1),
             updates: broadcast::channel(2048).0,
             last_control: Arc::new(Mutex::new(None)),

@@ -9,7 +9,52 @@ use crate::{
     mapping::{Mapping, WireKind},
     X32Driver,
 };
+use anyhow::Context;
 use openfader_core::StripId;
+use openfader_transport::edit;
+use rosc::OscMessage;
+use std::{
+    collections::HashMap,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+/// How long after it arrived a link reading still decides for an edit.
+const LINK_READING: Duration = Duration::from_millis(100);
+
+/// The stereo links as the mixer reported them last, and when.
+#[derive(Default)]
+pub(crate) struct ReportedLinks(Mutex<HashMap<String, (Instant, bool)>>);
+
+impl ReportedLinks {
+    pub(crate) fn note(&self, at: Instant, msg: &OscMessage) {
+        let leaf = msg.addr.strip_prefix("/config/");
+        let family = leaf.and_then(|leaf| leaf.split_once('/'));
+        if !family.is_some_and(|(family, _)| family.ends_with("link")) {
+            return;
+        }
+        let mut links = self.0.lock().unwrap();
+        let Ok(linked) = crate::mapping::strict_bool(msg) else {
+            links.remove(&msg.addr);
+            return;
+        };
+        let last = links.entry(msg.addr.clone()).or_insert((at, linked));
+        if at >= last.0 {
+            *last = (at, linked);
+        }
+    }
+
+    pub(crate) fn clear(&self) {
+        self.0.lock().unwrap().clear();
+    }
+
+    /// A reading that arrived after `made` and only just now.
+    fn since(&self, path: &str, made: Instant) -> Option<bool> {
+        let links = self.0.lock().unwrap();
+        let (at, linked) = links.get(path)?;
+        (*at >= made && at.elapsed() <= LINK_READING).then_some(*linked)
+    }
+}
 
 /// All linked-pair members, in strip-index order.
 pub const STEREO_PAIRS: &[[u16; 2]] = &{
@@ -107,13 +152,40 @@ impl X32Driver {
         let Some((path, base)) = link_leaf(strip)? else {
             return Ok(vec![strip]);
         };
-        let linked = self.read_int(&path).await?;
-        anyhow::ensure!((0..=1).contains(&linked), "x32: invalid stereo link state");
-        if linked != 0 {
+        if self.pair_linked(&path, base).await? {
             Ok(vec![base, StripId(base.0 + 1)])
         } else {
             Ok(vec![strip])
         }
+    }
+
+    /// Read a pair link. An edit takes a reading that arrived since it was
+    /// made, such as the one for the move before it.
+    async fn pair_linked(&self, path: &str, base: StripId) -> anyhow::Result<bool> {
+        let (session, links) = {
+            let link = self.link.read().unwrap();
+            let link = link.as_ref().context("x32: not connected")?;
+            (link.session.clone(), link.pair_links.clone())
+        };
+        let made = edit::made();
+        let _turn = match made {
+            Some(_) => {
+                let turn = self.link_reads[usize::from(base.0 / 2)].lock();
+                tokio::time::timeout(edit::EDIT_LIMIT, turn).await.ok()
+            }
+            None => None,
+        };
+        if let Some(linked) = made.and_then(|made| links.since(path, made)) {
+            self.ensure_current(&session)?;
+            return Ok(linked);
+        }
+        let (at, msg) = session.query_received_timeout(path, crate::QUERY_TIMEOUT).await?;
+        self.ensure_current(&session)?;
+        *self.last_control.lock().unwrap() = Some(Instant::now());
+        let linked = crate::mapping::strict_bool(&msg)
+            .map_err(|_| anyhow::anyhow!("x32: invalid stereo link state"))?;
+        links.note(at, &msg);
+        Ok(linked)
     }
 
     /// Set the pair link and confirm it on the same live session.

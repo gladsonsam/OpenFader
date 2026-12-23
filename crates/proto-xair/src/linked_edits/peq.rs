@@ -1,6 +1,5 @@
-//! A PEQ gesture can move frequency, gain and Q together. Only the driver
-//! encodes a complete band, using the verified current type and any untouched
-//! coordinates. A one-dimensional edit still writes just its own leaf.
+//! A PEQ gesture can move frequency, gain and Q together. The complete band
+//! is read before and after it, and only what moved is written.
 use super::*;
 
 const fn band(index: usize) -> [&'static str; 5] {
@@ -104,8 +103,7 @@ async fn read_row(
     check_eq_band(kind, number)?;
     let path = format!("{parent}/{number}");
     let (header, values) = if independent {
-        // Whole-band writes can generate additional packets at their own
-        // address. Confirm the result from separately addressed leaves.
+        // Confirm the result from separately addressed leaves.
         let [ty, freq, gain, q] = ["type", "f", "g", "q"].map(|name| format!("{path}/{name}"));
         let (header, ty, freq, gain, q) = tokio::try_join!(
             session.query(&parent),
@@ -211,23 +209,4 @@ pub(super) fn validate(before: &Snapshot, field: &str, extra: &Row) -> anyhow::R
         );
     }
     Ok(())
-}
-
-pub(super) fn body(
-    strip: StripId,
-    field: &str,
-    row: &Row,
-) -> anyhow::Result<(String, Vec<OscType>)> {
-    let (band, _) = eq_leaf(field)?;
-    let ids = fields(field);
-    let (_, root) = strip_root(strip.0)?;
-    let mut args = vec![eq::eqtype_to_arg(number(&row[ids[1]])?)?];
-    for &id in &ids[2..] {
-        let value = number(&row[id])?;
-        let wire = processor_steps::scale(id)
-            .and_then(|s| s.exact_wire(id, value))
-            .ok_or_else(|| anyhow::anyhow!("Unrepresentable PEQ setting"))?;
-        args.push(OscType::Float(wire));
-    }
-    Ok((format!("{root}/eq/{band}"), args))
 }

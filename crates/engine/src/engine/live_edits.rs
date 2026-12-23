@@ -32,7 +32,7 @@ struct Control {
     // Held until the write of a move leaves.
     lane: tokio::sync::Mutex<()>,
     /// Wakes a move that waits for its last check when a newer one comes.
-    moved: Notify,
+    moved: Arc<Notify>,
     /// What the mixer held before these moves, and what they wrote.
     earlier: std::sync::Mutex<VecDeque<Value>>,
     /// The level that the newest of these moves sets.
@@ -45,7 +45,7 @@ impl Default for Control {
         Self {
             newest: AtomicU64::new(0),
             lane: Default::default(),
-            moved: Notify::new(),
+            moved: Arc::default(),
             earlier: Default::default(),
             level: Default::default(),
             used: std::sync::Mutex::new(Instant::now()),
@@ -283,8 +283,9 @@ impl Engine {
         let mut lane = Some(control.lane.lock().await);
         while newest() {
             let moves = control.clone();
-            let window = EditWindow::new(made)
-                .replaced_when(move || moves.newest.load(Ordering::Acquire) != turn);
+            let window = EditWindow::new(made).replaced_when(control.moved.clone(), move || {
+                moves.newest.load(Ordering::Acquire) != turn
+            });
             let work = window.run(self.apply_edit(writer, cmd.clone()));
             tokio::pin!(work);
             let (applied, out) = tokio::select! {
@@ -299,7 +300,7 @@ impl Engine {
             let lost = window.maybe_lost();
             if !lost && !(window.not_sent() && applied.result.is_err()) {
                 let failed = applied.result.is_err();
-                if failed && window.wrote() && wanted.is_some() && !newest() {
+                if failed && window.wrote() && !newest() {
                     // The newer move tells how it went.
                     break;
                 }
