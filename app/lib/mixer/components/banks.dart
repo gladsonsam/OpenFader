@@ -450,6 +450,7 @@ class MixKey extends StatelessWidget {
     final palette = ConsolePalette.of(context);
     final name = ConsoleFitText([row.remembered ?? row.name],
         leastSize: AppDesign.smallLabel,
+        wrap: true,
         textAlign: TextAlign.center,
         style:
             AppDesign.type(AppDesign.controlLabel, weight: FontWeight.w600));

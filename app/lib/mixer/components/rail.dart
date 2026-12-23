@@ -154,9 +154,10 @@ class _MixerRailState extends State<MixerRail> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis))));
 
-          // Smaller before it is cut.
+          // Smaller or on two lines before it is cut.
           Widget keyLabel(String label) => ConsoleFitText([label],
               leastSize: AppDesign.smallLabel,
+              wrap: true,
               style: AppDesign.type(AppDesign.controlLabel,
                   weight: FontWeight.w600));
 
