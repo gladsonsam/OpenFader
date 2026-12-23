@@ -47,8 +47,13 @@ class LayoutEdit {
   StripKind? kind;
 
   bool get active => _active;
-  bool get canUndo => _active && (holding || _at > 0);
-  bool get canRedo => _active && !holding && _at + 1 < _states.length;
+
+  /// While a button is placed, undo goes back to where that began and not
+  /// further. A step from before can be on another page.
+  bool get canUndo =>
+      _active && (holding || _at > (pointing ? _pointStart?.at ?? 0 : 0));
+  bool get canRedo =>
+      _active && !holding && !pointing && _at + 1 < _states.length;
   MixerSetup? get _draft => _active ? _states[_at].setup : null;
 
   String? get _heldScope => _active ? _scope : null;
@@ -223,6 +228,8 @@ class LayoutEdit {
     if (!identical(_setup, start.states[start.at].setup)) {
       final scope = _mixer.mixerScope;
       await PrefsService.instance.keepPreviousLayout(scope);
+      // Another mixer answered meanwhile, and the edit is gone.
+      if (!_active || _scope != scope) return;
       await PrefsService.instance.saveLayout(_setup, scope);
     }
     _active = false;
@@ -280,6 +287,13 @@ class LayoutEdit {
     _states = [(setup: saved, from: page, page: page)];
     _at = 0;
     _start = (states: _states, at: 0, page: page);
+    if (!pointing) return;
+    // The page the button was for can be gone.
+    if (_mixer.pages.any((entry) => entry.key == page)) {
+      _pointStart = (states: _states, at: 0);
+    } else {
+      _pointing = null;
+    }
   }
 
   /// Another mixer has its own pages. Leave the edit instead of applying it.
@@ -1064,9 +1078,6 @@ class LayoutEdit {
           const [],
     _ => const [],
   };
-
-  /// Undo goes back to where the button was begun, and not further.
-  bool get canUndoPoint => canUndo && _at > (_pointStart?.at ?? 0);
 
   /// With [adds] the action comes after the ones [replaces] has. The taps go on
   /// until [endPointing] keeps the button or [stopPointing] drops it.
