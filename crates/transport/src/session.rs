@@ -57,6 +57,9 @@ const QUERY_WINDOW_PARTS: usize = QUERY_WINDOW * QUERY_WINDOW_MOST as usize;
 const PACE_SAMPLE: u32 = 200;
 /// The share of lost replies above the usual one that makes the window shrink.
 const PACE_LOSS: f32 = 0.05;
+/// Replies this much later than with the usual window make it shrink too. The
+/// mixer or the network has a queue then, and an edit would wait in it.
+const PACE_WAIT: u64 = 30_000;
 /// Decisions without growth after the window had to shrink.
 const PACE_REST: u32 = 10;
 
@@ -90,13 +93,18 @@ struct ReadRetry {
 struct Pace {
     answered: u32,
     repeated: u32,
+    /// Replies whose round trip is known, and the sum of those in microseconds.
+    timed: u32,
+    trips: u64,
     /// Replies to reads that left before the last change.
     skip: u32,
     rest: u32,
     /// A read had to wait for the window.
     full: bool,
-    /// Lost replies with the usual window.
+    /// The share of lost replies with the usual window.
     usual: Option<f32>,
+    /// The average round trip with the usual window, in microseconds.
+    usual_trip: Option<u64>,
 }
 
 /// An address that was read more than once.
@@ -247,8 +255,9 @@ impl ReadRetry {
     }
 
     /// Count a read that ended. The window doubles while it is used up and
-    /// loses no more replies than usual, and halves when it loses more.
-    fn paced(&self, repeated: bool) {
+    /// loses no more replies than usual, and halves when it loses more or when
+    /// they come later. `trip` is the round trip, where it is known.
+    fn paced(&self, repeated: bool, trip: Option<Duration>) {
         let mut pace = self.pace.lock().unwrap();
         let growth = self.growth.load(Ordering::Relaxed);
         if self.network_trip.load(Ordering::Relaxed) < QUERY_WINDOW_GROWS {
@@ -264,15 +273,38 @@ impl ReadRetry {
         }
         pace.answered += 1;
         pace.repeated += u32::from(repeated);
+        if let Some(trip) = trip {
+            pace.timed += 1;
+            pace.trips += trip.as_micros() as u64;
+        }
         if pace.answered < PACE_SAMPLE {
             return;
         }
         let lost = pace.repeated as f32 / pace.answered as f32;
+        let trip = pace.trips.checked_div(u64::from(pace.timed));
         let full = std::mem::take(&mut pace.full);
         pace.answered = 0;
         pace.repeated = 0;
-        let usual = *pace.usual.get_or_insert(lost);
-        let next = if growth > 1 && lost > usual + PACE_LOSS {
+        pace.timed = 0;
+        pace.trips = 0;
+        // Only the usual window shows that the network itself got worse. A
+        // better one shows at any size, such as after an interruption.
+        if growth == 1 {
+            pace.usual = Some(lost);
+            pace.usual_trip = trip.or(pace.usual_trip);
+        } else {
+            pace.usual = Some(pace.usual.map_or(lost, |usual| usual.min(lost)));
+            pace.usual_trip = match (pace.usual_trip, trip) {
+                (Some(usual), Some(trip)) => Some(usual.min(trip)),
+                (usual, trip) => usual.or(trip),
+            };
+        }
+        let loses = pace.usual.is_some_and(|usual| lost > usual + PACE_LOSS);
+        let waits = matches!(
+            (pace.usual_trip, trip),
+            (Some(usual), Some(trip)) if trip > usual + PACE_WAIT
+        );
+        let next = if growth > 1 && (loses || waits) {
             pace.rest = PACE_REST;
             growth / 2
         } else if pace.rest > 0 {
@@ -283,9 +315,6 @@ impl ReadRetry {
         } else {
             growth
         };
-        if growth == 1 {
-            pace.usual = Some(lost);
-        }
         if next != growth {
             pace.skip = QUERY_WINDOW as u32 / self.narrowing() * growth;
             self.growth.store(next, Ordering::Relaxed);
@@ -1083,8 +1112,9 @@ impl OscSession {
         }
         let reply = if read {
             let reply = self.await_read(addr, &bytes, begun, timeout, rx).await;
-            if reply.is_none() {
-                self.retry.paced(true);
+            // One that ended for a newer move of the control was not lost.
+            if reply.is_none() && !crate::edit::replaced() {
+                self.retry.paced(true, None);
             }
             reply
         } else {
@@ -1173,8 +1203,10 @@ impl OscSession {
                 () = crate::edit::until_replaced(), if repeated => None,
             };
             if let Some(reply) = reply {
-                self.retry.observe(sent.elapsed(), repeated || unclear);
-                self.retry.paced(repeated);
+                let trip = sent.elapsed();
+                let unclear = repeated || unclear;
+                self.retry.observe(trip, unclear);
+                self.retry.paced(repeated, (!unclear).then_some(trip));
                 if repeated {
                     self.retry.drain(addr);
                 }
