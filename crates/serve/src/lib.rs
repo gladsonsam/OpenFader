@@ -70,6 +70,19 @@ pub use openfader_engine::{LOCK_TTL, PARAM_POLL_INTERVAL};
 /// How often a client that holds a signal is asked for an answer.
 const PROBE: Duration = Duration::from_secs(1);
 
+/// Where the desktop app keeps shows and snapshots: beside its recordings. The
+/// host lock leaves one writer. `None` when nothing can be stored there and
+/// nothing is there yet, so that the app says that shows will not be saved.
+pub fn desktop_library_dir() -> Option<PathBuf> {
+    let root = recorder::data_dir()?;
+    let probe = root.join(format!(".library-{}.tmp", std::process::id()));
+    let writable = std::fs::create_dir_all(&root).is_ok()
+        && std::fs::write(&probe, b"\n").is_ok()
+        && std::fs::remove_file(&probe).is_ok();
+    let present = std::fs::symlink_metadata(root.join("scenes.json")).is_ok();
+    (writable || present).then_some(root)
+}
+
 #[derive(Clone, Debug)]
 pub struct ServeOptions {
     /// Load the full mixer surface for an interactive app on connection.
@@ -95,6 +108,8 @@ pub struct ServeOptions {
     /// R2 scene library directory (`--data-dir`; persisted `scenes.json`,
     /// reloaded on restart). `None` = in-memory scenes only.
     pub data_dir: Option<PathBuf>,
+    /// Also keep the addresses of found mixers in `data_dir`.
+    pub keep_addresses: bool,
 }
 
 impl Default for ServeOptions {
@@ -113,6 +128,7 @@ impl Default for ServeOptions {
             app_bind: std::net::Ipv4Addr::UNSPECIFIED.into(),
             poll_inflight: None,
             data_dir: None,
+            keep_addresses: true,
         }
     }
 }
@@ -1694,6 +1710,7 @@ pub async fn run_with_full(
         hydrate_on_connect: opts.hydrate_on_connect,
         preset,
         data_dir: data_dir.or(opts.data_dir),
+        keep_addresses: opts.keep_addresses,
         poll_inflight: poll_inflight.or(opts.poll_inflight),
         scanner: None,
     });

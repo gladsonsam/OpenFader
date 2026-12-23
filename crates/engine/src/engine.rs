@@ -323,6 +323,8 @@ pub struct Engine {
     /// retained-session replay) to keep the ticker quiet afterwards.
     native_last: RwLock<(u64, Option<NativeSnapshots>)>,
     data_dir: Option<PathBuf>,
+    /// `data_dir`, when the addresses of mixers are kept there too.
+    address_dir: Option<PathBuf>,
     /// R2 FX cache: engine-side mirror of the active driver's rack
     /// (rebuilt on every driver switch; in-memory for Design racks,
     /// live-read for numbered racks).
@@ -411,7 +413,7 @@ pub struct Engine {
     /// Last connected/probed address per driver (the `addr` of
     /// [`Engine::connect`]): broadcast discovery never crosses subnets, so a
     /// hardware `scan` also verifies these addresses and lists the linked
-    /// desk when it answers. Persisted as `desks.json` under `data_dir` so
+    /// desk when it answers. Persisted as `desks.json` under `address_dir` so
     /// a restart still re-finds a manually added desk.
     desk_addrs: RwLock<HashMap<String, String>>,
     /// Wakeups for edge adapters (P0): notified on every mailbox write
@@ -459,6 +461,7 @@ impl Engine {
     /// first [`attach`](Engine::attach).
     pub fn new(config: EngineConfig) -> Arc<Self> {
         let data_dir = config.data_dir.clone();
+        let address_dir = data_dir.clone().filter(|_| config.keep_addresses);
         // Strict whole-document load of the combined v2 library (numbered +
         // named). Failures latch a visible error, empty the in-memory
         // libraries, keep the source file untouched, and block overwriting
@@ -470,7 +473,7 @@ impl Engine {
         // Remembered desk addresses survive a restart (scan re-verify +
         // directed unicast sweep need them; broadcast never crosses
         // subnets). In-memory only when no data dir is configured.
-        let mut desk_addrs = load_desks(data_dir.as_deref());
+        let mut desk_addrs = load_desks(address_dir.as_deref());
         // Registry definition order is the device-claim precedence
         // (sim fallback first, then hardware in priority order).
         let rows = crate::drivers::registered_drivers(config.preset);
@@ -572,6 +575,7 @@ impl Engine {
             lib_temp: AtomicU64::new(0),
             native_last: RwLock::new((1, None)),
             data_dir,
+            address_dir,
             fx_cache: RwLock::new(Vec::new()),
             fx_cursor: AtomicU64::new(0),
             fx_tick: AtomicU64::new(0),
