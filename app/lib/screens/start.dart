@@ -443,7 +443,6 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                   ),
                 ),
                 _WithoutMixer(
-                  offline: _store.isOffline && !_store.showOpen && !busy,
                   onOffline: _store.isOffline && !_store.showOpen && !busy
                       ? widget.onEnterMixer
                       : widget.onWorkOffline,
@@ -782,7 +781,6 @@ class _Brand extends StatelessWidget {
 
 /// What can be done while no mixer is there.
 class _WithoutMixer extends StatelessWidget {
-  final bool offline;
   final VoidCallback onOffline;
   final VoidCallback? onOpenFile;
   final ValueChanged<BuildContext>? onPrepare;
@@ -791,7 +789,6 @@ class _WithoutMixer extends StatelessWidget {
   final bool prepares;
   final MixDraftStore? drafts;
   const _WithoutMixer({
-    required this.offline,
     required this.onOffline,
     required this.onOpenFile,
     required this.onPrepare,
@@ -825,7 +822,7 @@ class _WithoutMixer extends StatelessWidget {
       ConsoleKeys(
         children: [
           ConsoleKey(
-            label: offline ? 'Open offline mixer' : 'Work offline',
+            label: 'Work offline',
             icon: Icons.cloud_off_outlined,
             expand: true,
             horizontalPadding: AppDesign.spaceSm,
