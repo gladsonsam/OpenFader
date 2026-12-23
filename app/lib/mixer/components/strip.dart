@@ -184,7 +184,8 @@ class _MixerStripState extends State<MixerStrip> {
       var sends = chosenSends;
       final fullRackHeight = (g.rackH * (3 / layout.faderWeight).clamp(.6, 1.5))
           .clamp(
-            MixerProcessingRack.fullMinHeight,
+            MixerProcessingRack.fullMinHeight +
+                (layout.showGainValue ? AppDesign.spaceMd : 0),
             AppDesign.controlHeight * 5,
           );
       final heights = <StripElement, double>{

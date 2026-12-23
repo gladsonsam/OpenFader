@@ -100,16 +100,19 @@ class MixerProcessingRack extends StatefulWidget {
   final MixerChannel channel;
   final MixerController controller;
   final bool demo;
-  static const fullMinHeight = AppDesign.touchTarget * 3;
+  /// Gain shares its target with the EQ below it: a drag there sets the gain,
+  /// a tap opens what is drawn under the finger.
+  static const fullMinHeight = AppDesign.touchTarget * 2 + AppDesign.spaceXl;
 
   /// Gate and compressor share one target.
-  static double minimumHeight(Set<StripPreview> parts) =>
-      AppDesign.touchTarget *
-      (parts.length -
-          (parts.contains(StripPreview.gate) &&
-                  parts.contains(StripPreview.comp)
-              ? 1
-              : 0));
+  static double minimumHeight(Set<StripPreview> parts) {
+    final targets = [
+      parts.contains(StripPreview.gain),
+      parts.contains(StripPreview.eq),
+      parts.contains(StripPreview.gate) || parts.contains(StripPreview.comp),
+    ].where((shown) => shown).length;
+    return targets == 3 ? fullMinHeight : AppDesign.touchTarget * targets;
+  }
 
   /// Below this each part no longer has its own target: the whole rack opens
   /// the channel.
@@ -434,6 +437,9 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                   box.maxWidth,
                   hasGain ? range : null,
                   gain,
+                  withEq && available(ChannelTab.eq)
+                      ? gainHeight
+                      : double.infinity,
                   Align(
                     alignment: Alignment.topCenter,
                     child: SizedBox(
@@ -463,11 +469,13 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
     },
   );
 
-  /// [range] is null when there is no gain to set.
+  /// [range] is null when there is no gain to set. A tap below [edge] is for
+  /// the EQ.
   Widget _gainTarget(
     double width,
     List<double>? range,
     num? gain,
+    double edge,
     Widget child,
   ) {
     final waiting = widget.waiting;
@@ -483,7 +491,9 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
       enabled: range != null ? !waiting : null,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => widget.onOpen(ChannelTab.input),
+        onTapUp: (tap) => widget.onOpen(
+          tap.localPosition.dy > edge ? ChannelTab.eq : ChannelTab.input,
+        ),
         onHorizontalDragStart: !moves
             ? null
             : (_) => _gainDrag = gain.toDouble(),
