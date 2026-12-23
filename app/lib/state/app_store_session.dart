@@ -43,6 +43,7 @@ mixin _AppStoreSession on _AppStoreContext {
   // Attach to a booted client id, then resync.
 
   Future<void> attach(String clientId) async {
+    _forgetReviewed();
     _panMotions.clear();
     _interruptFeedbackEq();
     _interruptGain();
@@ -159,6 +160,7 @@ mixin _AppStoreSession on _AppStoreContext {
   @override
   void _clearSessionValues({bool keepView = false}) {
     _expireOpenControls();
+    _forgetReviewed();
     _panMotions.clear();
     _interruptFeedbackEq();
     _interruptGain();

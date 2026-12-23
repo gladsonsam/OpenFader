@@ -428,7 +428,7 @@ class _MixerFaderState extends State<MixerFader> {
                   width:
                       box.maxWidth * (widget.compact ? 20 / 96.2 : 36 / 178.2),
                   bottom: geometry.bottom,
-                  child: widget.showMeter
+                  child: widget.showMeter && ch.metered
                       ? MixerMeter(
                           level: ch.meter,
                           stereo: ch.master,
@@ -448,7 +448,7 @@ class _MixerFaderState extends State<MixerFader> {
                           fit: BoxFit.scaleDown,
                           child: DecoratedBox(
                             decoration: BoxDecoration(
-                              color: palette.accent,
+                              color: palette.accentFill,
                               borderRadius: AppDesign.radius,
                             ),
                             child: Padding(
@@ -811,8 +811,11 @@ class MixerFaderCell extends StatelessWidget {
 abstract final class MixerPanel {
   static const corner = Radius.circular(AppDesign.spaceMd);
 
-  static BoxDecoration surface(ConsolePalette palette) => BoxDecoration(
-    color: palette.well,
+  static BoxDecoration surface(
+    ConsolePalette palette, {
+    bool master = false,
+  }) => BoxDecoration(
+    color: master ? palette.masterWell : palette.well,
     borderRadius: const BorderRadius.all(corner),
   );
 
@@ -822,8 +825,8 @@ abstract final class MixerPanel {
   }) => BoxDecoration(
     borderRadius: const BorderRadius.all(corner),
     border: Border.all(
-      color: selected ? palette.selectedLine : palette.line,
-      width: selected ? 1.5 : 1,
+      color: selected ? palette.selectedLine : palette.panelLine,
+      width: selected ? palette.selectedWidth : 1,
     ),
   );
 }
@@ -976,6 +979,7 @@ class _ScalePainter extends CustomPainter {
           Offset(x + fontSize * .6, labelTop),
           fontSize,
           color: palette.scaleTick,
+          weight: palette.weight(FontWeight.w400),
         );
       } else {
         final sign = mark.$1 > 0 ? '+' : '−';
@@ -985,6 +989,7 @@ class _ScalePainter extends CustomPainter {
           Offset(x, labelTop),
           fontSize,
           color: palette.scaleTick,
+          weight: palette.weight(FontWeight.w400),
         );
       }
     }
@@ -1015,6 +1020,16 @@ class MixerCapPainter extends CustomPainter {
   });
   @override
   void paint(Canvas c, Size s) {
+    final corner = math.min(AppDesign.actionRadius, s.width * .18);
+    c.drawRRect(
+      RRect.fromRectAndRadius(
+        (Offset.zero & s).translate(0, 2).inflate(1),
+        Radius.circular(corner),
+      ),
+      Paint()
+        ..color = palette.capShadow
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2),
+    );
     final grip = pale ? palette.panGrip : palette.capGrip;
     final gripLight = pale ? palette.keyHighlight : palette.capGripLight;
     // Ribbed grip zones frame the position line.
@@ -1026,7 +1041,7 @@ class MixerCapPainter extends CustomPainter {
           : pale
           ? palette.keyPale
           : palette.cap,
-      radius: math.min(AppDesign.actionRadius, s.width * .18),
+      radius: corner,
       border: gain
           ? palette.phantom
           : pale

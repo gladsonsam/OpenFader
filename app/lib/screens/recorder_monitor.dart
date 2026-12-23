@@ -587,11 +587,11 @@ class _PeakMeter extends StatelessWidget {
     final level = db.clamp(-60.0, 0.0).toDouble();
     final fraction = (level + 60) / 60;
     final color = muted || peak <= 0
-        ? p.mutedText
+        ? p.display.mutedText
         : peak >= 1
         ? p.mute
         : db >= -3
-        ? p.amber
+        ? p.display.amber
         : p.meter;
     return Row(
       children: [
@@ -608,7 +608,7 @@ class _PeakMeter extends StatelessWidget {
             borderRadius: BorderRadius.circular(2),
             child: Container(
               height: 10,
-              color: p.well,
+              color: p.groove(p.well),
               alignment: Alignment.centerLeft,
               child: FractionallySizedBox(
                 widthFactor: fraction.clamp(0.0, 1.0).toDouble(),

@@ -197,7 +197,7 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
                                         const SizedBox(height: 12),
                                         Text(_error!,
                                             style:
-                                                TextStyle(color: palette.mute)),
+                                                TextStyle(color: palette.readable(palette.mute))),
                                       ],
                                       const SizedBox(height: 16),
                                       if (_pending)

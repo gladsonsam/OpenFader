@@ -293,9 +293,9 @@ class BarKey extends StatelessWidget {
           item,
           on: on,
           color: soloed
-              ? p.solo
+              ? p.soloInk
               : on
-              ? p.mute
+              ? p.readable(p.mute)
               : p.text,
         ),
         onTap: tap,
@@ -325,9 +325,9 @@ class BarKey extends StatelessWidget {
       context,
       item,
       soloed
-          ? p.solo
+          ? p.soloInk
           : on
-          ? p.mute
+          ? p.readable(p.mute)
           : null,
       on,
     );
@@ -341,7 +341,7 @@ class BarKey extends StatelessWidget {
       child: activity == null && !hiddenSolo
           ? icon
           : Badge(
-              backgroundColor: hiddenSolo ? p.solo : activity!.color,
+              backgroundColor: hiddenSolo ? p.soloMark : activity!.color,
               smallSize: AppDesign.spaceSm,
               child: icon,
             ),

@@ -423,6 +423,9 @@ impl Engine {
         let destinations: Vec<_> = planes.into_iter().flat_map(|p| p.destinations).collect();
         let labels =
             input_route_labels(drv.as_ref(), &destinations, input_bulk.as_ref(), &bulk).await;
+        if destinations.iter().any(|dest| dest.output) {
+            drv.refresh_output_routes().await?;
+        }
         for (dest, label) in destinations.into_iter().zip(labels) {
             let label = if dest.output {
                 Some(drv.output_route(&dest.id)?.source)
@@ -472,9 +475,11 @@ impl Engine {
                 .and_then(|k| openfader_core::strip_index_for_key(&topo, k))
                 .map_or(row.strip, |i| i as u16)
         };
-        // Leave input routes alone that already play the saved source.
+        let fresh = !routing.is_empty() && drv.refresh_output_routes().await?;
+        // Leave routes alone that already play the saved source.
         let in_place = futures::future::join_all(routing.iter().map(|row| async {
-            if !drv.scene_reads_first() || drv.output_route(&row.target).is_ok() {
+            let output = drv.output_route(&row.target).ok();
+            if !(drv.scene_reads_first() && output.is_none() || fresh && output.is_some()) {
                 return false;
             }
             let wanted = if row.group.is_empty() && row.index == 0 {
@@ -482,6 +487,9 @@ impl Engine {
             } else {
                 format!("{} {}", row.group, row.index)
             };
+            if let Some(state) = output {
+                return state.source == wanted;
+            }
             let live = drv.routing_source(StripId(strip_of(row)), &row.target);
             live.await.is_ok_and(|label| label == wanted)
         }))
@@ -510,7 +518,7 @@ impl Engine {
                     );
                     format!("{} {}", row.group, row.index)
                 };
-                let state = drv.output_route(&row.target)?;
+                let state = drv.read_output_route(&row.target).await?;
                 if state.source == source {
                     unchanged.push((row, state));
                     continue;

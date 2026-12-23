@@ -55,6 +55,19 @@ class ChannelColorChip extends StatelessWidget {
   }
 }
 
+/// Says that an own name or color ended the link of a strip to its source.
+void showSourceNameEnded(BuildContext context, ChannelNameStore store,
+        ChannelNameTarget target) =>
+    showConsoleNotice(
+        context,
+        ConsoleNotice(
+            '${_identityLabel(target)} no longer follows its source.',
+            icon: Icons.link_off,
+            action: store.canFollowSourceName(target) ? 'Undo' : null,
+            onAction: store.canFollowSourceName(target)
+                ? () => store.followSourceName(target, true)
+                : null));
+
 /// Whether taps on the mute of the strip are kept off.
 typedef MuteLock = ({bool Function() locked, Future<void> Function() toggle});
 
@@ -152,6 +165,27 @@ class _NameEditorState extends State<_NameEditor> {
   void initState() {
     super.initState();
     if (widget.colors) _readColor();
+    _sourceNameChanged();
+    widget.store.addListener(_sourceNameChanged);
+  }
+
+  /// The switch stays in reach once it was on. The name in the field follows
+  /// the mixer until somebody types.
+  bool _followed = false;
+  late String _shownName = widget.target.name ?? '';
+
+  void _sourceNameChanged() {
+    final store = widget.store;
+    if (store.followsSourceName(widget.target) == true) _followed = true;
+    if (!_followed || _pending) return;
+    final now = store.captureNameTarget(widget.target.channel);
+    final name = now?.name;
+    if (now?.key != widget.target.key || name == null || name == _shownName) {
+      return;
+    }
+    final untouched = _text.text == _shownName;
+    _shownName = name;
+    if (untouched) _text.text = name;
   }
 
   void _readColor() {
@@ -284,6 +318,7 @@ class _NameEditorState extends State<_NameEditor> {
 
   @override
   void dispose() {
+    widget.store.removeListener(_sourceNameChanged);
     if (_clipboardActive) _clipboardStore.cancelChannelProcessing();
     _confirmation?.complete(false);
     _text.dispose();
@@ -308,7 +343,7 @@ class _NameEditorState extends State<_NameEditor> {
 
   bool get _canRename =>
       !_pending &&
-      _text.text != widget.target.name &&
+      _text.text != _shownName &&
       _nameUnavailable == null &&
       (widget.store.nameByteLimit == null ||
           utf8.encode(_text.text).length <= widget.store.nameByteLimit!);
@@ -319,10 +354,14 @@ class _NameEditorState extends State<_NameEditor> {
           setState(() => _nameError = unavailable);
           return;
         }
+        final followed = widget.store.followsSourceName(widget.target) == true;
         final error =
             await widget.store.renameChannel(widget.target, _text.text);
         if (!mounted) return;
         if (error == null) {
+          if (followed) {
+            showSourceNameEnded(context, widget.store, widget.target);
+          }
           Navigator.pop(context);
         } else {
           setState(() => _nameError = error);
@@ -347,8 +386,12 @@ class _NameEditorState extends State<_NameEditor> {
           _message(reason, error: true);
           return;
         }
+        final followed = widget.store.followsSourceName(widget.target) == true;
         final error = await widget.store.colorChannel(widget.target, value);
         if (!mounted) return;
+        if (error == null && followed) {
+          showSourceNameEnded(context, widget.store, widget.target);
+        }
         if (error != null) {
           _message(error, error: true);
         } else if (widget.colors) {
@@ -691,6 +734,19 @@ class _NameEditorState extends State<_NameEditor> {
         .firstOrNull;
     final assignments = widget.store.assignmentsForChannel(target);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (_followed) ...[
+        Row(children: [
+          const Expanded(child: ConsoleText('Follow source name')),
+          const SizedBox(width: AppDesign.spaceSm),
+          ConsoleToggle(
+              label: 'Follow source name',
+              value: widget.store.followsSourceName(target) == true,
+              onChanged: _pending || !widget.store.canFollowSourceName(target)
+                  ? null
+                  : (on) => widget.store.followSourceName(target, on)),
+        ]),
+        const SizedBox(height: AppDesign.spaceSm),
+      ],
       TextField(
           controller: _text,
           autocorrect: false,
@@ -703,7 +759,7 @@ class _NameEditorState extends State<_NameEditor> {
               errorText: _nameError ?? nameUnavailable,
               suffixText: limit == null ? null : '$bytes/$limit B',
               suffixStyle: AppDesign.type(AppDesign.smallLabel,
-                  color: tooLong ? p.mute : p.mutedText),
+                  color: tooLong ? p.readable(p.mute) : p.mutedText),
               errorMaxLines: 4,
               suffixIcon: widget.store.nameCanBeEmpty(target)
                   ? ConsoleIconButton(
@@ -905,7 +961,7 @@ class _NameEditorState extends State<_NameEditor> {
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (error != null || missing)
             Text(error ?? resolved.reason ?? 'Icon unavailable',
-                style: AppDesign.type(AppDesign.body, color: p.mute)),
+                style: AppDesign.type(AppDesign.body, color: p.readable(p.mute))),
           if (matches.isEmpty && imported.isEmpty)
             const Center(child: Text('No matching icons')),
           Wrap(spacing: gap, runSpacing: gap, children: [
@@ -999,7 +1055,7 @@ class _NameEditorState extends State<_NameEditor> {
                                   : Icons.circle_outlined,
                       size: AppDesign.removeIconSize,
                       color: failed
-                          ? p.mute
+                          ? p.readable(p.mute)
                           : selected
                               ? p.selectedLine
                               : p.mutedText);
@@ -1049,7 +1105,7 @@ class _NameEditorState extends State<_NameEditor> {
                                   border: Border.all(
                                       width: 2,
                                       color: failed
-                                          ? p.mute
+                                          ? p.readable(p.mute)
                                           : selected
                                               ? p.selectedLine
                                               : p.line)),

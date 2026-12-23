@@ -168,6 +168,7 @@ fn examples() -> Vec<(String, Value)> {
                     params_scope: vec!["in".to_string()],
                     strip_keys: vec![],
                     connected: None,
+                    metered: None,
                 }],
                 meter_taps: vec![
                     "in".to_string(),

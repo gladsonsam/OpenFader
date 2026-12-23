@@ -915,7 +915,7 @@ class _LadderPainter extends CustomPainter {
 
     canvas.drawRect(
       Rect.fromLTWH(colL, colTop, colW, h),
-      Paint()..color = palette.well,
+      Paint()..color = palette.groove(palette.well),
     );
 
     if (db.isNaN) {
@@ -923,7 +923,7 @@ class _LadderPainter extends CustomPainter {
         Offset(colL, colTop + h / 2),
         Offset(colL + colW, colTop + h / 2),
         Paint()
-          ..color = palette.scaleTick
+          ..color = palette.display.scaleTick
           ..strokeWidth = 2,
       );
     }
@@ -967,7 +967,7 @@ class _LadderPainter extends CustomPainter {
       ).clamp(colTop, colTop + h - 2);
       canvas.drawRect(
         Rect.fromLTWH(colL, py, colW, 2),
-        Paint()..color = palette.peakLine,
+        Paint()..color = palette.display.peakLine,
       );
     }
 

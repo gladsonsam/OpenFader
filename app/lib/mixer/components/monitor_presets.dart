@@ -282,7 +282,7 @@ class _PresetsState extends State<_Presets> {
                                       style: mixerType(
                                         context,
                                         15,
-                                        color: p.mute,
+                                        color: p.readable(p.mute),
                                       ),
                                     ),
                                   ),

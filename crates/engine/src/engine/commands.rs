@@ -86,6 +86,8 @@ pub(super) struct Applied {
     started: Instant,
     generation: u64,
     group_write: Option<(u16, String)>,
+    /// The strip of a guarded edit, so that a client knows which one failed.
+    ch: Option<u16>,
     pub(super) result: anyhow::Result<Option<Event>>,
 }
 
@@ -257,11 +259,16 @@ impl Engine {
             let generation = self.connection_gen.load(Ordering::Acquire);
             let mut out = Vec::new();
             let group_write = self.group_write_field(&cmd);
+            let ch = match &cmd {
+                Cmd::ParamGuarded { ch, .. } => Some(*ch),
+                _ => None,
+            };
             let result = self.apply(cmd, writer, &mut out).await;
             let applied = Applied {
                 started,
                 generation,
                 group_write,
+                ch,
                 result,
             };
             (applied, out)
@@ -279,6 +286,7 @@ impl Engine {
             started,
             generation,
             group_write,
+            ch,
             result,
         } = applied;
         if matches!(result, Ok(None)) && generation == self.connection_gen.load(Ordering::Acquire) {
@@ -298,7 +306,7 @@ impl Engine {
                 Event::Error {
                     message: e.to_string(),
                     locked_by: None,
-                    ch: None,
+                    ch,
                 },
             ),
         }

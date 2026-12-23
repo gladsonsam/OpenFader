@@ -1062,7 +1062,7 @@ class _MenuRow extends StatelessWidget {
                 const SizedBox(height: 8),
                 Expanded(
                   child: Opacity(
-                    opacity: off && !palette.isLight ? 0.35 : 1,
+                    opacity: off ? palette.dimmed(.35) : 1,
                     child: _NavPreview(store: store, tab: tab),
                   ),
                 ),
@@ -1172,7 +1172,7 @@ class _NavPreview extends StatelessWidget {
         final kind = tab == ChannelTab.gate ? DynKind.gate : DynKind.comp;
         final dyn = kind == DynKind.gate ? store.gate : store.comp;
         final color = kind == DynKind.gate
-            ? palette.accent
+            ? palette.display.accent
             : palette.processingPurple;
         return ListenableBuilder(
           listenable: Listenable.merge([store.levelDb, store.dynamicsMeters]),
@@ -1200,7 +1200,7 @@ class _NavPreview extends StatelessWidget {
           child: ListenableBuilder(
             listenable: store.eqChanges,
             builder: (context, _) =>
-                CustomPaint(painter: _EqPreviewPainter(store.eq, palette)),
+                CustomPaint(painter: _EqPreviewPainter(store.eq, palette.display)),
           ),
         );
     }
@@ -1277,7 +1277,15 @@ class _BottomCell extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         child: Container(
-          color: active ? palette.processingSelected : palette.navigationTile,
+          color: active ? palette.navigationSelected : palette.navigationTile,
+          foregroundDecoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(
+                color: active ? palette.navigationMark : Colors.transparent,
+                width: AppDesign.spaceXs,
+              ),
+            ),
+          ),
           padding: const EdgeInsets.fromLTRB(7, 9, 7, 5),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -1296,7 +1304,7 @@ class _BottomCell extends StatelessWidget {
               const SizedBox(height: 7),
               Expanded(
                 child: Opacity(
-                  opacity: off && !palette.isLight ? 0.35 : 1,
+                  opacity: off ? palette.dimmed(.35) : 1,
                   child: _PhoneNavPreview(
                     store: store,
                     tab: tab,

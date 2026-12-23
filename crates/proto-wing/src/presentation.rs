@@ -1,7 +1,9 @@
 //! Model selectors and conditional standard-plugin controls. Reference manual
 //! pp. 42–56. Alternative plugins retain their identity; standard parameters
 //! are hidden unless that model is positively selected.
-use crate::mapping::{COMP_MODELS, EQ_MODELS, GATE_MODELS, HIGH_TYPES, LOW_TYPES};
+use crate::mapping::{
+    COMP_LOADED, COMP_MODELS, EQ_MODELS, GATE_LOADED, GATE_MODELS, HIGH_TYPES, LOW_TYPES,
+};
 use openfader_core::{params::*, StripKind};
 use std::sync::OnceLock;
 
@@ -122,6 +124,22 @@ pub fn defs() -> &'static [ParamDef] {
             unit: "",
             default: ParamDefault::Float(6.),
         });
+        for (id, label, scopes) in [
+            (GATE_LOADED, "Gate model", SCOPES_INPUT),
+            (COMP_LOADED, "Compressor model", COMP),
+        ] {
+            defs.push(ParamDef {
+                id,
+                label,
+                kind: ParamKind::Enum,
+                scope: ParamScope::Channel,
+                scopes,
+                min: 0.,
+                max: 2.,
+                unit: "",
+                default: ParamDefault::Float(0.),
+            });
+        }
         for (id, label) in [
             ("dca5_assign", "DCA 5"),
             ("dca6_assign", "DCA 6"),
@@ -164,6 +182,7 @@ pub fn defs() -> &'static [ParamDef] {
         defs.extend_from_slice(crate::filters::DEFS);
         defs.extend_from_slice(crate::source::DEFS);
         defs.extend_from_slice(crate::inserts::DEFS);
+        defs.extend_from_slice(crate::sidechain::DEFS);
         defs
     })
 }
@@ -185,6 +204,31 @@ fn choices(models: &'static [&'static str]) -> Vec<ParamChoice> {
         .map(|(i, label)| choice(i as f32, label))
         .collect()
 }
+/// Firmware 3.0 offers the selector, later firmware only the loaded model.
+const STANDARD_GATE: ParamCondition = ParamCondition::Any {
+    any: &[
+        ParamCondition::Equals {
+            id: "gate_mode",
+            value: 0.,
+        },
+        ParamCondition::Equals {
+            id: GATE_LOADED,
+            value: 0.,
+        },
+    ],
+};
+const STANDARD_COMP: ParamCondition = ParamCondition::Any {
+    any: &[
+        ParamCondition::Equals {
+            id: "comp_mode",
+            value: 0.,
+        },
+        ParamCondition::Equals {
+            id: COMP_LOADED,
+            value: 0.,
+        },
+    ],
+};
 const STANDARD_EQ: ParamCondition = ParamCondition::Equals {
     id: "eq_mode",
     value: 0.,
@@ -289,6 +333,7 @@ pub fn presentations() -> &'static [ParamPresentation] {
         rows.extend_from_slice(crate::filters::PRESENTATIONS);
         rows.extend_from_slice(crate::source::PRESENTATIONS);
         rows.extend_from_slice(crate::inserts::PRESENTATIONS);
+        rows.extend(crate::sidechain::presentations());
         for n in 1..=24 {
             let id = crate::capabilities()
                 .iter()
@@ -363,9 +408,9 @@ pub fn presentations() -> &'static [ParamPresentation] {
                 ..row(id)
             });
         }
-        for (mode, ids) in [
+        for (standard, ids) in [
             (
-                "gate_mode",
+                STANDARD_GATE,
                 &[
                     "gate_thr",
                     "gate_range",
@@ -375,7 +420,7 @@ pub fn presentations() -> &'static [ParamPresentation] {
                 ][..],
             ),
             (
-                "comp_mode",
+                STANDARD_COMP,
                 &[
                     "comp_thr",
                     "comp_att",
@@ -389,7 +434,7 @@ pub fn presentations() -> &'static [ParamPresentation] {
                 ][..],
             ),
             (
-                "eq_mode",
+                STANDARD_EQ,
                 &[
                     "eq1_gain", "eq1_freq", "eq1_q", "eq2_gain", "eq2_freq", "eq2_q", "eq3_gain",
                     "eq3_freq", "eq3_q", "eq4_gain", "eq4_freq", "eq4_q", "eq5_gain", "eq5_freq",
@@ -412,10 +457,7 @@ pub fn presentations() -> &'static [ParamPresentation] {
                     &[]
                 };
                 rows.push(ParamPresentation {
-                    when: Some(ParamCondition::Equals {
-                        id: mode,
-                        value: 0.,
-                    }),
+                    when: Some(standard),
                     choices,
                     ..row(id)
                 });
@@ -474,10 +516,14 @@ pub fn presentations() -> &'static [ParamPresentation] {
 pub fn scopes() -> Vec<(&'static str, &'static [StripKind])> {
     crate::capabilities()
         .iter()
+        .chain(&[GATE_LOADED, COMP_LOADED])
         .filter_map(|&id| {
             let kinds = if let Some(kinds) = crate::inserts::scope(id) {
                 kinds
-            } else if id.starts_with("hpf_")
+            } else if let Some(kinds) = crate::sidechain::scope(id) {
+                kinds
+            } else if id == GATE_LOADED
+                || id.starts_with("hpf_")
                 || id.starts_with("wing:hcf_")
                 || id.starts_with("wing:filter_")
             {
@@ -489,9 +535,10 @@ pub fn scopes() -> Vec<(&'static str, &'static [StripKind])> {
                 DSP
             } else if id.starts_with("eq7") || id.starts_with("eq8") {
                 crate::mapping::OUTPUTS
-            } else if id.starts_with("eq") || matches!(id, "comp_on" | "pan" | "trim" | "polarity") {
+            } else if id.starts_with("eq") || matches!(id, "comp_on" | "pan" | "trim" | "polarity")
+            {
                 DSP
-            } else if id.starts_with("comp_") {
+            } else if id.starts_with("comp_") || id == COMP_LOADED {
                 COMP
             } else if id.starts_with("send") {
                 if crate::sends::definitions().iter().any(|def| def.id == id) {

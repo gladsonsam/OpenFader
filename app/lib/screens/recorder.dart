@@ -2218,7 +2218,7 @@ class _RecorderPageState extends State<RecorderPage> {
                       icon: Icons.fiber_manual_record,
                       size: ConsoleKeySize.hero,
                       height: heroKeyHeight,
-                      foreground: p.mute,
+                      foreground: p.readable(p.mute),
                       width: _recordKeyWidth,
                       onPressed: canRecord ? _record : null,
                       unavailableReason: recordReason,

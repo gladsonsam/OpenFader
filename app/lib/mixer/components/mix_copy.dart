@@ -681,7 +681,7 @@ class _ChangeState extends State<_Change> {
                       size: 15,
                     ),
                   if (r.muted)
-                    Icon(Icons.volume_off_outlined, color: p.mute, size: 15),
+                    Icon(Icons.volume_off_outlined, color: p.readable(p.mute), size: 15),
                   const SizedBox(width: 6),
                   Expanded(
                     flex: 6,

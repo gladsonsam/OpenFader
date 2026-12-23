@@ -69,7 +69,7 @@ impl X32Driver {
             m.kind,
             WireKind::Raw01 | WireKind::LevelDb | WireKind::Linf(..)
         );
-        let _guard = if level {
+        let mut guard = if level {
             self.shared_guard(&m.path).await
         } else {
             self.setting_guard(&session, &m.path).await
@@ -79,8 +79,27 @@ impl X32Driver {
         let agrees = |reply: &OscMessage| {
             m.decode(reply).is_ok_and(|read| readback_agrees(&value, &read, &m.kind))
         };
-        let Some(reply) = self.send_and_read(&session, &m.path, arg, &agrees).await? else {
-            return Ok(());
+        let reply = if level && !session.logging_writes() {
+            session.send(&m.path, vec![arg]).await?;
+            let reply = session.query_timeout(&m.path, crate::QUERY_TIMEOUT);
+            tokio::pin!(reply);
+            // A newer move of the same control replaces this value. It need
+            // not wait until this one is read back.
+            let reply = tokio::select! {
+                biased;
+                reply = &mut reply => reply?,
+                () = openfader_transport::edit::until_replaced() => {
+                    guard.free_setting();
+                    reply.await?
+                }
+            };
+            self.ensure_current(&session)?;
+            reply
+        } else {
+            match self.send_and_read(&session, &m.path, arg, &agrees).await? {
+                Some(reply) => reply,
+                None => return Ok(()),
+            }
         };
         let read = m.decode(&reply)?;
         let landed = readback_agrees(&value, &read, &m.kind);

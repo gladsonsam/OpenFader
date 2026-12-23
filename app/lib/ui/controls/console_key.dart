@@ -77,6 +77,7 @@ class RubberKeySkin {
     fill: fill,
     text: text,
     edge: Color.lerp(fill, p.keyEdgeShade, .4),
+    border: p.keyEdge(fill),
     highlight: p.keyHighlight,
   );
 
@@ -88,7 +89,7 @@ class RubberKeySkin {
     if (!on) return RubberKeySkin.off(p);
     return switch (tone) {
       ConsoleKeyTone.neutral ||
-      ConsoleKeyTone.accent => RubberKeySkin.filled(p, p.accent, p.onAccent),
+      ConsoleKeyTone.accent => RubberKeySkin.filled(p, p.accentFill, p.onAccent),
       ConsoleKeyTone.danger ||
       ConsoleKeyTone.mute => RubberKeySkin.filled(p, p.mute, p.onDanger),
       ConsoleKeyTone.solo => RubberKeySkin.filled(p, p.solo, p.onSolo),

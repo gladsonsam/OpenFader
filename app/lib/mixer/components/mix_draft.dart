@@ -452,7 +452,7 @@ class _DraftViewState extends State<_DraftView> {
                                 color: row.muteChanged
                                     ? p.accent
                                     : muted
-                                    ? p.mute
+                                    ? p.readable(p.mute)
                                     : p.mutedText,
                               ),
                             ],
@@ -570,7 +570,7 @@ class _DraftViewState extends State<_DraftView> {
                       : row.muteChanged
                       ? p.accent
                       : muted
-                      ? p.mute
+                      ? p.readable(p.mute)
                       : p.text,
                 )),
             ],

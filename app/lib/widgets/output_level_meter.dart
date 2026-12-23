@@ -68,7 +68,7 @@ class OutputLevelMeter extends StatelessWidget {
                                 : label,
                             value: value.levels[i],
                             color: palette.meter,
-                            backgroundColor: palette.panel,
+                            backgroundColor: palette.groove(palette.panel),
                           ),
                         ),
                         if (!compact)

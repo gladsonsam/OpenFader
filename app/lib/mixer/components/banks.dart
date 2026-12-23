@@ -243,7 +243,7 @@ Future<void> showMixerBuses(
                       Icon(Icons.swap_horiz, color: palette.amber, size: 17,
                           semanticLabel: 'Insert'),
                     if (row.muted)
-                      Icon(Icons.volume_off_outlined, color: palette.mute, size: 17),
+                      Icon(Icons.volume_off_outlined, color: palette.readable(palette.mute), size: 17),
                     if (row.active) Icon(Icons.check, size: 18, color: color),
                   ]),
                   onPressed: () => Navigator.pop(panel, row.id)));
@@ -316,7 +316,7 @@ class MixerMixPicker extends StatelessWidget {
                 onPressed: action,
                 flat: BorderRadius.zero,
                 skin: RubberKeySkin(
-                    fill: active ? p.accent : p.well,
+                    fill: active ? p.accentFill : p.well,
                     text: ink,
                     highlight: p.keyHighlight),
                 height: box.maxHeight,

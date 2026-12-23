@@ -670,6 +670,14 @@ impl MixerDriver for Dl32sDriver {
     fn poll_output_meters(&self) -> Option<openfader_core::OutputMeterSnapshot> {
         Some(self.telemetry_poll_outputs())
     }
+    /// The mixer reports no level for a VCA.
+    fn metered_strips(&self, family: &openfader_core::StripFamily) -> usize {
+        if family.kind == openfader_core::StripKind::Dca {
+            0
+        } else {
+            family.count
+        }
+    }
     fn poll_meters(&self) -> MeterFrame {
         self.telemetry_poll_meters()
     }

@@ -202,8 +202,10 @@ extension _InputPresetLabels on _AppStoreContext {
         'det' => 'detector',
         'env' => 'envelope',
         'key_src' => 'key source',
+        'key_tap' => 'key tap',
         'filter_type' => 'filter shape',
         'filter_freq' => 'filter frequency',
+        'filter_q' => 'filter Q',
         'auto' => 'automatic timing',
         _ => dynamics[2]!,
       };

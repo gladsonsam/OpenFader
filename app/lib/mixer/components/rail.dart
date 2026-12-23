@@ -59,7 +59,7 @@ class _MixerRailState extends State<MixerRail> {
     final rowHeight = AppDesign.touchTarget + (large ? AppDesign.spaceXs : 0);
     const headingHeight = AppDesign.space2xl - AppDesign.spaceXs;
     return Material(
-        color: palette.processingPanel,
+        color: palette.railSurface,
         child: LayoutBuilder(builder: (context, box) {
           final layout = controller.surface;
           final sidebar = widget.actions.shown(layout.sidebar);

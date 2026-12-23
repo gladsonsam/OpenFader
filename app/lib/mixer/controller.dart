@@ -80,6 +80,9 @@ class MixerChannel {
   final double fader, pan;
   final bool muted, solo, selected, master;
   final ValueListenable<double> meter;
+
+  /// The mixer reports a level for this strip.
+  final bool metered;
   final ValueListenable<MeterReduction?>? reduction;
   final Map<String, Object> params;
 
@@ -107,6 +110,7 @@ class MixerChannel {
     required this.selected,
     required this.master,
     required this.meter,
+    this.metered = true,
     this.reduction,
     required this.params,
     this.eqStrip,
@@ -116,6 +120,17 @@ class MixerChannel {
 
   /// An empty place between strips.
   bool get spacer => isSpace(key);
+
+  /// False where the name says the same, as on "DCA 1" without a name.
+  bool get showsNumber {
+    String plain(String text) => text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]'), '')
+        .replaceAllMapped(RegExp(r'([a-z])0+(?=\d)'), (m) => m[1]!);
+    final label = plain(number);
+    if (int.tryParse(label) != null) return true;
+    return plain(name) != label && plain(name) != plain(key);
+  }
 
   bool get showsArtwork => icon.selection.kind != ChannelIconKind.none;
 }
@@ -819,6 +834,7 @@ class MixerController extends ChangeNotifier {
     selected: selected ?? _selectedKey == s.key,
     master: false,
     meter: store.meterOf(s.ch),
+    metered: store.engine.hasMeter(s.ch),
     reduction: store.reductionOf(s.ch),
     eqStrip: monitor ? null : s.ch,
     params: monitor

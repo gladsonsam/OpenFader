@@ -41,7 +41,12 @@ class UnavailableStrip extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: palette.background,
-          border: Border(right: BorderSide(color: palette.stripDivider)),
+          border: Border(
+            right: BorderSide(
+              color: palette.stripDivider,
+              width: palette.stripDividerWidth,
+            ),
+          ),
         ),
         child: Padding(
           padding: const EdgeInsets.all(AppDesign.spaceXs),
@@ -911,12 +916,15 @@ class _MixerStripState extends State<MixerStrip> {
       final content = ColoredBox(
         // The master strip sits on a lighter neutral surface; no hue.
         color: isMaster
-            ? ConsolePalette.of(context).processingPanel
-            : ConsolePalette.of(context).background,
+            ? palette.masterBody
+            : palette.background,
         child: DecoratedBox(
           decoration: BoxDecoration(
             border: Border(
-              right: BorderSide(color: ConsolePalette.of(context).stripDivider),
+              right: BorderSide(
+                color: palette.stripDivider,
+                width: palette.stripDividerWidth,
+              ),
             ),
           ),
           child: Stack(
@@ -932,7 +940,9 @@ class _MixerStripState extends State<MixerStrip> {
               ),
               Positioned.fromRect(
                 rect: panel,
-                child: DecoratedBox(decoration: MixerPanel.surface(palette)),
+                child: DecoratedBox(
+                  decoration: MixerPanel.surface(palette, master: isMaster),
+                ),
               ),
               for (final MapEntry(key: row, value: child) in rows.entries)
                 if (row != lifted) child,

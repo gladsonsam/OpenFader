@@ -44,7 +44,9 @@ class PageMark extends StatelessWidget {
         width: AppDesign.spaceXs,
         height: AppDesign.space2xl,
         decoration:
-            BoxDecoration(color: color, borderRadius: AppDesign.radius),
+            BoxDecoration(
+                color: ConsolePalette.of(context).readable(color),
+                borderRadius: AppDesign.radius),
       );
 }
 
@@ -163,26 +165,50 @@ class MixerNameplate extends StatelessWidget {
                 StripNames.of(context) ?? ConsoleSharedFit({channel.name});
             final nameSize = names.size(
                 context, nameStyle, box.maxWidth - 2 * nameInset);
+            final numbered = showNumber &&
+                !channel.master &&
+                members.isEmpty &&
+                channel.showsNumber;
+            final numberStyle = mixerType(context, AppDesign.minorText,
+                color: palette.mutedText, weight: FontWeight.w600);
+            final numberInset = (compact ? 10 : 12) * sx;
+            final numberWidth = numbered
+                ? consoleTextWidth(context, channel.number, numberStyle)
+                : 0.0;
+            // A label such as "BUS 1" would lie over the icon. It stands
+            // beside a chosen icon, and in place of the general one.
+            final labelled = numbered &&
+                showArtwork &&
+                numberInset + numberWidth > (box.maxWidth - artworkSize) / 2;
+            final drawn = showArtwork &&
+                (!labelled ||
+                    channel.icon.selection.kind !=
+                        ChannelIconKind.followProvider);
             return Stack(clipBehavior: Clip.none, children: [
-              if (showNumber && !channel.master && members.isEmpty)
+              if (numbered)
                 Positioned(
-                    left: (compact ? 10 : 12) * sx,
-                    right: (compact ? 10 : 12) * sx,
-                    top: 0,
-                    height: numberHeight,
+                    left: numberInset,
+                    right: numberInset,
+                    top: labelled ? AppDesign.spaceXs - artworkLift : 0,
+                    height: labelled
+                        ? math.max(0, identityHeight - AppDesign.spaceXs * 2)
+                        : numberHeight,
                     child: Align(
-                        alignment: Alignment.topLeft,
-                        child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(channel.number,
-                                maxLines: 1,
-                                style: mixerType(context, AppDesign.minorText,
-                                    color: ConsolePalette.of(context).mutedText,
-                                    weight: FontWeight.w600))))),
-              if (showArtwork)
+                        alignment: labelled
+                            ? drawn
+                                ? Alignment.centerLeft
+                                : Alignment.center
+                            : Alignment.topLeft,
+                        child: Text(channel.number,
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                            style: numberStyle))),
+              if (drawn)
                 Positioned(
-                    left: 0,
+                    left: labelled
+                        ? numberInset + numberWidth + AppDesign.spaceXs
+                        : 0,
                     right: 0,
                     top: AppDesign.spaceXs - artworkLift,
                     height: math.max(0, identityHeight - AppDesign.spaceXs * 2),

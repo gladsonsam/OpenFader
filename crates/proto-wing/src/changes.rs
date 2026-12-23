@@ -5,7 +5,7 @@
 //! It needs no subscription, which the console grants to one client only.
 use crate::{
     mapping::{mapping, root, STRIPS},
-    source, WingDriver, QUERY_TIMEOUT,
+    outputs, source, WingDriver, QUERY_TIMEOUT,
 };
 use anyhow::Context;
 use openfader_core::{StripId, StripKind};
@@ -32,6 +32,9 @@ const SOCKET: &[&str] = &[
     source::NAME,
     source::COLOR,
     source::MUTE,
+    // Of the strips that follow their source.
+    "name",
+    "color",
 ];
 
 /// A setting to read again, or everything of the strip.
@@ -49,6 +52,7 @@ enum Part {
     Strip(StripId),
     Source(&'static str),
     MuteGroups,
+    Outputs(usize),
 }
 impl Part {
     fn at(part: usize) -> Option<Self> {
@@ -57,7 +61,10 @@ impl Part {
         }
         match SOURCES.get(part - STRIPS) {
             Some(group) => Some(Self::Source(group)),
-            None => (part == STRIPS + SOURCES.len()).then_some(Self::MuteGroups),
+            None => match part - STRIPS - SOURCES.len() {
+                0 => Some(Self::MuteGroups),
+                n => (n <= outputs::PARTS).then(|| Self::Outputs(n - 1)),
+            },
         }
     }
     fn path(&self) -> anyhow::Result<String> {
@@ -65,6 +72,7 @@ impl Part {
             Self::Strip(strip) => root(*strip)?.0,
             Self::Source(group) => format!("/io/in/{group}"),
             Self::MuteGroups => "/mgrp".into(),
+            Self::Outputs(group) => outputs::node(*group).context("WING: no such outputs")?,
         })
     }
 }
@@ -126,7 +134,16 @@ async fn node_text(session: &OscSession, path: &str) -> anyhow::Result<String> {
 
 impl WingDriver {
     pub fn change_parts(&self) -> usize {
-        STRIPS + SOURCES.len() + 1
+        STRIPS + SOURCES.len() + 1 + outputs::PARTS
+    }
+
+    /// Read the sources of one output group. False when some are missing.
+    pub(crate) async fn read_output_group(&self, group: usize) -> anyhow::Result<bool> {
+        let session = self.session()?;
+        let text = node_text(&session, &Part::Outputs(group).path()?).await?;
+        self.ensure_current(&session)?;
+        let settings = settings(&text).context("WING: unreadable outputs")?;
+        Ok(self.learn_outputs(&session, group, &settings))
     }
 
     /// Look at one part and tell what differs from the last look at it.
@@ -156,8 +173,17 @@ impl WingDriver {
                 .flat_map(|strip| SOCKET.iter().map(move |id| (strip, Some(*id))))
                 .collect(),
             Part::MuteGroups => (0..MUTE_GROUPS)
-                .map(|group| (StripId(group), Some("_mute_group")))
+                .flat_map(|group| {
+                    ["_mute_group", "_mute_group_name"].map(|id| (StripId(group), Some(id)))
+                })
                 .collect(),
+            // The text says it all, so nothing has to be read again.
+            Part::Outputs(group) => {
+                if let Some(settings) = settings(&text) {
+                    self.learn_outputs(&session, group, &settings);
+                }
+                Vec::new()
+            }
         })
     }
 
@@ -174,6 +200,16 @@ impl WingDriver {
             // The model and the source decide what other settings mean.
             if path.ends_with("mdl") || path.starts_with("in/conn/") || path == "in/set/altsrc" {
                 return all;
+            }
+            let shown: &[&'static str] = match path.as_str() {
+                "name" | "$name" => &["name"],
+                "col" | "$col" => &["color"],
+                "clink" => &[source::LINK, "name", "color"],
+                _ => &[],
+            };
+            if !shown.is_empty() {
+                changes.extend(shown.iter().map(|id| (strip, Some(*id))));
+                continue;
             }
             let path = format!("{base}/{path}");
             let known = changes.len();

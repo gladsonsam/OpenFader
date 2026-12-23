@@ -1958,7 +1958,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return (
         label: 'Recording',
         icon: Icons.fiber_manual_record,
-        color: palette.meterRed,
+        color: palette.readable(palette.meterRed),
         onOpen: open,
       );
     }
@@ -2664,7 +2664,7 @@ class _EngineTagBanner extends StatelessWidget {
         border: Border(
           bottom: BorderSide(
             color: isReal
-                ? ConsolePalette.of(context).meterGreen
+                ? ConsolePalette.of(context).success
                 : ConsolePalette.of(context).meterRed,
           ),
         ),

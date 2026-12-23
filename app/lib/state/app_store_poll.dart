@@ -228,7 +228,6 @@ mixin _AppStorePoll on _AppStoreContext {
     try {
       frames = await _drain();
     } catch (e) {
-      _cancelEqGesture();
       _interruptFxEdits();
       _stopPresetRecalls('Could not read mixer confirmations. ${plainError(e)}');
       _interruptAssignmentEdit(
@@ -363,7 +362,10 @@ mixin _AppStorePoll on _AppStoreContext {
             engine.syncEpoch != null &&
             engine.linkIp.isNotEmpty &&
             engine.linkIp == e['ip'];
-        if (e['type'] == 'error') _errorRevision++;
+        if (e['type'] == 'error') {
+          if (_retryLinkedEdit(e)) continue;
+          _errorRevision++;
+        }
         final notSent = _observeNotSent(e);
         if (notSent != null) dirty = true;
         if (_observeScopedSend(e)) continue;
@@ -382,6 +384,7 @@ mixin _AppStorePoll on _AppStoreContext {
           _maps.confirmed.clear();
           _maps.pending.clear();
           _presetVerifiedFields.clear();
+          _forgetReviewed();
           _confirmedFader.clear();
           _confirmedMute.clear();
         }
@@ -397,7 +400,10 @@ mixin _AppStorePoll on _AppStoreContext {
         if (e['type'] == 'link' && engine.linkName != previousMixerName) {
           _observeMixerNameChange();
         }
-        if (e['type'] == 'caps') _observeInputPresetCatalogue();
+        if (e['type'] == 'caps') {
+          _forgetReviewed();
+          _observeInputPresetCatalogue();
+        }
         _observeOutputProcessingContext();
         if (e['type'] == 'input_processor_result') {
           _receiveInputProcessorResult(e);
@@ -447,7 +453,7 @@ mixin _AppStorePoll on _AppStoreContext {
             motion.observe(e);
           }
         }
-        _observeEqGesture(e);
+        _observeLinkedMotions(e);
         if (e['type'] == 'error' || notSent != null) {
           final reason = notSent?.message ?? plainError(e['message']);
           _stopPresetRecalls(
@@ -509,7 +515,7 @@ mixin _AppStorePoll on _AppStoreContext {
     for (final motion in _panMotions.values.toList()) {
       motion.settle();
     }
-    _pollEqGesture();
+    _pollLinkedMotions();
     _pollPresetRecalls(_nowMs());
     // A successful poll carrying control traffic clears a stale transport
     // failure so a transient hiccup does not stick forever.

@@ -126,7 +126,10 @@ class OpenfaderApp extends StatelessWidget {
           'large' => VisualDensity.comfortable,
           _ => VisualDensity.standard,
         };
-        ThemeData theme(Brightness brightness, {bool contrast = false}) =>
+        final brightness = PrefsService.instance.appearance == 'light'
+            ? Brightness.light
+            : Brightness.dark;
+        ThemeData theme({bool contrast = false}) =>
             u4Theme(
               brightness: brightness,
               accent: PrefsService.instance.accent,
@@ -137,20 +140,14 @@ class OpenfaderApp extends StatelessWidget {
           navigatorKey: desktop?.navigatorKey,
           title: 'OpenFader',
           debugShowCheckedModeBanner: false,
-          theme: theme(Brightness.light),
-          darkTheme: theme(Brightness.dark),
+          theme: theme(),
           // Asked for by the device.
-          highContrastTheme: theme(Brightness.light, contrast: true),
-          highContrastDarkTheme: theme(Brightness.dark, contrast: true),
-          themeMode: switch (PrefsService.instance.appearance) {
-            'light' => ThemeMode.light,
-            'system' => ThemeMode.system,
-            _ => ThemeMode.dark,
-          },
+          highContrastTheme: theme(contrast: true),
           themeAnimationDuration: Duration.zero,
           builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-            value: Theme.of(context).brightness == Brightness.light
+            value: brightness == Brightness.light
                 ? SystemUiOverlayStyle.dark.copyWith(
+                    systemNavigationBarIconBrightness: Brightness.dark,
                     systemNavigationBarColor: Theme.of(context)
                         .scaffoldBackgroundColor,
                   )

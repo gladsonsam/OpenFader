@@ -29,7 +29,7 @@ class _ProcessingButton extends StatelessWidget {
           onPressed: usable ? onTap : null);
     }
     final skin = active
-        ? RubberKeySkin.filled(p, p.accent, p.onAccent)
+        ? RubberKeySkin.filled(p, p.accentFill, p.onAccent)
         : RubberKeySkin.off(p);
     final text = active
         ? p.onAccent
@@ -127,7 +127,7 @@ class _ProcessorFrame extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Opacity(
-                        opacity: dimmed && !p.isLight ? .55 : 1,
+                        opacity: dimmed ? p.dimmed(.55) : 1,
                         child: graph,
                       ),
                     ),

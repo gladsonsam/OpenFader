@@ -280,7 +280,7 @@ class _OutputGeqBankState extends State<OutputGeqBank> {
                     child: CustomPaint(
                       painter: _Overview(
                         bands,
-                        palette,
+                        palette.display,
                         _scroll,
                         total,
                         _active?.band.id,

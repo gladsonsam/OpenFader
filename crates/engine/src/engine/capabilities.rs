@@ -208,6 +208,7 @@ impl Engine {
                     .collect(),
                 connected: connected
                     .filter(|n| f.kind == openfader_core::StripKind::In && *n < f.count),
+                metered: Some(self.drv(&driver).metered_strips(f)).filter(|n| *n < f.count),
             })
             .collect();
         Event::Caps {
@@ -265,7 +266,7 @@ impl Engine {
     pub(super) fn load_inflight(&self, driver: &str) -> usize {
         self.poll_inflight
             .unwrap_or_else(|| self.drv(driver).load_inflight())
-            .clamp(1, 128)
+            .clamp(1, 2048)
     }
 
     /// Adaptive effective inflight: halves while the batch-RTT EMA exceeds

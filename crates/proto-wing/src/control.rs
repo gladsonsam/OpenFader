@@ -43,6 +43,14 @@ impl WingDriver {
         })
         .await
     }
+    /// Whether an input strip shows the name and color of its source.
+    pub(crate) async fn follows_source(&self, strip: StripId) -> anyhow::Result<bool> {
+        let Ok(link) = mapping(strip, source::LINK) else {
+            return Ok(false);
+        };
+        Ok(self.read(&link).await? == ParamValue::Bool(true)
+            && !self.selected_source(strip).await?.starts_with("OFF"))
+    }
     /// The route feeding the strip's selected main/alternate input.
     pub(crate) async fn selected_source(&self, strip: StripId) -> anyhow::Result<String> {
         let selector = self.read(&mapping(strip, "source_select")?).await?;
@@ -104,6 +112,13 @@ impl WingDriver {
         // not writable leaves (notably band six on 8-band outputs).
         if matches!(m.kind, WireKind::Fixed(_)) {
             return Ok(false);
+        }
+        // A color that comes from the source is not one of the strip.
+        if param == "color" && self.follows_source(strip).await? {
+            return Ok(false);
+        }
+        if let Some(block) = crate::sidechain::filter_block(param) {
+            return Ok(self.loaded_model(strip, block).await? != ParamValue::Text("CMB".into()));
         }
         if let Some((block, model)) = m.model {
             return Ok(self.loaded_model(strip, block).await? == ParamValue::Text(model.into()));
@@ -170,6 +185,10 @@ impl WingDriver {
             return self.set_delay_switch(strip, param, value).await;
         }
         ensure!(param != delay::STATE, "WING: delay state is read-only");
+        ensure!(
+            crate::sidechain::listen(param).is_none(),
+            "WING: use the key listen button"
+        );
         let session = self.session()?;
         let _shared = self.writes.read().await;
         let _strip = self
@@ -250,6 +269,13 @@ impl WingDriver {
             !self_send(strip, param)?,
             "WING: a bus cannot send to itself"
         );
+        if matches!(param, "name" | "color") && self.follows_source(strip).await? {
+            // A recall restores the source and the link, which decide this.
+            if self.write_rounds(&session) > 1 {
+                return Ok(());
+            }
+            return self.stop_following(&session, strip, param, &value).await;
+        }
         let arg = m.encode(value.clone())?;
         for (id, wanted) in expected {
             ensure!(
@@ -272,19 +298,67 @@ impl WingDriver {
         if rounds == 1 || matches!(param, "fader" | "mute") {
             return session.send(&m.path, vec![arg]).await;
         }
-        let before = self.read(&m).await?;
-        if same_step(&before, &value) {
+        self.write_confirmed(&session, &m, &value, rounds).await
+    }
+    /// Send a value until a read shows that it arrived.
+    async fn write_confirmed(
+        &self,
+        session: &openfader_transport::OscSession,
+        m: &Mapping,
+        value: &ParamValue,
+        rounds: usize,
+    ) -> anyhow::Result<()> {
+        let arg = m.encode(value.clone())?;
+        let before = self.read(m).await?;
+        if same_step(&before, value) {
             return Ok(());
         }
         for _ in 0..rounds {
             session.send(&m.path, vec![arg.clone()]).await?;
             // The mixer rounds to its own steps, so any other value than the
             // one before the write shows that it arrived.
-            if self.read(&m).await? != before {
+            if self.read(m).await? != before {
                 return Ok(());
             }
         }
         anyhow::bail!("the mixer did not take this setting")
+    }
+    /// Give a strip that follows its source a name or color of its own. It
+    /// keeps the rest of what it shows, and the source stays as it is. The
+    /// link goes off last, so nothing changes until all of it has arrived.
+    async fn stop_following(
+        &self,
+        session: &openfader_transport::OscSession,
+        strip: StripId,
+        param: &str,
+        value: &ParamValue,
+    ) -> anyhow::Result<()> {
+        const ROUNDS: usize = 3;
+        let other = if param == "name" { "color" } else { "name" };
+        let shown = mapping::shown(strip, other).context("WING: no shown name")?;
+        let icon = |leaf: &str| -> anyhow::Result<Mapping> {
+            Ok(Mapping {
+                path: format!("{}/{leaf}", root(strip)?.0),
+                kind: WireKind::Int(0, 999),
+                model: None,
+            })
+        };
+        let shown_icon = icon("$icon")?;
+        let (look, picture) = futures::join!(self.read(&shown), self.read(&shown_icon));
+        self.write_confirmed(session, &mapping(strip, param)?, value, ROUNDS)
+            .await?;
+        // What cannot be read must not keep the strip from getting its name.
+        if let Ok(look) = look {
+            self.write_confirmed(session, &mapping(strip, other)?, &look, ROUNDS)
+                .await?;
+        }
+        if let Ok(picture) = picture {
+            self.write_confirmed(session, &icon("icon")?, &picture, ROUNDS)
+                .await?;
+        }
+        let link = mapping(strip, source::LINK)?;
+        self.write_confirmed(session, &link, &ParamValue::Bool(false), ROUNDS)
+            .await
     }
     /// How often a write may go out. Only a recall confirms and repeats them:
     /// a hand on a control sends the next value anyway.
@@ -313,6 +387,12 @@ impl WingDriver {
     /// Reads that may be under way at the same time on this network.
     pub fn read_window(&self) -> usize {
         self.session().map_or(12, |session| session.read_window())
+    }
+    /// Values the load asks for at the same time. Many take several requests one
+    /// after the other, and the session limits how many of those are under way.
+    pub fn load_window(&self) -> usize {
+        self.session()
+            .map_or(12, |session| session.load_window() * 3)
     }
     /// Strips or processors that are read or set at the same time. A long round
     /// trip allows more of them, for the same number of packets per second.

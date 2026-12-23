@@ -1104,6 +1104,10 @@ pub struct TopologyFamily {
     /// when all of them have one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connected: Option<usize>,
+    /// Strips with a level of their own, counted from `first`. Absent when
+    /// all of them have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metered: Option<usize>,
 }
 
 /// One `caps.fx` param row (R2): a design FX type's param table entry.
@@ -1329,6 +1333,25 @@ pub struct RoutingPlaneCaps {
     /// Why this plane has no destinations on the connected model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,
+    /// Every destination takes the same sources. Clients get them once.
+    #[serde(skip)]
+    pub shared_sources: bool,
+    /// The sources of every destination. They replace the ones a destination
+    /// names itself, which older clients read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_groups: Vec<RoutingGroupCaps>,
+}
+
+impl RoutingPlaneCaps {
+    /// The form clients get, without the same list in every destination.
+    pub fn without_repeats(mut self) -> Self {
+        if self.shared_sources {
+            for destination in &mut self.destinations {
+                self.source_groups = std::mem::take(&mut destination.source_groups);
+            }
+        }
+        self
+    }
 }
 
 impl RoutingDestinationCaps {
