@@ -6,6 +6,13 @@ use std::collections::BTreeSet;
 
 /// How long an open that is on its way holds up a mute that somebody presses.
 const GRACE: Duration = Duration::from_millis(50);
+/// How often the open of one strip may go out.
+const OPENS: usize = 5;
+/// How long after an open a strip that still reads muted shows that the open
+/// got lost. Later than this, somebody may have muted it again.
+const LOST: Duration = Duration::from_millis(500);
+/// Strips that open and are read back at the same time.
+const OPEN_AT_ONCE: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::engine) enum Muted {
@@ -23,12 +30,12 @@ struct State {
     left: BTreeSet<u16>,
     /// Seen open since the recall began.
     open: BTreeSet<u16>,
-    /// The recall has sent these an open. It never sends a second one.
-    sent: BTreeSet<u16>,
+    /// How often the recall sent these an open, and when it last did.
+    sent: BTreeMap<u16, (usize, Instant)>,
     /// Strips that an open can have reached, with linked partners.
     reached: BTreeSet<u16>,
-    /// Muted when they were last read.
-    shut: BTreeSet<u16>,
+    /// Muted when they were last read, and the time of that answer.
+    shut: BTreeMap<u16, Instant>,
     /// A link that the recall sets can copy a mute to these.
     copying: BTreeSet<u16>,
     /// Reports after this are no copies any more.
@@ -169,7 +176,7 @@ impl Presses {
             state.open.insert(strip);
             return;
         }
-        state.shut.insert(strip);
+        state.shut.insert(strip, Instant::now());
         if state.open.contains(&strip) {
             state.reported.insert(Muted::Strip(strip));
         }
@@ -220,7 +227,7 @@ impl Presses {
     /// Whether this strip is still closed, as far as anybody knows.
     pub(super) fn shut(&self, strip: u16) -> bool {
         let state = self.state.lock().unwrap();
-        state.shut.contains(&strip) || state.stays(Muted::Strip(strip))
+        state.shut.contains_key(&strip) || state.stays(Muted::Strip(strip))
     }
 
     /// Permission to open all of these, unless one has to stay muted.
@@ -239,22 +246,34 @@ impl Presses {
         })
     }
 
-    /// Note the one open that this strip gets, which also reaches `strips`.
-    /// False when it had one.
+    /// Note an open of this strip, which also reaches `strips`. The first may
+    /// always leave. Another one only makes up for a lost one: the strip was
+    /// never seen open, and it was read muted shortly after the last open.
     fn sends(&self, strip: u16, strips: &BTreeSet<u16>) -> bool {
         let mut state = self.state.lock().unwrap();
-        let first = state.sent.insert(strip);
-        if first {
-            state.reached.extend(strips);
-            state.shut.remove(&strip);
+        let mut opens = 0;
+        if let Some(&(before, last)) = state.sent.get(&strip) {
+            let read = state.shut.get(&strip);
+            let lost = read.is_some_and(|read| read.duration_since(last) <= LOST);
+            if before >= OPENS || !lost || state.open.contains(&strip) {
+                return false;
+            }
+            opens = before;
         }
-        first
+        state.sent.insert(strip, (opens + 1, Instant::now()));
+        state.reached.extend(strips);
+        state.shut.remove(&strip);
+        true
     }
 
+    /// The last open of this strip was refused before it left.
     fn unsent(&self, strip: u16) {
         let mut state = self.state.lock().unwrap();
-        state.sent.remove(&strip);
-        state.shut.insert(strip);
+        let sent = state.sent.remove(&strip);
+        if let Some((opens @ 2.., last)) = sent {
+            state.sent.insert(strip, (opens - 1, last));
+        }
+        state.shut.insert(strip, Instant::now());
     }
 }
 
@@ -265,8 +284,7 @@ fn may_have_left(error: &anyhow::Error) -> bool {
 
 impl ScopedSceneFade<'_> {
     /// Send the open of one strip, which also reaches `members`. False when
-    /// it stays muted. An open is never sent twice: after the first one, a
-    /// muted strip can be a lost packet or the hand of somebody.
+    /// it stays muted. See `Presses::sends` for an open that got lost.
     pub(super) async fn send_open(
         &self,
         strip: StripId,
@@ -291,33 +309,53 @@ impl ScopedSceneFade<'_> {
     }
 
     /// Open the strips of a mixer whose surface is not checked one by one.
-    /// Each is only opened when it is muted, and then read once.
+    /// Each is only opened when it is muted. A mixer that reports no changes is
+    /// asked right after the open, and a lost open goes out again.
     pub(super) async fn open_first(&self, strips: &[(&StoredStrip, u16)]) -> anyhow::Result<()> {
         if !self.recall_mutes {
             return Ok(());
         }
-        let mut opened = Vec::new();
-        for (_, index) in strips.iter().filter(|(saved, _)| !saved.mute) {
+        let strips: Vec<u16> = strips
+            .iter()
+            .filter(|(saved, _)| !saved.mute)
+            .map(|(_, index)| *index)
+            .collect();
+        for group in strips.chunks(OPEN_AT_ONCE) {
             (self.check)()?;
-            let muted = match self.before.get(index) {
-                Some((_, muted)) => Some(*muted),
-                None => {
-                    let muted = self.driver.get_mute(StripId(*index)).await.ok();
-                    if let Some(muted) = muted {
-                        self.presses.look(*index, muted);
-                    }
-                    muted
-                }
-            };
-            if muted != Some(false) && self.send_open(StripId(*index), &[]).await? {
-                opened.push(*index);
+            let opens = group.iter().map(|&index| self.open_one(index));
+            for opened in futures::future::join_all(opens).await {
+                opened?;
             }
         }
-        if !self.driver.reports_changes() && !opened.is_empty() {
-            // Seen open now, a later mute is somebody's. A lost answer only
-            // leaves that open.
-            let _ = self.levels(opened.into_iter()).await;
-            (self.check)()?;
+        Ok(())
+    }
+
+    async fn open_one(&self, index: u16) -> anyhow::Result<()> {
+        let strip = StripId(index);
+        let muted = match self.before.get(&index) {
+            Some((_, muted)) => Some(*muted),
+            None => {
+                let muted = self.driver.get_mute(strip).await.ok();
+                if let Some(muted) = muted {
+                    self.presses.look(index, muted);
+                }
+                muted
+            }
+        };
+        if muted == Some(false) {
+            return Ok(());
+        }
+        while self.send_open(strip, &[]).await? {
+            if self.driver.reports_changes() {
+                break;
+            }
+            match self.settles(strip, false).await {
+                Ok(true) => break,
+                Ok(false) => {}
+                // Nothing is known. `confirm_sent` looks again.
+                Err(error) if is_timeout_error(&error) => break,
+                Err(error) => return Err(error),
+            }
         }
         Ok(())
     }

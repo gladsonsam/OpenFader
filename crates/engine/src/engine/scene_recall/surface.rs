@@ -422,9 +422,8 @@ impl ScopedSceneFade<'_> {
     }
 
     /// Whether a mute that was just written is there. Some desks briefly
-    /// return the old state after dispatch. A second observation may settle
-    /// it, never a second send.
-    async fn settles(&self, strip: StripId, muted: bool) -> Result<bool> {
+    /// return the old state after dispatch, so it looks twice.
+    pub(super) async fn settles(&self, strip: StripId, muted: bool) -> Result<bool> {
         for wait in [0, 20] {
             tokio::time::sleep(Duration::from_millis(wait)).await;
             (self.check)()?;
@@ -473,13 +472,14 @@ impl ScopedSceneFade<'_> {
                 "Scene level changed on strip {}",
                 usize::from(index) + 1
             );
-            if !self.send_open(strip, &row.mutes).await? {
-                continue;
+            // An open that got lost goes out again, and one that stays without
+            // effect leaves the strip muted. See `send_open`.
+            while self.send_open(strip, &row.mutes).await? {
+                opened.extend(row.mutes.iter().map(|s| s.0));
+                if self.settles(strip, false).await? {
+                    break;
+                }
             }
-            if !self.settles(strip, false).await? {
-                self.presses.leave(index);
-            }
-            opened.extend(row.mutes.iter().map(|s| s.0));
         }
         Ok(())
     }
@@ -517,8 +517,9 @@ impl ScopedSceneFade<'_> {
 
     /// For a mixer that reports no changes: read the levels and mutes that
     /// were just sent and send the lost ones again. A fader outside the way to
-    /// its level was moved by someone else and stays there. An open is never
-    /// sent again: a strip that is muted now may have been muted by someone.
+    /// its level was moved by someone else and stays there. An open is not
+    /// sent again here: a strip that is muted now may have been muted by
+    /// someone since `open_first` looked.
     pub(super) async fn confirm_sent(&self, sent: &[(u16, Option<f32>, Option<bool>)]) -> Result<()> {
         // Fader positions the mixer cannot tell apart, and the coarsest step
         // it may round a level to.
