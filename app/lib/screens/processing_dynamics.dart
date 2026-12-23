@@ -207,7 +207,9 @@ class _DynTab extends StatelessWidget {
           ? ConsoleKeySize.regular
           : ConsoleKeySize.compact;
       final kneeMeta = store.paramMetadata('comp_knee');
-      final hasKnee = kind == DynKind.comp && kneeMeta?['hidden'] != true;
+      final hasKnee = kind == DynKind.comp &&
+          kneeMeta?['hidden'] != true &&
+          (knee != null || store.paramApplies('comp_knee'));
       final kneeChoices = hasKnee && parameterChoices(kneeMeta).isNotEmpty;
       // A numeric knee sits with the other processor controls.
       final controlKnobs = [
@@ -594,7 +596,7 @@ class _ChoiceKey extends StatelessWidget {
             label: label,
             semanticLabel: '$label, $shown',
             size: size,
-            unavailableReason: '$label is not available on this mixer',
+            unavailableReason: '$label is not available now',
             glyph: Row(mainAxisSize: MainAxisSize.min, children: [
               Flexible(
                   child:

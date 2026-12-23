@@ -735,11 +735,9 @@ class _NameEditorState extends State<_NameEditor> {
               ? null
               : SizedBox.square(dimension: AppDesign.space2xl,
                     child: ChannelIconArtwork(artwork))),
-      _option('Quick Assign', Icons.playlist_add_check,
-          () => _go(_ChannelPage.assign),
-          reason: assignments.isEmpty
-              ? 'This channel has no available assignments.'
-              : null),
+      if (assignments.isNotEmpty)
+        _option('Quick Assign', Icons.playlist_add_check,
+            () => _go(_ChannelPage.assign)),
       if (widget.muteLock case final lock?)
         _option(lock.locked() ? 'Unlock mute' : 'Lock mute',
             lock.locked() ? Icons.lock : Icons.lock_open,
