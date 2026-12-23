@@ -14,8 +14,11 @@ class ConsoleSelect<T> extends StatelessWidget {
   final double maxWidth;
   /// Fill the bounded width allocated by a form or row.
   final bool expand;
+  /// Part of a [ConsoleSectionRow]: fills its place, without a body of its own.
+  final bool section;
   const ConsoleSelect(
       {super.key,
+      this.section = false,
       required this.label,
       this.displayLabel,
       required this.value,
@@ -53,7 +56,9 @@ class ConsoleSelect<T> extends StatelessWidget {
         enabled: onChanged != null,
         child: CustomPaint(
           painter: RubberKeyPainter(
-              skin: onChanged == null
+              skin: section
+                  ? RubberKeySkin(fill: palette.well, text: palette.text)
+                  : onChanged == null
                   ? RubberKeySkin.off(palette).disabled(palette)
                   : RubberKeySkin.off(palette)),
           child: Container(
@@ -67,7 +72,9 @@ class ConsoleSelect<T> extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppDesign.type(AppDesign.controlLabel,
-                        color: palette.text))),
+                        color: section && onChanged == null
+                            ? palette.disabledText
+                            : palette.text))),
             const SizedBox(width: AppDesign.spaceMd),
             Icon(Icons.expand_more,
                 size: AppDesign.sectionTitle, color: palette.mutedText),
