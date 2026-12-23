@@ -108,6 +108,11 @@ impl Engine {
                     message,
                 }))
             }
+            Cmd::ReadFirst { mut fields } => {
+                fields.truncate(16);
+                *self.read_first.write().unwrap() = fields;
+                Ok(None)
+            }
             Cmd::Focus { ch, chs } => {
                 // Poll-priority hint: either `{"cmd":"focus","ch":N}` or
                 // `{"cmd":"focus","chs":[...]}`. Entries may be indices or

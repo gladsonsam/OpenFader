@@ -331,6 +331,8 @@ pub struct Engine {
     /// R2 visible strips (most-recent `focus`, capped): the poller's
     /// visible-group lane serves these strips' EQ/dyn/sends first.
     visible: RwLock<Vec<u16>>,
+    /// Fields from [`Cmd::ReadFirst`]. They stay for the next connection.
+    read_first: RwLock<Vec<String>>,
     /// Round-robin cursor into the visible-group lane.
     prio_cursor: AtomicU64,
     /// Entries served since the visible boost armed (sweep tracking).
@@ -543,6 +545,7 @@ impl Engine {
             read_failures: RwLock::new(HashMap::new()),
             offline: RwLock::new(OfflineState::default()),
             visible: RwLock::new(Vec::new()),
+            read_first: RwLock::new(Vec::new()),
             prio_cursor: AtomicU64::new(0),
             prio_taken: AtomicU64::new(0),
             prio_armed: AtomicBool::new(false),

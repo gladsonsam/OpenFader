@@ -1006,14 +1006,13 @@ class MixerController extends ChangeNotifier {
               store.banks.isNotEmpty;
   }
 
-  /// Whether the open page has its names and colors.
-  bool identityRead({required bool personalMix}) {
+  /// Whether the open page has its names, colors and faders.
+  bool pageRead({required bool personalMix}) {
     if (!_pagesReady) return false;
     final master = _masterStrip;
-    return [
-      ...personalMix ? _monitorSources : _effectiveStrips,
-      ?master,
-    ].every((strip) =>
+    final strips = personalMix ? _monitorSources : _effectiveStrips;
+    return strips.every((strip) => !store.mixerFaderPending(strip.ch)) &&
+        [...strips, ?master].every((strip) =>
         !store.identityPending(strip.ch, 'name') &&
         !store.identityPending(strip.ch, 'color'));
   }

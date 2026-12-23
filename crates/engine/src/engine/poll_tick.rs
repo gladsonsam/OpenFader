@@ -1,5 +1,6 @@
 //! Poll tick operations.
 
+use super::poll_lanes::SETTLE_DELAY;
 use super::*;
 
 impl Engine {
@@ -22,10 +23,11 @@ impl Engine {
     /// the poller deterministically; the background task calls this every
     /// `poll_interval`.
     pub async fn poll_tick(self: &Arc<Self>) {
-        if self.hydrating.load(Ordering::Acquire) != 0
-            || self.reads_suspended.load(Ordering::Acquire)
-        {
+        if self.reads_suspended.load(Ordering::Acquire) {
             return;
+        }
+        if self.hydrating.load(Ordering::Acquire) != 0 {
+            return self.read_settled().await;
         }
         let generation = self.connection_gen.load(Ordering::Acquire);
         if Self::poller_yields(self.writes_in_flight.load(Ordering::Relaxed)) {
@@ -100,28 +102,7 @@ impl Engine {
             return;
         }
         let t0 = Instant::now();
-        let mut set = tokio::task::JoinSet::new();
-        for (ch, param) in batch {
-            let engine = Arc::clone(self);
-            let driver = driver.clone();
-            set.spawn(async move {
-                let started = Instant::now();
-                let result = engine.read_param(&driver, StripId(ch), &param).await;
-                if engine.connection_gen.load(Ordering::Acquire) != generation {
-                    return;
-                }
-                match result {
-                    Ok(pv) => {
-                        engine.note_read_ok(&driver, ch, &param);
-                        engine.apply_received(ch, &param, &pv, Instant::now(), Some(started));
-                    }
-                    Err(e) => {
-                        engine.note_read_error(&driver, ch, &param, &e);
-                    }
-                }
-            });
-        }
-        while set.join_next().await.is_some() {}
+        self.poll_reads(&driver, generation, batch).await;
         if self.connection_gen.load(Ordering::Acquire) != generation {
             return;
         }
@@ -140,6 +121,61 @@ impl Engine {
             .is_multiple_of(FX_POLL_EVERY)
         {
             self.fx_refresh_one().await;
+        }
+    }
+
+    /// Read these at the same time and return the ones that got no answer.
+    async fn poll_reads(
+        self: &Arc<Self>,
+        driver: &str,
+        generation: u64,
+        batch: Vec<(u16, String)>,
+    ) -> Vec<(u16, String)> {
+        let mut set = tokio::task::JoinSet::new();
+        for (ch, param) in batch {
+            let engine = Arc::clone(self);
+            let driver = driver.to_owned();
+            set.spawn(async move {
+                let started = Instant::now();
+                let result = engine.read_param(&driver, StripId(ch), &param).await;
+                if engine.connection_gen.load(Ordering::Acquire) != generation {
+                    return None;
+                }
+                match result {
+                    Ok(pv) => {
+                        engine.note_read_ok(&driver, ch, &param);
+                        engine.apply_received(ch, &param, &pv, Instant::now(), Some(started));
+                        None
+                    }
+                    Err(e) => {
+                        engine.note_read_error(&driver, ch, &param, &e);
+                        is_timeout_error(&e).then_some((ch, param))
+                    }
+                }
+            });
+        }
+        let mut unanswered = Vec::new();
+        while let Some(read) = set.join_next().await {
+            unanswered.extend(read.ok().flatten());
+        }
+        unanswered
+    }
+
+    /// While the mixer is loaded the poller rests, but a control that was
+    /// just moved must not wait for the end of the load to show its value.
+    async fn read_settled(self: &Arc<Self>) {
+        let due = self.take_settled();
+        if due.is_empty() {
+            return;
+        }
+        let generation = self.connection_gen.load(Ordering::Acquire);
+        let driver = self.active_driver();
+        for (ch, param) in self.poll_reads(&driver, generation, due).await {
+            self.settle_reads
+                .lock()
+                .unwrap()
+                .entry((ch, param))
+                .or_insert_with(|| Instant::now() + SETTLE_DELAY);
         }
     }
 }

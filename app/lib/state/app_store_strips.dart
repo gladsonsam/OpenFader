@@ -226,7 +226,8 @@ mixin _AppStoreStrips on _AppStoreContext {
               ? 2
               : 0) |
           (_canEditMixerPan(ch) ? 4 : 0) |
-          (canEditControl(ch, 'solo') ? 8 : 0);
+          (canEditControl(ch, 'solo') ? 8 : 0) |
+          (mixerFaderKnown(ch) ? 16 : 0);
 
   ValueNotifier<int> controlReadyNote(int ch) => _controlReadyNotes.putIfAbsent(
     ch,
@@ -445,6 +446,29 @@ mixin _AppStoreStrips on _AppStoreContext {
     final field = _mixerSendLevel(ch);
     return _hasFaderLaw && field != null &&
         (_nativeInputReady(ch, field) ?? _mixRange(ch, field) != null);
+  }
+
+  /// The level on this fader was read, so it can be shown even while it may
+  /// not be moved.
+  bool mixerFaderKnown(int ch) {
+    final field = sendsOnFaders ? _mixerSendLevel(ch) : 'fader';
+    return field != null &&
+        engine.capsReady &&
+        engine.valueKnown(ch, field) &&
+        _accessParamAllowed(ch, field);
+  }
+
+  /// The mixer has not sent all it takes to move this fader. One that is
+  /// locked or that the mixer does not have waits for nothing.
+  bool mixerFaderPending(int ch) {
+    final field = sendsOnFaders ? _mixerSendLevel(ch) : 'fader';
+    return field != null &&
+        !mixerProviderPolicy(engine.driver).offlineValues &&
+        _stripParamApplies(ch, field) &&
+        _accessParamAllowed(ch, field) &&
+        !engine.locks.containsKey(ch) &&
+        faderLockedReason(ch) == null &&
+        !canEditMixerFader(ch);
   }
 
   bool _scopeReady(_InputScope scope, String field) {
@@ -2042,6 +2066,27 @@ mixin _AppStoreStrips on _AppStoreContext {
     _invalidateDerived();
   }
 
+  /// The next connection reads the faders of this mix before anything else
+  /// of a send. A host reads for many devices and keeps its own order.
+  void _readMixFirst() {
+    if (_api is RemoteClientEngine || _api is LastKnownEngine) return;
+    final route = _mixRoute;
+    final targets = {
+      ?route?.target,
+      if (route != null)
+        for (final control in engine.destinationControls)
+          if (control.surface.startsWith('bus_link') &&
+              control.members.contains(route.target))
+            ...control.members,
+    };
+    _send(Cmds.readFirst([
+      for (final send in _routes.values)
+        if (targets.contains(send.target))
+          for (final field in [send.level, send.pan, 'send${send.slot}_on'])
+            if (engine.supportedParams.contains(field)) field,
+    ]));
+  }
+
   @override
   void selectBus(String id) {
     if (!_mixViewAllowed(id)) return;
@@ -2055,6 +2100,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     _panMotions.clear();
     _mixLayerRevision++;
     _busId = id;
+    _readMixFirst();
     _syncControlNotes();
     _syncMeters(_nowMs());
     _invalidateDerived();
