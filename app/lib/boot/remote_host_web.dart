@@ -11,9 +11,12 @@ import '../engine_protocol.dart';
 import 'host_transport.dart';
 
 class RemoteServer {
-  const RemoteServer(this.endpoint, this.passwordRequired);
+  const RemoteServer(this.endpoint, this.passwordRequired, this.joined);
   final Uri endpoint;
   final bool passwordRequired;
+
+  /// The ID of this browser when it joined before, or null.
+  final String? joined;
   String get fingerprint => '';
   String? get previousFingerprint => null;
   bool get identityChanged => false;
@@ -66,7 +69,8 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     if (challenge['password_required'] is! bool) {
       throw const FormatException('Invalid server connection response');
     }
-    return RemoteServer(endpoint, challenge['password_required'] as bool);
+    return RemoteServer(endpoint, challenge['password_required'] as bool,
+        challenge['client_id'] as String?);
   }
 
   static Future<RemoteHost> connect(RemoteServer server,
@@ -82,21 +86,35 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
 
   static String deviceKey(String fingerprint) => 'remote_server_device_web';
 
+  static String get deviceName => '';
+
+  /// The browser holds the credential, so [token] is the ID of the client.
   static Future<RemoteHost?> resume(
     Uri endpoint, {
     required String fingerprint,
     required String token,
-  }) async => null;
+  }) async => RemoteHost._(endpoint, token);
 
   static Future<RemoteHost> join(
     List<Uri> endpoints, {
     required String fingerprint,
     required String secret,
-  }) => throw UnsupportedError('Open the code on the device itself.');
+    required String name,
+  }) async {
+    final endpoint = endpoints.first;
+    final response = await _request(endpoint, '/web/join',
+        body: {'secret': secret, 'device': name},
+        refused: StateError('Code has ended. Scan a new one.'));
+    if (response case {'client_id': final String id} when id.isNotEmpty) {
+      return RemoteHost._(endpoint, id);
+    }
+    throw const FormatException('Invalid server authentication response');
+  }
 
   static Future<Map<String, dynamic>> _request(Uri endpoint, String path,
       {Map<String, dynamic>? body,
       String? expectedClient,
+      Object? refused,
       Duration timeout = const Duration(seconds: 4)}) async {
     final uri = endpoint.replace(path: path);
     final headers = {
@@ -108,6 +126,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
             ? http.get(uri, headers: headers)
             : http.post(uri, headers: headers, body: jsonEncode(body)))
         .timeout(timeout);
+    if (refused != null && response.statusCode == 401) throw refused;
     if (expectedClient != null && response.statusCode == 401) {
       throw const _SignInRequired();
     }

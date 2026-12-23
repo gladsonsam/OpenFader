@@ -1254,9 +1254,10 @@ async fn remote_admin(
                 },
                 None => None,
             };
-            let Some((addr, _, _)) = listener.as_ref() else {
+            let addr = listener.as_ref().map(|(addr, _, _)| *addr);
+            if addr.is_none() && app.remote.web_listener.lock().await.is_none() {
                 return error_reply(StatusCode::CONFLICT, "remote access disabled");
-            };
+            }
             let Ok(secret) = app
                 .remote
                 .access
@@ -1264,16 +1265,19 @@ async fn remote_admin(
             else {
                 return error_reply(StatusCode::CONFLICT, "remote access disabled");
             };
-            let hosts: Vec<String> = if addr.ip().is_unspecified() {
-                openfader_transport::discovery::local_ipv4_interfaces()
-                    .into_iter()
-                    .filter(|i| !i.ip.is_loopback())
-                    .map(|i| i.ip.to_string())
-                    .collect()
-            } else {
-                vec![addr.ip().to_string()]
+            // None while only browsers may join.
+            let hosts: Vec<String> = match addr {
+                None => vec![],
+                Some(addr) if addr.ip().is_unspecified() => {
+                    openfader_transport::discovery::local_ipv4_interfaces()
+                        .into_iter()
+                        .filter(|i| !i.ip.is_loopback())
+                        .map(|i| i.ip.to_string())
+                        .collect()
+                }
+                Some(addr) => vec![addr.ip().to_string()],
             };
-            serde_json::json!({"secret":secret,"expires_in":120,"fingerprint":app.remote.access.fingerprint(),"port":addr.port(),"hosts":hosts,"paired":app.remote.access.paired()})
+            serde_json::json!({"secret":secret,"expires_in":120,"fingerprint":app.remote.access.fingerprint(),"port":addr.map_or(0, |addr| addr.port()),"hosts":hosts,"paired":app.remote.access.paired()})
         }
         ("POST", "/api/remote/v1/pairing_end") => {
             app.remote.access.end_pairing();
@@ -1619,22 +1623,23 @@ pub async fn run_with_full(
             )
         })
         .transpose()?;
+    let access = {
+        if let Some(root) = remote_settings_dir.as_ref() {
+            remote_access::RemoteAccess::new(&remote_access::FileIdentity(
+                root.join("remote-identity.json"),
+            ))?
+            .with_password_file(root.join("remote-password.json"))?
+            .with_access_marker(root.join("new-clients-read-only"))?
+            .with_devices_file(root.join("remote-devices.json"))?
+        } else {
+            remote_access::RemoteAccess::new(&MemoryIdentity::default())?
+        }
+    };
     let remote = Arc::new(RemoteHost {
-        access: {
-            if let Some(root) = remote_settings_dir.as_ref() {
-                remote_access::RemoteAccess::new(&remote_access::FileIdentity(
-                    root.join("remote-identity.json"),
-                ))?
-                .with_password_file(root.join("remote-password.json"))?
-                .with_access_marker(root.join("new-clients-read-only"))?
-                .with_devices_file(root.join("remote-devices.json"))?
-            } else {
-                remote_access::RemoteAccess::new(&MemoryIdentity::default())?
-            }
-        },
+        web_clients: std::sync::Mutex::new(access.browsers()),
+        access,
         listener: tokio::sync::Mutex::new(None),
         web_listener: tokio::sync::Mutex::new(None),
-        web_clients: std::sync::Mutex::new(Default::default()),
         web_dir: web_host::resolve_dir(opts.web_dir.clone()),
         web_preferences: remote_settings_dir
             .as_ref()

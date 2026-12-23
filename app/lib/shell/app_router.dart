@@ -1367,7 +1367,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           : _conn.isConnected && !_mixer.demo
           ? _mixer.connectionDisplayName
           : null,
-      onJoin: () => _join(link, endpoints, prefs),
+      name: switch (PrefsService.instance.joinName) {
+        '' => RemoteHost.deviceName,
+        final name => name,
+      },
+      onJoin: (name) => _join(link, endpoints, prefs, name),
       onDrop: (host) => unawaited(host.disconnect()),
     );
     if (host == null) return;
@@ -1394,6 +1398,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     JoinLink link,
     List<Uri> endpoints,
     SharedPreferences prefs,
+    String name,
   ) async {
     final key = RemoteHost.deviceKey(link.fingerprint);
     if (prefs.getString(key) case final token?) {
@@ -1417,7 +1422,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       endpoints,
       fingerprint: link.fingerprint,
       secret: link.secret,
+      name: name,
     );
+    await PrefsService.instance.setJoinName(name).catchError((_) {});
     if (host.deviceToken case final token?) await prefs.setString(key, token);
     return host..name = link.name;
   }

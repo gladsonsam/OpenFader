@@ -299,6 +299,17 @@ class PrefsService extends ChangeNotifier {
     await prefs.setString(_midiKey, setup);
   }
 
+  // --- joining ---------------------------------------------------------------
+  static const _joinNameKey = 'openfader.joinName';
+
+  /// The name this device joined with last, or empty.
+  String get joinName => _prefs?.getString(_joinNameKey) ?? '';
+
+  Future<void> setJoinName(String name) async {
+    final prefs = await _store();
+    await prefs.setString(_joinNameKey, name);
+  }
+
   // --- group faders (per mixer) ----------------------------------------------
   static const _groupFadersKey = 'openfader.groupFaders';
 

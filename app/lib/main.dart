@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import 'boot/boot_controller.dart';
 import 'boot/browser_connection_gate.dart';
+import 'boot/browser_session.dart';
 import 'engine_protocol.dart';
 import 'boot/launch_screen.dart';
 import 'boot/host_transport.dart';
@@ -33,6 +34,8 @@ Future<void> main(List<String> arguments) async {
       WidgetsBinding.instance.platformDispatcher.defaultRouteName,
     );
   }
+  // Before the app writes its own page into the address.
+  final joinSecret = kIsWeb ? takeBrowserJoinSecret() : null;
   final settings = _readSettings();
   // The engine starts while the first page is drawn.
   final boot = kIsWeb ? null : BootController(settings: settings);
@@ -44,7 +47,14 @@ Future<void> main(List<String> arguments) async {
   Timings.mark('settings-read');
   final lastView = kIsWeb ? null : await LastView.openLast();
   Timings.markFrame('first-frame');
-  runApp(OpenfaderApp(desktop: desktop, boot: boot, lastView: lastView));
+  runApp(
+    OpenfaderApp(
+      desktop: desktop,
+      boot: boot,
+      lastView: lastView,
+      joinSecret: joinSecret,
+    ),
+  );
   if (desktop != null) {
     // Restore visibility after native window restoration and the first Flutter
     // frame, so a previously hidden or minimized window cannot strand startup.
@@ -84,7 +94,16 @@ class OpenfaderApp extends StatelessWidget {
   final DesktopIntegration? desktop;
   final BootController? boot;
   final LastView? lastView;
-  const OpenfaderApp({super.key, this.desktop, this.boot, this.lastView});
+
+  /// Of the code that opened this page in a browser.
+  final String? joinSecret;
+  const OpenfaderApp({
+    super.key,
+    this.desktop,
+    this.boot,
+    this.lastView,
+    this.joinSecret,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -154,7 +173,10 @@ class OpenfaderApp extends StatelessWidget {
             ),
           ),
           home: kIsWeb
-              ? BrowserConnectionGate(connected: (host) => BootGate(api: host))
+              ? BrowserConnectionGate(
+                  joinSecret: joinSecret,
+                  connected: (host) => BootGate(api: host),
+                )
               : BootGate(desktop: desktop, boot: boot, lastView: lastView),
         );
       },
@@ -303,7 +325,9 @@ class _BootGateState extends State<BootGate> {
             child: _view,
           ),
         // It would lie over the toolbar of a page from memory.
-        if (widget.desktop != null && _shell == null && (_view == null || _failed))
+        if (widget.desktop != null &&
+            _shell == null &&
+            (_view == null || _failed))
           Positioned(
             top: 8,
             right: 8,
