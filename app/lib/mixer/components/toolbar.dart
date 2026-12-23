@@ -739,7 +739,9 @@ TextStyle _valueStyle(BuildContext context, bool compact) => mixerType(
 ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
 
 String _targetLabel(MixerChannel channel) =>
-    channel.master && channel.name == 'Main' ? 'Main LR' : channel.name;
+    channel.master && channel.name == 'Main' && channel.number == 'LR'
+    ? 'Main LR'
+    : channel.name;
 
 String _controlLabel(MixerReadoutControl control, {String? sendMix}) =>
     switch (control) {
