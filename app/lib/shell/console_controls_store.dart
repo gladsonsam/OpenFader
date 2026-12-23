@@ -5,13 +5,26 @@ import '../core/console_controls.dart';
 import '../engine.dart';
 import 'store_adapter.dart';
 
+class _Write {
+  _Write(this.path);
+  final String path;
+  final done = Completer<String?>();
+
+  /// Of the control after this write, if the mixer confirmed it.
+  Object? revision;
+
+  void finish(String? message) {
+    if (!done.isCompleted) done.complete(message);
+  }
+}
+
 class ShellConsoleControlsStore extends ShellStoreAdapter
     implements ConsoleControlsStore {
   ShellConsoleControlsStore(super.app);
 
   final _clock = Stopwatch()..start();
   final _prefix = DateTime.now().microsecondsSinceEpoch;
-  final Map<String, Completer<String?>> _writes = {};
+  final Map<String, _Write> _writes = {};
   List<ConsoleControlItem> _items = const [];
   Object? _session;
   int _proofRevision = -1;
@@ -21,7 +34,6 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
 
   Object get _currentSession =>
       (engine.driver, engine.session, engine.syncEpoch);
-  Object get _capturedSession => (_currentSession, engine.nativeProofRevision);
   bool get _editable =>
       engine.connected &&
       engine.capsReady &&
@@ -73,15 +85,14 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       _receipt = null;
       _lastRead = -1000;
       for (final write in _writes.values) {
-        if (!write.isCompleted) {
-          write.complete('Connection changed; inspect the control again.');
-        }
+        write.finish('Connection changed; inspect the control again.');
       }
       _writes.clear();
     }
     if (_proofRevision != engine.nativeProofRevision) {
+      // Some setting changed. The list stays while it is read again, because
+      // the mixer still compares the value of a control before it changes it.
       _proofRevision = engine.nativeProofRevision;
-      _items = const [];
       _readId = null;
       _lastRead = -1000;
     }
@@ -107,6 +118,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       final result = engine.consoleControlResults.remove(id);
       if (result == null) continue;
       final status = result['status'];
+      final write = _writes.remove(id)!;
       _receipt =
           result['message'] as String? ??
           switch (status) {
@@ -118,13 +130,15 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       final control = result['control'];
       if (status == 'verified' && control is Map) {
         final updated = _item(control);
+        write.revision = updated.revision;
+        // A reading that began before this shows the old value.
+        _readId = null;
         _items = [
           for (final row in _items) row.path == updated.path ? updated : row,
         ];
       }
       _lastRead = -1000;
-      final pending = _writes.remove(id)!;
-      if (!pending.isCompleted) pending.complete(_receipt);
+      write.finish(_receipt);
     }
   }
 
@@ -141,7 +155,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       path: raw['path'] as String? ?? '',
       label: raw['label'] as String? ?? '',
       kind: kind ?? ConsoleControlKind.text,
-      session: _capturedSession,
+      session: _currentSession,
       revision: raw['revision'],
       model: raw['model'],
       value: raw['value'],
@@ -211,33 +225,42 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
   @override
   Future<String?> write(ConsoleControlItem captured, Object? value) async {
     _sync();
+    var revision = captured.revision;
+    // One at a time. A second change of the same control starts from what the
+    // first one left.
+    while (_writes.isNotEmpty) {
+      final before = _writes.values.first;
+      await before.done.future;
+      if (isDisposed) return null;
+      if (before.path == captured.path) revision = before.revision ?? revision;
+      _sync();
+    }
     final epoch = engine.syncEpoch;
     if (isDisposed ||
         !_editable ||
         epoch == null ||
-        captured.session != _capturedSession ||
+        captured.session != _currentSession ||
         captured.readOnly ||
-        captured.revision == null ||
-        _writes.isNotEmpty) {
+        revision == null) {
       return 'Connection, access or control context changed. Refresh before editing.';
     }
     final id = 'console-$_prefix-${++_serial}';
-    final pending = Completer<String?>();
-    _writes[id] = pending;
+    final pending = _writes[id] = _Write(captured.path);
     send(
       Cmds.consoleControlSet(
         id,
         epoch,
         captured.path,
         value,
-        captured.revision!,
+        revision,
       ),
     );
     try {
-      return await pending.future.timeout(const Duration(seconds: 30));
+      return await pending.done.future.timeout(const Duration(seconds: 30));
     } on TimeoutException {
       _writes.remove(id);
       _receipt = 'No mixer confirmation; the outcome is uncertain. Refresh before retrying.';
+      pending.finish(_receipt);
       notifyListeners();
       return _receipt;
     }
@@ -246,11 +269,9 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
   @override
   void dispose() {
     for (final write in _writes.values) {
-      if (!write.isCompleted) {
-        write.complete(
-          'Console controls closed; inspect the mixer before retrying.',
-        );
-      }
+      write.finish(
+        'Console controls closed; inspect the mixer before retrying.',
+      );
     }
     _writes.clear();
     _clock.stop();
