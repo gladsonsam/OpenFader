@@ -10,18 +10,19 @@ const _shortLevel = AppDesign.touchTarget * 4;
 class _PieceView extends StatelessWidget {
   final OwnPageState page;
   final MusicianTile tile;
-  final MixerChannel? channel;
   final bool plain;
   const _PieceView({
     required this.page,
     required this.tile,
-    required this.channel,
     required this.plain,
   });
 
   @override
   Widget build(BuildContext context) {
     final controller = page.controller;
+    final channel = tile.strip == null
+        ? null
+        : controller.pieceStrip(tile.strip!);
     final view = switch ((tile.control, channel)) {
       (MusicianControl.strip, final channel?) => LayoutBuilder(
         builder: (context, box) => box.maxHeight < _shortStrip
@@ -101,32 +102,6 @@ class _PieceView extends StatelessWidget {
   }
 }
 
-/// The face of a piece: the same panel for all but strips.
-class _Face extends StatelessWidget {
-  final bool selected;
-  final Widget child;
-  const _Face({required this.selected, required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
-    return DecoratedBox(
-      position: DecorationPosition.foreground,
-      decoration: BoxDecoration(
-        borderRadius: AppDesign.radius,
-        border: Border.all(
-          color: selected ? p.selectedLine : p.panelLine,
-          width: selected ? p.selectedWidth : 1,
-        ),
-      ),
-      child: ClipRRect(
-        borderRadius: AppDesign.radius,
-        child: ColoredBox(color: p.panel, child: child),
-      ),
-    );
-  }
-}
-
 /// A level with the name of its channel, and nothing else.
 class _FaderPiece extends StatelessWidget {
   final OwnPageState page;
@@ -140,9 +115,8 @@ class _FaderPiece extends StatelessWidget {
     final at = channel.channel ?? -1;
     void hold() => controller.edit.beginAtPiece(tile);
     return LayoutBuilder(
-      builder: (context, box) => _Face(
+      builder: (context, box) => PieceFace(
         // The fader itself shows the selection.
-        selected: false,
         child: _column(controller, at, hold, box.maxHeight < _shortLevel),
       ),
     );
@@ -220,7 +194,7 @@ class _NamedPiece extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final body = _Face(
+    final body = PieceFace(
       selected: channel.selected,
       child: Column(
         children: [

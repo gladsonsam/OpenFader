@@ -26,6 +26,7 @@ import 'meter_bar.dart';
 import 'musician_surface.dart';
 import 'nameplate.dart';
 import 'piece_button.dart';
+import 'piece_face.dart';
 import 'processing.dart';
 import 'toggle.dart';
 
@@ -485,12 +486,7 @@ class OwnPageState extends State<OwnPage> {
     final channel = tile.strip == null
         ? null
         : controller.pieceStrip(tile.strip!);
-    final view = _PieceView(
-      page: this,
-      tile: tile,
-      channel: channel,
-      plain: false,
-    );
+    final view = _PieceView(page: this, tile: tile, plain: false);
     final piece = switch (tile.control) {
       // Only to look at. On the others a hand rests, so they are held by the
       // name, and buttons can act while they are held.

@@ -90,7 +90,7 @@ class _BarsTab extends StatelessWidget {
                 label: 'Meters: ${place.label}',
                 caption: place.label,
                 selected: surface.meters == place,
-                height: AppDesign.controlHeight + AppDesign.spaceLg,
+                height: _tallTile,
                 onTap: () => edit.surface(surface.copyWith(meters: place)),
                 child: Icon(switch (place) {
                   MeterBarPlace.off => Icons.visibility_off_outlined,
@@ -118,7 +118,7 @@ class _BarsTab extends StatelessWidget {
         _SortTiles(
           gestures: gestures,
           least: AppDesign.touchTarget + AppDesign.spaceLg,
-          height: AppDesign.controlHeight + AppDesign.spaceLg,
+          height: _tallTile,
           keys: surface.pins,
           place: (key, to) {
             final now = controller.surface;
@@ -134,7 +134,7 @@ class _BarsTab extends StatelessWidget {
             ),
             null => _Tile(
               label: 'Unpin $key, not available on this mixer',
-              height: AppDesign.controlHeight + AppDesign.spaceLg,
+              height: _tallTile,
               caption: controller.musicianStripName(key),
               onTap: () => unpin(key),
               child: const Icon(Icons.link_off),
@@ -144,7 +144,7 @@ class _BarsTab extends StatelessWidget {
             builder: (anchor) => _Tile(
               label: 'Pin a channel',
               caption: 'Pin',
-              height: AppDesign.controlHeight + AppDesign.spaceLg,
+              height: _tallTile,
               onTap: () => _pin(anchor),
               child: const Icon(Icons.add),
             ),
@@ -159,7 +159,7 @@ class _BarsTab extends StatelessWidget {
                 builder: (anchor) => _Tile(
                   label: 'Saved layout ${saved.name}',
                   caption: saved.name,
-                  height: AppDesign.controlHeight + AppDesign.spaceLg,
+                  height: _tallTile,
                   onTap: () => _saved(anchor, saved),
                   child: const Icon(Icons.bookmark),
                 ),
@@ -167,7 +167,7 @@ class _BarsTab extends StatelessWidget {
             _Tile(
               label: 'Save this layout',
               caption: 'Save',
-              height: AppDesign.controlHeight + AppDesign.spaceLg,
+              height: _tallTile,
               onTap: () => _save(context),
               child: const Icon(Icons.add),
             ),
@@ -489,7 +489,6 @@ class _BarZones extends StatefulWidget {
 
 class _BarZonesState extends State<_BarZones> {
   static const _heading = AppDesign.touchTarget;
-  static const _height = AppDesign.controlHeight + AppDesign.spaceLg;
 
   BarItem? _held;
   Offset _at = Offset.zero;
@@ -558,7 +557,7 @@ class _BarZonesState extends State<_BarZones> {
     var top = 0.0;
     for (final MapEntry(:key, :value) in _zones.entries) {
       tops[key] = top;
-      top += _heading + _rows(value.length) * (_height + _tileGap);
+      top += _heading + _rows(value.length) * (_tallTile + _tileGap);
     }
     return tops;
   }
@@ -569,7 +568,7 @@ class _BarZonesState extends State<_BarZones> {
     place.index % _across * (_width + _tileGap),
     _tops[place.zone]! +
         _heading +
-        place.index ~/ _across * (_height + _tileGap),
+        place.index ~/ _across * (_tallTile + _tileGap),
   );
 
   _BarPlace _placeOf(BarItem item) {
@@ -582,7 +581,7 @@ class _BarZonesState extends State<_BarZones> {
 
   /// The place under the middle of the held key.
   _BarPlace _under(BarItem item) {
-    final middle = _at + Offset(_width / 2, _height / 2);
+    final middle = _at + Offset(_width / 2, _tallTile / 2);
     final tops = _tops;
     var zone = tops.keys.first;
     for (final MapEntry(:key, :value) in tops.entries) {
@@ -598,7 +597,7 @@ class _BarZonesState extends State<_BarZones> {
       0,
       _across - 1,
     );
-    final row = ((middle.dy - tops[zone]! - _heading) / (_height + _tileGap))
+    final row = ((middle.dy - tops[zone]! - _heading) / (_tallTile + _tileGap))
         .floor()
         .clamp(0, others ~/ _across);
     return (zone: zone, index: (row * _across + column).clamp(0, others));
@@ -624,7 +623,7 @@ class _BarZonesState extends State<_BarZones> {
         edit.attempt(back ? null : () => _put(item, next));
       }
       scroll.startAutoScrollIfNecessary(
-        box.localToGlobal(_at) & Size(_width, _height),
+        box.localToGlobal(_at) & Size(_width, _tallTile),
       );
     }
 
@@ -714,7 +713,7 @@ class _BarZonesState extends State<_BarZones> {
                 caption: item.caption,
                 note: note ?? reason,
                 dim: reason != null,
-                height: _height,
+                height: _tallTile,
                 onTap: () => _choose(anchor, item, note ?? reason),
                 child: BarItemIcon(item, color: p.text),
               );
@@ -727,7 +726,7 @@ class _BarZonesState extends State<_BarZones> {
             left: at.dx,
             top: at.dy,
             width: _width,
-            height: _height,
+            height: _tallTile,
             child: Listener(
               onPointerDown: (event) => widget.gestures.press(
                 context,
@@ -754,7 +753,7 @@ class _BarZonesState extends State<_BarZones> {
             height:
                 tops[_BarZone.tools]! +
                 _heading +
-                _rows(zones[_BarZone.tools]!.length) * (_height + _tileGap),
+                _rows(zones[_BarZone.tools]!.length) * (_tallTile + _tileGap),
             child: Stack(
               clipBehavior: Clip.none,
               children: [
@@ -792,7 +791,7 @@ class _BarZonesState extends State<_BarZones> {
                       left: 0,
                       right: 0,
                       top: tops[zone]! + _heading,
-                      height: _height,
+                      height: _tallTile,
                       child: const EmptySlot(),
                     ),
                 if (_held case final held?)
@@ -800,7 +799,7 @@ class _BarZonesState extends State<_BarZones> {
                     left: _place(_placeOf(held)).dx,
                     top: _place(_placeOf(held)).dy,
                     width: _width,
-                    height: _height,
+                    height: _tallTile,
                     child: const EmptySlot(),
                   ),
                 for (final item in _shown(BarItem.values))

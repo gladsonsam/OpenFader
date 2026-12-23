@@ -159,8 +159,13 @@ class MusicianHandle implements LayerActionHandle {
 extension MusicianControls on MixerController {
   String? get layerEndpoint => _disposed ? null : store.musicianEndpoint;
 
-  MusicianCatalog? layoutCatalog(Iterable<String> keys) =>
-      _disposed ? null : store.musicianCatalog(keys.where((key) => !isSpace(key)));
+  /// The mixes of [keys], or of every channel.
+  MusicianCatalog? layoutCatalog([Iterable<String>? keys]) => _disposed
+      ? null
+      : store.musicianCatalog([
+          for (final key in keys ?? this.layerChannels.map((option) => option.key))
+            if (!isSpace(key)) key,
+        ]);
 
   /// Whether this mixer has what [piece] shows. One it does not have is left
   /// out, also while another mix is open.

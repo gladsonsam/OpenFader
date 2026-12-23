@@ -20,7 +20,6 @@ class _ChannelsTab extends StatelessWidget {
       (missing[controller.missingReason(key)] ??= []).add(key);
     }
     const least = AppDesign.touchTarget + AppDesign.spaceLg;
-    const height = AppDesign.controlHeight + AppDesign.spaceLg;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -113,7 +112,7 @@ class _ChannelsTab extends StatelessWidget {
               for (final key in keys)
                 _Tile(
                   label: 'Remove ${controller.musicianStripName(key)}. $reason',
-                  height: height,
+                  height: _tallTile,
                   caption: controller.musicianStripName(key),
                   onTap: () => edit.showChannel(key, false),
                   child: const Icon(Icons.link_off, size: AppDesign.iconSize),

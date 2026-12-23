@@ -21,9 +21,7 @@ Future<MusicianTile?> editPieceButton(
   MixerController controller,
   MusicianTile? tile,
 ) {
-  final catalog = controller.layoutCatalog([
-    for (final option in controller.layerChannels) option.key,
-  ]);
+  final catalog = controller.layoutCatalog();
   if (catalog == null || catalog.mixes.isEmpty) return Future.value();
   return showConsoleDialog<MusicianTile>(
     context,

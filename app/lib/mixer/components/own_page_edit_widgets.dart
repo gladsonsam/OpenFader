@@ -88,14 +88,7 @@ class _Inert extends StatelessWidget {
       children: [
         ExcludeFocus(
           child: IgnorePointer(
-            child: _PieceView(
-              page: page,
-              tile: tile,
-              channel: tile.strip == null
-                  ? null
-                  : page.controller.pieceStrip(tile.strip!),
-              plain: true,
-            ),
+            child: _PieceView(page: page, tile: tile, plain: true),
           ),
         ),
         // This is what tells a locked piece from a live one.
@@ -120,14 +113,7 @@ class _PieceGhost extends StatelessWidget {
         child: SizedBox.fromSize(
           size: box.biggest / zoom,
           child: IgnorePointer(
-            child: _PieceView(
-              page: page,
-              tile: tile,
-              channel: tile.strip == null
-                  ? null
-                  : page.controller.pieceStrip(tile.strip!),
-              plain: true,
-            ),
+            child: _PieceView(page: page, tile: tile, plain: true),
           ),
         ),
       ),

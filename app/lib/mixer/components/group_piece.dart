@@ -9,6 +9,7 @@ import '../musician_layout.dart';
 import 'fader.dart';
 import 'hold_to_edit.dart';
 import 'musician_label.dart';
+import 'piece_face.dart';
 import 'toggle.dart';
 
 /// One fader and one mute for several channels, in the mix that is open.
@@ -108,85 +109,74 @@ class _GroupPieceState extends State<GroupPiece> {
           meter: _silent,
           params: const {},
         );
-        return DecoratedBox(
-          position: DecorationPosition.foreground,
-          decoration: BoxDecoration(
-            borderRadius: AppDesign.radius,
-            border: Border.all(color: p.panelLine),
-          ),
-          child: ClipRRect(
-            borderRadius: AppDesign.radius,
-            child: ColoredBox(
-              color: p.panel,
-              child: LayoutBuilder(
-                builder: (context, box) => Column(
-                  children: [
-                    // The fader keeps its travel before it gets a key.
-                    if (group.offersMute &&
-                        box.maxHeight >= AppDesign.touchTarget * 5)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          AppDesign.spaceXs,
-                          AppDesign.spaceXs,
-                          AppDesign.spaceXs,
-                          0,
-                        ),
-                        child: SizedBox(
-                          width: double.infinity,
-                          height: AppDesign.touchTarget,
-                          child: MixerToggle(
-                            label: 'Mute',
-                            initial: 'M',
-                            channelName: name,
-                            on: muted,
-                            unavailableReason: group.canMute
-                                ? null
-                                : 'Mute unavailable',
-                            activeColor: p.mute,
-                            activeForeground: p.onDanger,
-                            onPressed: group.canMute ? group.toggleMute : null,
-                          ),
-                        ),
+        return PieceFace(
+          child: LayoutBuilder(
+            builder: (context, box) => Column(
+              children: [
+                // The fader keeps its travel before it gets a key.
+                if (group.offersMute &&
+                    box.maxHeight >= AppDesign.touchTarget * 5)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppDesign.spaceXs,
+                      AppDesign.spaceXs,
+                      AppDesign.spaceXs,
+                      0,
+                    ),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: AppDesign.touchTarget,
+                      child: MixerToggle(
+                        label: 'Mute',
+                        initial: 'M',
+                        channelName: name,
+                        on: muted,
+                        unavailableReason: group.canMute
+                            ? null
+                            : 'Mute unavailable',
+                        activeColor: p.mute,
+                        activeForeground: p.onDanger,
+                        onPressed: group.canMute ? group.toggleMute : null,
                       ),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.all(AppDesign.spaceXs),
-                        child: waiting
-                            ? const LevelLoading()
-                            : ExcludeSemantics(
-                                excluding: !canMove,
-                                child: IgnorePointer(
-                                  ignoring: !canMove,
-                                  child: Opacity(
-                                    opacity: canMove
-                                        ? 1
-                                        : AppDesign.lastKnownOpacity,
-                                    child: _fader(box, group, channel),
-                                  ),
-                                ),
+                    ),
+                  ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppDesign.spaceXs),
+                    child: waiting
+                        ? const LevelLoading()
+                        : ExcludeSemantics(
+                            excluding: !canMove,
+                            child: IgnorePointer(
+                              ignoring: !canMove,
+                              child: Opacity(
+                                opacity: canMove
+                                    ? 1
+                                    : AppDesign.lastKnownOpacity,
+                                child: _fader(box, group, channel),
                               ),
-                      ),
-                    ),
-                    HoldToEdit(
-                      controller: controller,
-                      onEdit: () => controller.edit.beginAtPiece(widget.tile),
-                      child: ColoredBox(
-                        color: p.panel,
-                        child: Column(
-                          children: [
-                            MusicianName(name),
-                            // The travel comes first.
-                            if (store.sendsOnFaders &&
-                                box.maxHeight >= AppDesign.touchTarget * 4)
-                              MusicianLabel(store.masterName, secondary: true),
-                            const SizedBox(height: AppDesign.spaceXs),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
+                            ),
+                          ),
+                  ),
                 ),
-              ),
+                HoldToEdit(
+                  controller: controller,
+                  onEdit: () => controller.edit.beginAtPiece(widget.tile),
+                  child: ColoredBox(
+                    color: p.panel,
+                    child: Column(
+                      children: [
+                        MusicianName(name),
+                        // The travel comes first.
+                        if (store.sendsOnFaders &&
+                            box.maxHeight >= AppDesign.touchTarget * 4)
+                          MusicianLabel(store.masterName, secondary: true),
+                        const SizedBox(height: AppDesign.spaceXs),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         );

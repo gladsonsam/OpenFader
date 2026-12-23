@@ -36,9 +36,7 @@ class _PiecesTabState extends State<_PiecesTab> {
   }
 
   Future<void> _inspect() async {
-    final catalog = controller.layoutCatalog([
-      for (final option in controller.layerChannels) option.key,
-    ]);
+    final catalog = controller.layoutCatalog();
     if (catalog == null || catalog.mixes.isEmpty) return;
     final menu = await catalog.inspectActions?.call();
     if (mounted && menu?.unavailable == null && menu != null) {
@@ -106,7 +104,7 @@ class _PiecesTabState extends State<_PiecesTab> {
                   '${meters == null ? 'Add' : 'Remove'} '
                   'the meters of all channels',
               caption: 'All channels',
-              height: AppDesign.controlHeight + AppDesign.spaceLg,
+              height: _tallTile,
               selected: meters != null,
               onTap: meters == null ? add : () => edit.putPiece(meters, null),
               child: const SizedBox(
@@ -162,7 +160,7 @@ class _PiecesTabState extends State<_PiecesTab> {
       label: 'Add group fader',
       caption: 'Add group',
       reason: onTap == null ? 'Choose channels first' : null,
-      height: AppDesign.controlHeight + AppDesign.spaceLg,
+      height: _tallTile,
       onTap: onTap,
       child: const SizedBox.square(
         dimension: AppDesign.space2xl,
@@ -235,7 +233,7 @@ class _PiecesTabState extends State<_PiecesTab> {
         caption: action.kind == ButtonKind.muteGroup && action.name.length < 3
             ? 'Group ${action.name}'
             : action.name,
-        height: AppDesign.controlHeight + AppDesign.spaceLg,
+        height: _tallTile,
         foot: foot,
         selected: there != null,
         onTap: there == null ? add : () => edit.putPiece(there, null),
@@ -299,7 +297,7 @@ class _PiecesTabState extends State<_PiecesTab> {
             _Tile(
               label: 'Add a button that sets levels',
               caption: 'Set levels',
-              height: AppDesign.controlHeight + AppDesign.spaceLg,
+              height: _tallTile,
               onTap: () => unawaited(_levels()),
               child: const Icon(Icons.playlist_play, size: AppDesign.iconSize),
             ),
@@ -354,7 +352,7 @@ class _PiecesTabState extends State<_PiecesTab> {
                 caption: 'Main',
                 on: layout.main,
                 foot: ConsolePalette.of(context).bus,
-                height: AppDesign.controlHeight + AppDesign.spaceLg,
+                height: _tallTile,
                 onTap: () => edit.putPieces(
                   layout.withTiles(layout.tiles, main: !layout.main),
                 ),

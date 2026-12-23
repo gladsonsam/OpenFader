@@ -545,6 +545,9 @@ class _Tile extends StatelessWidget {
 
 const _tileGap = AppDesign.spaceSm;
 
+/// A tile with a picture and a name.
+const _tallTile = AppDesign.controlHeight + AppDesign.spaceLg;
+
 /// How many tiles of at least [least] points fit in a row, and their width.
 (int, double) _columns(double width, double least) {
   final columns = ((width + _tileGap) / (least + _tileGap)).floor().clamp(
@@ -771,7 +774,7 @@ class _ChannelTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _Tile(
     label: label ?? channel.name,
-    height: AppDesign.controlHeight + AppDesign.spaceLg,
+    height: _tallTile,
     on: on,
     selected: selected,
     caption: channel.name,

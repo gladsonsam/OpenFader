@@ -7,12 +7,11 @@ class _ButtonsTab extends StatelessWidget {
   final LayoutGestures gestures;
   const _ButtonsTab(this.controller, this.gestures);
 
-  static const _height = AppDesign.controlHeight + AppDesign.spaceLg;
   static const _least = AppDesign.touchTarget * 1.75;
 
   Widget _add(String label, ButtonPlace? place) => _Tile(
     label: label,
-    height: _height,
+    height: _tallTile,
     onTap: () => controller.edit.point(place),
     child: const Icon(Icons.add),
   );
@@ -31,7 +30,7 @@ class _ButtonsTab extends StatelessWidget {
                 button.action.name.length > 2
           ? button.action.name
           : 'Group ${button.action.name}',
-      height: _height,
+      height: _tallTile,
       onTap: () => showButtonOptions(anchor, controller, place, button),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -72,7 +71,7 @@ class _ButtonsTab extends StatelessWidget {
     return _SortTiles(
       gestures: gestures,
       least: _least,
-      height: _height,
+      height: _tallTile,
       keys: [for (final button in buttons) button.id],
       tile: (id) => _tile(
         place,
