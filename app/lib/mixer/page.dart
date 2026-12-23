@@ -1113,7 +1113,8 @@ class _MixerPageState extends State<MixerPage> {
                 child: editing || widget.personalMix || ch.spacer
                     ? newStrip(ch, index: index)
                     : controller.choice.active &&
-                          controller.choice.canChoose(ch)
+                          (controller.choice.asked ||
+                              controller.choice.canChoose(ch))
                     ? ChoiceOverlay(
                         controller: controller,
                         channel: ch,

@@ -24,6 +24,11 @@ class ChoiceOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final choice = controller.choice;
+    if (!choice.canChoose(channel)) {
+      return ExcludeFocus(
+        child: IgnorePointer(child: Opacity(opacity: .25, child: child)),
+      );
+    }
     return ListenableBuilder(
       listenable: choice,
       child: ExcludeFocus(child: IgnorePointer(child: child)),
@@ -142,10 +147,7 @@ class ChoiceBar extends StatelessWidget {
       ),
     );
 
-    final colors = choice.colors, groups = choice.groups;
-    final muted = choice.allMuted;
-    final muteReason = none ?? choice.muteReason;
-    final keys = [
+    final chosen = [
       Expanded(
         child: Semantics(
           liveRegion: true,
@@ -165,6 +167,31 @@ class ChoiceBar extends StatelessWidget {
           ),
         ),
       ),
+    ];
+    if (choice.asked) {
+      final all = choice.allAsked;
+      return _keys(p, [
+        ...chosen,
+        key(
+          all ? 'None' : 'All',
+          all ? Icons.deselect : Icons.select_all,
+          (_) => choice.chooseAsked(!all),
+        ),
+        key('Cancel', Icons.close, (_) => choice.stop()),
+        key(
+          'Done',
+          Icons.check,
+          (_) => choice.giveAnswer(),
+          reason: count == 0 ? 'Choose channels first' : null,
+        ),
+      ]);
+    }
+
+    final colors = choice.colors, groups = choice.groups;
+    final muted = choice.allMuted;
+    final muteReason = none ?? choice.muteReason;
+    final keys = [
+      ...chosen,
       key(
         'Color',
         Icons.palette_outlined,
@@ -211,6 +238,10 @@ class ChoiceBar extends StatelessWidget {
       }, reason: choice.undoReason),
       key('Done', Icons.check, (_) => choice.stop()),
     ];
+    return _keys(p, keys);
+  }
+
+  Widget _keys(ConsolePalette p, List<Widget> keys) {
     if (side) {
       return Container(
         color: p.panel,

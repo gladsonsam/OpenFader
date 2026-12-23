@@ -51,7 +51,8 @@ abstract interface class JoinHostStore implements Listenable {
   bool get busy;
   String? get error;
 
-  void open();
+  /// [keep] what was chosen, when only the page was away.
+  void open({bool keep = false});
   void close();
 
   /// A musician starts with every channel, so only the mix is left to choose.
@@ -64,4 +65,17 @@ abstract interface class JoinHostStore implements Listenable {
   Future<void> removeDevice(String id);
   Future<void> startAppAccess();
   Future<void> startWebAccess();
+}
+
+/// Asks for channels to be chosen on their strips. The page that asked closes
+/// for it and is opened again with the answer.
+class StripsAsked {
+  const StripsAsked(this.from, this.chosen, {this.device});
+  final Set<String> from, chosen;
+
+  /// The joined device it is for, or null for the next one.
+  final RemoteAccessDraft? device;
+
+  StripsAsked answered(Set<String> strips) =>
+      StripsAsked(from, strips, device: device);
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:qr/qr.dart';
@@ -11,7 +13,19 @@ import '../widgets/remote_client_access.dart';
 /// and go.
 class JoinHostPage extends StatefulWidget {
   final JoinHostStore store;
-  const JoinHostPage({super.key, required this.store});
+
+  /// Whether channels can be chosen on the mixer. The page then closes with
+  /// [StripsAsked].
+  final bool onStrips;
+
+  /// The page opens again after that. The strips are the answer.
+  final StripsAsked? answer;
+  const JoinHostPage({
+    super.key,
+    required this.store,
+    this.onStrips = false,
+    this.answer,
+  });
 
   @override
   State<JoinHostPage> createState() => _JoinHostPageState();
@@ -43,7 +57,29 @@ class _JoinHostPageState extends State<JoinHostPage> {
   @override
   void initState() {
     super.initState();
-    store.open();
+    final answer = widget.answer;
+    store.open(keep: answer != null);
+    if (answer == null) return;
+    if (answer.device == null) {
+      store.chooseStrips({
+        ...answer.chosen,
+        ...store.strips.difference(answer.from),
+      });
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _devices(answer);
+      });
+    }
+  }
+
+  Future<void> _devices([StripsAsked? answer]) async {
+    final asked = await Navigator.of(context).push<StripsAsked>(
+      MaterialPageRoute<StripsAsked>(
+        builder: (_) =>
+            _DevicesPage(store, onStrips: widget.onStrips, answer: answer),
+      ),
+    );
+    if (asked != null && mounted) Navigator.pop(context, asked);
   }
 
   @override
@@ -81,13 +117,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
                   ),
                   ConsoleIconButton(
                     label: 'Joined devices',
-                    onPressed: store.access == null
-                        ? null
-                        : () => Navigator.of(context).push<void>(
-                            MaterialPageRoute<void>(
-                              builder: (_) => _DevicesPage(store),
-                            ),
-                          ),
+                    onPressed: store.access == null ? null : _devices,
                     child: const Icon(Icons.devices),
                   ),
                 ],
@@ -316,10 +346,19 @@ class _JoinHostPageState extends State<JoinHostPage> {
                     semanticLabel: '$chosen channels',
                     icon: Icons.mic_none,
                     expand: true,
-                    trailing: const Icon(Icons.expand_more),
+                    trailing: Icon(
+                      widget.onStrips ? Icons.chevron_right : Icons.expand_more,
+                    ),
                     unavailableReason: 'No channels on this mixer',
                     onPressed: sources.isEmpty
                         ? null
+                        : widget.onStrips
+                        ? () => Navigator.pop(
+                            context,
+                            StripsAsked({
+                              for (final t in sources) t.key,
+                            }, _sources),
+                          )
                         : () => _pickChannels(anchor),
                   ),
                 ),
@@ -708,9 +747,53 @@ class _QrPainter extends CustomPainter {
 }
 
 /// Every device that joined, with what it can do.
-class _DevicesPage extends StatelessWidget {
+class _DevicesPage extends StatefulWidget {
   final JoinHostStore store;
-  const _DevicesPage(this.store);
+  final bool onStrips;
+
+  /// Channels that were just chosen for one of them.
+  final StripsAsked? answer;
+  const _DevicesPage(this.store, {required this.onStrips, this.answer});
+
+  @override
+  State<_DevicesPage> createState() => _DevicesPageState();
+}
+
+class _DevicesPageState extends State<_DevicesPage> {
+  JoinHostStore get store => widget.store;
+
+  void _ask(StripsAsked asked) => Navigator.pop(context, asked);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _review());
+  }
+
+  void _review() {
+    final answer = widget.answer, draft = answer?.device, view = store.access;
+    final client = view?.clients
+        .where((client) => client.id == draft?.client)
+        .firstOrNull;
+    if (!mounted || draft == null || view == null || client == null) return;
+    unawaited(
+      RemoteClientAccess.edit(
+        context,
+        view,
+        client,
+        onApply: store.applyAccess,
+        onAskStrips: widget.onStrips ? _ask : null,
+        draft: RemoteAccessDraft(
+          draft.client,
+          {
+            ...answer!.chosen,
+            ...draft.strips.difference(answer.from),
+          }.intersection({for (final t in view.targets) t.key}),
+          draft.mainFaders,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -761,6 +844,7 @@ class _DevicesPage extends StatelessWidget {
                               busy: store.busy,
                               onApply: store.applyAccess,
                               onRevoke: store.removeDevice,
+                              onAskStrips: widget.onStrips ? _ask : null,
                             ),
                           if (store.error case final error?)
                             Text(error, style: TextStyle(color: p.amber)),

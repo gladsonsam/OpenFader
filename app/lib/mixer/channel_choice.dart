@@ -29,7 +29,10 @@ class ChannelChoice extends ChangeNotifier {
   bool has(String key) => _keys.contains(key);
 
   bool canChoose(MixerChannel channel) =>
-      !channel.master && !channel.spacer && _open(channel);
+      !channel.master &&
+      !channel.spacer &&
+      _open(channel) &&
+      (_asked == null || _asked!.from.contains(channel.key));
   bool _open(MixerChannel channel) =>
       channel.channel != null && channel.unavailable == null;
 
@@ -58,7 +61,65 @@ class ChannelChoice extends ChangeNotifier {
     notifyListeners();
   }
 
+  // --- for someone else -----------------------------------------------------
+  /// Set while channels are chosen for another device. Nothing is changed on
+  /// the mixer then.
+  ({Set<String> from, Completer<Set<String>?> answer})? _asked;
+  bool get asked => _asked != null;
+
+  /// Lets [from] be chosen on their strips, starting with [chosen]. Null when
+  /// it was left without an answer.
+  Future<Set<String>?> ask({
+    required Set<String> from,
+    required Set<String> chosen,
+  }) {
+    stop();
+    final answer = Completer<Set<String>?>();
+    _asked = (from: {...from}, answer: answer);
+    start();
+    if (!_active) {
+      _asked = null;
+      return Future.value();
+    }
+    _keys.addAll(chosen.intersection(from));
+    notifyListeners();
+    return answer.future;
+  }
+
+  bool get allAsked => _asked?.from.every(_keys.contains) ?? false;
+  void chooseAsked(bool all) {
+    final from = _asked?.from;
+    if (from == null) return;
+    _keys.clear();
+    if (all) _keys.addAll(from);
+    notifyListeners();
+  }
+
+  void giveAnswer() {
+    final asked = _asked;
+    if (asked == null || _keys.isEmpty) return;
+    _asked = null;
+    final chosen = {..._keys};
+    stop();
+    asked.answer.complete(chosen);
+  }
+
+  /// Both sides of a linked pair are shown to the other device or neither.
+  Set<String> _sides(MixerChannel channel) {
+    final asked = _asked, pair = _mixer._linkedPair(channel.channel!);
+    return {
+      channel.key,
+      if (asked != null && pair != null)
+        for (final strip in _store.engine.strips)
+          if (pair.contains(strip.ch) && asked.from.contains(strip.key))
+            strip.key,
+    };
+  }
+
   void stop() {
+    final asked = _asked;
+    _asked = null;
+    asked?.answer.complete(null);
     if (!_active) return;
     closeSettings();
     _active = false;
@@ -77,15 +138,16 @@ class ChannelChoice extends ChangeNotifier {
 
   void toggle(MixerChannel channel) {
     if (!_active || _progress != null || !canChoose(channel)) return;
-    if (!_keys.remove(channel.key)) _keys.add(channel.key);
+    final sides = _sides(channel);
+    _keys.contains(channel.key) ? _keys.removeAll(sides) : _keys.addAll(sides);
     _levels = null;
     notifyListeners();
   }
 
   void chooseHere(bool on) {
     if (!_active || _progress != null) return;
-    final here = _here.map((channel) => channel.key);
-    on ? _keys.addAll(here) : _keys.removeAll(here.toList());
+    final here = _here.expand(_sides).toList();
+    on ? _keys.addAll(here) : _keys.removeAll(here);
     _levels = null;
     notifyListeners();
   }

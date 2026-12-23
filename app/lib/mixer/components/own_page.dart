@@ -472,7 +472,7 @@ class OwnPageState extends State<OwnPage> {
     }
     if (tile.control == MusicianControl.fader &&
         controller.choice.active &&
-        controller.choice.canChoose(channel)) {
+        (controller.choice.asked || controller.choice.canChoose(channel))) {
       return ChoiceOverlay(
         controller: controller,
         channel: channel,

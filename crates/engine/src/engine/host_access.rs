@@ -63,6 +63,13 @@ impl HostGrant {
         &self.selection
     }
 
+    /// The driver and the strips the host chose from, or `None` for a grant
+    /// that shows the whole mixer.
+    pub(super) fn choice(&self) -> Option<(&str, &[String])> {
+        let scope = self.scope.as_ref().filter(|_| !self.full)?;
+        Some((&scope.driver, &self.selection))
+    }
+
     /// Whether this grant may move the main mix faders of its strips.
     pub fn main_faders(&self) -> bool {
         self.main_faders
@@ -265,12 +272,23 @@ impl Engine {
     /// inbound task starts. The grant stays with the client, so that access
     /// can return with its mixer.
     pub fn set_host_grant(&self, id: &str, grant: &HostGrant) -> bool {
-        let _sync = self.sync_state.lock().unwrap();
+        let mut sync = self.sync_state.lock().unwrap();
         let policy = self.grant_policy(grant);
         if let Some(client) = self.clients.write().unwrap().get_mut(id) {
             client.grant = Some(grant.clone());
         }
-        self.replace_client_policy(id, policy.unwrap_or_else(|| Policy::musician([])))
+        let more = self.apply_sight(id, Some(grant));
+        let known =
+            self.replace_client_policy(id, policy.unwrap_or_else(|| Policy::musician([])));
+        if more {
+            self.show_again(id);
+            self.publish_destination_controls(
+                &mut sync,
+                self.active_drv().destination_controls(),
+                Some((id, &self.clients.read().unwrap())),
+            );
+        }
+        known
     }
 
     /// What a grant allows now. Strip numbers always come from the keys and
@@ -342,7 +360,11 @@ impl Engine {
             .collect();
         for (id, grant) in held {
             if let Some(policy) = self.grant_policy(&grant) {
+                let more = self.apply_sight(&id, Some(&grant));
                 self.replace_client_policy(&id, policy);
+                if more {
+                    self.show_again(&id);
+                }
             }
         }
     }
@@ -358,8 +380,9 @@ impl Engine {
         *self.active.write().unwrap() = name.to_owned();
         for (id, client) in self.clients.write().unwrap().iter_mut() {
             let policy = self.with_level_limit(client.policy.clone());
-            if policy.max_fader != client.policy.max_fader {
-                client.policy = policy;
+            let limited = policy.max_fader != client.policy.max_fader;
+            client.policy = policy;
+            if self.refresh_sight(client) | limited {
                 self.queue_client_policy(id, client);
             }
         }

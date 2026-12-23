@@ -65,6 +65,7 @@ import '../screens/debug.dart';
 import '../screens/console_controls.dart';
 import '../screens/fx.dart';
 import '../screens/join_dialog.dart';
+import '../core/join_host.dart' show StripsAsked;
 import '../screens/join_host.dart';
 import '../screens/meters.dart';
 import '../screens/start.dart';
@@ -1429,9 +1430,47 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return host..name = link.name;
   }
 
-  void _addDevice() => Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(builder: (_) => JoinHostPage(store: _joinHost!)),
-  );
+  Future<void> _addDevice() async {
+    StripsAsked? answer;
+    while (mounted) {
+      final shown = answer;
+      final page = MaterialPageRoute<StripsAsked>(
+        builder: (_) => JoinHostPage(
+          store: _joinHost!,
+          onStrips: _stripsShown,
+          answer: shown,
+        ),
+      );
+      final asked = await Navigator.of(context).push(page);
+      if (asked == null || !mounted) return;
+      final (tab, start) = (_tab, _showStart);
+      _go(AppTab.mixer);
+      final chosen = await _mixer.choice.ask(
+        from: asked.from,
+        chosen: asked.chosen,
+      );
+      if (!mounted) return;
+      if (tab != _tab || start != _showStart) {
+        _leaveTab();
+        setState(() {
+          _tab = tab;
+          _showStart = start;
+        });
+      }
+      answer = asked.answered(chosen ?? asked.chosen);
+      // Its code ends as it goes, so the next page has to come after it.
+      await page.completed;
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
+
+  /// Whether the mixer tab has strips to tap.
+  bool get _stripsShown =>
+      _mixer.connected &&
+      _lastView == null &&
+      !_mixer.edit.active &&
+      _frontOfHouseRun == _conn.connectionRun &&
+      widget.store.engine.strips.isNotEmpty;
 
   /// Null where this device is no host, or its user may not share it.
   VoidCallback? get _onAddDevice =>

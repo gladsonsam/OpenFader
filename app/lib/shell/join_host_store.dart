@@ -113,12 +113,14 @@ class ShellJoinHostStore extends ChangeNotifier implements JoinHostStore {
   }
 
   @override
-  void open() {
+  void open({bool keep = false}) {
     _open = true;
     joinedAt = null;
     _paired = null;
-    role = RemoteRole.readOnly;
-    strips = const {};
+    if (!keep) {
+      role = RemoteRole.readOnly;
+      strips = const {};
+    }
     error = null;
     _drop();
     unawaited(_poll());
