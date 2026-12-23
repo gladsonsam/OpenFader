@@ -54,10 +54,16 @@ pub type Result<T> = std::result::Result<T, Failure>;
 pub struct Press<'a> {
     pub id: &'a str,
     pub made_ms: Option<u64>,
+    /// The ID of the press before this one. The host keeps their order.
+    pub after: Option<&'a str>,
 }
 impl<'a> From<&'a str> for Press<'a> {
     fn from(id: &'a str) -> Self {
-        Self { id, made_ms: None }
+        Self {
+            id,
+            made_ms: None,
+            after: None,
+        }
     }
 }
 
@@ -254,6 +260,14 @@ impl Host {
         })
     }
     async fn request(&self, path: &str, body: Option<Value>) -> Result<Value> {
+        self.request_within(self.timeout, path, body).await
+    }
+    async fn request_within(
+        &self,
+        timeout: Duration,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value> {
         let mutation = body.is_some();
         // A write whose reply is lost may still have happened.
         let lost = move |message: &str| {
@@ -320,7 +334,7 @@ impl Host {
                 .to_bytes();
             serde_json::from_slice(&bytes).map_err(|_| lost("Invalid host JSON response."))
         };
-        tokio::time::timeout(self.timeout, operation)
+        tokio::time::timeout(timeout, operation)
             .await
             .unwrap_or_else(|_| Err(lost("Host request timed out.")))
     }
@@ -357,13 +371,20 @@ impl Host {
         let Press {
             id: request_id,
             made_ms,
+            after,
         } = press.into();
+        // A recall answers when its levels have arrived.
+        let fade = args["fade_ms"].as_u64().unwrap_or(0).min(60_000);
+        let timeout = self.timeout + Duration::from_millis(fade);
         let mut command = json!({"request_id":request_id,"action":action,"args":args});
         if let Some(made) = made_ms {
             command["made_ms"] = json!(made);
         }
+        if let Some(after) = after {
+            command["after"] = json!(after);
+        }
         let value = self
-            .request("/api/automation/v1/command", Some(command))
+            .request_within(timeout, "/api/automation/v1/command", Some(command))
             .await
             .map_err(|mut failure| {
                 if failure.code == 4 {
