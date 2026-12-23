@@ -30,7 +30,7 @@ pub const X32_TOPOLOGY: [StripFamily; 8] = [
     StripFamily {
         key: "auxin",
         kind: StripKind::Ret,
-        label: "AuxIn 1-8",
+        label: "Aux inputs 1-8",
         first: 32,
         count: 8,
         name_prefix: "Aux",
@@ -57,10 +57,10 @@ pub const X32_TOPOLOGY: [StripFamily; 8] = [
     StripFamily {
         key: "mtx",
         kind: StripKind::Mtx,
-        label: "Mtx 1-6",
+        label: "Matrix 1-6",
         first: 64,
         count: 6,
-        name_prefix: "Mtx",
+        name_prefix: "Matrix",
         color_default: 6,
     },
     StripFamily {

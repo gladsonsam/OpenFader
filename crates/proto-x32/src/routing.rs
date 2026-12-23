@@ -79,7 +79,7 @@ fn output_control_row(
     control: &str,
     label: &str,
     description: &str,
-    choices: &[&str],
+    choices: &[&'static str],
     range: Option<openfader_core::destinations::DestinationRange>,
     value: f32,
 ) -> anyhow::Result<DestinationControl> {
@@ -104,9 +104,9 @@ fn output_control_row(
         choices: choices
             .iter()
             .enumerate()
-            .map(|(i, label)| DestinationChoice {
+            .map(|(i, &label)| DestinationChoice {
                 value: i as f32,
-                label: (*label).into(),
+                label: crate::presentation::position_words(label).into(),
             })
             .collect(),
         range,

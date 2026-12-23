@@ -111,10 +111,10 @@ pub const SIM_TOPOLOGY: [StripFamily; 9] = [
     StripFamily {
         key: "mtx",
         kind: StripKind::Mtx,
-        label: "Mtx 1-8",
+        label: "Matrix 1-8",
         first: 64,
         count: SIM_MTX,
-        name_prefix: "Mtx",
+        name_prefix: "Matrix",
         color_default: 11,
     },
     StripFamily {

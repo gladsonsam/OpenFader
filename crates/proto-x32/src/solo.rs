@@ -196,7 +196,7 @@ pub fn solo_target(index: u8) -> anyhow::Result<(String, String)> {
         1..=32 => (format!("ch/{index:02}"), format!("Ch {index:02}")),
         33..=40 => {
             let n = index - 32;
-            (format!("auxin/{n:02}"), format!("AuxIn {n:02}"))
+            (format!("auxin/{n:02}"), format!("Aux in {n:02}"))
         }
         41..=48 => {
             let n = index - 40;
@@ -208,7 +208,7 @@ pub fn solo_target(index: u8) -> anyhow::Result<(String, String)> {
         }
         65..=70 => {
             let n = index - 64;
-            (format!("mtx/{n:02}"), format!("Mtx {n:02}"))
+            (format!("mtx/{n:02}"), format!("Matrix {n:02}"))
         }
         71 => ("main".to_string(), "Main LR".to_string()),
         72 => ("mainm".to_string(), "Main M/C".to_string()),

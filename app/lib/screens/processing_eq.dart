@@ -165,19 +165,19 @@ class _EqTabState extends State<_EqTab> {
     final kept = _showRta && !active && _settling?.isActive == true
         ? last?.$1 == epoch
               ? last!.$2
-              : 'RTA'
+              : 'Analyzer'
         : null;
     final label = kept ?? (!_showRta
-        ? 'RTA off'
+        ? 'Analyzer off'
         : !active
             ? resume != null
-                ? 'RTA paused'
-                : 'RTA idle'
+                ? 'Analyzer paused'
+                : 'Analyzer idle'
             : frame?.isShared == true || store.spectrumNotice != null
-                ? 'RTA shared'
+                ? 'Analyzer shared'
                 : selection == null
-                    ? 'RTA'
-                    : 'RTA ${selection.position.replaceFirst(' EQ', '')}');
+                    ? 'Analyzer'
+                    : 'Analyzer ${selection.position.replaceFirst(' EQ', '')}');
     if (active) _lastLive = (epoch, label);
     return PopupMenuButton<Object>(
         key: ValueKey((epoch, access, key)),
@@ -227,7 +227,7 @@ class _EqTabState extends State<_EqTab> {
                           ],
                         ),
                       )
-                    : const ConsoleText('RTA unavailable',
+                    : const ConsoleText('Analyzer unavailable',
                         role: ConsoleTextRole.body),
               ),
               actions: [
@@ -244,7 +244,7 @@ class _EqTabState extends State<_EqTab> {
               if (resume != null) ...[
                 PopupMenuItem(
                     value: resume,
-                    child: _rtaRow('Resume RTA', Icons.refresh)),
+                    child: _rtaRow('Resume analyzer', Icons.refresh)),
                 const PopupMenuDivider(),
               ],
               if (source != null)
@@ -575,7 +575,7 @@ class _EqTabState extends State<_EqTab> {
                                     height: 1,
                                     color: on ? p.inkOn(color) : p.text))))),
           Expanded(
-              child: ConsoleText(band == 0 ? 'High-pass' : 'Band $band',
+              child: ConsoleText(band == 0 ? 'Low cut' : 'Band $band',
                   role: ConsoleTextRole.sectionTitle, maxLines: 1)),
           ...keys,
         ]));
@@ -624,7 +624,7 @@ class _EqTabState extends State<_EqTab> {
       _bandHead(0, on: eq.hpfOn, keys: [
         if (store.supports('hpf_on'))
           ConsoleSwitch(
-              label: 'High-pass filter',
+              label: 'Low cut',
               value: eq.hpfOn,
               onChanged: (_) {
                 if (bypass == store.inputStageContext('hpf_on')) {
@@ -638,7 +638,7 @@ class _EqTabState extends State<_EqTab> {
       _EqValueTile(
           name: 'Frequency',
           inline: _sideways,
-          label: 'HPF frequency',
+          label: 'Low cut frequency',
           text: _hz(eq.hpfF),
           unit: _hzUnit(eq.hpfF),
           value: eq.hpfF,
@@ -676,7 +676,7 @@ class _EqTabState extends State<_EqTab> {
     Widget cell(int band, String text, double frequency, bool on) {
       final selected = eq.selectedBand == band;
       final color = p.readable(p.bandColor(band));
-      final label = band == 0 ? 'EQ HPF' : 'EQ Band $band';
+      final label = band == 0 ? 'EQ low cut' : 'EQ Band $band';
       return Semantics(
           button: true,
           selected: selected,
@@ -724,7 +724,7 @@ class _EqTabState extends State<_EqTab> {
     }
 
     final cells = [
-      if (hasHpf) cell(0, 'HPF', eq.hpfF, eq.hpfOn),
+      if (hasHpf) cell(0, 'Cut', eq.hpfF, eq.hpfOn),
       for (final band in eq.bands)
         cell(band.band, '${band.band}', band.f, band.on),
     ];
@@ -1091,7 +1091,7 @@ class _RtaSettings extends StatelessWidget {
         store.stripKey == key &&
         row.authority == 'verified' &&
         store.destinationControlIsCurrent(row);
-    return ConsoleGroup(title: 'Shared RTA', children: [
+    return ConsoleGroup(title: 'Shared analyzer', children: [
       for (final row in store.rtaSettings)
         if (row.choices.isNotEmpty)
           _MenuChoice<double>(
@@ -1124,7 +1124,7 @@ class _RtaSettings extends StatelessWidget {
                       builder: (dialogContext) => StatefulBuilder(
                           builder: (dialogContext, setState) =>
                               ConsoleDialog(
-                                title: 'Shared RTA ${row.label}',
+                                title: 'Shared analyzer, ${row.label}',
                                 scrollable: false,
                                 content: Slider(
                                   value: value.clamp(row.min!, row.max!),

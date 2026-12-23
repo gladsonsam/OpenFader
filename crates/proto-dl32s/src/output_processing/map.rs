@@ -240,7 +240,7 @@ pub(super) fn specs() -> &'static [Spec] {
             add(
                 geq + 2,
                 "geq_master_gain".into(),
-                "GEQ master gain".into(),
+                "Master gain".into(),
                 "output_geq",
                 -12.,
                 12.,

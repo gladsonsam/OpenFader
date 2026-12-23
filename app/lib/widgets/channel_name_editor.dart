@@ -558,7 +558,7 @@ class _NameEditorState extends State<_NameEditor> {
       await _run(() async {
         final error =
             await _clipboardStore.copyChannelProcessing(widget.processing!);
-        _report(error, 'Channel DSP copied.');
+        _report(error, 'Channel settings copied.');
       });
     } finally {
       if (mounted) setState(() => _clipboardActive = false);

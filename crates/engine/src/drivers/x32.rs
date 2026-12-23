@@ -502,10 +502,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                     else {
                         continue;
                     };
-                    let choices = info
-                        .options
-                        .unwrap_or(&[])
-                        .iter()
+                    let label = xfx::words::param_words(name, par)
+                        .unwrap_or_else(|| info.label.clone());
+                    let choices = xfx::words::choice_words(info.options.unwrap_or(&[]))
+                        .into_iter()
                         .enumerate()
                         .map(|(i, label)| crate::protocol::FxChoiceCaps {
                             value: if info.options.unwrap_or(&[]).len() > 1 {
@@ -513,7 +513,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                             } else {
                                 0.0
                             },
-                            label: (*label).to_string(),
+                            label,
                         })
                         .collect();
                     let is_enum = info.kind == xfx::catalogue::FxParamKind::Enum;
@@ -522,7 +522,8 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                         choices,
                         position: None,
                         id: format!("par{par:02}"),
-                        label: info.label,
+                        native_label: openfader_core::fx::words::native(&info.label, &label),
+                        label,
                         unit: info.unit.into(),
                         min: info.min,
                         max: info.max,

@@ -33,11 +33,11 @@ EqGlyph? eqGlyphFor(String label, {required bool first, required bool last}) {
     return null;
   }
   if (text.contains('notch')) return EqGlyph.notch;
+  // A vintage EQ band is a broader bell.
+  if (text == 'veq' || text.contains('vintage')) return EqGlyph.wideBell;
   if (text.contains('bell') || text.contains('peak') || text == 'peq') {
     return EqGlyph.bell;
   }
-  // A vintage EQ band is a broader bell.
-  if (text == 'veq') return EqGlyph.wideBell;
   if (text.contains('low cut') || text == 'lcut' || text.contains('hpf')) return EqGlyph.lowCut;
   if (text.contains('high cut') || text == 'hcut' || text.contains('lpf')) return EqGlyph.highCut;
   return null;

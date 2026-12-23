@@ -201,8 +201,30 @@ fn choices(models: &'static [&'static str]) -> Vec<ParamChoice> {
     models
         .iter()
         .enumerate()
-        .map(|(i, label)| choice(i as f32, label))
+        .map(|(i, label)| choice(i as f32, model_words(label)))
         .collect()
+}
+/// Full words for a model that the mixer shows in short. Names of devices stay
+/// as the mixer writes them.
+fn model_words(model: &'static str) -> &'static str {
+    match model {
+        "GATE" => "Gate",
+        "DUCK" => "Ducker",
+        "COMP" => "Compressor",
+        "EXP" => "Expander",
+        "WAVE" => "Wave designer",
+        "DEQ" => "Dynamic EQ",
+        "RIDE" => "Auto rider",
+        "STD" => "Standard",
+        "SOUL" => "Soul Analogue",
+        "E88" => "Even 88",
+        "E84" => "Even 84",
+        "F110" => "Fortissimo 110",
+        "PULSAR" => "Pulsar",
+        "MACH4" => "Mach EQ4",
+        "PIA" => "PIA 560",
+        other => other,
+    }
 }
 /// Firmware 3.0 offers the selector, later firmware only the loaded model.
 const STANDARD_GATE: ParamCondition = ParamCondition::Any {
@@ -239,16 +261,16 @@ const OUTPUT_EQ: ParamCondition = ParamCondition::Equals {
 };
 /// In the order of the types in the mapping.
 const CUT_SLOPES: [&str; 10] = [
-    "BW 6 dB/oct",
-    "BW 12 dB/oct",
-    "BS 12 dB/oct",
-    "LR 12 dB/oct",
-    "BW 18 dB/oct",
-    "BW 24 dB/oct",
-    "BS 24 dB/oct",
-    "LR 24 dB/oct",
-    "BW 48 dB/oct",
-    "LR 48 dB/oct",
+    "Butterworth 6 dB/oct",
+    "Butterworth 12 dB/oct",
+    "Bessel 12 dB/oct",
+    "Linkwitz-Riley 12 dB/oct",
+    "Butterworth 18 dB/oct",
+    "Butterworth 24 dB/oct",
+    "Bessel 24 dB/oct",
+    "Linkwitz-Riley 24 dB/oct",
+    "Butterworth 48 dB/oct",
+    "Linkwitz-Riley 48 dB/oct",
 ];
 /// The presentation table is built once and kept.
 fn all(conditions: &[ParamCondition]) -> ParamCondition {

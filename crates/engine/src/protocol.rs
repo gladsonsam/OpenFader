@@ -1178,6 +1178,9 @@ pub struct FxParamCaps {
     pub choices: Vec<FxChoiceCaps>,
     pub id: String,
     pub label: String,
+    /// What the mixer itself calls it, where that is not the label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_label: Option<String>,
     pub unit: String,
     pub min: f32,
     pub max: f32,

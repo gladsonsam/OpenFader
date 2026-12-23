@@ -9,8 +9,11 @@ import 'package:flutter/widgets.dart';
 class ConsoleShrink extends SingleChildRenderObjectWidget {
   const ConsoleShrink({super.key, required Widget super.child});
 
+  /// The least size, against the normal one.
+  static const least = .8;
+
   static double _least(BuildContext context) =>
-      .8 / math.max(1, MediaQuery.textScalerOf(context).scale(100) / 100);
+      least / math.max(1, MediaQuery.textScalerOf(context).scale(100) / 100);
 
   @override
   RenderObject createRenderObject(BuildContext context) =>

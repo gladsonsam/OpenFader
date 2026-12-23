@@ -195,6 +195,7 @@ fn examples() -> Vec<(String, Value)> {
                             choices: Vec::new(),
                             id: "mix".to_string(),
                             label: "Mix".to_string(),
+                            native_label: None,
                             unit: "%".to_string(),
                             min: 0.0,
                             max: 100.0,

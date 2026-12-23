@@ -93,7 +93,7 @@ abstract class MixerProviderPolicy {
       null;
   bool get meterSpectrumTarget => false;
   bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => false;
-  String get channelSpectrumUnavailableReason => 'No RTA data for this channel.';
+  String get channelSpectrumUnavailableReason => 'No analyzer data for this channel.';
   bool get masterChannelProcessing => false;
   OutputEqSelector? outputEqSelector(
       Iterable<DestinationControlVm> controls) => null;
@@ -383,7 +383,7 @@ class Dl32sProviderPolicy extends MixerProviderPolicy {
   const Dl32sProviderPolicy();
   @override
   String get channelSpectrumUnavailableReason =>
-      'RTA is waiting for this channel’s analyzer feed.';
+      'The analyzer waits for this channel.';
   @override
   bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => true;
   @override

@@ -795,12 +795,14 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                     continue;
                 };
                 let position = xfx::fx_position_def(index, par);
-                let label = xfx::fx_param_label(index, par).expect("definition checked above");
+                let label = xfx::fx_param_words(index, par).expect("definition checked above");
+                let native_label = xfx::fx_param_label(index, par)
+                    .and_then(|name| openfader_core::fx::words::native(&name, &label));
                 let options = def.options.unwrap_or(&[]);
-                let choices: Vec<_> = options.iter().enumerate()
+                let choices: Vec<_> = xfx::fx_choice_words(options).into_iter().enumerate()
                     .map(|(i, label)| crate::protocol::FxChoiceCaps {
                         value: if options.len() > 1 { i as f32 / (options.len() - 1) as f32 } else { 0.0 },
-                        label: (*label).to_string(),
+                        label,
                     }).collect();
                 params.push(crate::protocol::FxParamCaps {
                     bank: xfx::fx_editor_bank(index, par).map(str::to_owned),
@@ -813,6 +815,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                     }),
                     id: format!("par{par:02}"),
                     label,
+                    native_label,
                     unit: position.and_then(|p| p.unit).unwrap_or(def.unit).to_string(),
                     min: position.map_or(0.0, |h| h.min),
                     max: position.map_or(1.0, |h| h.max),

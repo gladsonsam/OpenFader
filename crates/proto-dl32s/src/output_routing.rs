@@ -44,9 +44,9 @@ pub fn planes() -> Vec<OutputPlane> {
 fn groups(plane: &str) -> Vec<(&'static str, &'static str, usize)> {
     let mut groups = vec![
         ("Mic", "Mic Pre", 32),
-        ("Input", "Input post DSP", 32),
-        ("Return", "Return post DSP", 2),
-        ("FxReturn", "FX return post DSP", 8),
+        ("Input", "Input post processing", 32),
+        ("Return", "Return post processing", 2),
+        ("FxReturn", "FX return post processing", 8),
         ("MainPre", "Main pre fader", 2),
         ("Main", "Main", 2),
         ("Sub", "Subgroup", 6),

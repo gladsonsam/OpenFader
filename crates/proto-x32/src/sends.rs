@@ -10,7 +10,7 @@ pub fn send_destination(slot: u16) -> Option<(String, String)> {
     }
     if (17..=22).contains(&slot) {
         let mtx = slot - 16;
-        return Some((format!("mtx/{mtx:02}"), format!("Mtx {mtx}")));
+        return Some((format!("mtx/{mtx:02}"), format!("Matrix {mtx}")));
     }
     None
 }

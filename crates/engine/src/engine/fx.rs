@@ -41,6 +41,7 @@ impl Engine {
                             choices: Vec::new(),
                             id: p.id.to_string(),
                             label: p.label.to_string(),
+                            native_label: None,
                             unit: p.unit.to_string(),
                             min: p.min,
                             max: p.max,

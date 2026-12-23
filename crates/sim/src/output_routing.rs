@@ -15,7 +15,7 @@ pub fn planes() -> Vec<OutputPlane> {
         count,
         clearable: true,
         sources: vec![
-            ("Input", "Input post DSP", 32),
+            ("Input", "Input post processing", 32),
             ("Bus", "Mix", 8),
             ("Main", "Main", 2),
         ],

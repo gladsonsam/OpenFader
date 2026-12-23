@@ -53,7 +53,7 @@ impl XAirDriver {
         if self.send_pan_inert(param) {
             return true;
         }
-        // The subgroup switch works only while the send tap is Sub Group.
+        // The subgroup switch works only while the send tap is Subgroup.
         param
             .strip_suffix("_grpon")
             .is_some_and(|send| tap(&format!("{send}_tap")) != Some(f64::from(mix::TAP_MAX)))

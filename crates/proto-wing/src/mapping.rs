@@ -46,7 +46,7 @@ pub const TOPOLOGY: &[StripFamily] = &[
         label: "Matrices",
         first: 68,
         count: 8,
-        name_prefix: "Mtx",
+        name_prefix: "Matrix",
         color_default: 6,
     },
     StripFamily {

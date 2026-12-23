@@ -63,8 +63,8 @@ Tap the **EQ** header to turn the EQ on.
 
 - Drag a numbered point on the graph to change that band's frequency and gain, or use each band's **G** (gain), **F** (frequency) and **Q** (width) sliders.
 - **Shelf** and **Bell** set the band's shape. Some mixers offer more shapes in a **Shape** list.
-- **HPF** turns on the high-pass filter. **HPF frequency** sets where it cuts, and **Low cut slope** sets how steeply, if your mixer offers it.
-- **RTA** opens the **Analyzer** settings: **Range**, **Peak hold**, **Source**, and **Spectrum** or **Spectrograph** behind the curve.
+- **Low cut** takes out the lowest sounds. **Low cut frequency** sets where it cuts, and **Low cut slope** sets how steeply, if your mixer offers it.
+- **Analyzer** opens its settings: **Range**, **Peak hold**, **Source**, and **Spectrum** or **Spectrograph** behind the curve.
 
 The number of bands comes from your mixer. Most input channels have four.
 
@@ -95,7 +95,7 @@ The pages move to tabs along the bottom, and the channel's fader stays on the ri
 
 ## Output processing
 
-Tap the processing preview on the main strip to open **Output processing**. Pick an output from the **Output** list, then choose **PEQ**, **Graphic EQ**, **Comp**, **Delay** or **Output**. Only the ones your mixer has for that output are shown.
+Tap the processing preview on the main strip to open **Output processing**. Pick an output from the **Output** list, then choose **EQ**, **Parametric**, **Graphic EQ**, **Comp**, **Delay** or **Output**. Only the ones your mixer has for that output are shown.
 
 On a **Graphic EQ**, **Draw** lets you sketch a curve and **Flat draft** sets every band of the sketch to zero. The mixer changes when you tap **Apply**.
 

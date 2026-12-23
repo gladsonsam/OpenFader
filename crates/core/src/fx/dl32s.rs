@@ -265,17 +265,17 @@ impl Field {
             // DLEnums::LOUD_eq supplies exact raw identities. The native
             // formatter collapses several of these labels to “Shelf”.
             "sweep_type" => vec![
-                (0.0, "LPF"),
-                (1.0, "HPF"),
-                (2.0, "PEQ"),
+                (0.0, "Low pass"),
+                (1.0, "High pass"),
+                (2.0, "Bell"),
                 (3.0, "Low shelf"),
                 (4.0, "High shelf"),
                 (5.0, "Low shelf, first order"),
                 (6.0, "High shelf, first order"),
                 (7.0, "Notch"),
-                (8.0, "Bandpass"),
-                (9.0, "LPF, first order"),
-                (10.0, "HPF, first order"),
+                (8.0, "Band pass"),
+                (9.0, "Low pass, first order"),
+                (10.0, "High pass, first order"),
                 (11.0, "Low shelf, variable Q"),
                 (12.0, "High shelf, variable Q"),
             ],
@@ -310,8 +310,10 @@ impl Field {
     ) -> DestinationControl {
         let mut row = selector(slot, Some(algorithm.id), revision, generation);
         row.id = self.id.to_string();
-        row.label = self.label.to_string();
-        row.description = format!("Changes {} for every route through FX {slot}. Mute, returns and routing are separate controls.", self.label.to_lowercase());
+        row.label = full_name(self.label);
+        let native = super::words::native(self.label, &row.label)
+            .map_or_else(String::new, |name| format!("{name} on the mixer. "));
+        row.description = format!("{native}Changes {} for every route through FX {slot}. Mute, returns and routing are separate controls.", row.label.to_lowercase());
         row.choices = self.choices(algorithm.id);
         row.range = row.choices.is_empty().then(|| DestinationRange {
             min: self.min,
@@ -338,6 +340,28 @@ impl Field {
         row
     }
 }
+
+/// Name of a parameter in full words.
+pub fn full_name(name: &str) -> String {
+    super::words::words(name, WORDS)
+}
+
+#[rustfmt::skip]
+const WORDS: &super::words::Words = &[
+    ("Delay L", "Delay left"),
+    ("Delay R", "Delay right"),
+    ("ER Level", "Early level"),
+    ("ER Rolloff", "Early high cut"),
+    ("HF Damping", "High damping"),
+    ("LF Damping", "Low damping"),
+    ("LR Bass Boost", "Late bass boost"),
+    ("LR Level", "Late level"),
+    ("LR Rolloff", "Late high cut"),
+    ("Mod Depth", "Modulation depth"),
+    ("Mod Rate", "Modulation rate"),
+    ("Predelay", "Pre-delay"),
+];
+
 pub fn selector(
     slot: u16,
     current: Option<u32>,
@@ -349,8 +373,8 @@ pub fn selector(
         read_only: false,
         target: format!("fx/{slot:02}"), target_label: format!("FX {slot}"),
         target_name: current.and_then(algorithm).map(|a| a.label.to_string()),
-        id: "algorithm".to_string(), label: "Algorithm".to_string(), surface: "fx".to_string(),
-        description: format!("Changes the algorithm for every route through FX {slot}. The mixer may reset effect parameters. Fresh readback is required before editing."),
+        id: "algorithm".to_string(), label: "Effect".to_string(), surface: "fx".to_string(),
+        description: format!("Changes the effect for every route through FX {slot}. The mixer may reset effect parameters. Fresh readback is required before editing."),
         choices: std::iter::once(&NONE).chain(ALGORITHMS.iter())
             .map(|a| DestinationChoice { value: a.id as f32, label: a.label.to_string() }).collect(),
         range: None, current: current.filter(|id| algorithm(*id).is_some()).map(|id| DestinationValue { value: id as f32, verified: true }),

@@ -9,7 +9,7 @@ import 'send_receipt.dart' show SendReceipt;
 
 enum ChannelSegment {
   eq('EQ'),
-  hpf('HPF'),
+  hpf('Low cut'),
   gate('Gate'),
   compressor('Comp');
 

@@ -105,12 +105,12 @@ const fn presentation(id: &'static str, choices: &'static [ParamChoice]) -> Para
 }
 
 const EQ_TYPES: &[ParamChoice] = &[
-    c(0., "Low Cut"),
-    c(1., "Low Shelf"),
-    c(2., "PEQ"),
-    c(3., "VEQ"),
-    c(4., "High Shelf"),
-    c(5., "High Cut"),
+    c(0., "Low cut"),
+    c(1., "Low shelf"),
+    c(2., "Bell"),
+    c(3., "Vintage bell"),
+    c(4., "High shelf"),
+    c(5., "High cut"),
 ];
 
 const fn eq_presentation(id: &'static str) -> ParamPresentation {
@@ -121,14 +121,14 @@ const fn eq_presentation(id: &'static str) -> ParamPresentation {
         ..presentation(id, EQ_TYPES)
     }
 }
-// Sub Group exists only on the six monitor buses.
+// Subgroup exists only on the six monitor buses.
 pub(super) const BUS_TAPS: &[ParamChoice] = &[
     c(0., "Input"),
     c(1., "Pre EQ"),
     c(2., "Post EQ"),
-    c(3., "Pre Fader"),
-    c(4., "Post Fader"),
-    c(5., "Sub Group"),
+    c(3., "Pre fader"),
+    c(4., "Post fader"),
+    c(5., "Subgroup"),
 ];
 const FX_TAPS: &[ParamChoice] = &[
     BUS_TAPS[0],

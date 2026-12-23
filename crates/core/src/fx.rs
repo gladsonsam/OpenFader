@@ -11,6 +11,7 @@
 
 pub mod dl32s;
 pub mod edit;
+pub mod words;
 
 /// FX slot count (X-Air: 4 stereo slots).
 pub const FX_SLOT_COUNT: usize = 4;
@@ -174,12 +175,12 @@ const fn seeded(param: FxParamMeta, default: f32) -> FxParamMeta {
 const P_DECAY: FxParamMeta = p("decay", "Decay", "s", 0.2, 10.0, 0.42, "lin");
 const P_PREDELAY: FxParamMeta = p("predelay", "Pre-delay", "ms", 0.0, 200.0, 0.15, "lin");
 const P_SIZE: FxParamMeta = p("size", "Size", "%", 0.0, 100.0, 0.6, "lin");
-const P_HIDAMP: FxParamMeta = p("hidamp", "Hi Damp", "Hz", 1000.0, 20000.0, 0.55, "log");
+const P_HIDAMP: FxParamMeta = p("hidamp", "High damping", "Hz", 1000.0, 20000.0, 0.55, "log");
 const P_MIX: FxParamMeta = p("mix", "Mix", "%", 0.0, 100.0, 1.0, "lin");
 const P_TIME: FxParamMeta = p("time", "Time", "ms", 20.0, 2000.0, 0.55, "log");
 const P_FEEDBACK_DLY: FxParamMeta = p("feedback", "Feedback", "%", 0.0, 95.0, 0.35, "lin");
 const P_FEEDBACK_FLG: FxParamMeta = p("feedback", "Feedback", "%", 0.0, 90.0, 0.4, "lin");
-const P_HICUT: FxParamMeta = p("hicut", "Hi Cut", "Hz", 1000.0, 20000.0, 0.55, "log");
+const P_HICUT: FxParamMeta = p("hicut", "High cut", "Hz", 1000.0, 20000.0, 0.55, "log");
 const P_SPREAD: FxParamMeta = p("spread", "Spread", "%", 0.0, 100.0, 0.4, "lin");
 const P_RATE: FxParamMeta = p("rate", "Rate", "Hz", 0.05, 5.0, 0.4, "log");
 const P_DEPTH: FxParamMeta = p("depth", "Depth", "%", 0.0, 100.0, 0.5, "lin");
@@ -301,14 +302,14 @@ mod tests {
             let labels: Vec<&str> = t.params.iter().map(|p| p.label).collect();
             assert_eq!(
                 labels,
-                vec!["Decay", "Pre-delay", "Size", "Hi Damp", "Mix"],
+                vec!["Decay", "Pre-delay", "Size", "High damping", "Mix"],
                 "{id}"
             );
             assert_eq!(t.params.len(), 5);
         }
         let delay = fx_type_meta("Delay").unwrap();
         let labels: Vec<&str> = delay.params.iter().map(|p| p.label).collect();
-        assert_eq!(labels, vec!["Time", "Feedback", "Hi Cut", "Spread", "Mix"]);
+        assert_eq!(labels, vec!["Time", "Feedback", "High cut", "Spread", "Mix"]);
         let chorus = fx_type_meta("Chorus").unwrap();
         let labels: Vec<&str> = chorus.params.iter().map(|p| p.label).collect();
         assert_eq!(labels, vec!["Rate", "Depth", "Spread", "Mix"]);
