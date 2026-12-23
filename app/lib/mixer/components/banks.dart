@@ -261,7 +261,8 @@ Future<void> showMixerBuses(
                   ]),
                   onPressed: () => Navigator.pop(panel, row.id)));
           if (!row.active || !hasMixTools(controller)) return button;
-          return Row(children: [
+          // As tall as the other mixes.
+          return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Expanded(child: button),
             ConsoleIconButton(
                 label: 'Mix tools',
