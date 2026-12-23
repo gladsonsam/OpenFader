@@ -108,6 +108,14 @@ class OwnPageState extends State<OwnPage> {
         });
       }
     }
+    if (editing && !gestures.dragging && layout != oldWidget.layout) {
+      // Undo can change a screen that is out of sight.
+      final now = layout.tiles, old = oldWidget.layout.tiles;
+      final changed =
+          now.where((tile) => !old.contains(tile)).firstOrNull ??
+          old.where((tile) => !now.contains(tile)).firstOrNull;
+      if (changed != null) _reveal(changed.screen);
+    }
     final opened = edit.openPiece;
     if (editing && opened != null && opened < layout.tiles.length) {
       _reveal(layout.tiles[opened].screen);

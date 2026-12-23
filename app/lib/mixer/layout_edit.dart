@@ -294,6 +294,12 @@ class LayoutEdit {
   void _apply(MixerSetup next, {String? page}) {
     if (!_active || holding && !_trying) return;
     final from = _mixer.selectionKey;
+    // Undo never has a step that changes nothing. A drag checks at its end.
+    if (!_trying &&
+        (page ?? from) == from &&
+        next.encode() == _setup.encode()) {
+      return;
+    }
     final held = _held;
     final before = (held?.states ?? _states).take((held?.at ?? _at) + 1);
     final states = [...before, (setup: next, from: from, page: page ?? from)];
