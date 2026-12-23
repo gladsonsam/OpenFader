@@ -203,13 +203,13 @@ class _PagesTab extends StatelessWidget {
 
   Future<void> _share(BuildContext context) async {
     final pages = controller.pages.where((entry) => !entry.page.builtIn);
-    final arranged = pages.any((entry) => entry.page.arrangements.isNotEmpty);
+    final left = edit.unsharedPages;
     await Clipboard.setData(ClipboardData(text: edit.sharedPages));
     if (!context.mounted) return;
     InlineFeedbackScope.show(
       context,
       'Copied ${pages.length == 1 ? '1 page' : '${pages.length} pages'}.'
-      '${arranged ? ' Arranged controls work on the same mixer model.' : ''}',
+      '${left > 0 ? ' Left out: ${left == 1 ? '1 changed page' : '$left changed pages'} of the mixer.' : ''}',
     );
   }
 

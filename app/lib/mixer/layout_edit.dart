@@ -993,6 +993,11 @@ class LayoutEdit {
             .where((tile) => '$_piece${tile.button?.id}' == place.strip)
             .firstOrNull;
 
+  /// Pages of the mixer that were changed here. A text has only own pages.
+  int get unsharedPages => _setup.pages
+      .where((page) => page.builtIn && page.scope == _mixer.mixerScope)
+      .length;
+
   /// Text with every own page, for another device.
   String get sharedPages => MixerLayer.encodeList([
     for (final page in _ownPages) page.shared(_mixer.layerEndpoint),

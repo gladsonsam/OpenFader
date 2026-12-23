@@ -90,7 +90,7 @@ class _DataDetail extends StatelessWidget {
                 action(
                   label: 'Reset preferences',
                   title: 'Reset preferences?',
-                  body: () => 'Display, meter and connection preferences will return to their defaults. Pages, saved layouts, mixes and mixer addresses will stay.',
+                  body: () => 'Display, control, meter and connection preferences will return to their defaults. Pages, saved layouts, mixes and mixer addresses will stay.',
                   confirmLabel: 'Reset preferences',
                   run: store.resetPrefs,
                   done: 'Preferences reset',
@@ -128,7 +128,7 @@ class _DataDetail extends StatelessWidget {
                   label: 'Reset all app data',
                   danger: true,
                   title: 'Reset all app data?',
-                  body: () => 'Local scenes/shows will be reset through the engine first, then local mixes, backups, processor presets, saved mixers, cache and preferences will be removed. Access limits and their passcode will stay. Unlock access policy before continuing. A connected mixer will not be reset.',
+                  body: () => 'Scenes, shows, local mixes, processor presets, saved mixers and preferences will be removed. So will every page, setup and saved layout, and their backups. Access limits and their passcode will stay. A connected mixer will not change.',
                   confirmLabel: 'Reset app data',
                   run: store.fullReset,
                   done: 'App data reset',
