@@ -287,6 +287,30 @@ class PrefsService extends ChangeNotifier {
   Future<void> setMuteLocks(String scope, Set<String> keys) =>
       _set('${MixerScopes.muteLocksKey}.$scope', keys.join('\n'));
 
+  // --- group faders (per mixer) ----------------------------------------------
+  static const _groupFadersKey = 'openfader.groupFaders';
+
+  /// Where the group faders of a mixer are, by the ID of each.
+  Map<String, Object?> groupFaders(String scope) {
+    try {
+      final saved = jsonDecode(
+        _prefs?.getString('$_groupFadersKey.$scope') ?? '{}',
+      );
+      return saved is Map<String, Object?> ? saved : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Nothing on screen reads this, so nothing is built again.
+  Future<void> setGroupFaders(
+    String scope,
+    Map<String, Object?> faders,
+  ) async {
+    final prefs = await _store();
+    await prefs.setString('$_groupFadersKey.$scope', jsonEncode(faders));
+  }
+
   // --- mixer layout ----------------------------------------------------------
   MixerSetup? _setup;
   (String?, int)? _setupSource;

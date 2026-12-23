@@ -526,6 +526,7 @@ class _PiecePainter extends CustomPainter {
       MusicianControl.fader ||
       MusicianControl.level ||
       MusicianControl.meter => size.height / 2,
+      MusicianControl.group => size.height * .75,
       _ => size.width,
     };
     paintPiece(
@@ -575,6 +576,16 @@ void paintPiece(
       box(part(.45, .06, .1, .7), p.control);
       cap(.35);
       box(part(0, .85, 1, .15), color ?? p.keyBorder);
+    case MusicianControl.group:
+      // One cap over several channels.
+      box(part(0, 0, 1, .82), p.well);
+      for (final x in const [.18, .47, .76]) {
+        box(part(x, .06, .06, .7), p.control);
+      }
+      cap(.35);
+      for (final x in const [0.0, .35, .7]) {
+        box(part(x, .85, .3, .15), color ?? p.keyBorder);
+      }
     case MusicianControl.meter:
       box(part(.25, 0, .5, 1), p.well);
       box(part(.25, .4, .5, .6), p.meterGreen);

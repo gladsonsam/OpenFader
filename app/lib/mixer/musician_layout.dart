@@ -17,6 +17,9 @@ enum MusicianControl {
   /// A whole strip, with the rows strips have on this page.
   strip('Strip', least: (3, 8), normal: (3, 24)),
   fader('Fader', least: (3, 8), normal: (3, 24)),
+
+  /// One fader for several channels, in the mix that is open.
+  group('Group', least: (3, 8), normal: (3, 24)),
   meter('Meter', least: (2, 4), normal: (3, 12)),
 
   /// The levels of all channels.
@@ -37,7 +40,8 @@ enum MusicianControl {
   bool get ofMix => this == level || this == mute || this == shortcut;
 
   /// Shows one channel.
-  bool get ofChannel => this != meters && this != button && this != shortcut;
+  bool get ofChannel =>
+      this != meters && this != button && this != shortcut && this != group;
 }
 
 typedef LayoutMix = ({String name, Set<String> sources});
@@ -88,6 +92,9 @@ class MusicianTile {
   /// What a [MusicianControl.button] does.
   final CustomButton? button;
 
+  /// The channels of a [MusicianControl.group].
+  final List<String> members;
+
   /// Which screen of the page it is on, and where.
   final int screen;
   final int x, y, width, height;
@@ -99,6 +106,7 @@ class MusicianTile {
     this.caption = '',
     this.actions = const [],
     this.button,
+    this.members = const [],
     this.screen = 0,
     required this.x,
     required this.y,
@@ -149,8 +157,13 @@ class MusicianTile {
                 control == MusicianControl.shortcut && _key(strip)) &&
       (control != MusicianControl.mute || mix == 'main') &&
       (control == MusicianControl.button) == (button != null) &&
+      (control == MusicianControl.group) == members.isNotEmpty &&
+      members.length <= MusicianLayout.maxActions &&
+      members.every(_key) &&
+      members.toSet().length == members.length &&
       (caption.isEmpty ||
-          (control == MusicianControl.shortcut &&
+          ((control == MusicianControl.shortcut ||
+                  control == MusicianControl.group) &&
               caption.length <= 32 &&
               !RegExp(r'[\x00-\x1f\x7f]').hasMatch(caption)));
 
@@ -192,8 +205,13 @@ class MusicianTile {
 
   MusicianTile withButton(CustomButton button) => _copy(button: button);
 
+  MusicianTile withGroup({List<String>? members, String? caption}) =>
+      _copy(members: members, caption: caption);
+
   MusicianTile _copy({
     CustomButton? button,
+    List<String>? members,
+    String? caption,
     int? screen,
     int? x,
     int? y,
@@ -203,9 +221,10 @@ class MusicianTile {
     control: control,
     mix: mix,
     strip: strip,
-    caption: caption,
+    caption: caption ?? this.caption,
     actions: actions,
     button: button ?? this.button,
+    members: members ?? this.members,
     screen: screen ?? this.screen,
     x: x ?? this.x,
     y: y ?? this.y,
@@ -221,6 +240,7 @@ class MusicianTile {
     if (actions.isNotEmpty)
       'actions': [for (final step in actions) step.toStep()],
     'button': ?button?.toJson(),
+    if (members.isNotEmpty) 'members': members,
     if (screen != 0) 'screen': screen,
     'x': x,
     'y': y,
@@ -265,6 +285,10 @@ class MusicianTile {
       strip: data['strip'] as String?,
       caption: data['caption'] as String? ?? '',
       button: CustomButton.decodeAll([data['button']]).firstOrNull,
+      members: switch (data['members']) {
+        final List keys => List.unmodifiable(keys.whereType<String>()),
+        _ => const [],
+      },
       screen: data['screen'] is int ? data['screen'] as int : 0,
       x: data['x'] as int,
       y: data['y'] as int,
@@ -321,6 +345,7 @@ class MusicianLayout {
     for (final tile in tiles) ...[
       ?tile.strip,
       for (final step in tile.actions) step.strip,
+      ...tile.members,
     ],
   }.toList(growable: false);
 

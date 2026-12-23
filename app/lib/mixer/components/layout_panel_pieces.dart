@@ -22,6 +22,9 @@ class _PiecesTabState extends State<_PiecesTab> {
   MixerController get controller => widget.controller;
   LayoutEdit get edit => controller.edit;
 
+  /// The channels chosen for a new group, in the order they were chosen.
+  final _members = <String>[];
+
   /// Whether this mixer can set levels and mutes from a button.
   bool _setsLevels = false;
 
@@ -48,10 +51,12 @@ class _PiecesTabState extends State<_PiecesTab> {
     MusicianControl control, {
     String? strip,
     CustomButton? button,
+    List<String> members = const [],
   }) => MusicianTile(
     control: control,
     strip: strip,
     button: button,
+    members: members,
     x: 0,
     y: 0,
     width: control.normal.$1,
@@ -123,6 +128,69 @@ class _PiecesTabState extends State<_PiecesTab> {
                       icon: here.contains(channel.key) ? Icons.check : null,
                       onTap: add,
                     ),
+                  ),
+              ],
+            ),
+          ],
+      ],
+    );
+  }
+
+  /// Tap the channels, then put their fader on the page.
+  Widget _group() {
+    final channels = [
+      for (final channel in controller.pageOptions)
+        if (channel.channel != null && !channel.master) channel,
+    ];
+    final members = [
+      for (final key in _members)
+        if (channels.any((channel) => channel.key == key)) key,
+    ];
+    Widget add(VoidCallback? onTap) => _Tile(
+      label: 'Add group fader',
+      caption: 'Add group',
+      reason: onTap == null ? 'Choose channels first' : null,
+      height: AppDesign.controlHeight + AppDesign.spaceLg,
+      onTap: onTap,
+      child: const SizedBox.square(
+        dimension: AppDesign.space2xl,
+        child: PiecePicture(MusicianControl.group),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: AppDesign.spaceXs),
+        if (members.isEmpty)
+          add(null)
+        else
+          _source(
+            _new(MusicianControl.group, members: List.unmodifiable(members)),
+            (put) => add(() {
+              put();
+              setState(_members.clear);
+            }),
+          ),
+        for (final group in StripKind.values)
+          if ([
+                for (final channel in channels)
+                  if (controller.stripKind(channel) == group) channel,
+              ]
+              case final channels when channels.isNotEmpty) ...[
+            _Heading(group.label),
+            _Tiles(
+              least: _least,
+              children: [
+                for (final channel in channels)
+                  _ChannelTile(
+                    channel,
+                    selected: members.contains(channel.key),
+                    onTap: () => setState(() {
+                      if (!_members.remove(channel.key) &&
+                          members.length < MusicianLayout.maxActions) {
+                        _members.add(channel.key);
+                      }
+                    }),
                   ),
               ],
             ),
@@ -224,7 +292,11 @@ class _PiecesTabState extends State<_PiecesTab> {
         Row(
           spacing: AppDesign.spaceXs,
           children: [
-            for (final option in [...channelPieces, MusicianControl.button])
+            for (final option in [
+              ...channelPieces,
+              MusicianControl.group,
+              MusicianControl.button,
+            ])
               Expanded(
                 child: _Tile(
                   label: option.label,
@@ -240,7 +312,11 @@ class _PiecesTabState extends State<_PiecesTab> {
               ),
           ],
         ),
-        if (kind == MusicianControl.button) _buttons() else _channels(kind),
+        switch (kind) {
+          MusicianControl.button => _buttons(),
+          MusicianControl.group => _group(),
+          _ => _channels(kind),
+        },
         if (layout != null) ...[
           const _Heading('Beside the page'),
           _Tiles(

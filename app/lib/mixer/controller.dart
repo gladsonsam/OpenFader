@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show WidgetsBinding;
@@ -28,6 +29,7 @@ import 'musician_layout.dart';
 import 'pan_control.dart';
 
 part 'channel_choice.dart';
+part 'group_faders.dart';
 part 'layout_edit.dart';
 part 'midi_controls.dart';
 part 'musician_controls.dart';
@@ -124,6 +126,7 @@ class MixerController extends ChangeNotifier {
   late final MidiControls midi = MidiControls._(this);
   late final LayoutEdit edit = LayoutEdit._(this);
   late final ChannelChoice choice = ChannelChoice._(this);
+  final _groupFaders = <(String, String), GroupFader>{};
   String? _selectedKey;
   String? _monitorKey;
 

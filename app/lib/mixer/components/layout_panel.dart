@@ -736,6 +736,7 @@ class CarriedTile extends StatelessWidget {
 class _ChannelTile extends StatelessWidget {
   final MixerChannel channel;
   final bool? on;
+  final bool selected;
   final IconData? icon;
   final String? label;
   final VoidCallback onTap;
@@ -743,6 +744,7 @@ class _ChannelTile extends StatelessWidget {
     this.channel, {
     required this.onTap,
     this.on,
+    this.selected = false,
     this.icon,
     this.label,
   });
@@ -752,6 +754,7 @@ class _ChannelTile extends StatelessWidget {
     label: label ?? channel.name,
     height: AppDesign.controlHeight + AppDesign.spaceLg,
     on: on,
+    selected: selected,
     caption: channel.name,
     foot: mixerTapeColor(ConsolePalette.of(context), channel),
     onTap: onTap,

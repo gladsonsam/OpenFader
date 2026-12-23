@@ -51,6 +51,10 @@ class _PieceView extends StatelessWidget {
           onOpen: () => page.widget.open(channel, ChannelTab.eq),
         ),
       ),
+      (MusicianControl.group, _) => GroupPiece(
+        controller: controller,
+        tile: tile,
+      ),
       (MusicianControl.meters, _) => LayoutBuilder(
         builder: (context, box) => ClipRRect(
           borderRadius: AppDesign.radius,

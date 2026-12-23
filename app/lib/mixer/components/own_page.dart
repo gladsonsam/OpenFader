@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,6 +17,7 @@ import '../surface_layout.dart';
 import 'channel_choice.dart';
 import 'custom_button.dart';
 import 'fader.dart';
+import 'group_piece.dart';
 import 'hold_to_edit.dart';
 import 'layout_gestures.dart';
 import 'layout_pictures.dart';
@@ -196,11 +197,12 @@ class OwnPageState extends State<OwnPage> {
     if (!mounted || _position == null) return;
     final first = _at.round();
     controller.pageScreens[controller.activeLayer.id] = first;
-    controller.store.showStrips([
+    controller.store.showStrips({
       for (final tile in layout.tiles)
         if (tile.screen >= first && tile.screen < first + _shown)
-          if (tile.strip case final key?) ?controller.pieceStrip(key)?.channel,
-    ]);
+          for (final key in [?tile.strip, ...tile.members])
+            ?controller.pieceStrip(key)?.channel,
+    }.toList());
   }
 
   /// Tools stay with a piece that is in sight.
@@ -395,13 +397,16 @@ class OwnPageState extends State<OwnPage> {
   _PageNames _namesFor(double width) {
     final rooms = <String, double>{};
     for (final tile in layout.tiles) {
-      if (tile.strip == null ||
+      final group = tile.control == MusicianControl.group;
+      if (tile.strip == null && !group ||
           tile.control == MusicianControl.shortcut ||
           tile.control == MusicianControl.mute ||
           _missing(tile) != null) {
         continue;
       }
-      final name = tile.control == MusicianControl.level
+      final name = group
+          ? controller.groupName(tile)
+          : tile.control == MusicianControl.level
           ? controller.musicianStripName(tile.strip!)
           : controller.pieceStrip(tile.strip!)!.name;
       final room = width * tile.width / MusicianLayout.columns - _besideName;
@@ -423,6 +428,9 @@ class OwnPageState extends State<OwnPage> {
       channel: channel,
       plain: false,
     );
+    if (tile.control == MusicianControl.group) {
+      return IgnorePointer(ignoring: edit.pointing, child: piece);
+    }
     if (channel == null || tile.control == MusicianControl.strip) return piece;
     if (edit.pointing) {
       return Stack(

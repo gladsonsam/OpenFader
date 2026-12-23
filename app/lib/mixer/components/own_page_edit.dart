@@ -449,6 +449,18 @@ extension OwnPageEdit on OwnPageState {
               const Icon(Icons.edit_outlined),
               (_) => unawaited(_changeButton(tile)),
             ),
+          if (tile.control == MusicianControl.group) ...[
+            tool(
+              'Channels',
+              const Icon(Icons.checklist),
+              (anchor) => unawaited(_chooseMembers(anchor, tile)),
+            ),
+            tool(
+              'Name',
+              const Icon(Icons.edit_outlined),
+              (_) => unawaited(_nameGroup(tile)),
+            ),
+          ],
           if (tile.button case final button?)
             tool(
               'Change button',
@@ -475,6 +487,33 @@ extension OwnPageEdit on OwnPageState {
   Future<void> _changeButton(MusicianTile tile) async {
     final next = await editPieceButton(context, controller, tile);
     if (next != null && edit.active && mounted) edit.putPiece(tile, next);
+  }
+
+  Future<void> _chooseMembers(BuildContext anchor, MusicianTile tile) async {
+    final members = await chooseGroupMembers(anchor, controller, tile.members);
+    if (members.isEmpty ||
+        listEquals(members, tile.members) ||
+        !edit.active ||
+        !mounted) {
+      return;
+    }
+    edit.putPiece(tile, tile.withGroup(members: members));
+  }
+
+  Future<void> _nameGroup(MusicianTile tile) async {
+    final name = await showConsoleNameDialog(
+      context,
+      title: 'Group name',
+      confirmLabel: 'Save',
+      initialValue: tile.caption,
+      fieldLabel: 'Name',
+      maxLength: 32,
+    );
+    if (name == null || !edit.active || !mounted) return;
+    final caption = name.trim();
+    if (caption != tile.caption) {
+      edit.putPiece(tile, tile.withGroup(caption: caption));
+    }
   }
 
   /// A fader shows the open mix, or always the same one.
@@ -599,6 +638,7 @@ String _pieceName(MixerController controller, MusicianTile tile) {
             controller.musicianStripName(tile.strip!);
   return switch (tile.control) {
     MusicianControl.button => tile.button!.title,
+    MusicianControl.group => controller.groupName(tile),
     MusicianControl.shortcut => tile.actionTitle(
       name ?? controller.musicianMixName(tile.mix),
       controller.musicianStripName,

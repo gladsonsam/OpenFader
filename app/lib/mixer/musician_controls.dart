@@ -69,6 +69,7 @@ class MusicianHandle implements LayerActionHandle {
         return _focus();
       case MusicianControl.strip ||
           MusicianControl.fader ||
+          MusicianControl.group ||
           MusicianControl.meter ||
           MusicianControl.meters ||
           MusicianControl.eq ||
@@ -185,6 +186,9 @@ extension MusicianControls on MixerController {
         _ => true,
       };
       if (!has) return absent;
+    }
+    if (piece.control == MusicianControl.group) {
+      return groupMembers(piece.members).isEmpty ? absent : null;
     }
     return piece.control.ofMix ? store.musicianMissing(piece) : null;
   }
