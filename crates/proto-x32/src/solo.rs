@@ -8,7 +8,7 @@
 //! omitted, never synthesized. Canonical UI targets: `dca` masters key
 //! as `vca/NN`, every other family keys as its strip key (`ch/NN`,
 //! `auxin/NN`, `fxrtn/NN`, `bus/NN`, `mtx/NN`, `main`, `mainm`).
-use crate::{mapping::fam_of, X32Driver};
+use crate::{mapping::fam_of, observed::Observed, X32Driver};
 use anyhow::ensure;
 use openfader_core::{
     destinations::{DestinationChoice, DestinationControl, DestinationValue},
@@ -35,7 +35,7 @@ const SOLO_RENEW_TIMEOUT: Duration = Duration::from_secs(2);
 struct CachedSolo {
     value: bool,
     revision: u64,
-    at: Instant,
+    seen: Observed,
 }
 
 static SOLO_CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<(u64, u8), CachedSolo>>> =
@@ -67,11 +67,11 @@ fn remember_solo(index: u8, generation: u64, value: bool) -> anyhow::Result<u64>
     if cache.len() > 256 {
         // Several independent engine sessions may be live at once. Prune
         // expired observations without erasing another session's fresh bank.
-        cache.retain(|_, entry| entry.at.elapsed() < SOLO_CACHE_TTL);
+        cache.retain(|_, entry| entry.seen.shown(SOLO_CACHE_TTL));
     }
     let key = (generation, index);
     let revision = match cache.get(&key) {
-        Some(prev) if prev.value == value => prev.revision,
+        Some(prev) if prev.value == value && !prev.seen.is_doubted() => prev.revision,
         _ => next_revision()?,
     };
     cache.insert(
@@ -79,28 +79,43 @@ fn remember_solo(index: u8, generation: u64, value: bool) -> anyhow::Result<u64>
         CachedSolo {
             value,
             revision,
-            at: Instant::now(),
+            seen: Observed::now(),
         },
     );
     Ok(revision)
 }
 
+/// The switch may have moved. Its old value stays on the screen until the new
+/// one is read, but no write goes by it.
 fn invalidate_one(generation: u64, index: u8) {
     if let Ok(mut cache) = SOLO_CACHE.lock() {
-        cache.remove(&(generation, index));
+        let key = (generation, index);
+        if cache
+            .get_mut(&key)
+            .is_some_and(|entry| !entry.seen.doubt(SOLO_CACHE_TTL))
+        {
+            cache.remove(&key);
+        }
     }
 }
 
-/// Drop every cached solo row for a session (missed/lagged pushes make
+fn solo_proven(generation: u64, index: u8) -> bool {
+    SOLO_CACHE.lock().is_ok_and(|cache| {
+        let entry = cache.get(&(generation, index));
+        entry.is_some_and(|entry| entry.seen.proven(SOLO_CACHE_TTL))
+    })
+}
+
+/// Doubt every cached solo row for a session (missed/lagged pushes make
 /// the whole view suspect; the maintenance task re-reads all of it).
 pub(crate) fn invalidate_all_solos(generation: u64) {
     if let Ok(mut cache) = SOLO_CACHE.lock() {
-        cache.retain(|(gen, _), _| *gen != generation);
+        cache.retain(|(gen, _), entry| *gen != generation || entry.seen.doubt(SOLO_CACHE_TTL));
     }
 }
 
-/// Switches to read again. One without a value counts too: its last read
-/// failed, and nothing else would ask for it.
+/// Switches to read again. One without a certain value counts too: its last
+/// read failed, and nothing else would ask for it.
 fn stale_solo_ids(generation: u64, older_than: Duration) -> Vec<u8> {
     SOLO_CACHE
         .lock()
@@ -109,7 +124,9 @@ fn stale_solo_ids(generation: u64, older_than: Duration) -> Vec<u8> {
                 .filter(|index| {
                     cache
                         .get(&(generation, *index))
-                        .is_none_or(|entry| entry.at.elapsed() > older_than)
+                        .is_none_or(|entry| {
+                            entry.seen.is_doubted() || entry.seen.age() > older_than
+                        })
                 })
                 .collect()
         })
@@ -251,13 +268,13 @@ pub fn solo_index_for_target(target: &str) -> anyhow::Result<u8> {
 fn solo_row(
     target: &str,
     label: &str,
-    observed: Option<(bool, u64)>,
+    observed: Option<(bool, u64, bool)>,
     generation: u64,
 ) -> DestinationControl {
     DestinationControl {
         active_when: None,
         read_only: false,
-        revision: observed.map(|(_, revision)| revision),
+        revision: observed.map(|(_, revision, _)| revision),
         generation: Some(generation),
         preset: false,
         members: vec![target.to_string()],
@@ -283,9 +300,9 @@ fn solo_row(
             },
         ],
         range: None,
-        current: observed.map(|(value, _)| DestinationValue {
+        current: observed.map(|(value, _, confirmed)| DestinationValue {
             value: if value { 1.0 } else { 0.0 },
-            verified: true,
+            verified: confirmed,
         }),
     }
 }
@@ -497,8 +514,8 @@ impl X32Driver {
         for index in 1..=80u8 {
             let observed = cache
                 .get(&(generation, index))
-                .filter(|hit| hit.at.elapsed() < SOLO_CACHE_TTL)
-                .map(|hit| (hit.value, hit.revision));
+                .filter(|hit| hit.seen.shown(SOLO_CACHE_TTL))
+                .map(|hit| (hit.value, hit.revision, hit.seen.confirmed()));
             let Ok((target, label)) = solo_target(index) else {
                 continue;
             };
@@ -551,6 +568,10 @@ impl X32Driver {
             before.generation == Some(generation),
             "x32: solo session changed"
         );
+        ensure!(
+            solo_proven(generation, index),
+            "x32: solo changed; reopen the control"
+        );
         let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         ensure!(
@@ -576,11 +597,11 @@ impl X32Driver {
             .find(|row| row.target == target && row.id == "solo")
             .ok_or_else(|| anyhow::anyhow!("x32: solo changed; reopen the control"))?;
         ensure!(
-            snapshot.contains(current),
+            snapshot.contains(current) && solo_proven(generation, index),
             "x32: solo changed; reopen the control"
         );
-        // Withhold the row across the dispatch so no reader serves the
-        // pre-write value as post-write confirmation.
+        // From here on the row no longer proves anything, so no reader takes
+        // the pre-write value as post-write confirmation.
         invalidate_one(generation, index);
         if f32::from(live) != value {
             session

@@ -45,6 +45,7 @@ use crate::{
     addrs,
     mapping::{Mapping, WireKind},
     models::ModelFacts,
+    observed::Observed,
     X32Driver,
 };
 use openfader_core::{
@@ -766,6 +767,13 @@ fn output_control_row(
     })
 }
 
+fn with_confirmation(mut row: DestinationControl, confirmed: bool) -> DestinationControl {
+    if let Some(current) = &mut row.current {
+        current.verified = confirmed;
+    }
+    row
+}
+
 /// Illuminated tap control row behind an `/outputs/*` destination, for the
 /// telemetry owner and scene-recall results. Sync `destination_controls`
 /// rows are built from the same read-fed cache this constructor feeds, so
@@ -1124,7 +1132,7 @@ struct CachedRoute {
     src: i32,
     tap: i32,
     invert: i32,
-    at: std::time::Instant,
+    seen: Observed,
 }
 
 static ROUTE_CACHE: std::sync::LazyLock<
@@ -1189,7 +1197,7 @@ struct CachedOutputControl {
     value: f32,
     revision: u64,
     generation: u64,
-    at: std::time::Instant,
+    seen: Observed,
 }
 
 /// Cache key for one extra-control observation.
@@ -1209,7 +1217,7 @@ fn remember_output_control(
         .lock()
         .map_err(|_| anyhow::anyhow!("x32: output control cache unavailable"))?;
     if cache.len() > 512 {
-        cache.retain(|_, entry| entry.at.elapsed() < ROUTE_CACHE_TTL);
+        cache.retain(|_, entry| entry.seen.shown(ROUTE_CACHE_TTL));
     }
     let key = (generation, id.to_string(), control.to_string());
     let revision = match cache.get(&key) {
@@ -1217,7 +1225,9 @@ fn remember_output_control(
         // cached descriptor value is the exact observed float, so only a
         // bitwise-identical observation keeps the revision.
         Some(previous)
-            if previous.value.to_bits() == value.to_bits() && previous.generation == generation =>
+            if previous.value.to_bits() == value.to_bits()
+                && previous.generation == generation
+                && !previous.seen.is_doubted() =>
         {
             previous.revision
         }
@@ -1229,7 +1239,7 @@ fn remember_output_control(
             value,
             revision,
             generation,
-            at: std::time::Instant::now(),
+            seen: Observed::now(),
         },
     );
     Ok(revision)
@@ -1239,17 +1249,19 @@ fn cached_output_control_value(generation: u64, id: &str, control: &str) -> Opti
     OUTPUT_CTL_CACHE.lock().ok().and_then(|cache| {
         cache
             .get(&(generation, id.to_string(), control.to_string()))
-            .filter(|hit| hit.generation == generation && hit.at.elapsed() < ROUTE_CACHE_TTL)
+            .filter(|hit| hit.generation == generation && hit.seen.proven(ROUTE_CACHE_TTL))
             .map(|hit| (hit.value, hit.revision))
     })
 }
 
-/// Drop every extra-control row for one destination (route pushes,
+/// Doubt every extra-control row for one destination (route pushes,
 /// delay pushes and guarded writes all converge here so no stale
-/// descriptor survives its leaf move).
+/// value authorizes a write after its leaf moved).
 pub(crate) fn invalidate_output_controls(generation: u64, id: &str) {
     if let Ok(mut cache) = OUTPUT_CTL_CACHE.lock() {
-        cache.retain(|(gen, cached_id, _), _| *gen != generation || cached_id != id);
+        cache.retain(|(gen, cached_id, _), entry| {
+            *gen != generation || cached_id != id || entry.seen.doubt(ROUTE_CACHE_TTL)
+        });
     }
 }
 
@@ -1310,12 +1322,14 @@ fn remember_route(
         .lock()
         .map_err(|_| anyhow::anyhow!("x32: route cache unavailable"))?;
     if cache.len() > 512 {
-        cache.retain(|_, entry| entry.at.elapsed() < ROUTE_CACHE_TTL);
+        cache.retain(|_, entry| entry.seen.shown(ROUTE_CACHE_TTL));
     }
     let key = (generation, id.to_string());
     let signature = revision_of(src, tap, invert);
     let revision = match cache.get(&key) {
-        Some(previous) if previous.signature == signature => previous.state.revision,
+        Some(previous) if previous.signature == signature && !previous.seen.is_doubted() => {
+            previous.state.revision
+        }
         _ => next_counter(&NEXT_ROUTE_REVISION)?,
     };
     let state = RouteState {
@@ -1331,21 +1345,36 @@ fn remember_route(
             src,
             tap,
             invert,
-            at: std::time::Instant::now(),
+            seen: Observed::now(),
         },
     );
     Ok(state)
 }
 
-/// Sync cache read for the engine `output_route` contract. Returns a hit
-/// only for a fresh independently-verified state on the live session.
+/// Returns a hit only for a fresh independently-verified state on the live
+/// session. Writes go by this one.
 pub(crate) fn cached_route_state(session_ptr: Option<u64>, id: &str) -> anyhow::Result<RouteState> {
     fresh_route(session_ptr, id, |hit| hit.state.clone())
+}
+
+/// Sync cache read for the engine `output_route` contract. A state that is
+/// being read again still counts, because a write checks it on the mixer.
+fn shown_route_state(session_ptr: Option<u64>, id: &str) -> anyhow::Result<RouteState> {
+    route_hit(session_ptr, id, Observed::shown, |hit| hit.state.clone())
 }
 
 fn fresh_route<T>(
     session_ptr: Option<u64>,
     id: &str,
+    read: impl FnOnce(&CachedRoute) -> T,
+) -> anyhow::Result<T> {
+    route_hit(session_ptr, id, Observed::proven, read)
+}
+
+fn route_hit<T>(
+    session_ptr: Option<u64>,
+    id: &str,
+    counts: fn(&Observed, std::time::Duration) -> bool,
     read: impl FnOnce(&CachedRoute) -> T,
 ) -> anyhow::Result<T> {
     let generation = session_ptr.ok_or_else(|| anyhow::anyhow!("x32: not connected"))?;
@@ -1356,7 +1385,7 @@ fn fresh_route<T>(
         .get(&(generation, id.to_string()))
         .ok_or_else(|| anyhow::anyhow!("x32: waiting for independent route readback at {id}"))?;
     anyhow::ensure!(
-        hit.state.generation == generation && hit.at.elapsed() < ROUTE_CACHE_TTL,
+        hit.state.generation == generation && counts(&hit.seen, ROUTE_CACHE_TTL),
         "x32: waiting for independent route readback at {id}"
     );
     Ok(read(hit))
@@ -1538,7 +1567,7 @@ pub(crate) fn note_route_push(
         }
         if let Ok(RouteAddr::OutputPatch { .. }) = route_addr(&id) {
             // Duplicate observations preserve the verified revision. A real
-            // A→B→A transition still invalidates because B evicts the triple.
+            // A→B→A transition still invalidates because B casts doubt on it.
             if let (Ok((src, tap, invert)), Ok(value)) = (
                 cached_route_raws(Some(generation), &id),
                 crate::mapping::strict_int(msg),
@@ -1584,7 +1613,13 @@ pub(crate) fn note_route_push(
                     }
                     // Delay invalidates only its own descriptor until refresh.
                     if let Ok(mut cache) = OUTPUT_CTL_CACHE.lock() {
-                        cache.remove(&(generation, id.clone(), control.to_string()));
+                        let key = (generation, id.clone(), control.to_string());
+                        if cache
+                            .get_mut(&key)
+                            .is_some_and(|entry| !entry.seen.doubt(ROUTE_CACHE_TTL))
+                        {
+                            cache.remove(&key);
+                        }
                     }
                     let _ = dirty.send(RouteRefresh::One(id));
                     continue;
@@ -1598,27 +1633,33 @@ pub(crate) fn note_route_push(
     }
 }
 
-/// Drop one cached route state (single-leaf desk change invalidates the
-/// whole triple; the refresh re-reads it independently). Extra-control
-/// rows for the same destination are dropped alongside so delay/invert
-/// pushes cannot serve a stale descriptor.
+/// Doubt one cached route state (single-leaf desk change invalidates the
+/// whole triple; the refresh re-reads it independently). It no longer
+/// authorizes a write, and readers show it until the new one is there.
+/// Extra-control rows for the same destination go alongside.
 pub(crate) fn invalidate_route(generation: u64, id: &str) {
     if let Ok(mut cache) = ROUTE_CACHE.lock() {
-        cache.remove(&(generation, id.to_string()));
+        let key = (generation, id.to_string());
+        if cache
+            .get_mut(&key)
+            .is_some_and(|entry| !entry.seen.doubt(ROUTE_CACHE_TTL))
+        {
+            cache.remove(&key);
+        }
     }
     invalidate_output_controls(generation, id);
 }
 
-/// Drop every cached route state for a session (missed/lagged pushes make
+/// Doubt every cached route state for a session (missed/lagged pushes make
 /// the whole view suspect; the maintenance task re-reads all of it).
 /// Extra-control rows go with the route rows: a lagged push makes both
 /// suspect, never half-fresh.
 pub(crate) fn invalidate_all_routes(generation: u64) {
     if let Ok(mut cache) = ROUTE_CACHE.lock() {
-        cache.retain(|(gen, _), _| *gen != generation);
+        cache.retain(|(gen, _), entry| *gen != generation || entry.seen.doubt(ROUTE_CACHE_TTL));
     }
     if let Ok(mut cache) = OUTPUT_CTL_CACHE.lock() {
-        cache.retain(|(gen, _, _), _| *gen != generation);
+        cache.retain(|(gen, _, _), entry| *gen != generation || entry.seen.doubt(ROUTE_CACHE_TTL));
     }
 }
 
@@ -1629,7 +1670,7 @@ pub(crate) fn stale_route_ids(generation: u64, older_than: std::time::Duration) 
         .map(|cache| {
             cache
                 .iter()
-                .filter(|((gen, _), entry)| *gen == generation && entry.at.elapsed() > older_than)
+                .filter(|((gen, _), entry)| *gen == generation && entry.seen.age() > older_than)
                 .map(|((_, id), _)| id.clone())
                 .collect()
         })
@@ -1661,7 +1702,7 @@ pub(crate) fn generation_for_session(
     // always sessions-then-cache; nothing takes them reversed).
     if let Ok(mut cache) = ROUTE_CACHE.lock() {
         cache.retain(|(gen, _), entry| {
-            sessions.contains_key(gen) || entry.at.elapsed() < ROUTE_CACHE_TTL
+            sessions.contains_key(gen) || entry.seen.shown(ROUTE_CACHE_TTL)
         });
     }
     Ok(generation)
@@ -1772,7 +1813,7 @@ fn unread_route_ids(model: &ModelFacts, generation: u64) -> Vec<String> {
             !cache.as_ref().is_ok_and(|cache| {
                 cache
                     .get(&(generation, id.clone()))
-                    .is_some_and(|hit| hit.at.elapsed() < ROUTE_CACHE_TTL)
+                    .is_some_and(|hit| hit.seen.proven(ROUTE_CACHE_TTL))
             })
         })
         .collect()
@@ -2108,12 +2149,12 @@ impl X32Driver {
     }
 
     /// Sync read behind the engine `output_route` contract: serves only
-    /// fresh independently-verified states (see the cache contract above).
+    /// independently-read states (see the cache contract above).
     pub fn output_route_sync(&self, id: &str) -> anyhow::Result<RouteState> {
         // `route_addr` validation first so unknown ids never hit the cache.
         let _ = route_addr(id)?;
         let generation = self.route_generation().ok();
-        cached_route_state(generation, id)
+        shown_route_state(generation, id)
     }
 
     /// Guarded route write: the caller's `expected` state must still be
@@ -2167,7 +2208,7 @@ impl X32Driver {
             "x32: output source changed; reopen the control"
         );
         let path = route_src_addr(&addr);
-        // INS can move both FX inputs; invalidate the sibling until readback.
+        // INS can move both FX inputs; doubt the sibling until readback.
         let sibling = match &addr {
             RouteAddr::FxSource { slot, side } => Some(format!(
                 "fx/source/{slot:02}/{}",
@@ -2419,7 +2460,7 @@ impl X32Driver {
             .into_iter()
             .filter_map(|id| {
                 let hit = cache.get(&(generation, id.clone()))?;
-                if hit.state.generation != generation || hit.at.elapsed() >= ROUTE_CACHE_TTL {
+                if hit.state.generation != generation || !hit.seen.shown(ROUTE_CACHE_TTL) {
                     return None;
                 }
                 let tap = u8::try_from(hit.tap).ok()?;
@@ -2439,6 +2480,7 @@ impl X32Driver {
                     generation,
                 )
                 .ok()
+                .map(|row| with_confirmation(row, hit.seen.confirmed()))
             })
             .collect()
     }
@@ -2465,33 +2507,33 @@ impl X32Driver {
             if id.starts_with("outputs/rec/") {
                 continue;
             }
-            let fresh = |control: &str| -> Option<(f32, u64)> {
+            let fresh = |control: &str| -> Option<(f32, u64, bool)> {
                 let hit = cache.get(&(generation, id.clone(), control.to_string()))?;
-                if hit.generation != generation || hit.at.elapsed() >= ROUTE_CACHE_TTL {
+                if hit.generation != generation || !hit.seen.shown(ROUTE_CACHE_TTL) {
                     return None;
                 }
-                Some((hit.value, hit.revision))
+                Some((hit.value, hit.revision, hit.seen.confirmed()))
             };
-            if let Some((value, revision)) = fresh("invert") {
+            if let Some((value, revision, confirmed)) = fresh("invert") {
                 if !(0.0..=1.0).contains(&value) || value.fract() != 0.0 {
                     continue;
                 }
                 if let Ok(row) = invert_control_row(id.as_str(), value != 0.0, revision, generation)
                 {
-                    out.push(row);
+                    out.push(with_confirmation(row, confirmed));
                 }
             }
             if id.starts_with("outputs/main/") {
-                if let Some((value, revision)) = fresh("delay_on") {
+                if let Some((value, revision, confirmed)) = fresh("delay_on") {
                     if (0.0..=1.0).contains(&value) && value.fract() == 0.0 {
                         if let Ok(row) =
                             delay_on_control_row(id.as_str(), value != 0.0, revision, generation)
                         {
-                            out.push(row);
+                            out.push(with_confirmation(row, confirmed));
                         }
                     }
                 }
-                if let Some((value, revision)) = fresh("delay_time") {
+                if let Some((value, revision, confirmed)) = fresh("delay_time") {
                     if value.is_finite()
                         && (addrs::OUTPUT_DELAY_MIN_MS..=addrs::OUTPUT_DELAY_MAX_MS)
                             .contains(&value)
@@ -2499,7 +2541,7 @@ impl X32Driver {
                         if let Ok(row) =
                             delay_time_control_row(id.as_str(), value, revision, generation)
                         {
-                            out.push(row);
+                            out.push(with_confirmation(row, confirmed));
                         }
                     }
                 }
@@ -2564,8 +2606,9 @@ impl X32Driver {
             .extra_control_rows()
             .into_iter()
             .find(|row| row.target == id && row.id == control);
-        if before.is_none() {
-            // Cold cache after (re)connect: one fresh control read seeds
+        if before.is_none() || cached_output_control_value(generation, id, control).is_none() {
+            // Cold cache after (re)connect, or a row that is being read
+            // again: one fresh control read seeds
             // the row from independent readback, never from the request.
             // A failed leaf read leaves the row missing (honestly
             // unavailable) instead of failing the whole write path here;
@@ -2787,8 +2830,9 @@ impl X32Driver {
             .tap_control_rows()
             .into_iter()
             .find(|row| row.target == id);
-        if before.is_none() {
-            // Cold cache after (re)connect: one fresh detail read seeds the
+        if before.is_none() || !self.route_proven(id) {
+            // Cold cache after (re)connect, or a row that is being read
+            // again: one fresh detail read seeds the
             // row from independent readback, never from the request.
             let _ = self.output_patch_detail(id).await?;
             before = self
@@ -2947,12 +2991,16 @@ impl X32Driver {
         })
     }
 
+    fn route_proven(&self, id: &str) -> bool {
+        cached_route_raws(self.route_generation().ok(), id).is_ok()
+    }
+
     /// Current descriptor rows plus one fresh detail read for `target`,
     /// so a cold cache seeds from independent readback (never the
     /// request) before the snapshot comparison in the tap-write core.
     async fn tap_control_rows_plus(&self, target: &str) -> anyhow::Result<Vec<DestinationControl>> {
         let mut rows = self.tap_control_rows();
-        if !rows.iter().any(|row| row.target == target) {
+        if !rows.iter().any(|row| row.target == target) || !self.route_proven(target) {
             let _ = self.output_patch_detail(target).await?;
             rows = self.tap_control_rows();
         }

@@ -20,6 +20,7 @@ mod link;
 mod mapping;
 pub mod models;
 pub mod native;
+mod observed;
 mod preamp;
 mod presentation;
 mod recall;
