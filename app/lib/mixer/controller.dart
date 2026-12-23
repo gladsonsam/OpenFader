@@ -1394,15 +1394,88 @@ class MixerController extends ChangeNotifier {
               store.banks.isNotEmpty;
   }
 
-  /// Whether the open page has its names, colors and faders.
-  bool pageRead({required bool personalMix}) {
-    if (!_pagesReady) return false;
+  /// What the open page draws besides its names, colors and faders. Worked
+  /// out once for each page.
+  Object? _pageKey;
+  List<(int, String)> _pageValues = const [];
+  int _pageSeen = -1;
+  final _pageStill = Stopwatch();
+
+  /// How much the previews may keep a page waiting that is complete but for
+  /// them. A mixer does not have every value that its model could have.
+  static const _previewPatience = Duration(milliseconds: 400);
+
+  /// Whether the open page has everything it shows, and how much of that it
+  /// has. [onScreen] are the strips in sight, whose previews count as well.
+  ({bool read, double part}) pageLoad({
+    required bool personalMix,
+    Iterable<int> onScreen = const [],
+  }) {
+    final engine = store.engine;
+    if (!_pagesReady ||
+        _restoringSelection ||
+        _restoredSelectionToken != '${engine.session}:${store.mixerScope}') {
+      return (read: false, part: 0);
+    }
     final master = _masterStrip;
     final strips = personalMix ? _monitorSources : _effectiveStrips;
-    return strips.every((strip) => !store.mixerFaderPending(strip.ch)) &&
-        [...strips, ?master].every((strip) =>
-        !store.identityPending(strip.ch, 'name') &&
-        !store.identityPending(strip.ch, 'color'));
+    final all = [...strips, ?master];
+    var read = 0, of = 0;
+    void count(bool pending) {
+      of++;
+      if (!pending) read++;
+    }
+
+    for (final strip in strips) {
+      count(store.mixerFaderPending(strip.ch));
+    }
+    for (final strip in all) {
+      count(store.identityPending(strip.ch, 'name'));
+      count(store.identityPending(strip.ch, 'color'));
+    }
+    final needed = read == of;
+    final sight = {...onScreen, ?master?.ch};
+    final key = (
+      _restoredSelectionToken,
+      identityHashCode(engine.parameterMetadata),
+      selectionKey,
+      store.selectedMixId,
+      all.length,
+      sight.join(','),
+    );
+    if (_pageKey != key) {
+      _pageKey = key;
+      _pageSeen = -1;
+      _pageValues = [
+        for (final strip in all) ...[
+          for (final field in const ['mute', 'pan', 'icon'])
+            if (store.identityPending(strip.ch, field)) (strip.ch, field),
+          if (sight.contains(strip.ch))
+            for (final field in store.previewValues(strip.ch))
+              (strip.ch, field),
+        ],
+      ];
+    }
+    for (final (ch, field) in _pageValues) {
+      count(!engine.valueKnown(ch, field));
+    }
+    for (final ch in sight) {
+      count(store.preampReading(ch));
+    }
+    if (read != _pageSeen) {
+      _pageSeen = read;
+      _pageStill
+        ..reset()
+        ..start();
+    }
+    return (
+      read:
+          needed &&
+          (read == of ||
+              engine.loadProgress?.finished == true ||
+              _pageStill.elapsed > _previewPatience),
+      part: of == 0 ? 1 : read / of,
+    );
   }
 
   /// Restore the saved layer/view for this exact mixer connection once the

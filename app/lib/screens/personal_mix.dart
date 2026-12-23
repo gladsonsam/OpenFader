@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../boot/launch_screen.dart' show LaunchMark;
 import '../ui/console.dart';
 import '../mixer/components/toolbar.dart';
 import '../mixer/components/bar_keys.dart';
@@ -236,10 +237,18 @@ class AssignedMixEntry extends StatelessWidget {
       );
     }
     if (!ready || choices.length == 1 && !store.halfMix) {
-      return ConsoleStatus(
-        label: 'Opening the mixer',
-        loading: true,
-        action: back,
+      // The start screen goes on until there is a mix to show.
+      return Stack(
+        children: [
+          const LaunchMark(label: 'Opening the mixer'),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.all(AppDesign.spaceXl),
+              child: back,
+            ),
+          ),
+        ],
       );
     }
     return Column(

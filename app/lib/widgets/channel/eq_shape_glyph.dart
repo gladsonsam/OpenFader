@@ -43,6 +43,17 @@ EqGlyph? eqGlyphFor(String label, {required bool first, required bool last}) {
   return null;
 }
 
+/// A provider's short code for a shape in words. Any other label stays as it is.
+String eqShapeName(String label) => switch (label.toLowerCase()) {
+      'lcut' => 'Low cut',
+      'lshv' => 'Low shelf',
+      'peq' => 'Bell',
+      'veq' => 'Vintage bell',
+      'hshv' => 'High shelf',
+      'hcut' => 'High cut',
+      _ => label,
+    };
+
 /// Small line drawing of a filter response in the surrounding icon colour.
 class EqShapeGlyph extends StatelessWidget {
   final EqGlyph glyph;

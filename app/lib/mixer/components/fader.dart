@@ -16,6 +16,7 @@ import '../controller.dart';
 import '../../u4law.dart';
 import '../design.dart';
 import 'meter.dart';
+import 'not_live.dart';
 
 /// A direct-send tile uses the provider's physical travel. Its adjustments
 /// are exact adjacent settings, distinct from pointer drag updates.
@@ -600,6 +601,7 @@ class _MixerFaderState extends State<MixerFader> {
                                     painter: MixerCapPainter(
                                       palette: ConsolePalette.of(context),
                                       pale: ch.master,
+                                      live: !NotLive.of(context),
                                     ),
                                   ),
                                 ),
@@ -731,7 +733,7 @@ class MixerFaderCell extends StatelessWidget {
                       ? 1
                       : !shown
                       ? 0
-                      : locked == null
+                      : locked == null && !NotLive.of(context)
                       ? AppDesign.lastKnownOpacity
                       : 1,
                   child: ValueListenableBuilder(
@@ -1091,7 +1093,14 @@ class MixerCapPainter extends CustomPainter {
 
   /// Master cap: pale neutral body with dark grip and line.
   final bool pale;
-  const MixerCapPainter({required this.palette, this.pale = false});
+
+  /// Without the bright line of a cap that moves the mixer.
+  final bool live;
+  const MixerCapPainter({
+    required this.palette,
+    this.pale = false,
+    this.live = true,
+  });
   @override
   void paint(Canvas c, Size s) {
     final corner = math.min(AppDesign.actionRadius, s.width * .18);
@@ -1137,6 +1146,7 @@ class MixerCapPainter extends CustomPainter {
         );
       }
     }
+    if (!live) return;
     final lineH = (s.height * .06).clamp(3.0, 6.0);
     mixerBox(
       c,
@@ -1148,5 +1158,5 @@ class MixerCapPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(MixerCapPainter old) =>
-      old.palette != palette || old.pale != pale;
+      old.palette != palette || old.pale != pale || old.live != live;
 }

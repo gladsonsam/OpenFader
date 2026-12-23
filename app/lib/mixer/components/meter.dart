@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../design.dart';
+import 'not_live.dart';
 
 /// Live meter tunable behavior, driven by the Appearance prefs (applied
 /// by the shell; read at signal-update time, no rebuild needed).
@@ -71,6 +72,7 @@ class _MixerMeterState extends State<MixerMeter> {
           _signal,
           widget.stereo,
           widget.clip,
+          empty: NotLive.of(context),
         ),
       ),
     ),
@@ -145,12 +147,20 @@ class _MeterPainter extends CustomPainter {
   final _MeterSignal signal;
   final bool stereo;
   final (double, double)? clip;
-  _MeterPainter(this.palette, this.signal, this.stereo, this.clip)
-    : super(repaint: signal);
+
+  /// Without a level there is an empty track, not the sign for none.
+  final bool empty;
+  _MeterPainter(
+    this.palette,
+    this.signal,
+    this.stereo,
+    this.clip, {
+    this.empty = false,
+  }) : super(repaint: signal);
   @override
   void paint(Canvas c, Size s) {
     final (:measured, :level, :peak, :clipped) = signal.drawn;
-    if (!measured) {
+    if (!measured && !empty) {
       final center = s.center(Offset.zero);
       c.drawLine(
         center.translate(-3, 0),

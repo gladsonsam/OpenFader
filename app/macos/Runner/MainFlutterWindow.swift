@@ -5,6 +5,10 @@ import FlutterMacOS
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
+    // The page colour of the app, until its first frame.
+    let page = NSColor(srgbRed: 28 / 255, green: 28 / 255, blue: 28 / 255, alpha: 1)
+    self.backgroundColor = page
+    flutterViewController.backgroundColor = page
     let availableSize = (self.screen ?? NSScreen.main)?.visibleFrame.size
     let windowFrame = NSRect(
       x: self.frame.minX, y: self.frame.minY,

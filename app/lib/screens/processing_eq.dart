@@ -288,23 +288,30 @@ class _EqTabState extends State<_EqTab> {
               ],
             ],
         // One width for every state, so its neighbours stay in place.
-        child: Container(
-            width: AppDesign.touchTarget * 3,
-            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
-            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-              Icon(
-                  _view == _RtaView.spectrograph
-                      ? Icons.gradient
-                      : Icons.graphic_eq,
-                  color: active || kept != null ? palette.accent : palette.mutedText,
-                  size: 19),
-              const SizedBox(width: AppDesign.spaceXs),
-              Flexible(
-                  child: ConsoleFitText([label],
-                      style: consoleTextStyle(
-                          context, ConsoleTextRole.smallLabel))),
-              Icon(Icons.arrow_drop_down, color: palette.mutedText, size: 18),
-            ])));
+        child: LayoutBuilder(builder: (context, _) {
+          final short = MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
+          final icon = Icon(
+              _view == _RtaView.spectrograph
+                  ? Icons.gradient
+                  : Icons.graphic_eq,
+              color: active || kept != null ? palette.accent : palette.mutedText,
+              size: AppDesign.iconSize);
+          return SizedBox(
+              width: AppDesign.touchTarget * (short ? 1 : 3),
+              height: AppDesign.touchTarget,
+              child: short
+                  ? icon
+                  : Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      icon,
+                      const SizedBox(width: AppDesign.spaceXs),
+                      Flexible(
+                          child: ConsoleFitText([label],
+                              style: consoleTextStyle(
+                                  context, ConsoleTextRole.smallLabel))),
+                      Icon(Icons.arrow_drop_down,
+                          color: palette.mutedText, size: 18),
+                    ]));
+        }));
   }
 
   /// One line of the analyzer menu. The names start in line with each other.
@@ -364,7 +371,8 @@ class _EqTabState extends State<_EqTab> {
     final captured = widget.store.linkedEditContext(leaf);
     final range = band.fRange;
     return _EqValueTile(
-        icon: const Icon(Icons.swap_horiz),
+        name: 'Frequency',
+        inline: _sideways,
         label: 'Band ${band.band} frequency',
         text: _hz(band.f),
         unit: _hzUnit(band.f),
@@ -395,7 +403,8 @@ class _EqTabState extends State<_EqTab> {
     final min = range?.first ?? 0;
     final max = range?.last ?? 1;
     return _EqValueTile(
-        icon: const Icon(Icons.swap_vert),
+        name: 'Gain',
+        inline: _sideways,
         label: 'Band ${band.band} gain',
         text: '${band.g > 0 ? '+' : ''}${band.g.toStringAsFixed(1)}',
         unit: 'dB',
@@ -425,22 +434,22 @@ class _EqTabState extends State<_EqTab> {
     final leaf = 'eq${band.band}_q';
     final captured = widget.store.linkedEditContext(leaf);
     final range = band.qRange;
-    final unused = _qUnused(band);
     final nativeDefault =
         widget.store.paramMetadata('eq${band.band}_q')?['default'];
     return _EqValueTile(
-        icon: const EqShapeGlyph(EqGlyph.bandwidth, size: AppDesign.iconSize),
+        name: 'Width',
+        inline: _sideways,
         label: 'Band ${band.band} Q',
-        text: band.q.toStringAsFixed(1),
+        text: 'Q ${band.q.toStringAsFixed(1)}',
         unit: '',
+        // A high Q is narrow.
+        reversed: true,
         value: band.q,
         min: range?.first ?? 0,
         max: range?.last ?? 1,
         color: color,
-        enabled: range != null && !unused,
-        unavailableReason: unused
-            ? 'Fixed for this shape'
-            : 'Not available now',
+        enabled: range != null,
+        unavailableReason: 'Not available now',
         resetValue: nativeDefault is num && nativeDefault.isFinite
             ? nativeDefault.toDouble()
             : null,
@@ -458,54 +467,7 @@ class _EqTabState extends State<_EqTab> {
         });
   }
 
-  // --- shape keys ----------------------------------------------------------
-
-  /// The shapes of a band, three in a row.
-  List<Widget> _shapeKeys(EqBandVm band, Color color) {
-    final value = band.typeControlValue ?? band.type;
-    final leaf = 'eq${band.band}_type';
-    final store = widget.store;
-    Object token() => (store.stripKey, store.connectionEpoch,
-        store.controlAccessEpoch, leaf, store.paramNum(leaf),
-        store.linkedEditContext(leaf));
-    final captured = token();
-    final enabled = value != null && store.supports(leaf);
-    final first = band.band == _eq.bands.first.band;
-    final last = band.band == _eq.bands.last.band;
-    Widget key(ParameterChoice choice) {
-      final glyph = eqGlyphFor(choice.label, first: first, last: last);
-      return ConsoleKey(
-          section: true,
-          label: choice.label,
-          semanticLabel: 'Band ${band.band} ${choice.label}',
-          toggle: true,
-          on: value == choice.value,
-          onColor: color,
-          glyph: glyph == null ? null : EqShapeGlyph(glyph),
-          unavailableReason: 'Shape is read only on this mixer',
-          onPressed: enabled
-              ? () {
-                  if (captured == token() && store.supports(leaf)) {
-                    store.setEqBandType(band.band, choice.value.toInt());
-                  }
-                }
-              : null);
-    }
-
-    final perRow = math.min(_shapesPerRow, band.typeChoices.length);
-    return [
-      for (var i = 0; i < band.typeChoices.length; i += perRow)
-        ConsoleSectionRow(children: [
-          for (var k = i; k < i + perRow; k++)
-            Expanded(
-                child: k < band.typeChoices.length
-                    ? key(band.typeChoices[k])
-                    : const SizedBox()),
-        ]),
-    ];
-  }
-
-  static const _shapesPerRow = 3;
+  // --- shape ---------------------------------------------------------------
 
   /// The shape of a band as one key that opens the others.
   Widget _shapeKey(EqBandVm band, Color color) {
@@ -528,16 +490,17 @@ class _EqTabState extends State<_EqTab> {
           children: [
             if (glyph != null) EqShapeGlyph(glyph),
             Flexible(
-                child: ConsoleShrink(child: Text(choice.label,
+                child: ConsoleShrink(child: Text(eqShapeName(choice.label),
                     maxLines: 1, overflow: TextOverflow.ellipsis))),
           ]);
     }
 
     return Builder(
         builder: (anchor) => ConsoleKey(
-            section: true,
+            expand: true,
             label: 'Shape',
-            semanticLabel: 'Band ${band.band} shape, ${shown?.label ?? '–'}',
+            semanticLabel: 'Band ${band.band} shape, '
+                '${shown == null ? '–' : eqShapeName(shown.label)}',
             unavailableReason: 'Shape is read only on this mixer',
             glyph: Row(mainAxisSize: MainAxisSize.min, children: [
               Flexible(child: shown == null ? const Text('–') : face(shown)),
@@ -566,114 +529,87 @@ class _EqTabState extends State<_EqTab> {
                   }));
   }
 
-  /// What a phone on its side has under the graph: one row for the bands and
-  /// one for the values of the open band.
-  List<Widget> _sidewaysRows(EqBandVm? band, bool hasHpf) {
-    final eq = _eq;
-    if (eq.selectedBand == 0 && hasHpf) {
-      return [_selector(eq, hasHpf), ..._hpfSections(alone: true)];
-    }
-    if (band == null) return [_selector(eq, hasHpf)];
-    final color = ConsolePalette.of(context).bandColor(band.band);
-    return [
-      _selector(eq, hasHpf),
-      ConsoleSectionRow(height: _EqValueTile.heightOf(context), children: [
-        for (final tile in _tiles(band, color)) Expanded(child: tile),
-      ]),
-    ];
-  }
-
-  List<Widget> _sidewaysKeys(EqBandVm? band, bool hasHpf) {
-    if (band == null || _eq.selectedBand == 0 && hasHpf) return const [];
-    final color = ConsolePalette.of(context).bandColor(band.band);
-    final leaf = 'eq${band.band}_on';
-    return [
-      if (widget.store.paramBool(leaf) != null && widget.store.supports(leaf))
-        ConsoleKey(
-            section: true,
-            label: 'Band ${band.band}',
-            toggle: true,
-            on: band.on,
-            onColor: color,
-            onPressed: () => widget.store.setEqBandOn(band.band, !band.on)),
-      if (band.typeChoices.isNotEmpty) _shapeKey(band, color),
-    ];
-  }
-
   List<Widget> _tiles(EqBandVm band, Color color) => [
         for (final (range, leaf, tile) in [
           (band.fRange, 'f', _freqTile),
           (band.gRange, 'g', _gainTile),
           (band.qRange, 'q', _qTile),
         ])
-          if (range != null ||
-              widget.store.paramApplies('eq${band.band}_$leaf'))
+          if ((range != null ||
+                  widget.store.paramApplies('eq${band.band}_$leaf')) &&
+              !(leaf == 'q' && _qUnused(band)))
             tile(band, color),
       ];
 
   // --- panels --------------------------------------------------------------
 
-  /// Full-width band-colour header; the surface supplies "Band" context.
-  Widget _header(String title, Color color,
-      {bool on = true, VoidCallback? onTap, String? semanticsLabel}) {
+  /// The open band, or one beside the others.
+  Widget _bandPanel(int band, List<Widget> children) => ConsoleSections(
+          selected: _selectable && _eq.selectedBand == band,
+          children: [
+            Padding(
+                padding: _sideways
+                    ? const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd)
+                    : AppDesign.panelPadding,
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: children)),
+          ]);
+
+  /// The number of a band as on the graph, its name and what is set for it.
+  Widget _bandHead(int band, {bool on = true, List<Widget> keys = const []}) {
     final p = ConsolePalette.of(context);
-    final fill = on ? color : color.withValues(alpha: .35);
-    final bar = Container(
-        constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
-        alignment: Alignment.center,
-        color: fill,
-        child: ConsoleShrink(child: Text(title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: consoleTextStyle(context, ConsoleTextRole.sectionTitle,
-                weight: FontWeight.w700)
-                .copyWith(color: on ? p.inkOn(color) : p.text))));
-    if (onTap == null) return bar;
-    return Semantics(
-        button: true,
-        container: true,
-        excludeSemantics: true,
-        toggled: on,
-        label: semanticsLabel ?? title,
-        onTap: onTap,
-        child: GestureDetector(
-            behavior: HitTestBehavior.opaque, onTap: onTap, child: bar));
+    final color = p.bandColor(band);
+    return SizedBox(
+        height: math.max(AppDesign.touchTarget, ConsoleSectionRow.heightOf(context)),
+        child: Row(spacing: AppDesign.spaceSm, children: [
+          if (band > 0)
+            ExcludeSemantics(
+                child: Container(
+                    width: AppDesign.spaceXl,
+                    height: AppDesign.spaceXl,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: on ? color : null,
+                        border: Border.all(color: color, width: 2)),
+                    child: ConsoleShrink(
+                        child: Text('$band',
+                            style: consoleTextStyle(
+                                    context, ConsoleTextRole.smallLabel,
+                                    weight: FontWeight.w700)
+                                .copyWith(
+                                    height: 1,
+                                    color: on ? p.inkOn(color) : p.text))))),
+          Expanded(
+              child: ConsoleText(band == 0 ? 'High-pass' : 'Band $band',
+                  role: ConsoleTextRole.sectionTitle, maxLines: 1)),
+          ...keys,
+        ]));
   }
 
-  /// A band beside the others.
-  Widget _bandPanel(int band, List<Widget> sections) => ConsoleSections(
-      selected: _eq.selectedBand == band, children: sections);
-
-  /// The room of shape keys that other bands have and this one does not.
-  Widget _noShapes(int rows) => SizedBox(
-      height: rows * (ConsoleSectionRow.heightOf(context) + 1) - 1);
-
-  int get _shapeRows => _eq.bands.fold(
-      0,
-      (rows, band) =>
-          math.max(rows, (band.typeChoices.length / _shapesPerRow).ceil()));
-
-  /// [alone] when a selector over it already names the band.
+  /// [alone] when the picker over it already names the band.
   List<Widget> _bandSections(EqBandVm band, {required bool alone}) {
-    final p = ConsolePalette.of(context);
-    final color = p.bandColor(band.band);
+    final color = ConsolePalette.of(context).bandColor(band.band);
     final leaf = 'eq${band.band}_on';
     // Unsupported native bypass is not an action on this provider.
     final editable =
         widget.store.paramBool(leaf) != null && widget.store.supports(leaf);
+    final shape = band.typeChoices.isEmpty ? null : _shapeKey(band, color);
+    final shapes = _eq.bands.any((band) => band.typeChoices.isNotEmpty);
     return [
-      if (!alone || editable)
-        _header('Band ${band.band}', color,
-            on: band.on,
-            semanticsLabel:
-                'Band ${band.band} ${band.on ? 'on, bypass' : 'bypassed, enable'}',
-            onTap: editable
-                ? () => widget.store.setEqBandOn(band.band, !band.on)
-                : null),
-      if (band.typeChoices.isNotEmpty)
-        ..._shapeKeys(band, color)
-      else if (!alone && _shapeRows > 0)
-        _noShapes(_shapeRows),
+      _bandHead(band.band, on: band.on, keys: [
+        if (editable)
+          _PowerKey(
+              label: 'Band ${band.band}',
+              on: band.on,
+              onTap: () => widget.store.setEqBandOn(band.band, !band.on)),
+        if (alone && shape != null)
+          SizedBox(width: AppDesign.touchTarget * 3.25, child: shape),
+      ]),
+      // Beside the others there is no room for both on a line.
+      if (!alone && shapes)
+        SizedBox(height: AppDesign.controlHeight, child: shape),
       ..._tiles(band, color),
     ];
   }
@@ -691,136 +627,159 @@ class _EqTabState extends State<_EqTab> {
       widget.onFocus(eqFreqFocus(store, 0));
     }
 
-    final height = alone
-        ? _EqValueTile.heightOf(context)
-        : AppDesign.touchTarget;
-    final tile = _EqValueTile(
-        icon: const Icon(Icons.swap_horiz),
-        label: 'HPF frequency',
-        text: _hz(eq.hpfF),
-        unit: _hzUnit(eq.hpfF),
-        value: eq.hpfF,
-        min: range?.first ?? 0,
-        max: range?.last ?? 1,
-        color: color,
-        enabled: range != null,
-        unavailableReason: 'Not available now',
-        onFocus: () {
-          _pick(0);
-          widget.onFocus(eqFreqFocus(store, 0));
-        },
-        // A guarded edit waits for its readback: send it on release.
-        beginDrag: () {
-          if (frequency == null) return null;
-          double? last;
-          return (
-            move: (v) {
-              last = v;
-              return frequency == store.inputStageContext('hpf_freq');
-            },
-            finish: () {
-              if (last case final v?) setHpf(v);
-            },
-            cancel: () {},
-          );
-        },
-        onChanged: setHpf);
-    final power = ConsoleKey(
-        section: true,
-        height: height,
-        horizontalPadding: 0,
-        label: 'HPF',
-        glyph: const Icon(Icons.power_settings_new,
-            size: AppDesign.iconSize),
-        toggle: true,
-        on: eq.hpfOn,
-        onColor: color,
-        unavailableReason: 'High-pass switch is read only',
-        onPressed: store.supports('hpf_on')
-            ? () {
+    return [
+      _bandHead(0, on: eq.hpfOn, keys: [
+        if (store.supports('hpf_on'))
+          ConsoleSwitch(
+              label: 'High-pass filter',
+              value: eq.hpfOn,
+              onChanged: (_) {
                 if (bypass == store.inputStageContext('hpf_on')) {
                   store.setEqBandOn(0, !eq.hpfOn);
                 }
-              }
-            : null);
-    // The switch closes the row, one key wide.
-    Widget switched(Widget first) => SizedBox(
-        height: height,
-        child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: first),
-              ColoredBox(
-                  color: ConsolePalette.of(context).line,
-                  child: const SizedBox(width: 1)),
-              SizedBox(width: AppDesign.touchTarget, child: power),
-            ]));
-    if (alone) return [switched(tile)];
-    // Beside the bands the row is too narrow for both.
-    return [
-      switched(_header('HPF', color, on: eq.hpfOn)),
+              }),
+      ]),
       // Line the frequency up with that of the bands.
-      if (_shapeRows > 0) _noShapes(_shapeRows),
-      tile,
+      if (!alone && eq.bands.any((band) => band.typeChoices.isNotEmpty))
+        const SizedBox(height: AppDesign.controlHeight),
+      _EqValueTile(
+          name: 'Frequency',
+          inline: _sideways,
+          label: 'HPF frequency',
+          text: _hz(eq.hpfF),
+          unit: _hzUnit(eq.hpfF),
+          value: eq.hpfF,
+          min: range?.first ?? 0,
+          max: range?.last ?? 1,
+          color: color,
+          enabled: range != null,
+          unavailableReason: 'Not available now',
+          onFocus: () {
+            _pick(0);
+            widget.onFocus(eqFreqFocus(store, 0));
+          },
+          // A guarded edit waits for its readback: send it on release.
+          beginDrag: () {
+            if (frequency == null) return null;
+            double? last;
+            return (
+              move: (v) {
+                last = v;
+                return frequency == store.inputStageContext('hpf_freq');
+              },
+              finish: () {
+                if (last case final v?) setHpf(v);
+              },
+              cancel: () {},
+            );
+          },
+          onChanged: setHpf),
     ];
   }
 
-  /// Band selector for compositions too narrow for one panel per band.
-  Widget _selector(ChannelEqVm eq, bool hasHpf) {
+  /// A key for each band, in the colors of the graph, with where it works.
+  Widget _picker(ChannelEqVm eq, bool hasHpf) {
     final p = ConsolePalette.of(context);
-    Widget cell(int band, String text) {
+    Widget cell(int band, String text, double frequency, bool on) {
       final selected = eq.selectedBand == band;
-      final color = p.bandColor(band);
-      return Expanded(
-          child: Semantics(
-              button: true,
-              selected: selected,
-              label: band == 0 ? 'EQ HPF' : 'EQ Band $band',
-              excludeSemantics: true,
+      final color = p.readable(p.bandColor(band));
+      final label = band == 0 ? 'EQ HPF' : 'EQ Band $band';
+      return Semantics(
+          button: true,
+          selected: selected,
+          label: '$label, ${_hz(frequency)} ${_hzUnit(frequency)}'
+              '${on ? '' : ', off'}',
+          excludeSemantics: true,
+          onTap: () => _pick(band),
+          child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
               onTap: () => _pick(band),
-              child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => _pick(band),
-                  child: Container(
-                      alignment: Alignment.center,
-                      color: selected ? color : null,
-                      child: ConsoleShrink(child: Text(text,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: consoleTextStyle(
-                              context, ConsoleTextRole.controlLabel,
-                              weight: FontWeight.w600)
-                              .copyWith(
-                                  color: selected
-                                      ? p.inkOn(color)
-                                      : p.mutedText)))))));
+              child: Container(
+                  alignment: Alignment.center,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
+                  decoration: BoxDecoration(
+                      color: selected
+                          ? Color.alphaBlend(
+                              p.bandColor(band).withValues(alpha: .24), p.well)
+                          : p.well,
+                      borderRadius: AppDesign.actionCorners,
+                      border: Border.all(
+                          color: selected ? p.bandColor(band) : p.panelLine,
+                          width: selected ? 2 : 1)),
+                  child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        ConsoleShrink(
+                            child: Text(text,
+                                maxLines: 1,
+                                style: consoleTextStyle(
+                                        context, ConsoleTextRole.controlLabel,
+                                        weight: FontWeight.w700)
+                                    .copyWith(
+                                        color: selected ? p.text : color))),
+                        ConsoleShrink(
+                            child: Text(
+                                on ? _shortHz(frequency) : 'Off',
+                                maxLines: 1,
+                                style: consoleTextStyle(
+                                    context, ConsoleTextRole.caption,
+                                    tone: selected
+                                        ? ConsoleTextTone.normal
+                                        : ConsoleTextTone.muted))),
+                      ]))));
     }
 
-    return ConsoleSectionRow(children: [
-      if (hasHpf) cell(0, 'HPF'),
-      for (final band in eq.bands) cell(band.band, '${band.band}'),
-    ]);
+    final cells = [
+      if (hasHpf) cell(0, 'HPF', eq.hpfF, eq.hpfOn),
+      for (final band in eq.bands)
+        cell(band.band, '${band.band}', band.f, band.on),
+    ];
+    return LayoutBuilder(builder: (context, box) {
+      const least = AppDesign.touchTarget;
+      final gap = cells.length * (least + AppDesign.spaceSm) - AppDesign.spaceSm
+              <= box.maxWidth
+          ? AppDesign.spaceSm
+          : AppDesign.spaceXs;
+      final room = ((box.maxWidth + gap) / (least + gap)).floor().clamp(1, 99);
+      final rows = (cells.length / room).ceil();
+      final across = (cells.length / math.max(1, rows)).ceil();
+      return Column(spacing: gap, children: [
+        for (var row = 0; row < cells.length; row += across)
+          SizedBox(
+              height: _sideways
+                  ? AppDesign.touchTarget
+                  : ConsoleSectionRow.twoLinesOf(context),
+              child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: gap,
+                  children: [
+                    for (var i = row; i < row + across; i++)
+                      Expanded(
+                          child: i < cells.length
+                              ? cells[i]
+                              : const SizedBox.shrink()),
+                  ])),
+      ]);
+    });
   }
+
+  String _shortHz(double f) =>
+      f >= 1000 ? '${(f / 1000).toStringAsFixed(f >= 10000 ? 0 : 1).replaceFirst(RegExp(r'\.0$'), '')}k' : f.toStringAsFixed(0);
 
   // --- plot card -----------------------------------------------------------
 
-  Widget _power(ChannelStore store) {
+  VoidCallback? _power(ChannelStore store) {
+    if (!store.supports('eq_on') || store.paramBool('eq_on') == null) {
+      return null;
+    }
     final bypass = store.linkedEditContext('eq_on');
-    return ConsoleKey(
-        section: true,
-        label: 'EQ',
-        semanticLabel: 'EQ',
-        toggle: true,
-        on: _eq.on,
-        tone: ConsoleKeyTone.accent,
-        onPressed: store.supports('eq_on') && store.paramBool('eq_on') != null
-            ? () {
-                if (bypass == store.linkedEditContext('eq_on') &&
-                    store.eq.on == store.paramBool('eq_on')) {
-                  store.setEqOn(!store.eq.on);
-                }
-              }
-            : null);
+    return () {
+      if (bypass == store.linkedEditContext('eq_on') &&
+          store.eq.on == store.paramBool('eq_on')) {
+        store.setEqOn(!store.eq.on);
+      }
+    };
   }
 
   Object? _bypassTarget;
@@ -940,6 +899,9 @@ class _EqTabState extends State<_EqTab> {
         builder: (context, _) => _content(context));
   }
 
+  // On a phone on its side, and with one band open instead of all.
+  bool _sideways = false, _selectable = false;
+
   // The EQ as this build read it, so its parts do not each collect it again.
   late ChannelEqVm _eq;
 
@@ -962,10 +924,11 @@ class _EqTabState extends State<_EqTab> {
     final selected =
         eq.bands.where((b) => b.band == eq.selectedBand).firstOrNull ??
             eq.bands.firstOrNull;
-    // A panel needs room for three shape keys at the minimum target size.
+    // The name, the band switch and the shape of a band need this much.
     const minPanelWidth = AppDesign.touchTarget * 3 +
         AppDesign.spaceSm * 2 +
         AppDesign.spaceMd * 2;
+    _sideways = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
     Widget onButton(String leaf, String semanticsLabel) => _PowerKey(
         label: semanticsLabel,
         on: store.paramBool(leaf) == true,
@@ -1036,60 +999,36 @@ class _EqTabState extends State<_EqTab> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: AppDesign.spaceSm,
             children: filters));
-    if (AppDesign.landscapePhone(MediaQuery.sizeOf(context))) {
-      return _ProcessorFrame(
-          store: store,
-          power: _power(store),
-          presets: ProcessorPresetKind.eq,
-          end: ListenableBuilder(
-              listenable:
-                  Listenable.merge([store.spectrum, store.audioSpectrum]),
-              builder: (context, _) => _analyzerMenu(context)),
-          note: eq.responseNote,
-          dimmed: !eq.on,
-          graph: _plot(store, eq),
-          keys: _sidewaysKeys(selected, hasHpf),
-          rows: ConsoleSectionRow.heightOf(context) +
-              _EqValueTile.heightOf(context) +
-              2,
-          sections: _sidewaysRows(selected, hasHpf),
-          below: filters.isEmpty
-              ? null
-              : ConsoleSections(children: [filterSection]));
-    }
+    final filterPanel =
+        filters.isEmpty ? null : ConsoleSections(children: [filterSection]);
+    final analyzer = ListenableBuilder(
+        listenable: Listenable.merge([store.spectrum, store.audioSpectrum]),
+        builder: (context, _) => _analyzerMenu(context));
     return LayoutBuilder(builder: (context, bounds) {
       final panels = eq.bands.length + (hasHpf ? 1 : 0);
       final gaps = AppDesign.spaceSm * (panels - 1);
       final row = wide &&
+          !_sideways &&
           panels > 0 &&
           (bounds.maxWidth - gaps) / panels >= minPanelWidth;
+      _selectable = row;
       return _ProcessorFrame(
           store: store,
-          power: _power(store),
+          title: 'EQ',
+          on: eq.on,
+          onToggle: _power(store),
           presets: ProcessorPresetKind.eq,
-          end: ListenableBuilder(
-              listenable:
-                  Listenable.merge([store.spectrum, store.audioSpectrum]),
-              builder: (context, _) => _analyzerMenu(context)),
+          end: analyzer,
           note: eq.responseNote,
-          dimmed: !eq.on,
           graph: _plot(store, eq),
-          sections: [
+          panels: [
             if (!row) ...[
-              _selector(eq, hasHpf),
+              if (panels > 1) _picker(eq, hasHpf),
               if (eq.selectedBand == 0 && hasHpf)
-                ..._hpfSections(alone: true)
+                _bandPanel(0, _hpfSections(alone: true))
               else if (selected != null)
-                ..._bandSections(selected, alone: true),
-              if (filters.isNotEmpty) filterSection,
-            ],
-          ],
-          below: !row
-              ? null
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: AppDesign.spaceSm,
-                  children: [
+                _bandPanel(selected.band, _bandSections(selected, alone: true)),
+            ] else
               IntrinsicHeight(
                   child: Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1105,9 +1044,8 @@ class _EqTabState extends State<_EqTab> {
                           child: _panel(band.band,
                               () => _bandSections(band, alone: false))),
                   ])),
-              if (filters.isNotEmpty)
-                ConsoleSections(children: [filterSection]),
-          ]));
+            ?filterPanel,
+          ]);
     });
   }
 }
