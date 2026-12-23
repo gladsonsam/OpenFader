@@ -1128,9 +1128,11 @@ class LayoutEdit {
           ),
         );
       }
-      // One that is a piece of its page keeps the last thing it does.
-      if (_pieceAt(place) != null) return;
-      _pointing = (place: place, id: null, adds: false);
+      // A piece of the page goes with its place, so there is none for a next
+      // button.
+      _pointing = _pieceAt(place) != null
+          ? null
+          : (place: place, id: null, adds: false);
       return removeButton(place, replaced);
     }
     // A strip has room for one.
