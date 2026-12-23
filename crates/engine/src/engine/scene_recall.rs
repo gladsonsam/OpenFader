@@ -1973,6 +1973,12 @@ impl ScopedSceneFade<'_> {
             // Somebody has this fader.
             return Ok(());
         }
+        if self.positions.is_empty() && matches!(value, ParamValue::Bool(true)) {
+            // Its linked half goes with it, and that is no hand.
+            if let Some(partner) = self.engine.linked_partner(strip.0) {
+                self.presses.follow(partner);
+            }
+        }
         let taken = || level.is_some() && self.presses.levels.taken(strip.0);
         if position.is_some() || self.checked_buses.contains(&strip.0) {
             let written = self

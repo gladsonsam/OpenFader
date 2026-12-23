@@ -13,6 +13,8 @@ const OPENS: usize = 5;
 const LOST: Duration = Duration::from_millis(500);
 /// Strips that open and are read back at the same time.
 const OPEN_AT_ONCE: usize = 8;
+/// How long after a mute of the recall the linked partner reports a copy.
+const COPIED: Duration = Duration::from_millis(500);
 /// The coarsest step a mixer may round a level to.
 const ROUNDED: f32 = 0.01;
 
@@ -42,6 +44,8 @@ struct State {
     copying: BTreeSet<u16>,
     /// Reports after this are no copies any more.
     copied: Option<Instant>,
+    /// Linked partners of what the recall muted, and when that was.
+    followed: BTreeMap<u16, Instant>,
     /// What an open on its way to the mixer reaches.
     leaving: Vec<Muted>,
     /// Somebody presses one of `leaving` and waits.
@@ -60,6 +64,13 @@ impl State {
     /// The report of a copy can be handled after the copying ends.
     fn copies(&self, strip: u16, received: Instant) -> bool {
         self.copying.contains(&strip) && self.copied.is_none_or(|end| received <= end)
+    }
+
+    /// The recall muted the linked partner of this strip a moment ago.
+    fn follows(&self, strip: u16, received: Instant) -> bool {
+        self.followed
+            .get(&strip)
+            .is_some_and(|at| received.duration_since(*at) < COPIED)
     }
 
     fn by_hand(&self, which: Muted) -> bool {
@@ -178,6 +189,10 @@ impl Presses {
             if state.copies(strip, received) {
                 return;
             }
+            if muted && state.follows(strip, received) {
+                state.shut.insert(strip, received);
+                return;
+            }
             let known = state.open.contains(&strip) || state.reached.contains(&strip);
             if muted && (known || was_open) {
                 state.reported.insert(which);
@@ -205,6 +220,10 @@ impl Presses {
             return;
         }
         state.shut.insert(strip, Instant::now());
+        if state.followed.contains_key(&strip) {
+            // The two halves cannot differ. The recall names this one.
+            return;
+        }
         if state.open.contains(&strip) {
             state.reported.insert(Muted::Strip(strip));
             state.hold(Muted::Strip(strip));
@@ -223,6 +242,12 @@ impl Presses {
             state.reported.remove(&Muted::Strip(strip));
             state.copying.insert(strip);
         }
+    }
+
+    /// The recall mutes the linked partner of this strip now.
+    pub(super) fn follow(&self, strip: u16) {
+        let mut state = self.state.lock().unwrap();
+        state.followed.insert(strip, Instant::now());
     }
 
     /// Whether what the mixer reports of this strip can come from a new link.
