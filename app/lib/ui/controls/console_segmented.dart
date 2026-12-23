@@ -2,10 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
 import '../../palette.dart';
+import '../layout/console_sections.dart';
 import '../text/console_text.dart';
 import 'console_key.dart';
 
-/// Horizontal row of rubber keys that share the width equally; the selected
+/// Horizontal row of flat keys that share the width equally; the selected
 /// key is on. Use for switching between sibling views of one page.
 class ConsoleTabStrip<T> extends StatelessWidget {
   final List<(T, String)> tabs;
@@ -20,17 +21,16 @@ class ConsoleTabStrip<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      spacing: AppDesign.spaceSm,
+    return ConsoleSectionRow(
       children: [
         for (final (value, label) in tabs)
           Expanded(
             child: ConsoleKey(
+              section: true,
               label: label,
               toggle: true,
               on: value == selected,
               tone: ConsoleKeyTone.accent,
-              expand: true,
               onPressed: () {
                 if (value != selected) onSelected(value);
               },
