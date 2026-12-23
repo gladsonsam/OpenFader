@@ -201,13 +201,7 @@ extension MusicianControls on MixerController {
   }
 
   MusicianBinding? _layoutBinding(MusicianTile tile) {
-    if (musicianLayout?.tiles.contains(tile) != true ||
-        tile.actions.any(
-          (step) => !activeLayer.channelKeys.contains(step.strip),
-        ) ||
-        (tile.strip != null && !activeLayer.channelKeys.contains(tile.strip))) {
-      return null;
-    }
+    if (musicianLayout?.tiles.contains(tile) != true) return null;
     return store.musicianBinding(tile);
   }
 
@@ -242,7 +236,7 @@ extension MusicianControls on MixerController {
 
   MixerChannel? targetChannel(MusicianTile tile, double level) {
     final input = store.engine.strips.where((s) => s.key == tile.strip).singleOrNull;
-    if (input == null || !activeLayer.channelKeys.contains(tile.strip)) return null;
+    if (input == null || musicianLayout?.strips.contains(tile.strip) != true) return null;
     return _channel(input, selected: false, levelOverride: level,
         nameOverride: '${musicianStripName(input.key)}, ${musicianMixName(tile.mix)}');
   }
@@ -257,8 +251,7 @@ extension MusicianControls on MixerController {
         owner == musicianTargetsContext &&
         (tile.mix != 'main' || initialMix == musicianMix && store.sendsOnFaders) &&
         activeLayer.id == layer &&
-        identical(layout, musicianLayout) &&
-        activeLayer.channelKeys.contains(tile.strip);
+        identical(layout, musicianLayout);
     if (!current()) return null;
     final move = store.beginMusicianTarget(tile, current);
     return move;

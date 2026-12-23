@@ -33,11 +33,13 @@ A fader follows the mix that is open. To keep it in one mix, tap it, tap **Which
 
 A page can have several screens. Swipe sideways to reach the next one. The dots show where you are.
 
-If the connected mixer does not have something on the page, that piece is left out. It comes back with a mixer that has it.
+If the connected mixer does not have something on the page, that piece is left out and the others keep their place. It comes back with a mixer that has it.
 
 ### Manage pages
 
 In **Pages** you can rename the open page, give it a color, hide it, copy it or delete it. Drag the pages to change their order.
+
+A page belongs to the mixer you built it on. To use it on others, tap **More**, then **Show on every mixer**. A change you make on another mixer stays with that mixer.
 
 To open a page, tap the page button in the top bar, or use **Tools**, then **Pages**.
 

@@ -568,7 +568,7 @@ class MixerController extends ChangeNotifier {
   List<MixerChannel> channelsOf(MixerLayer page) => _spaced(
     _collapseLinked(
       _resolveKeys(
-        page.followsBank ? store.bankKeys(page.id) : page.channelKeys,
+        _pageKeys(page),
       ).where((s) => store.accessTargetAllowed(s.key)).toList(),
     ).map(_channel).toList(),
     page,
@@ -646,7 +646,7 @@ class MixerController extends ChangeNotifier {
     if (layer.followsBank) {
       return store.strips.where((s) => s.key != 'main').toList(growable: false);
     }
-    return _resolveKeys(layer.channelKeys);
+    return _resolveKeys(_pageKeys(layer));
   }
 
   int get muteGroupCount => store.engine.muteGroupCount;
@@ -1786,7 +1786,9 @@ class MixerController extends ChangeNotifier {
   }
 
   List<String> _pageKeys(MixerLayer page) =>
-      page.followsBank ? store.bankKeys(page.id) : page.channelKeys;
+      page.followsBank
+          ? store.bankKeys(page.id)
+          : page.keysFor(store.musicianEndpoint);
 
   /// The channels with a meter that [goTo] can show, in the mixer's order.
   List<MixerChannel> get meterLanes {

@@ -601,8 +601,7 @@ class LayoutEdit {
   /// Channels of the page, including ones the mixer does not show now.
   List<String> get pageKeys => _keysOf(page);
 
-  List<String> _keysOf(MixerLayer page) =>
-      page.followsBank ? _mixer.store.bankKeys(page.id) : page.channelKeys;
+  List<String> _keysOf(MixerLayer page) => _mixer._pageKeys(page);
 
   void _putKeys(List<String> keys) => _putPage(
     page.copyWith(channelKeys: List.unmodifiable(keys), followsBank: false),
@@ -646,6 +645,27 @@ class LayoutEdit {
   void putOnPage(String page, String key) {
     final at = _pageAt(page);
     if (at == null || isOnPage(page, key)) return;
+    final endpoint = _mixer.layerEndpoint;
+    if (at.arrangementFor(endpoint) case final layout?) {
+      final (width, height) = MusicianControl.strip.normal;
+      final piece = isSpace(key)
+          ? null
+          : layout.free(
+              MusicianTile(
+                control: MusicianControl.strip,
+                strip: key,
+                x: 0,
+                y: 0,
+                width: width,
+                height: height,
+              ),
+            );
+      if (piece == null) return;
+      final next = layout.withTiles([...layout.tiles, piece]);
+      return _putPage(
+        at.withArrangement(endpoint!, next).copyWith(channelKeys: next.strips),
+      );
+    }
     final group = isSpace(key) ? [freeSpace(_keysOf(at))] : _withPeer(key);
     _putPage(
       at.copyWith(
