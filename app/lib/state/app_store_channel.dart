@@ -8,6 +8,11 @@ abstract interface class _AppStoreChannelContract {
   void _selectProcessorStrip(int ch);
   set _focusCh(int? value);
   bool get locked;
+
+  /// Whether an answer of the mixer ended the wait for a sent value.
+  bool _observeSent(Map<String, dynamic> frame);
+  bool _pollSent(double now);
+  void _forgetSent();
 }
 
 mixin _AppStoreChannel on _AppStoreContext {
@@ -132,7 +137,8 @@ mixin _AppStoreChannel on _AppStoreContext {
     ];
   }
 
-  Object? _paramValue(String leaf) {
+  /// The strip and field that hold a parameter of the open channel.
+  (int, String)? _paramSlot(String leaf) {
     var field = _providerLeaf(engine, leaf);
     final ch = _canonicalParamChannel(_channel, field);
     if (ch == null) return null;
@@ -142,9 +148,63 @@ mixin _AppStoreChannel on _AppStoreContext {
       if (canonical == null) return null;
       field = canonical;
     }
+    return (ch, field);
+  }
+
+  Object? _paramValue(String leaf) {
+    final slot = _paramSlot(leaf);
+    if (slot == null) return null;
+    final (ch, field) = slot;
     return _linkedMotionValue(ch, field) ??
         ps.optimisticValue(_maps, ch, field);
   }
+
+  // Guarded values are sent once and never count as the value of the mixer
+  // before it says so. Only the control that was moved shows them.
+  final _sentValues =
+      <(int, String), ({SentParam sent, Object? before, double at})>{};
+
+  @override
+  SentParam? sentParam(String leaf) => _sentValues[_paramSlot(leaf)]?.sent;
+
+  void _noteSent(int ch, String field, Object value) {
+    if (value is! num) return;
+    _sentValues[(ch, field)] = (
+      sent: (value: value.toDouble(), metadata: paramMetadata(field)),
+      before: _maps.confirmed[ch]?[field],
+      at: _nowMs(),
+    );
+    notifyListeners();
+  }
+
+  @override
+  bool _observeSent(Map<String, dynamic> frame) {
+    if (_sentValues.isEmpty) return false;
+    final ch = frame['ch'];
+    final waiting = _sentValues.length;
+    switch (frame['type']) {
+      case 'error':
+        _sentValues.removeWhere((slot, _) => ch == null || slot.$1 == ch);
+      case 'param' || 'params':
+        // An older reading can still arrive first.
+        _sentValues.removeWhere((slot, wait) {
+          final now = _maps.confirmed[slot.$1]?[slot.$2];
+          return slot.$1 == ch && now != null && now != wait.before;
+        });
+    }
+    return _sentValues.length != waiting;
+  }
+
+  @override
+  bool _pollSent(double now) {
+    if (_sentValues.isEmpty) return false;
+    final waiting = _sentValues.length;
+    _sentValues.removeWhere((_, wait) => now - wait.at >= ps.confirmTimeoutMs);
+    return _sentValues.length != waiting;
+  }
+
+  @override
+  void _forgetSent() => _sentValues.clear();
 
   @override
   double? paramNum(String leaf) {
@@ -466,6 +526,7 @@ mixin _AppStoreChannel on _AppStoreContext {
       if (scope == null || coerced == scope.observed) return;
       _send(Cmds.paramGuarded(
           ch, desk, coerced, {stage: scope.guard, desk: scope.observed}));
+      _noteSent(ch, desk, coerced);
       return;
     }
     final fields = _linkedEditFields(desk);
@@ -479,6 +540,7 @@ mixin _AppStoreChannel on _AppStoreContext {
       final edit = _linkedEdit(ch, desk, fields);
       if (edit == null || coerced == edit.observed) return;
       _send(Cmds.paramGuarded(ch, desk, coerced, edit.expected));
+      _noteSent(ch, desk, coerced);
       return;
     }
     final expected = desk == 'gain' || desk == 'phantom'
@@ -492,6 +554,7 @@ mixin _AppStoreChannel on _AppStoreContext {
         // One intentional release or confirmation. Never light 48 V or
         // move another strip's gain based on an optimistic local echo.
         _send(Cmds.paramGuarded(ch, desk, coerced, {...expected, desk: observed}));
+        _noteSent(ch, desk, coerced);
         return;
       }
     }

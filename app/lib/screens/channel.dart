@@ -63,6 +63,9 @@ typedef SpectrumSourceView = ({
 });
 typedef SpectrumSourceOption = ({int ch, String key, String label, String name});
 
+/// A value on its way to the mixer, with the range it was set in.
+typedef SentParam = ({double value, Map<String, dynamic>? metadata});
+
 // Implemented by the shell over the engine or a fixture sim.
 abstract class ChannelStore extends ChangeNotifier
     implements ChannelNameStore, ProcessorPresetStore, KeyListenStore {
@@ -90,6 +93,9 @@ abstract class ChannelStore extends ChangeNotifier
   // --- param plane (echo-confirmed reads, caps gating) ---
   double? paramNum(String leaf);
   bool? paramBool(String leaf);
+
+  /// What was sent once, until the mixer answers or does not in time.
+  SentParam? sentParam(String leaf) => null;
   bool supports(String leaf);
   String? localAccessMessage(String leaf) => null;
 
@@ -106,6 +112,10 @@ abstract class ChannelStore extends ChangeNotifier
 
   // --- live feeds (80 ms loop target) ---
   ValueNotifier<double> get levelDb;
+
+  /// [levelDb] where the mixer reads it after the preamp and before the fader,
+  /// so that it answers to the gain. Else null.
+  ValueListenable<double>? get inputLevelDb => null;
   ValueNotifier<List<double>> get spectrum;
   ValueListenable<AudioSpectrumFrame?> get audioSpectrum =>
       const AlwaysStoppedAnimation<AudioSpectrumFrame?>(null);

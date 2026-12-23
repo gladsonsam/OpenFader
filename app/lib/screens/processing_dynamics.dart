@@ -454,7 +454,7 @@ class _AdvancedDynamics extends StatelessWidget {
       }
 
       String readout() {
-        final live = store.paramNum(leaf);
+        final live = store.sentParam(leaf)?.value ?? store.paramNum(leaf);
         return live == null || !live.isFinite ? '–' : format(live);
       }
 
@@ -475,7 +475,8 @@ class _AdvancedDynamics extends StatelessWidget {
               label: label,
               text: readout(),
               trailing: edit?.paired == true ? const _LinkedEditIcon() : null,
-              value: value,
+              value: store.sentParam(leaf)?.value ?? value,
+              sent: store.sentParam(leaf) != null,
               resetValue: numericResetValue(range.first, range.last,
                   nativeDefault: metadata?['default']),
               min: range.first,

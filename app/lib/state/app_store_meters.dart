@@ -685,6 +685,10 @@ mixin _AppStoreMeters on _AppStoreContext {
   ValueNotifier<double> get levelDb => _levelDb;
 
   @override
+  ValueListenable<double>? get inputLevelDb =>
+      engine.metersInput(_channel) ? _levelDb : null;
+
+  @override
   ValueNotifier<List<double>> get spectrum => _spectrum;
 
   @override

@@ -162,6 +162,7 @@ mixin _AppStorePoll on _AppStoreContext {
     _pollFeedbackEq(now);
     _pollGain();
     _pollPresetRecalls(now);
+    if (_pollSent(now)) notifyListeners();
     final expired = ps.sweepPending(_maps.pending, now, ps.confirmTimeoutMs);
     if (expired.isNotEmpty) {
       var refused = false;
@@ -387,6 +388,7 @@ mixin _AppStorePoll on _AppStoreContext {
           _coalescer.clear();
           _maps.confirmed.clear();
           _maps.pending.clear();
+          _forgetSent();
           _presetVerifiedFields.clear();
           _forgetReviewed();
           _confirmedFader.clear();
@@ -446,6 +448,7 @@ mixin _AppStorePoll on _AppStoreContext {
         }
         _receiveAssignmentEvent(e);
         _confirmEcho(e);
+        if (_observeSent(e)) dirty = true;
         if (_observeMixCopy(e)) dirty = true;
         if (frameDirty) _observeGain();
         // A value may change and return in the same poll batch.

@@ -85,6 +85,16 @@ class MixerToolbar extends StatelessWidget {
         MediaQuery.sizeOf(context),
       ).contains(BarItem.solo);
 
+  /// Puts the levels back on the faders, on every page of the mixer.
+  Widget? _leaveGain() =>
+      !controller.gainOnFaders || pageTitle != null || readoutContent != null
+      ? null
+      : ConsoleIconButton(
+          label: 'Leave gain',
+          onPressed: controller.endGain,
+          child: const Icon(Icons.close),
+        );
+
   /// Without the sidebar the bar shows the open page and opens the others.
   static bool _paged(BuildContext context) =>
       MediaQuery.sizeOf(context).width < AppDesign.mixerRailBreakpoint;
@@ -95,8 +105,14 @@ class MixerToolbar extends StatelessWidget {
     Widget pair(Widget a, Widget b) =>
         Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [a, b]);
     final away = pageTitle != null || readoutContent != null;
+    final leave = _leaveGain();
     final page = switch (away ? null : _page(named: true)) {
-      final page? => SizedBox(height: AppDesign.touchTarget, child: page),
+      final page? => SizedBox(
+        height: AppDesign.touchTarget,
+        child: leave == null
+            ? page
+            : Row(children: [Expanded(child: page), leave]),
+      ),
       null => null,
     };
     return Padding(
@@ -129,7 +145,7 @@ class MixerToolbar extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppDesign.spaceSm,
                 ),
-                child: _besideSolo(context, Stack(
+                child: _besideKeys(context, page == null ? leave : null, Stack(
                   fit: StackFit.expand,
                   children: [
                     if (status != null)
@@ -171,16 +187,18 @@ class MixerToolbar extends StatelessWidget {
     );
   }
 
-  /// The key stands in the readout, so that nothing below it moves.
-  Widget _besideSolo(BuildContext context, Widget readout) =>
-      !_soloShows(context)
-      ? readout
-      : Row(
-          children: [
-            Expanded(child: readout),
-            _key(BarItem.solo),
-          ],
-        );
+  /// The keys stand in the readout, so that nothing below it moves.
+  Widget _besideKeys(BuildContext context, Widget? leave, Widget readout) {
+    final keys = [if (_soloShows(context)) _key(BarItem.solo), ?leave];
+    return keys.isEmpty
+        ? readout
+        : Row(
+            children: [
+              Expanded(child: readout),
+              Column(mainAxisAlignment: MainAxisAlignment.center, children: keys),
+            ],
+          );
+  }
 
   /// Two keys and a few words need the whole height, whatever is under them.
   Widget _sideStatus(BuildContext context, BarStatusSource source) =>
@@ -480,6 +498,7 @@ class MixerToolbar extends StatelessWidget {
       },
     );
     if (side) return ConsoleNoticeSlot(child: _side(context));
+    final leave = _leaveGain();
     return MixerBarFrame(
       compact: compact,
       onHome: onHome,
@@ -489,6 +508,7 @@ class MixerToolbar extends StatelessWidget {
           pageTitle == null &&
           _paged(context) &&
           _page() != null,
+      endKey: leave,
       readout: Stack(
         fit: StackFit.expand,
         children: [
@@ -843,11 +863,15 @@ class MixerBarFrame extends StatelessWidget {
     required this.readout,
     required this.actions,
     this.startsWithKey = false,
+    this.endKey,
   });
   final bool compact;
 
   /// The readout begins with a key, which has its own space around the icon.
   final bool startsWithKey;
+
+  /// At the right of the readout, in its frame.
+  final Widget? endKey;
   final VoidCallback? onHome;
   final String homeLabel;
   final Widget readout;
@@ -879,7 +903,7 @@ class MixerBarFrame extends StatelessWidget {
               child: Container(
                 padding: EdgeInsets.only(
                   left: startsWithKey ? 0 : AppDesign.spaceMd,
-                  right: AppDesign.spaceMd,
+                  right: endKey == null ? AppDesign.spaceMd : 0,
                 ),
                 height: AppDesign.touchTarget,
                 decoration: BoxDecoration(
@@ -887,7 +911,15 @@ class MixerBarFrame extends StatelessWidget {
                   borderRadius: AppDesign.radius,
                   border: Border.all(color: palette.line),
                 ),
-                child: readout,
+                child: endKey == null
+                    ? readout
+                    : Row(
+                        children: [
+                          Expanded(child: readout),
+                          // The frame takes a line of the height.
+                          FittedBox(child: endKey),
+                        ],
+                      ),
               ),
             ),
             for (final action in actions) ...[gap, action],

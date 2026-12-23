@@ -1082,6 +1082,7 @@ mixin _AppStoreAccess on _AppStoreContext {
       }
     }
     _maps.pending.clear();
+    _forgetSent();
     _invalidatePresetOperations('Access limits changed. Reopen presets.');
     _libraryGeneration++;
     _interruptAllLibrary('Access limits changed. Reopen the library.');

@@ -942,6 +942,14 @@ class EngineState {
     return true;
   }
 
+  /// Whether the level of a strip is read after its preamp and before its
+  /// fader. False where the mixer does not say so.
+  bool metersInput(int ch) => topology.any((family) {
+    final first = (family['first'] as num?)?.toInt() ?? 0;
+    final count = (family['count'] as num?)?.toInt() ?? 0;
+    return family['input_level'] == true && ch >= first && ch < first + count;
+  });
+
   List<List<int>> stereoPairs = const [];
   bool inputLinkPreview = false;
   List<SetupAction> setupActions = const [];

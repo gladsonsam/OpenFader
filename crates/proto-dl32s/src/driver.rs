@@ -678,6 +678,10 @@ impl MixerDriver for Dl32sDriver {
             family.count
         }
     }
+    /// The input words of the list, see `meter_taps`.
+    fn input_level(&self, family: &openfader_core::StripFamily) -> bool {
+        family.kind == openfader_core::StripKind::In
+    }
     fn poll_meters(&self) -> MeterFrame {
         self.telemetry_poll_meters()
     }

@@ -1040,6 +1040,13 @@ pub trait MixerDriver: Send + Sync {
         family.count
     }
 
+    /// Whether [`MixerDriver::poll_meters`] reads this family after the preamp
+    /// and before the fader, so that its level answers to the gain. Only where
+    /// the source of the meter says so.
+    fn input_level(&self, _family: &StripFamily) -> bool {
+        false
+    }
+
     // ---- snapshot / info ----
     async fn snapshot(&self) -> anyhow::Result<MixerSnapshot> {
         anyhow::bail!("{}: snapshot not supported", self.name())

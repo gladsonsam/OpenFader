@@ -733,7 +733,7 @@ class _InputTab extends StatelessWidget {
               leaf: 'gain',
               label: gainLabel,
               onFocus: onFocus,
-              level: store.levelDb,
+              level: store.inputLevelDb,
             ),
         ],
         if (store.paramApplies('trim'))
@@ -748,7 +748,7 @@ class _InputTab extends StatelessWidget {
                 : 'Trim',
             onFocus: onFocus,
             // Without a gain the level is that of the trim.
-            level: hasGain ? null : store.levelDb,
+            level: hasGain ? null : store.inputLevelDb,
           ),
         if (preampKeys.isNotEmpty)
           Row(
@@ -1253,9 +1253,11 @@ class _InputPreampControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    final metadata = store.paramMetadata(leaf);
+    // The cap stays where it was left until the mixer answers.
+    final sent = store.sentParam(leaf);
+    final metadata = sent?.metadata ?? store.paramMetadata(leaf);
     final range = _inputRange(metadata);
-    final value = store.paramNum(leaf);
+    final value = sent?.value ?? store.paramNum(leaf);
     final unit = metadata?['unit'] as String? ?? '';
     final increment = parameterStep(metadata);
     final scope = leaf == 'gain' ? store.preampScope : null;
@@ -1274,7 +1276,7 @@ class _InputPreampControl extends StatelessWidget {
         !store.capabilitiesReady ||
             value == null ||
             !value.isFinite ||
-            !store.supports(leaf)
+            sent == null && !store.supports(leaf)
         ? '–'
         : readout(value);
     // A guarded edit waits for its readback, so it commits once on release.
@@ -1289,7 +1291,7 @@ class _InputPreampControl extends StatelessWidget {
           label,
           () {
             if (dragged != null) return readout(dragged);
-            final live = store.paramNum(leaf);
+            final live = store.sentParam(leaf)?.value ?? store.paramNum(leaf);
             return live == null ? '–' : readout(live);
           },
           (v) => store.setPreamp(leaf, v),
@@ -1343,6 +1345,7 @@ class _InputPreampControl extends StatelessWidget {
       max: range?.max ?? 1,
       text: text,
       enabled: enabled,
+      sent: sent != null,
       onFocus: enabled ? focusPreamp : null,
       onChanged: release
           ? (v) => focusPreamp(increment?.snap(v) ?? v)

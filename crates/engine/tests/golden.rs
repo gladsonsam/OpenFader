@@ -171,6 +171,7 @@ fn examples() -> Vec<(String, Value)> {
                     strip_keys: vec![],
                     connected: None,
                     metered: None,
+                    input_level: false,
                 }],
                 meter_taps: vec![
                     "in".to_string(),
