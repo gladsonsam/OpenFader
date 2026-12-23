@@ -393,7 +393,7 @@ class _MixerPageState extends State<MixerPage> {
           ? widget.controller.edit.isOnPage(page, slot) && shown != (page: page)
                 ? _Over.itsPage
                 : _Over.page
-          : _global(_panel).contains(now)
+          : _global(_gestures.away).contains(now)
           ? _Over.panel
           : _Over.strips;
       _gestures.page.value = page;
@@ -836,15 +836,25 @@ class _MixerPageState extends State<MixerPage> {
                       (place: sidebarPlace, button: button),
                 ],
               ];
+              // The place of a new button is there before what it does is
+              // chosen, so the strips stay where they are for the next tap.
+              final landing =
+                  editing &&
+                  switch (controller.edit.newButtonPlace) {
+                    pagePlace => true,
+                    sidebarPlace => !sideRail,
+                    _ => false,
+                  };
+              final hasButtons = buttons.isNotEmpty || landing;
               // Height is what a phone on its side has least of.
-              final column = buttons.isNotEmpty && widget.sideToolbar != null;
+              final column = hasButtons && widget.sideToolbar != null;
               final meters = widget.personalMix
                   ? MeterBarPlace.off
                   : layout.meters;
               final meterRow = meters == MeterBarPlace.off
                   ? 0.0
                   : MeterBar.height;
-              final buttonRow = buttons.isNotEmpty && !column
+              final buttonRow = hasButtons && !column
                   ? CustomButtonMetrics.rowHeight
                   : 0.0;
               final barWidth = sideRail
@@ -891,18 +901,20 @@ class _MixerPageState extends State<MixerPage> {
               // window has it over the lower part of the strips instead.
               // Until it is opened, an edit leaves everything in place.
               final panel = editing && !pointing && controller.edit.tab != null;
-              final sidePanel =
-                  panel &&
-                  (constraints.maxWidth >= AppDesign.compactToolbarBreakpoint ||
-                      widget.sideToolbar != null);
+              final wide =
+                  constraints.maxWidth >= AppDesign.compactToolbarBreakpoint ||
+                  widget.sideToolbar != null;
+              final sidePanel = panel && wide;
+              // There its tabs are at the lower edge during the whole edit.
+              final tabs = editing && !pointing && !wide;
               final bottomInset = MediaQuery.paddingOf(context).bottom;
               final bodyHeight =
                   constraints.maxHeight - bottomInset - buttonRow - meterRow;
-              _gestures.zoom = !panel || sidePanel
+              _gestures.zoom = !tabs
                   ? 1
                   : 1 -
                         LayoutPanelMetrics.tabsHeight / bodyHeight -
-                        LayoutPanelMetrics.coverage;
+                        (panel ? LayoutPanelMetrics.coverage : 0);
               final sideWidth = sidePanel
                   ? LayoutPanelMetrics.width +
                         (widget.sideToolbar == null ? 0 : barWidth)
@@ -980,6 +992,13 @@ class _MixerPageState extends State<MixerPage> {
               );
               final order = [for (final ch in channels) ch.key];
               if (editing) {
+                // A channel that was just added is not left out of sight.
+                if (controller.edit.takeAdded() case final added?) {
+                  final index = order.indexOf(added);
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) _stripInView(index, stripWidth, reveal: true);
+                  });
+                }
                 _grid = _StripGrid(
                   width: stripWidth * _gestures.zoom,
                   room: usable,
@@ -1238,6 +1257,13 @@ class _MixerPageState extends State<MixerPage> {
                         toolbarWidth: barWidth,
                         toolbarLeft: layout.railLeft,
                       )
+                    : editing && !pointing && widget.sideToolbar != null
+                    ? LayoutEditColumn(
+                        controller: controller,
+                        toolbar: widget.sideToolbar!,
+                        width: barWidth,
+                        left: layout.railLeft,
+                      )
                     : MixerRail(
                         controller: controller,
                         actions: _bar,
@@ -1257,6 +1283,7 @@ class _MixerPageState extends State<MixerPage> {
                     controller: controller,
                     buttons: buttons,
                     axis: axis,
+                    landing: landing,
                   ),
                 ),
               );
@@ -1329,7 +1356,7 @@ class _MixerPageState extends State<MixerPage> {
                 ),
               );
 
-              Widget withPanel(Widget strips) => !panel || sidePanel
+              Widget withPanel(Widget strips) => !tabs
                   ? strips
                   : Stack(
                       children: [
@@ -1486,7 +1513,7 @@ class _MixerPageState extends State<MixerPage> {
                                                             gestures: _gestures,
                                                             layout: arrangement,
                                                             body: _body,
-                                                            panel: _panel,
+                                                            panel: _gestures.away,
                                                             strip:
                                                                 (
                                                                   ch, {
