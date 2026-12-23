@@ -205,11 +205,20 @@ impl Engine {
                         .allow_direct_edit(StripId(ch), || self.active_drv().topology())?;
                     let mut locks = self.locks.write().unwrap();
                     let now = Instant::now();
-                    if let Some(lock) = locks.get(&ch).filter(|lock| lock.expires_at > now) {
-                        if lock.holder != writer {
-                            return Ok(Some(Self::locked_error(ch, &lock.holder)));
+                    let holder = locks
+                        .get(&ch)
+                        .filter(|lock| lock.expires_at > now)
+                        .map(|lock| lock.holder.as_str());
+                    let full = |policy: &Policy| policy.allow_shared_change().is_ok();
+                    if let Some(holder) = holder.filter(|holder| *holder != writer) {
+                        // Full access takes over from a limited client.
+                        if !full(&client.policy)
+                            || clients.get(holder).is_some_and(|other| full(&other.policy))
+                        {
+                            return Ok(Some(Self::locked_error(ch, holder)));
                         }
-                    } else {
+                    }
+                    if holder != Some(writer) {
                         self.feedback_eq.lock().unwrap().ownership_changed(ch);
                         self.layer_actions.lock().unwrap().ownership_changed(ch);
                         let mut acquisitions = self.lock_acquisitions.write().unwrap();
