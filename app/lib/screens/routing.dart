@@ -2,6 +2,7 @@
 // The store retains provider identity, access and stale-operation guards.
 import 'dart:math' show max, min;
 
+import 'package:flutter/rendering.dart' show BoxHitTestResult, RenderMetaData;
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/console.dart';
@@ -31,16 +32,49 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   double _labelWidth = _leastLabel, _cell = _leastCell;
   double _row = _leastCell, _header = 64;
 
-  void _measure(BuildContext context, double width, int columns) {
+  double _groupLine = 0;
+  int _headerLines = 3;
+  bool _showsSource = true;
+
+  /// Three rows have to be in view. For that the names of the sources lose a
+  /// line first, then the line with the groups goes.
+  void _measure(BuildContext context, Size room, int columns, bool grouped) {
     final text = MediaQuery.textScalerOf(context);
     _labelWidth = max(_leastLabel, text.scale(_leastLabel));
-    // A name with its source, and three lines of a source.
-    _row = max(_leastCell, text.scale(AppDesign.touchTarget));
-    _header = max(64, text.scale(AppDesign.touchTarget) + AppDesign.spaceMd);
     final least = max(_leastCell, text.scale(_leastCell));
-    _cell = ((width - _labelWidth) / columns)
+    _cell = ((room.width - _labelWidth) / columns)
         .clamp(least, max(least, _mostCell))
         .toDouble();
+    final names =
+        text.scale(AppDesign.controlLabel + AppDesign.caption) * 1.3 +
+        AppDesign.spaceXs;
+    _row = max(_leastCell, names);
+    final line = text.scale(AppDesign.minorText) * 1.3;
+    final groups = grouped
+        ? text.scale(AppDesign.caption) * 1.3 + AppDesign.spaceSm
+        : 0.0;
+    for (final (over, lines) in [
+      (groups, 3),
+      (groups, 2),
+      (0.0, 2),
+      (0.0, 1),
+    ]) {
+      _groupLine = over;
+      _headerLines = lines;
+      _header = max(
+        lines == 3 ? 64 : AppDesign.touchTarget,
+        line * lines + AppDesign.spaceSm,
+      );
+      if (room.height >= over + _header + 3 * _row) break;
+    }
+    _row = min(
+      _row,
+      max(
+        AppDesign.touchTarget,
+        (room.height - _groupLine - _header) / 3,
+      ),
+    );
+    _showsSource = _row >= names;
   }
 
   final _matrixKey = GlobalKey();
@@ -783,6 +817,96 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     );
   }
 
+  /// Over the sources of a group. A line parts one without a name from the
+  /// group before it.
+  Widget _sourceHeading(String? title, bool follows) => Padding(
+    padding: EdgeInsets.fromLTRB(
+      AppDesign.spaceMd,
+      follows ? AppDesign.spaceMd : AppDesign.spaceSm,
+      AppDesign.spaceMd,
+      title == null && !follows ? 0 : AppDesign.spaceXs,
+    ),
+    child: title != null
+        ? Semantics(
+            header: true,
+            child: ConsoleText(
+              title,
+              role: ConsoleTextRole.controlLabel,
+              weight: FontWeight.w600,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          )
+        : follows
+        ? const ConsoleSectionLine()
+        : null,
+  );
+
+  Widget _sourceTile(
+    ConsolePalette p,
+    RouteSrcTile tile, {
+    required bool active,
+    required VoidCallback? onTap,
+  }) => MetaData(
+    // For the finger of a drag. The space around a tile counts as well.
+    metaData: tile,
+    behavior: HitTestBehavior.opaque,
+    child: Padding(
+      padding: const EdgeInsets.all(AppDesign.spaceXs),
+      child: Material(
+        animationDuration: Duration.zero,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: AppDesign.actionCorners,
+          side: active
+              ? BorderSide(color: p.accent, width: 2)
+              : tile.current
+              ? BorderSide(color: p.selectedLine, width: p.selectedWidth)
+              : BorderSide(color: p.keyBorder),
+        ),
+        color: tile.current || active ? p.selected : p.keyFill,
+        child: InkWell(
+          onTap: onTap,
+          child: Semantics(
+            label: tile.label,
+            button: true,
+            enabled: onTap != null,
+            selected: tile.current,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(AppDesign.spaceSm),
+                  child: Center(
+                    child: ConsoleFitText(
+                      [tile.label],
+                      wrap: true,
+                      style: AppDesign.text(
+                        size: AppDesign.smallLabel,
+                        weight: FontWeight.w600,
+                        color: p.text,
+                      ),
+                    ),
+                  ),
+                ),
+                if (tile.current)
+                  Positioned(
+                    top: AppDesign.spaceXs,
+                    right: AppDesign.spaceXs,
+                    child: Icon(
+                      Icons.check,
+                      size: AppDesign.spaceMd,
+                      color: p.selectedLine,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
   Future<void> _pickSource(RouteStrip strip) async {
     if (_pickingSource || _confirming) return;
     _pickingSource = true;
@@ -824,25 +948,19 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                         gridKey.currentContext?.findRenderObject()
                             as RenderBox?;
                     if (box == null) return;
-                    final point = box.globalToLocal(global);
-                    final col = (point.dx / (box.size.width / 4)).floor();
-                    // From the place, as only the tiles in view are built.
-                    final row = ((point.dy + scroll.offset) / tileHeight)
-                        .floor();
-                    final i = row * 4 + col;
-                    update(
-                      () => preview =
-                          point.dx >= 0 &&
-                              point.dx < box.size.width &&
-                              point.dy >= 0 &&
-                              point.dy < box.size.height &&
-                              col >= 0 &&
-                              col < 4 &&
-                              i >= 0 &&
-                              i < tiles.length
-                          ? tiles[i]
-                          : null,
-                    );
+                    // What is drawn there, as names stand between the tiles.
+                    final hit = BoxHitTestResult();
+                    box.hitTest(hit, position: box.globalToLocal(global));
+                    RouteSrcTile? under;
+                    for (final entry in hit.path) {
+                      if (entry.target case RenderMetaData(
+                        metaData: final RouteSrcTile tile,
+                      )) {
+                        under = tile;
+                        break;
+                      }
+                    }
+                    update(() => preview = under);
                   }
 
                   return Column(
@@ -966,92 +1084,49 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                   }
                                 }
                               : null,
-                          child: GridView.builder(
+                          child: CustomScrollView(
                             key: gridKey,
                             controller: scroll,
-                            padding: EdgeInsets.zero,
-                            gridDelegate:
-                                SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: 4,
-                                  mainAxisExtent: tileHeight,
+                            slivers: [
+                              for (final (i, group) in _sourceGroups(
+                                store,
+                                tiles,
+                              ).indexed) ...[
+                                SliverToBoxAdapter(
+                                  child: _sourceHeading(group.title, i > 0),
                                 ),
-                            itemCount: tiles.length,
-                            itemBuilder: (context, index) {
-                              final tile = tiles[index];
-                              final active = _sameSource(preview, tile);
-                              return Padding(
-                                // Inside the cell, which counts as a whole.
-                                padding: const EdgeInsets.all(
-                                  AppDesign.spaceXs,
-                                ),
-                                child: Material(
-                                  animationDuration: Duration.zero,
-                                  clipBehavior: Clip.antiAlias,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: AppDesign.actionCorners,
-                                    side: active
-                                        ? BorderSide(
-                                            color: p.accent,
-                                            width: 2,
-                                          )
-                                        : tile.current
-                                        ? BorderSide(
-                                            color: p.selectedLine,
-                                            width: p.selectedWidth,
-                                          )
-                                        : BorderSide(color: p.keyBorder),
+                                SliverPadding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppDesign.spaceSm,
                                   ),
-                                  color: tile.current || active
-                                      ? p.selected
-                                      : p.keyFill,
-                                  child: InkWell(
-                                    onTap: valid && !tile.current
-                                        ? () => Navigator.pop(
-                                            sheetContext,
-                                            tile,
-                                          )
-                                        : null,
-                                    child: Semantics(
-                                      label: tile.label,
-                                      button: true,
-                                      enabled: valid && !tile.current,
-                                      selected: tile.current,
-                                      child: Stack(
-                                        fit: StackFit.expand,
-                                        children: [
-                                          Padding(
-                                            padding: const EdgeInsets.all(
-                                              AppDesign.spaceSm,
-                                            ),
-                                            child: Center(
-                                              child: ConsoleFitText(
-                                                [tile.label],
-                                                wrap: true,
-                                                style: AppDesign.text(
-                                                  size: AppDesign.smallLabel,
-                                                  weight: FontWeight.w600,
-                                                  color: p.text,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                          if (tile.current)
-                                            Positioned(
-                                              top: AppDesign.spaceXs,
-                                              right: AppDesign.spaceXs,
-                                              child: Icon(
-                                                Icons.check,
-                                                size: AppDesign.spaceMd,
-                                                color: p.selectedLine,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
+                                  sliver: SliverGrid.builder(
+                                    gridDelegate:
+                                        SliverGridDelegateWithFixedCrossAxisCount(
+                                          crossAxisCount: 4,
+                                          mainAxisExtent: tileHeight,
+                                        ),
+                                    itemCount: group.tiles.length,
+                                    itemBuilder: (context, index) {
+                                      final tile = group.tiles[index];
+                                      return _sourceTile(
+                                        p,
+                                        tile,
+                                        active: _sameSource(preview, tile),
+                                        onTap: valid && !tile.current
+                                            ? () => Navigator.pop(
+                                                sheetContext,
+                                                tile,
+                                              )
+                                            : null,
+                                      );
+                                    },
                                   ),
                                 ),
-                              );
-                            },
+                              ],
+                              const SliverToBoxAdapter(
+                                child: SizedBox(height: AppDesign.spaceSm),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -1142,6 +1217,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     final p = ConsolePalette.of(context);
     final strips = store.strips;
     final sources = store.allSrcTiles;
+    final groups = _sourceGroups(store, sources);
     final activeStrip = _previewStrip ?? _pickedStrip;
     final activeSource = _previewSource ?? _pickedSource;
     final activeTarget = _previewStrip == null ? _pickedTarget : _previewTarget;
@@ -1159,7 +1235,12 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
               )
             : LayoutBuilder(
                 builder: (context, box) {
-                  _measure(context, box.maxWidth, sources.length);
+                  _measure(
+                    context,
+                    box.biggest,
+                    sources.length,
+                    groups.any((group) => group.title != null),
+                  );
                   return Scrollbar(
                     controller: _matrixScroll,
                     child: SingleChildScrollView(
@@ -1173,6 +1254,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                             p,
                             strips,
                             sources,
+                            groups,
                             box.maxWidth,
                             preview ? activeStrip : null,
                             preview ? activeSource : null,
@@ -1191,6 +1273,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     ConsolePalette p,
     List<RouteStrip> strips,
     List<RouteSrcTile> sources,
+    List<_SourceGroup> groups,
     double width,
     RouteStrip? activeStrip,
     RouteSrcTile? activeSource,
@@ -1209,7 +1292,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
             p,
             SizedBox(
               width: _labelWidth,
-              height: _header,
+              height: _groupLine + _header,
               child: const Padding(
                 padding: EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
                 child: Align(
@@ -1224,32 +1307,46 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
             ),
           ),
           [
-            for (final source in columns)
-              Tooltip(
-                message: source.label,
-                child: _gridCell(
-                  p,
-                  Container(
-                    width: _cell,
-                    height: _header,
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.all(AppDesign.spaceXs),
-                    color: _sameSource(activeSource, source)
-                        ? p.selected
-                        : p.well,
-                    child: Text(
-                      source.label,
-                      textAlign: TextAlign.center,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppDesign.text(
-                        size: AppDesign.minorText,
-                        weight: FontWeight.w600,
-                      ),
+            for (final group in groups)
+              if (_span(group, columns.length) case final span?)
+                Column(
+                  children: [
+                    if (_groupLine > 0) _groupCell(p, group, span),
+                    Row(
+                      children: [
+                      for (final source in columns.sublist(
+                        span.first - _firstColumn,
+                        span.end - _firstColumn,
+                      ))
+                        Tooltip(
+                          message: source.label,
+                          child: _gridCell(
+                            p,
+                            Container(
+                              width: _cell,
+                              height: _header,
+                              alignment: Alignment.center,
+                              padding: const EdgeInsets.all(AppDesign.spaceXs),
+                              color: _sameSource(activeSource, source)
+                                  ? p.selected
+                                  : p.well,
+                              child: Text(
+                                source.label,
+                                textAlign: TextAlign.center,
+                                maxLines: _headerLines,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppDesign.text(
+                                  size: AppDesign.minorText,
+                                  weight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
+                  ],
                 ),
-              ),
           ],
         ),
         Expanded(
@@ -1291,6 +1388,52 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
           ),
         ),
       ],
+    );
+  }
+
+  /// The columns of [group] among those that are built.
+  ({int first, int end})? _span(_SourceGroup group, int count) {
+    final first = max(group.first, _firstColumn);
+    final end = min(group.first + group.tiles.length, _firstColumn + count);
+    return first < end ? (first: first, end: end) : null;
+  }
+
+  /// The name of a group over its columns. It stays in view while they scroll.
+  Widget _groupCell(
+    ConsolePalette p,
+    _SourceGroup group,
+    ({int first, int end}) span,
+  ) {
+    final width = (span.end - span.first) * _cell;
+    return _gridCell(
+      p,
+      Container(
+        width: width,
+        height: _groupLine,
+        color: p.well,
+        child: AnimatedBuilder(
+          animation: _matrixScroll,
+          builder: (context, child) => Padding(
+            padding: EdgeInsets.only(
+              left:
+                  AppDesign.spaceSm +
+                  (_matrixOffset - span.first * _cell).clamp(0.0, width - _cell),
+              right: AppDesign.spaceXs,
+            ),
+            child: child,
+          ),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: ConsoleText(
+              group.title ?? '',
+              role: ConsoleTextRole.caption,
+              tone: ConsoleTextTone.muted,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1437,15 +1580,16 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
-                              ConsoleShrink(
-                                child: ConsoleText(
-                                  strip.sourceDetail,
-                                  role: ConsoleTextRole.caption,
-                                  tone: ConsoleTextTone.muted,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                              if (_showsSource)
+                                ConsoleShrink(
+                                  child: ConsoleText(
+                                    strip.sourceDetail,
+                                    role: ConsoleTextRole.caption,
+                                    tone: ConsoleTextTone.muted,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
-                              ),
                             ],
                           ),
                         ),
@@ -1652,6 +1796,44 @@ class _RouteRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Sources that follow each other under one name.
+class _SourceGroup {
+  /// Null where the only source says it already.
+  final String? title;
+
+  /// Of its first source in the whole list.
+  final int first;
+  final List<RouteSrcTile> tiles;
+  const _SourceGroup(this.title, this.first, this.tiles);
+}
+
+/// The groups the mixer names, in its order. One group alone needs no name.
+List<_SourceGroup> _sourceGroups(
+  RoutingStore store,
+  List<RouteSrcTile> sources,
+) {
+  final groups = <_SourceGroup>[];
+  for (var from = 0; from < sources.length;) {
+    final key = sources[from].group;
+    var end = from + 1;
+    while (end < sources.length && sources[end].group == key) {
+      end++;
+    }
+    final title = store.groupLabel(key);
+    if (end - from == 1 && sources[from].label == title) {
+      if (groups.isNotEmpty && groups.last.title == null) {
+        groups.last.tiles.add(sources[from]);
+      } else {
+        groups.add(_SourceGroup(null, from, [sources[from]]));
+      }
+    } else {
+      groups.add(_SourceGroup(title, from, sources.sublist(from, end)));
+    }
+    from = end;
+  }
+  return groups.length == 1 ? [_SourceGroup(null, 0, sources)] : groups;
 }
 
 bool _sameSource(RouteSrcTile? a, RouteSrcTile b) =>
