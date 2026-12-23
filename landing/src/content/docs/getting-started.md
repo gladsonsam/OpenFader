@@ -40,6 +40,17 @@ The app opens on the Connections screen and starts looking for mixers straight a
 2. Tap **Connect** next to your mixer.
 3. The mixer opens when the connection is ready. If it does not, tap **Open mixer**.
 
+### How are you mixing?
+
+The app asks this the first time you open a mixer.
+
+- **Front of house** starts with a layout for mixing the room.
+- **Monitors** starts with a layout for mixing what the band hears.
+- **Musician** opens one mix, with only the controls for that mix. Pick yours from the list.
+- **Skip** opens the mixer without choosing.
+
+You can change the layout later. See [Edit mixer](/docs/mixing#edit-mixer).
+
 ### Add a mixer by IP address
 
 If your mixer does not show up, use **Connect by address**. The mixer shows its IP address in its own network settings.
@@ -75,6 +86,9 @@ Then connect from the other device:
 
 The browser loads the same OpenFader app and connects to the server's current mixer session.
 If the server has a password, enter it before connecting. With no password set, it connects directly.
+
+New devices start with **View only**, unless you chose **Full access** for them in **Access settings**. To give a device access, tap **Device waiting** on the computer, choose what it can do and tap **Apply**. On a phone or small tablet **Device waiting** is in **Tools**.
+
 Keep the hosting computer running and both devices on the same network. If local discovery is unavailable on your device or network, use the displayed address.
 
 ### Run the same server in Docker
