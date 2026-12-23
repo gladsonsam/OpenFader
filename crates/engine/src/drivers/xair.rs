@@ -38,6 +38,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn is_hardware(&self) -> bool {
         true
     }
+    fn reports_can_get_lost(&self) -> bool {
+        true
+    }
     fn probe_table(&self) -> Option<&'static str> {
         Some("xair")
     }
@@ -81,16 +84,6 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     fn poll_focus_limit(&self, inflight: usize) -> usize {
         inflight.saturating_sub(1).min(1)
-    }
-    fn poll_visible_take(&self, rest: usize) -> usize {
-        rest.min(1)
-    }
-    fn poll_bg_share(&self, inflight: usize, tick: u64, remaining: usize) -> usize {
-        if inflight > 1 || tick.is_multiple_of(inflight.max(2) as u64) {
-            1.min(remaining)
-        } else {
-            0
-        }
     }
     fn prio_always_armed(&self) -> bool {
         true

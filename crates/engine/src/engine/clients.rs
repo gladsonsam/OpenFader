@@ -195,6 +195,9 @@ impl Engine {
                     if let Some(frame) = self.group_mutes_message(generation) {
                         Self::push_to(entry, SharedEvent::new(frame));
                     }
+                    if let Some(event) = self.known_load() {
+                        Self::push_to(entry, SharedEvent::new(event));
+                    }
                 }
                 // Remember the emitted native view so the ticker stays quiet until it
                 // changes. A push landing between the sample above and

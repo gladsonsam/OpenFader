@@ -576,10 +576,14 @@ async fn handle_socket(
                     }
                     let next = outbox.lock().await.take_next(&engine);
                     if let Some((msg, kind)) = next {
-                        tx.send(msg).await?;
+                        // Frames that wait go out together. Over TLS each
+                        // write is a record of its own, which costs a phone
+                        // more time than what is in it.
+                        tx.feed(msg).await?;
                         outbox.lock().await.mark_sent(kind);
                         continue;
                     }
+                    tx.flush().await?;
                     let drained = {
                         let o = outbox.lock().await;
                         o.pump_closed && o.is_empty() && job_rx.is_closed()
