@@ -162,14 +162,18 @@ class _PageWindowShellState extends State<PageWindowShell>
     setState(() {});
   }
 
+  int? _loopMs;
+
   void _tune() {
     final prefs = PrefsService.instance;
     MeterTuning.peakHoldMs = prefs.peakHold * 1000;
     MeterTuning.holdClips = prefs.holdClips;
-    _loop?.cancel();
     final ms = _resting
         ? 1000
         : (1000 / prefs.meterRate).round().clamp(16, 250);
+    if (_loopMs == ms && _loop?.isActive == true) return;
+    _loopMs = ms;
+    _loop?.cancel();
     // The only poll loop of this window.
     _loop = Timer.periodic(Duration(milliseconds: ms), (_) => _tick());
   }
