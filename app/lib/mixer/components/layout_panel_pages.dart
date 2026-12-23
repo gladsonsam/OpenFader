@@ -141,9 +141,14 @@ class _PagesTab extends StatelessWidget {
           value: edit.buildPage,
           child: const Text('Build your own'),
         ),
+      if (edit.canBuild && controller.musicianLayout == null)
+        PopupMenuItem(
+          value: () => edit.buildPage(strips: true),
+          child: const Text('Build from this page'),
+        ),
       PopupMenuItem(
         value: () => edit.addPage(),
-        child: const Text('Empty page'),
+        child: const Text('Row of strips'),
       ),
       PopupMenuItem(value: edit.copyPage, child: const Text('Copy this page')),
       const PopupMenuDivider(),
@@ -530,41 +535,57 @@ class _WindowCorner extends StatelessWidget {
         );
 }
 
-/// Opens another page. True when one was chosen.
+/// Opens another page, or a new one to build. True when one was chosen.
 Future<bool> showMixerPages(
   BuildContext anchor,
   MixerController controller,
-) async =>
-    await showAnchoredPopover<bool>(
-      anchor,
-      (popup) => ListenableBuilder(
-        listenable: controller,
-        builder: (context, _) => _pageList([
-          for (final (:key, :page) in controller.shownPages)
-            _WindowCorner(
-              page.name,
-              onOpen: switch (controller.onOpenWindow) {
-                null => null,
-                final open => () {
-                  open(key);
-                  Navigator.pop(popup, false);
-                },
+) async {
+  var fresh = false;
+  final chosen = await showAnchoredPopover<bool>(
+    anchor,
+    (popup) => ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) => _pageList([
+        for (final (:key, :page) in controller.shownPages)
+          _WindowCorner(
+            page.name,
+            onOpen: switch (controller.onOpenWindow) {
+              null => null,
+              final open => () {
+                open(key);
+                Navigator.pop(popup, false);
               },
-              child: _PageTile(
-                controller,
-                page,
-                flat: true,
-                selected: key == controller.selectionKey,
-                onTap: () {
-                  controller.openPage(key);
-                  Navigator.pop(popup, true);
-                },
-              ),
+            },
+            child: _PageTile(
+              controller,
+              page,
+              flat: true,
+              selected: key == controller.selectionKey,
+              onTap: () {
+                controller.openPage(key);
+                Navigator.pop(popup, true);
+              },
             ),
-        ]),
-      ),
-    ) ??
-    false;
+          ),
+        if (controller.canEditLayout)
+          _Tile(
+            label: 'New page',
+            caption: 'New page',
+            height: _pageTileHeight,
+            flat: true,
+            padding: const EdgeInsets.all(AppDesign.spaceSm),
+            onTap: () {
+              fresh = true;
+              Navigator.pop(popup, true);
+            },
+            child: const Icon(Icons.add, size: AppDesign.space2xl),
+          ),
+      ]),
+    ),
+  );
+  if (fresh && controller.canEditLayout) controller.edit.beginNewPage();
+  return chosen ?? false;
+}
 
 /// Which channels a musician sees in the open mix. A tap shows or hides one.
 Future<void> showMonitorChannels(
@@ -682,12 +703,7 @@ class _BarsTab extends StatelessWidget {
   final LayoutGestures gestures;
   final Map<BarItem, String> unavailable;
   final Set<BarItem> absent;
-  const _BarsTab(
-    this.controller,
-    this.gestures,
-    this.unavailable,
-    this.absent,
-  );
+  const _BarsTab(this.controller, this.gestures, this.unavailable, this.absent);
 
   Future<void> _pin(BuildContext anchor) async {
     final pins = controller.surface.pins;

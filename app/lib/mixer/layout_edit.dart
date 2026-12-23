@@ -826,14 +826,22 @@ class LayoutEdit {
   /// Whether a page can be built from pieces on this mixer now.
   bool get canBuild => _mixer.layerEndpoint != null;
 
-  /// A new page that starts as a copy of what is on screen.
-  void buildPage() {
+  /// Begin with a new, empty page.
+  void beginNewPage() {
+    begin();
+    if (!_active) return;
+    canBuild ? buildPage() : addPage();
+  }
+
+  /// A new page for pieces: empty, or with the strips that are on screen.
+  void buildPage({bool strips = false}) {
     final endpoint = _mixer.layerEndpoint;
     if (endpoint == null) return;
-    final from = _mixer.musicianLayout;
-    if (from != null) return copyPage();
+    final page = strips ? this.page : null;
     final layout = MusicianLayout.fromStrips([
-      for (final channel in _mixer.placed) channel.spacer ? null : channel.key,
+      if (strips)
+        for (final channel in _mixer.placed)
+          channel.spacer ? null : channel.key,
     ]);
     tab = lastTab = EditTab.channels;
     _addPage(
@@ -842,9 +850,9 @@ class LayoutEdit {
         name: _freeName('My page'),
         channelKeys: layout.strips,
         scope: _mixer.mixerScope,
-        strips: page.strips,
-        buttons: page.buttons,
-        color: page.color,
+        strips: page?.strips ?? const {},
+        buttons: page?.buttons ?? const {},
+        color: page?.color,
       ).withArrangement(endpoint, layout),
     );
   }

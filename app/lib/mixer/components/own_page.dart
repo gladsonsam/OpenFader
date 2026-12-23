@@ -100,17 +100,29 @@ class OwnPageState extends State<OwnPage> {
   @override
   void didUpdateWidget(OwnPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_chosen.value case final chosen?
-        when !editing || chosen >= layout.tiles.length) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _chosen.value = null;
-      });
+    if (_chosen.value case final chosen?) {
+      final now = editing ? _follow(chosen, oldWidget.layout) : null;
+      if (now != chosen) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _chosen.value == chosen) _chosen.value = now;
+        });
+      }
     }
     final opened = edit.openPiece;
     if (editing && opened != null && opened < layout.tiles.length) {
       _reveal(layout.tiles[opened].screen);
     }
     _inspect();
+  }
+
+  /// Where the piece [chosen] of [old] is now. Null when it was taken off.
+  int? _follow(int chosen, MusicianLayout old) {
+    final tiles = layout.tiles;
+    if (tiles.length != old.tiles.length && chosen < old.tiles.length) {
+      final at = tiles.indexOf(old.tiles[chosen]);
+      return at < 0 ? null : at;
+    }
+    return chosen < tiles.length ? chosen : null;
   }
 
   @override
@@ -397,6 +409,17 @@ class OwnPageState extends State<OwnPage> {
               controller: controller,
               onEdit: () => edit.begin(EditTab.channels),
               child: ColoredBox(color: p.background),
+            ),
+          if (!editing &&
+              controller.canHoldToEdit &&
+              layout.tiles.every((tile) => _missing(tile) != null))
+            Center(
+              child: ConsoleIconButton(
+                label: 'Add a piece',
+                filled: true,
+                onPressed: () => edit.begin(EditTab.channels),
+                child: const Icon(Icons.add),
+              ),
             ),
           for (final (index, tile) in pieces)
             if (editing || _missing(tile) == null)
