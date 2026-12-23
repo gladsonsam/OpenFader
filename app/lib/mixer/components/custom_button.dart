@@ -144,6 +144,11 @@ class _ButtonNow {
             .where((page) => page.key == action.target)
             .firstOrNull;
         if (page == null) return missing('This page is gone');
+        if (store.sendsOnFaders &&
+            page.key != controller.selectionKey &&
+            !controller.hasContent(page.page)) {
+          return missing('No sends to ${store.masterName}');
+        }
         return _ButtonNow(
           page.page.name,
           on: page.key == controller.selectionKey,

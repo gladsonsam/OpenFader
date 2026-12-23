@@ -469,13 +469,89 @@ class MixerController extends ChangeNotifier {
         store.bank == store.banks.firstOrNull?.key;
   }
 
-  /// The pages to choose from. A hidden one is there while it is open.
+  /// The pages to choose from. A hidden one is there while it is open, and one
+  /// without a channel for the open mix is not.
   List<({String key, MixerLayer page})> get shownPages {
     final open = selectionKey;
+    final all = !store.sendsOnFaders || edit.active;
     return [
       for (final entry in pages)
-        if (!entry.page.hidden || entry.key == open) entry,
+        if (entry.key == open ||
+            !entry.page.hidden && (all || hasContent(entry.page)))
+          entry,
     ];
+  }
+
+  /// Whether [page] has something to show in the open mix.
+  bool hasContent(MixerLayer page) {
+    final layout = page.builtIn
+        ? null
+        : page.arrangementFor(store.musicianEndpoint);
+    if (layout != null) return layout.tiles.any(hasPiece);
+    final keys = _pageKeys(page).toSet();
+    return store.engine.strips.any(
+      (strip) =>
+          keys.contains(strip.key) &&
+          strip.key != 'main' &&
+          store.isMixerStripVisible(strip) &&
+          store.accessTargetAllowed(strip.key),
+    );
+  }
+
+  /// The page that was left for one with channels for the open mix.
+  ({String scope, String from, String to})? _beforeMix;
+  String? _followedMix;
+
+  /// A mix opens on a page with channels that send to it. The main mix goes
+  /// back to the page before, unless another one was opened since.
+  void _followMix() {
+    if (!_pagesReady ||
+        store.lastKnown ||
+        edit.active ||
+        _spill != null ||
+        _restoringSelection ||
+        _restoredSelectionToken == null ||
+        _followedMix == store.selectedMixId) {
+      return;
+    }
+    if (!store.sendsOnFaders) {
+      _followedMix = store.selectedMixId;
+      final before = _beforeMix;
+      _beforeMix = null;
+      if (before != null &&
+          before.scope == mixerScope &&
+          before.to == selectionKey &&
+          pages.any((entry) => entry.key == before.from)) {
+        _showPage(before.from);
+      }
+      return;
+    }
+    final open = selectionKey;
+    if (!hasContent(activeLayer)) {
+      final next = pages
+          .where((entry) => !entry.page.hidden && hasContent(entry.page))
+          .firstOrNull;
+      // The sends may not be known yet.
+      if (next == null) return;
+      final before = _beforeMix;
+      _beforeMix = (
+        scope: mixerScope,
+        from: before != null && before.scope == mixerScope && before.to == open
+            ? before.from
+            : open,
+        to: next.key,
+      );
+      _followedMix = store.selectedMixId;
+      _showPage(next.key);
+      return;
+    }
+    _followedMix = store.selectedMixId;
+  }
+
+  /// Without opening a channel, which could close what is on screen.
+  void _showPage(String key) {
+    unawaited(_rememberSelection(key));
+    if (!key.startsWith(_layerSelectionPrefix)) store.setBank(key);
   }
 
   /// [strips] with the empty places of [page] between them.
@@ -1156,6 +1232,7 @@ class MixerController extends ChangeNotifier {
     }
     _maybeRestoreSelection();
     _sanitizeSelection();
+    _followMix();
     _followSolo();
     _alignPageSelection();
     _notifySelection();
@@ -1927,7 +2004,11 @@ class MixerController extends ChangeNotifier {
     if (edit.active) return;
     final strip = store.engine.strips.where((s) => s.ch == channel).firstOrNull;
     if (strip == null ||
-        !following && !store.accessTargetAllowed(strip.key)) {
+        !following && !store.accessTargetAllowed(strip.key) ||
+        // It has no strip on any page of this mix.
+        store.sendsOnFaders &&
+            store.engine.hasConnector(strip.ch) &&
+            !store.isMixerStripVisible(strip)) {
       return;
     }
     bool shown() => _viewMembers.any((s) => s.key == strip.key);
