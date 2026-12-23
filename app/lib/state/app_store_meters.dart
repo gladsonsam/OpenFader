@@ -422,7 +422,10 @@ mixin _AppStoreMeters on _AppStoreContext {
       return false;
     }
     final settings = rtaSettings;
-    return settings.isNotEmpty && settings.every(_accessDestinationAllowed);
+    // A provider without shared settings still lets a client pick the source.
+    return settings.isEmpty
+        ? accessFamilyAllowed(AccessFamily.masterDsp)
+        : settings.every(_accessDestinationAllowed);
   }
 
   @override

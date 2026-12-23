@@ -116,7 +116,7 @@ impl Default for Telemetry {
 }
 
 impl Telemetry {
-    fn current(&self) -> u64 {
+    pub(crate) fn current(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }
 
@@ -636,8 +636,8 @@ fn ingest_meter_message(
             state.automix = decode_m16_automix(blob).map(|db| (at, db));
         }
         // Subscribed nothing else; an unexpected id is ignored, never
-        // guessed at (m6 selected-channel taps and m15 RTA stay
-        // unavailable: no documented strip/selector map).
+        // guessed at (the m6 selected-channel taps have no
+        // documented strip map; `rta` reads m15).
         _ => return None,
     }
     drop(state);

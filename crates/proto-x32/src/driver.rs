@@ -355,6 +355,15 @@ impl MixerDriver for X32Driver {
     async fn subscribe_meters(&self) -> anyhow::Result<broadcast::Receiver<MeterFrame>> {
         self.telemetry_subscribe().await
     }
+    fn poll_spectrum(&self) -> Vec<openfader_core::AudioSpectrum> {
+        self.rta_frames()
+    }
+    async fn set_spectrum_target(&self, owner: &str, strip: Option<StripId>) -> anyhow::Result<()> {
+        let follow = openfader_core::rta::SpectrumAction::Follow;
+        self.select_spectrum(owner, strip, follow, Box::new(|| true))
+            .await
+            .map(drop)
+    }
     async fn refresh_streams(&self) -> anyhow::Result<()> {
         self.telemetry_refresh().await
     }

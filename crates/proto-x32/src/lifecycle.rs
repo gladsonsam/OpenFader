@@ -143,6 +143,7 @@ impl X32Driver {
         let facts = models::facts(&model)
             .with_context(|| openfader_core::unsupported_model(models::FAMILY, &model))?;
         // A refused mixer must not end the session that is in use.
+        self.stop_rta().await;
         self.link.write().unwrap().take();
         *self.last_control.lock().unwrap() = None;
         let info = MixerInfo {
@@ -266,6 +267,7 @@ impl X32Driver {
                 }
             }
         });
+        let (analyzer, mixer) = (session.clone(), info.addr.clone());
         *self.link.write().unwrap() = Some(Link {
             session: session.clone(),
             info,
@@ -297,6 +299,7 @@ impl X32Driver {
         // Fresh epoch before any subscriber task can store: no sample
         // ever survives a session change.
         self.telemetry_reset();
+        self.start_rta(analyzer, mixer);
         *self.last_control.lock().unwrap() = Some(Instant::now());
         // Control pushes ride the /xremote keepalive running in the
         // session. Meter streams are NOT renewed by /xremote (nor by
@@ -307,6 +310,7 @@ impl X32Driver {
 
     pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
+        self.stop_rta().await;
         self.link.write().unwrap().take();
         *self.last_control.lock().unwrap() = None;
         // New epoch + cleared caches: late in-flight blobs cannot
