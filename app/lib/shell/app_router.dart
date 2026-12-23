@@ -70,6 +70,7 @@ import '../screens/join_dialog.dart';
 import '../core/join_host.dart' show StripsAsked;
 import '../screens/join_host.dart';
 import '../screens/meters.dart';
+import '../screens/monitor.dart';
 import '../screens/start.dart';
 import '../screens/personal_mix.dart';
 import 'personal_mix_store.dart';
@@ -91,6 +92,7 @@ import 'routing_store.dart';
 import 'scenes_store.dart';
 import 'layout_file_store.dart';
 import 'settings_store.dart';
+import 'monitor_store.dart';
 import 'button_targets.dart';
 import 'fx_store.dart';
 import 'join_host_store.dart';
@@ -114,6 +116,7 @@ enum AppTab {
   mixer('Mixer'),
   recorder('Recorder'),
   meters('Meters'),
+  monitor('Monitor'),
   channel('Channel'),
   scenes('Scenes'),
   fx('FX'),
@@ -222,6 +225,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final ShellRoutingStore _routing;
   late final ShellScenesStore _scenes;
   late final ShellSettingsStore _settings;
+  late final ShellMonitorStore _monitor;
   late final ShellFxStore _fx;
   late final ShellDebugStore _debug;
   late final ShellConsoleControlsStore _consoleControls;
@@ -332,6 +336,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _routing = ShellRoutingStore(widget.store);
     _scenes = ShellScenesStore(widget.store);
     _settings = ShellSettingsStore(widget.store);
+    _monitor = ShellMonitorStore(widget.store, _settings);
     _fx = ShellFxStore(widget.store);
     _mixer = MixerController(
       widget.store,
@@ -601,6 +606,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     AppTab.mixer,
     AppTab.recorder,
     AppTab.meters,
+    AppTab.monitor,
     AppTab.channel,
     AppTab.scenes,
     AppTab.fx,
@@ -1031,7 +1037,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     widget.store.monitorVisibilityChanged(state == AppLifecycleState.resumed);
     widget.store.gainVisibilityChanged(state == AppLifecycleState.resumed);
     if (state != AppLifecycleState.resumed) {
-      _settings.cancelTalkback();
+      // A window that only lost the focus keeps a latched talkback.
+      state == AppLifecycleState.inactive
+          ? _settings.cancelTalkback()
+          : _settings.letGoTalkback();
       _mixer.midi.release();
       _scenes.suspendRecall();
     }
@@ -1174,6 +1183,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       unawaited(_tellQuiet());
       await widget.store.pollMeters();
       _settings.pollTalkback();
+      _monitor.poll();
       _fx.syncMeters();
       if (mounted && !_showStart) {
         unawaited(_mixer.midi.tick());
@@ -1230,6 +1240,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _conn.dispose();
     _routing.dispose();
     _scenes.dispose();
+    _monitor.dispose();
     _settings.dispose();
     _fx.dispose();
     _debug.dispose();
@@ -2167,6 +2178,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _navigateMixer(MixerDestination destination) =>
       _go(switch (destination) {
         MixerDestination.meters => AppTab.meters,
+        MixerDestination.monitor => AppTab.monitor,
         MixerDestination.channel => AppTab.channel,
         MixerDestination.scenes => AppTab.scenes,
         MixerDestination.fx => AppTab.fx,
@@ -2265,6 +2277,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           AppTab.channel,
           AppTab.fx,
           AppTab.meters,
+          AppTab.monitor,
           AppTab.routing,
           AppTab.names,
         }.contains(tab);
@@ -2410,6 +2423,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           children: [
             PendingFeedbackEqButton(store: store.feedbackEq),
             MidiStatusButton(_mixer),
+            if (_monitor.offered) OscillatorStopKey(_monitor),
           ],
         ),
         compact: compact,
@@ -2445,7 +2459,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   /// Keys for what this mixer does not have. Kept while the mixer is away, so
   /// no key moves.
-  Set<BarItem> _absent = const {BarItem.talkback};
+  Set<BarItem> _absent = const {BarItem.talkback, BarItem.monitor};
 
   Set<BarItem> _absentKeys() {
     final engine = widget.store.engine;
@@ -2458,6 +2472,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (_talkback == null &&
           (!loading || _absent.contains(BarItem.talkback)))
         BarItem.talkback,
+      if (!_monitor.offered && (!loading || _absent.contains(BarItem.monitor)))
+        BarItem.monitor,
       if (!hasMixTools(_mixer)) BarItem.mixTools,
     };
   }
@@ -2492,6 +2508,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           for (final item in const [
             BarItem.effects,
             BarItem.meters,
+            BarItem.monitor,
             BarItem.routing,
             BarItem.names,
             BarItem.channels,
@@ -2647,6 +2664,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onClose: () => _go(AppTab.mixer),
         openChannel: _openMeter(),
       ),
+      AppTab.monitor => MonitorPage(store: _monitor),
       AppTab.names => ChannelNamesPage(
         key: ValueKey((store.engine.driver, store.connectionEpoch)),
         store: store,

@@ -38,6 +38,7 @@ part 'linked_members.dart';
 
 enum MixerDestination {
   meters,
+  monitor,
   channel,
   scenes,
   fx,

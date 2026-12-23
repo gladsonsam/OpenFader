@@ -90,7 +90,7 @@ class TalkbackGestureController {
       _press = null;
       _owned = null;
       _error =
-          'Talkback connection changed. OFF cannot be guaranteed; no reconnect write will be replayed.';
+          'Connection lost. Talkback may still be on.';
       _notify();
     } else if (!_busy &&
         owned != null &&
@@ -99,7 +99,7 @@ class TalkbackGestureController {
       _press?.cancelled = true;
       _press = null;
       _error =
-          'Talkback changed or became unavailable. Ownership released; the current mixer state was preserved.';
+          'Talkback was changed on the mixer.';
       _notify();
     }
   }
@@ -130,7 +130,7 @@ class TalkbackGestureController {
       press.stop = true;
       _owned = null;
       _error =
-          'Talkback disconnected during the gesture; result uncertain. No reconnect replay.';
+          'Connection lost. Talkback may still be on.';
       _notify();
       return;
     }
@@ -148,7 +148,7 @@ class TalkbackGestureController {
           unawaited(_disable(press.initial, press.session));
         }
       } else {
-        _error = 'Talkback changed before the tap completed; no toggle sent.';
+        _error = 'Talkback changed. Try again.';
       }
     } else {
       press.stop = press.mode == TalkbackModePreference.momentary || !shortTap;
@@ -179,13 +179,20 @@ class TalkbackGestureController {
     _notify();
   }
 
+  /// Leaving the page or the app: also ends a latched talkback of ours.
+  void letGo() {
+    cancel();
+    _activation?.stop = true;
+    if (!_busy && _owned != null) unawaited(_stopOwned(_ownedSession!));
+  }
+
   Future<DestinationEditResult> _send(
       DestinationControlVm row, double value) async {
     try {
       return await write(row, value);
-    } catch (failure) {
+    } catch (_) {
       return DestinationEditResult(
-          'Talkback transport failure: $failure. Result uncertain.');
+          'Talkback could not be switched. Check the mixer.');
     }
   }
 
@@ -202,7 +209,7 @@ class TalkbackGestureController {
       if (identical(_press, press)) _press = null;
       _owned = null;
       _error =
-          'Talkback connection changed during ON. OFF cannot be guaranteed; no reconnect replay.';
+          'Connection lost. Talkback may still be on.';
     } else if (result.error != null ||
         receipt == null ||
         receipt.target != press.initial.target ||
@@ -216,7 +223,7 @@ class TalkbackGestureController {
       if (identical(_press, press)) _press = null;
       _owned = null;
       _error = result.error ??
-          'Talkback ON ownership could not be independently confirmed. Current mixer state preserved; result uncertain.';
+          'Talkback may be on. Check the mixer.';
     } else {
       _owned = receipt;
       _ownedSession = press.session;
@@ -233,7 +240,7 @@ class TalkbackGestureController {
         !_matches(owned)) {
       _owned = null;
       _error =
-          'Talkback ownership or connection changed. No automatic OFF sent; result uncertain.';
+          'Talkback may still be on. Check the mixer.';
       _notify();
       return;
     }
@@ -245,7 +252,7 @@ class TalkbackGestureController {
     if (_busy) return;
     if (capturedSession != session() || !_matches(captured)) {
       _owned = null;
-      _error = 'Talkback changed before OFF; no write sent.';
+      _error = 'Talkback may still be on. Check the mixer.';
       _notify();
       return;
     }
@@ -267,7 +274,7 @@ class TalkbackGestureController {
         receipt.value != 0 ||
         !_matches(receipt)) {
       _error = result.error ??
-          'Talkback OFF was not independently confirmed; result uncertain. No reconnect replay.';
+          'Talkback may still be on. Check the mixer.';
     }
     _notify();
   }

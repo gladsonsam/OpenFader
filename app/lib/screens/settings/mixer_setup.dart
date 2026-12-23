@@ -11,7 +11,7 @@ String _mixerSetupGroup(DestinationControlVm head) => switch (head.surface) {
   'clock_rate' => 'Clock',
   'midi_setup' => 'MIDI',
   'mute_behavior' => 'Mute behavior',
-  _ => head.talkbackGesture ? head.destinationName : 'Automix',
+  _ => 'Automix',
 };
 
 class _MixerSetupDetail extends StatelessWidget {
@@ -28,17 +28,11 @@ class _MixerSetupDetail extends StatelessWidget {
     if (controls.isEmpty && lanBlock != null) {
       return _Note(lanBlock);
     }
-    // Put the live gesture first, keeping its settings with the same target.
     final groups = <(String, String), List<DestinationControlVm>>{};
-    for (final control in [
-      ...controls.where((c) => c.talkbackGesture),
-      ...controls.where((c) => !c.talkbackGesture),
-    ]) {
+    for (final control in controls) {
       final key = (
         control.surface,
-        control.surface == 'global' || control.talkbackGesture
-            ? control.target
-            : '',
+        control.surface == 'global' ? control.target : '',
       );
       (groups[key] ??= []).add(control);
     }
@@ -96,30 +90,11 @@ class _MixerSetupDetail extends StatelessWidget {
   }) {
     final head = group.first;
     final title = _mixerSetupGroup(head);
-    final routes = group
-        .where(
-          (c) =>
-              head.talkbackGesture &&
-              !c.talkbackGesture &&
-              !c.readOnly &&
-              c.label.startsWith('Assign ') &&
-              _binary(c),
-        )
-        .toList();
     return _Section(
       first: first,
       title: title,
       children: [
-        for (final control in group)
-          if (control.talkbackGesture)
-            _TalkbackSurface(
-              key: ValueKey((control.target, control.id)),
-              store: store,
-              control: control,
-            )
-          else if (!routes.contains(control))
-            _row(context, control, title),
-        if (routes.isNotEmpty) _routes(context, routes),
+        for (final control in group) _row(context, control, title),
       ],
     );
   }
@@ -145,62 +120,6 @@ class _MixerSetupDetail extends StatelessWidget {
     if (error != null && context.mounted) {
       InlineFeedbackScope.show(context, error);
     }
-  }
-
-  Widget _routes(BuildContext context, List<DestinationControlVm> routes) {
-    final p = ConsolePalette.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: AppDesign.spaceMd,
-            vertical: AppDesign.spaceSm,
-          ),
-          child: ConsoleText('Send to', role: ConsoleTextRole.controlLabel),
-        ),
-        ColoredBox(color: p.line, child: const SizedBox(height: 1)),
-        LayoutBuilder(
-          builder: (context, box) => ConsoleSectionGrid(
-            columns:
-                (box.maxWidth /
-                        MediaQuery.textScalerOf(context)
-                            .scale(AppDesign.inlineLabelWidth))
-                    .floor()
-                    .clamp(1, routes.length),
-            height: ConsoleSectionRow.heightOf(context),
-            children: [for (final route in routes) _routeKey(context, route)],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _routeKey(BuildContext context, DestinationControlVm route) {
-    final on = route.valueLabel == 'On';
-    final known = route.authority == 'verified' && route.valueLabel != null;
-    return ConsoleKey(
-      section: true,
-      horizontalPadding: AppDesign.spaceXs,
-      label: route.label.substring('Assign '.length),
-      semanticLabel: '${route.destinationName}, ${route.label}',
-      toggle: known,
-      on: known && on,
-      icon: !known
-          ? Icons.help_outline
-          : on
-          ? Icons.check
-          : null,
-      unavailableReason: 'Check mixer access and connection.',
-      onPressed: known && store.mixerSetupControlIsCurrent(route)
-          ? () => _apply(
-              context,
-              route,
-              route.choices.firstWhere((c) => c.value != route.value).value,
-              store.controlAccessEpoch,
-            )
-          : null,
-    );
   }
 
   Widget _row(

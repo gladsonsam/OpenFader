@@ -12,11 +12,21 @@ typedef Talkback = ({
   Listenable changes,
 });
 
-/// Talks while it is held or from tap to tap, as chosen in the settings.
+/// Talks while it is held or from tap to tap, as chosen on the monitor page.
 class TalkbackKey extends StatefulWidget {
   final Talkback talkback;
   final Widget Function(BuildContext context, bool on) builder;
-  const TalkbackKey({super.key, required this.talkback, required this.builder});
+
+  /// Instead of the mode from the preferences.
+  final TalkbackModePreference? mode;
+  final String name;
+  const TalkbackKey({
+    super.key,
+    required this.talkback,
+    this.mode,
+    this.name = 'Talkback',
+    required this.builder,
+  });
 
   @override
   State<TalkbackKey> createState() => _TalkbackKeyState();
@@ -29,7 +39,8 @@ class _TalkbackKeyState extends State<TalkbackKey> {
   String? _error;
 
   TalkbackGestureController get _gesture => widget.talkback.gesture;
-  TalkbackModePreference get _mode => PrefsService.instance.talkbackMode;
+  TalkbackModePreference get _mode =>
+      widget.mode ?? PrefsService.instance.talkbackMode;
 
   @override
   void initState() {
@@ -112,13 +123,13 @@ class _TalkbackKeyState extends State<TalkbackKey> {
     return Semantics(
       button: true,
       toggled: on,
-      label: 'Talkback',
+      label: widget.name,
       onTap: () {
         if (_ready) _gesture.tap(_mode);
       },
       excludeSemantics: true,
       child: Tooltip(
-        message: 'Talkback',
+        message: widget.name,
         triggerMode: TooltipTriggerMode.manual,
         child: RawGestureDetector(
           behavior: HitTestBehavior.opaque,

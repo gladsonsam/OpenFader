@@ -229,6 +229,7 @@ class _PageWindowShellState extends State<PageWindowShell>
       },
       absent: {
         BarItem.talkback,
+        BarItem.monitor,
         // What the mixer does not have, as in the main window.
         if (known && engine.fx.isEmpty && engine.fxSlotCount == 0)
           BarItem.effects,

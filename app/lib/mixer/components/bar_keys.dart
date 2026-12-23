@@ -138,6 +138,7 @@ class BarItemIcon extends StatelessWidget {
         BarItem.effects || BarItem.tools => Icons.apps,
         BarItem.settings => Icons.settings_outlined,
         BarItem.meters => Icons.bar_chart,
+        BarItem.monitor => Icons.headphones,
         BarItem.scenes => Icons.bookmarks_outlined,
         BarItem.routing => Icons.alt_route,
         BarItem.recorder => Icons.fiber_manual_record,
@@ -240,6 +241,7 @@ class BarKey extends StatelessWidget {
             BarItem.settings => go(MixerDestination.settings),
             BarItem.tools => actions.onOpenTools,
             BarItem.meters => go(MixerDestination.meters),
+            BarItem.monitor => go(MixerDestination.monitor),
             BarItem.scenes => go(MixerDestination.scenes),
             BarItem.routing => go(MixerDestination.routing),
             BarItem.recorder => actions.onRecorder,
@@ -297,7 +299,7 @@ class BarKey extends StatelessWidget {
           color: soloed
               ? p.soloInk
               : on
-              ? p.readable(p.mute)
+              ? p.accent
               : p.text,
         ),
         onTap: tap,
@@ -310,11 +312,7 @@ class BarKey extends StatelessWidget {
         onPressed: tap,
         unavailableReason: reason,
         on: soloed || open || on,
-        tone: solo
-            ? ConsoleKeyTone.solo
-            : on
-            ? ConsoleKeyTone.mute
-            : ConsoleKeyTone.accent,
+        tone: solo ? ConsoleKeyTone.solo : ConsoleKeyTone.accent,
         foreground: reason != null && !solo ? p.mutedText : null,
         size: ConsoleDensity.of(context).largeTargets
             ? ConsoleKeySize.regular
@@ -329,7 +327,7 @@ class BarKey extends StatelessWidget {
       soloed
           ? p.soloInk
           : on
-          ? p.readable(p.mute)
+          ? p.accent
           : null,
       on,
     );
