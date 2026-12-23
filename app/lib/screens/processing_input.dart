@@ -417,7 +417,7 @@ class _InputTab extends StatelessWidget {
     final preampReasons = {
       if (store.paramApplies('gain')) ?gainReason,
       if (store.paramApplies('phantom')) ?phantomReason,
-      if (reading) 'Reading the preamp',
+      if (reading && store.paramApplies('gain')) 'Reading the preamp',
     };
     final trimLabel = store.paramMetadata('trim')?['label'];
     final pair = preampScope?.gainPair;
