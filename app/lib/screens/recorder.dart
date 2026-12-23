@@ -75,6 +75,9 @@ abstract class RecorderStore extends ChangeNotifier {
   Future<bool> quitHost();
   Future<bool> refreshDevices();
   Future<Map<String, dynamic>> inspectTake(String takeId);
+
+  /// The extrema between two frames. `channels` holds a [Float32List] for each
+  /// one, with the lowest and highest value of each step in turn.
   Future<Map<String, dynamic>> waveform(
     String takeId,
     int start,

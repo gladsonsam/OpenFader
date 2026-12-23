@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart'
     show kIsWeb, debugPrint, Listenable, ValueNotifier;
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import '../core/plain_error.dart';
 import '../core/recorder_error.dart';
 import '../boot/desktop_host.dart';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import '../screens/recorder.dart';
 import '../core/remote_access.dart';
@@ -724,15 +726,44 @@ class ShellRecorderStore extends RecorderStore {
       'take_id': takeId,
       'start_frame': start,
       'end_frame': end,
-      'buckets': buckets
+      'buckets': buckets,
+      'packed': true
     });
     if (result['error'] != null) throw StateError('${result['error']}');
     if (_waveformCache.length >= 8) {
       _waveformCache.remove(_waveformCache.keys.first);
     }
     // A live interval can gain more published PCM bins on the next shell poll.
+    result['channels'] = _peaks(result['channels']);
     if (result['complete'] != false) _waveformCache[key] = result;
     return result;
+  }
+
+  /// The lowest and highest of each step in turn, one list for each channel. A
+  /// recorder computer of an older version sends them as numbers.
+  static List<Float32List> _peaks(Object? channels) => [
+        if (channels is List)
+          for (final channel in channels)
+            if (channel is String)
+              _unpack(base64Decode(channel))
+            else if (channel is List)
+              Float32List.fromList([
+                for (final pair in channel)
+                  if (pair is List && pair.length == 2)
+                    for (final value in pair)
+                      value is num ? value.toDouble() : 0,
+              ])
+            else
+              Float32List(0),
+      ];
+
+  static Float32List _unpack(Uint8List bytes) {
+    final data = ByteData.sublistView(bytes);
+    final peaks = Float32List(bytes.length ~/ 4 * 2);
+    for (var i = 0; i < peaks.length; i++) {
+      peaks[i] = data.getInt16(i * 2, Endian.little) / 32767;
+    }
+    return peaks;
   }
 
   @override
