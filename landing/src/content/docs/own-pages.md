@@ -9,17 +9,20 @@ A page of your own holds only what you need. Put strips, faders, meters, EQ grap
 
 ## Build a page
 
-1. Tap **Tools**, then **Edit layout**. You can also hold an empty place on the mixer.
-2. Open **Pages** and tap **New page**, then **Build your own**. The new page starts with the channels that are on the screen.
-3. Open **Add**. Choose **Strip**, **Fader**, **Meter**, **EQ**, **Group** or **Button** at the top.
-4. Tap a channel to add it, or drag it to its place.
-5. Tap **Done** to keep the page. **Cancel** leaves everything as it was.
+1. Tap the page button in the top bar, or **Tools**, then **Pages**.
+2. Tap **New page**.
+3. Tap a channel to add it, or drag it to its place. Tap it again to take it off.
+4. Tap **Done** to keep the page. **Cancel** leaves everything as it was.
+
+For something other than strips, choose **Fader**, **Meter**, **EQ**, **Group** or **Button** above the channels.
+
+To start with the strips that are on the screen, open **Pages** in the layout editor, tap **New page**, then **Build from this page**.
 
 The controls on the page do nothing while you edit, so you cannot change the mix by accident.
 
 ### Change a piece
 
-On the mixer, hold a meter, an EQ graph or the name of a fader or group to start editing at that piece.
+To change a page later, tap **Tools**, then **Edit layout**, or hold an empty place on the mixer. Hold a meter, an EQ graph or the name of a fader or group to start editing at that piece.
 
 - **Move it:** drag it. With a finger, hold it for a moment first. A swipe sideways goes to the next screen.
 - **Resize it:** tap it, then drag one of the two round handles.
@@ -30,11 +33,13 @@ A fader follows the mix that is open. To keep it in one mix, tap it, tap **Which
 
 A page can have several screens. Swipe sideways to reach the next one. The dots show where you are.
 
-If the connected mixer does not have something on the page, that piece is left out. It comes back with a mixer that has it.
+If the connected mixer does not have something on the page, that piece is left out and the others keep their place. It comes back with a mixer that has it.
 
 ### Manage pages
 
 In **Pages** you can rename the open page, give it a color, hide it, copy it or delete it. Drag the pages to change their order.
+
+A page belongs to the mixer you built it on. To use it on others, tap **More**, then **Show on every mixer**. A change you make on another mixer stays with that mixer.
 
 To open a page, tap the page button in the top bar, or use **Tools**, then **Pages**.
 

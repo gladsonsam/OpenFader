@@ -8,6 +8,7 @@ typedef PieceDrop = ({
 
 /// What can be put on a page built from pieces: first the kind, then what it
 /// is for. A tap puts it at the first free place, a drag where it is dropped.
+/// A tap on a channel that is there takes it off again.
 class _PiecesTab extends StatefulWidget {
   final MixerController controller;
   final LayoutGestures gestures;
@@ -80,11 +81,16 @@ class _PiecesTabState extends State<_PiecesTab> {
         ),
       );
 
+  List<MusicianTile> get _here => controller.musicianLayout?.tiles ?? const [];
+
   Widget _channels(MusicianControl kind) {
     final here = {
-      for (final tile in controller.musicianLayout?.tiles ?? const [])
-        if (tile.control == kind) tile.strip,
+      for (final tile in _here)
+        if (tile.control == kind) ?tile.strip: tile,
     };
+    final meters = _here
+        .where((tile) => tile.control == MusicianControl.meters)
+        .firstOrNull;
     final options = [
       for (final channel in controller.pageOptions)
         if (controller.hasPiece(_new(kind, strip: channel.key))) channel,
@@ -96,10 +102,13 @@ class _PiecesTabState extends State<_PiecesTab> {
           _source(
             _new(MusicianControl.meters),
             (add) => _Tile(
-              label: 'Add the meters of all channels',
+              label:
+                  '${meters == null ? 'Add' : 'Remove'} '
+                  'the meters of all channels',
               caption: 'All channels',
               height: AppDesign.controlHeight + AppDesign.spaceLg,
-              onTap: add,
+              selected: meters != null,
+              onTap: meters == null ? add : () => edit.putPiece(meters, null),
               child: const SizedBox(
                 width: AppDesign.touchTarget * 2,
                 height: AppDesign.spaceXl,
@@ -118,17 +127,20 @@ class _PiecesTabState extends State<_PiecesTab> {
               least: _least,
               children: [
                 for (final channel in channels)
-                  _source(
-                    _new(kind, strip: channel.key),
-                    (add) => _ChannelTile(
+                  _source(_new(kind, strip: channel.key), (add) {
+                    final there = here[channel.key];
+                    return _ChannelTile(
                       channel,
                       label:
-                          'Add ${channel.name} ${kind.label.toLowerCase()}'
-                          '${here.contains(channel.key) ? ', on this page' : ''}',
-                      icon: here.contains(channel.key) ? Icons.check : null,
-                      onTap: add,
-                    ),
-                  ),
+                          '${there == null ? 'Add' : 'Remove'} '
+                          '${channel.name} ${kind.label.toLowerCase()}',
+                      icon: there == null ? null : Icons.check,
+                      selected: there != null,
+                      onTap: there == null
+                          ? add
+                          : () => edit.putPiece(there, null),
+                    );
+                  }),
               ],
             ),
           ],
@@ -199,26 +211,41 @@ class _PiecesTabState extends State<_PiecesTab> {
     );
   }
 
-  Widget _button(ButtonAction action, {Color? foot}) => _source(
-    // The ID is new for each one that is added.
-    _new(
-      MusicianControl.button,
-      button: CustomButton(CustomButton.newId(), [action]),
-    ),
-    (add) => _Tile(
-      label: 'Add ${buttonActionLabel(action)}',
-      caption: action.kind == ButtonKind.muteGroup && action.name.length < 3
-          ? 'Group ${action.name}'
-          : action.name,
-      height: AppDesign.controlHeight + AppDesign.spaceLg,
-      foot: foot,
-      onTap: add,
-      child: Icon(
-        buttonActionIcon(controller, action),
-        size: AppDesign.iconSize,
+  Widget _button(ButtonAction action, {Color? foot}) {
+    final there = _here
+        .where(
+          (tile) => switch (tile.button?.actions) {
+            [final only] =>
+              only.kind == action.kind &&
+                  only.target == action.target &&
+                  only.to == action.to,
+            _ => false,
+          },
+        )
+        .lastOrNull;
+    return _source(
+      // The ID is new for each one that is added.
+      _new(
+        MusicianControl.button,
+        button: CustomButton(CustomButton.newId(), [action]),
       ),
-    ),
-  );
+      (add) => _Tile(
+        label:
+            '${there == null ? 'Add' : 'Remove'} ${buttonActionLabel(action)}',
+        caption: action.kind == ButtonKind.muteGroup && action.name.length < 3
+            ? 'Group ${action.name}'
+            : action.name,
+        height: AppDesign.controlHeight + AppDesign.spaceLg,
+        foot: foot,
+        selected: there != null,
+        onTap: there == null ? add : () => edit.putPiece(there, null),
+        child: Icon(
+          there == null ? buttonActionIcon(controller, action) : Icons.check,
+          size: AppDesign.iconSize,
+        ),
+      ),
+    );
+  }
 
   Future<void> _levels() async {
     final piece = await editPieceButton(context, controller, null);

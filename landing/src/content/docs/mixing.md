@@ -65,7 +65,7 @@ To make one:
 
 1. Tap **Tools**, then **Edit layout**. You can also hold an empty place on the mixer.
 2. Open **Pages** and tap **New page**.
-3. Choose **Empty page**, **Copy this page**, or a template: **Vocals**, **Drums**, **Band** or **Stream**. Templates pick channels by name. **Build your own** is for a page you put together piece by piece. See [Your own pages](/docs/own-pages).
+3. Choose **Row of strips**, **Copy this page**, or a template: **Vocals**, **Drums**, **Band** or **Stream**. Templates pick channels by name. **Build your own** is for a page you put together piece by piece. See [Your own pages](/docs/own-pages).
 4. Open **Channels**. Tap a channel to show or hide it, or drag it to its place.
 5. Tap **Done**.
 

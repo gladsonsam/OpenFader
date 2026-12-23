@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show listEquals, mapEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 
 import '../engine.dart' show EngineState, Strip;
 import 'custom_buttons.dart';
@@ -171,9 +171,24 @@ class MixerLayer {
     return parts.length < 3 ? null : '${parts[0]}:${parts[1]}';
   }
 
-  /// Controls arranged for this mixer, or shared for its model.
-  MusicianLayout? arrangementFor(String? endpoint) =>
-      arrangements[endpoint] ?? arrangements[_modelOf(endpoint)];
+  /// Controls arranged for this mixer, or shared for its model. Another mixer
+  /// starts with those of the one the page was built on, and gets its own with
+  /// the first change there.
+  MusicianLayout? arrangementFor(String? endpoint) => endpoint == null
+      ? null
+      : arrangements[endpoint] ??
+            arrangements[_modelOf(endpoint)] ??
+            // An earlier version could arrange only some channels of a page.
+            arrangements.values
+                .where(
+                  (layout) =>
+                      setEquals(layout.strips.toSet(), channelKeys.toSet()),
+                )
+                .lastOrNull;
+
+  /// The channels this page shows on a mixer, unless it follows a bank.
+  List<String> keysFor(String? endpoint) =>
+      arrangementFor(endpoint)?.strips ?? channelKeys;
 
   MixerLayer withArrangement(String endpoint, MusicianLayout? layout) {
     final next = {...arrangements};

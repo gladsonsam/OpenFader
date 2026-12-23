@@ -160,8 +160,8 @@ class _TargetFaderState extends State<MusicianTargetFader> {
             border: Border.all(color: level?.pending == true ? p.bus : p.panelLine),
           ),
           child: Padding(
-            padding: const EdgeInsets.all(4),
-            child: Column(
+            padding: const EdgeInsets.all(AppDesign.spaceXs),
+            child: LayoutBuilder(builder: (context, box) => Column(
               children: [
                 HoldToEdit(
                   controller: controller,
@@ -206,6 +206,8 @@ class _TargetFaderState extends State<MusicianTargetFader> {
                           ),
                   ),
                 ),
+                // The travel comes first.
+                if (box.maxHeight >= AppDesign.touchTarget * 4)
                 SizedBox(
                   height: 16,
                   child: FittedBox(
@@ -223,7 +225,7 @@ class _TargetFaderState extends State<MusicianTargetFader> {
                   ),
                 ),
               ],
-            ),
+            )),
           ),
         );
       },

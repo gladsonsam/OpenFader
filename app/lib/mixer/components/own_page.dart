@@ -100,17 +100,37 @@ class OwnPageState extends State<OwnPage> {
   @override
   void didUpdateWidget(OwnPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_chosen.value case final chosen?
-        when !editing || chosen >= layout.tiles.length) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _chosen.value = null;
-      });
+    if (_chosen.value case final chosen?) {
+      final now = editing ? _follow(chosen, oldWidget.layout) : null;
+      if (now != chosen) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _chosen.value == chosen) _chosen.value = now;
+        });
+      }
+    }
+    if (editing && !gestures.dragging && layout != oldWidget.layout) {
+      // Undo can change a screen that is out of sight.
+      final now = layout.tiles, old = oldWidget.layout.tiles;
+      final changed =
+          now.where((tile) => !old.contains(tile)).firstOrNull ??
+          old.where((tile) => !now.contains(tile)).firstOrNull;
+      if (changed != null) _reveal(changed.screen);
     }
     final opened = edit.openPiece;
     if (editing && opened != null && opened < layout.tiles.length) {
       _reveal(layout.tiles[opened].screen);
     }
     _inspect();
+  }
+
+  /// Where the piece [chosen] of [old] is now. Null when it was taken off.
+  int? _follow(int chosen, MusicianLayout old) {
+    final tiles = layout.tiles;
+    if (tiles.length != old.tiles.length && chosen < old.tiles.length) {
+      final at = tiles.indexOf(old.tiles[chosen]);
+      return at < 0 ? null : at;
+    }
+    return chosen < tiles.length ? chosen : null;
   }
 
   @override
@@ -398,12 +418,25 @@ class OwnPageState extends State<OwnPage> {
               onEdit: () => edit.begin(EditTab.channels),
               child: ColoredBox(color: p.background),
             ),
+          if (!editing &&
+              controller.canHoldToEdit &&
+              layout.tiles.every((tile) => _missing(tile) != null))
+            Center(
+              child: ConsoleIconButton(
+                label: 'Add a piece',
+                filled: true,
+                onPressed: () => edit.begin(EditTab.channels),
+                child: const Icon(Icons.add),
+              ),
+            ),
           for (final (index, tile) in pieces)
             if (editing || _missing(tile) == null)
               Positioned.fromRect(
                 key: ValueKey(index),
                 rect: _rect(tile, size),
-                child: editing ? _held(index, tile) : _live(tile),
+                child: editing
+                    ? _held(index, tile)
+                    : _live(tile, _rect(tile, size).height),
               ),
           if (editing) _handles(size, pieces),
         ],
@@ -446,7 +479,7 @@ class OwnPageState extends State<OwnPage> {
         : _names = _PageNames(rooms);
   }
 
-  Widget _live(MusicianTile tile) {
+  Widget _live(MusicianTile tile, double height) {
     final channel = tile.strip == null
         ? null
         : controller.pieceStrip(tile.strip!);
@@ -471,7 +504,8 @@ class OwnPageState extends State<OwnPage> {
     if (tile.control == MusicianControl.group) {
       return IgnorePointer(ignoring: edit.pointing, child: piece);
     }
-    if (channel == null || tile.control == MusicianControl.strip) return piece;
+    final strip = tile.control == MusicianControl.strip;
+    if (channel == null || strip && height >= _shortStrip) return piece;
     if (edit.pointing) {
       return Stack(
         fit: StackFit.expand,
@@ -486,7 +520,7 @@ class OwnPageState extends State<OwnPage> {
         ],
       );
     }
-    if (tile.control == MusicianControl.fader &&
+    if ((strip || tile.control == MusicianControl.fader) &&
         controller.choice.active &&
         (controller.choice.asked || controller.choice.canChoose(channel))) {
       return ChoiceOverlay(

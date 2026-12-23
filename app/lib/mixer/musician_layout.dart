@@ -37,6 +37,13 @@ enum MusicianControl {
     required this.normal,
   });
 
+  /// How small one can be made. [least] is what a saved page may have.
+  (int, int) get smallest => switch (this) {
+    meters => (6, 3),
+    eq => (3, 5),
+    _ => least,
+  };
+
   bool get ofMix => this == level || this == mute || this == shortcut;
 
   /// Shows one channel.
@@ -189,8 +196,8 @@ class MusicianTile {
 
   /// The same place with another kind of control, as large as that needs.
   MusicianTile withControl(MusicianControl control, {String mix = ''}) {
-    final width = math.max(this.width, control.least.$1);
-    final height = math.max(this.height, control.least.$2);
+    final width = math.max(this.width, control.smallest.$1);
+    final height = math.max(this.height, control.smallest.$2);
     return MusicianTile(
       control: control,
       mix: mix,

@@ -294,6 +294,12 @@ class LayoutEdit {
   void _apply(MixerSetup next, {String? page}) {
     if (!_active || holding && !_trying) return;
     final from = _mixer.selectionKey;
+    // Undo never has a step that changes nothing. A drag checks at its end.
+    if (!_trying &&
+        (page ?? from) == from &&
+        next.encode() == _setup.encode()) {
+      return;
+    }
     final held = _held;
     final before = (held?.states ?? _states).take((held?.at ?? _at) + 1);
     final states = [...before, (setup: next, from: from, page: page ?? from)];
@@ -601,8 +607,7 @@ class LayoutEdit {
   /// Channels of the page, including ones the mixer does not show now.
   List<String> get pageKeys => _keysOf(page);
 
-  List<String> _keysOf(MixerLayer page) =>
-      page.followsBank ? _mixer.store.bankKeys(page.id) : page.channelKeys;
+  List<String> _keysOf(MixerLayer page) => _mixer._pageKeys(page);
 
   void _putKeys(List<String> keys) => _putPage(
     page.copyWith(channelKeys: List.unmodifiable(keys), followsBank: false),
@@ -646,6 +651,27 @@ class LayoutEdit {
   void putOnPage(String page, String key) {
     final at = _pageAt(page);
     if (at == null || isOnPage(page, key)) return;
+    final endpoint = _mixer.layerEndpoint;
+    if (at.arrangementFor(endpoint) case final layout?) {
+      final (width, height) = MusicianControl.strip.normal;
+      final piece = isSpace(key)
+          ? null
+          : layout.free(
+              MusicianTile(
+                control: MusicianControl.strip,
+                strip: key,
+                x: 0,
+                y: 0,
+                width: width,
+                height: height,
+              ),
+            );
+      if (piece == null) return;
+      final next = layout.withTiles([...layout.tiles, piece]);
+      return _putPage(
+        at.withArrangement(endpoint!, next).copyWith(channelKeys: next.strips),
+      );
+    }
     final group = isSpace(key) ? [freeSpace(_keysOf(at))] : _withPeer(key);
     _putPage(
       at.copyWith(
@@ -826,14 +852,22 @@ class LayoutEdit {
   /// Whether a page can be built from pieces on this mixer now.
   bool get canBuild => _mixer.layerEndpoint != null;
 
-  /// A new page that starts as a copy of what is on screen.
-  void buildPage() {
+  /// Begin with a new, empty page.
+  void beginNewPage() {
+    begin();
+    if (!_active) return;
+    canBuild ? buildPage() : addPage();
+  }
+
+  /// A new page for pieces: empty, or with the strips that are on screen.
+  void buildPage({bool strips = false}) {
     final endpoint = _mixer.layerEndpoint;
     if (endpoint == null) return;
-    final from = _mixer.musicianLayout;
-    if (from != null) return copyPage();
+    final page = strips ? this.page : null;
     final layout = MusicianLayout.fromStrips([
-      for (final channel in _mixer.placed) channel.spacer ? null : channel.key,
+      if (strips)
+        for (final channel in _mixer.placed)
+          channel.spacer ? null : channel.key,
     ]);
     tab = lastTab = EditTab.channels;
     _addPage(
@@ -842,9 +876,9 @@ class LayoutEdit {
         name: _freeName('My page'),
         channelKeys: layout.strips,
         scope: _mixer.mixerScope,
-        strips: page.strips,
-        buttons: page.buttons,
-        color: page.color,
+        strips: page?.strips ?? const {},
+        buttons: page?.buttons ?? const {},
+        color: page?.color,
       ).withArrangement(endpoint, layout),
     );
   }
@@ -859,19 +893,22 @@ class LayoutEdit {
     );
   }
 
-  /// Change one piece, or take it off the page without a [next].
-  void putPiece(MusicianTile piece, MusicianTile? next) {
+  /// Change one piece, or take it off the page without a [next]. False when
+  /// there is no room for it.
+  bool putPiece(MusicianTile piece, MusicianTile? next) {
     final layout = _mixer.musicianLayout;
     final index = layout?.tiles.indexOf(piece) ?? -1;
-    if (layout == null || index < 0) return;
+    if (layout == null || index < 0) return true;
     if (next == null) {
-      return putPieces(layout.withTiles([...layout.tiles]..removeAt(index)));
+      putPieces(layout.withTiles([...layout.tiles]..removeAt(index)));
+      return true;
     }
     // One that grew can need another place.
     final at = layout.fits(next, replacing: index)
         ? next
         : layout.near(next, replacing: index);
     if (at != null) putPieces(layout.replace(index, at));
+    return at != null;
   }
 
   /// Put a new piece at the first free place from the screen [from]. Null when
@@ -1067,7 +1104,8 @@ class LayoutEdit {
     }
     if (_pieceAt(place) case final piece?) {
       final button = next.firstOrNull;
-      return putPiece(piece, button == null ? null : piece.withButton(button));
+      putPiece(piece, button == null ? null : piece.withButton(button));
+      return;
     }
     final page = this.page;
     final buttons = {...page.buttons, place.strip: next}
