@@ -26,6 +26,8 @@ import 'piece_button.dart';
 part 'layout_panel_strips.dart';
 part 'layout_panel_bars.dart';
 part 'layout_panel_buttons.dart';
+part 'layout_panel_channels.dart';
+part 'layout_panel_monitor.dart';
 part 'layout_panel_pages.dart';
 part 'layout_panel_pieces.dart';
 
