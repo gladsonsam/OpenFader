@@ -12,6 +12,7 @@ import '../../settings/prefs.dart';
 import '../../ui/console.dart';
 import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
+import '../page_fit.dart';
 import '../page_layout.dart';
 import '../surface_layout.dart';
 import 'button_face.dart';
@@ -32,6 +33,7 @@ import 'piece_face.dart';
 import 'processing.dart';
 import 'toggle.dart';
 
+part 'own_page_frame.dart';
 part 'own_page_piece.dart';
 part 'own_page_edit.dart';
 part 'own_page_edit_widgets.dart';
@@ -77,7 +79,7 @@ class OwnPageState extends State<OwnPage> {
   LayoutEdit get edit => controller.edit;
 
   /// The pieces can be moved and changed.
-  bool get editing => edit.active && !edit.pointing;
+  bool get editing => edit.active && !edit.pointing && !edit.looking;
 
   late PageController _pages;
   final _pager = GlobalKey();
@@ -87,6 +89,9 @@ class OwnPageState extends State<OwnPage> {
   final _chosen = ValueNotifier<int?>(null);
   int _shown = 0;
   Object? _inspected;
+
+  /// The size an edit draws in a frame, or null.
+  PageSize? _framed;
 
   /// Turns to the next screen while a piece is held at the edge.
   Timer? _flip;
@@ -136,7 +141,8 @@ class OwnPageState extends State<OwnPage> {
 
   /// The page changes as a whole with the size of the window and with an edit.
   late Object _form;
-  Object get _formNow => (controller.pageFit, edit.active);
+  Object get _formNow =>
+      (controller.pageFit, edit.active, edit.active ? edit.size : null);
 
   /// The piece that was first in view on [old] stays in view. Every piece has
   /// the same place in the list of both.
@@ -349,22 +355,36 @@ class OwnPageState extends State<OwnPage> {
     expand: true,
     builder: (context) => LayoutBuilder(
       builder: (context, box) {
+        if (edit.looking) return _LookedAt(this);
         final screens = math.max(1, layout.screens);
         // An edit has an empty screen at the end, in sight if there is room.
         final count = editing
             ? math.min(screens + 1, PageLayout.maxScreens)
             : screens;
-        final room = math.max(1, box.maxWidth ~/ _least(context));
-        _show(math.min(room, editing && edit.tab != null ? count : screens));
+        final frame = edit.framed ? _Frame(edit.size, box.biggest) : null;
+        _framed = frame?.size;
+        final room =
+            frame?.room ?? math.max(1, box.maxWidth ~/ _least(context));
+        _show(
+          math.min(
+            room,
+            (frame != null || editing && edit.tab != null) ? count : screens,
+          ),
+        );
         final more = count > _shown;
         WidgetsBinding.instance.addPostFrameCallback((_) => _settled());
         return Column(
           children: [
+            if (frame != null) _SizeTitle(edit),
             Expanded(
-              child: Center(
+              child: Align(
+                alignment: frame == null ? Alignment.center : Alignment.topLeft,
                 child: SizedBox(
                   key: _pager,
-                  width: math.min(box.maxWidth, _most * _shown),
+                  width: frame == null
+                      ? math.min(box.maxWidth, _most * _shown)
+                      : frame.screen.width * _shown,
+                  height: frame?.screen.height,
                   child: _screens(count),
                 ),
               ),
@@ -380,15 +400,28 @@ class OwnPageState extends State<OwnPage> {
     final editing = this.editing;
     _fitButtons();
     // The same for every finger on a fader, so that builds no piece again.
-    final screens = SliverChildBuilderDelegate(
-      (context, screen) => LayoutBuilder(
+    final screens = SliverChildBuilderDelegate((context, screen) {
+      final view = LayoutBuilder(
         builder: (context, box) => StripNames(
           fit: _namesFor(box.maxWidth),
           child: _screen(context, screen, box.biggest),
         ),
-      ),
-      childCount: count,
-    );
+      );
+      final framed = _framed;
+      return framed == null
+          ? view
+          : CustomPaint(
+              painter: _FramePainter(
+                framed,
+                screen,
+                ConsolePalette.of(context),
+              ),
+              child: Padding(
+                padding: _Frame.inset(framed, screen),
+                child: view,
+              ),
+            );
+    }, childCount: count);
     return ScrollConfiguration(
       behavior: const MaterialScrollBehavior().copyWith(
         scrollbars: false,

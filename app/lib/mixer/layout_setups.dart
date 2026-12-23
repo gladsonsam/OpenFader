@@ -72,7 +72,8 @@ class OwnLayouts {
 
   String encode() => jsonEncode({'now': now, 'before': before});
 
-  static OwnLayouts decode(String? raw, String scope) {
+  /// [sizes] is what [MixerSetup.encodeSizes] kept.
+  static OwnLayouts decode(String? raw, String scope, String? sizes) {
     Object? data;
     try {
       data = jsonDecode(raw ?? 'null');
@@ -80,7 +81,18 @@ class OwnLayouts {
       data = null;
     }
     if (data is! Map) return const OwnLayouts(null, null);
-    final now = OwnLayout._read(data['now']);
+    final read = OwnLayout._read(data['now']);
+    final now = read == null
+        ? null
+        : OwnLayout(
+            read.setup,
+            LayoutFile(
+              read.file.setup.withSizes(sizes),
+              appearance: read.file.appearance,
+              accent: read.file.accent,
+            ),
+            setups: read.setups,
+          );
     return OwnLayouts(
       now,
       OwnLayout._read(data['before']),

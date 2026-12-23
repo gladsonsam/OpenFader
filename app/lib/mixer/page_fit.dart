@@ -44,7 +44,10 @@ class PageFit {
 
   final PageSize size;
   final int touch, fader, strip;
-  const PageFit._(this.size, this.touch, this.fader, this.strip);
+
+  /// How much larger than usual everything is.
+  final double larger;
+  const PageFit._(this.size, this.touch, this.fader, this.strip, this.larger);
 
   /// [height] is what the page has in the window, and [target] the smallest
   /// control to touch. Larger text and targets make the pieces higher.
@@ -54,9 +57,34 @@ class PageFit {
     required double target,
     required double text,
   }) {
+    return PageFit._of(
+      size,
+      height,
+      math.max(1.0, target / AppDesign.touchTarget) * text.clamp(1.0, 2.0),
+    );
+  }
+
+  /// A usual window of [size], to arrange a page for it on another one.
+  PageFit on(PageSize size) => size == this.size
+      ? this
+      : PageFit._of(size, screenOf(size).height, larger);
+
+  /// One screen of a page on a usual window of [size].
+  static Size screenOf(PageSize size) => switch (size) {
+    PageSize.computer => const Size(357, 724),
+    PageSize.phone => const Size(320, 792),
+    PageSize.side => const Size(333, 384),
+  };
+
+  /// How many screens are beside each other there.
+  static int across(PageSize size) => switch (size) {
+    PageSize.computer => 3,
+    PageSize.phone => 1,
+    PageSize.side => 2,
+  };
+
+  factory PageFit._of(PageSize size, double height, double larger) {
     final row = math.max(1.0, height) / PageLayout.rows;
-    final larger =
-        math.max(1.0, target / AppDesign.touchTarget) * text.clamp(1.0, 2.0);
     // A piece that is higher than the window alone is as high as the window.
     int rows(double least) => (least / row).ceil().clamp(1, PageLayout.rows);
     return PageFit._(
@@ -64,6 +92,7 @@ class PageFit {
       rows(AppDesign.touchTarget * larger),
       rows(_fader * larger),
       rows((_fader + AppDesign.touchTarget) * larger),
+      larger,
     );
   }
 
@@ -81,13 +110,19 @@ class PageFit {
       ? fader
       : touch;
 
+  /// What [page] shows here: as someone arranged it, else by itself.
+  PageLayout show(PageLayout page) => switch (page.sizes[size]) {
+    final tiles? => PageLayout(tiles, main: page.main),
+    null => arrange(page),
+  };
+
   /// [page] as it is arranged where nobody arranged it by hand. The page is
   /// made on a wide window. On a phone a screen stays as it is while each of
   /// its pieces is high enough. Else they go to screens of their own in the
   /// order they are read, faders at full height. Every piece keeps its place
   /// in the list.
   PageLayout arrange(PageLayout page) {
-    if (size == PageSize.computer) return page;
+    if (size == PageSize.computer || size == page.madeOn) return page;
     final next = <PagePiece?>[...page.tiles];
     var moved = 0, any = false;
     for (var screen = 0; screen < page.screens; screen++) {
@@ -122,17 +157,18 @@ class PageFit {
     // A page that is full to the last screen stays as it was made.
     return !any || page.screens + moved > PageLayout.maxScreens
         ? page
-        : page.withTiles(next.nonNulls);
+        : PageLayout(next.nonNulls, main: page.main);
   }
 
   @override
   bool operator ==(Object other) =>
       other is PageFit &&
       other.size == size &&
+      other.larger == larger &&
       other.touch == touch &&
       other.fader == fader &&
       other.strip == strip;
 
   @override
-  int get hashCode => Object.hash(size, touch, fader, strip);
+  int get hashCode => Object.hash(size, touch, fader, strip, larger);
 }
