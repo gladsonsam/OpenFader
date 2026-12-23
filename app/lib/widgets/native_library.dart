@@ -732,8 +732,9 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                   child: Row(children: [
                     const SizedBox(width: AppDesign.spaceMd),
                     Icon(Icons.storage_rounded,
-                        color: issue ? palette.amber : palette.accent, size: 21),
-                    const SizedBox(width: 12),
+                        color: issue ? palette.amber : palette.accent,
+                        size: AppDesign.iconSize),
+                    const SizedBox(width: AppDesign.spaceMd),
                     Expanded(
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -752,20 +753,21 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                                         color: issue ? palette.amber : palette.mutedText))),
                         ])),
                     if (hasSlots || hasBanks)
-                      Icon(Icons.chevron_right, color: palette.mutedText, size: 20),
+                      Icon(Icons.chevron_right,
+                          color: palette.mutedText, size: AppDesign.iconSize),
                   ]))))),
       if (view != null || issue)
         ConsoleIconButton(label: 'Snapshot details', onPressed: () => _details(context), child: Icon(issue ? Icons.warning_amber_rounded : Icons.info_outline,
-                size: 20, color: issue ? palette.amber : palette.mutedText)),
+                size: AppDesign.iconSize, color: issue ? palette.amber : palette.mutedText)),
       if (view != null && _actions(context, view).isNotEmpty)
         Builder(
           builder: (anchor) => ConsoleIconButton(
             label: 'Snapshot actions',
             onPressed: busy ? null : () => _more(anchor, view),
-            child: const Icon(Icons.more_horiz, size: 22),
+            child: const Icon(Icons.more_horiz, size: AppDesign.iconSize),
           ),
         ),
-      ConsoleIconButton(label: busy ? 'Cancel waiting' : 'Refresh snapshots', onPressed: busy ? store.cancelNativeAction : () => _load(context), child: Icon(busy ? Icons.close : Icons.refresh, size: 22)),
+      ConsoleIconButton(label: busy ? 'Cancel waiting' : 'Refresh snapshots', onPressed: busy ? store.cancelNativeAction : () => _load(context), child: Icon(busy ? Icons.close : Icons.refresh, size: AppDesign.iconSize)),
     ]);
   }
 
@@ -797,10 +799,12 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
     VoidCallback direct(String op) =>
         () => store.nativeAction({'op': op}, store.nativeContext);
     return [
-      if (view.supports('store'))
+      if (writable && view.supports('store'))
         (
-          label: 'Save snapshot',
-          run: writable && view.slots.length < view.capacity
+          label: view.slots.length < view.capacity
+              ? 'Save snapshot'
+              : 'Save snapshot · no free place',
+          run: view.slots.length < view.capacity
               ? () => _confirm(
                   context,
                   {'op': 'store'},
@@ -809,23 +813,18 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                 )
               : null,
         ),
-      if (view.supports('capture'))
-        (
-          label: 'Save snapshot',
-          run: writable ? () => _capture(context) : null,
-        ),
-      if (view.banks.isEmpty)
+      if (writable && view.supports('capture'))
+        (label: 'Save snapshot', run: () => _capture(context)),
+      if (writable && view.supports('recall') && view.banks.isEmpty)
         if (view.guard['default_slot'] case final Object slot)
           (
             label: 'Recall Default',
-            run: writable && view.supports('recall')
-                ? () => _confirm(
-                    context,
-                    {'op': 'recall', 'slot': slot},
-                    'Recall Default?',
-                    'This resets the mixer to its default snapshot. Levels, routing and processing can change, also on channels in safe.',
-                  )
-                : null,
+            run: () => _confirm(
+              context,
+              {'op': 'recall', 'slot': slot},
+              'Recall Default?',
+              'This resets the mixer to its default snapshot. Levels, routing and processing can change, also on channels in safe.',
+            ),
           ),
       if (view.supports('read_show'))
         (label: 'Check current show', run: direct('read_show')),
@@ -895,6 +894,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                       : SingleChildScrollView(
                           child: _DescriptorBanks(
                             view: view,
+                            writable: store.nativeWritable,
                             enabled: !store.nativeBusy,
                             onAction: (action) => store.nativeAction(
                               action,
@@ -1039,12 +1039,13 @@ class _SlotBrowserState extends State<_SlotBrowser> {
     final number = row['slot'];
     final entries = <String, String>{
       if (view.supports('recall')) 'recall': 'Recall',
-      if (view.supports('replace') || view.replaceUnavailable != null)
-        'replace': view.replaceUnavailable ?? widget.policy.replaceLabel,
-      if (view.supports('set_scope')) 'set_scope': 'Recall scope',
+      if (view.supports('replace') && view.replaceUnavailable == null)
+        'replace': widget.policy.replaceLabel,
+      if (view.supports('set_scope') && view.hasScope(row)) 'set_scope': 'Recall scope',
       if (view.supports('rename')) 'rename': 'Rename',
       if (view.supports('delete')) 'delete': 'Delete',
     };
+    if (entries.isEmpty && row['needs_review'] != true) return;
     final action = row['needs_review'] == true
         ? 'review_slot'
         : await showAnchoredMenu<String>(anchor, [
@@ -1056,11 +1057,6 @@ class _SlotBrowserState extends State<_SlotBrowser> {
             for (final entry in entries.entries)
               PopupMenuItem(
                   value: entry.key,
-                  enabled: switch (entry.key) {
-                    'set_scope' => view.hasScope(row),
-                    'replace' => view.replaceUnavailable == null,
-                    _ => true,
-                  },
                   child: Text(entry.value,
                       style: entry.key == 'delete'
                           ? TextStyle(color: ConsolePalette.of(anchor).readable(ConsolePalette.of(anchor).mute))
@@ -1175,7 +1171,6 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                         )),
                   SizedBox(height: 2, child: _busy
                       ? const LinearProgressIndicator(minHeight: 2) : null),
-                  if (!writable) const Text('Read only'),
                   if (rows.isEmpty)
                     Padding(padding: const EdgeInsets.all(16),
                         child: Text(_query.isNotEmpty ? 'No matches'
@@ -1221,16 +1216,15 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                                                       ? palette.text : palette.mutedText)))),
                                       if (last)
                                         Icon(Icons.check, color: palette.accent,
-                                            semanticLabel: 'Last loaded or saved', size: 20),
-                                      if (protected)
-                                        Icon(Icons.lock_outline, size: 18, color: palette.amber,
-                                            semanticLabel: 'Restricted'),
+                                            semanticLabel: 'Last loaded or saved',
+                                            size: AppDesign.iconSize),
                                       if (writable || preview)
                                         Padding(padding: const EdgeInsets.symmetric(
                                                 horizontal: AppDesign.keyAir),
                                             child: Icon(preview ? Icons.chevron_right : Icons.more_horiz,
                                                 semanticLabel: preview ? 'View scope' : 'Actions',
-                                                color: palette.mutedText, size: 20)),
+                                                color: palette.mutedText,
+                                                size: AppDesign.iconSize)),
                                     ])));
                           })))),
                 ]))));
@@ -1290,7 +1284,10 @@ class _SlotNumbersState extends State<_SlotNumbers> {
 /// are local JSON copies, never desk USB images.
 class _DescriptorBanks extends StatelessWidget {
   final NativeLibraryVm view;
-  final bool enabled;
+
+  /// Whether this device may change the banks. [enabled] says whether it can
+  /// at the moment.
+  final bool writable, enabled;
   final Future<void> Function(Map<String, dynamic> action) onAction;
   final Future<void> Function(
     Map<String, dynamic> action,
@@ -1306,6 +1303,7 @@ class _DescriptorBanks extends StatelessWidget {
 
   const _DescriptorBanks({
     required this.view,
+    required this.writable,
     required this.enabled,
     required this.onAction,
     required this.onConfirm,
@@ -1368,7 +1366,7 @@ class _DescriptorBanks extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    bool writable = enabled && view.connected && view.complete;
+    final ready = enabled && view.connected && view.complete;
     TextStyle head = AppDesign.text(
       color: palette.text,
       weight: FontWeight.w700,
@@ -1389,7 +1387,7 @@ class _DescriptorBanks extends StatelessWidget {
     );
     ConsoleButton btn(String label, VoidCallback? onPressed) =>
         ConsoleButton(label: label, onPressed: onPressed);
-    VoidCallback? guard(VoidCallback fn) => writable ? fn : null;
+    VoidCallback? guard(VoidCallback fn) => ready ? fn : null;
 
     String rowLabel(NativeBankDescriptor bank, Map<String, dynamic> row) {
       final name = (row['name'] as String).isEmpty ? '(unnamed)' : row['name'];
@@ -1428,11 +1426,11 @@ class _DescriptorBanks extends StatelessWidget {
       final rename = bank.rename;
       final delete = bank.delete;
       return [
-        if (recall != null && view.supports(recall.op))
+        if (writable && recall != null && view.supports(recall.op))
           confirmed('Recall', recall),
-        if (rename != null && view.supports(rename.op))
+        if (writable && rename != null && view.supports(rename.op))
           btn('Rename', guard(() => _rename(context, bank, rename, row))),
-        if (delete != null && view.supports(delete.op))
+        if (writable && delete != null && view.supports(delete.op))
           confirmed('Delete', delete),
       ];
     }
@@ -1444,8 +1442,9 @@ class _DescriptorBanks extends StatelessWidget {
         if (view.banksNote != null) Text(view.banksNote!, style: sub),
         for (final bank in view.banks) ...[
           bankTitle(bank.title, '${bank.rows.length}'),
-          if ((bank.save != null && view.supports(bank.save!.op)) ||
-              (bank.add != null && view.supports(bank.add!.op)))
+          if (writable &&
+              ((bank.save != null && view.supports(bank.save!.op)) ||
+                  (bank.add != null && view.supports(bank.add!.op))))
             Padding(
               padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceSm),
               child: ConsoleActionGroup(
@@ -1481,7 +1480,8 @@ class _DescriptorBanks extends StatelessWidget {
               bankRow(rowLabel(bank, row), rowButtons(bank, row)),
           ],
         ],
-        if (view.copyForms.any((form) => view.supports(form.op)))
+        if (writable &&
+            view.copyForms.any((form) => view.supports(form.op)))
           ConsoleActionGroup(
             children: [
               for (final form in view.copyForms)
@@ -1535,7 +1535,7 @@ class _DescriptorBanks extends StatelessWidget {
                     await onAction({'op': archive.inspectOp, 'archive': doc});
                   }),
                 ),
-              if (view.supports(archive.importOp))
+              if (writable && view.supports(archive.importOp))
                 btn(
                   'Import a file',
                   guard(() async {
