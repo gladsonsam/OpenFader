@@ -81,32 +81,53 @@ pub fn control(
 /// Which switches were on when the key took an effect out. It brings back only
 /// those, so that a side that was off before stays off.
 #[derive(Default)]
-pub struct TakenOut(HashMap<u8, (Vec<String>, Vec<String>)>);
+pub struct TakenOut(HashMap<u8, Taken>);
+
+/// One effect that is out, or on its way out or back.
+struct Taken {
+    /// All its switches. With other ones this says nothing any more.
+    all: Vec<String>,
+    were_on: Vec<String>,
+    /// A change began and was not confirmed, so some of it may be missing.
+    open: bool,
+}
 
 impl TakenOut {
-    /// The switches to change, by the names in `held`.
-    pub fn plan(&self, slot: u8, held: &[(String, bool)], on: bool) -> Vec<String> {
-        let differs = |(_, now): &&(String, bool)| *now != on;
-        if on {
-            if let Some((all, were_on)) = self.0.get(&slot) {
-                let same = all.iter().eq(held.iter().map(|(name, _)| name));
-                if same && held.iter().all(|(_, now)| !now) {
-                    return were_on.clone();
+    /// The switches to change, by the names in `held`. Remembers what was on,
+    /// also when only a part of the change arrives.
+    pub fn plan(&mut self, slot: u8, held: &[(String, bool)], on: bool) -> Vec<String> {
+        let all: Vec<String> = held.iter().map(|(name, _)| name.clone()).collect();
+        let out = held.iter().all(|(_, now)| !now);
+        let known = self.0.remove(&slot);
+        let known = known.filter(|known| known.all == all && (known.open || out));
+        let mut were_on = known.map_or_else(Vec::new, |known| known.were_on);
+        if !on {
+            for (name, now) in held {
+                if *now && !were_on.contains(name) {
+                    were_on.push(name.clone());
                 }
             }
+        } else if were_on.is_empty() {
+            were_on = all.clone();
         }
-        let changes = held.iter().filter(differs);
-        changes.map(|(name, _)| name.clone()).collect()
+        let changes = held
+            .iter()
+            .filter(|(name, now)| *now != on && (!on || were_on.contains(name)))
+            .map(|(name, _)| name.clone())
+            .collect();
+        if !were_on.is_empty() {
+            let open = true;
+            self.0.insert(slot, Taken { all, were_on, open });
+        }
+        changes
     }
 
     /// Call after a change that was read back.
-    pub fn done(&mut self, slot: u8, held: &[(String, bool)], on: bool) {
-        self.0.remove(&slot);
-        if !on {
-            let all = held.iter().map(|(name, _)| name.clone()).collect();
-            let were_on = held.iter().filter(|(_, was)| *was);
-            let were_on = were_on.map(|(name, _)| name.clone()).collect();
-            self.0.insert(slot, (all, were_on));
+    pub fn done(&mut self, slot: u8, on: bool) {
+        if on {
+            self.0.remove(&slot);
+        } else if let Some(taken) = self.0.get_mut(&slot) {
+            taken.open = false;
         }
     }
 
@@ -452,7 +473,7 @@ impl EffectInserts {
             cell.changed = Instant::now();
         }
         state.settle();
-        state.taken.done(slot, &held, on);
+        state.taken.done(slot, on);
         // A change that was there already still answers with a new revision.
         state.revision += 1;
         let revision = state.revision;

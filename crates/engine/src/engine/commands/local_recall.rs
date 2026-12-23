@@ -256,6 +256,8 @@ impl Engine {
                 let moved: Vec<_> = std::mem::take(&mut done.levels)
                     .into_iter()
                     .filter(|row| glide.arrived(row.0))
+                    // Who muted one meanwhile wanted that.
+                    .map(|(strip, level, _)| (strip, Some(level), None))
                     .collect();
                 let (missed, unchecked) = engine.missed_levels(&req.driver, &moved).await;
                 done.missed.extend(missed);
@@ -343,8 +345,10 @@ impl Engine {
                 let there: Vec<_> = done
                     .levels
                     .iter()
-                    .filter(|row| !done.glides.contains_key(&row.0))
-                    .copied()
+                    .map(|&(strip, level, muted)| {
+                        let there = !done.glides.contains_key(&strip);
+                        (strip, there.then_some(level), Some(muted))
+                    })
                     .collect();
                 (done.missed, done.unchecked) = self.missed_levels(&req.driver, &there).await;
                 Ok(done)

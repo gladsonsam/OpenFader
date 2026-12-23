@@ -992,6 +992,11 @@ async fn worker_with_config(
                     }
                     Err(e) => json!({"ok":false,"request_id":id,"error":format!("backend task failed: {e}")}),
                 };
+                if response["ok"] == true
+                    && matches!(cmd["action"].as_str(), Some("enter_soundcheck" | "enter_manual_soundcheck"))
+                {
+                    playing_take = cmd["args"]["take_id"].as_str().map(str::to_owned);
+                }
                 if let Some((take, before)) = track_mix_before.take() {
                     if response["ok"] != true {
                         match before {
@@ -2416,9 +2421,17 @@ async fn worker_with_config(
                             // The tracks that the player has to be told about.
                             let mut audible: Option<Vec<bool>> = None;
                             if playback_entry {
-                                playing_take = args["take_id"].as_str().map(str::to_owned);
-                                let mix = playing_take.as_ref().and_then(|id| track_mix.get(id));
-                                audible = mix.map(TrackMix::audible);
+                                let take = args["take_id"].as_str();
+                                audible = take
+                                    .and_then(|take| track_mix.get(take))
+                                    .map(TrackMix::audible);
+                                // The player refuses this while another take plays.
+                                if cached_backend
+                                    .as_ref()
+                                    .is_none_or(|(state, _)| state.input_mode == "live")
+                                {
+                                    playing_take = take.map(str::to_owned);
+                                }
                             } else if action == "set_track_mix" {
                                 match changed_track_mix(&root, &track_mix, args) {
                                     Err(error) => {
@@ -2503,8 +2516,11 @@ async fn worker_with_config(
                                 }
                                 let action = action.to_owned();
                                 let mut args = args.clone();
+                                // Only the mix kept here says what is heard.
                                 if let Some(tracks) = &audible {
                                     args["audible"] = json!(tracks);
+                                } else if let Some(args) = args.as_object_mut() {
+                                    args.remove("audible");
                                 }
                                 let task = tokio::spawn(async move {
                                     let handoff = match monitor {

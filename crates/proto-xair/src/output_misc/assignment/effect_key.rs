@@ -143,12 +143,7 @@ impl XAirDriver {
         }
         let now = self.held_switches(slot, generation)?;
         ensure!(same(&now) && now.iter().any(|(_, is)| *is) == on, CHANGED);
-        self.output_misc
-            .lock()
-            .unwrap()
-            .taken
-            .1
-            .done(slot, &held, on);
+        self.output_misc.lock().unwrap().taken.1.done(slot, on);
         current().context(CHANGED)
     }
 }
