@@ -2921,27 +2921,28 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
     }
     return switch (t) {
-      AppTab.home => WorkspaceHome(
-        absent: _absentKeys(),
-        item: (item) => BarKey(
-          item,
-          controller: _mixer,
-          actions: _barActions(context),
-          tile: true,
-        ),
-        undo: ValueListenableBuilder(
-          valueListenable: store.undoName,
-          builder: (context, last, _) => ConsoleTile(
-            label: 'Undo',
-            detail: last ?? '',
-            reason: last == null ? 'Nothing to undo' : null,
-            icon: Icon(
-              Icons.undo,
-              size: AppDesign.iconSize,
-              color: ConsolePalette.of(context).mutedText,
-            ),
-            onTap: last == null ? null : () => undoMixChange(store),
+      AppTab.home => ValueListenableBuilder(
+        valueListenable: store.undoName,
+        builder: (context, last, _) => WorkspaceHome(
+          absent: _absentKeys(),
+          item: (item) => BarKey(
+            item,
+            controller: _mixer,
+            actions: _barActions(context),
+            tile: true,
           ),
+          undo: last == null
+              ? null
+              : ConsoleTile(
+                  label: 'Undo',
+                  detail: last,
+                  icon: Icon(
+                    Icons.undo,
+                    size: AppDesign.iconSize,
+                    color: ConsolePalette.of(context).mutedText,
+                  ),
+                  onTap: () => undoMixChange(store),
+                ),
         ),
       ),
       AppTab.mixer => _mixerPage(),

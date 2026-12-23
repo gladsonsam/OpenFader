@@ -52,7 +52,7 @@ On a computer, select a channel and use:
 
 ## Undo
 
-Tap **Tools**, then **Undo** to take back your last change. The tile shows what it takes back, for example **Lead Vocal fader**. Tap again for the change before it, up to 50.
+Tap **Tools**, then **Undo** to take back your last change. The tile shows what it takes back, for example **Lead Vocal fader**. Tap again for the change before it, up to 50. The tile is there only while there is something to take back.
 
 - It works for faders, mutes, pan, sends, EQ, gate and compressor. One drag is one change.
 - It takes back only what you changed on this device. If something was changed again since, for example on another device, it stays as it is and a notice says so.
