@@ -216,18 +216,64 @@ class ConsolePanelNote extends StatelessWidget {
   );
 }
 
-/// The keys at the bottom of a panel, each with a body of its own. They fill
-/// the width they are given.
-class ConsolePanelKeys extends StatelessWidget {
+/// A panel whose parts stand on surfaces of their own under one [title]. One
+/// of the [children] is [Expanded] and gives way where the panel is lower.
+class ConsolePanelBody extends StatelessWidget {
+  final Widget title;
   final List<Widget> children;
-  const ConsolePanelKeys({super.key, required this.children});
+  const ConsolePanelBody({
+    super.key,
+    required this.title,
+    required this.children,
+  });
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(AppDesign.spaceSm),
-    child: Row(
-      spacing: AppDesign.spaceSm,
-      children: [for (final child in children) Expanded(child: child)],
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      title,
+      Expanded(
+        child: Padding(
+          padding: AppDesign.panelPadding.copyWith(top: 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceMd,
+            children: children,
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+/// A long list on its surface in a [ConsolePanelBody], with an arrow while
+/// there is more of it.
+class ConsolePanelList extends StatelessWidget {
+  final int itemCount;
+  final IndexedWidgetBuilder itemBuilder;
+  const ConsolePanelList({
+    super.key,
+    required this.itemCount,
+    required this.itemBuilder,
+  });
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+    child: ConsoleSections(
+      children: [
+        Expanded(
+          child: ConsoleMoreBelow(
+            surface: ConsolePalette.of(context).well,
+            child: ListView.separated(
+              padding: EdgeInsets.zero,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              itemCount: itemCount,
+              separatorBuilder: (_, _) => const ConsoleSectionLine(),
+              itemBuilder: itemBuilder,
+            ),
+          ),
+        ),
+      ],
     ),
   );
 }

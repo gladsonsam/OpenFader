@@ -135,9 +135,8 @@ class _LocalEditorState extends State<_LocalEditor> {
             : null);
     return PopScope(
       canPop: !saving,
-      child: ConsoleSections(
-        children: [
-          ConsolePanelTitle(
+      child: ConsolePanelBody(
+        title: ConsolePanelTitle(
             widget.target == null ? 'New group' : 'Edit group',
             busy: saving,
             actions: [
@@ -153,21 +152,17 @@ class _LocalEditorState extends State<_LocalEditor> {
               child: const Icon(Icons.close),
             ),
           ),
-          ConsoleFieldRow(
+        children: [
+          ConsoleSections(children: [ConsoleFieldRow(
             label: 'Name',
             hint: 'Group name',
             controller: name,
             enabled: !saving,
             maxLength: 48,
             onChanged: (_) => setState(() => notice = null),
-          ),
-          Expanded(
-            child: ConsoleMoreBelow(
-              child: ListView.separated(
-                padding: EdgeInsets.zero,
-                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          )]),
+          ConsolePanelList(
                 itemCount: keys.length,
-                separatorBuilder: (_, _) => const ConsoleSectionLine(),
                 itemBuilder: (context, index) {
                   final key = keys[index], unit = menu.unit(key);
                   final selected = unit.any(chosen.contains), allowed = _available(key);
@@ -207,11 +202,10 @@ class _LocalEditorState extends State<_LocalEditor> {
                     ],
                   );
                 },
-              ),
-            ),
           ),
           if (warning != null) ConsolePanelNote(warning, tone: ConsoleTextTone.warning),
-          ConsolePanelKeys(
+          ConsoleKeys(
+            columns: widget.target == null ? 2 : 3,
             children: [
               if (widget.target != null)
                 ConsoleKey(

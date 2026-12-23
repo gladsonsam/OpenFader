@@ -54,15 +54,18 @@ class _GroupLevelsState extends State<_GroupLevels> {
         : selected == null
         ? 'Move inputs'
         : 'Move inputs ${_amount(selected)}';
-    return ConsoleSectionColumn(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
       children: [
         if (capture.moves.isNotEmpty)
-          ConsoleSectionRow(
+          GroupMove(
             children: [
               if (capture.canMute)
-                ConsoleIconKey(
-                  label: 'Preview input mute on all mixes',
-                  icon: Icons.volume_off_outlined,
+                ConsoleKey(
+                  label: 'Mute',
+                  semanticLabel: 'Preview input mute on all mixes',
+                  toggle: true,
                   on: mute,
                   tone: ConsoleKeyTone.mute,
                   onPressed: dragging
@@ -97,7 +100,7 @@ class _GroupLevelsState extends State<_GroupLevels> {
         ConsoleKey(
           key: ValueKey((capture, mute, selected)),
           label: label,
-          section: true,
+          expand: true,
           height: AppDesign.controlHeight,
           foreground: enabled && mute ? colors.readable(colors.mute) : null,
           onPressed: !enabled
@@ -250,42 +253,34 @@ class _GroupLevelsState extends State<_GroupLevels> {
   @override
   Widget build(BuildContext context) {
     final colors = ConsolePalette.of(context), receipt = widget.receipt;
-    return ConsoleSectionColumn(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
       children: [
-        Expanded(
-          child: ConsoleMoreBelow(
-            child: ListView.separated(
-              padding: EdgeInsets.zero,
-              itemCount: capture.members.length,
-              separatorBuilder: (_, _) => const ConsoleSectionLine(),
-              itemBuilder: (_, index) => _member(index, colors),
-            ),
-          ),
+        ConsolePanelList(
+          itemCount: capture.members.length,
+          itemBuilder: (_, index) => _member(index, colors),
         ),
         if (!widget.busy)
           if (receipt == null)
             _adjust(colors)
           else
-            ConsoleSectionRow(
-              height: AppDesign.controlHeight,
+            ConsoleKeys(
+              columns: 2,
               children: [
-                Expanded(
-                  child: ConsoleKey(
-                    label: 'Restore',
-                    icon: Icons.undo,
-                    section: true,
-                    height: AppDesign.controlHeight,
-                    onPressed: () => widget.finish(true),
-                  ),
+                ConsoleKey(
+                  label: 'Restore',
+                  icon: Icons.undo,
+                  expand: true,
+                  height: AppDesign.controlHeight,
+                  onPressed: () => widget.finish(true),
                 ),
-                Expanded(
-                  child: ConsoleKey(
-                    label: 'Keep',
-                    icon: Icons.check,
-                    section: true,
-                    height: AppDesign.controlHeight,
-                    onPressed: () => widget.finish(false),
-                  ),
+                ConsoleKey(
+                  label: 'Keep',
+                  icon: Icons.check,
+                  expand: true,
+                  height: AppDesign.controlHeight,
+                  onPressed: () => widget.finish(false),
                 ),
               ],
             ),

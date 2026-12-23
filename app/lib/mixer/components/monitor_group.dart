@@ -5,6 +5,7 @@ import '../../ui/console.dart';
 import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
 import '../design.dart';
+import 'group_move.dart';
 
 Future<void> showMonitorGroups(
   BuildContext context,
@@ -261,20 +262,19 @@ class _GroupsState extends State<_Groups> {
         ? (editing == null ? 'New group' : 'Edit group')
         : 'Groups';
     final height = editor
-        ? 460.0
-        : (220.0 +
+        ? 500.0
+        : (296.0 +
                   42 * menu.levelKeys(group?.strips ?? const []).length +
-                  (message != null ? 44 : 0))
-              .clamp(300.0, 460.0);
+                  (message != null ? 56 : 0))
+              .clamp(380.0, 540.0);
     return PopScope(
       canPop: !moving && !saving,
       child: ConsolePanelFrame(
         title: title,
         maxWidth: 404,
         height: height,
-        child: ConsoleSections(
-          children: [
-            ConsolePanelTitle(
+        child: ConsolePanelBody(
+          title: ConsolePanelTitle(
               '$title · ${menu.title}',
               busy: busy,
               actions: [
@@ -297,6 +297,7 @@ class _GroupsState extends State<_Groups> {
                 child: Icon(moving ? Icons.stop_circle_outlined : Icons.close),
               ),
             ),
+          children: [
             if (editor)
               ..._editor(colors)
             else if (group != null)
@@ -331,19 +332,15 @@ class _GroupsState extends State<_Groups> {
     _listed.addAll(keys);
     final enabled = current && !busy;
     return [
-      ConsoleFieldRow(
+      ConsoleSections(children: [ConsoleFieldRow(
         label: 'Name',
         hint: 'Group name',
         controller: name,
         enabled: enabled,
         maxLength: 48,
-      ),
-      Expanded(
-        child: ConsoleMoreBelow(
-          child: ListView.separated(
-            padding: EdgeInsets.zero,
+      )]),
+      ConsolePanelList(
             itemCount: keys.length,
-            separatorBuilder: (_, _) => const ConsoleSectionLine(),
             itemBuilder: (context, index) {
               final key = keys[index];
               final scope = menu.levelScope(key);
@@ -387,11 +384,10 @@ class _GroupsState extends State<_Groups> {
                 ],
               );
             },
-          ),
-        ),
       ),
       ?_note,
-      ConsolePanelKeys(
+      ConsoleKeys(
+        columns: editing == null ? 1 : 2,
         children: [
           if (editing != null)
             ConsoleKey(
@@ -454,11 +450,11 @@ class _GroupsState extends State<_Groups> {
     };
     final enabled = current && !busy && !fine;
     return [
-      ConsoleSectionRow(
+      Row(
+        spacing: AppDesign.spaceSm,
         children: [
           Expanded(
             child: ConsoleSelect<String>(
-              section: true,
               expand: true,
               maxWidth: double.infinity,
               label: 'Group',
@@ -479,45 +475,44 @@ class _GroupsState extends State<_Groups> {
                   : null,
             ),
           ),
-          ConsoleIconKey(
+          ConsoleIconButton(
             label: 'Edit group',
-            icon: Icons.edit_outlined,
+            filled: true,
             onPressed: enabled ? () => _edit(target) : null,
+            child: const Icon(Icons.edit_outlined, size: AppDesign.iconSize),
           ),
-          ConsoleIconKey(
+          ConsoleIconButton(
             label: 'Refresh levels',
-            icon: Icons.refresh,
+            filled: true,
             onPressed: enabled ? () => _read(target) : null,
+            child: const Icon(Icons.refresh, size: AppDesign.iconSize),
           ),
         ],
       ),
-      if (fresh == null)
-        const Expanded(child: SizedBox.expand())
-      else ...[
-        ValueListenableBuilder<double>(
-          key: ObjectKey(fresh),
+      ConsolePanelList(
+        itemCount: levels.length,
+        itemBuilder: (context, i) => ValueListenableBuilder<double>(
           valueListenable: offset,
-          builder: (context, delta, _) =>
-              _slider(fresh, delta, current && !busy, colors),
+          builder: (context, delta, _) => _member(
+            levels[i],
+            [
+              if (fresh != null)
+                for (final key in menu.levelScope(levels[i])) byKey[key]!,
+            ],
+            delta,
+            colors,
+          ),
         ),
-        Expanded(
-          child: ConsoleMoreBelow(child: ListView.separated(
-            itemCount: levels.length,
-            padding: EdgeInsets.zero,
-            separatorBuilder: (_, _) => const ConsoleSectionLine(),
-            itemBuilder: (context, i) => ValueListenableBuilder<double>(
-              valueListenable: offset,
-              builder: (context, delta, _) => _member(
-                [for (final key in menu.levelScope(levels[i])) byKey[key]!],
-                delta,
-                colors,
-              ),
-            ),
-          )),
-        ),
-      ],
+      ),
+      // In its place from the start, and in use once the levels are read.
+      ValueListenableBuilder<double>(
+        key: ObjectKey(fresh),
+        valueListenable: offset,
+        builder: (context, delta, _) =>
+            _slider(fresh, delta, current && !busy, colors),
+      ),
       ?_note,
-      ConsolePanelKeys(children: [ConsoleKey(
+      ConsoleKeys(columns: 1, children: [ConsoleKey(
         label: 'Spill',
         icon: Icons.groups_outlined,
         expand: true,
@@ -530,34 +525,36 @@ class _GroupsState extends State<_Groups> {
   }
 
   Widget _slider(
-    MonitorGroupCapture fresh,
+    MonitorGroupCapture? fresh,
     double delta,
     bool enabled,
     ConsolePalette colors,
   ) {
-    final steps = fresh.offsets;
-    final active = enabled && steps.length > 1;
+    final steps = fresh?.offsets ?? const <double>[0];
+    final active = enabled && fresh != null && steps.length > 1;
     final index = steps.indexOf(delta);
     final text = '${_db(delta, signed: true)} dB';
-    if (fine) {
+    if (fine && fresh != null) {
       // Step only between offsets every active member can represent.
       // Preview the entire group, then send one guarded move on acceptance.
-      return ConsoleSectionRow(
+      return GroupMove(
         children: [
-          ConsoleIconKey(
+          ConsoleIconButton(
             label: 'Cancel adjustment',
-            icon: Icons.undo,
+            filled: true,
             onPressed: () {
               offset.value = 0;
               setState(() => fine = false);
             },
+            child: const Icon(Icons.undo, size: AppDesign.iconSize),
           ),
-          ConsoleIconKey(
+          ConsoleIconButton(
             label: 'Lower one step',
-            icon: Icons.remove,
+            filled: true,
             onPressed: active && index > 0
                 ? () => offset.value = steps[index - 1]
                 : null,
+            child: const Icon(Icons.remove, size: AppDesign.iconSize),
           ),
           Expanded(
             child: Semantics(
@@ -578,32 +575,39 @@ class _GroupsState extends State<_Groups> {
               ),
             ),
           ),
-          ConsoleIconKey(
+          ConsoleIconButton(
             label: 'Raise one step',
-            icon: Icons.add,
+            filled: true,
             onPressed: active && index >= 0 && index + 1 < steps.length
                 ? () => offset.value = steps[index + 1]
                 : null,
+            child: const Icon(Icons.add, size: AppDesign.iconSize),
           ),
-          ConsoleIconKey(
+          ConsoleIconButton(
             label: 'Apply $text',
-            icon: Icons.check,
-            foreground: colors.accent,
+            filled: true,
             onPressed: active && delta != 0 ? () => _move(fresh, delta) : null,
+            child: Icon(
+              Icons.check,
+              size: AppDesign.iconSize,
+              color: colors.accent,
+            ),
           ),
         ],
       );
     }
-    return ConsoleSectionRow(
+    return GroupMove(
       children: [
         Expanded(
           child: Semantics(
-            label: '${fresh.group.name} relative level',
+            label: '${group!.name} relative level',
             hint: 'Release to apply',
             child: Slider(
               min: 0,
-              max: (steps.length - 1).toDouble(),
-              value: index.clamp(0, steps.length - 1).toDouble(),
+              max: fresh == null ? 1 : (steps.length - 1).toDouble(),
+              value: fresh == null
+                  ? .5
+                  : index.clamp(0, steps.length - 1).toDouble(),
               divisions: steps.length > 1 ? steps.length - 1 : null,
               allowedInteraction: SliderInteraction.slideThumb,
               semanticFormatterCallback: (v) =>
@@ -618,7 +622,6 @@ class _GroupsState extends State<_Groups> {
         ConsoleKey(
           label: text,
           semanticLabel: 'Fine adjustment, $text',
-          section: true,
           width: AppDesign.touchTarget * 2 + AppDesign.spaceSm,
           foreground: active ? colors.accent : colors.mutedText,
           onPressed: active ? () => setState(() => fine = true) : null,
@@ -627,15 +630,17 @@ class _GroupsState extends State<_Groups> {
     );
   }
 
+  /// Without [members] while they are read.
   Widget _member(
+    String key,
     List<MonitorGroupMember> members,
     double delta,
     ConsolePalette colors,
   ) {
-    final member = members.first;
-    final db = member.db == null ? null : member.db! + delta;
+    final known = members.firstOrNull?.db;
+    final db = known == null ? null : known + delta;
     final label = menu.label(
-      member.key,
+      key,
       observed: {for (final m in members) m.key: m.name},
     );
     final muted = members.where((m) => m.muted);
@@ -673,7 +678,7 @@ class _GroupsState extends State<_Groups> {
                   ),
                 ),
               Text(
-                '${_db(db)} dB',
+                members.isEmpty ? '–' : '${_db(db)} dB',
                 style: mixerType(
                   context,
                   14,
@@ -694,7 +699,7 @@ class _GroupsState extends State<_Groups> {
                     ),
               minHeight: 3,
               color: active ? colors.accent : colors.mutedText,
-              backgroundColor: colors.well,
+              backgroundColor: colors.control,
             ),
           ),
         ],
