@@ -40,7 +40,7 @@ The meter is green below -12 dB and amber from -12 dB to 0 dB, with a clip light
 
 ### Keyboard
 
-On a computer, select a channel and use:
+On a computer, select a channel and use these keys. They work on the selected channel until you go to a control with Tab.
 
 | Key | Does |
 | --- | --- |
@@ -49,6 +49,11 @@ On a computer, select a channel and use:
 | M | Mute |
 | S | Solo |
 | Ctrl+Z, or Cmd+Z on a Mac | Undo |
+| Tab | Go to the next control. A line shows where you are |
+| Enter or Space | Press it |
+| Arrows | Change its value, or go to another control |
+| Shift+F10 or the menu key | Same as holding it |
+| Escape | Back to the strips, or close the open page |
 
 ## Undo
 
@@ -89,7 +94,7 @@ If a page has a channel the connected mixer does not have, that channel is left 
 - **Channels:** choose the channels of the page and their order. **Add a space** puts a gap between strips.
 - **Pages:** make, order, color, hide and delete pages. **Channel names**, **Several channels** and **Group members** are here too.
 - **Bars:** choose which keys go in the **Toolbar**, in the **Sidebar** or **Not on a bar**. You can also pin channels to every page and add a bar with the meters of all channels.
-- **Buttons:** add a button to the page, to the sidebar or to a strip.
+- **Buttons:** add a button to the page, to the sidebar or to a strip. See [Your own buttons](/docs/own-pages#your-own-buttons).
 
 To keep a layout under a name, use **Saved layouts** in **Bars**. To save it to a file or go back to an earlier one, use **Settings**, **Mixes & layouts**.
 
