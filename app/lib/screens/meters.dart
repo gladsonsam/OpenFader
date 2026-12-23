@@ -291,8 +291,9 @@ double _ladderHeight(
         (row.length == 1 ? _MeterRow.rowsOf(row.single.lanes, width) : 1),
   );
   final names =
-      AppDesign.spaceMd +
-      scale.scale(AppDesign.caption + AppDesign.minorText) * 1.3;
+      AppDesign.spaceXs +
+      _Ladder.nameHeight(scale) +
+      scale.scale(AppDesign.minorText) * 1.3;
   final around =
       AppDesign.spaceMd * 2 +
       banks.length *
@@ -598,6 +599,10 @@ class _Ladder extends StatelessWidget {
     required this.height,
   });
 
+  /// Two lines for every name, so that the numbers stay on one line.
+  static double nameHeight(TextScaler scale) =>
+      scale.scale(AppDesign.caption) * 2.2;
+
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
@@ -620,18 +625,23 @@ class _Ladder extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: AppDesign.spaceMd),
-          ConsoleShrink(child: Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: AppDesign.text(
-              family: AppDesign.font,
-              size: width < 49 ? AppDesign.minorText : AppDesign.caption,
-              color: palette.text,
+          const SizedBox(height: AppDesign.spaceXs),
+          Container(
+            height: nameHeight(MediaQuery.textScalerOf(context)),
+            alignment: Alignment.bottomCenter,
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppDesign.spaceXs / 2,
             ),
-          )),
+            child: ConsoleFitText(
+              [name],
+              wrap: true,
+              style: AppDesign.text(
+                family: AppDesign.font,
+                size: width < 49 ? AppDesign.minorText : AppDesign.caption,
+                color: palette.text,
+              ),
+            ),
+          ),
           ConsoleShrink(child: Text(
             number.isEmpty ? " " : number,
             maxLines: 1,
