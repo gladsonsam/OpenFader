@@ -127,6 +127,33 @@ class _PageWindowShellState extends State<PageWindowShell>
     widget.store.monitorVisibilityChanged(resumed);
     widget.store.gainVisibilityChanged(resumed);
     if (!resumed) _scenes.suspendRecall();
+    // A window that is only not in front still shows its meters.
+    _rest(
+      state == AppLifecycleState.hidden || state == AppLifecycleState.paused,
+    );
+  }
+
+  bool _resting = false, _toldQuiet = false;
+
+  /// Nobody sees a minimised window. It gets no meters then, and the loop only
+  /// keeps up with the mixer.
+  void _rest(bool resting) {
+    if (_resting == resting) return;
+    _resting = resting;
+    unawaited(_tellQuiet());
+    if (_loop == null) return;
+    _tune();
+    if (!resting) unawaited(_tick());
+  }
+
+  /// The loop asks again when it could not be sent.
+  Future<void> _tellQuiet() async {
+    final quiet = _resting;
+    if (_toldQuiet == quiet) return;
+    _toldQuiet = quiet;
+    if (!await widget.store.setQuiet(quiet) && _toldQuiet == quiet) {
+      _toldQuiet = !quiet;
+    }
   }
 
   void _onPrefs() {
@@ -140,13 +167,16 @@ class _PageWindowShellState extends State<PageWindowShell>
     MeterTuning.peakHoldMs = prefs.peakHold * 1000;
     MeterTuning.holdClips = prefs.holdClips;
     _loop?.cancel();
-    final ms = (1000 / prefs.meterRate).round().clamp(16, 250);
+    final ms = _resting
+        ? 1000
+        : (1000 / prefs.meterRate).round().clamp(16, 250);
     // The only poll loop of this window.
     _loop = Timer.periodic(Duration(milliseconds: ms), (_) => _tick());
   }
 
   Future<void> _tick() async {
     try {
+      unawaited(_tellQuiet());
       await widget.store.pollMeters();
       if (mounted) _fx.syncMeters();
     } catch (_) {
