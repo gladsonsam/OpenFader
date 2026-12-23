@@ -143,7 +143,7 @@ class _CompactChoicePickerState<T> extends State<CompactChoicePicker<T>> {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
+                  child: ConsoleShrink(child: Text(
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -154,7 +154,7 @@ class _CompactChoicePickerState<T> extends State<CompactChoicePicker<T>> {
                           : p.text,
                       weight: FontWeight.w500,
                     ),
-                  ),
+                  )),
                 ),
                 if (selected)
                   Icon(

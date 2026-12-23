@@ -1114,6 +1114,10 @@ class _DynamicsPainter extends CustomPainter {
           ..color = palette.accent
           ..strokeWidth = 2
           ..style = PaintingStyle.stroke);
+    if (held.value case final prop? when g.handles(dyn).contains(prop)) {
+      paintGraphNodeGuides(canvas, g.anchor(dyn, prop),
+          Rect.fromLTWH(g.left, g.top, g.width, g.height), palette.accent);
+    }
     for (final prop in g.handles(dyn)) {
       final p = g.node(dyn, prop);
       final anchor = g.anchor(dyn, prop);

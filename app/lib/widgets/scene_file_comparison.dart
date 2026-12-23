@@ -77,7 +77,7 @@ class _SceneComparisonState extends State<_SceneComparison> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
+            ConsoleShrink(child: Text(
               '$summary · ${result.compared} compared',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -85,13 +85,13 @@ class _SceneComparisonState extends State<_SceneComparison> {
                 AppDesign.sectionTitle,
                 weight: FontWeight.w600,
               ),
-            ),
-            Text(
+            )),
+            ConsoleShrink(child: Text(
               '${widget.source} · File units',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: AppDesign.type(AppDesign.caption, color: p.mutedText),
-            ),
+            )),
           ],
         ),
       ),

@@ -189,7 +189,7 @@ extension _FileTransferActions on _SceneFileEditorState {
                           Expanded(
                             child: Text(
                               file.name,
-                              maxLines: 1,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: AppDesign.type(
                                 AppDesign.caption,

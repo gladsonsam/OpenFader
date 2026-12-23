@@ -310,11 +310,13 @@ class _CopyState extends State<_CopyDialog> {
                               width: double.infinity,
                               height: AppDesign.readoutHeight,
                               onPressed: () => _read(key),
-                              glyph: Text(
-                                menu.title(menu.mixes[key]!),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
+                              glyph: ConsoleFitText(
+                                [menu.title(menu.mixes[key]!)],
+                                wrap: true,
+                                style: AppDesign.type(
+                                  AppDesign.controlLabel,
+                                  weight: FontWeight.w600,
+                                ),
                               ),
                             ),
                         ],

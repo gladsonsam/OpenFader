@@ -10,6 +10,7 @@ import '../layout/console_more_below.dart';
 import '../layout/console_sections.dart';
 import '../layout/console_status_line.dart';
 import '../motion.dart';
+import '../text/console_fit_text.dart';
 import '../text/console_text.dart';
 
 /// Standard console dialog: panel surface, title, body and action bar.
@@ -60,7 +61,15 @@ class ConsoleDialog extends StatelessWidget {
       shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
       insetPadding:
           insetPadding ??
-          const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+          EdgeInsets.symmetric(
+            // Large text needs the width of a phone.
+            horizontal:
+                consoleLargeText(context) &&
+                    MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint
+                ? AppDesign.spaceMd
+                : 40,
+            vertical: 24,
+          ),
       // The title scrolls with the rest, to leave room beside a keyboard.
       title: scrollable ? null : heading,
       content: !scrollable
