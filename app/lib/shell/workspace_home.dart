@@ -73,6 +73,7 @@ class WorkspaceHome extends StatelessWidget {
                             tile('Mixer', Icons.tune, onMixer),
                             for (final key in const [
                               BarItem.effects,
+                              BarItem.settings,
                               BarItem.meters,
                               BarItem.scenes,
                             ])
@@ -105,7 +106,6 @@ class WorkspaceHome extends StatelessWidget {
                               BarItem.layout,
                               BarItem.solo,
                               BarItem.connections,
-                              BarItem.settings,
                             ])
                               item(key),
                             if (setups) item(BarItem.setups),

@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show listEquals;
+
 import 'custom_buttons.dart';
 import 'strip_layout.dart';
 
@@ -98,6 +100,9 @@ class SurfaceLayout {
   /// Keys at the end of the toolbar and at the foot of the sidebar.
   final List<BarItem> toolbar, sidebar;
 
+  /// Whether those keys were placed by hand.
+  final bool barsChosen;
+
   /// Buttons in the sidebar, on every page.
   final List<CustomButton> buttons;
 
@@ -110,9 +115,13 @@ class SurfaceLayout {
   ];
   static const defaultSidebar = [BarItem.solo];
 
-  /// What the toolbar holds. Without a sidebar it takes those keys as well.
-  List<BarItem> bar({required bool rail}) =>
-      rail ? toolbar : [...sidebar, ...toolbar];
+  /// What the toolbar holds. Without a sidebar it takes those keys as well,
+  /// once they were placed by hand. Until then it has Tools, with all of them.
+  List<BarItem> bar({required bool rail}) => rail
+      ? toolbar
+      : barsChosen
+      ? [...sidebar, ...toolbar]
+      : const [BarItem.tools];
 
   const SurfaceLayout({
     this.width = 0,
@@ -127,6 +136,7 @@ class SurfaceLayout {
     this.meters = MeterBarPlace.off,
     this.toolbar = defaultToolbar,
     this.sidebar = defaultSidebar,
+    this.barsChosen = false,
     this.buttons = const [],
     this.unseen = const {},
   });
@@ -143,6 +153,7 @@ class SurfaceLayout {
     MeterBarPlace? meters,
     List<BarItem>? toolbar,
     List<BarItem>? sidebar,
+    bool? barsChosen,
     List<CustomButton>? buttons,
     Map<String, List<String>>? unseen,
   }) => SurfaceLayout(
@@ -158,6 +169,7 @@ class SurfaceLayout {
     meters: meters ?? this.meters,
     toolbar: toolbar ?? this.toolbar,
     sidebar: sidebar ?? this.sidebar,
+    barsChosen: barsChosen ?? this.barsChosen,
     buttons: buttons ?? this.buttons,
     unseen: unseen ?? this.unseen,
   );
@@ -175,6 +187,7 @@ class SurfaceLayout {
     if (meters != MeterBarPlace.off) 'meters': meters.name,
     'toolbar': [for (final item in toolbar) item.name],
     'sidebar': [for (final item in sidebar) item.name],
+    'barsChosen': barsChosen,
     if (buttons.isNotEmpty)
       'buttons': [for (final button in buttons) button.toJson()],
     if (unseen.isNotEmpty) 'unseen': unseen,
@@ -220,6 +233,12 @@ class SurfaceLayout {
           MeterBarPlace.off,
       toolbar: List.unmodifiable(toolbar),
       sidebar: List.unmodifiable(sidebar),
+      barsChosen:
+          data['barsChosen'] == true ||
+          // Saved before this was noted down.
+          data['barsChosen'] is! bool &&
+              (!listEquals([...toolbar], defaultToolbar) ||
+                  !listEquals([...sidebar], defaultSidebar)),
       buttons: CustomButton.decodeAll(data['buttons']),
       unseen: {
         if (data['unseen'] case final Map unseen)

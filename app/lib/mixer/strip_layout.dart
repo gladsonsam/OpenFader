@@ -146,6 +146,9 @@ class StripLayout {
   /// The gain in dB above its track.
   final bool showGainValue;
 
+  /// Solo beside Mute on a phone on its side, where there is one row for both.
+  final bool soloSideways;
+
   /// The mixes the sends row shows, by the mixer's own key. Empty shows the
   /// first one; a mix another mixer does not have is passed over there.
   final List<String> sends;
@@ -166,6 +169,7 @@ class StripLayout {
     this.showPhantom = true,
     this.showScale = true,
     this.showGainValue = false,
+    this.soloSideways = false,
     this.sends = const [],
   });
 
@@ -304,6 +308,7 @@ class StripLayout {
     bool? showPhantom,
     bool? showScale,
     bool? showGainValue,
+    bool? soloSideways,
     List<String>? sends,
   }) => StripLayout(
     order: order ?? this.order,
@@ -317,6 +322,7 @@ class StripLayout {
     showPhantom: showPhantom ?? this.showPhantom,
     showScale: showScale ?? this.showScale,
     showGainValue: showGainValue ?? this.showGainValue,
+    soloSideways: soloSideways ?? this.soloSideways,
     sends: sends ?? this.sends,
   );
 
@@ -335,6 +341,7 @@ class StripLayout {
     'showPhantom': showPhantom,
     'showScale': showScale,
     'showGainValue': showGainValue,
+    'soloSideways': soloSideways,
     'sends': sends,
   };
 
@@ -421,6 +428,7 @@ class StripLayout {
       showPhantom: json['showPhantom'] != false,
       showScale: json['showScale'] != false,
       showGainValue: json['showGainValue'] == true,
+      soloSideways: json['soloSideways'] == true,
       sends: json['sends'] is List
           ? List.unmodifiable(
               (json['sends'] as List).whereType<String>().toSet(),
@@ -443,6 +451,7 @@ class StripLayout {
       showPhantom == other.showPhantom &&
       showScale == other.showScale &&
       showGainValue == other.showGainValue &&
+      soloSideways == other.soloSideways &&
       previews.length == other.previews.length &&
       previews.containsAll(other.previews) &&
       sizes.length == other.sizes.length &&
@@ -459,6 +468,7 @@ class StripLayout {
     showPhantom,
     showScale,
     showGainValue,
+    soloSideways,
     Object.hashAll(sends),
     Object.hashAllUnordered(previews),
     Object.hashAllUnordered(

@@ -13,7 +13,9 @@ import '../../screens/channel.dart' show ChannelTab;
 import '../geometry.dart';
 import '../design.dart' show MixerStripMetrics, mixerType;
 import '../strip_layout.dart';
+import '../surface_layout.dart' show BarItem;
 import 'banks.dart';
+import 'bar_keys.dart' show BarMetrics;
 import 'custom_button.dart';
 import 'fader.dart';
 import 'hold_to_edit.dart';
@@ -104,6 +106,9 @@ class MixerStrip extends StatefulWidget {
   final bool compact;
   final bool Function()? personalMixValid;
 
+  /// Beside the page of its channel, where Solo keeps a row of its own.
+  final bool alone;
+
   /// Set during an edit. The strip then takes no input.
   final StripEdit? edit;
 
@@ -114,6 +119,7 @@ class MixerStrip extends StatefulWidget {
     this.onControlFocus,
     this.compact = false,
     this.personalMixValid,
+    this.alone = false,
     this.edit,
     required this.onOpen,
     this.onOpenProcessing,
@@ -156,26 +162,35 @@ class _MixerStripState extends State<MixerStrip> {
       final personal = widget.personalMixValid != null;
       final kind = controller.stripKind(channel);
       final saved = personal
-          ? controller.setup.strip(kind)
+          // The master has the rows of the channels, so the scales line up.
+          ? controller.setup.strip(StripKind.input)
           : controller.stripLayout(kind);
-      final chosen = personal && !channel.master
+      final chosen = personal
           ? saved.copyWith(
               visible: {
                 StripElement.fader,
                 StripElement.nameplate,
                 StripElement.mute,
                 if (saved.showMeter) StripElement.meter,
-                if (saved.shows(StripElement.pan) && ready & 4 != 0)
+                if (saved.shows(StripElement.pan) && controller.personalPan)
                   StripElement.pan,
               },
               showArtwork: false,
               showNumber: false,
             )
           : saved;
-      // On a phone on its side the height goes to the fader: no icon, and
-      // Mute and Solo share a row.
+      // On a phone on its side the height goes to the fader: no icon, and one
+      // row for Mute, with Solo in it only where that was chosen.
       final short = box.maxHeight < AppDesign.shortHeight;
-      final layout = short ? chosen.copyWith(showArtwork: false) : chosen;
+      final layout = short
+          ? chosen
+                .copyWith(showArtwork: false)
+                .withVisibility(
+                  StripElement.solo,
+                  (chosen.soloSideways || widget.alone) &&
+                      chosen.shows(StripElement.solo),
+                )
+          : chosen;
       final ch = channel;
       final shortSurface = box.maxHeight < 800;
       final gap = shortSurface ? AppDesign.spaceXs : AppDesign.spaceSm;
@@ -184,7 +199,8 @@ class _MixerStripState extends State<MixerStrip> {
       var sends = chosenSends;
       final fullRackHeight = (g.rackH * (3 / layout.faderWeight).clamp(.6, 1.5))
           .clamp(
-            MixerProcessingRack.fullMinHeight,
+            MixerProcessingRack.fullMinHeight +
+                (layout.showGainValue ? AppDesign.spaceMd : 0),
             AppDesign.controlHeight * 5,
           );
       final heights = <StripElement, double>{
@@ -210,6 +226,7 @@ class _MixerStripState extends State<MixerStrip> {
       final added = visible.any((row) => row.optional);
       final paired =
           short &&
+          !widget.alone &&
           visible.contains(StripElement.mute) &&
           visible.contains(StripElement.solo);
       if (paired) heights[StripElement.solo] = 0;
@@ -771,6 +788,36 @@ class _MixerStripState extends State<MixerStrip> {
               kind: MixerToggleKind.solo,
               ready: personal ? 0 : ready,
               visualHeight: faces[StripElement.solo]!,
+            ),
+          )
+        else if (!personal &&
+            !BarMetrics.keys(
+              controller.surface,
+              MediaQuery.sizeOf(context),
+            ).contains(BarItem.solo))
+          StripElement.solo: place(
+            StripElement.solo,
+            ListenableBuilder(
+              listenable: controller,
+              builder: (context, _) => MixerToggle(
+                label: 'Solo off',
+                initial: 'Off',
+                channelName: 'All channels',
+                fontSize:
+                    faces[StripElement.solo]! >= AppDesign.actionLargeHeight
+                    ? AppDesign.rowLabel
+                    : AppDesign.body,
+                visualHeight: faces[StripElement.solo]!,
+                on: controller.hasSolo,
+                unavailableReason: controller.hasSolo
+                    ? null
+                    : 'No channel is soloed',
+                activeColor: ConsolePalette.of(context).solo,
+                activeForeground: ConsolePalette.of(context).onSolo,
+                onPressed: controller.hasSolo && controller.store.canClearSolos
+                    ? () => mixerSoloAction(context, controller)
+                    : null,
+              ),
             ),
           ),
         StripElement.nameplate: place(

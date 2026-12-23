@@ -41,6 +41,9 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
 
   /// Turns true when the host has removed this joined device.
   final ValueNotifier<bool> removed = ValueNotifier(false);
+
+  /// The name in the code it was joined with, or empty.
+  String name = '';
   String? _token;
   WebSocket? _socket;
   Future<void>? _connecting;
@@ -182,7 +185,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
           '/pair',
           body: {'secret': secret, 'device': _deviceName},
           refused: StateError(
-            'This code was used or has ended. Scan a new one.',
+            'Code has ended. Scan a new one.',
           ),
         );
         if (result case {
@@ -201,7 +204,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         failure = error;
       }
     }
-    if (other) throw StateError('This is another computer. Not joined.');
+    if (other) throw StateError('Wrong computer. Not joined.');
     throw failure ?? StateError('This code has no address.');
   }
 

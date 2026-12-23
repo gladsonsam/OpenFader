@@ -113,6 +113,14 @@ impl Engine {
                 *self.read_first.write().unwrap() = fields;
                 Ok(None)
             }
+            Cmd::SelectStrip { key } => {
+                // One who cannot change the mixer does not move the view of
+                // those who can.
+                self.policy_of(writer).allow_shared_change()?;
+                self.resolve_focus_list(&[key.as_str().into()])?;
+                self.broadcast_except(Event::StripSelected { key }, writer);
+                Ok(None)
+            }
             Cmd::Focus { ch, chs } => {
                 // Poll-priority hint: either `{"cmd":"focus","ch":N}` or
                 // `{"cmd":"focus","chs":[...]}`. Entries may be indices or

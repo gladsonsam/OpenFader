@@ -205,7 +205,7 @@ class _RoleEditorState extends State<_RoleEditor> {
                       const SizedBox(height: 12),
                       Text(
                         view.targets.any((t) => t.source)
-                            ? 'Allows mutes, processing and selected sends. Masters stay locked.'
+                            ? 'Allows mutes, processing and selected sends. The main mix stays locked.'
                             : 'No inputs available for this mixer.',
                         style: TextStyle(color: p.mutedText),
                       ),

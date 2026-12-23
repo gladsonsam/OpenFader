@@ -74,6 +74,7 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
       ('Larger fader touch targets', 'big buttons size'),
       ('Select on fader touch', 'channel'),
       ('Follow last solo', 'pfl'),
+      ('Same channel on devices', 'follow select sync'),
       ('Exclusive solo', 'pfl one'),
       ('Close to tray', 'desktop window'),
       ('Start at sign-in in the tray', 'desktop login startup'),
