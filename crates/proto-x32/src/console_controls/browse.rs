@@ -256,10 +256,6 @@ impl X32Driver {
             });
             items.push(actions::broadcast_descriptor(self, &session, generation).await);
         }
-        if branch == "tape" {
-            items.push(Item { path: "/tape/transport".into(), label: "Recorder transport".into(), kind: Kind::Branch,
-                unavailable_reason: Some("Recorder transport actions are not yet available; status and playback settings remain readable.".into()), ..Default::default() });
-        }
         if branch == "card" {
             items.push(recorder::descriptor(self, &session, generation).await);
             items.push(Item { path: "/card.live_record".into(), label: "X-LIVE record".into(), kind: Kind::Action,

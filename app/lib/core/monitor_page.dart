@@ -53,8 +53,9 @@ class ControlLaw {
   }
 }
 
-/// One monitor, talkback or oscillator. Its settings are live controls, each
-/// with its range, its choices and the value that the mixer reports.
+/// One monitor, talkback, oscillator or player. Its settings are live
+/// controls, each with its range, its choices and the value that the mixer
+/// reports.
 class MonitorPart {
   final List<DestinationControlVm> controls;
 
@@ -89,18 +90,24 @@ typedef _PartDescriptor = ({
   Map<String, ControlLaw> laws,
 });
 
-/// What the connected mixer has for a page with monitor, talkback and
-/// oscillator. A list is empty when the mixer lacks that.
+/// What the connected mixer has for a page with monitor, talkback, oscillator
+/// and USB player. A list is empty when the mixer lacks that.
 class MonitorPageCaps {
-  final List<_PartDescriptor> _monitor, _talkback, _oscillator;
-  const MonitorPageCaps._(this._monitor, this._talkback, this._oscillator);
-  static const none = MonitorPageCaps._([], [], []);
+  final List<_PartDescriptor> _monitor, _talkback, _oscillator, _player;
+  const MonitorPageCaps._(
+    this._monitor,
+    this._talkback,
+    this._oscillator,
+    this._player,
+  );
+  static const none = MonitorPageCaps._([], [], [], []);
 
   factory MonitorPageCaps.fromCaps(Object? raw) => raw is Map
       ? MonitorPageCaps._(
           _parse(raw['monitor']),
           _parse(raw['talkback']),
           _parse(raw['oscillator']),
+          _parse(raw['player']),
         )
       : none;
 
@@ -131,7 +138,7 @@ class MonitorPageCaps {
 
   /// Whether [control] is on the page.
   bool holds(DestinationControlVm control) =>
-      [..._monitor, ..._talkback, ..._oscillator].any(
+      [..._monitor, ..._talkback, ..._oscillator, ..._player].any(
         (part) =>
             part.target == control.target && part.surface == control.surface,
       );
@@ -158,4 +165,6 @@ class MonitorPageCaps {
       _resolve(_talkback, controls);
   List<MonitorPart> oscillator(List<DestinationControlVm> controls) =>
       _resolve(_oscillator, controls);
+  List<MonitorPart> player(List<DestinationControlVm> controls) =>
+      _resolve(_player, controls);
 }

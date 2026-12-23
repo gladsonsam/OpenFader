@@ -118,12 +118,13 @@ Picking a subgroup does not turn the faders into sends.
 
 To set the gain of several channels, tap the name of the main strip, then **Gain**. The faders now set the gain and the meters show the input level. Tap the name of the main strip again, or **X** in the top bar, to go back. **Gain** is there only when your mixer allows it.
 
-## Monitor, talkback and oscillator
+## Monitor, talkback, oscillator and USB player
 
-**Tools**, **Monitor** has the monitor output of the mixer, with its talkback and oscillator. It shows only what the connected mixer has.
+**Tools**, **Monitor** has the monitor output of the mixer, with its talkback, oscillator and USB player. It shows only what the connected mixer has.
 
 - The talk key is on while you hold it. **Talk key** sets whether it works by **Hold**, **Tap** or **Both**. It goes off when you leave the page or the app.
 - While an oscillator runs, a key in the top bar stops it from any page.
+- The player plays from the USB drive in the mixer. Where the mixer can record to the drive, it also has **Record**. It keeps going when you close the app.
 
 ## Mute groups and DCAs
 

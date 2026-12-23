@@ -1,5 +1,6 @@
-//! Monitor, talkback and oscillator of a WING. The mixer describes each of
-//! these settings itself, so only what it has is offered, with its own range.
+//! Monitor, talkback, oscillator and USB player of a WING. The mixer describes
+//! each of these settings itself, so only what it has is offered, with its own
+//! range.
 use crate::{
     console_metadata::{child, encode, readback_agrees, value_of},
     native::{self, Definition, Kind},
@@ -67,9 +68,22 @@ const GROUPS: &[Group] = &[
         "Oscillator 2",
         OSCILLATOR,
     ),
+    (
+        PLAYER_NODE,
+        PLAYER.0,
+        PLAYER.1,
+        &[(&["repeat"], "repeat", "Repeat")],
+    ),
 ];
 
-const ROOTS: [&str; 2] = ["/cfg/", "/io/in/OSC/"];
+const ROOTS: [&str; 3] = ["/cfg/", "/io/in/OSC/", "/play/"];
+
+const PLAYER_NODE: &str = "/play";
+const PLAYER: (&str, &str) = ("player", "USB player");
+/// What the player does now. It follows what is written to its action.
+const TRANSPORT: &str = "/play/$actstate";
+const TRANSPORT_ACTION: &str = "/play/$action";
+const TRANSPORT_KEYS: [(&str, &str); 3] = [("PLAY", "Play"), ("PAUSE", "Pause"), ("STOP", "Stop")];
 
 /// Where talkback goes: a switch for each strip, by the family of its key.
 const DESTINATIONS: [(&str, &str, &str, usize); 3] = [
@@ -141,6 +155,14 @@ fn number(def: &Definition, value: &Value) -> anyhow::Result<f32> {
     }
 }
 
+/// The value of a setting. A player that stopped with an error is stopped.
+fn shown(path: &str, def: &Definition, value: &Value) -> anyhow::Result<f32> {
+    if path == TRANSPORT && value == "ERROR" {
+        return number(def, &json!("STOP"));
+    }
+    number(def, value)
+}
+
 fn native_value(def: &Definition, value: f32) -> anyhow::Result<Value> {
     Ok(match &def.kind {
         Kind::Enum(options) => {
@@ -182,6 +204,41 @@ impl SharedDesk {
         defs.insert(setting.path.clone(), def.clone());
         Some(setting)
     }
+
+    /// The keys of the player, if this mixer takes and reports all of them.
+    fn transport(&self, found: &[Definition]) -> Option<Setting> {
+        let state = native::child(found, "$actstate")?;
+        let action = native::child(found, "$action")?;
+        if action.read_only {
+            return None;
+        }
+        let mut setting = Setting::new(PLAYER.0, PLAYER.1, "transport", "Transport", TRANSPORT);
+        setting.refused = Some("The player did not follow. Check the USB drive.");
+        setting.control.description = "Plays from the USB drive in the mixer.".into();
+        for (native, label) in TRANSPORT_KEYS {
+            number(action, &json!(native)).ok()?;
+            setting.control.choices.push(DestinationChoice {
+                value: number(state, &json!(native)).ok()?,
+                label: label.into(),
+            });
+        }
+        let mut defs = self.defs.lock().unwrap();
+        defs.insert(TRANSPORT.into(), state.clone());
+        defs.insert(TRANSPORT_ACTION.into(), action.clone());
+        Some(setting)
+    }
+
+    async fn press_transport(
+        &self,
+        value: f32,
+        admit: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let name = native_value(&self.def(TRANSPORT)?, value)?;
+        let arg = encode(&self.def(TRANSPORT_ACTION)?, &name)?;
+        self.session
+            .send_checked(TRANSPORT_ACTION, vec![arg], admit)
+            .await
+    }
 }
 
 impl Desk for SharedDesk {
@@ -204,6 +261,9 @@ impl Desk for SharedDesk {
                     setting.control.gesture = Some("talkback");
                 }
                 found.extend(self.offer(setting, def));
+            }
+            if *node == PLAYER_NODE {
+                found.extend(self.transport(&defs));
             }
             if *settings != TALK {
                 continue;
@@ -230,7 +290,7 @@ impl Desk for SharedDesk {
     async fn read(&self, path: &str) -> anyhow::Result<f32> {
         let def = self.def(path)?;
         let reply = self.session.query_timeout(path, QUERY_TIMEOUT).await?;
-        number(&def, &value_of(&def, &reply)?)
+        shown(path, &def, &value_of(&def, &reply)?)
     }
 
     async fn write(
@@ -239,6 +299,9 @@ impl Desk for SharedDesk {
         value: f32,
         admit: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
+        if path == TRANSPORT {
+            return self.press_transport(value, admit).await;
+        }
         let def = self.def(path)?;
         let arg: OscType = encode(&def, &native_value(&def, value)?)?;
         self.session.send_checked(path, vec![arg], admit).await
@@ -255,7 +318,7 @@ impl Desk for SharedDesk {
     }
 }
 
-/// Which settings belong to a monitor, a talkback or an oscillator.
+/// Which settings belong to a monitor, a talkback, an oscillator or a player.
 pub fn monitor_page() -> MonitorPage {
     let talk = |target| Part {
         latch: true,
@@ -273,6 +336,7 @@ pub fn monitor_page() -> MonitorPage {
             Part::new("talkback", &[]),
         ],
         oscillator: ["oscillator_1", "oscillator_2"].map(oscillator).into(),
+        player: vec![Part::new(PLAYER.0, &[])],
     }
 }
 
@@ -285,7 +349,7 @@ impl WingDriver {
                 return;
             }
             let def = defs.lock().unwrap().get(&msg.addr).cloned();
-            let value = def.and_then(|def| number(&def, &value_of(&def, msg).ok()?).ok());
+            let value = def.and_then(|def| shown(&msg.addr, &def, &value_of(&def, msg).ok()?).ok());
             if let Some(value) = value {
                 shared.note(&msg.addr, value, at);
             }

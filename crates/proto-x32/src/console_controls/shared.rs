@@ -1,5 +1,6 @@
-//! Monitor, talkback and oscillator of an X32 (remote protocol v4.09-02,
-//! `/config/solo`, `/config/talk`, `/config/osc`, `/-stat/talk`, `/-stat/osc`).
+//! Monitor, talkback, oscillator and USB recorder of an X32 (remote protocol
+//! v4.09-02, `/config/solo`, `/config/talk`, `/config/osc`, `/config/tape`,
+//! `/-stat/talk`, `/-stat/osc`, `/-stat/tape`).
 use super::{
     codecs::{agrees, encode, mapping},
     specs::{control, ConsoleControl, ConsoleControlKind, NumberScale, CONTROLS},
@@ -19,6 +20,19 @@ const TALK: (&str, &str) = ("talkback", "Talkback");
 const TALK_A: (&str, &str) = ("talkback_a", "Talkback A");
 const TALK_B: (&str, &str) = ("talkback_b", "Talkback B");
 const OSCILLATOR: (&str, &str) = ("oscillator", "Oscillator");
+
+const PLAYER: (&str, &str) = ("player", "USB recorder");
+
+/// What the recorder does now. Writing it starts and stops the recorder.
+const TRANSPORT: &str = "/-stat/tape/state";
+const TRANSPORT_KEYS: [(f32, &str); 5] = [
+    (TRANSPORT_PLAY, "Play"),
+    (1., "Pause"),
+    (0., "Stop"),
+    (4., "Record"),
+    (3., "Rec pause"),
+];
+const TRANSPORT_PLAY: f32 = 2.;
 
 const OSCILLATOR_ON: &str = "/-stat/osc/on";
 
@@ -61,6 +75,7 @@ const SETTINGS: &[(&str, (&str, &str), &str, &str)] = &[
     ("osc.f1", OSCILLATOR, "frequency_1", "Frequency 1"),
     ("osc.f2", OSCILLATOR, "frequency_2", "Frequency 2"),
     ("osc.destination", OSCILLATOR, "destination", "Destination"),
+    ("tape.autoplay", PLAYER, "folder", "Play folder"),
 ];
 
 fn choices<'a>(labels: impl IntoIterator<Item = &'a str>) -> Vec<DestinationChoice> {
@@ -119,6 +134,26 @@ fn setting(row: &ConsoleControl, target: (&str, &str), id: &str, label: &str) ->
     Some(setting)
 }
 
+fn transport() -> Setting {
+    let mut setting = Setting::new(PLAYER.0, PLAYER.1, "transport", "Transport", TRANSPORT);
+    setting.refused = Some("The recorder did not follow. Check the USB drive.");
+    setting.control.description = "Plays from the USB drive in the mixer or records to it.".into();
+    let keys = TRANSPORT_KEYS.map(|(value, label)| DestinationChoice {
+        value,
+        label: label.into(),
+    });
+    setting.control.choices = keys.into();
+    setting
+}
+
+/// Winding is a way of playing.
+fn shown(path: &str, value: f32) -> f32 {
+    if path == TRANSPORT && value > 4. {
+        return TRANSPORT_PLAY;
+    }
+    value
+}
+
 fn talk_destinations() -> impl Iterator<Item = Setting> {
     TALK_MAPS.iter().flat_map(|(path, target)| {
         (0..TALK_MAP_BITS as u8).map(move |bit| {
@@ -154,7 +189,7 @@ fn talk_map(msg: &OscMessage) -> anyhow::Result<f32> {
     Ok(bits as f32)
 }
 
-/// Which settings belong to a monitor, a talkback or an oscillator.
+/// Which settings belong to a monitor, a talkback, an oscillator or a player.
 pub fn monitor_page() -> MonitorPage {
     let talk = |target: (&str, &str)| Part {
         latch: true,
@@ -172,6 +207,7 @@ pub fn monitor_page() -> MonitorPage {
                 ("frequency_2", frequency.as_slice()),
             ],
         )],
+        player: vec![Part::new(PLAYER.0, &[])],
     }
 }
 
@@ -197,12 +233,14 @@ fn typed(row: &ConsoleControl, value: f32) -> ParamValue {
     }
 }
 
-const SETTINGS_ROOTS: [&str; 5] = [
+const SETTINGS_ROOTS: [&str; 7] = [
     "/config/solo/",
     "/config/talk/",
     "/config/osc/",
     "/-stat/talk/",
     "/-stat/osc/",
+    "/config/tape/",
+    "/-stat/tape/",
 ];
 
 /// The value of a reported setting that is shown here.
@@ -213,7 +251,8 @@ pub(crate) fn reported(msg: &OscMessage) -> Option<f32> {
     if is_talk_map(&msg.addr) {
         return talk_map(msg).ok();
     }
-    number(mapping(row_at(&msg.addr).ok()?).decode(msg).ok()?).ok()
+    let value = number(mapping(row_at(&msg.addr).ok()?).decode(msg).ok()?).ok()?;
+    Some(shown(&msg.addr, value))
 }
 
 pub(crate) struct SharedDesk(pub(crate) Arc<OscSession>);
@@ -224,6 +263,7 @@ impl Desk for SharedDesk {
             .iter()
             .filter_map(|(row, target, id, label)| setting(control(row).ok()?, *target, id, label))
             .chain(talk_destinations())
+            .chain([transport()])
             .collect()
     }
 
@@ -233,7 +273,7 @@ impl Desk for SharedDesk {
             return talk_map(&reply);
         }
         let row = row_at(path)?;
-        number(mapping(row).decode(&reply)?)
+        Ok(shown(path, number(mapping(row).decode(&reply)?)?))
     }
 
     async fn write(
