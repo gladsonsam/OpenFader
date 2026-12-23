@@ -330,6 +330,8 @@ class XairProviderPolicy extends MixerProviderPolicy {
 class X32ProviderPolicy extends MixerProviderPolicy {
   const X32ProviderPolicy();
   @override
+  bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => true;
+  @override
   bool get directMuteGroupSwitches => true;
   @override
   AutomixGainState automixGainState(
@@ -424,8 +426,6 @@ class WingProviderPolicy extends MixerProviderPolicy {
   bool get directMuteGroupSwitches => true;
   @override
   bool get meterSpectrumTarget => true;
-  @override
-  int get legacyAuxCount => 16;
   @override
   bool get hpfInResponse => false;
   static const _sourceCodes = ['M', 'ST', 'M/S'];

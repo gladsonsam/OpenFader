@@ -43,14 +43,15 @@ class FxPresetActions extends StatelessWidget {
         enabled: store.canPasteFxPreset(captured),
         child: const Text('Paste'),
       ),
-      PopupMenuItem<String>(
-        value: 'reset',
-        enabled: store.resetFxError(captured) == null,
-        child: Tooltip(
-          message: store.resetFxError(captured) ?? 'Reset this FX slot.',
-          child: const Text('Reset'),
+      if (captured.canReset)
+        PopupMenuItem<String>(
+          value: 'reset',
+          enabled: store.resetFxError(captured) == null,
+          child: Tooltip(
+            message: store.resetFxError(captured) ?? 'Reset this FX slot.',
+            child: const Text('Reset'),
+          ),
         ),
-      ),
     ]);
     if (!anchor.mounted || action == null) return;
     final changed = store.fxPresetTargetError(captured);

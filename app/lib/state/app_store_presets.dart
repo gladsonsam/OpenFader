@@ -342,7 +342,7 @@ mixin _AppStorePresets on _AppStoreContext {
       switch (kind) {
         ProcessorPresetKind.eq => field == 'eq_on' ||
             field == 'hpf_on' ||
-            RegExp(r'^eq[1-8]_on$').hasMatch(field),
+            RegExp(r'^eq[1-9]\d*_on$').hasMatch(field),
         ProcessorPresetKind.gate =>
           field == 'gate_on' || field == 'gate_filter_on',
         ProcessorPresetKind.compressor =>

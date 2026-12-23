@@ -231,12 +231,43 @@ impl Engine {
                 .console_controls_capability()
                 .available,
             shown_first: self.drv(&driver).poll_shown_take(1) > 0,
+            functions: self.optional_functions(&driver),
             fx: self.fx_caps(&driver),
             routing: self.routing_caps(&driver),
             groups: self.groups_caps(&driver),
             files: self.files_caps(&driver),
             native_snapshots: self.native_caps(&driver),
         }
+    }
+
+    /// The optional functions the driver implements for this mixer. `None` while
+    /// the mixer is away: drivers know their functions from its identity.
+    fn optional_functions(&self, driver: &str) -> Option<Vec<String>> {
+        let drv = self.drv(driver);
+        if drv.is_hardware() && self.link.read().unwrap().state != "connected" {
+            return None;
+        }
+        let copy = drv.mix_copy_capabilities();
+        let functions = [
+            ("mix_copy", copy.is_some()),
+            (
+                "monitor_presets",
+                copy.is_some_and(|caps| caps.preset_layout.is_some()),
+            ),
+            ("send_taps", drv.send_tap_batch_capabilities().is_some()),
+            ("monitor_groups", drv.monitor_group_capabilities().is_some()),
+            ("local_groups", drv.local_group_profile().is_some()),
+            ("mix_draft", drv.mix_draft_connection().is_some()),
+            ("layer_actions", drv.layer_actions_available()),
+            ("mixer_name", drv.mixer_name_changes().is_some()),
+            ("stored_lan", drv.lan_capabilities().is_some()),
+            ("mixer_check", drv.can_be_checked()),
+        ]
+        .into_iter()
+        .filter(|(_, present)| *present)
+        .map(|(name, _)| name.to_string())
+        .collect();
+        Some(functions)
     }
 
     // ================= R2: devices / link / info =================

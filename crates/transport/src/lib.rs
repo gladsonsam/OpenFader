@@ -10,6 +10,7 @@ pub mod edit;
 pub mod mackie;
 pub mod meters;
 pub mod osc;
+pub mod read_only;
 pub mod session;
 pub mod tcp;
 pub mod wing;

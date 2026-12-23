@@ -46,6 +46,9 @@ mixin _AppStoreMixerName on _AppStoreContext {
   String get currentMixerModel => engine.model;
 
   @override
+  bool get mixerNameOffered => engine.offers('mixer_name');
+
+  @override
   String? get mixerNameUnavailable {
     if (!engine.connected ||
         engine.linkState != 'connected' ||

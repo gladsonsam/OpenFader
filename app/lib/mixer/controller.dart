@@ -766,13 +766,17 @@ class MixerController extends ChangeNotifier {
         (family['first'] as num).toInt() +
         (int.tryParse(range?.group(1) ?? '') ?? 1);
     if (family['kind'] == 'in') return '$index';
+    final single = family['count'] == 1;
+    final prefix = '${family['name_prefix'] ?? ''}'.trim();
     return switch (family['key']) {
-      'aux' => 'AUX',
+      'aux' => single ? 'AUX' : 'AUX $index',
       'fxret' => 'FX $index',
       'fxsnd' => 'FX $index',
       'bus' => 'BUS $index',
       'dca' => 'DCA $index',
-      _ => '${range == null ? label : label.substring(0, range.start)} $index',
+      _ when single => label,
+      _ when range != null => '${label.substring(0, range.start)} $index',
+      _ => '${prefix.isEmpty ? label : prefix} $index',
     };
   }
 

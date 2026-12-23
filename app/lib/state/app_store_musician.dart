@@ -240,7 +240,7 @@ extension MusicianSurface on AppStore {
       owner: owner,
       activeMix: _mixScope?.source,
       mixes: mixes,
-      inspectActions: () async {
+      inspectActions: !engine.offers('layer_actions') ? null : () async {
         if (owner != _musicianOwner || _musicianBus('main') == null) {
           return const LayerActionMenu.disabled();
         }

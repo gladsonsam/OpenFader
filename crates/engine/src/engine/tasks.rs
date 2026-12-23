@@ -63,6 +63,7 @@ impl Engine {
         if self.tasks_started.swap(true, Ordering::SeqCst) {
             return;
         }
+        let _ = self.me.set(Arc::downgrade(self));
         // R2 desk-broadcast ingest: drivers that publish desk-originated
         // mix-surface updates (another client's moves, echoed to every
         // subscriber) get one task each, apply them to the param cache

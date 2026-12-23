@@ -13,6 +13,10 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     async fn control_health(&self) -> anyhow::Result<()> { self.check_control_health().await }
     fn session_identity(&self) -> Option<openfader_core::MixerIdentity> { Self::session_identity(self) }
     async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> { Self::read_identity(self).await }
+    fn can_be_checked(&self) -> bool { true }
+    async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<openfader_transport::read_only::Traffic>> {
+        Self::connect_read_only(self, addr).await
+    }
     fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
     fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }
     fn is_hardware(&self) -> bool { true }
@@ -303,6 +307,13 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
 
     // ---- Meters and spectrum ----
     fn poll_taps(&self) -> Option<Vec<TapLevels>> {
-        self.meter_sample().map(|s| s.levels.into_iter().map(|v| TapLevels { input: v.input, post: v.post, gr_gate_db: 0., gr_comp_db: 0. }).collect())
+        self.meter_sample().map(|s| {
+            let strips = s.levels.into_iter().enumerate();
+            strips.map(|(strip, v)| {
+                let reduction = self.gain_reduction_db(StripId(strip as u16), &v);
+                let [gate, comp] = reduction.map_or([None; 2], |db| db.map(Some));
+                TapLevels { input: v.input, post: v.post, gr_gate_db: gate, gr_comp_db: comp }
+            }).collect()
+        })
     }
 });

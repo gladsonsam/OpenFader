@@ -122,6 +122,7 @@ List<_Found> _findSettings(String query, SettingsStore store, bool desktop) {
       for (final (row, words) in rows)
         if ((desktop || !onDesktop.contains(row)) &&
             (row != 'Share' || store.layouts.canShare) &&
+            (row != 'Stored LAN settings' || store.storedLan.lanOffered) &&
             (row != 'Exclusive solo' || store.exclusiveSoloScope != null))
           (section: section, row: row, words: words),
       // What this mixer itself can set.

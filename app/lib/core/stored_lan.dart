@@ -3,6 +3,9 @@ import 'package:flutter/foundation.dart';
 /// Wired preferences are distinct from the current interface and endpoint.
 abstract interface class StoredLanStore implements Listenable {
   String? get lanUnavailable;
+
+  /// Whether this mixer has network settings to read at all.
+  bool get lanOffered;
   Future<StoredLan> readStoredLan();
   bool lanIsCurrent(StoredLan snapshot);
   Future<LanOutcome> writeStoredLan(

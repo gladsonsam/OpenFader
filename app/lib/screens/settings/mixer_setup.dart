@@ -75,7 +75,7 @@ class _MixerSetupDetail extends StatelessWidget {
                   ),
             ],
           ),
-        _Section(
+        if (store.storedLan.lanOffered) _Section(
           title: 'Network',
           children: [
             _ActionRow(

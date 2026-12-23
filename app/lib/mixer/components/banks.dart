@@ -58,11 +58,26 @@ Future<void> showMixerLayout(BuildContext context, MixerController controller,
   if (context.mounted) action?.call();
 }
 
-/// What can be done with the mix on the faders. Every tool keeps its place, and
-/// one that is not for this mix is dimmed.
+/// Whether the connected mixer has any of the tools for a mix.
+bool hasMixTools(MixerController controller) {
+  final store = controller.store;
+  return store.gainFadersOffered ||
+      const [
+        'mix_copy',
+        'monitor_presets',
+        'monitor_groups',
+        'local_groups',
+        'send_taps',
+        'mix_draft',
+      ].any(store.engine.offers);
+}
+
+/// What can be done with the mix on the faders. A tool that is not for this
+/// mix is dimmed, and one this mixer does not have is left out.
 Future<void> showMixTools(
     BuildContext context, MixerController controller) async {
   final store = controller.store;
+  final engine = store.engine;
   final epoch = store.connectionEpoch;
   final copyMenu = store.inspectMixCopy();
   final Future<Object?> groupMenu = store.sendsOnFaders
@@ -76,7 +91,7 @@ Future<void> showMixTools(
   List<(String, IconData, Future<void> Function()?)> tools(
           MixCopyMenu? copy, Object? groups, SendTapMenu? taps) =>
       [
-        (
+        if (engine.offers('mix_copy')) (
           'Copy mix',
           Icons.copy_outlined,
           copy != null &&
@@ -89,7 +104,7 @@ Future<void> showMixTools(
                 }
               : null
         ),
-        (
+        if (engine.offers('monitor_presets')) (
           'Presets',
           Icons.bookmarks_outlined,
           copy != null && store.monitorPresetsCurrent(copy)
@@ -100,7 +115,8 @@ Future<void> showMixTools(
                 }
               : null
         ),
-        (
+        if (engine.offers(
+            store.sendsOnFaders ? 'monitor_groups' : 'local_groups')) (
           'Groups',
           Icons.groups_outlined,
           groups is LocalGroupMenu && store.localGroupsCurrent(groups)
@@ -109,14 +125,14 @@ Future<void> showMixTools(
                   ? () => showMonitorGroups(context, controller, groups)
                   : null
         ),
-        (
+        if (engine.offers('send_taps')) (
           'Tap points',
           Icons.call_split,
           taps != null && store.sendTapsCurrent(taps)
               ? () => showSendTaps(context, store, taps)
               : null
         ),
-        (
+        if (engine.offers('mix_draft')) (
           'Mix draft',
           Icons.edit_note_outlined,
           store.masterProcessingTarget == 'main' &&
@@ -129,7 +145,7 @@ Future<void> showMixTools(
                 }
               : null
         ),
-        (
+        if (store.gainFadersOffered) (
           'Gain',
           Icons.mic_none,
           store.gainFadersAvailable
@@ -252,7 +268,7 @@ Future<void> showMixerBuses(
                     if (row.active) Icon(Icons.check, size: 18, color: color),
                   ]),
                   onPressed: () => Navigator.pop(panel, row.id)));
-          if (!row.active) return button;
+          if (!row.active || !hasMixTools(controller)) return button;
           return Row(children: [
             Expanded(child: button),
             ConsoleIconButton(

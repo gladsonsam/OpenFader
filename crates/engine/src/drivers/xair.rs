@@ -30,6 +30,10 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     fn session_identity(&self) -> Option<openfader_core::MixerIdentity> { Self::session_identity(self) }
     async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> { Self::read_identity(self).await }
+    fn can_be_checked(&self) -> bool { true }
+    async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<openfader_transport::read_only::Traffic>> {
+        Self::connect_read_only(self, addr).await
+    }
     fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
     fn rest_meters(&self, rest: bool) { Self::rest_meters(self, rest); }
     fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }

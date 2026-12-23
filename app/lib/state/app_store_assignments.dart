@@ -13,7 +13,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
   static final _group = RegExp(r'^(subgroup|mute_group):([0-9]+)$');
 
   String _assignmentLabel(String id) {
-    if (id == 'lr_assign') return 'Main LR';
+    if (id == 'lr_assign') return _mainMixName(_primaryMainTarget);
     final member = _membership.firstMatch(id)!;
     final prefix = engine.topology
         .where((family) => family['kind'] == 'dca')

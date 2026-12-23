@@ -880,7 +880,9 @@ impl MixerDriver for XAirDriver {
     }
 
     async fn connect(&self, addr: &str) -> anyhow::Result<()> {
-        self.driver_connect(addr).await
+        self.driver_connect(addr, openfader_transport::read_only::Access::Full)
+            .await
+            .map(drop)
     }
     fn telemetry_timestamps(
         &self,

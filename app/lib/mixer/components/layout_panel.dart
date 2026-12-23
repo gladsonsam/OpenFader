@@ -259,6 +259,9 @@ class LayoutPanel extends StatelessWidget {
   /// Why a key of the bars does nothing here.
   final Map<BarItem, String> unavailable;
 
+  /// Keys this mixer has no use for. They keep their place in the layout.
+  final Set<BarItem> absent;
+
   const LayoutPanel({
     super.key,
     required this.controller,
@@ -270,6 +273,7 @@ class LayoutPanel extends StatelessWidget {
     this.toolbarWidth = 0,
     this.toolbarLeft = false,
     this.unavailable = const {},
+    this.absent = const {},
   });
 
   @override
@@ -303,7 +307,7 @@ class LayoutPanel extends StatelessWidget {
           EditTab.strips => _StripsTab(controller),
           EditTab.channels => _ChannelsTab(controller, gestures, onCarry),
           EditTab.pages => _PagesTab(controller, gestures),
-          EditTab.bars => _BarsTab(controller, gestures, unavailable),
+          EditTab.bars => _BarsTab(controller, gestures, unavailable, absent),
           EditTab.buttons => _ButtonsTab(controller, gestures),
         },
       ),

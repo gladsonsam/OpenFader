@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'core/client_policy.dart';
 import 'core/master_updates.dart';
+import 'core/mixer_check.dart';
 import 'core/provider_diagnostics.dart';
 
 import 'core/output_meters.dart';
@@ -1055,6 +1056,7 @@ class EngineState {
   /// request_id; unrelated or old operations cannot complete their spinner.
   Map<String, dynamic>? deviceOperationComplete;
   ProviderDiagnostics? providerDiagnostics;
+  MixerCheck? mixerCheck;
   final Map<String, Map<String, dynamic>> consoleControlNodes = {};
   final Map<String, Map<String, dynamic>> consoleControlResults = {};
 
@@ -1066,6 +1068,15 @@ class EngineState {
   int nativeProofRevision = 0;
   bool inputProcessorGuard = false;
   bool channelProcessingGuard = false;
+
+  /// The optional functions of the mixer. Null when the host does not say.
+  Set<String>? functions;
+
+  /// How many effect slots the mixer has.
+  int fxSlotCount = 0;
+
+  /// Whether the mixer has this optional function. What it lacks is not shown.
+  bool offers(String function) => functions?.contains(function) ?? true;
   final Map<int, Set<String>> knownValues = {};
 
   bool valueKnown(int ch, String field) =>
@@ -1143,6 +1154,7 @@ class EngineState {
     _nativeSnapshots = null;
     _nativeSnapshotsCaps = null;
     providerDiagnostics = null;
+    mixerCheck = null;
     consoleControlNodes.clear();
     consoleControlResults.clear();
     knownValues.clear();
@@ -1150,6 +1162,8 @@ class EngineState {
     inputProcessorGuard = false;
     guardedProcessorTargets = null;
     channelProcessingGuard = false;
+    functions = null;
+    fxSlotCount = 0;
     supportedParams.clear();
     parameterMetadata = {};
     factoryProcessorPresets = const [];
@@ -1570,6 +1584,11 @@ class EngineState {
         if (diagnostics == null) return false;
         providerDiagnostics = diagnostics;
         return true;
+      case 'mixer_check':
+        final check = MixerCheck.fromFrame(e);
+        if (check == null) return false;
+        mixerCheck = check;
+        return true;
       case 'device_operation_complete':
         deviceOperationComplete = Map<String, dynamic>.unmodifiable(e);
         return true;
@@ -1587,6 +1606,11 @@ class EngineState {
             : const [];
         inputProcessorGuard = e['input_processor_guard'] == true;
         channelProcessingGuard = e['channel_processing_guard'] == true;
+        final offered = e['functions'];
+        // Left out while the mixer is away. What was known then stays.
+        if (offered is List) {
+          functions = Set.unmodifiable(offered.whereType<String>());
+        }
         final nativeCaps = NativeSnapshotsVm.fromCaps(
           driver,
           e['native_snapshots'],
@@ -1624,6 +1648,8 @@ class EngineState {
           }
         }
         final types = e['fx'] is Map ? (e['fx'] as Map)['types'] : null;
+        final slots = e['fx'] is Map ? (e['fx'] as Map)['slots'] : null;
+        fxSlotCount = slots is num ? slots.toInt() : 0;
         fxStateControls =
             e['fx'] is Map && (e['fx'] as Map)['state_controls'] == true;
         fxTypes = [

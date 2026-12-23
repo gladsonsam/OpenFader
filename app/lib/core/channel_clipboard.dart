@@ -20,7 +20,7 @@ bool channelProcessingField(String field) =>
       'comp_on',
       'comp_filter_on',
     }.contains(field) ||
-    RegExp(r'^eq[1-8]_on$').hasMatch(field);
+    RegExp(r'^eq[1-9]\d*_on$').hasMatch(field);
 
 const channelProcessingScope =
     'Copies available EQ, high-pass, gate and compressor settings, including on/off switches.';

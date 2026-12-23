@@ -23,8 +23,10 @@ struct Observation {
     wire: String,
     revision: u64,
 }
-static OBSERVED: LazyLock<Mutex<HashMap<(u64, String), Observation>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// By session, then by address. Several sessions can be live at once, and none
+/// of them may push out what another one saw.
+type Observed = HashMap<u64, HashMap<String, Observation>>;
+static OBSERVED: LazyLock<Mutex<Observed>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 /// Track unsolicited observations as well as independent query replies.
@@ -34,11 +36,13 @@ pub(crate) fn observe(generation: u64, msg: &OscMessage) -> anyhow::Result<u64> 
     let mut cache = OBSERVED
         .lock()
         .map_err(|_| anyhow::anyhow!("x32: processor observation unavailable"))?;
-    if cache.len() > 8192 {
-        cache.retain(|(g, _), _| *g == generation);
+    if !cache.contains_key(&generation) {
+        cache.retain(|session, _| crate::routing::is_live(*session));
     }
     let entry = cache
-        .entry((generation, msg.addr.clone()))
+        .entry(generation)
+        .or_default()
+        .entry(msg.addr.clone())
         .or_insert_with(|| Observation {
             wire: wire.clone(),
             revision: NEXT.fetch_add(1, Ordering::AcqRel),
@@ -48,6 +52,11 @@ pub(crate) fn observe(generation: u64, msg: &OscMessage) -> anyhow::Result<u64> 
         entry.revision = NEXT.fetch_add(1, Ordering::AcqRel);
     }
     Ok(entry.revision)
+}
+
+fn unchanged(cache: &Observed, generation: u64, path: &str, revision: u64) -> bool {
+    let entry = cache.get(&generation).and_then(|rows| rows.get(path));
+    entry.is_some_and(|entry| entry.revision == revision)
 }
 
 fn fields(strip: StripId, processor: &str) -> anyhow::Result<Vec<&'static str>> {
@@ -110,9 +119,7 @@ fn snapshot_still_observed(snapshot: &Value, generation: u64) -> anyhow::Result<
             .as_u64()
             .context("Invalid processor revision")?;
         ensure!(
-            cache
-                .get(&(generation, path.to_owned()))
-                .is_some_and(|entry| entry.revision == revision),
+            unchanged(&cache, generation, path, revision),
             "Input processor changed; refresh before dispatch"
         );
     }
@@ -172,17 +179,13 @@ impl X32Driver {
                     .as_u64()
                     .context("Invalid processor revision")?;
                 ensure!(
-                    observed
-                        .get(&(generation, path.to_owned()))
-                        .is_some_and(|entry| entry.revision == revision),
+                    unchanged(&observed, generation, path, revision),
                     "Input processor changed during capture"
                 );
             }
             if let Some((mapping, revision)) = &link {
                 ensure!(
-                    observed
-                        .get(&(generation, mapping.path.clone()))
-                        .is_some_and(|entry| entry.revision == *revision),
+                    unchanged(&observed, generation, &mapping.path, *revision),
                     "Stereo link changed during processor capture"
                 );
             }

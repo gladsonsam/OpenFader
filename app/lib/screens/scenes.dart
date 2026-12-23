@@ -148,10 +148,11 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
           child: Text(unavailable != null
               ? 'Recall · $unavailable'
               : entry == null ? 'Recall scene' : 'Recall snapshot')),
-      PopupMenuItem(
-          enabled: store.canRecall,
-          value: 'inputs',
-          child: const Text('Selective recall…')),
+      if (store.selectiveRecallOffered)
+        PopupMenuItem(
+            enabled: store.canRecall,
+            value: 'inputs',
+            child: const Text('Selective recall…')),
       if (entry == null &&
           store.showOrderSupported &&
           store.showScenes.length > 1)

@@ -4,8 +4,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 
 import '../ui/console.dart';
+import '../core/mixer_check.dart';
 import '../core/provider_diagnostics.dart';
 import 'debug_diagnostics.dart';
+import 'debug_mixer_check.dart';
 
 class DebugSection {
   final String title;
@@ -21,6 +23,14 @@ abstract class DebugStore extends ChangeNotifier {
   ProviderDiagnostics? get diagnostics;
   void requestDiagnostics(int offset);
   List<double> get spark; // meter levels 0..1
+
+  /// Whether the connected mixer can be checked without changing it.
+  bool get canCheckMixer;
+  MixerCheck? get mixerCheck;
+  void checkMixer(bool run);
+
+  /// False when the person closed the file dialog.
+  Future<bool> saveMixerCheck();
 
   Future<void> refresh();
   void sendHello();
@@ -71,6 +81,15 @@ class _U4DebugPageState extends State<U4DebugPage> {
                           weight: FontWeight.w700,
                           color: palette.text)),
                   const SizedBox(height: 8),
+                  if (store.canCheckMixer) ...[
+                    DebugMixerCheck(
+                      check: store.mixerCheck,
+                      onStart: () => store.checkMixer(true),
+                      onStop: () => store.checkMixer(false),
+                      onSave: store.saveMixerCheck,
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   ConsoleActionGroup(
                     children: [
                       _Probe(label: 'hello', onTap: store.sendHello),

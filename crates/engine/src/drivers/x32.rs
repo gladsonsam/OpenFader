@@ -18,6 +18,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
     fn session_identity(&self) -> Option<openfader_core::MixerIdentity> { Self::session_identity(self) }
     async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> { Self::read_identity(self).await }
+    fn can_be_checked(&self) -> bool { true }
+    async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<openfader_transport::read_only::Traffic>> {
+        Self::connect_read_only(self, addr).await
+    }
     fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
     fn rest_meters(&self, rest: bool) { Self::rest_meters(self, rest); }
     fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }
@@ -623,6 +627,17 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
 
     // ---- Meters and spectrum ----
+    async fn select_spectrum(
+        &self,
+        owner: &str,
+        strip: Option<StripId>,
+        action: openfader_core::rta::SpectrumAction,
+        authorize: openfader_core::rta::SpectrumAuthorization,
+    ) -> anyhow::Result<Option<openfader_core::rta::SpectrumSelection>> {
+        Self::select_spectrum(self, owner, strip, action, authorize).await
+    }
+    /// The search for feedback has not been tried on this analyzer.
+    fn feedback_spectrum_eligible(&self, _frame: &openfader_core::AudioSpectrum) -> bool { false }
     fn dyn_gr(&self) -> bool { true }
     fn wants_meter_subscribe(&self) -> bool { true }
 });

@@ -50,6 +50,19 @@ pub trait DynDriver: Send + Sync {
     async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> {
         anyhow::bail!("mixer identity unavailable")
     }
+    /// Whether [`connect_read_only`](Self::connect_read_only) works for this
+    /// provider, so that a person can check their mixer without risk.
+    fn can_be_checked(&self) -> bool {
+        false
+    }
+    /// Connect so that the transport refuses everything but reads and
+    /// subscriptions. The counts tell what was sent and refused.
+    async fn connect_read_only(
+        &self,
+        _addr: &str,
+    ) -> anyhow::Result<Arc<openfader_transport::read_only::Traffic>> {
+        anyhow::bail!("{}: no read-only connection", self.name())
+    }
     /// Refuse every write of this session until the mixer is confirmed.
     fn hold_writes(&self, _hold: bool) {}
     /// Nobody looks at the meters now, or somebody does again. A provider that

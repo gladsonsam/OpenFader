@@ -12,6 +12,7 @@ mod discovery;
 mod driver;
 pub mod filters;
 pub mod fx;
+mod gain_reduction;
 pub mod groups;
 mod inserts;
 mod key_listen;

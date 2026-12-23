@@ -18,7 +18,13 @@ class _BarZones extends StatefulWidget {
   final MixerController controller;
   final LayoutGestures gestures;
   final Map<BarItem, String> unavailable;
-  const _BarZones(this.controller, this.gestures, this.unavailable);
+  final Set<BarItem> absent;
+  const _BarZones(
+    this.controller,
+    this.gestures,
+    this.unavailable,
+    this.absent,
+  );
 
   @override
   State<_BarZones> createState() => _BarZonesState();
@@ -42,15 +48,32 @@ class _BarZonesState extends State<_BarZones> {
     final surface = controller.surface;
     final toolbar = surface.bar(rail: _rail);
     return {
-      _BarZone.toolbar: toolbar,
-      if (_rail) _BarZone.sidebar: surface.sidebar,
+      _BarZone.toolbar: _shown(toolbar),
+      if (_rail) _BarZone.sidebar: _shown(surface.sidebar),
       _BarZone.tools: [
-        for (final item in BarItem.values)
+        for (final item in _shown(BarItem.values))
           if (!toolbar.contains(item) &&
               !(_rail && surface.sidebar.contains(item)))
             item,
       ],
     };
+  }
+
+  List<BarItem> _shown(List<BarItem> items) => [
+    for (final item in items)
+      if (!widget.absent.contains(item)) item,
+  ];
+
+  /// [now] with the keys of [saved] that this mixer has no use for, so another
+  /// mixer still finds them in the same layout.
+  List<BarItem> _kept(List<BarItem>? now, List<BarItem> saved) {
+    final list = [...?now];
+    for (final (index, item) in saved.indexed) {
+      if (widget.absent.contains(item)) {
+        list.insert(math.min(index, list.length), item);
+      }
+    }
+    return list;
   }
 
   void _put(BarItem item, _BarPlace to) {
@@ -60,10 +83,13 @@ class _BarZonesState extends State<_BarZones> {
     };
     final list = zones[to.zone]!;
     list.insert(to.index.clamp(0, list.length), item);
+    final surface = controller.surface;
     edit.surface(
-      controller.surface.copyWith(
-        toolbar: zones[_BarZone.toolbar],
-        sidebar: zones[_BarZone.sidebar] ?? const [],
+      surface.copyWith(
+        toolbar: _kept(zones[_BarZone.toolbar], surface.bar(rail: _rail)),
+        sidebar: _rail
+            ? _kept(zones[_BarZone.sidebar], surface.sidebar)
+            : const [],
         barsChosen: true,
       ),
     );
@@ -200,7 +226,10 @@ class _BarZonesState extends State<_BarZones> {
     final p = ConsolePalette.of(context);
     final surface = controller.surface;
     final still = MediaQuery.disableAnimationsOf(context);
-    final shown = BarItem.fit(surface.bar(rail: _rail), BarMetrics.room(size));
+    final shown = BarItem.fit(
+      _shown(surface.bar(rail: _rail)),
+      BarMetrics.room(size),
+    );
     const start = SurfaceLayout();
     final changed = surface.barsChosen;
     return LayoutBuilder(
@@ -317,7 +346,7 @@ class _BarZonesState extends State<_BarZones> {
                     height: _height,
                     child: const EmptySlot(),
                   ),
-                for (final item in BarItem.values)
+                for (final item in _shown(BarItem.values))
                   if (item != _held) slot(item),
                 if (_held case final held?) slot(held),
               ],

@@ -115,6 +115,9 @@ class Cmds {
   static String stats() => '{"cmd":"stats"}';
   static String diagnostics([int offset = 0]) =>
       jsonEncode({'cmd': 'diagnostics', 'offset': offset});
+  static String mixerCheck({required bool run}) =>
+      jsonEncode({'cmd': 'mixer_check', 'run': run});
+
   /// The app applies [destinationChanges]. A tool that only keeps the last
   /// message of each type leaves them out.
   static String hello([

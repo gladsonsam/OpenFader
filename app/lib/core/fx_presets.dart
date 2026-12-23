@@ -127,6 +127,9 @@ class FxPresetTarget {
   String get target => slot?.target ?? controls.first.target;
   int get epoch => slot?.epoch ?? controls.first.epoch;
 
+  /// Without revisions the mixer gives no default values either.
+  bool get canReset => slot == null || slot!.guard != null;
+
   /// What the engine compares with the mixer before it writes.
   List<Object?> get guard => switch (slot) {
     final slot? => [

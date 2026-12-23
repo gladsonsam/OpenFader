@@ -6,7 +6,11 @@ use crate::{
 };
 use anyhow::{ensure, Context};
 use openfader_core::{MixerInfo, ParamUpdate, ParamValue, StripId};
-use openfader_transport::{discovery::parse_info_reply, OscSession};
+use openfader_transport::{
+    discovery::parse_info_reply,
+    read_only::{Access, Traffic},
+    OscSession,
+};
 use rosc::OscType;
 use std::{
     collections::HashMap,
@@ -20,6 +24,7 @@ pub(crate) struct Link {
     pub(crate) facts: &'static models::ModelFacts,
     pub(crate) updates: JoinHandle<()>,
     pub(crate) meters: Option<openfader_transport::wing::WingMeterSession>,
+    pub(crate) gate_scales: crate::gain_reduction::GateScales,
 }
 impl Drop for Link {
     fn drop(&mut self) {
@@ -117,12 +122,22 @@ impl WingDriver {
         self.key_listen.reset();
         *self.last_control.lock().unwrap() = None;
     }
-    pub(crate) async fn connect_session(&self, addr: &str) -> anyhow::Result<()> {
+    /// Connect over a session that refuses everything but reads.
+    pub async fn connect_read_only(&self, addr: &str) -> anyhow::Result<Arc<Traffic>> {
+        self.connect_session(addr, Access::ReadOnly).await
+    }
+
+    pub(crate) async fn connect_session(
+        &self,
+        addr: &str,
+        access: Access,
+    ) -> anyhow::Result<Arc<Traffic>> {
         let _guard = self.lifecycle.lock().await;
         let peer = openfader_transport::resolve_peer(addr, 2223)?;
         // WING allows ONE global OSC event subscriber, so use query polling
         // by default: connecting must not steal another client's subscription.
-        let session = Arc::new(OscSession::connect(peer, None).await?);
+        let session = Arc::new(OscSession::connect_as(peer, None, access).await?);
+        let traffic = session.traffic();
         session.retry_reads();
         let response = session
             .query_timeout("/?", Duration::from_secs(2))
@@ -152,6 +167,8 @@ impl WingDriver {
         let tx = self.updates.clone();
         let last_control = self.last_control.clone();
         let firmware = info.firmware.clone();
+        let gate_scales = crate::gain_reduction::GateScales::default();
+        let reported_gates = gate_scales.clone();
         let updates = tokio::spawn(async move {
             let told = told_by_address(&firmware);
             loop {
@@ -160,6 +177,7 @@ impl WingDriver {
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(_) => break,
                 };
+                reported_gates.note(&msg);
                 for (strip, id, m) in told.get(&msg.addr).into_iter().flatten() {
                     if let Ok(value) = m.decode(&msg) {
                         *last_control.lock().unwrap() = Some(at);
@@ -175,7 +193,8 @@ impl WingDriver {
         });
         let meters = match openfader_transport::wing::WingMeterSession::connect(
             std::net::SocketAddr::new(peer.ip(), 2222),
-            meter_specs(),
+            meter_specs(session.reads_only()),
+            session.guard(),
         )
         .await
         {
@@ -191,21 +210,24 @@ impl WingDriver {
             facts,
             updates,
             meters,
+            gate_scales,
         });
         *self.last_control.lock().unwrap() = Some(Instant::now());
-        Ok(())
+        Ok(traffic)
     }
     pub(crate) async fn refresh_meter_streams(&self) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
-        let addr = {
+        let (addr, session) = {
             let mut link = self.link.write().unwrap();
             let link = link.as_mut().context("WING: not connected")?;
             link.meters.take();
-            openfader_transport::resolve_peer(&link.info.addr, 2223)?
+            let addr = openfader_transport::resolve_peer(&link.info.addr, 2223)?;
+            (addr, link.session.clone())
         };
         let meters = openfader_transport::wing::WingMeterSession::connect(
             std::net::SocketAddr::new(addr.ip(), 2222),
-            meter_specs(),
+            meter_specs(session.reads_only()),
+            session.guard(),
         )
         .await?;
         self.link
@@ -261,7 +283,12 @@ pub(crate) fn metered_strips(family: &openfader_core::StripFamily) -> usize {
     }
 }
 
-fn meter_specs() -> Vec<openfader_transport::wing::WingMeterSpec> {
+/// The most meters that share one connection to the mixer.
+const FEW_METERS: usize = 16;
+
+/// All meters, or only as many as show that they arrive. The mixer has places
+/// for a few connections, and other devices need them.
+fn meter_specs(few: bool) -> Vec<openfader_transport::wing::WingMeterSpec> {
     TOPOLOGY
         .iter()
         .enumerate()
@@ -271,5 +298,6 @@ fn meter_specs() -> Vec<openfader_transport::wing::WingMeterSpec> {
                 index: index as u8,
             })
         })
+        .take(if few { FEW_METERS } else { usize::MAX })
         .collect()
 }

@@ -14,7 +14,7 @@ class _PresetRecall {
   bool contains(String field) => processing
       ? channelProcessingField(field)
       : processorPresetField(target.kind, field) || switch (target.kind) {
-          ProcessorPresetKind.eq => field == 'eq_on' || field == 'hpf_on' || RegExp(r'^eq[1-8]_on$').hasMatch(field),
+          ProcessorPresetKind.eq => field == 'eq_on' || field == 'hpf_on' || RegExp(r'^eq[1-9]\d*_on$').hasMatch(field),
           ProcessorPresetKind.gate => field == 'gate_on' || field == 'gate_filter_on',
           ProcessorPresetKind.compressor => field == 'comp_on' || field == 'comp_filter_on',
           _ => false,
@@ -179,7 +179,7 @@ extension _InputPresetGuards on _AppStorePresets {
 
 extension _InputPresetLabels on _AppStoreContext {
   String _presetSettingLabel(String field) {
-    final band = RegExp(r'^eq([1-8])_(freq|gain|q|type)$').firstMatch(field);
+    final band = RegExp(r'^eq([1-9]\d*)_(freq|gain|q|type)$').firstMatch(field);
     if (band != null) {
       final parameter = switch (band[2]) {
         'freq' => 'frequency',

@@ -265,6 +265,9 @@ pub struct Engine {
     poll_interval: Duration,
     hydrate_on_connect: bool,
     tasks_started: AtomicBool,
+    /// This engine, for work that outlives a command.
+    me: std::sync::OnceLock<Weak<Engine>>,
+    mixer_check: commands::RunningCheck,
     /// R2 devices: last discovery result (`scan` refreshes; `scanned_at`
     /// is unix seconds, 0 = never scanned).
     devices: RwLock<Vec<DeviceDesc>>,
@@ -540,6 +543,8 @@ impl Engine {
             poll_interval: config.poll_interval,
             hydrate_on_connect: config.hydrate_on_connect,
             tasks_started: AtomicBool::new(false),
+            me: Default::default(),
+            mixer_check: Default::default(),
             devices: RwLock::new(Vec::new()),
             scanned_at: AtomicU64::new(0),
             link: Arc::new(RwLock::new(LinkState::default())),

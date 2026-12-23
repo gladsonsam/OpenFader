@@ -37,6 +37,7 @@ abstract interface class _AppStoreStripsContract {
   bool _writeNativeInput(int ch, String field, Object value);
   void _syncSendParamNotes();
   void _noteEq(int ch, String field);
+  String _mainMixName(String target);
 }
 
 class _MixSend {
@@ -1649,6 +1650,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     return 'BUS ${index + 1}';
   }
 
+  @override
   String _mainMixName(String target) {
     if (target == 'main') return 'Main LR';
     final family = engine.topology
