@@ -516,12 +516,27 @@ class OwnPageState extends State<OwnPage> {
       ? buttonWords(controller, tile.button!)
       : mixPieceWords(controller, tile);
 
+  /// What each of them said when it was last there.
+  var _buttonWords = <PagePiece, ButtonWords>{};
+
+  /// Those that the open mix or a limit hides count too, or the others would
+  /// change their text with every mix.
   void _fitButtons() {
     final words = <(int, int), List<ButtonWords>>{};
+    final said = <PagePiece, ButtonWords>{};
     for (final tile in layout.tiles) {
-      if (!_large(tile) || _missing(tile) != null) continue;
-      (words[(tile.width, tile.height)] ??= []).add(_wordsOf(tile));
+      if (!_large(tile)) continue;
+      final button = tile.button;
+      final hidden =
+          _missing(tile) != null ||
+          button != null && isButtonGone(controller, button);
+      final now = hidden
+          ? _buttonWords[tile] ?? _wordsOf(tile)
+          : _wordsOf(tile);
+      said[tile] = now;
+      (words[(tile.width, tile.height)] ??= []).add(now);
     }
+    _buttonWords = said;
     final last = _buttonFits;
     _buttonFits = {
       for (final MapEntry(key: size, value: words) in words.entries)

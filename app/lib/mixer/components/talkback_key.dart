@@ -133,6 +133,8 @@ class _TalkbackKeyState extends State<TalkbackKey> {
         triggerMode: TooltipTriggerMode.manual,
         child: ConsoleFocus(
           onTap: _tap,
+          onPress: _mode == TalkbackModePreference.momentary ? _press : null,
+          onRelease: _release,
           child: RawGestureDetector(
             behavior: HitTestBehavior.opaque,
             excludeFromSemantics: true,
