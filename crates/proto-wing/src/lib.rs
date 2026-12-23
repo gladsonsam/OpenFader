@@ -73,17 +73,10 @@ impl WingDriver {
             last_control: Arc::new(Mutex::new(None)),
         }
     }
-    /// The legacy selector table comes from a 3.0 schema; later or
-    /// unrecognized firmware must use the live native descriptor instead.
     pub(crate) fn has_legacy_dynamics_selectors(&self) -> bool {
         let link = self.link.read().unwrap();
-        let Some(link) = link.as_ref() else {
-            return false;
-        };
-        link.info
-            .firmware
-            .strip_prefix("3.0")
-            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(['.', '-', '+', ' ']))
+        link.as_ref()
+            .is_some_and(|link| catalogue::has_legacy_dynamics_selectors(&link.info.firmware))
     }
     /// Advance the native barrier under the cache lock and drop cached proof.
     pub(crate) fn invalidate_native(&self) {

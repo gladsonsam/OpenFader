@@ -1,6 +1,5 @@
 //! Session lifecycle, correlated reads, discovery identity validation and meters.
 use crate::{
-    capabilities,
     mapping::{mapping, root, Mapping, STRIPS, TOPOLOGY},
     models,
     WingDriver,
@@ -183,6 +182,7 @@ impl WingDriver {
         let mut received = session.subscribe_received_updates();
         let tx = self.updates.clone();
         let last_control = self.last_control.clone();
+        let offered = crate::catalogue::capabilities_for(&info.firmware);
         let updates = tokio::spawn(async move {
             loop {
                 let (at, msg) = match received.recv().await {
@@ -199,7 +199,7 @@ impl WingDriver {
                     if !msg.addr.starts_with(&format!("{r}/")) {
                         continue;
                     }
-                    for &id in capabilities() {
+                    for &id in offered {
                         if let Ok(m) = mapping(StripId(strip), id) {
                             if m.model.is_none() && m.path == msg.addr {
                                 if let Ok(value) = m.decode(&msg) {
