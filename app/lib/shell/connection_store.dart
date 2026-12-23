@@ -450,7 +450,12 @@ class ShellConnectionStore extends ShellStoreAdapter
     if (engine.serverDiscoveryError?.isNotEmpty == true) {
       return engine.serverDiscoveryError;
     }
-    return app.visibleError.isEmpty ? null : _plainFailure;
+    final error = app.visibleError;
+    // A mixer that answers again has made this one untrue.
+    if (error.isEmpty || engine.connected && error.startsWith('no reply')) {
+      return null;
+    }
+    return _plainFailure;
   }
 
   @override
