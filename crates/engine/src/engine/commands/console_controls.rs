@@ -1,5 +1,5 @@
 use super::*;
-use openfader_core::console_controls::*;
+use openfader_core::{console_controls::*, seen::Seen};
 
 struct NativeAttempt<'a> {
     engine: &'a Engine,
@@ -25,7 +25,7 @@ impl Drop for NativeAttempt<'_> {
 #[derive(Default)]
 pub(crate) struct ConsoleRequests {
     epoch: u64,
-    seen: HashSet<(String, String)>,
+    seen: Seen,
 }
 
 impl Engine {
@@ -131,14 +131,12 @@ impl Engine {
                         if requests.epoch != epoch {
                             *requests = ConsoleRequests { epoch, ..Default::default() };
                         }
-                        if requests.seen.contains(&(writer.into(), request_id.clone())) {
+                        if !requests.seen.insert((writer, request_id.as_str())) {
                             return Ok(ConsoleControlResult {
                                 status: ConsoleControlStatus::Uncertain, control: None,
                                 message: Some("Duplicate request was not replayed. Refresh to inspect current state.".into()),
                             });
                         }
-                        anyhow::ensure!(requests.seen.len() < 16384, "Native control request budget exhausted; reconnect before further edits");
-                        requests.seen.insert((writer.into(), request_id.clone()));
                     }
                     let drv = self.drv(&driver);
                     let capability = drv.console_controls_capability();

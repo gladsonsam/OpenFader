@@ -1140,13 +1140,7 @@ class LayoutEdit {
   void addStep(ButtonPlace place, String id, ButtonAction action) =>
       changeButton(place, id, (button) {
         if (button.actions.length >= CustomButton.mostSteps) return button;
-        return button.copyWith(
-          hold: false,
-          actions: [
-            for (final step in button.actions) step.asStep,
-            action.asStep,
-          ],
-        );
+        return button.copyWith(actions: [...button.actions, action]);
       });
 
   void changeButton(
@@ -1162,8 +1156,13 @@ class LayoutEdit {
       ? _mixer.surface.buttons
       : [?_pieceAt(place)?.button, ...?page.buttons[place.strip]];
 
-  void holdButton(ButtonPlace place, CustomButton button, bool hold) =>
-      changeButton(place, button.id, (other) => other.copyWith(hold: hold));
+  /// Every step switches to and fro, or always to one side.
+  void switchButton(
+    ButtonPlace place,
+    CustomButton button,
+    bool? to, {
+    bool hold = false,
+  }) => changeButton(place, button.id, (other) => other.always(to, hold: hold));
 
   void removeButton(ButtonPlace place, CustomButton button) =>
       _putButtons(place, [

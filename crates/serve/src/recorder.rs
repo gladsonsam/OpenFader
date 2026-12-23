@@ -1,5 +1,7 @@
 //! Serialized desktop audio worker. The service and streams remain on its thread.
 use crate::remote_access::RecorderPermit;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use openfader_core::seen::Seen;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -7,6 +9,7 @@ use std::{
 };
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use std::{
+    collections::VecDeque,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -95,7 +98,41 @@ fn capture_interface_mismatch(
 // in-flight and completed-request cache. An ID alone cannot resume a start.
 type Message = (Value, oneshot::Sender<Value>, Option<RecorderPermit>);
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-type RequestCache = HashMap<String, (Value, Value, Option<RecorderPermit>)>;
+type Answer = (Value, Value, Option<RecorderPermit>);
+
+/// The answers of the last commands. A client that lost one asks again within
+/// seconds. Of older ones only the ID is known, so none is ever done twice.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[derive(Default)]
+struct RequestCache {
+    answers: HashMap<String, Answer>,
+    /// The oldest first.
+    order: VecDeque<(Instant, String)>,
+    gone: Seen,
+}
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+impl RequestCache {
+    fn get(&self, id: &str) -> Option<&Answer> {
+        self.answers.get(id)
+    }
+    /// Whether it was answered so long ago that the answer is not kept.
+    fn gone(&self, id: &str) -> bool {
+        self.gone.contains(id)
+    }
+    fn insert(&mut self, id: String, answer: Answer) {
+        if self.answers.insert(id.clone(), answer).is_none() {
+            self.order.push_back((Instant::now(), id));
+        }
+        while self.order.front().is_some_and(|(at, _)| {
+            self.order.len() > 4096 || at.elapsed() > Duration::from_secs(600)
+        }) {
+            if let Some((_, id)) = self.order.pop_front() {
+                self.answers.remove(&id);
+                self.gone.insert(id.as_str());
+            }
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct Recorder {
@@ -595,7 +632,7 @@ async fn worker_with_config(
         crate::routing_transaction::RoutingTransaction::new(root.join("routing-journal.json")),
     );
     let mut service = openfader_audio::RecorderService::new(&root);
-    let mut requests = RequestCache::new();
+    let mut requests = RequestCache::default();
     // What is heard of each take. Never kept in the take itself: a track that
     // was silent last week would be missing today.
     let mut track_mix = std::collections::BTreeMap::<String, TrackMix>::new();
@@ -1792,6 +1829,10 @@ async fn worker_with_config(
                             } else {
                                 json!({"ok":false,"request_id":id,"error":"request_id already used for a different command"})
                             }
+                        } else if requests.gone(id) {
+                            json!({"ok":false,"request_id":id,"error":"This request was handled before; nothing was done again"})
+                        } else if crate::automation::late(&request) {
+                            json!({"ok":false,"request_id":id,"error":"The recorder was busy for too long; nothing was done"})
                         } else {
                             let args = &cmd["args"];
                             let action = cmd["action"].as_str().unwrap_or("");

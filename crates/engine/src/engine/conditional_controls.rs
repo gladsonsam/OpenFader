@@ -3,6 +3,9 @@
 //! no host can promise a native atomic operation the provider does not expose.
 use super::*;
 
+/// A toggle that had to wait longer than this is not wanted any more.
+const LATEST: Duration = Duration::from_secs(3);
+
 impl Engine {
     pub async fn conditional_mute_toggle(
         &self,
@@ -10,6 +13,7 @@ impl Engine {
         epoch: u64,
         target: &str,
         expected_muted: bool,
+        made: Instant,
     ) -> anyhow::Result<Value> {
         let _session = self.command_session.write().await;
         anyhow::ensure!(self.has_client(writer), "Automation client detached");
@@ -67,7 +71,11 @@ impl Engine {
             before == expected_muted,
             "Mute state changed before toggle; refresh feedback and do not replay the old action"
         );
-        self.dispatch_cmd(writer, command, false).await;
+        anyhow::ensure!(
+            made.elapsed() < LATEST,
+            "The mixer was busy for too long; nothing was changed"
+        );
+        self.dispatch_expiring(writer, command, made).await;
         let after = if let Some(group) = target.strip_prefix("mgroup/") {
             match group.parse::<u8>() {
                 Ok(group) => driver.get_mute_group(group - 1).await.ok(),

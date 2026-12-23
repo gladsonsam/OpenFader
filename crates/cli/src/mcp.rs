@@ -115,7 +115,7 @@ impl Session {
                     operations::validate(name, &args)?;
                     let request_id = request_id?;
                     let host = Host::discover(path, timeout).await?;
-                    operations::execute(&host, name, args, &request_id).await
+                    operations::execute(&host, name, args, request_id.as_str()).await
                 }
                 .await;
                 let (value, failed) = match execution {

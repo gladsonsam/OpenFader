@@ -1,7 +1,7 @@
 //! Versioned local Companion bridge. Credentials never cross stdio.
 mod levels;
 use crate::{
-    host::{Failure, Host, Result},
+    host::{Failure, Host, Press, Result},
     operations,
 };
 use futures::{SinkExt, StreamExt};
@@ -14,6 +14,17 @@ use std::{
 };
 use tokio::io::BufReader;
 use tokio_tungstenite::tungstenite::Message;
+
+/// A press that had to wait here longer than this is not sent any more.
+const SEND_WITHIN: Duration = Duration::from_secs(2);
+/// More presses than wait here in that time.
+const WAITING: usize = 256;
+
+/// Whether the host does these one after another. They are sent in the order
+/// of the presses. A recording must stop while something else still runs.
+fn in_order(operation: &str) -> bool {
+    !operation.starts_with("record") && !operations::reads(operation)
+}
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -142,8 +153,11 @@ pub async fn run(path: &Path, timeout: Duration) -> Result<()> {
         >,
     > = None;
     let mut pending = tokio::task::JoinSet::new();
+    // Ends when the press before the next one is done.
+    let mut before: Option<tokio::sync::oneshot::Receiver<()>> = None;
     // Polls run beside the loop so a slow reply holds up neither actions nor levels.
-    let mut refresh = tokio::task::JoinSet::<(Arc<Host>, Result<Value>, Result<Value>)>::new();
+    let mut refresh =
+        tokio::task::JoinSet::<(Arc<Host>, Result<Value>, Instant, Result<Value>)>::new();
     let mut levels = Levels::default();
     let mut level_timer = tokio::time::interval(levels::INTERVAL);
     level_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -155,11 +169,22 @@ pub async fn run(path: &Path, timeout: Duration) -> Result<()> {
                 let request: Value = match serde_json::from_slice(&line) { Ok(v) => v, Err(_) => { println!("{}",response(&Value::Null,"",Err(Failure::usage("Invalid request JSON.")))); continue; } };
                 let Some(current) = host.clone() else { println!("{}",response(&request["request_id"],"",Err(Failure::unavailable("Host disconnected; action was not sent.")))); continue; };
                 match validate_request(&request, current.instance()) {
-                    Ok((operation,args,id)) if pending.len() < 16 => {
+                    Ok((operation,args,id)) if pending.len() < WAITING => {
                         let operation = operation.to_owned();
                         let tx = tx.clone();
+                        let made_ms = request["made_ms"].as_u64();
+                        let received = Instant::now();
+                        let (done, next) = tokio::sync::oneshot::channel::<()>();
+                        let turn = if in_order(&operation) { before.replace(next) } else { None };
                         pending.spawn(async move {
-                            let result = operations::execute(&current,&operation,args,&id).await;
+                            // Dropped with this task, also when it fails.
+                            let _done = done;
+                            if let Some(turn) = turn { let _ = turn.await; }
+                            let result = if received.elapsed() > SEND_WITHIN {
+                                Err(Failure::unavailable("The host was busy for too long; action was not sent."))
+                            } else {
+                                operations::execute(&current,&operation,args,Press { id: &id, made_ms }).await
+                            };
                             let _ = tx.send(response(&json!(id),current.instance(),result)).await;
                         });
                     }
@@ -187,13 +212,18 @@ pub async fn run(path: &Path, timeout: Duration) -> Result<()> {
                     println!("{message}");
                 }
             }
-            Some(Ok((source,state,recorder))) = refresh.join_next(), if !refresh.is_empty() => {
+            Some(Ok((source,state,read,recorder))) = refresh.join_next(), if !refresh.is_empty() => {
                 // A reply from a host that has since closed describes nothing current.
                 if !host.as_ref().is_some_and(|current| Arc::ptr_eq(current,&source)) { continue; }
                 match (state,recorder) {
                     (Ok(state),Ok(recorder)) if state["version"] == 1 && state["frames"].is_array() => {
                         levels.snapshot(state["frames"].as_array().expect("checked frames"));
-                        println!("{}",normalize(source.instance(),&state,recorder));
+                        let mut message = normalize(source.instance(),&state,recorder);
+                        // What the clock of the host shows now. It tells how old a press is.
+                        if let Some(clock) = state["clock_ms"].as_u64() {
+                            message["clock_ms"] = json!(clock + read.elapsed().as_millis() as u64);
+                        }
+                        println!("{message}");
                     }
                     _ => {
                         println!("{}",unavailable("Feedback refresh failed; retained values are stale."));
@@ -219,8 +249,9 @@ pub async fn run(path: &Path, timeout: Duration) -> Result<()> {
                 if let Some(current) = host.clone().filter(|_| refresh.is_empty()) {
                     refresh.spawn(async move {
                         let state = current.get("/api/automation/v1/state").await;
+                        let read = Instant::now();
                         let recorder = current.get("/api/recorder/v1/state").await;
-                        (current,state,recorder)
+                        (current,state,read,recorder)
                     });
                 }
             }

@@ -269,6 +269,42 @@ class _ButtonNow {
   }
 }
 
+/// What several steps that switch to and fro do now, read from the mixer.
+class _AllNow {
+  /// The steps that can be used now, and why each of the others cannot.
+  final usable = <ButtonAction>[];
+  final left = <String>[];
+
+  /// How many of [usable] are on.
+  int lit = 0;
+  late final ConsoleKeyTone tone;
+
+  _AllNow(MixerController controller, List<ButtonAction> steps) {
+    final tones = <ConsoleKeyTone>{};
+    for (final step in steps) {
+      final now = _ButtonNow.of(controller, step);
+      tones.add(switch (step.kind) {
+        ButtonKind.mute || ButtonKind.muteGroup => ConsoleKeyTone.mute,
+        ButtonKind.solo => ConsoleKeyTone.solo,
+        _ => now.mutes ? ConsoleKeyTone.mute : ConsoleKeyTone.accent,
+      });
+      if (now.reason == null && now.on != null && !now.gone) {
+        usable.add(step);
+        if (now.on!) lit++;
+      } else if (!now.gone) {
+        left.add(
+          '${buttonActionLabel(step)}. ${now.reason ?? 'Its state is not known'}',
+        );
+      }
+    }
+    tone = tones.length == 1 ? tones.single : ConsoleKeyTone.accent;
+  }
+
+  bool get on => usable.isNotEmpty && lit == usable.length;
+  bool get partly => lit > 0 && !on;
+  String get reason => left.firstOrNull ?? 'Not on this mixer';
+}
+
 /// A change that lasts as long as a button is held. It outlives the button, so
 /// a page that closes under the finger does not leave the change behind.
 class _Held {
@@ -351,7 +387,7 @@ class CustomButtonKey extends StatefulWidget {
 }
 
 class _CustomButtonKeyState extends State<CustomButtonKey> {
-  _Held? _held;
+  final _held = <_Held>[];
 
   ButtonAction get _action => widget.button.action;
   _ButtonNow get _now => _ButtonNow.of(widget.controller, _action);
@@ -370,9 +406,9 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
   /// The step that is running.
   int? _step;
 
-  Future<void> _run() => widget.controller.store.asOneChange(this, _act);
+  Future<void> _run() => widget.controller.store.asOneChange(this, _go);
 
-  Future<void> _act() async {
+  Future<void> _go() async {
     if (widget.button.many) return _runSteps();
     final now = _now;
     if (now.reason case final reason?) return _say(reason);
@@ -388,7 +424,8 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
   /// it, so nothing later acts on something else than was meant.
   Future<void> _runSteps() async {
     if (_step != null) return;
-    final controller = widget.controller, steps = widget.button.actions;
+    if (widget.button.switches) return _switchAll();
+    final controller = widget.controller, steps = widget.button.steps;
     final epoch = controller.store.connectionEpoch;
     // A page step can take this button away while it runs.
     final screen = ModalRoute.of(context)?.subtreeContext ?? context;
@@ -400,6 +437,62 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
       } else {
         _step = null;
       }
+    }
+  }
+
+  /// All of it goes off when everything is on, and on otherwise. What cannot
+  /// be used now stays out of it and is told.
+  Future<void> _switchAll() async {
+    final controller = widget.controller;
+    final all = _AllNow(controller, widget.button.actions);
+    if (all.usable.isEmpty) return _say(all.reason);
+    final screen = ModalRoute.of(context)?.subtreeContext ?? context;
+    final to = !all.on;
+    setState(() => _step = -1);
+    try {
+      final asks = [
+        for (final step in all.usable)
+          if (_ButtonNow.of(controller, step).review != null) step,
+      ];
+      final problems = await Future.wait([
+        for (final step in all.usable)
+          if (!asks.contains(step))
+            _doStep(
+              controller,
+              step.withTo(to),
+              screen,
+            ).then((problem) => (step, problem)),
+      ]);
+      final epoch = controller.store.connectionEpoch;
+      for (final step in asks) {
+        if (!screen.mounted) break;
+        final problem =
+            controller.store.connectionEpoch != epoch || controller.edit.active
+            ? 'Mixer or layout changed'
+            : await _doStep(controller, step.withTo(to), screen);
+        problems.add((step, problem));
+        if (problem != null) break;
+      }
+      final failed = [
+        for (final (step, problem) in problems)
+          if (problem != null) '${buttonActionLabel(step)}. $problem',
+        ...all.left,
+      ];
+      if (failed.isEmpty || !screen.mounted) return;
+      showConsoleNotice(
+        screen,
+        ConsoleNotice(
+          [
+            'Not switched: ${failed.first}',
+            if (failed.length > 1) '${failed.length - 1} more',
+          ].join(', '),
+          icon: Icons.block,
+          problem: true,
+        ),
+      );
+    } finally {
+      _step = null;
+      if (mounted) setState(() {});
     }
   }
 
@@ -467,7 +560,8 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
 
   Widget _buildSteps(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final button = widget.button, edit = widget.onEdit, steps = button.actions;
+    final button = widget.button, edit = widget.onEdit, steps = button.steps;
+    if (button.switches) return _buildSwitch(context);
     return ListenableBuilder(
       listenable: Listenable.merge([
         for (final step in steps) _ButtonNow.changes(widget.controller, step),
@@ -518,16 +612,120 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     );
   }
 
+  /// A button of several steps that switches to and fro.
+  Widget _buildSwitch(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final button = widget.button, edit = widget.onEdit;
+    final controller = widget.controller;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        for (final step in button.actions) _ButtonNow.changes(controller, step),
+      ]),
+      builder: (context, _) {
+        final all = _AllNow(controller, button.actions);
+        if (_hides && isButtonGone(controller, button)) return _emptyPlace;
+        final off = all.usable.isEmpty && edit == null;
+        final hold = button.hold;
+        final spoken = [
+          button.title,
+          '${button.actions.length} steps',
+          if (all.partly) '${all.lit} of ${all.usable.length} on',
+          if (hold) 'while held',
+          if (off) all.reason,
+        ].join(', ');
+        final color = off ? p.disabledText : null;
+        final Widget picture = all.partly
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: AppDesign.spaceXs,
+                children: [
+                  Icon(
+                    buttonActionIcon(controller, button.action),
+                    size: AppDesign.spaceLg,
+                    color: RubberKeySkin.resolve(p, tone: all.tone, on: true).fill,
+                  ),
+                  Text(
+                    '${all.lit}/${all.usable.length}',
+                    style: AppDesign.text(
+                      size: AppDesign.minorText,
+                      weight: FontWeight.w600,
+                      height: AppDesign.lineHeight,
+                    ),
+                  ),
+                ],
+              )
+            : ButtonStepIcons(controller, button.actions);
+        final key = Opacity(
+          opacity: off ? p.dimmed(.6) : 1,
+          child: ConsoleKey(
+            label: button.title,
+            semanticLabel: spoken,
+            on: all.on,
+            toggle: true,
+            tone: all.tone,
+            foreground: color,
+            height: widget.height,
+            expand: true,
+            horizontalPadding: AppDesign.spaceSm,
+            onPressed: edit != null ? () => edit(context) : _run,
+            glyph: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(height: AppDesign.spaceLg, child: picture),
+                ConsoleFitText(
+                  [if (hold) 'Hold · ${button.title}', button.title],
+                  leastSize: AppDesign.microText,
+                  style: AppDesign.text(
+                    size: AppDesign.body,
+                    weight: FontWeight.w600,
+                    height: AppDesign.lineHeight,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+        if (!hold || edit != null) return key;
+        return _holdable(key, spoken, on: all.on);
+      },
+    );
+  }
+
   void _press() {
+    final controller = widget.controller;
+    if (widget.button.many) {
+      if (_step != null) return;
+      final all = _AllNow(controller, widget.button.actions);
+      // One that asks first cannot last as long as a finger.
+      if (all.usable.isEmpty ||
+          all.usable.any((step) => !_ButtonNow.of(controller, step).holds)) {
+        return unawaited(_run());
+      }
+      final to = !all.on;
+      for (final step in all.usable) {
+        // Read again for each, as two of them can be linked.
+        final now = _ButtonNow.of(controller, step);
+        if (now.on == to) continue;
+        _held.add(_Held(this, controller, step, to));
+        unawaited(controller.store.asOneChange(this, () => _act(now)));
+      }
+      return;
+    }
     final now = _now;
-    if (!now.holds) return unawaited(_run());
-    _held = _Held(this, widget.controller, _action, !now.on!);
+    if (now.holds) _held.add(_Held(this, controller, _action, !now.on!));
     unawaited(_run());
   }
 
+  Future<void> _act(_ButtonNow now) async {
+    final error = await now.act?.call();
+    if (error != null && mounted) _say(error);
+  }
+
   void _release() {
-    _held?.release();
-    _held = null;
+    for (final held in _held) {
+      held.release();
+    }
+    _held.clear();
   }
 
   @override
@@ -614,34 +812,38 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
             );
             final faded = Opacity(opacity: off ? p.dimmed(.6) : 1, child: key);
             if (!hold || edit != null) return faded;
-            return Semantics(
-              button: true,
-              toggled: now.on ?? false,
-              label: spoken,
-              onTap: _run,
-              excludeSemantics: true,
-              child: RawGestureDetector(
-                behavior: HitTestBehavior.opaque,
-                excludeFromSemantics: true,
-                gestures: {
-                  // Long enough to tell it from a scroll, and then it stays held
-                  // however the finger moves.
-                  LongPressGestureRecognizer:
-                      GestureRecognizerFactoryWithHandlers<
-                        LongPressGestureRecognizer
-                      >(
-                        () => LongPressGestureRecognizer(duration: _holdDelay),
-                        (recognizer) => recognizer
-                          ..onLongPress = _press
-                          ..onLongPressUp = _release
-                          ..onLongPressCancel = _release,
-                      ),
-                },
-                child: IgnorePointer(child: faded),
-              ),
-            );
+            return _holdable(faded, spoken, on: now.on ?? false);
           },
         );
+
+  /// Acts for as long as it is held.
+  Widget _holdable(Widget key, String spoken, {required bool on}) =>
+    Semantics(
+      button: true,
+      toggled: on,
+      label: spoken,
+      onTap: _run,
+      excludeSemantics: true,
+      child: RawGestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        gestures: {
+          // Long enough to tell it from a scroll, and then it stays held
+          // however the finger moves.
+          LongPressGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<
+                LongPressGestureRecognizer
+              >(
+                () => LongPressGestureRecognizer(duration: _holdDelay),
+                (recognizer) => recognizer
+                  ..onLongPress = _press
+                  ..onLongPressUp = _release
+                  ..onLongPressCancel = _release,
+              ),
+        },
+        child: IgnorePointer(child: key),
+      ),
+    );
 
   static const _holdDelay = Duration(milliseconds: 80);
 }
@@ -876,17 +1078,27 @@ Future<void> showButtonOptions(
     ],
     if (button.actions.length < CustomButton.mostSteps)
       item('Add a step', () => edit.point(place, replaces: button, adds: true)),
-    if (!button.many && button.action.kind.switches) ...[
+    if (button.actions.every((action) => action.kind.switches)) ...[
       item(
-        'Toggle',
-        () => edit.holdButton(place, button, false),
-        on: !button.hold,
+        'Switch',
+        () => edit.switchButton(place, button, null),
+        on: button.switches && !button.hold,
       ),
       item(
         'Only while held',
-        () => edit.holdButton(place, button, true),
+        () => edit.switchButton(place, button, null, hold: true),
         on: button.hold,
       ),
+      if (button.many)
+        for (final (label, to) in const [
+          ('Always on', true),
+          ('Always off', false),
+        ])
+          item(
+            label,
+            () => edit.switchButton(place, button, to),
+            on: button.steps.every((step) => step.to == to),
+          ),
     ],
     if (!button.many && button.action.kind.recalls)
       item(
@@ -953,13 +1165,21 @@ Future<void> showButtonSteps(
           ? null
           : edit.buttonsAt(place).where((other) => other.id == id).firstOrNull;
       if (button == null) return const SizedBox.shrink();
-      final steps = button.actions;
+      final steps = button.steps;
       void put(List<ButtonAction> next) => edit.changeButton(
         place,
         id,
         // A single one switches to and fro again.
         (other) => other.copyWith(
-          actions: next.length == 1 ? [next.single.withTo(null)] : next,
+          actions: next.length == 1
+              ? [next.single.withTo(null)]
+              : [
+                  // Only a side that was chosen here is kept as a choice.
+                  for (final step in next)
+                    step.to == true && button.actions.contains(step.withTo(null))
+                        ? step.withTo(null)
+                        : step,
+                ],
         ),
       );
       return SingleChildScrollView(
@@ -1052,7 +1272,9 @@ Future<void> showButtonSteps(
 /// Whether there is nothing here for [button] to act on: this mixer or this mix
 /// does not have it, or this device may not use it.
 bool isButtonGone(MixerController controller, CustomButton button) =>
-    _ButtonNow.of(controller, button.actions.first).gone;
+    button.switches
+    ? button.actions.every((step) => _ButtonNow.of(controller, step).gone)
+    : _ButtonNow.of(controller, button.actions.first).gone;
 
 /// Whether this mixer has something that [button] does.
 bool hasButtonTarget(MixerController controller, CustomButton button) =>

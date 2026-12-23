@@ -1,12 +1,9 @@
 //! Local automation adapter. All mixer operations enter the existing engine;
 //! this module owns transport receipts and replay protection, not driver logic.
 use std::{
-    collections::HashMap,
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    },
-    time::Duration,
+    collections::{HashMap, VecDeque},
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -14,32 +11,26 @@ use axum::{
     http::{HeaderMap, StatusCode},
     Json,
 };
+use openfader_core::seen::Seen;
 use openfader_engine::{ClientHandle, Engine};
 use serde_json::{json, Value};
-use tokio::sync::{mpsc, watch, Mutex};
+use tokio::sync::{mpsc, watch};
 
 use crate::{error_reply, recorder::Recorder, recorder_authorized, AppState};
 
-const REQUEST_LIMIT: usize = 4096;
+/// Only requests that run now count here, so a long show does not reach it.
+const RUNNING: usize = 256;
+const RUNNING_BYTES: usize = 512 * 1024 * 1024;
+/// How long an answer can be asked for again. Above either limit the oldest
+/// ones go earlier.
+const KEEP: Duration = Duration::from_secs(600);
+const KEPT: usize = 16 * 1024;
+const KEPT_BYTES: usize = 128 * 1024 * 1024;
 const WAIT: Duration = Duration::from_secs(60);
-const CACHE_BYTES: usize = 512 * 1024 * 1024;
-
-#[derive(Clone)]
-pub(crate) struct Automation {
-    entries: Arc<Mutex<HashMap<String, Entry>>>,
-    jobs: mpsc::Sender<Job>,
-    cache_bytes: Arc<AtomicUsize>,
-    annotations: Option<crate::recording_annotations::AnnotationService>,
-}
-struct Entry {
-    request: Value,
-    reply: watch::Sender<Option<Value>>,
-}
-struct Job {
-    id: String,
-    request: Value,
-    reply: watch::Sender<Option<Value>>,
-}
+/// A press that says when it was made starts within this time or not at all.
+/// The mixer may then be silent for up to a second more.
+const START_WITHIN: Duration = Duration::from_secs(2);
+const LATE: &str = "The host was busy or away for too long; nothing was done";
 
 fn receipt(id: &str, status: &str, result: Value, error: Option<String>) -> Value {
     let ok = matches!(status, "completed" | "confirmed" | "committed");
@@ -62,20 +53,114 @@ fn outcome_receipt(id: &str, result: Value) -> Value {
 fn rejected(id: &str, error: impl Into<String>) -> Value {
     receipt(id, "rejected", Value::Null, Some(error.into()))
 }
-fn reserve(bytes: &AtomicUsize, size: usize) -> bool {
-    bytes
-        .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-            used.checked_add(size).filter(|total| *total <= CACHE_BYTES)
-        })
-        .is_ok()
+/// Host time, which does not jump. A client reads it with the state and says
+/// with it when a key was pressed.
+fn clock() -> Instant {
+    static START: OnceLock<Instant> = OnceLock::new();
+    *START.get_or_init(Instant::now)
 }
-fn finish(job: Job, result: Value, bytes: &AtomicUsize) {
-    let result = if reserve(bytes, result.to_string().len()) {
-        result
-    } else {
-        receipt(&job.id,"uncertain",Value::Null,Some("Automation result cache is full; inspect state, then restart the host when idle. Do not repeat a mutation with a new ID.".into()))
-    };
-    job.reply.send_replace(Some(result));
+/// When the request was made, if the client says so.
+fn made(request: &Value) -> Option<Instant> {
+    let made = clock() + Duration::from_millis(request["made_ms"].as_u64()?.min(1 << 40));
+    Some(made.min(Instant::now()))
+}
+/// Whether a request that says when it was made has waited too long.
+pub(crate) fn late(request: &Value) -> bool {
+    made(request).is_some_and(|made| made.elapsed() > START_WITHIN)
+}
+
+struct Entry {
+    request: Arc<Value>,
+    reply: watch::Sender<Option<Value>>,
+    bytes: usize,
+}
+/// Every request that runs, and the answers of those that ended lately.
+struct Requests {
+    entries: HashMap<String, Entry>,
+    /// Those that ended, the oldest first.
+    ended: VecDeque<(Instant, String)>,
+    /// Those whose answers are gone. They are never run again.
+    gone: Seen,
+    running_bytes: usize,
+    ended_bytes: usize,
+}
+impl Default for Requests {
+    fn default() -> Self {
+        Self {
+            entries: Default::default(),
+            ended: Default::default(),
+            gone: Seen::new(1 << 18),
+            running_bytes: 0,
+            ended_bytes: 0,
+        }
+    }
+}
+impl Requests {
+    fn end(&mut self, id: &str, result: Value) {
+        let Some(entry) = self.entries.get_mut(id) else {
+            return;
+        };
+        self.running_bytes -= entry.bytes;
+        entry.bytes += result.to_string().len();
+        self.ended_bytes += entry.bytes;
+        entry.reply.send_replace(Some(result));
+        self.ended.push_back((Instant::now(), id.to_owned()));
+        self.tidy();
+    }
+    fn tidy(&mut self) {
+        while let Some((at, _)) = self.ended.front() {
+            let full =
+                self.ended.len() > KEPT || (self.ended_bytes > KEPT_BYTES && self.ended.len() > 1);
+            if !full && at.elapsed() < KEEP {
+                break;
+            }
+            let Some((_, id)) = self.ended.pop_front() else {
+                break;
+            };
+            if let Some(entry) = self.entries.remove(&id) {
+                self.ended_bytes -= entry.bytes;
+            }
+            self.gone.insert(id.as_str());
+        }
+    }
+    fn running(&self) -> usize {
+        self.entries.len() - self.ended.len()
+    }
+}
+type Shared = Arc<Mutex<Requests>>;
+
+#[derive(Clone)]
+pub(crate) struct Automation {
+    requests: Shared,
+    jobs: mpsc::Sender<Job>,
+    annotations: Option<crate::recording_annotations::AnnotationService>,
+}
+struct Job {
+    id: String,
+    request: Arc<Value>,
+    requests: Shared,
+    ended: bool,
+}
+impl Job {
+    fn end(mut self, result: Value) {
+        self.ended = true;
+        self.requests.lock().unwrap().end(&self.id, result);
+    }
+    fn reject(self, error: &str) {
+        let result = rejected(&self.id, error);
+        self.end(result);
+    }
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        if !self.ended {
+            let error = "Automation task failed; inspect state before another action";
+            let result = receipt(&self.id, "uncertain", Value::Null, Some(error.into()));
+            if let Ok(mut requests) = self.requests.lock() {
+                requests.end(&self.id, result);
+            }
+        }
+    }
 }
 
 impl Automation {
@@ -95,13 +180,15 @@ impl Automation {
         #[cfg(test)]
         let annotations: Option<crate::recording_annotations::AnnotationService> = None;
         let recorder_annotations = annotations.clone();
-        let (jobs, mut rx) = mpsc::channel::<Job>(32);
-        let cache_bytes = Arc::new(AtomicUsize::new(0));
-        let mixer_bytes = cache_bytes.clone();
-        let recorder_bytes = cache_bytes.clone();
-        let (mixer_jobs, mut mixer_rx) = mpsc::channel::<Job>(32);
+        let (jobs, mut rx) = mpsc::channel::<Job>(RUNNING);
+        clock();
+        let (mixer_jobs, mut mixer_rx) = mpsc::channel::<Job>(RUNNING);
         tokio::spawn(async move {
             while let Some(job) = mixer_rx.recv().await {
+                if late(&job.request) {
+                    job.reject(LATE);
+                    continue;
+                }
                 let engine = engine.clone();
                 let id = job.id.clone();
                 let request = job.request.clone();
@@ -119,11 +206,15 @@ impl Automation {
                                 ),
                             )
                         });
-                finish(job, result, &mixer_bytes);
+                job.end(result);
             }
         });
         tokio::spawn(async move {
             while let Some(job) = rx.recv().await {
+                if late(&job.request) {
+                    job.reject(LATE);
+                    continue;
+                }
                 if job.request["action"] == "recorder" {
                     let annotation_action = job.request["args"]["action"].as_str().unwrap_or("");
                     if matches!(
@@ -131,7 +222,6 @@ impl Automation {
                         "annotate" | "list_annotations" | "export_sections" | "analyze_channels"
                     ) {
                         let service = recorder_annotations.clone();
-                        let bytes = recorder_bytes.clone();
                         tokio::spawn(async move {
                             let result = match service {
                                 Some(service) => {
@@ -148,7 +238,7 @@ impl Automation {
                                 }
                             };
                             let value = outcome_receipt(&job.id, result);
-                            finish(job, value, &bytes);
+                            job.end(value);
                         });
                         continue;
                     }
@@ -163,7 +253,6 @@ impl Automation {
                         });
                     match submitted {
                         Ok(reply) => {
-                            let bytes = recorder_bytes.clone();
                             let annotations = recorder_annotations.clone();
                             let is_stop = matches!(
                                 job.request["args"]["action"].as_str(),
@@ -190,27 +279,21 @@ impl Automation {
                                     }
                                 }
                                 let result = outcome_receipt(&job.id, result);
-                                finish(job, result, &bytes);
+                                job.end(result);
                             });
                         }
-                        Err(error) => {
-                            job.reply
-                                .send_replace(Some(rejected(&job.id, error.to_string())));
-                        }
+                        Err(error) => job.reject(&error.to_string()),
                     }
                 } else if let Err(error) = mixer_jobs.try_send(job) {
-                    let job = error.into_inner();
-                    job.reply.send_replace(Some(rejected(
-                        &job.id,
-                        "Mixer queue full or unavailable; nothing dispatched",
-                    )));
+                    error
+                        .into_inner()
+                        .reject("Mixer queue full or unavailable; nothing dispatched");
                 }
             }
         });
         Self {
-            entries: Default::default(),
+            requests: Default::default(),
             jobs,
-            cache_bytes,
             annotations,
         }
     }
@@ -228,6 +311,60 @@ impl Automation {
         }
     }
 
+    /// Start a request, or find the one that has this ID.
+    fn admit(&self, id: &str, request: Value) -> Result<watch::Receiver<Option<Value>>, Value> {
+        let mut requests = self.requests.lock().unwrap();
+        requests.tidy();
+        if let Some(entry) = requests.entries.get(id) {
+            if *entry.request != request {
+                return Err(rejected(
+                    id,
+                    "request_id already belongs to a different request",
+                ));
+            }
+            return Ok(entry.reply.subscribe());
+        }
+        if requests.gone.contains(id) {
+            return Err(receipt(
+                id,
+                "uncertain",
+                Value::Null,
+                Some("This request was handled before and its answer is no longer kept; nothing was done again".into()),
+            ));
+        }
+        if late(&request) {
+            return Err(rejected(id, LATE));
+        }
+        let bytes = request.to_string().len();
+        if requests.running() >= RUNNING || requests.running_bytes + bytes > RUNNING_BYTES {
+            return Err(rejected(id, "Too many requests at once; nothing queued"));
+        }
+        let Ok(place) = self.jobs.try_reserve() else {
+            return Err(rejected(
+                id,
+                "Automation queue full or unavailable; nothing queued",
+            ));
+        };
+        let request = Arc::new(request);
+        let (reply, rx) = watch::channel(None);
+        requests.running_bytes += bytes;
+        requests.entries.insert(
+            id.to_owned(),
+            Entry {
+                request: request.clone(),
+                reply,
+                bytes,
+            },
+        );
+        place.send(Job {
+            id: id.to_owned(),
+            request,
+            requests: self.requests.clone(),
+            ended: false,
+        });
+        Ok(rx)
+    }
+
     async fn request(&self, request: Value) -> Value {
         let id = request["request_id"].as_str().unwrap_or("").to_owned();
         if id.is_empty() || id.len() > 80 || id.chars().any(char::is_control) {
@@ -239,42 +376,13 @@ impl Automation {
         if !request["args"].is_object() || !request["action"].is_string() {
             return rejected(&id, "action and an args object are required");
         }
-        let mut entries = self.entries.lock().await;
-        let mut rx = if let Some(entry) = entries.get(&id) {
-            if entry.request != request {
-                return rejected(&id, "request_id already belongs to a different request");
-            }
-            entry.reply.subscribe()
-        } else {
-            // Never evict replay protection during this host lifetime. Refuse new
-            // operations when full rather than silently permitting old IDs again.
-            if entries.len() >= REQUEST_LIMIT {
-                return rejected(
-                    &id,
-                    "Automation request budget exhausted; restart the host when idle",
-                );
-            }
-            let (tx, rx) = watch::channel(None);
-            let size = request.to_string().len();
-            if !reserve(&self.cache_bytes, size) {
-                return rejected(
-                    &id,
-                    "Automation request cache is full; restart the host when idle",
-                );
-            }
-            let job = Job {
-                id: id.clone(),
-                request: request.clone(),
-                reply: tx.clone(),
-            };
-            if self.jobs.try_send(job).is_err() {
-                self.cache_bytes.fetch_sub(size, Ordering::AcqRel);
-                return rejected(&id, "Automation queue full or unavailable; nothing queued");
-            }
-            entries.insert(id.clone(), Entry { request, reply: tx });
-            rx
+        if request.get("made_ms").is_some_and(|made| !made.is_u64()) {
+            return rejected(&id, "made_ms must be a time of this host");
+        }
+        let mut rx = match self.admit(&id, request) {
+            Ok(rx) => rx,
+            Err(refusal) => return refusal,
         };
-        drop(entries);
         let wait = async {
             loop {
                 if let Some(value) = rx.borrow().clone() {
@@ -334,10 +442,12 @@ pub(crate) async fn state(
             let history = app.engine.snapshot_history(None).await;
             (
                 StatusCode::OK,
-                Json(json!({"version":1,"status":"ready","frames":frames,
+                Json(
+                    json!({"version":1,"status":"ready","clock_ms":clock().elapsed().as_millis() as u64,"frames":frames,
                 "annotations":annotations,"snapshot_history":{"status":history.status,"cursor":history.cursor,
                     "baseline_slot":history.baseline_slot,"gaps":history.gaps,"unavailable_reason":history.unavailable_reason},
-                "note":"Host readiness is not mixer connectivity. Retained values require link, epoch and authority checks."})),
+                "note":"Host readiness is not mixer connectivity. Retained values require link, epoch and authority checks."}),
+                ),
             )
         }
         Err(_) => error_reply(StatusCode::SERVICE_UNAVAILABLE, "State snapshot timed out"),
@@ -394,10 +504,11 @@ async fn send(
     client: &mut ClientHandle,
     command: Value,
     epoch: u64,
+    made: Instant,
 ) -> anyhow::Result<Vec<Value>> {
     drain(client);
     engine
-        .handle_json_in_session(&client.id, &command.to_string(), epoch)
+        .handle_json_in_session(&client.id, &command.to_string(), epoch, made)
         .await;
     let frames = drain(client);
     if let Some(error) =
@@ -411,6 +522,19 @@ async fn send(
         );
     }
     Ok(frames)
+}
+/// The answer when the mixer was silent and an edit was given up.
+fn not_sent(id: &str, frames: &[Value]) -> Option<Value> {
+    let edit = frame(frames, "edit_not_sent")?;
+    let (status, error) = if edit["uncertain"] == true {
+        (
+            "uncertain",
+            "The mixer did not confirm the change; inspect state",
+        )
+    } else {
+        ("rejected", "The mixer did not answer; nothing was sent")
+    };
+    Some(receipt(id, status, edit.clone(), Some(error.into())))
 }
 fn text<'a>(args: &'a Value, key: &str) -> anyhow::Result<&'a str> {
     args[key]
@@ -440,6 +564,7 @@ async fn native(
         json!({"cmd":"native_library","request_id":id,"driver":driver,
         "epoch":epoch,"action":action,"expected":expected}),
         epoch,
+        Instant::now(),
     )
     .await?;
     frames
@@ -467,10 +592,12 @@ fn recorder_command(id: &str, request: &Value) -> anyhow::Result<Value> {
         args.get("args").is_none_or(Value::is_object),
         "Recorder args must be an object"
     );
-    Ok(
-        json!({"op":"command","command":{"request_id":id,"action":action,
-        "args":args.get("args").cloned().unwrap_or_else(|| json!({}))}}),
-    )
+    let mut command = json!({"op":"command","command":{"request_id":id,"action":action,
+        "args":args.get("args").cloned().unwrap_or_else(|| json!({}))}});
+    if let Some(made) = request.get("made_ms") {
+        command["made_ms"] = made.clone();
+    }
+    Ok(command)
 }
 
 async fn execute(engine: Arc<Engine>, sim_only: bool, id: &str, request: &Value) -> Value {
@@ -495,6 +622,7 @@ async fn execute_inner(
 ) -> anyhow::Result<Value> {
     let action = text(request, "action")?;
     let args = &request["args"];
+    let made = made(request).unwrap_or_else(Instant::now);
     let mut client = engine.attach(Some("Local automation".into())).await;
     let initial = drain(&mut client);
     let caps =
@@ -528,7 +656,10 @@ async fn execute_inner(
         );
         let scene_recall = matches!(parsed, Cmd::SceneRecall { .. } | Cmd::RecallScene { .. });
         *dispatched = true;
-        let frames = send(engine, &mut client, command.clone(), epoch).await?;
+        let frames = send(engine, &mut client, command.clone(), epoch, made).await?;
+        if let Some(answer) = not_sent(id, &frames) {
+            return Ok(answer);
+        }
         for frame in &frames {
             if frame["type"] == "native_library_result" {
                 let result = &frame["result"];
@@ -580,10 +711,13 @@ async fn execute_inner(
             text(args, "target")?.to_owned()
         };
         let result = engine
-            .conditional_mute_toggle(&client.id, epoch, &target, expected)
+            .conditional_mute_toggle(&client.id, epoch, &target, expected, made)
             .await?;
         *dispatched = true;
         let frames = drain(&mut client);
+        if let Some(answer) = not_sent(id, &frames) {
+            return Ok(answer);
+        }
         anyhow::ensure!(
             frame(&frames, "error").is_none(),
             "Conditional control failed; inspect feedback"
@@ -717,6 +851,7 @@ async fn execute_inner(
                 &mut client,
                 json!({"cmd":"local_library_status"}),
                 epoch,
+                made,
             )
             .await?;
             let revision = frame(&library, "local_library_status")
@@ -820,8 +955,12 @@ async fn execute_inner(
         engine.connection_generation() == epoch,
         "Mixer session changed before dispatch"
     );
+    anyhow::ensure!(!late(request), LATE);
     *dispatched = true;
-    let frames = send(engine, &mut client, command, epoch).await?;
+    let frames = send(engine, &mut client, command, epoch, made).await?;
+    if let Some(answer) = not_sent(id, &frames) {
+        return Ok(answer);
+    }
     if action != "connect" && action != "disconnect" {
         anyhow::ensure!(
             engine.connection_generation() == epoch,
