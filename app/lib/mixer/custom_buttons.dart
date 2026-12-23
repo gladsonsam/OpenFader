@@ -37,8 +37,8 @@ class ButtonAction {
   final ButtonKind kind;
   final String target, name;
 
-  /// What it switches to. Null switches to the other side each time, which only
-  /// a button with one step can do.
+  /// What it always switches to, where someone chose that. Null goes along with
+  /// its button, see [CustomButton.switches].
   final bool? to;
 
   /// A recall asks before it starts.
@@ -99,7 +99,7 @@ class ButtonAction {
 class CustomButton {
   final String id;
 
-  /// Never empty. Several are done one after the other.
+  /// Never empty.
   final List<ButtonAction> actions;
 
   /// Null shows what it does.
@@ -114,6 +114,29 @@ class CustomButton {
 
   ButtonAction get action => actions.first;
 
+  /// Whether it goes to and fro: all on, or else all off. One step of another
+  /// kind, or one that always goes to the same side, makes it a list that is
+  /// done in order.
+  bool get switches => _switches(actions);
+  static bool _switches(List<ButtonAction> actions) => actions.every(
+    (action) =>
+        action.kind.switches && (actions.length == 1 || action.to == null),
+  );
+
+  /// What a tap does. In a list a step without a choice switches on.
+  List<ButtonAction> get steps => switches || !many
+      ? actions
+      : [for (final action in actions) action.asStep];
+
+  /// The same for every step, or null to switch to and fro.
+  CustomButton always(bool? to, {bool hold = false}) => copyWith(
+    actions: [
+      for (final action in actions)
+        action.kind.switches ? action.withTo(to) : action,
+    ],
+    hold: hold,
+  );
+
   static String newId() => 'button_${DateTime.now().microsecondsSinceEpoch}';
 
   /// What it is called, or the names of what it acts on.
@@ -127,13 +150,15 @@ class CustomButton {
   }) => CustomButton(
     id,
     actions ?? this.actions,
-    hold: hold ?? this.hold,
+    hold: (hold ?? this.hold) && _switches(actions ?? this.actions),
     name: name ?? this.name,
   );
 
   Map<String, Object> toJson() => {
     'id': id,
     'actions': [for (final action in actions) action.toJson()],
+    // Without this an "on" comes from before there was a choice.
+    if (many && actions.any((action) => action.to != null)) 'chosen': true,
     if (hold) 'hold': true,
     'name': ?name,
   };
@@ -149,14 +174,17 @@ class CustomButton {
                 case final actions when actions.isNotEmpty && seen.add(id))
               CustomButton(
                 id,
-                // Several steps never switch to and fro.
                 actions.length == 1
                     ? [actions.single.withTo(null)]
                     : [
                         for (final action in actions.take(mostSteps))
-                          action.asStep,
+                          entry['chosen'] != true && action.to == true
+                              ? action.withTo(null)
+                              : action,
                       ],
-                hold: entry['hold'] == true && actions.length == 1,
+                hold:
+                    entry['hold'] == true &&
+                    (actions.length == 1 || _switches(actions)),
                 name: switch (entry['name']) {
                   final String name when name.trim().isNotEmpty => name,
                   _ => null,

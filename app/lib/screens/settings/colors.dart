@@ -298,51 +298,54 @@ class _ColorBar extends StatelessWidget {
       decreasedValue: percent(value - .05),
       onIncrease: () => step(.05),
       onDecrease: () => step(-.05),
-      child: LayoutBuilder(
-        builder: (context, box) {
-          const knob = AppDesign.spaceXl;
-          final room = box.maxWidth - knob;
-          void move(Offset at) =>
-              onChanged(((at.dx - knob / 2) / room).clamp(0, 1));
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown: (event) => move(event.localPosition),
-            onTapUp: (_) => onEnd(),
-            onHorizontalDragUpdate: (event) => move(event.localPosition),
-            onHorizontalDragEnd: (_) => onEnd(),
-            child: SizedBox(
-              height: AppDesign.touchTarget,
-              child: Stack(
-                alignment: Alignment.centerLeft,
-                children: [
-                  Container(
-                    height: AppDesign.spaceLg,
-                    decoration: BoxDecoration(
-                      borderRadius: AppDesign.radius,
-                      gradient: LinearGradient(colors: colors),
-                    ),
-                  ),
-                  Positioned(
-                    left: value * room,
-                    child: Container(
-                      width: knob,
-                      height: knob,
+      child: ConsoleFocus(
+        onStep: (up) => step(up ? .05 : -.05),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            const knob = AppDesign.spaceXl;
+            final room = box.maxWidth - knob;
+            void move(Offset at) =>
+                onChanged(((at.dx - knob / 2) / room).clamp(0, 1));
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (event) => move(event.localPosition),
+              onTapUp: (_) => onEnd(),
+              onHorizontalDragUpdate: (event) => move(event.localPosition),
+              onHorizontalDragEnd: (_) => onEnd(),
+              child: SizedBox(
+                height: AppDesign.touchTarget,
+                child: Stack(
+                  alignment: Alignment.centerLeft,
+                  children: [
+                    Container(
+                      height: AppDesign.spaceLg,
                       decoration: BoxDecoration(
-                        color: Color.lerp(
-                          colors[(value * (colors.length - 1)).floor()],
-                          colors[(value * (colors.length - 1)).ceil()],
-                          value * (colors.length - 1) % 1,
-                        ),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: p.text, width: 3),
+                        borderRadius: AppDesign.radius,
+                        gradient: LinearGradient(colors: colors),
                       ),
                     ),
-                  ),
-                ],
+                    Positioned(
+                      left: value * room,
+                      child: Container(
+                        width: knob,
+                        height: knob,
+                        decoration: BoxDecoration(
+                          color: Color.lerp(
+                            colors[(value * (colors.length - 1)).floor()],
+                            colors[(value * (colors.length - 1)).ceil()],
+                            value * (colors.length - 1) % 1,
+                          ),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: p.text, width: 3),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }

@@ -1,5 +1,5 @@
 //! Shared typed operations for the command line and MCP.
-use crate::host::{Failure, Host, Result};
+use crate::host::{Failure, Host, Press, Result};
 use serde_json::{json, Value};
 
 /// Recorder actor commands exposed by the GUI and recorder service. Arguments
@@ -23,6 +23,7 @@ pub const RECORDER_ACTIONS: &[&str] = &[
     "pause",
     "seek",
     "set_loop",
+    "set_track_mix",
     "rebind_recovery",
     "return_live",
     "enter_soundcheck",
@@ -73,7 +74,8 @@ pub fn tools() -> Vec<Tool> {
         tool("snapshot_list", "Refresh the native snapshot catalogue.", json!({}), vec![], true),
         tool("snapshot_history", "Read durable observed native-snapshot history using an optional prior cursor object; gaps and limitations remain explicit.", json!({"cursor":{"type":"object"}}), vec![], true),
         tool("snapshot_recall", "Recall a native slot. Completed means engine completion, not verified hardware behavior.", json!({"slot":{"type":"integer","minimum":0,"maximum":4294967295u64}}), vec!["slot"], false),
-        tool("scene_recall", "Recall a numbered scene or a named scene in a show. Supply n OR show and name.", json!({"n":number,"show":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"fade_ms":{"type":"integer","minimum":0}}), vec![], false),
+        tool("scene_recall", "Recall a numbered scene or a named scene in a show. Supply n OR show and name. A mute or fader set during the fade acts at once and stays.", json!({"n":number,"show":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"fade_ms":{"type":"integer","minimum":0,"maximum":60000}}), vec![], false),
+        tool("scene_recall_stop", "Stop a scene recall that a command or key started. The levels stay where they are then.", json!({}), vec![], false),
         tool("scene_save", "Save a numbered scene with name, or a named scene in a show.", json!({"n":number,"show":{"type":"string","minLength":1},"name":{"type":"string","minLength":1}}), vec!["name"], false),
         tool("mute", "Set an explicit strip mute state.", json!({"target":target,"muted":boolean}), vec!["target","muted"], false),
         tool("mute_group", "Set an explicit mute group state. Group numbering is one based; supported counts come from status.", json!({"group":{"type":"integer","minimum":1,"maximum":65535},"muted":boolean}), vec!["group","muted"], false),
@@ -101,6 +103,10 @@ pub fn tools() -> Vec<Tool> {
         tool("recorder_stop", "Stop the host recorder transport and finalize capture when recording.", json!({}), vec![], false),
         tool("recorder_start", "Start recording with an explicitly supplied take ID on the selected host audio interface.", json!({"take_id":{"type":"string","minLength":1},"name":{"type":"string","minLength":1}}), vec!["take_id"], false),
     ]
+}
+/// Whether a tool only looks.
+pub fn reads(name: &str) -> bool {
+    tools().iter().any(|tool| tool.name == name && tool.read)
 }
 pub fn validate(name: &str, args: &Value) -> Result<()> {
     let t = tools()
@@ -209,7 +215,13 @@ pub fn validate(name: &str, args: &Value) -> Result<()> {
     }
     Ok(())
 }
-pub async fn execute(host: &Host, name: &str, args: Value, id: &str) -> Result<Value> {
+pub async fn execute(
+    host: &Host,
+    name: &str,
+    args: Value,
+    press: impl Into<Press<'_>>,
+) -> Result<Value> {
+    let id = press.into();
     validate(name, &args)?;
     match name {
         "status" | "list" => {

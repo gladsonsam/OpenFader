@@ -1,10 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 
 import '../core/channel_preset.dart';
+import '../core/file_dialog.dart';
 import '../core/fx_presets.dart';
 import '../core/monitor_preset.dart';
 import '../core/processor_presets.dart';
@@ -203,12 +203,14 @@ class BackupFile {
   static Future<BackupFile?> pick() async {
     // Some phones do not know the type of the file, so any file can be
     // chosen and is checked here.
-    final file = await FilePicker.pickFile(dialogTitle: 'Open backup');
+    final file = await openDialog(
+      () => FilePicker.pickFile(dialogTitle: 'Open backup'),
+    );
     if (file == null) return null;
     final buffer = BytesBuilder();
     await for (final chunk in file.readAsByteStream()) {
       if (buffer.length + chunk.length > maxBytes) {
-        throw StateError('Choose an OpenFader backup.');
+        throw StateError('This file is too large for a backup.');
       }
       buffer.add(chunk);
     }
@@ -216,21 +218,13 @@ class BackupFile {
   }
 
   /// Throws [MixExportCancelled] when the person closed the dialog.
-  Future<void> save() async {
+  Future<void> save() {
     final now = DateTime.now().toIso8601String().substring(0, 10);
-    final name = 'OpenFader backup $now.json', bytes = encode();
-    if (Platform.isAndroid || Platform.isIOS) {
-      final file = File('${Directory.systemTemp.path}/$name');
-      await file.writeAsBytes(bytes);
-      return LocalMixStore.shareFile(file, name);
-    }
-    final path = await FilePicker.saveFile(
-      dialogTitle: 'Save backup',
-      fileName: name,
-      mimeType: 'application/json',
-      bytes: bytes,
+    return LocalMixStore.exportFile(
+      'Save backup',
+      'OpenFader backup $now.json',
+      encode(),
     );
-    if (path == null) throw MixExportCancelled();
   }
 
   static const _private = {

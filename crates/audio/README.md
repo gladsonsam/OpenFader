@@ -17,6 +17,7 @@ service.play() -> Result<()>
 service.pause() -> Result<()>
 service.seek(frame: u64) -> Result<()>
 service.set_loop(start: u64, end: u64, enabled: bool) -> Result<()>
+service.set_audible_tracks(tracks: &[bool]) -> Result<()>
 ```
 
 Calls must be serialized by the host. Device IDs come from CPAL and should be

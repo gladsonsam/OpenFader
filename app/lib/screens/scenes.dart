@@ -152,6 +152,19 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     }
   }
 
+  Future<void> _recall(String name, SceneEntryVm? entry) {
+    final store = widget.store;
+    return _confirm(
+        title: recallTitle(entry == null
+            ? sceneTarget(name, store.show)
+            : snapshotTarget(entry.number, name)),
+        body: store.recallNote(entry == null ? store.show : null),
+        label: recallLabel,
+        action: () => entry == null
+            ? store.recallShow(name)
+            : store.recall(entry.number));
+  }
+
   Future<void> _actions(BuildContext anchor, String name, Object captured,
       {SceneEntryVm? entry}) async {
     final store = widget.store;
@@ -197,13 +210,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
           visible: () => mounted && identical(widget.store, store),
         );
       case 'recall':
-        await _confirm(
-            title: recallTitle(target),
-            body: store.recallNote,
-            label: recallLabel,
-            action: () => entry == null
-                ? store.recallShow(name)
-                : store.recall(entry.number));
+        await _recall(name, entry);
       case 'move':
         if (entry != null || !anchor.mounted) return;
         final order = List<String>.unmodifiable(store.showScenes);
@@ -266,7 +273,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         onPressed: can
             ? () => _confirm(
                 title: recallTitle(sceneTarget(name, store.show)),
-                body: store.recallNote,
+                body: store.recallNote(store.show),
                 label: recallLabel,
                 action: () => store.recallShow(name))
             : null,
@@ -295,6 +302,33 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     ];
   }
 
+  Future<void> _protect() async {
+    final store = widget.store;
+    final captured = store.actionContext;
+    final strips = store.protectable;
+    final keys = await showConsoleDialog<Set<String>>(context,
+        builder: (_) => _ProtectedStrips(strips));
+    if (keys == null || !mounted || !identical(store, widget.store)) return;
+    store.protect(keys, captured);
+  }
+
+  /// What recalls from the open show leave as it is.
+  List<Widget> get _protected {
+    final store = widget.store;
+    if (!store.showRecall) return const [];
+    final strips = store.protectable;
+    if (strips.isEmpty) return const [];
+    final count = strips.where((strip) => strip.chosen).length;
+    return [
+      ConsoleNavigationTile(
+          label: count == 0
+              ? 'Protected channels'
+              : 'Protected channels · $count',
+          leading: const Icon(Icons.shield_outlined),
+          onTap: _ready ? _protect : null),
+    ];
+  }
+
   /// In the place of the first row of an empty list.
   Widget _none(BuildContext context, String text) => Container(
       height: ConsoleSectionRow.heightOf(context),
@@ -308,19 +342,33 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     final active = entry == null
         ? widget.store.lastScene == name
         : entry.current;
-    return Builder(
+    final store = widget.store;
+    // A tap asks to recall it. Everything else is behind the dots.
+    final recalls = store.showLibraryActions &&
+        store.canRecall &&
+        store.fullRecallUnavailable == null;
+    return Ink(
+        height: ConsoleSectionRow.heightOf(context),
+        color: active ? palette.selected : null,
+        child: Row(children: [
+          Expanded(child: Builder(
         builder: (anchor) => Semantics(
           button: _ready,
           enabled: _ready,
+          hint: recalls ? 'Recall' : null,
           child: InkWell(
-            onTap: _ready
-                ? () => _actions(anchor, name, captured, entry: entry)
-                : null,
-            child: Ink(
+            onTap: !_ready
+                ? null
+                : recalls
+                ? () {
+                    if (store.validateActionContext(captured)) {
+                      _recall(name, entry);
+                    }
+                  }
+                : () => _actions(anchor, name, captured, entry: entry),
+            child: Container(
                 height: ConsoleSectionRow.heightOf(context),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-                color: active ? palette.selected : null,
+                padding: const EdgeInsets.only(left: AppDesign.spaceMd),
                 child: Row(children: [
                   if (entry != null)
                     Text(_slotNumber(entry.number),
@@ -351,12 +399,18 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                             ? 'Last recalled scene'
                             : 'Current snapshot',
                         size: AppDesign.iconSize),
-                  if (widget.store.showLibraryActions) ...[
-                    const SizedBox(width: AppDesign.spaceSm),
-                    Icon(Icons.more_horiz,
-                        color: palette.mutedText, size: AppDesign.iconSize),
-                  ],
-                ])))));
+                ])))))),
+          if (store.showLibraryActions)
+            Builder(
+                builder: (anchor) => ConsoleIconButton(
+                    label: 'More for $name',
+                    onPressed: _ready
+                        ? () => _actions(anchor, name, captured, entry: entry)
+                        : null,
+                    child: Icon(Icons.more_horiz, color: palette.mutedText)))
+          else
+            const SizedBox(width: AppDesign.spaceMd),
+        ]));
   }
 
   /// The name of the library, what is chosen in it and what it offers.
@@ -410,6 +464,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
             _step('Next', Icons.skip_next, 'End of show', store.nextScene),
           ]),
         ..._fade,
+        ..._protected,
         if (store.showLibraryActions ||
             widget.onOpenSceneFile != null ||
             widget.onPreparedShows != null)
@@ -720,6 +775,39 @@ class SceneRecallBar extends StatelessWidget {
                     child: LinearProgressIndicator(minHeight: 2)),
             ]));
       });
+}
+
+/// Every channel and mix, to choose what recalls from a show leave alone.
+class _ProtectedStrips extends StatefulWidget {
+  final List<ProtectedStrip> strips;
+  const _ProtectedStrips(this.strips);
+
+  @override
+  State<_ProtectedStrips> createState() => _ProtectedStripsState();
+}
+
+class _ProtectedStripsState extends State<_ProtectedStrips> {
+  late final _chosen = {
+    for (final strip in widget.strips)
+      if (strip.chosen) ...strip.keys,
+  };
+
+  @override
+  Widget build(BuildContext context) => ConsoleDialog(
+      title: 'Not changed by a recall',
+      content: ConsoleSections(children: [
+        for (final strip in widget.strips)
+          ConsoleCheckRow(
+              label: strip.label,
+              checked: _chosen.contains(strip.keys.first),
+              onTap: () => setState(() =>
+                  _chosen.contains(strip.keys.first)
+                      ? _chosen.removeAll(strip.keys)
+                      : _chosen.addAll(strip.keys))),
+      ]),
+      actions: consoleDialogActions(context,
+          confirmLabel: 'Save',
+          onConfirm: () => Navigator.pop(context, _chosen)));
 }
 
 class _ScenePositionPicker extends StatefulWidget {

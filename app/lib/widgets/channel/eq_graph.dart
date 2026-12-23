@@ -390,6 +390,10 @@ class EqCurvePainter extends CustomPainter {
       canvas.drawLine(position.anchor, position.handle, leader);
       canvas.drawCircle(position.anchor, 2, leader);
     }
+    if (positions[held.value] case final at?) {
+      paintGraphNodeGuides(canvas, at.anchor, Offset.zero & size,
+          palette.bandColor(held.value!));
+    }
     void node(int band, bool on) {
       final point = positions[band]!.handle;
       final color = palette.bandColor(band);

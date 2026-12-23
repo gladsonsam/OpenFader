@@ -75,6 +75,7 @@ class _PieceView extends StatelessWidget {
           controller: controller,
           button: tile.button!,
           height: box.maxHeight,
+          fit: page.fitOf(tile),
           onEdit: plain ? (_) {} : null,
         ),
       ),
@@ -82,6 +83,7 @@ class _PieceView extends StatelessWidget {
         controller: controller,
         tile: tile,
         guard: page._guard,
+        fit: page.fitOf(tile),
       ),
       _ => const SizedBox.shrink(),
     };
@@ -225,10 +227,13 @@ class _NamedPiece extends StatelessWidget {
             label: label,
             excludeSemantics: true,
             onTap: onTap,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: ConsoleFocus(
               onTap: onTap,
-              child: body,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onTap,
+                child: body,
+              ),
             ),
           );
   }

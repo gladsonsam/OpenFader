@@ -33,6 +33,9 @@ class StripEditOverlay extends StatelessWidget {
   final LayoutDrag? Function(Offset at) onLift;
   final LayoutDrag? Function(Offset at) onWidth;
 
+  /// The same in small steps, wider for true.
+  final ValueChanged<bool>? onWidthStep;
+
   /// The main strip beside the panel is sized by its left edge.
   final bool leftEdge;
   const StripEditOverlay({
@@ -47,6 +50,7 @@ class StripEditOverlay extends StatelessWidget {
     this.order = const [],
     required this.onLift,
     required this.onWidth,
+    this.onWidthStep,
     this.leftEdge = false,
   });
 
@@ -351,7 +355,7 @@ class StripEditOverlay extends StatelessWidget {
         );
 
   @override
-  Widget build(BuildContext context) => gestures.zoom < 1 || channel.spacer
+  Widget build(BuildContext context) => gestures.small || channel.spacer
       ? ValueListenableBuilder(
           valueListenable: gestures.menuOf,
           builder: (context, open, strip) => Stack(
@@ -372,6 +376,14 @@ class StripEditOverlay extends StatelessWidget {
     builder: (whole) {
       // The tools of a tall empty place open beside its middle.
       var anchor = whole;
+      void open() {
+        if (_edit.tab == EditTab.strips && !channel.spacer) {
+          _edit.target(kind: _kind);
+        } else if (!channel.master) {
+          unawaited(_channelTools(anchor));
+        }
+      }
+
       return Semantics(
         button: true,
         label: 'Edit ${channel.name}',
@@ -383,27 +395,24 @@ class StripEditOverlay extends StatelessWidget {
             axis: event.kind == PointerDeviceKind.mouse ? null : Axis.vertical,
             patient: true,
           ),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () {
-              if (_edit.tab == EditTab.strips && !channel.spacer) {
-                _edit.target(kind: _kind);
-              } else if (!channel.master) {
-                unawaited(_channelTools(anchor));
-              }
-            },
-            child: !channel.spacer || gestures.zoom < 1
-                ? null
-                : Center(
-                    child: Builder(
-                      builder: (middle) {
-                        anchor = middle;
-                        return const SizedBox.square(
-                          dimension: AppDesign.touchTarget,
-                        );
-                      },
+          child: ConsoleFocus(
+            onTap: open,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: open,
+              child: !channel.spacer || gestures.small
+                  ? null
+                  : Center(
+                      child: Builder(
+                        builder: (middle) {
+                          anchor = middle;
+                          return const SizedBox.square(
+                            dimension: AppDesign.touchTarget,
+                          );
+                        },
+                      ),
                     ),
-                  ),
+            ),
           ),
         ),
       );
@@ -458,6 +467,7 @@ class StripEditOverlay extends StatelessWidget {
               stop: gestures.stop,
               stopped: (kind: null, row: null),
               cursor: SystemMouseCursors.resizeColumn,
+              onStep: onWidthStep,
               alignment: leftEdge
                   ? Alignment.centerLeft
                   : Alignment.centerRight,
@@ -567,10 +577,13 @@ class StripEditOverlay extends StatelessWidget {
                   : Axis.vertical,
               patient: scrolls,
             ),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            child: ConsoleFocus(
               onTap: () => _tap(anchor, row),
-              child: _face(palette, row, chosen: chosen),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _tap(anchor, row),
+                child: _face(palette, row, chosen: chosen),
+              ),
             ),
           ),
         ),
@@ -592,20 +605,23 @@ class StripEditOverlay extends StatelessWidget {
             cursor: SystemMouseCursors.grab,
             child: Listener(
               onPointerDown: (event) => gestures.press(context, event, onLift),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
+              child: ConsoleFocus(
                 onTap: fixed ? null : () => _channelTools(anchor),
-                child: _face(
-                  palette,
-                  StripElement.nameplate,
-                  child: Align(
-                    alignment: Alignment.topRight,
-                    child: Icon(
-                      index == null && !fixed
-                          ? Icons.push_pin
-                          : Icons.drag_indicator,
-                      size: AppDesign.iconSize,
-                      color: palette.text,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: fixed ? null : () => _channelTools(anchor),
+                  child: _face(
+                    palette,
+                    StripElement.nameplate,
+                    child: Align(
+                      alignment: Alignment.topRight,
+                      child: Icon(
+                        index == null && !fixed
+                            ? Icons.push_pin
+                            : Icons.drag_indicator,
+                        size: AppDesign.iconSize,
+                        color: palette.text,
+                      ),
                     ),
                   ),
                 ),
@@ -628,7 +644,9 @@ class _Grip extends StatelessWidget {
   final ValueListenable<LayoutStop?> stop;
   final LayoutStop stopped;
   final ValueChanged<PointerDownEvent> onPress;
+  final ValueChanged<bool>? onStep;
   const _Grip({
+    this.onStep,
     required this.label,
     required this.cursor,
     required this.alignment,
@@ -646,34 +664,42 @@ class _Grip extends StatelessWidget {
     child: Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: onPress,
-      child: IgnorePointer(
-        child: Semantics(
-          label: label,
-          child: Align(
-            alignment: alignment,
-            child: ValueListenableBuilder(
-              valueListenable: stop,
-              builder: (context, at, _) => Container(
-                width: at == stopped && flat
-                    ? double.infinity
-                    : flat
-                    ? AppDesign.touchTarget
-                    : AppDesign.spaceXs,
-                height: at == stopped && !flat
-                    ? double.infinity
-                    : flat
-                    ? AppDesign.spaceSm
-                    : AppDesign.touchTarget,
-                margin: flat
-                    ? null
-                    : const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
-                decoration: BoxDecoration(
-                  color: at == stopped
-                      ? ConsolePalette.of(context).text
+      child: Semantics(
+        label: label,
+        slider: onStep != null,
+        onIncrease: onStep == null ? null : () => onStep!(true),
+        onDecrease: onStep == null ? null : () => onStep!(false),
+        child: ConsoleFocus(
+          onStep: onStep,
+          child: IgnorePointer(
+            child: Align(
+              alignment: alignment,
+              child: ValueListenableBuilder(
+                valueListenable: stop,
+                builder: (context, at, _) => Container(
+                  width: at == stopped && flat
+                      ? double.infinity
                       : flat
-                      ? ConsolePalette.of(context).accent
-                      : ConsolePalette.of(context).mutedText,
-                  borderRadius: AppDesign.radius,
+                      ? AppDesign.touchTarget
+                      : AppDesign.spaceXs,
+                  height: at == stopped && !flat
+                      ? double.infinity
+                      : flat
+                      ? AppDesign.spaceSm
+                      : AppDesign.touchTarget,
+                  margin: flat
+                      ? null
+                      : const EdgeInsets.symmetric(
+                          horizontal: AppDesign.spaceXs,
+                        ),
+                  decoration: BoxDecoration(
+                    color: at == stopped
+                        ? ConsolePalette.of(context).text
+                        : flat
+                        ? ConsolePalette.of(context).accent
+                        : ConsolePalette.of(context).mutedText,
+                    borderRadius: AppDesign.radius,
+                  ),
                 ),
               ),
             ),

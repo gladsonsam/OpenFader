@@ -1047,7 +1047,8 @@ impl Cmd {
 /// One durable local-library mutation action (the `action` payload of
 /// [`Cmd::LocalLibraryMutate`]). Internally tagged on `"op"`: exactly one
 /// of `save` / `rename` / `delete` / `clear_numbered` / `capture` /
-/// `delete_named` / `delete_empty_show` / `move_named` / `import` / `reset`.
+/// `delete_named` / `delete_empty_show` / `move_named` / `protect` / `import` /
+/// `reset`.
 /// `save`/`rename`/`delete`/`clear_numbered` target the numbered slots
 /// `001..=999`. Named operations target the local show library.
 /// `reset` durably empties BOTH libraries plus the current-slot marker
@@ -1078,6 +1079,11 @@ pub enum LibraryAction {
     },
     DeleteEmptyShow(EmptyShow),
     MoveNamed(NamedSceneMove),
+    /// Keys of all strips that a recall from this show leaves as they are.
+    Protect {
+        show: String,
+        strips: Vec<String>,
+    },
     /// Adds the shows and snapshots of a document beside the present ones.
     Import {
         document: Value,
@@ -1117,6 +1123,7 @@ impl LibraryAction {
             LibraryAction::DeleteNamed { .. } => "delete_named",
             LibraryAction::DeleteEmptyShow(_) => "delete_empty_show",
             LibraryAction::MoveNamed(_) => "move_named",
+            LibraryAction::Protect { .. } => "protect",
             LibraryAction::Import { .. } => "import",
             LibraryAction::Reset => "reset",
         }
@@ -1166,6 +1173,9 @@ pub struct Scene {
 pub struct Show {
     pub name: String,
     pub scenes: Vec<Scene>,
+    /// Keys of the strips that a recall from this show leaves as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protected: Vec<String>,
 }
 
 /// One `caps` catalogue entry (canonical catalogue row). `scope` is the
@@ -2097,6 +2107,9 @@ pub enum Event {
         /// The library can be read out and merged as one document.
         #[serde(default, skip_serializing_if = "is_false")]
         document: bool,
+        /// This engine understands protect.
+        #[serde(default, skip_serializing_if = "is_false")]
+        protect: bool,
     },
     /// Unicast answer to `local_library_document`.
     LocalLibraryDocument {
@@ -2121,13 +2134,19 @@ pub enum Event {
         /// Levels that somebody moved on their way. They stay there.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kept_levels: Option<u16>,
+        /// Strips whose level or mute is not the saved one after the recall.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        missed: Vec<u16>,
+        /// The mixer did not answer when the levels were read back.
+        #[serde(default, skip_serializing_if = "is_false")]
+        unchecked: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
     /// R2 durable-mutation result (unicast, always correlated by
     /// `request_id`): `operation` names the mutation (`save`, `rename`,
     /// `delete`, `clear_numbered`, `capture`, `delete_named`, `delete_empty_show`,
-    /// `move_named`, `import`, `reset`).
+    /// `move_named`, `protect`, `import`, `reset`).
     /// `status` is `committed`, `rejected` or `uncertain`; `revision` is
     /// the current revision (bumped on committed/uncertain, unchanged on
     /// rejected). Rejections and uncertain outcomes also arrive as a

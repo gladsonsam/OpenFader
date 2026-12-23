@@ -151,10 +151,17 @@ impl Engine {
 
     /// Local automation entry. Check the snapshot epoch after acquiring the
     /// command/session boundary, so a queued request cannot target a new desk.
-    pub async fn handle_json_in_session(&self, writer: &str, text: &str, epoch: u64) {
+    /// `made` is when the client gave the command.
+    pub async fn handle_json_in_session(
+        &self,
+        writer: &str,
+        text: &str,
+        epoch: u64,
+        made: Instant,
+    ) {
         match crate::protocol::parse_cmd(text) {
             Ok(cmd) => {
-                self.apply_cmd_in_session(writer, cmd, Some(epoch), Some(epoch), Instant::now())
+                self.apply_cmd_in_session(writer, cmd, Some(epoch), Some(epoch), made)
                     .await
             }
             Err(message) => self.unicast(

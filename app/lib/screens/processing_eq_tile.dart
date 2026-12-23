@@ -143,7 +143,7 @@ class _EqValueTileState extends State<_EqValueTile> {
                 : widget.unavailableReason,
             onIncrease: enabled ? () => nudge(step) : null,
             onDecrease: enabled ? () => nudge(-step) : null,
-            child: GestureDetector(
+            child: ConsoleFocus(onTap: enabled ? widget.onFocus : null, onStep: enabled ? (up) => nudge(up ? step : -step) : null, child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: enabled ? widget.onFocus : null,
                 onDoubleTap: enabled && reset != null
@@ -184,14 +184,15 @@ class _EqValueTileState extends State<_EqValueTile> {
                       child: SizedBox(
                           height: _EqValueTile.heightOf(context,
                               inline: widget.inline),
-                          child: _face(context, scale, v))),
-                )));
+                          child: ExcludeSemantics(child: _face(context, scale, v)))),
+                )),));
   }
 
   Widget _face(BuildContext context, _TileScale scale, double v) {
     final p = ConsolePalette.of(context);
     final name = ConsoleText(widget.name,
-        role: ConsoleTextRole.body, tone: ConsoleTextTone.muted, maxLines: 1);
+        role: ConsoleTextRole.body, tone: ConsoleTextTone.muted, maxLines: 1,
+        overflow: TextOverflow.ellipsis);
     final value = widget.enabled
         ? _value(context)
         : Text('–',

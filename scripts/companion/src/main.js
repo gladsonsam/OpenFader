@@ -5,6 +5,8 @@ import { statfs } from 'node:fs/promises'
 import { request, feedback, macroTargets, isFresh, levelVariables } from './protocol.js'
 
 export const UpgradeScripts = []
+// A press acts within this time or not at all. After it the mixer has up to a second more.
+const pressLimit = 2000
 const text = (id, label, defaultValue = '') => ({ type: 'textinput', id, label, default: defaultValue, useVariables: true })
 const number = (id, label, defaultValue, min = 0, max = 65535) => ({ type: 'number', id, label, default: defaultValue, min, max })
 const muted = { type: 'checkbox', id: 'muted', label: 'Muted', default: true }
@@ -16,6 +18,7 @@ export default class OpenFader extends InstanceBase {
     this.state = null
     this.received = 0
     this.pending = new Map()
+    this.waiting = []
     this.capacity = []
     this.levels = {}
     this.variables = Object.fromEntries(['host','mixer','snapshot','snapshot_name','recording','recording_minutes','recording_gib','take','frames','recorder_free_bytes','capacity','last_result','last_error','last_response','bridge_pid','bridge_lifecycle','bridge_last_exit','bridge_stderr_bytes','bridge_lines'].map((id) => [id,{name:id.replaceAll('_',' ')}]))
@@ -44,6 +47,7 @@ export default class OpenFader extends InstanceBase {
     child?.kill()
     this.state = null
     this.received = 0
+    this.heard = undefined
     this.showLevels({})
     for (const [id, item] of this.pending) {
       clearTimeout(item.timer)
@@ -51,7 +55,7 @@ export default class OpenFader extends InstanceBase {
     }
     this.pending.clear()
   }
-  async destroy() { this.destroyed = true; clearInterval(this.timer); clearInterval(this.capacityTimer); this.stop('module shutdown') }
+  async destroy() { this.destroyed = true; clearInterval(this.timer); clearInterval(this.capacityTimer); this.stop('module shutdown'); this.release() }
   restart(reason = 'restart') {
     this.stop(reason)
     this.bridgeLifecycle = 'starting'
@@ -115,7 +119,8 @@ export default class OpenFader extends InstanceBase {
         for (const [id,item] of this.pending) { clearTimeout(item.timer); item.reject(new Error(`Host changed; outcome uncertain for ${id}. No action was replayed`)) }
         this.pending.clear()
       }
-      this.state = message; this.received = Date.now(); this.publish()
+      this.state = message; this.received = Date.now(); this.heard = performance.now(); this.publish()
+      if (isFresh(this.state,this.received)) this.release()
       if (!message.mixer_connected) this.showLevels({})
     }
     if (message.type === 'levels' && message.instance_id === this.state?.instance_id) this.showLevels(levelVariables(message.levels,message.floor_db))
@@ -146,58 +151,82 @@ export default class OpenFader extends InstanceBase {
     if (Object.keys(changed).length) this.setVariableValues(changed)
     if (Object.keys(next).length) this.levelTimer = setTimeout(() => this.showLevels({}),1000)
   }
-  send(operation,args) {
+  // While the host is away for a moment, presses wait here in their order.
+  // They were never sent, so none can act twice.
+  ready(pressed) {
+    if (isFresh(this.state,this.received) || this.startError || this.destroyed) return
+    return new Promise(resolve => {
+      const waiting = { resolve, timer: setTimeout(() => {
+        this.waiting = this.waiting.filter(item => item !== waiting)
+        resolve()
+      },Math.max(0,pressed + pressLimit - performance.now())) }
+      this.waiting.push(waiting)
+    })
+  }
+  release() {
+    for (const { resolve, timer } of this.waiting.splice(0)) { clearTimeout(timer); resolve() }
+  }
+  send(operation,args,pressed = performance.now()) {
+    if (performance.now() - pressed > pressLimit) throw new Error('Host did not answer in time; action was not sent')
     const message = request(this.state,this.received,operation,args)
+    // The time of the press on the clock of the host, which refuses it when it is too old.
+    if (Number.isFinite(this.state.clock_ms) && Number.isFinite(this.heard)) message.made_ms = Math.max(0,Math.floor(this.state.clock_ms + pressed - this.heard))
     if (!this.child?.stdin.writable) throw new Error('CLI disconnected; action was not sent')
     return new Promise((resolve,reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(message.request_id)
         this.setVariableValues({last_result:'uncertain',last_error:`No receipt for ${message.request_id}`})
         reject(new Error(`Outcome uncertain for ${message.request_id}; action will not be retried`))
-      },65000)
+      },65000 + (args.fade_ms ?? 0))
       this.pending.set(message.request_id,{resolve,reject,timer})
       this.child.stdin.write(JSON.stringify(message) + '\n')
     })
   }
   action(name, options, callback) {
     return { name, options, callback: async (event) => {
-      try { await callback(event.options) } catch(error) { this.log('error',String(error.message)); this.setVariableValues({last_error:String(error.message)}) }
+      const pressed = performance.now()
+      try { await this.ready(pressed); await callback(event.options,pressed) } catch(error) { this.log('error',String(error.message)); this.setVariableValues({last_error:String(error.message)}) }
     } }
   }
   defineActions() {
     const target = text('target','Actual stable strip key')
     const group = number('group','One-based group',1,1)
     const actions = {
-      snapshot: this.action('Recall native snapshot',[number('slot','Native slot ID',1,0,4294967295)], o => this.send('snapshot_recall',{slot:o.slot})),
-      scene: this.action('Recall local scene',[text('show','Show'),text('name','Scene')],o => this.send('scene_recall',{show:o.show,name:o.name})),
-      mute: this.action('Set strip mute',[target,muted],o => this.send('mute',o)),
-      mute_toggle: this.action('Toggle observed strip mute',[target],o => {
+      snapshot: this.action('Recall native snapshot',[number('slot','Native slot ID',1,0,4294967295)], (o,at) => this.send('snapshot_recall',{slot:o.slot},at)),
+      scene: this.action('Recall local scene',[text('show','Show'),text('name','Scene'),number('fade','Fade time in seconds',0,0,60)],(o,at) => this.send('scene_recall',{show:o.show,name:o.name,fade_ms:Math.round((Number(o.fade) || 0) * 1000)},at)),
+      scene_stop: this.action('Stop scene recall',[],(_,at) => this.send('scene_recall_stop',{},at)),
+      mute: this.action('Set strip mute',[target,muted],(o,at) => this.send('mute',o,at)),
+      mute_toggle: this.action('Toggle observed strip mute',[target],(o,at) => {
         if (!this.state?.mixer_connected || typeof this.state.strips?.[o.target]?.muted !== 'boolean') throw new Error('Strip state unavailable')
-        return this.send('mute_toggle',{target:o.target,expected_muted:this.state.strips[o.target].muted})
+        return this.send('mute_toggle',{target:o.target,expected_muted:this.state.strips[o.target].muted},at)
       }),
-      group: this.action('Set mute group',[group,muted],o => this.send('mute_group',o)),
-      group_toggle: this.action('Toggle observed mute group',[group],o => {
+      group: this.action('Set mute group',[group,muted],(o,at) => this.send('mute_group',o,at)),
+      group_toggle: this.action('Toggle observed mute group',[group],(o,at) => {
         if (!this.state?.mixer_connected || typeof this.state.mute_groups?.[o.group]?.muted !== 'boolean') throw new Error('Group state unavailable')
-        return this.send('mute_group_toggle',{group:o.group,expected_muted:this.state.mute_groups[o.group].muted})
+        return this.send('mute_group_toggle',{group:o.group,expected_muted:this.state.mute_groups[o.group].muted},at)
       }),
-      macro: this.action('Set explicit input/return macro',[text('targets','JSON array of actual stable keys','[]'),muted],async o => {
+      macro: this.action('Set explicit input/return macro',[text('targets','JSON array of actual stable keys','[]'),muted],async (o,at) => {
         if (!this.state?.mixer_connected) throw new Error('Mixer disconnected')
         const targets = macroTargets(o.targets,this.state,o.muted)
         const instance = this.state.instance_id
         // Explicit states only, stop at first failed/uncertain receipt. No rollback.
+        // Each step has to follow the one before it soon, or the rest is left out.
+        let next = at
         for (const args of targets) {
           if (this.state?.instance_id !== instance) throw new Error('Host changed; remaining macro actions were not sent')
-          await this.send('mute',args)
+          if (performance.now() - next > pressLimit) throw new Error('Host was slow; remaining macro actions were not sent')
+          if (args !== targets[0]) next = performance.now()
+          await this.send('mute',args,next)
         }
       }),
-      recording_start: this.action('Start recording',[text('take_id','New take ID'),text('name','Take name')],o => this.send('recorder_start',{take_id:o.take_id,...(o.name?{name:o.name}:{})})),
-      recording_stop: this.action('Stop recording',[],() => this.send('recorder_command',{action:'stop_recording',args:{}})),
-      mark: this.action('Mark recording',[text('label','Marker label')],o => this.send('recording_mark',o)),
-      annotations: this.action('List recording markers',[text('take_id','Take ID')],o => this.send('recording_annotations',o)),
-      export_sections: this.action('Export marked sections',[text('config','Explicit JSON configuration','{"take_id":"","channels":[]}')],o => this.send('recording_export_sections',JSON.parse(o.config))),
-      recorder: this.action('Recorder command',[{type:'dropdown',id:'action',label:'Action',default:'stop',choices:recorderActions.map(id => ({id,label:id}))},text('args','Action arguments (JSON)','{}')],o => this.send('recorder_command',{action:o.action,args:JSON.parse(o.args)})),
+      recording_start: this.action('Start recording',[text('take_id','New take ID'),text('name','Take name')],(o,at) => this.send('recorder_start',{take_id:o.take_id,...(o.name?{name:o.name}:{})},at)),
+      recording_stop: this.action('Stop recording',[],(_,at) => this.send('recorder_command',{action:'stop_recording',args:{}},at)),
+      mark: this.action('Mark recording',[text('label','Marker label')],(o,at) => this.send('recording_mark',o,at)),
+      annotations: this.action('List recording markers',[text('take_id','Take ID')],(o,at) => this.send('recording_annotations',o,at)),
+      export_sections: this.action('Export marked sections',[text('config','Explicit JSON configuration','{"take_id":"","channels":[]}')],(o,at) => this.send('recording_export_sections',JSON.parse(o.config),at)),
+      recorder: this.action('Recorder command',[{type:'dropdown',id:'action',label:'Action',default:'stop',choices:recorderActions.map(id => ({id,label:id}))},text('args','Action arguments (JSON)','{}')],(o,at) => this.send('recorder_command',{action:o.action,args:JSON.parse(o.args)},at)),
     }
-    for (const slot of [1,2,3]) actions[`snapshot_${slot}`] = this.action(`Recall native snapshot ${slot}`,[],() => this.send('snapshot_recall',{slot}))
+    for (const slot of [1,2,3]) actions[`snapshot_${slot}`] = this.action(`Recall native snapshot ${slot}`,[],(_,at) => this.send('snapshot_recall',{slot},at))
     this.setActionDefinitions(actions)
   }
   defineFeedbacks() {

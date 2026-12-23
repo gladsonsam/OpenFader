@@ -1,5 +1,7 @@
 //! Serialized desktop audio worker. The service and streams remain on its thread.
 use crate::remote_access::RecorderPermit;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use openfader_core::seen::Seen;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -7,6 +9,7 @@ use std::{
 };
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use std::{
+    collections::VecDeque,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -91,50 +94,45 @@ fn capture_interface_mismatch(
     )
 }
 
-#[cfg(unix)]
-fn available_storage_bytes(path: &std::path::Path) -> std::io::Result<u64> {
-    use std::os::unix::ffi::OsStrExt;
-    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
-    let mut info = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: path is NUL terminated and info points to valid writable storage.
-    if unsafe { libc::statvfs(path.as_ptr(), info.as_mut_ptr()) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: statvfs initialized info on the successful call above.
-    let info = unsafe { info.assume_init() };
-    Ok(u64::try_from(u128::from(info.f_bavail) * u128::from(info.f_frsize)).unwrap_or(u64::MAX))
-}
-#[cfg(windows)]
-fn available_storage_bytes(path: &std::path::Path) -> std::io::Result<u64> {
-    use std::os::windows::ffi::OsStrExt;
-    let path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    let mut available = 0u64;
-    // SAFETY: path is NUL terminated; available is writable, other outputs optional.
-    if unsafe {
-        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
-            path.as_ptr(),
-            &mut available,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    } == 0
-    {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok(available)
-}
-#[cfg(not(any(unix, windows)))]
-fn available_storage_bytes(_: &std::path::Path) -> std::io::Result<u64> {
-    Err(std::io::Error::other(
-        "Available storage is unsupported on this platform",
-    ))
-}
-
 // Permissions travel outside the client-supplied JSON, including in the
 // in-flight and completed-request cache. An ID alone cannot resume a start.
 type Message = (Value, oneshot::Sender<Value>, Option<RecorderPermit>);
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-type RequestCache = HashMap<String, (Value, Value, Option<RecorderPermit>)>;
+type Answer = (Value, Value, Option<RecorderPermit>);
+
+/// The answers of the last commands. A client that lost one asks again within
+/// seconds. Of older ones only the ID is known, so none is ever done twice.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[derive(Default)]
+struct RequestCache {
+    answers: HashMap<String, Answer>,
+    /// The oldest first.
+    order: VecDeque<(Instant, String)>,
+    gone: Seen,
+}
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+impl RequestCache {
+    fn get(&self, id: &str) -> Option<&Answer> {
+        self.answers.get(id)
+    }
+    /// Whether it was answered so long ago that the answer is not kept.
+    fn gone(&self, id: &str) -> bool {
+        self.gone.contains(id)
+    }
+    fn insert(&mut self, id: String, answer: Answer) {
+        if self.answers.insert(id.clone(), answer).is_none() {
+            self.order.push_back((Instant::now(), id));
+        }
+        while self.order.front().is_some_and(|(at, _)| {
+            self.order.len() > 4096 || at.elapsed() > Duration::from_secs(600)
+        }) {
+            if let Some((_, id)) = self.order.pop_front() {
+                self.answers.remove(&id);
+                self.gone.insert(id.as_str());
+            }
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct Recorder {
@@ -546,6 +544,71 @@ fn pump_monitor_scan(
         Err(mpsc::TryRecvError::Empty) => {}
     }
 }
+/// Muted and soloed tracks of a take, counted from zero.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[derive(Clone, Default)]
+struct TrackMix {
+    muted: std::collections::BTreeSet<usize>,
+    solo: std::collections::BTreeSet<usize>,
+    tracks: usize,
+}
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+impl TrackMix {
+    fn to_json(&self) -> Value {
+        json!({"muted": self.muted, "solo": self.solo})
+    }
+    /// A mute wins from a solo.
+    fn audible(&self) -> Vec<bool> {
+        (0..self.tracks)
+            .map(|track| {
+                !self.muted.contains(&track) && (self.solo.is_empty() || self.solo.contains(&track))
+            })
+            .collect()
+    }
+}
+
+/// The mix of a take with `muted` or `solo` set for one `track`, or for all of
+/// them without `track`.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn changed_track_mix(
+    root: &std::path::Path,
+    all: &std::collections::BTreeMap<String, TrackMix>,
+    args: &Value,
+) -> Result<(String, TrackMix), String> {
+    let take = args["take_id"].as_str().ok_or("take_id required")?;
+    if take.is_empty() || take == "." || take == ".." || take.contains(['/', '\\']) {
+        return Err("invalid take ID".into());
+    }
+    let manifest = openfader_audio::read_manifest(root.join(take))
+        .map_err(|_| "This take could not be read".to_owned())?;
+    let tracks = usize::from(manifest.channels);
+    let range = match &args["track"] {
+        Value::Null => 0..tracks,
+        value => {
+            let track = value
+                .as_u64()
+                .and_then(|track| usize::try_from(track).ok())
+                .filter(|track| *track < tracks)
+                .ok_or("This take has no such track")?;
+            track..track + 1
+        }
+    };
+    let (muted, solo) = (args["muted"].as_bool(), args["solo"].as_bool());
+    if muted.is_none() && solo.is_none() {
+        return Err("muted or solo required".into());
+    }
+    let mut mix = all.get(take).cloned().unwrap_or_default();
+    mix.tracks = tracks;
+    for (set, on) in [(&mut mix.muted, muted), (&mut mix.solo, solo)] {
+        match on {
+            Some(true) => set.extend(range.clone()),
+            Some(false) => set.retain(|track| !range.contains(track)),
+            None => {}
+        }
+    }
+    Ok((take.to_owned(), mix))
+}
+
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 async fn worker(
     root: PathBuf,
@@ -571,7 +634,12 @@ async fn worker_with_config(
         crate::routing_transaction::RoutingTransaction::new(root.join("routing-journal.json")),
     );
     let mut service = openfader_audio::RecorderService::new(&root);
-    let mut requests = RequestCache::new();
+    let mut requests = RequestCache::default();
+    // What is heard of each take. Never kept in the take itself: a track that
+    // was silent last week would be missing today.
+    let mut track_mix = std::collections::BTreeMap::<String, TrackMix>::new();
+    let mut track_mix_before: Option<(String, Option<TrackMix>)> = None;
+    let mut playing_take: Option<String> = None;
     let mut shutting_down = false;
     // CoreAudio device drivers can block indefinitely while enumerating. Keep
     // that call off the serialized transport worker and never spawn a second
@@ -924,6 +992,14 @@ async fn worker_with_config(
                     }
                     Err(e) => json!({"ok":false,"request_id":id,"error":format!("backend task failed: {e}")}),
                 };
+                if let Some((take, before)) = track_mix_before.take() {
+                    if response["ok"] != true {
+                        match before {
+                            Some(mix) => track_mix.insert(take, mix),
+                            None => track_mix.remove(&take),
+                        };
+                    }
+                }
                 requests.insert(id, (cmd, response.clone(), owner));
                 for reply in replies { let _ = reply.send(response.clone()); }
                 continue;
@@ -994,7 +1070,7 @@ async fn worker_with_config(
         };
         if disk_checked.elapsed() >= Duration::from_secs(2) {
             disk_checked = Instant::now();
-            match available_storage_bytes(&root) {
+            match openfader_audio::available_storage_bytes(&root) {
                 Ok(bytes) => {
                     disk_free_bytes = Some(bytes);
                     disk_space_error = None;
@@ -1208,9 +1284,12 @@ async fn worker_with_config(
                                                 .await
                                             {
                                                 Ok(stopped) => {
-                                                    capture_error = stopped["stop_error"]
-                                                        .as_str()
-                                                        .map(str::to_owned);
+                                                    capture_error = capture_stop_error(&stopped)
+                                                        .or_else(|| {
+                                                            status["error"]
+                                                                .as_str()
+                                                                .map(str::to_owned)
+                                                        });
                                                     capture_status =
                                                         Some(stopped["status"].clone());
                                                 }
@@ -1475,6 +1554,11 @@ async fn worker_with_config(
                                 "manual_routing".into(),
                                 json!(root.join("manual-routing-pending").exists()),
                             );
+                            let mixes: serde_json::Map<_, _> = track_mix
+                                .iter()
+                                .map(|(take, mix)| (take.clone(), mix.to_json()))
+                                .collect();
+                            o.insert("track_mix".into(), Value::Object(mixes));
                             o.insert("soundcheck_pending".into(), json!(backend_task.is_some()));
                             o.insert("soundcheck_overdue".into(), json!(backend_overdue));
                             let monitor_status = monitor_status.as_ref();
@@ -1551,7 +1635,7 @@ async fn worker_with_config(
                             o.insert("recording_reason".into(), json!(recording_reason));
                             o.insert(
                                 "capabilities".into(),
-                                json!({"recording":recording_reason.is_none(),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "prepare_playback":backend.is_some() || backend_task.is_some(), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some(), "loop": backend.is_some(), "monitor": cfg!(windows)}),
+                                json!({"recording":recording_reason.is_none(),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "prepare_playback":backend.is_some() || backend_task.is_some(), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some(), "loop": backend.is_some(), "track_mix": backend.is_some() || backend_task.is_some(), "monitor": cfg!(windows)}),
                             );
                         }
                         v
@@ -1751,6 +1835,10 @@ async fn worker_with_config(
                             } else {
                                 json!({"ok":false,"request_id":id,"error":"request_id already used for a different command"})
                             }
+                        } else if requests.gone(id) {
+                            json!({"ok":false,"request_id":id,"error":"This request was handled before; nothing was done again"})
+                        } else if crate::automation::late(&request) {
+                            json!({"ok":false,"request_id":id,"error":"The recorder was busy for too long; nothing was done"})
                         } else {
                             let args = &cmd["args"];
                             let action = cmd["action"].as_str().unwrap_or("");
@@ -1882,6 +1970,7 @@ async fn worker_with_config(
                                 "set_capture_channel_names"
                                     | "configure_monitor"
                                     | "set_take_gain"
+                                    | "set_track_mix"
                                     | "annotate"
                                     | "list_annotations"
                                     | "export_sections"
@@ -2324,8 +2413,41 @@ async fn worker_with_config(
                                     continue;
                                 }
                             }
+                            // The tracks that the player has to be told about.
+                            let mut audible: Option<Vec<bool>> = None;
+                            if playback_entry {
+                                playing_take = args["take_id"].as_str().map(str::to_owned);
+                                let mix = playing_take.as_ref().and_then(|id| track_mix.get(id));
+                                audible = mix.map(TrackMix::audible);
+                            } else if action == "set_track_mix" {
+                                match changed_track_mix(&root, &track_mix, args) {
+                                    Err(error) => {
+                                        let response =
+                                            json!({"ok":false,"request_id":id,"error":error});
+                                        requests.insert(
+                                            id.to_owned(),
+                                            (cmd.clone(), response.clone(), permit.clone()),
+                                        );
+                                        let _ = reply.send(response);
+                                        continue;
+                                    }
+                                    Ok((take, mix)) => {
+                                        let playing = playing_take.as_ref() == Some(&take)
+                                            && cached_backend.as_ref().is_some_and(|(state, _)| {
+                                                state.input_mode != "live"
+                                            });
+                                        audible = playing.then(|| mix.audible());
+                                        let before = track_mix.insert(take.clone(), mix);
+                                        // Taken back when the player refuses it.
+                                        if playing && backend.is_some() {
+                                            track_mix_before = Some((take, before));
+                                        }
+                                    }
+                                }
+                            }
                             let dispatch = backend.is_some()
                                 && match action {
+                                    "set_track_mix" => audible.is_some(),
                                     "prepare_soundcheck"
                                     | "enter_soundcheck"
                                     | "enter_manual_soundcheck" => true,
@@ -2380,7 +2502,10 @@ async fn worker_with_config(
                                     monitor_auto_suppressed = true;
                                 }
                                 let action = action.to_owned();
-                                let args = args.clone();
+                                let mut args = args.clone();
+                                if let Some(tracks) = &audible {
+                                    args["audible"] = json!(tracks);
+                                }
                                 let task = tokio::spawn(async move {
                                     let handoff = match monitor {
                                         Some(c) => Some(release_monitor_for_playback(c).await),
@@ -2880,6 +3005,7 @@ async fn worker_with_config(
                                             })
                                     }
                                 }
+                                "set_track_mix" => Ok(()),
                                 "set_take_gain" => {
                                     if capture_active || s.status().transport != "stopped" {
                                         Err("stop recording, playback and monitoring before changing audio gain".into())
@@ -3084,6 +3210,11 @@ async fn worker_with_config(
                             if result.is_ok() && matches!(action, "recover_take" | "delete_take") {
                                 capture_status = None;
                                 capture_error = None;
+                            }
+                            if result.is_ok() && action == "delete_take" {
+                                if let Some(id) = args["take_id"].as_str() {
+                                    track_mix.remove(id);
+                                }
                             }
                             let response = match result {
                                 Ok(()) => json!({"ok":true,"request_id":id,"error":null}),

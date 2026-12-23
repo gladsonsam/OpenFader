@@ -5,12 +5,14 @@ mod glide;
 mod inserts;
 mod mute_groups;
 mod output_taps;
+mod protected;
 mod retry;
 mod settings;
 mod surface;
 pub(super) use glide::Glide;
 use mute_groups::{selected_mute_members, validate_mute_group_snapshot};
 use output_taps::validate_scene_output_taps;
+pub(super) use protected::Protected;
 pub(super) use settings::snapshot_control_allows;
 use settings::{
     stored_monitor_from_controls, stored_rta_from_controls, validate_monitor_recall,
@@ -33,6 +35,12 @@ pub(super) struct Recalled {
     pub(super) skipped: Vec<String>,
     /// Levels that still have to go their way.
     pub(super) glides: BTreeMap<u16, glide::Row>,
+    /// Level and mute that each strip has to have now.
+    pub(super) levels: Vec<(u16, f32, bool)>,
+    /// Strips that the mixer reports at another level or mute.
+    pub(super) missed: Vec<u16>,
+    /// The mixer did not answer when it was asked for them.
+    pub(super) unchecked: bool,
 }
 
 /// Checked by the same guard that protects each stage of the scene plan,
@@ -490,8 +498,21 @@ impl Engine {
         access: &SceneRecallAccess<'_>,
         out: &mut Vec<Event>,
     ) -> anyhow::Result<Recalled> {
+        self.recall_protected(scene, fade_ms, &Protected::within(scope), access, out)
+            .await
+    }
+
+    /// The same with the strips and limits of `protected`.
+    pub(super) async fn recall_protected(
+        &self,
+        scene: &StoredScene,
+        fade_ms: u64,
+        protected: &Protected,
+        access: &SceneRecallAccess<'_>,
+        out: &mut Vec<Event>,
+    ) -> anyhow::Result<Recalled> {
         let result = self
-            .recall_transaction(scene, fade_ms, scope, access, out, None)
+            .recall_transaction(scene, fade_ms, protected, access, out, None)
             .await;
         if result.is_err() {
             // Some writes may have left without a confirmation.
@@ -511,6 +532,7 @@ impl Engine {
         attempt: &retry::Attempt<'_>,
     ) -> anyhow::Result<Recalled> {
         let progress = attempt.progress;
+        let protected = attempt.protected;
         let writer = access.writer;
         let driver = access.driver.clone();
         let generation = access.generation;
@@ -522,12 +544,33 @@ impl Engine {
         check()?;
         let drv = self.drv(&driver);
         let topo = self.driver_topology(&driver);
-        let fitted = drv.fit_scene(scene, scope, &topo).await?;
+        let kept = match protected.any() {
+            true => Some(
+                self.without_protected_routes(scene, protected, drv.as_ref(), &topo)
+                    .await,
+            ),
+            false => None,
+        };
         check()?;
-        let (scene, skipped, fitted) = match &fitted {
+        // Input banks that stay can leave a gain without its preamp.
+        let banks = kept.as_ref().is_some_and(|(_, banks)| *banks);
+        let bank_scope = scope.filter(|_| banks).map(|scope| {
+            let mut scope = scope.clone();
+            scope.globals.iter_mut().for_each(|all| all.retain(|id| id != "routing"));
+            scope
+        });
+        let scene = kept.as_ref().map_or(scene, |(kept, _)| kept);
+        let fitted = drv
+            .fit_scene(scene, bank_scope.as_ref().or(scope), &topo)
+            .await?;
+        check()?;
+        let (scene, mut skipped, fitted) = match &fitted {
             Some(fit) => (&fit.scene, fit.skipped.clone(), true),
             None => (scene, Vec::new(), false),
         };
+        if banks {
+            skipped.push("Input banks of protected channels".to_string());
+        }
         // A fitted scene may name fewer outputs than this model has. The
         // others keep their routing.
         let saved_outputs = |mut live: Vec<openfader_core::routing::OutputTapState>,
@@ -540,9 +583,14 @@ impl Engine {
         let native_processors = self
             .prepare_scene_native_processors(scene, scope, &driver, generation, writer, &topo)
             .await?;
-        let link_settings = self
+        let mut link_settings = self
             .prepare_scene_link_settings(scene.link_settings.as_ref(), scope, &driver, &check)
             .await?;
+        if let Some(settings) = &mut link_settings {
+            for pair in protected.bus_pairs(&topo) {
+                settings.keep_bus_pair(pair);
+            }
+        }
         let mut output_eq = self
             .prepare_scene_output_eq(scene.output_eq.as_ref(), scope, &driver, &check)
             .await?;
@@ -589,7 +637,21 @@ impl Engine {
             let live = saved_outputs(live, &taps.values);
             validate_scene_output_taps(&taps.values, &live, &scene.routing, drv.as_ref())?;
         }
-        let input_routes = drv.scene_input_routes(&scene.routing, &scene.strips, &topo)?;
+        let mut input_routes = drv.scene_input_routes(&scene.routing, &scene.strips, &topo)?;
+        for (strip, changes) in input_routes.iter_mut().flatten() {
+            if !protected.has(*strip) {
+                continue;
+            }
+            let live = drv.input_route_guard(StripId(*strip)).await?;
+            for change in changes {
+                change.desired = live
+                    .as_ref()
+                    .and_then(|live| live.get(change.target)?.as_i64())
+                    .and_then(|value| i32::try_from(value).ok())
+                    .ok_or_else(|| anyhow::anyhow!("snapshot input route unavailable"))?;
+            }
+            check()?;
+        }
         if let Some(groups) = scene
             .mute_groups
             .as_ref()
@@ -869,7 +931,7 @@ impl Engine {
                     Ok(())
                 }).await?;
                 for (strip, wanted) in routes {
-                    if handled.contains(strip) {
+                    if handled.contains(strip) || protected.has(*strip) {
                         continue;
                     }
                     for change in wanted {
@@ -1115,6 +1177,15 @@ impl Engine {
                 }
             }
         }
+        // The inputs are routed now, so what plays the same one is known.
+        let saved_sources: Vec<_> = scene
+            .strips
+            .iter()
+            .map(|s| (resolve(s), s.params.contains_key("source")))
+            .collect();
+        let protected_sources = self
+            .protected_sources(protected, &saved_sources, drv.as_ref())
+            .await?;
         // After a failure the writes under way still get their confirmation,
         // and no new one starts.
         let failure = std::sync::Mutex::new(None);
@@ -1224,6 +1295,20 @@ impl Engine {
                             } else {
                                 self.send_master_members(&driver, &id).await?
                             };
+                            // The level into a protected mix belongs to that mix.
+                            let into_protected = send_members.iter().any(|member| {
+                                protected.has(member.0)
+                                    && !strip_is_kind(&topo, StripKind::Main, usize::from(member.0))
+                            });
+                            if into_protected
+                                || (!settled
+                                    && self
+                                        .reaches_protected(protected, &protected_sources, s, r, &id, drv.as_ref())
+                                        .await
+                                        .map_err(|error| setting_error(r, &id, error))?)
+                            {
+                                continue;
+                            }
                             check()?;
                             self.check_send_output_scope(&driver, &send_witness, writer)?;
                             let stable_send = send_witness.as_ref().is_some_and(|(_, r, _)| r.is_some());
@@ -1566,6 +1651,7 @@ impl Engine {
         }
         affected_preamp.extend(affected_bus);
         affected_preamp.extend(late_affected_preamp.into_inner().unwrap());
+        affected_preamp.retain(|strip| !protected.has(*strip));
         for r in affected_preamp {
             if self.lock_holder(r).is_some_and(|holder| holder != writer) && !overrode.contains(&r)
             {
@@ -1573,10 +1659,30 @@ impl Engine {
             }
         }
         overrode.sort_unstable();
+        let mut levels: Vec<_> = strips
+            .iter()
+            .filter(|_| want_fader && want_mute)
+            .map(|(s, r)| (*r, s.fader, s.mute))
+            .collect();
+        // The main level of a scene is set last.
+        let main = topo
+            .iter()
+            .find(|family| family.kind == StripKind::Main)
+            .map(|family| family.first as u16);
+        if let Some(level) = scene
+            .main_fader
+            .filter(|_| scope.is_none_or(|sc| sc.allows_global("main")))
+        {
+            for row in levels.iter_mut().filter(|row| Some(row.0) == main) {
+                row.1 = level;
+            }
+        }
         Ok(Recalled {
             locks: overrode,
             skipped,
             glides,
+            levels,
+            ..Default::default()
         })
     }
 

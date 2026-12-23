@@ -77,6 +77,8 @@ impl std::ops::Deref for StoredNamedScene {
 pub struct StoredShow {
     pub name: String,
     pub scenes: Vec<StoredNamedScene>,
+    /// Keys of the strips that a recall from this show leaves as they are.
+    pub protected: Vec<String>,
 }
 
 impl StoredShow {
@@ -84,6 +86,7 @@ impl StoredShow {
         Self {
             name: name.into(),
             scenes: Vec::new(),
+            protected: Vec::new(),
         }
     }
 

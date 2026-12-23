@@ -50,42 +50,45 @@ class ChoiceOverlay extends StatelessWidget {
           excludeSemantics: true,
           label: 'Choose ${channel.name}',
           onTap: tap,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
+          child: ConsoleFocus(
             onTap: tap,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Opacity(opacity: on ? 1 : p.dimmed(.5), child: child),
-                Container(
-                  margin: const EdgeInsets.only(right: 1),
-                  decoration: BoxDecoration(
-                    border: on ? Border.all(color: p.accent, width: 3) : null,
-                  ),
-                ),
-                // In the same place on every strip, over the fader.
-                Center(
-                  child: Container(
-                    width: AppDesign.space2xl,
-                    height: AppDesign.space2xl,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: tap,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Opacity(opacity: on ? 1 : p.dimmed(.5), child: child),
+                  Container(
+                    margin: const EdgeInsets.only(right: 1),
                     decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: on ? p.accentFill : p.panel,
-                      border: Border.all(
-                        color: on ? p.accent : p.mutedText,
-                        width: 2,
-                      ),
+                      border: on ? Border.all(color: p.accent, width: 3) : null,
                     ),
-                    child: on
-                        ? Icon(
-                            Icons.check,
-                            size: AppDesign.iconSize,
-                            color: p.onAccent,
-                          )
-                        : null,
                   ),
-                ),
-              ],
+                  // In the same place on every strip, over the fader.
+                  Center(
+                    child: Container(
+                      width: AppDesign.space2xl,
+                      height: AppDesign.space2xl,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: on ? p.accentFill : p.panel,
+                        border: Border.all(
+                          color: on ? p.accent : p.mutedText,
+                          width: 2,
+                        ),
+                      ),
+                      child: on
+                          ? Icon(
+                              Icons.check,
+                              size: AppDesign.iconSize,
+                              color: p.onAccent,
+                            )
+                          : null,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -111,11 +114,9 @@ class ChoiceBar extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => ConsoleNoticeSlot(
-    child: ListenableBuilder(
-      listenable: Listenable.merge([controller, controller.choice]),
-      builder: (context, _) => _bar(context),
-    ),
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([controller, controller.choice]),
+    builder: (context, _) => _bar(context),
   );
 
   Widget _bar(BuildContext context) {
@@ -171,6 +172,7 @@ class ChoiceBar extends StatelessWidget {
                 busy ? '${progress.done + 1}/${progress.all}' : '$count',
                 role: ConsoleTextRole.sectionTitle,
                 maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
               onPressed: busy ? null : () => unawaited(_pick(anchor)),
             ),
@@ -269,8 +271,16 @@ class ChoiceBar extends StatelessWidget {
     return _keys(p, keys);
   }
 
+  /// A notice lies over all but the last two keys, which end the choice.
   Widget _keys(ConsolePalette p, List<Widget> keys) {
     if (side) {
+      final rows = [
+        for (var i = 0; i < keys.length; i += 2)
+          Row(
+            spacing: AppDesign.spaceXs,
+            children: keys.skip(i).take(2).toList(),
+          ),
+      ];
       return Container(
         color: p.panel,
         // Four rows of keys fill the height of the toolbar below.
@@ -280,11 +290,14 @@ class ChoiceBar extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           spacing: AppDesign.spaceXs,
           children: [
-            for (var i = 0; i < keys.length; i += 2)
-              Row(
+            ConsoleNoticeSlot(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 spacing: AppDesign.spaceXs,
-                children: keys.skip(i).take(2).toList(),
+                children: rows.sublist(0, rows.length - 1),
               ),
+            ),
+            rows.last,
           ],
         ),
       );
@@ -298,7 +311,18 @@ class ChoiceBar extends StatelessWidget {
         color: p.panel,
         border: Border(bottom: BorderSide(color: p.accent)),
       ),
-      child: Row(spacing: AppDesign.spaceXs, children: keys),
+      child: Stack(
+        children: [
+          Row(spacing: AppDesign.spaceXs, children: keys),
+          Positioned.fill(
+            child: FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: (keys.length - 2) / keys.length,
+              child: const ConsoleNoticeSlot(child: SizedBox.expand()),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

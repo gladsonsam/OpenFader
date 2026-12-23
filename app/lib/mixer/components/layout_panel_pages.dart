@@ -286,6 +286,52 @@ class _PagesTab extends StatelessWidget {
     final palette = ConsolePalette.of(context);
     final pages = {for (final entry in controller.pages) entry.key: entry.page};
     return _Groups([
+      _Group(
+        'Pages',
+        actions: [
+          Builder(
+            builder: (anchor) => ConsoleButton(
+              label: 'New page',
+              icon: Icons.add,
+              size: ConsoleButtonSize.compact,
+              variant: ConsoleButtonVariant.quiet,
+              onPressed: () => _add(anchor),
+            ),
+          ),
+        ],
+        children: [
+          _SortTiles(
+            gestures: gestures,
+            least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
+            height: AppDesign.touchTarget * 2,
+            keys: pages.keys.toList(),
+            place: edit.placePage,
+            tile: (key) => MetaData(
+              metaData: PageDrop(key),
+              behavior: HitTestBehavior.opaque,
+              child: ValueListenableBuilder(
+                valueListenable: gestures.page,
+                builder: (context, over, tile) => DecoratedBox(
+                  position: DecorationPosition.foreground,
+                  decoration: BoxDecoration(
+                    borderRadius: AppDesign.actionCorners,
+                    border: over == key
+                        ? Border.all(color: palette.accent, width: 3)
+                        : null,
+                  ),
+                  child: tile,
+                ),
+                child: _PageTile(
+                  controller,
+                  pages[key]!,
+                  selected: key == controller.selectionKey,
+                  onTap: () => controller.openPage(key),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
       // The open page and what can be done with it.
       _Group(
         'Open page',
@@ -368,50 +414,6 @@ class _PagesTab extends StatelessWidget {
             ],
           ),
           if (edit.otherArrangements.isNotEmpty) _OtherMixers(controller),
-        ],
-      ),
-      _Group(
-        'Pages',
-        children: [
-          _SortTiles(
-            gestures: gestures,
-            least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
-            height: AppDesign.touchTarget * 2,
-            keys: pages.keys.toList(),
-            place: edit.placePage,
-            tile: (key) => MetaData(
-              metaData: PageDrop(key),
-              behavior: HitTestBehavior.opaque,
-              child: ValueListenableBuilder(
-                valueListenable: gestures.page,
-                builder: (context, over, tile) => DecoratedBox(
-                  position: DecorationPosition.foreground,
-                  decoration: BoxDecoration(
-                    borderRadius: AppDesign.actionCorners,
-                    border: over == key
-                        ? Border.all(color: palette.accent, width: 3)
-                        : null,
-                  ),
-                  child: tile,
-                ),
-                child: _PageTile(
-                  controller,
-                  pages[key]!,
-                  selected: key == controller.selectionKey,
-                  onTap: () => controller.openPage(key),
-                ),
-              ),
-            ),
-            last: Builder(
-              builder: (anchor) => _Tile(
-                label: 'New page',
-                caption: 'New page',
-                height: AppDesign.touchTarget * 2,
-                onTap: () => _add(anchor),
-                child: const Icon(Icons.add, size: AppDesign.space2xl),
-              ),
-            ),
-          ),
         ],
       ),
       ConsoleSections(

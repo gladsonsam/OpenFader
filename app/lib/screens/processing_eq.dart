@@ -575,7 +575,8 @@ class _EqTabState extends State<_EqTab> {
                                     color: on ? p.inkOn(color) : p.text))))),
           Expanded(
               child: ConsoleText(band == 0 ? 'Low cut' : 'Band $band',
-                  role: ConsoleTextRole.sectionTitle, maxLines: 1)),
+                  role: ConsoleTextRole.sectionTitle, maxLines: 1,
+                  overflow: TextOverflow.ellipsis)),
           ...keys,
         ]));
   }
@@ -683,7 +684,7 @@ class _EqTabState extends State<_EqTab> {
               '${on ? '' : ', off'}',
           excludeSemantics: true,
           onTap: () => _pick(band),
-          child: GestureDetector(
+          child: ConsoleFocus(onTap: () => _pick(band), child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => _pick(band),
               child: Container(
@@ -719,7 +720,7 @@ class _EqTabState extends State<_EqTab> {
                                     tone: selected
                                         ? ConsoleTextTone.normal
                                         : ConsoleTextTone.muted))),
-                      ]))));
+                      ]))),));
     }
 
     final cells = [

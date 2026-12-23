@@ -13,6 +13,7 @@ name = "openfader_serve"
 path = "src/lib.rs"
 
 [dependencies]
+openfader-core = { path = "../core" }
 openfader-engine = { path = "../engine" }
 openfader-transport = { path = "../transport" }
 openfader-sim = { path = "../sim" }

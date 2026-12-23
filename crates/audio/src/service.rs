@@ -104,6 +104,24 @@ use capture_session::{
     StreamSignal,
 };
 
+const DISK_FULL: &str = "capture failed: disk full; recover take";
+/// Seconds of audio between two checkpoints.
+const CHECKPOINT_SECS: u64 = 5;
+
+/// Below this much free space a recording ends while it can still be saved in
+/// full: what comes until the next look, the queue, and some for the system.
+fn storage_reserve(rate: u32, channels: usize) -> u64 {
+    u64::from(rate) * channels as u64 * 3 * CHECKPOINT_SECS * 3 + 64 * 1024 * 1024
+}
+
+/// Whether the disk, or the part of it that the user may fill, is full.
+fn out_of_space(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+    )
+}
+
 /// A dead input stream must make the monitor read as inactive even while the
 /// output worker is alive, and its own error must stay distinct from the
 /// monitor's error.
@@ -200,7 +218,10 @@ impl CaptureWriter {
             channels,
         } = self;
         let mut waveform = crate::live_waveform::Writer::create(&waveform_dir, rate, channels)
-            .map_err(|e| eprintln!("live waveform unavailable: {e}"))
+            .map_err(|e| {
+                eprintln!("live waveform unavailable: {e}");
+                crate::live_waveform::discard(&waveform_dir);
+            })
             .ok();
         // Mark the take failed and journal the reason with the durable count.
         let record_failure = |reason: String| {
@@ -214,6 +235,7 @@ impl CaptureWriter {
         let mut batch = Vec::with_capacity(channels * 1024);
         let mut since_checkpoint = 0u64;
         let mut clock_saved = false;
+        let mut full = false;
         let mut history = LevelHistory::default();
         loop {
             if input_signal.failed.load(Ordering::Acquire) {
@@ -270,6 +292,9 @@ impl CaptureWriter {
                     slot.store((value as f32 / 8_388_608.0).to_bits(), Ordering::Relaxed);
                 }
                 if let Err(e) = writer.append_interleaved(&batch) {
+                    if out_of_space(&e) {
+                        worker_reason.store(7, Ordering::Release);
+                    }
                     record_failure(format!("Audio writer failed: {e}"))?;
                     return Err(e);
                 }
@@ -283,13 +308,25 @@ impl CaptureWriter {
                 worker_frames.fetch_add(n, Ordering::Relaxed);
                 since_checkpoint += n;
                 batch.clear();
-                if since_checkpoint >= rate as u64 * 5 {
+                if since_checkpoint >= u64::from(rate) * CHECKPOINT_SECS {
                     if let Err(e) = writer.checkpoint() {
+                        if out_of_space(&e) {
+                            worker_reason.store(7, Ordering::Release);
+                        }
                         record_failure(format!("Audio checkpoint failed: {e}"))?;
                         return Err(e);
                     }
                     durable_frames.store(worker_frames.load(Ordering::Acquire), Ordering::Release);
                     since_checkpoint = 0;
+                    if !full
+                        && crate::available_storage_bytes(&waveform_dir)
+                            .is_ok_and(|free| free < storage_reserve(rate, channels))
+                        && !worker_failed.swap(true, Ordering::AcqRel)
+                    {
+                        // Nothing more is taken in. What waits is written.
+                        worker_reason.store(6, Ordering::Release);
+                        full = true;
+                    }
                 }
             } else if stopping {
                 break;
@@ -297,7 +334,8 @@ impl CaptureWriter {
                 thread::sleep(Duration::from_millis(2));
             }
         }
-        if worker_failed.load(Ordering::Acquire) {
+        let ended_full = full && worker_reason.load(Ordering::Acquire) == 6;
+        if worker_failed.load(Ordering::Acquire) && !ended_full {
             crate::annotations::record_capture_failure(&waveform_dir,"Capture callback, device or recorder failed; audio continuity beyond saved checkpoint is unknown",durable_frames.load(Ordering::Acquire))?;
             writer.checkpoint()?;
             return Err(error("capture interrupted; recover take"));
@@ -311,13 +349,16 @@ impl CaptureWriter {
         }
         let result = writer.finish();
         match &result {
-            Err(e) => record_failure(format!("Audio finalization failed: {e}"))?,
+            Err(e) => {
+                if ended_full || out_of_space(e) {
+                    worker_reason.store(7, Ordering::Release);
+                }
+                record_failure(format!("Audio finalization failed: {e}"))?;
+            }
             Ok(_) => durable_frames.store(worker_frames.load(Ordering::Acquire), Ordering::Release),
         }
+        // Its extrema stay beside the take, for the next time it is drawn.
         drop(waveform);
-        if result.is_ok() {
-            crate::live_waveform::discard(&waveform_dir);
-        }
         result
     }
 }
@@ -359,9 +400,16 @@ struct PlaybackOutput {
     take_channels: usize,
     mapping: Option<Vec<Option<usize>>>,
     ramp: f32,
+    /// One bit for each take track that is heard.
+    audible: Arc<AtomicU64>,
+    /// Follows `audible` over a few milliseconds, so that nothing clicks.
+    levels: [f32; MAX_CHANNELS],
     underrun: bool,
 }
 impl PlaybackOutput {
+    fn is_audible(tracks: u64, track: usize) -> bool {
+        (tracks >> track) & 1 == 1
+    }
     fn render<T: cpal::SizedSample + cpal::FromSample<f32>>(&mut self, output: &mut [T]) {
         // Clear any incomplete frame as well as every frame after EOF/failure.
         output.fill(T::EQUILIBRIUM);
@@ -372,6 +420,7 @@ impl PlaybackOutput {
             self.ramp = 0.0;
             self.underrun = false;
         }
+        let audible = self.audible.load(Ordering::Acquire);
         // Discard old epochs even while paused or prebuffering. The queue is
         // bounded and each callback limits this work to avoid a realtime stall.
         let mut discard_budget = 2048;
@@ -406,6 +455,11 @@ impl PlaybackOutput {
                 }
                 Some(Some((frame, samples))) => {
                     self.underrun = false;
+                    if self.ramp == 0.0 {
+                        for (track, level) in self.levels.iter_mut().enumerate() {
+                            *level = f32::from(u8::from(Self::is_audible(audible, track)));
+                        }
+                    }
                     if self.fade.load(Ordering::Acquire) {
                         self.ramp = (self.ramp - 1.0 / 256.0).max(0.0);
                         if self.ramp == 0.0 {
@@ -423,7 +477,13 @@ impl PlaybackOutput {
                             }
                         });
                         if let Some(track) = track.filter(|_| self.mask[i]) {
-                            let value = samples[track] * self.ramp;
+                            let level = &mut self.levels[track];
+                            *level = if Self::is_audible(audible, track) {
+                                (*level + 1.0 / 256.0).min(1.0)
+                            } else {
+                                (*level - 1.0 / 256.0).max(0.0)
+                            };
+                            let value = samples[track] * self.ramp * *level;
                             *o = T::from_sample(
                                 if matches!(
                                     T::FORMAT,
@@ -598,6 +658,7 @@ pub struct RecorderService {
     paused: bool,
     playback_mask: Option<Vec<bool>>,
     playback_mapping: Option<Vec<Option<usize>>>,
+    audible: Arc<AtomicU64>,
     selected_info: Option<DeviceInfo>,
     capture_sources: Vec<String>,
 }
@@ -622,6 +683,7 @@ impl RecorderService {
             paused: false,
             playback_mask: None,
             playback_mapping: None,
+            audible: Arc::new(AtomicU64::new(u64::MAX)),
             selected_info: None,
             capture_sources: Vec::new(),
         })
@@ -740,6 +802,8 @@ impl RecorderService {
                 2 => "capture failed: capture queue overflow; recover take".into(),
                 4 => "capture failed: recorder detach unconfirmed; recover take".into(),
                 5 => "capture failed: recording clock could not be saved; recover take".into(),
+                6 => "recording ended: disk full; take saved".into(),
+                7 => DISK_FULL.into(),
                 _ => "capture writer failed; recover take".into(),
             }
         });
@@ -982,6 +1046,7 @@ impl RecorderService {
         crate::transfer::reject_link(&dir.join("manifest.json"))?;
         // Only remove a recognized take, never an arbitrary recorder directory.
         read_manifest(&dir)?;
+        crate::live_waveform::cancel(&dir);
         fs::remove_dir_all(dir)?;
         if self.take.as_deref() == Some(id) {
             self.take = None;
@@ -1032,6 +1097,8 @@ impl RecorderService {
             }
         }
         let mut manifest = recover(&dir)?;
+        // Nothing says how much of these reached the disk. The audio does.
+        crate::live_waveform::discard(&dir);
         manifest.complete = true;
         crate::publish(&dir, &manifest)?;
         Ok(manifest)
@@ -1418,6 +1485,10 @@ impl RecorderService {
         self.last_frames = c.frames.load(Ordering::Relaxed);
         self.last_xruns = c.xruns.load(Ordering::Relaxed);
         if let Err(e) = result {
+            // The disk can turn out to be full at the very end.
+            if c.reason.load(Ordering::Acquire) == 7 {
+                self.last_error = Some(DISK_FULL.into());
+            }
             self.last_error.get_or_insert_with(|| e.to_string());
             return Err(e);
         }
@@ -1467,6 +1538,19 @@ impl RecorderService {
             return Err(error("output mask length differs from device channels"));
         }
         self.playback_mask = Some(mask);
+        Ok(())
+    }
+    /// Which take tracks are heard, also while playing. The rest play silence.
+    pub fn set_audible_tracks(&mut self, tracks: &[bool]) -> io::Result<()> {
+        if tracks.is_empty() || tracks.len() > MAX_CHANNELS {
+            return Err(error("invalid track list"));
+        }
+        let bits = tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, on)| **on)
+            .fold(0, |bits, (track, _)| bits | 1u64 << track);
+        self.audible.store(bits, Ordering::Release);
         Ok(())
     }
     /// Map each take track to a distinct zero-based output channel.
@@ -1696,6 +1780,8 @@ impl RecorderService {
             take_channels: 0,
             mapping: None,
             ramp: 0.0,
+            audible: Arc::new(AtomicU64::new(0)),
+            levels: [0.0; MAX_CHANNELS],
             underrun: false,
         };
         let stream = Self::build_playback_stream(device_id, sample_rate, output, done)?;
@@ -1787,6 +1873,8 @@ impl RecorderService {
                 inverted
             }),
             ramp: 0.0,
+            audible: self.audible.clone(),
+            levels: [0.0; MAX_CHANNELS],
             underrun: false,
         };
         let stream =
@@ -2042,6 +2130,8 @@ mod tests {
             take_channels: CHANNELS,
             mapping: None,
             ramp: 1.0,
+            audible: Arc::new(AtomicU64::new(u64::MAX)),
+            levels: [1.0; MAX_CHANNELS],
             underrun: false,
         }
     }

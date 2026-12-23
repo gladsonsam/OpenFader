@@ -194,22 +194,22 @@ fn merge_by_addr(out: &mut Vec<DiscoveredDevice>, rows: Vec<DiscoveredDevice>) {
 }
 
 /// Feed received datagrams to `on_reply` until `until` passes or a receive
-/// fails; `on_reply` returns true to stop early.
+/// fails; `on_reply` returns true to stop early. True if it did.
 async fn recv_until(
     peer: &UdpPeer,
     buf: &mut [u8],
     until: tokio::time::Instant,
     mut on_reply: impl FnMut(&[u8], SocketAddr) -> bool,
-) {
+) -> bool {
     loop {
         let now = tokio::time::Instant::now();
         if now >= until {
-            break;
+            return false;
         }
         match peer.recv_from_timeout(buf, until - now).await {
-            Ok((len, from)) if on_reply(&buf[..len], from) => break,
+            Ok((len, from)) if on_reply(&buf[..len], from) => return true,
             Ok(_) => {}
-            Err(_) => break,
+            Err(_) => return false,
         }
     }
 }
@@ -292,6 +292,8 @@ pub fn probe_targets(broadcasts: &[Ipv4Addr], port: u16) -> Vec<String> {
 /// `ip:port` (NOT broadcast) and collect matching replies until `timeout`.
 /// Cross-subnet desks never answer broadcast discovery, but they DO answer
 /// a unicast `/xinfo`, this is the manual-add and linked-desk verify path.
+/// Asks again like [`probe`] when the budget allows it, so one lost packet
+/// does not pass for a missing mixer. A sweep over many hosts asks each once.
 pub async fn probe_addr(
     spec: &ProbeSpec,
     ip: std::net::IpAddr,
@@ -300,10 +302,11 @@ pub async fn probe_addr(
     let peer = UdpPeer::ephemeral().await?;
     let target = std::net::SocketAddr::new(ip, spec.port).to_string();
     peer.send_to(spec.payload, &target).await?;
-    let deadline = tokio::time::Instant::now() + timeout;
+    let sent = tokio::time::Instant::now();
+    let deadline = sent + timeout;
     let mut out = Vec::new();
     let mut buf = [0u8; 2048];
-    recv_until(&peer, &mut buf, deadline, |reply, from| {
+    let mut collect = |reply: &[u8], from: SocketAddr| {
         if from.ip() != ip {
             return false;
         }
@@ -312,8 +315,18 @@ pub async fn probe_addr(
         // reply, so Add-by-IP connects in one round trip instead of
         // waiting out the verify timeout after the desk answered.
         !out.is_empty()
-    })
-    .await;
+    };
+    let attempts = PROBE_ATTEMPTS as u32;
+    if timeout >= PROBE_ATTEMPT_SPACING * attempts {
+        for attempt in 1..attempts {
+            let next_send = sent + PROBE_ATTEMPT_SPACING * attempt;
+            if recv_until(&peer, &mut buf, next_send, &mut collect).await {
+                return Ok(out);
+            }
+            let _ = peer.send_to(spec.payload, &target).await;
+        }
+    }
+    recv_until(&peer, &mut buf, deadline, &mut collect).await;
     Ok(out)
 }
 

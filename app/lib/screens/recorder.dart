@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
+import '../core/file_dialog.dart';
 import '../core/plain_error.dart';
 import '../widgets/inline_feedback.dart';
 
@@ -74,7 +75,11 @@ abstract class RecorderStore extends ChangeNotifier {
 /// Short enough for two lines beside a key on a phone.
 String _captureProblem(String error) {
   final low = error.toLowerCase();
-  return low.contains('queue overflow')
+  return low.contains('disk full')
+      ? low.contains('recover take')
+            ? 'Recording stopped: disk full. Recover the take.'
+            : 'Recording ended: disk full. The take is saved.'
+      : low.contains('queue overflow')
       ? 'Recording stopped: computer too slow.'
       : low.contains('channel layout')
       ? 'Recording stopped: audio inputs changed.'
@@ -902,19 +907,29 @@ class _RecorderPageState extends State<RecorderPage> {
     String? selected;
     try {
       if (importing && format == 'wav') {
-        selected = (await FilePicker.pickFiles(
-          type: FileType.custom,
-          allowedExtensions: ['wav'],
+        selected = (await openDialog(
+          () => FilePicker.pickFiles(
+            type: FileType.custom,
+            allowedExtensions: ['wav'],
+          ),
         )).firstOrNull?.path;
       } else {
-        selected = (await FilePicker.pickDirectory(
-          dialogTitle: importing
-              ? 'Choose take folder'
-              : 'Choose export destination',
-        ))?.toFilePath();
+        selected =
+            (importing
+                    ? await openDialog(
+                        () => FilePicker.pickDirectory(
+                          dialogTitle: 'Choose take folder',
+                        ),
+                      )
+                    : await saveDialog(
+                        () => FilePicker.pickDirectory(
+                          dialogTitle: 'Choose export destination',
+                        ),
+                      ))
+                ?.toFilePath();
       }
-    } catch (_) {
-      _fail('Could not open the picker. Check file access.');
+    } catch (error) {
+      _fail(plainError(error));
       return;
     }
     if (!mounted || selected == null) return;
@@ -2106,6 +2121,8 @@ class _RecorderPageState extends State<RecorderPage> {
       // the tracks.
       final size = MediaQuery.sizeOf(context);
       final low = AppDesign.landscapePhone(size);
+      final wordless =
+          size.width < AppDesign.phoneBreakpoint && consoleLargeText(context);
       final tight = size.width < AppDesign.phoneBreakpoint && !low;
       final deviceFormat = device == null
           ? null
@@ -2176,7 +2193,8 @@ class _RecorderPageState extends State<RecorderPage> {
           children: [
             RecorderKey(
               label: 'Mixer',
-              icon: tight ? null : Icons.home_outlined,
+              icon: tight && !wordless ? null : Icons.home_outlined,
+              iconOnly: wordless,
               onPressed: widget.onMixer,
             ),
             modeKey(
@@ -2239,6 +2257,8 @@ class _RecorderPageState extends State<RecorderPage> {
             Builder(
               builder: (anchor) => RecorderKey(
                 label: 'More',
+                icon: wordless ? Icons.more_horiz : null,
+                iconOnly: wordless,
                 semanticLabel: 'More recorder actions',
                 onPressed: () => _openTools(
                   anchor,
@@ -2274,7 +2294,7 @@ class _RecorderPageState extends State<RecorderPage> {
         // Notices lie on the name, so that no key is ever covered.
         final title = ConsoleNoticeSlot(
           child: SizedBox(
-            height: AppDesign.touchTarget,
+            height: RecorderTitle.heightOf(context),
             child: Row(
               spacing: AppDesign.spaceMd,
               children: [
@@ -2370,7 +2390,8 @@ class _RecorderPageState extends State<RecorderPage> {
         final play = RecorderKey(
           label: playLabel,
           icon: transport == 'playing' ? Icons.pause : Icons.play_arrow,
-          width: _transportKeyWidth,
+          iconOnly: wordless,
+          width: wordless ? null : _transportKeyWidth,
           onPressed: canPlay ? () => _playSelected(previewId) : null,
           unavailableReason: playReason,
         );
@@ -2378,6 +2399,7 @@ class _RecorderPageState extends State<RecorderPage> {
           label: 'Stop',
           semanticLabel: 'Stop playback',
           icon: Icons.stop,
+          iconOnly: wordless,
           onPressed: soundcheck && enabled ? () => store.command('stop') : null,
           unavailableReason: soundcheck
               ? 'Waiting for the recorder…'

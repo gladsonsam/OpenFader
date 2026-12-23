@@ -283,9 +283,9 @@ fn exchange(
 /// The helper uses newline-delimited JSON: `prepare_playback` includes `device`,
 /// `root`, `take_id`, and `generation` and replies `READY` without opening output.
 /// `play`, `pause`, `seek` (`frame`), `set_loop` (`start`, `end`, `enabled`),
-/// `status`, and `stop` all carry that generation. Replies carry `generation`,
+/// `set_audible` (`tracks`, one flag for each), `status`, and `stop` all carry that generation. Replies carry `generation`,
 /// `state`, and, except READY, `status`; their states are respectively PLAYED,
-/// PAUSED, SEEKED, LOOP_SET, STATUS, and STOPPED. Errors terminate the session.
+/// PAUSED, SEEKED, LOOP_SET, AUDIBLE_SET, STATUS, and STOPPED. Errors terminate the session.
 #[allow(async_fn_in_trait)]
 pub trait PlaybackTransport {
     async fn play(&self, generation: u64) -> Result<Value, String>;
@@ -298,6 +298,7 @@ pub trait PlaybackTransport {
         end: u64,
         enabled: bool,
     ) -> Result<Value, String>;
+    async fn set_audible(&self, generation: u64, tracks: &[bool]) -> Result<Value, String>;
     async fn status(&self) -> Result<Value, String>;
     async fn stop(&self, deadline: Instant) -> Result<Value, String>;
 }
@@ -334,6 +335,14 @@ impl PlaybackTransport for PlaybackClient {
         enabled: bool,
     ) -> Result<Value, String> {
         self.command(generation, json!({"op":"set_loop", "generation":generation, "start":start, "end":end, "enabled":enabled}), "LOOP_SET").await
+    }
+    async fn set_audible(&self, generation: u64, tracks: &[bool]) -> Result<Value, String> {
+        self.command(
+            generation,
+            json!({"op":"set_audible", "generation":generation, "tracks":tracks}),
+            "AUDIBLE_SET",
+        )
+        .await
     }
     async fn status(&self) -> Result<Value, String> {
         self.request(

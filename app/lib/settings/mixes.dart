@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../core/file_dialog.dart';
 import 'beside.dart';
 
 /// Dismissing the platform share sheet is not a successful export.
@@ -115,8 +116,8 @@ class LocalMixStore extends ChangeNotifier {
 
   Future<String?> importMix() async {
     _requireLocalFiles();
-    final picked = await FilePicker.pickFiles(
-        type: FileType.custom, allowedExtensions: ['json']);
+    final picked = await openDialog(() => FilePicker.pickFiles(
+        type: FileType.custom, allowedExtensions: ['json']));
     final file = picked.firstOrNull;
     if (file == null) return 'cancelled';
     final bytes = await file.readAsBytes();
@@ -155,7 +156,25 @@ class LocalMixStore extends ChangeNotifier {
     if (!await file.exists()) {
       throw FileSystemException('The mix file is missing.', file.path);
     }
-    await shareFile(file, '${mix.name}.json');
+    await exportFile('Save mix', '${sanitize(mix.name)}.json',
+        await file.readAsBytes());
+  }
+
+  /// A phone hands the file to its share sheet, a computer asks where to save
+  /// it. Throws [MixExportCancelled] when the person closed that.
+  static Future<void> exportFile(
+      String title, String name, Uint8List bytes) async {
+    if (Platform.isAndroid || Platform.isIOS) {
+      final file = File('${Directory.systemTemp.path}/$name');
+      await file.writeAsBytes(bytes);
+      return shareFile(file, name);
+    }
+    final path = await saveDialog(() => FilePicker.saveFile(
+        dialogTitle: title,
+        fileName: name,
+        mimeType: 'application/json',
+        bytes: bytes));
+    if (path == null) throw MixExportCancelled();
   }
 
   static Future<void> shareFile(File file, String subject) async {

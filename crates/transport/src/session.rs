@@ -24,6 +24,9 @@ const RECV_BUF: usize = 65535;
 /// Steady-state poller traffic keeps `DEFAULT_QUERY_TIMEOUT` (venue-wifi
 /// safety: a slow gig reply must not drop a poll read).
 pub const CONNECT_BURST_TIMEOUT: Duration = Duration::from_millis(300);
+/// The first question of a connection repeats for this long. A weak network
+/// loses some of the packets and delays the others.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Read retries over a lossy network. A read may repeat, a write never does.
 /// This long when the mixer sent something since the read started.
@@ -37,6 +40,9 @@ const RETRY_MIN: Duration = Duration::from_millis(40);
 const RETRY_MAX: Duration = Duration::from_millis(800);
 /// Repeats slow down to this pace, unless the round trip is longer.
 const RETRY_SLOWEST: Duration = Duration::from_millis(200);
+/// A read that got no answer for this long, while the mixer was heard, makes
+/// room for another one. A mixer may never answer some addresses.
+const RETRY_ASIDE: Duration = Duration::from_millis(1000);
 /// Time for a second reply to land before the address is read again.
 const RETRY_DRAIN: Duration = Duration::from_millis(60);
 /// No reply is slower than this.
@@ -46,6 +52,8 @@ const RETRY_LATE: Duration = Duration::from_millis(2000);
 /// allows more of them, so that the mixer gets the same number per second.
 const QUERY_WINDOW: usize = 128;
 const QUERY_WINDOW_NEAR: usize = 16;
+/// Reads without an answer that may wait beside the window, see [`RETRY_ASIDE`].
+const QUERY_WINDOW_UNANSWERED: usize = 16;
 /// The round trip in microseconds from which on the whole window is open.
 const QUERY_WINDOW_FAR: u64 = 80_000;
 /// Over a round trip of at least this many microseconds the window grows up to
@@ -74,6 +82,8 @@ const KEEPALIVE_AGAIN: [Duration; 2] = [Duration::from_millis(100), Duration::fr
 struct ReadRetry {
     enabled: AtomicBool,
     window: tokio::sync::Semaphore,
+    /// Places for reads that the mixer does not seem to answer.
+    unanswered: tokio::sync::Semaphore,
     /// Keeps the window at `QUERY_WINDOW_ASIDE`.
     aside: bool,
     /// How many times the usual window is open.
@@ -154,6 +164,7 @@ impl Default for ReadRetry {
         Self {
             enabled: AtomicBool::default(),
             window: tokio::sync::Semaphore::new(QUERY_WINDOW_PARTS),
+            unanswered: tokio::sync::Semaphore::new(QUERY_WINDOW_UNANSWERED),
             aside: false,
             growth: AtomicU32::new(1),
             pace: Default::default(),
@@ -1117,7 +1128,7 @@ impl OscSession {
         let bytes = osc::encode_message(addr, args)?;
         // The few reads of an edit do not queue behind a load or a poll.
         let background = asks == Asks::Again && read && crate::edit::current().is_none();
-        let (_slot, _guard) = if background {
+        let (slot, _guard) = if background {
             let turn = self.background_turn(addr).await?;
             self.socket.traffic().way_is_free().await;
             turn
@@ -1151,7 +1162,9 @@ impl OscSession {
             return Err(error.into());
         }
         let reply = if read {
-            let reply = self.await_read(addr, &bytes, begun, timeout, rx).await;
+            let reply = self
+                .await_read(addr, &bytes, begun, timeout, rx, slot)
+                .await;
             // One that ended for a newer move of the control was not lost.
             if reply.is_none() && !crate::edit::replaced() {
                 self.retry.paced(true, None);
@@ -1192,6 +1205,11 @@ impl OscSession {
         }
     }
 
+    fn heard_since(&self, begun: std::time::Instant) -> bool {
+        let since = (begun - self.started).as_micros() as u64;
+        self.retry.heard.load(Ordering::Relaxed) > since
+    }
+
     /// How long a read that began then may take. More when the mixer was heard
     /// since, because then only its reply got lost.
     fn read_limit(&self, begun: std::time::Instant, timeout: Duration) -> Duration {
@@ -1223,17 +1241,19 @@ impl OscSession {
     }
 
     /// Wait for the reply to a read that was just sent, repeating the read.
-    async fn await_read(
-        &self,
+    async fn await_read<'a>(
+        &'a self,
         addr: &str,
         bytes: &[u8],
         begun: std::time::Instant,
         timeout: Duration,
         mut rx: oneshot::Receiver<(std::time::Instant, OscMessage)>,
+        mut slot: Option<tokio::sync::SemaphorePermit<'a>>,
     ) -> Option<Result<(std::time::Instant, OscMessage), oneshot::error::RecvError>> {
         let sent = std::time::Instant::now();
         let mut interval = self.retry.interval();
         let mut repeated = false;
+        let mut stays = slot.is_none() || self.retry.aside;
         // A late reply to an earlier repeat would look like a very short trip.
         let unclear = self.retry.maybe_late(addr);
         loop {
@@ -1261,6 +1281,13 @@ impl OscSession {
                 return None;
             }
             if begun.elapsed() < limit {
+                let patience = RETRY_ASIDE.max(self.retry.interval() * 3);
+                if !stays && begun.elapsed() >= patience && self.heard_since(begun) {
+                    if let Ok(place) = self.retry.unanswered.try_acquire() {
+                        drop(slot.replace(place));
+                        stays = true;
+                    }
+                }
                 {
                     let now = std::time::Instant::now();
                     let mut late = self.retry.late.lock().unwrap();

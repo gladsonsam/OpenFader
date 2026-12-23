@@ -20,7 +20,7 @@ class _ButtonsTab extends StatelessWidget {
     builder: (anchor) => _Tile(
       label: [
         if (button.many) button.title,
-        for (final action in button.actions) buttonActionLabel(action),
+        for (final action in button.steps) buttonActionLabel(action),
         if (on != null) 'on $on',
         if (button.hold) 'while held',
       ].join(', '),
@@ -40,7 +40,7 @@ class _ButtonsTab extends StatelessWidget {
             Expanded(
               child: ButtonStepIcons(
                 controller,
-                button.actions,
+                button.steps,
                 size: AppDesign.iconSize,
               ),
             )

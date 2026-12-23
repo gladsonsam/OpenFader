@@ -8,7 +8,7 @@ use anyhow::ensure;
 use futures::future::{BoxFuture, FutureExt};
 use futures::stream::{self, StreamExt};
 use openfader_core::params::{ParamCondition, ParamKind};
-use scene_recall::{RecallProgress, SceneRecallAccess};
+use scene_recall::{Protected, RecallProgress, SceneRecallAccess};
 
 const CHANGED: &str = "The mixer changed since the comparison. Compare again";
 const MOVED: &str = "Changed on the mixer in the meantime";
@@ -839,7 +839,8 @@ impl Engine {
             }
             let sent = async {
                 let (scene, scope) = recall_of(drv.as_ref(), &rows, &effects, topology).await?;
-                self.recall_transaction(&scene, 0, Some(&scope), access, out, Some(progress))
+                let only = Protected::within(Some(&scope));
+                self.recall_transaction(&scene, 0, &only, access, out, Some(progress))
                     .await
             };
             let error = match sent.await {

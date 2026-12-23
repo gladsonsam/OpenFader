@@ -220,6 +220,18 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
     }
   }
 
+  /// What each store has told already, so that opening the page again does not
+  /// repeat it.
+  static final _told = Expando<String>();
+  String? _telling;
+
+  String? _news(String? reason) {
+    if (reason != null && _told[widget.store] != reason) {
+      _told[widget.store] = _telling = reason;
+    }
+    return reason == _telling ? reason : null;
+  }
+
   static final _groups = <(String, bool Function(ConsoleControlKind))>[
     ('Pages', (kind) => kind == ConsoleControlKind.branch),
     ('Actions', (kind) => kind == ConsoleControlKind.action),
@@ -393,7 +405,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                 ConsoleFeedback(
                   message:
                       store.receipt ??
-                      (items.isEmpty ? null : store.unavailableReason),
+                      (items.isEmpty ? null : _news(store.unavailableReason)),
                 )
               else
                 status,

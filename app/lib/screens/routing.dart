@@ -844,7 +844,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                         .titleLarge,
                                   ),
                                   const SizedBox(height: AppDesign.spaceXs),
-                                  Text(
+                                  ConsoleShrink(child: Text(
                                     preview == null
                                         ? strip.sourceDetail
                                         : '${strip.sourceDetail} → ${preview!.label}',
@@ -855,7 +855,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                           ? p.mutedText
                                           : p.accent,
                                     ),
-                                  ),
+                                  )),
                                 ],
                               ),
                             ),
@@ -1063,6 +1063,8 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: ConsolePalette.of(context).page,
     body: Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
       onKeyEvent: (_, _) {
         _popupPoint = null;
         return KeyEventResult.ignored;

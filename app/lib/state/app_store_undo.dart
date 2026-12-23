@@ -14,6 +14,9 @@ class _OpenChange {
 
   /// Put here from another channel, by [_AppStoreSharedSettings.applySetting].
   final bool shared;
+
+  /// The press of a button that made it, see [_AppStoreUndo.asOneChange].
+  Object? press;
   final before = <_UndoKey, Object>{};
   double at = 0;
   _OpenChange(this.part, this.shared);
@@ -22,7 +25,8 @@ class _OpenChange {
 class _UndoStep {
   final String part;
   final List<_UndoValue> values;
-  _UndoStep(this.part, this.values);
+  final Object? press;
+  _UndoStep(this.part, this.values, [this.press]);
 }
 
 abstract interface class _AppStoreUndoContract {
@@ -50,6 +54,21 @@ mixin _AppStoreUndo on _AppStoreContext {
   final _undoSteps = <_UndoStep>[];
   final _undoAsked = <Completer<String?>>[];
   bool _undoing = false;
+
+  /// The button that is or was last pressed, and what tells this press from
+  /// another one.
+  ({Object button, Object press})? _undoPress;
+
+  /// All that [run] changes is taken back in one go, also what it only does
+  /// later. Another press of [button] under the same finger belongs to it.
+  T asOneChange<T>(Object button, T Function() run) {
+    final last = _undoPress;
+    final press = last != null && identical(last.button, button)
+        ? last.press
+        : Object();
+    _undoPress = (button: button, press: press);
+    return runZoned(run, zoneValues: {#undoPress: press});
+  }
 
   /// Counts how often the list was emptied.
   int _undoRun = 0;
@@ -118,6 +137,7 @@ mixin _AppStoreUndo on _AppStoreContext {
       change.before.putIfAbsent((ch: ch, output: '', field: id), () => before);
     }
     if (change.before.isEmpty) return;
+    change.press ??= Zone.current[#undoPress];
     change.at = _nowMs();
     _openChanges[id] = change;
   }
@@ -135,6 +155,7 @@ mixin _AppStoreUndo on _AppStoreContext {
       ), () => before);
     }
     if (change.before.isEmpty) return;
+    change.press ??= Zone.current[#undoPress];
     change.at = _nowMs();
     _openChanges[id] = change;
   }
@@ -191,9 +212,35 @@ mixin _AppStoreUndo on _AppStoreContext {
         return _nameUndo();
       }
     }
-    _undoSteps.add(_UndoStep(change.part, values));
+    final press = change.press;
+    if (press != null) {
+      for (final step in _undoSteps) {
+        if (step.press != press) continue;
+        _addToStep(step, values);
+        if (step.values.isEmpty) _undoSteps.remove(step);
+        return _nameUndo();
+      }
+    }
+    _undoSteps.add(_UndoStep(change.part, values, press));
     if (_undoSteps.length > _mostSteps) _undoSteps.removeAt(0);
     _nameUndo();
+  }
+
+  /// A control that changed again keeps the value from before the first time.
+  static void _addToStep(_UndoStep step, List<_UndoValue> values) {
+    for (final value in values) {
+      final at = step.values.indexWhere((old) => old.key == value.key);
+      if (at < 0) {
+        step.values.add(value);
+        continue;
+      }
+      final before = step.values[at].before;
+      if (sameSetting(before, value.after)) {
+        step.values.removeAt(at);
+      } else {
+        step.values[at] = (key: value.key, before: before, after: value.after);
+      }
+    }
   }
 
   bool _wasTakenBack(_UndoValue value) {
@@ -225,7 +272,9 @@ mixin _AppStoreUndo on _AppStoreContext {
         : key.ch == null
         ? _outputName(key.output)
         : _undoChannelName(key.ch!);
-    return '$who ${_undoWhat(key.field)}';
+    final what = {for (final v in step.values) _undoWhat(v.key.field)};
+    if (what.length > 1) return '${step.values.length} changes';
+    return '$who ${what.single}';
   }
 
   String _undoChannelName(int ch) {
@@ -285,6 +334,7 @@ mixin _AppStoreUndo on _AppStoreContext {
 
   @override
   void _pollUndo(double now) {
+    if (fingersDown?.call() != true) _undoPress = null;
     if (_openChanges.isNotEmpty) {
       _settleUndo(now, atOnce: _undoAsked.isNotEmpty);
     }

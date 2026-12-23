@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/file_dialog.dart';
 import '../core/monitor_preset.dart';
 import 'beside.dart';
 
@@ -185,10 +186,12 @@ final class MonitorPresetLibrary {
   Future<MonitorPresetFile?> pickFile() async {
     final tooLarge = StateError('Preset file too large.');
     try {
-      final file = await FilePicker.pickFile(
-        dialogTitle: 'Import monitor preset',
-        type: FileType.custom,
-        allowedExtensions: const ['json'],
+      final file = await openDialog(
+        () => FilePicker.pickFile(
+          dialogTitle: 'Import monitor preset',
+          type: FileType.custom,
+          allowedExtensions: const ['json'],
+        ),
       );
       if (file == null) return null;
       if ((file.lengthSync() ?? 0) > MonitorPresetFile.maxBytes) throw tooLarge;
@@ -202,6 +205,8 @@ final class MonitorPresetLibrary {
       return MonitorPresetFile.parse(buffer.takeBytes());
     } on FormatException {
       throw StateError('Choose an OpenFader monitor preset.');
+    } on FileDialogException {
+      rethrow;
     } catch (error) {
       if (identical(error, tooLarge)) rethrow;
       throw StateError('Could not open preset file.');
@@ -222,12 +227,16 @@ final class MonitorPresetLibrary {
     final stem = item.name.replaceAll(RegExp(r'[^a-zA-Z0-9 _-]+'), '_');
     final bytes = MonitorPresetFile.encode(item);
     try {
-      await FilePicker.saveFile(
-        dialogTitle: 'Export monitor preset',
-        fileName: 'OpenFader-$stem.monitor.json',
-        mimeType: 'application/json',
-        bytes: bytes,
+      await saveDialog(
+        () => FilePicker.saveFile(
+          dialogTitle: 'Export monitor preset',
+          fileName: 'OpenFader-$stem.monitor.json',
+          mimeType: 'application/json',
+          bytes: bytes,
+        ),
       );
+    } on FileDialogException {
+      rethrow;
     } catch (_) {
       throw StateError('Could not export preset.');
     }

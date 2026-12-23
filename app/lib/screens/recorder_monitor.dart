@@ -576,6 +576,7 @@ class _SliderValue extends StatelessWidget {
       weight: FontWeight.w600,
       textAlign: TextAlign.right,
       maxLines: 1,
+      overflow: TextOverflow.ellipsis,
     ),
   );
 }

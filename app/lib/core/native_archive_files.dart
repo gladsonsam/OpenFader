@@ -9,6 +9,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'file_dialog.dart';
+
 class NativeArchiveFiles {
   static void _requireLocalStorage() {
     if (kIsWeb) {
@@ -34,9 +36,11 @@ class NativeArchiveFiles {
   }
 
   static Future<Uint8List?> pick() async {
-    final files = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['zip'],
+    final files = await openDialog(
+      () => FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['zip'],
+      ),
     );
     final file = files.firstOrNull;
     if (file == null) return null;
@@ -91,6 +95,21 @@ class NativeArchiveFiles {
 
   static Future<void> share(File file) async {
     _requireLocalStorage();
+    if (!Platform.isAndroid && !Platform.isIOS) {
+      final bytes = await file.readAsBytes();
+      final path = await saveDialog(
+        () => FilePicker.saveFile(
+          dialogTitle: 'Save mixer file',
+          fileName: file.uri.pathSegments.last,
+          mimeType: 'application/zip',
+          bytes: bytes,
+        ),
+      );
+      if (path != null) return;
+      throw StateError(
+        'Export not confirmed; preserved archive remains on disk.',
+      );
+    }
     final view = PlatformDispatcher.instance.views.first;
     final size = view.physicalSize / view.devicePixelRatio;
     final result = await SharePlus.instance.share(

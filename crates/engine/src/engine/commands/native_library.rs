@@ -1,27 +1,19 @@
 //! Explicit correlated provider libraries; never enter local/offline replay lanes.
 use super::*;
+use openfader_core::seen::Seen;
 
 mod slot_review;
 
 #[derive(Default)]
 pub(crate) struct NativeRequests {
     epoch: u64,
-    blocked: bool,
-    seen: HashSet<(String, String)>,
-    cancelled: HashSet<(String, String)>,
+    // By client and request. The ID of a client is never used again.
+    seen: Seen,
+    cancelled: Seen,
     slot_review: Option<slot_review::Permit>,
 }
 
 impl Engine {
-    pub(in crate::engine) fn retire_native_requests(&self, writer: &str) {
-        // Client IDs are never reused. Detached clients cannot dispatch again;
-        // retain replay protection for every live client without exhausting a
-        // connection epoch through short-lived local automation clients.
-        let mut requests = self.native_requests.lock().unwrap();
-        requests.seen.retain(|(owner, _)| owner != writer);
-        requests.cancelled.retain(|(owner, _)| owner != writer);
-    }
-
     pub(super) async fn apply_lan(&self, cmd: Cmd, writer: &str) -> Event {
         let (request_id, driver, epoch, write) = match cmd {
             Cmd::LanRead {
@@ -67,9 +59,8 @@ impl Engine {
                     };
                 }
                 anyhow::ensure!(
-                    requests.seen.len() < 256
-                        && requests.seen.insert((writer.into(), request_id.clone())),
-                    "Duplicate or exhausted LAN request"
+                    requests.seen.insert((writer, request_id.as_str())),
+                    "Duplicate LAN request"
                 );
             }
             let _lane = self.native_lane.lock().await;
@@ -167,9 +158,7 @@ impl Engine {
                 ..Default::default()
             };
         }
-        !requests.blocked
-            && requests.seen.len() < 256
-            && requests.seen.insert((writer.into(), id.into()))
+        requests.seen.insert((writer, id))
     }
 
     pub(in crate::engine) fn native_access(
@@ -182,10 +171,7 @@ impl Engine {
     ) -> bool {
         let cancelled = {
             let requests = self.native_requests.lock().unwrap();
-            requests.blocked
-                || requests
-                    .cancelled
-                    .contains(&(writer.into(), request.into()))
+            requests.cancelled.contains((writer, request))
         };
         if cancelled
             || !self.has_client(writer)
@@ -226,8 +212,7 @@ impl Engine {
                 let mut requests = self.native_requests.lock().unwrap();
                 anyhow::ensure!(epoch == self.connection_gen.load(Ordering::Acquire), "Native session changed");
                 if requests.epoch != epoch { *requests = NativeRequests {epoch, ..Default::default()}; }
-                anyhow::ensure!(requests.seen.len() < 256, "Native request budget exhausted; reconnect before further requests");
-                if !requests.seen.insert((writer.into(), request_id.clone())) {
+                if !requests.seen.insert((writer, request_id.as_str())) {
                     return Ok(openfader_core::native_library::receipt("uncertain",
                         "Duplicate request was not replayed. The original may already have taken effect; inspect again.", Value::Null));
                 }
@@ -311,10 +296,8 @@ impl Engine {
                 ..Default::default()
             };
         }
-        if requests.cancelled.len() >= 256 {
-            requests.blocked = true;
-        } else if request_id.len() <= 128 {
-            requests.cancelled.insert((writer.into(), request_id));
+        if request_id.len() <= 128 {
+            requests.cancelled.insert((writer, request_id.as_str()));
         }
     }
 }

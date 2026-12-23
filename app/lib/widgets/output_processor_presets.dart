@@ -289,6 +289,8 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
                                         Builder(
                                             builder: (anchor) => ConsoleKey(
                                                 label: 'More',
+                                                horizontalPadding: AppDesign.spaceSm,
+                                                glyph: const Icon(Icons.more_horiz, size: AppDesign.iconSize),
                                                 semanticLabel:
                                                     'More for ${preset.name}',
                                                 onPressed: enabled
