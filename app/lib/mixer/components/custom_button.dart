@@ -733,6 +733,8 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
   }
 
   void _press() {
+    // A second key or finger does not switch back what the first one holds.
+    if (_held.isNotEmpty) return;
     final controller = widget.controller;
     if (widget.button.many) {
       if (_step != null) return;
