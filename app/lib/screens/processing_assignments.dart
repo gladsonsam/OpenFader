@@ -140,10 +140,7 @@ class _InputAssignments extends StatelessWidget {
             dense: true,
             tilePadding: EdgeInsets.zero,
             childrenPadding: const EdgeInsets.only(bottom: 4),
-            backgroundColor: ConsolePalette.of(context).slot,
-            collapsedBackgroundColor: ConsolePalette.of(context).slot,
-            shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-            collapsedShape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
+            shape: const Border(),
             title: Row(children: [
               Text('Groups',
                   style: consoleTextStyle(context, ConsoleTextRole.controlLabel).copyWith(fontWeight: FontWeight.w600)),
@@ -293,6 +290,10 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
               control: control));
     }
 
+    // A lit group is switched off with its own key.
+    final off = choices
+        .where((choice) => choice.label.toLowerCase() == 'off')
+        .firstOrNull;
     final label = Wrap(
         spacing: 5,
         crossAxisAlignment: WrapCrossAlignment.center,
@@ -328,7 +329,7 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
                               widthFactor: 1, heightFactor: 1, child: label)))),
             Wrap(spacing: 6, runSpacing: 6, children: [
               for (final (index, choice) in choices.indexed)
-                KeyedSubtree(
+                if (choice != off) KeyedSubtree(
                     key: ValueKey((captured, index)),
                     child: _ProcessingButton(
                         fontSize: AppDesign.body,
@@ -336,9 +337,13 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
                         semanticsLabel: 'Automix ${choice.label}',
                         active: selected == index,
                         enabled: enabled,
-                        onTap: enabled && selected != index
-                            ? () => choose(choice)
-                            : null)),
+                        onTap: !enabled
+                            ? null
+                            : selected != index
+                                ? () => choose(choice)
+                                : off == null
+                                    ? () {}
+                                    : () => choose(off))),
             ]),
           ]),
       ConsoleStatusLine(
@@ -599,16 +604,20 @@ class _ProcessingSendState extends State<_ProcessingSend> {
         : Semantics(
             label: '${send.destName} group assignment'
                 '${group?.paired == true ? ', linked inputs' : ''}',
-            child: ConsoleToggle(
+            child: _PowerKey(
                 label: '${send.destName} group',
-                value: send.grpon!,
-                onChanged: canAssign ? (_) => assignGroup() : null));
+                on: send.grpon!,
+                onTap: canAssign ? assignGroup : null));
     final mute = send.canMute
-        ? _ProcessingButton(
+        ? ConsoleKey(
             label: 'M',
-            active: send.muted,
-            semanticsLabel: '${send.destName} mute',
-            onTap: () {
+            toggle: true,
+            on: send.muted,
+            tone: ConsoleKeyTone.mute,
+            width: AppDesign.touchTarget,
+            horizontalPadding: 0,
+            semanticLabel: '${send.destName} mute',
+            onPressed: () {
               if (current()) store.setSendMute(send.slot, !send.muted);
             })
         : null;
@@ -621,7 +630,6 @@ class _ProcessingSendState extends State<_ProcessingSend> {
               leaf: tapField,
               label: '${send.destName} position',
               fallback: send.tap == null ? '…' : 'Unavailable',
-              compact: true,
               valueOnly: true,
               onOpened: () => _tapAtOpen = tapContext(),
               onChanged: (value) {

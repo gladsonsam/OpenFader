@@ -271,7 +271,7 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
 
   /// Around a filled key and a switch, as a bright fill is close to the grey.
   Color? keyEdge(Color fill) =>
-      isLight ? Color.lerp(fill, keyEdgeShade, .6) : null;
+      isLight ? Color.lerp(fill, const Color(0xff000000), .6) : null;
   Color? get switchEdge => isLight ? keyBorder : null;
 
   /// One step heavier on grey.
@@ -287,7 +287,6 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get onKeyPale => const Color(0xff1c1c1c);
   Color get keyPaleEdge => isLight ? capBorder : const Color(0xffa6a6a1);
   Color get keyHighlight => const Color(0x40ffffff);
-  Color get keyEdgeShade => const Color(0xff000000);
   Color bandColor(int band) => switch (band) {
         0 => const Color(0xffa8e05f),
         1 => const Color(0xff59b0c4),

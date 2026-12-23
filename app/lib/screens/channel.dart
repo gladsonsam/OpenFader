@@ -669,6 +669,7 @@ class _ChannelPageState extends State<ChannelPage> {
             final wide =
                 MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
             final selectedTab = _navigationTab(store);
+            final tabbed = _availableTabs(store).length > 1;
             final content = ValueEntry(
               type: () => _focus.value = _focus.value?.forTyping,
               child: StripProcessorPanel(
@@ -693,13 +694,11 @@ class _ChannelPageState extends State<ChannelPage> {
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (wide)
+                            if (wide && tabbed)
                               Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  8,
-                                  12,
-                                  8,
-                                  12,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppDesign.spaceSm,
+                                  vertical: AppDesign.spaceMd,
                                 ),
                                 child: SizedBox(
                                   width: (bounds.maxWidth * 178 / 1823).clamp(
@@ -729,7 +728,7 @@ class _ChannelPageState extends State<ChannelPage> {
                                       child: content,
                                     ),
                                   ),
-                                  if (!wide)
+                                  if (!wide && tabbed)
                                     _BottomNav(
                                       store: store,
                                       tab: selectedTab,
@@ -939,62 +938,59 @@ class _SideMenu extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    return Container(
-      width: 178,
-      padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        color: palette.panel,
-        borderRadius: BorderRadius.all(Radius.circular(18)),
-        border: Border.fromBorderSide(BorderSide(color: palette.lineHeader)),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final tabs = _availableTabs(store);
-          final textScaler = MediaQuery.textScalerOf(context);
-          final minimumHeight =
-              textScaler.scale(24) * 1.2 +
-              textScaler.scale(13) * 1.2 +
-              22 +
-              8 +
-              48;
-          final height = math.max(
-            minimumHeight,
-            (constraints.maxHeight / tabs.length).clamp(110.0, 190.0),
-          );
-          return SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final t in tabs)
-                  SizedBox(
-                    height: height,
-                    child: _MenuRow(
-                      store: store,
-                      tab: t,
-                      active: t == tab,
-                      onTap: () => onTab(t),
-                    ),
-                  ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final tabs = _availableTabs(store);
+      final text = MediaQuery.textScalerOf(context);
+      // Every tab stays in sight where the page is short.
+      final least = math.max(
+        AppDesign.touchTarget,
+        text.scale(AppDesign.controlLabel + AppDesign.smallLabel) * 1.3 +
+            AppDesign.spaceSm * 2,
+      );
+      final stacked =
+          text.scale(AppDesign.entryValue + AppDesign.smallLabel) * 1.3 +
+          AppDesign.spaceMd * 2 +
+          AppDesign.spaceSm +
+          AppDesign.touchTarget;
+      final height = math.max(
+        least,
+        math.min(190.0, box.maxHeight / tabs.length - 1),
+      );
+      return SingleChildScrollView(
+        child: ConsoleSections(
+          children: [
+            for (final t in tabs)
+              SizedBox(
+                height: height,
+                child: _MenuRow(
+                  store: store,
+                  tab: t,
+                  active: t == tab,
+                  beside: height < stacked,
+                  onTap: () => onTab(t),
+                ),
+              ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _MenuRow extends StatelessWidget {
   final ChannelStore store;
   final ChannelTab tab;
   final bool active;
+
+  /// The picture stands beside the name instead of below it.
+  final bool beside;
   final VoidCallback onTap;
   const _MenuRow({
     required this.store,
     required this.tab,
     required this.active,
+    required this.beside,
     required this.onTap,
   });
 
@@ -1003,72 +999,75 @@ class _MenuRow extends StatelessWidget {
     final palette = ConsolePalette.of(context);
     final off = _tabOff(store, tab);
     final status = _tabStatus(store, tab);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Semantics(
-        button: true,
-        excludeSemantics: true,
-        selected: active,
-        label: '${_tabLabels[tab]} processing',
-        value: status == null ? null : status ? 'On' : 'Off',
+    final name = FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Text(
+        _tabLabels[tab]!,
+        maxLines: 1,
+        style: AppDesign.type(
+          beside ? AppDesign.controlLabel : AppDesign.entryValue,
+          weight: FontWeight.w600,
+          color: active
+              ? palette.accent
+              : off
+              ? palette.mutedText
+              : palette.textSecondary,
+        ),
+      ),
+    );
+    // Known a moment after the page opens.
+    final state = Text(
+      status == null ? '' : status ? 'On' : 'Off',
+      style: AppDesign.type(
+        AppDesign.smallLabel,
+        weight: FontWeight.w600,
+        color: palette.mutedText,
+      ),
+    );
+    final picture = Opacity(
+      opacity: off ? palette.dimmed(.35) : 1,
+      child: _NavPreview(store: store, tab: tab),
+    );
+    return Semantics(
+      button: true,
+      excludeSemantics: true,
+      selected: active,
+      label: '${_tabLabels[tab]} processing',
+      value: status == null ? null : status ? 'On' : 'Off',
+      onTap: onTap,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: GestureDetector(
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-            decoration: BoxDecoration(
-              color: active ? palette.selectionFill : palette.tileBg,
-              borderRadius: AppDesign.radius,
-              border: Border.all(
-                color: active
-                    ? palette.accent.withValues(alpha: 0.27)
-                    : palette.tileBorder,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _tabLabels[tab]!,
-                    maxLines: 1,
-                    style: AppDesign.text(
-                      family: AppDesign.font,
-                      size: AppDesign.entryValue,
-                      weight: FontWeight.w600,
-                      color: active
-                          ? palette.accent
-                          : off
-                          ? palette.mutedText
-                          : palette.textSecondary,
-                    ),
-                  ),
-                ),
-                // Known a moment after the page opens.
-                Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      status == null ? '' : status ? 'On' : 'Off',
-                      style: AppDesign.text(
-                        family: AppDesign.font,
-                        size: AppDesign.smallLabel,
-                        weight: FontWeight.w600,
-                        color: palette.mutedText,
+        child: Container(
+          color: active ? palette.selectionFill : null,
+          padding: beside
+              ? const EdgeInsets.all(AppDesign.spaceSm)
+              : const EdgeInsets.all(AppDesign.spaceMd),
+          child: beside
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: AppDesign.spaceXs,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [name, if (status != null) state],
                       ),
                     ),
-                  ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: Opacity(
-                    opacity: off ? palette.dimmed(.35) : 1,
-                    child: _NavPreview(store: store, tab: tab),
-                  ),
+                    SizedBox(width: AppDesign.touchTarget, child: picture),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    name,
+                    state,
+                    const SizedBox(height: AppDesign.spaceSm),
+                    Expanded(child: picture),
+                  ],
                 ),
-              ],
-            ),
-          ),
         ),
       ),
     );

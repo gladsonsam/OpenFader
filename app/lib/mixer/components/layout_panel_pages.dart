@@ -471,10 +471,14 @@ class _PageTile extends StatelessWidget {
   final MixerController controller;
   final MixerLayer page;
   final bool selected;
+
+  /// In a list to choose from, joined with the others.
+  final bool flat;
   final VoidCallback onTap;
   const _PageTile(
     this.controller,
     this.page, {
+    this.flat = false,
     required this.selected,
     required this.onTap,
   });
@@ -486,7 +490,8 @@ class _PageTile extends StatelessWidget {
     return _Tile(
       label: page.hidden ? '${page.name}, hidden' : page.name,
       caption: page.name,
-      height: AppDesign.touchTarget * 2,
+      height: _pageTileHeight,
+      flat: flat,
       padding: const EdgeInsets.all(AppDesign.spaceSm),
       selected: selected,
       on: page.hidden ? false : null,
@@ -504,6 +509,20 @@ class _PageTile extends StatelessWidget {
   }
 }
 
+const _pageTileHeight = AppDesign.touchTarget * 2;
+
+/// The pages of a list to choose from, edge to edge.
+Widget _pageList(List<Widget> tiles) => SingleChildScrollView(
+  primary: false,
+  child: LayoutBuilder(
+    builder: (context, box) => ConsoleSectionGrid(
+      columns: _columns(box.maxWidth, AppDesign.touchTarget * 2).$1,
+      height: _pageTileHeight,
+      children: tiles,
+    ),
+  ),
+);
+
 /// Opens another page. True when one was chosen.
 Future<bool> showMixerPages(
   BuildContext anchor,
@@ -513,25 +532,19 @@ Future<bool> showMixerPages(
       anchor,
       (popup) => ListenableBuilder(
         listenable: controller,
-        builder: (context, _) => SingleChildScrollView(
-          primary: false,
-          padding: const EdgeInsets.all(AppDesign.spaceSm),
-          child: _Tiles(
-            least: AppDesign.touchTarget * 2,
-            children: [
-              for (final (:key, :page) in controller.shownPages)
-                _PageTile(
-                  controller,
-                  page,
-                  selected: key == controller.selectionKey,
-                  onTap: () {
-                    controller.openPage(key);
-                    Navigator.pop(popup, true);
-                  },
-                ),
-            ],
-          ),
-        ),
+        builder: (context, _) => _pageList([
+          for (final (:key, :page) in controller.shownPages)
+            _PageTile(
+              controller,
+              page,
+              flat: true,
+              selected: key == controller.selectionKey,
+              onTap: () {
+                controller.openPage(key);
+                Navigator.pop(popup, true);
+              },
+            ),
+        ]),
       ),
     ) ??
     false;
@@ -630,25 +643,19 @@ Future<void> showPutOnPage(
   String channel,
 ) => showAnchoredPopover<void>(
   anchor,
-  (popup) => SingleChildScrollView(
-    primary: false,
-    padding: const EdgeInsets.all(AppDesign.spaceSm),
-    child: _Tiles(
-      least: AppDesign.touchTarget * 2,
-      children: [
-        for (final (:key, :page) in controller.pages)
-          _PageTile(
-            controller,
-            page,
-            selected: controller.edit.isOnPage(key, channel),
-            onTap: () {
-              controller.edit.putOnPage(key, channel);
-              Navigator.pop(popup);
-            },
-          ),
-      ],
-    ),
-  ),
+  (popup) => _pageList([
+    for (final (:key, :page) in controller.pages)
+      _PageTile(
+        controller,
+        page,
+        flat: true,
+        selected: controller.edit.isOnPage(key, channel),
+        onTap: () {
+          controller.edit.putOnPage(key, channel);
+          Navigator.pop(popup);
+        },
+      ),
+  ]),
 );
 
 /// What stays around the strips on this mixer.

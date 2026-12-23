@@ -316,9 +316,8 @@ class MixerMixPicker extends StatelessWidget {
                 onPressed: action,
                 flat: BorderRadius.zero,
                 skin: RubberKeySkin(
-                    fill: active ? p.accentFill : p.well,
-                    text: ink,
-                    highlight: p.keyHighlight),
+                    fill: active ? p.accentFill : p.sectionKey,
+                    text: ink),
                 height: box.maxHeight,
                 textStyle: style,
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
