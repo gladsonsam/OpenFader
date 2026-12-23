@@ -1,7 +1,7 @@
 ---
 title: Scenes
 group: Mixer
-order: 7
+order: 9
 description: Saving and recalling scenes.
 ---
 

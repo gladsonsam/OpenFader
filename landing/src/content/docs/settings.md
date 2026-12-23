@@ -1,7 +1,7 @@
 ---
 title: Settings
 group: App
-order: 10
+order: 13
 description: App settings and access limits.
 ---
 

@@ -1,7 +1,7 @@
 ---
 title: Virtual soundcheck
 group: Recording
-order: 9
+order: 12
 description: Mixing from a recording instead of the band.
 ---
 

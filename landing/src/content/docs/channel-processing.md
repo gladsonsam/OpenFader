@@ -1,7 +1,7 @@
 ---
 title: Channel processing
 group: Mixer
-order: 4
+order: 6
 description: Gain, gate, compressor and EQ.
 ---
 

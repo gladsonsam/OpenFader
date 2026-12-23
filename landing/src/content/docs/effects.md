@@ -1,7 +1,7 @@
 ---
 title: Effects
 group: Mixer
-order: 5
+order: 7
 description: The effects rack.
 ---
 

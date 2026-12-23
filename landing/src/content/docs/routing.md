@@ -1,7 +1,7 @@
 ---
 title: Routing
 group: Mixer
-order: 6
+order: 8
 description: Patching inputs and outputs.
 ---
 

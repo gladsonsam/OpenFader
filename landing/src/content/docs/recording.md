@@ -1,7 +1,7 @@
 ---
 title: Recording
 group: Recording
-order: 8
+order: 11
 description: Multitrack recording on a computer.
 ---
 

@@ -1,7 +1,7 @@
 ---
 title: Mixing
 group: Mixer
-order: 3
+order: 4
 description: Faders, mutes, banks, layers and monitor mixes.
 ---
 
@@ -75,6 +75,8 @@ Pick a bus and the faders turn into sends to that bus, so you can mix someone's 
 1. Pick a bus under **OUTPUTS**. In a short window, tap **More outputs** for the full list. You can also pick a bus from the master strip.
 2. The top bar now reads **Send → BUS1** (or whatever the bus is called), and the master strip becomes that bus's master.
 3. To go back to the main mix, pick **MAIN**.
+
+Musicians can control their own mix from a phone. See [Joining with a code](/docs/joining).
 
 This only works for buses. Picking a subgroup does not turn the faders into sends. If the mixer does not report a send level for a channel, that channel's fader is locked and shows `-`.
 

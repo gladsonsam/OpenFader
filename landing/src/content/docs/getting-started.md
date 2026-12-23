@@ -63,6 +63,7 @@ Set an optional server password, then enable access for app clients or browser c
 
 The browser loads the same OpenFader app and connects to the server's current mixer session.
 If the server has a password, enter it before connecting. With no password set, it connects directly.
+To let someone join by scanning a code, and to choose what they can change, see [Joining with a code](/docs/joining).
 Keep the hosting computer running and both devices on the same network. If local discovery is unavailable on your device or network, use the displayed address.
 
 ### Run the same server in Docker
