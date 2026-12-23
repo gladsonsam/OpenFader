@@ -2445,7 +2445,7 @@ impl Event {
 
     /// [`Event::OutputLevels`] as a compact frame, for a client that asked
     /// for `binary_outputs`. After the header of [`Event::to_binary`] come
-    /// `u32 epoch, u32 source_generation, u32 age_ms, u32 layout`, then `n`
+    /// `u64 epoch, u64 source_generation, u32 age_ms, u32 layout`, then `n`
     /// rows: `u8` with the number of levels in the low and of reductions in
     /// the high four bits, the levels as `u16` like those of meters, and the
     /// reductions as `u16` in 1/100 dB.
@@ -2465,13 +2465,15 @@ impl Event {
             return None;
         };
         let n = u16::try_from(levels.len()).ok()?;
-        let mut out = Vec::with_capacity(BIN_HEADER_LEN + 16 + levels.len() * 7);
+        let mut out = Vec::with_capacity(BIN_HEADER_LEN + 24 + levels.len() * 7);
         out.push(BIN_TYPE_OUTPUTS);
         out.push(BIN_VERSION);
         out.extend_from_slice(&n.to_le_bytes());
         out.extend_from_slice(&seq.to_le_bytes());
         out.extend_from_slice(&t_ms.to_le_bytes());
-        for number in [*epoch, *source_generation, *age_ms, *layout] {
+        out.extend_from_slice(&epoch.to_le_bytes());
+        out.extend_from_slice(&source_generation.to_le_bytes());
+        for number in [*age_ms, *layout] {
             out.extend_from_slice(&u32::try_from(number).ok()?.to_le_bytes());
         }
         let mut reductions = reduction_db.iter().peekable();

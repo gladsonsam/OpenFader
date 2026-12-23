@@ -406,7 +406,7 @@ BinaryFrame? parseBinary(Uint8List bytes) {
     ]);
   }
   if (type == binTypeOutputs) {
-    var at = binHeaderLen + 16;
+    var at = binHeaderLen + 24;
     if (bytes.length < at) return null;
     final levels = <List<double>>[];
     final reductions = <List<Object>>[];
@@ -422,14 +422,16 @@ BinaryFrame? parseBinary(Uint8List bytes) {
       levels.add(read(counts & 15, 65535));
       if (counts >> 4 > 0) reductions.add([row, read(counts >> 4, 100)]);
     }
-    int number(int index) =>
-        view.getUint32(binHeaderLen + index * 4, Endian.little);
+    int number(int offset) =>
+        view.getUint32(binHeaderLen + offset, Endian.little);
+    // Browsers have no getUint64. Every number fits in 53 bits.
+    int wide(int offset) => number(offset) + number(offset + 4) * 0x100000000;
     return BinaryFrame.outputs(seq, tMs, {
       'type': 'output_levels',
-      'epoch': number(0),
-      'source_generation': number(1),
-      'age_ms': number(2),
-      'layout': number(3),
+      'epoch': wide(0),
+      'source_generation': wide(8),
+      'age_ms': number(16),
+      'layout': number(20),
       'levels': levels,
       'reduction_db': reductions,
     });
