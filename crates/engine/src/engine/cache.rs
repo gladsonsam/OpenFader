@@ -214,7 +214,7 @@ impl Engine {
         self.apply_received_inner(ch, param, pv, received, Some(query_started), &mut |_, _| {});
     }
 
-    fn apply_received_inner(
+    pub(super) fn apply_received_inner(
         &self,
         ch: u16,
         param: &str,

@@ -614,16 +614,23 @@ class _PeakMeter extends StatelessWidget {
           ),
         ),
         Expanded(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(2),
+          child: RepaintBoundary(
             child: Container(
               height: 10,
-              color: p.groove(p.chip),
+              decoration: BoxDecoration(
+                color: p.groove(p.chip),
+                borderRadius: BorderRadius.circular(2),
+              ),
               alignment: Alignment.centerLeft,
               child: FractionallySizedBox(
                 widthFactor: fraction.clamp(0.0, 1.0).toDouble(),
                 heightFactor: 1,
-                child: ColoredBox(color: color),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
               ),
             ),
           ),

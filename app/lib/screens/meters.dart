@@ -204,26 +204,23 @@ class _U4MetersPageState extends State<U4MetersPage> {
                 }
                 final rows = _packBanks(banks, width);
                 final height = _ladderHeight(context, view, rows);
-                return SingleChildScrollView(
+                // A large mixer has more banks than fit on the page.
+                return ListView.separated(
                   padding: const EdgeInsets.all(AppDesign.spaceMd),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                  itemCount: rows.length,
+                  separatorBuilder: (context, index) =>
+                      const SizedBox(height: AppDesign.spaceMd),
+                  itemBuilder: (context, index) => Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     spacing: AppDesign.spaceMd,
                     children: [
-                      for (final row in rows)
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          spacing: AppDesign.spaceMd,
-                          children: [
-                            for (final bank in row)
-                              Expanded(
-                                flex: bank.width,
-                                child: ConsoleGroup(
-                                  title: bank.title,
-                                  children: [bank.build(height)],
-                                ),
-                              ),
-                          ],
+                      for (final bank in rows[index])
+                        Expanded(
+                          flex: bank.width,
+                          child: ConsoleGroup(
+                            title: bank.title,
+                            children: [bank.build(height)],
+                          ),
                         ),
                     ],
                   ),

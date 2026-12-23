@@ -5,6 +5,15 @@ use super::*;
 /// Effects read at the same time, by drivers that read one as a whole.
 const FX_SLOTS_AT_ONCE: usize = 2;
 
+/// How often an effect that is read value by value is shown.
+const FX_SHOW_EVERY: Duration = Duration::from_millis(150);
+
+/// When the rack was last shown, and whether a newer value waits.
+struct FxShown {
+    at: Instant,
+    waits: bool,
+}
+
 impl Engine {
     // ================= R2: FX =================
 
@@ -159,6 +168,44 @@ impl Engine {
     /// Read one effect value by value. False when the rest has to wait: the
     /// connection changed, or a write goes first.
     async fn read_numbered_fx(&self, drv: &dyn DynDriver, generation: u64, slot: u8) -> bool {
+        let mut shown = FxShown {
+            at: Instant::now(),
+            waits: false,
+        };
+        let done = self.read_fx_values(drv, generation, slot, &mut shown).await;
+        if shown.waits && self.connection_gen.load(Ordering::Acquire) == generation {
+            self.broadcast(self.fx_message_cached());
+        }
+        done
+    }
+
+    /// Take one value of an effect that is being read. A message holds the
+    /// whole rack, so the values of [`FX_SHOW_EVERY`] share one.
+    fn take_fx_value(&self, slot: u8, id: &str, value: f32, started: Instant, shown: &mut FxShown) {
+        self.apply_received_inner(
+            slot.into(),
+            id,
+            &ParamValue::Float(value),
+            Instant::now(),
+            Some(started),
+            &mut |_, _| shown.waits = true,
+        );
+        if shown.waits && shown.at.elapsed() >= FX_SHOW_EVERY {
+            *shown = FxShown {
+                at: Instant::now(),
+                waits: false,
+            };
+            self.broadcast(self.fx_message_cached());
+        }
+    }
+
+    async fn read_fx_values(
+        &self,
+        drv: &dyn DynDriver,
+        generation: u64,
+        slot: u8,
+        shown: &mut FxShown,
+    ) -> bool {
         if self.connection_gen.load(Ordering::Acquire) != generation {
             return false;
         }
@@ -172,13 +219,7 @@ impl Engine {
         if self.connection_gen.load(Ordering::Acquire) != generation {
             return false;
         }
-        self.apply_received(
-            slot as u16,
-            "_fx_type",
-            &ParamValue::Float(effect as f32),
-            Instant::now(),
-            Some(started),
-        );
+        self.take_fx_value(slot, "_fx_type", f32::from(effect), started, shown);
         let param_count = drv.fx_type_param_count_for_slot(slot, effect).unwrap_or(0);
         for index in 0..param_count {
             if self
@@ -213,12 +254,12 @@ impl Engine {
                 break;
             }
             if let Ok(value) = result {
-                self.apply_received(
-                    slot as u16,
+                self.take_fx_value(
+                    slot,
                     &format!("_fx_par{:02}", index + 1),
-                    &ParamValue::Float(value),
-                    Instant::now(),
-                    Some(started),
+                    value,
+                    started,
+                    shown,
                 );
             }
         }

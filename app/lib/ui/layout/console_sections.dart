@@ -12,10 +12,15 @@ import '../density.dart';
 class ConsoleSections extends StatelessWidget {
   final List<Widget> children;
   final bool selected;
+
+  /// Whether the corners cut what lies on them. Rows and keys that reach the
+  /// edge need it. Without it a meter or graph inside paints for less.
+  final bool clip;
   const ConsoleSections({
     super.key,
     required this.children,
     this.selected = false,
+    this.clip = true,
   });
 
   static const corners = BorderRadius.all(Radius.circular(AppDesign.spaceMd));
@@ -36,7 +41,7 @@ class ConsoleSections extends StatelessWidget {
         animationDuration: Duration.zero,
         color: p.well,
         borderRadius: corners,
-        clipBehavior: Clip.antiAlias,
+        clipBehavior: clip ? Clip.antiAlias : Clip.none,
         child: ConsoleSectionColumn(children: children),
       ),
     );
