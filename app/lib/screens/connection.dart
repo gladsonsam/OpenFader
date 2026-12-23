@@ -3,6 +3,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/join_link.dart';
 import '../engine.dart' show LoadProgress;
 import '../ui/console.dart';
 
@@ -177,12 +178,16 @@ class U4ConnectionPage extends StatefulWidget {
   final ValueChanged<String>? onConnectServer;
   final ValueChanged<String>? onOpenBrowser;
 
+  /// Shows a code for another device. Null where this one is no host.
+  final VoidCallback? onAddDevice;
+
   const U4ConnectionPage({
     super.key,
     required this.store,
     this.onOpenDebug,
     this.onConnectServer,
     this.onOpenBrowser,
+    this.onAddDevice,
   });
 
   @override
@@ -219,7 +224,10 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
             );
             void probe(String text) {
               final a = text.trim();
-              if (a.isNotEmpty) {
+              if (JoinLink.matches(a)) {
+                _ipCtl.clear();
+                openedJoinLink.value = a;
+              } else if (a.isNotEmpty) {
                 FocusScope.of(context).unfocus();
                 store.probe(a, mixerType: _mixerType);
               }
@@ -231,6 +239,15 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _StatusCard(store: store),
+                  if (widget.onAddDevice case final add?) ...[
+                    const SizedBox(height: AppDesign.spaceMd),
+                    ConsoleNavigationTile(
+                      outlined: true,
+                      label: 'Add a device',
+                      leading: const Icon(Icons.qr_code_2),
+                      onTap: add,
+                    ),
+                  ],
                   const SizedBox(height: AppDesign.spaceLg),
                   heading('CONNECT A MIXER'),
                   const SizedBox(height: AppDesign.spaceXs),

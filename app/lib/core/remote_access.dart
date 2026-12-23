@@ -45,6 +45,7 @@ class RemoteClientGrant {
     this.stripKeys,
     this.hold,
     this.mainFaders,
+    this.device,
   );
   final String id;
   final RemoteRole role;
@@ -54,6 +55,12 @@ class RemoteClientGrant {
 
   /// May move the selected strips' faders in the main mix.
   final bool mainFaders;
+
+  /// The name of a device that joined. It stays until it is removed. Null for
+  /// a sign-in, which ends with the host.
+  final String? device;
+
+  String get name => device ?? remoteClientCode(id);
 }
 
 class RemoteAccessView {
@@ -61,6 +68,7 @@ class RemoteAccessView {
     this.revision,
     this.defaultRole,
     this.persistent,
+    this.guardsNew,
     this.driver,
     this.epoch,
     this.targets,
@@ -69,6 +77,10 @@ class RemoteAccessView {
   final int revision, epoch;
   final RemoteRole defaultRole;
   final bool persistent;
+
+  /// Whether a limited client could come back as a new one with more rights,
+  /// as there is no password.
+  final bool guardsNew;
   final String driver;
   final List<RemoteControlTarget> targets;
   final List<RemoteClientGrant> clients;
@@ -80,6 +92,7 @@ class RemoteAccessView {
     if (data is! Map ||
         data['clients'] is! List ||
         data['revision'] is! int ||
+        data['guards_new'] is! bool? ||
         data['persistent'] is! bool) {
       invalid();
     }
@@ -117,6 +130,7 @@ class RemoteAccessView {
           row['connections'] is! int ||
           row['stale'] is! bool ||
           row['strips'] is! List ||
+          row['device'] is! String? ||
           row['main_faders'] is! bool?) {
         invalid();
       }
@@ -140,6 +154,7 @@ class RemoteAccessView {
           Set.unmodifiable(strips),
           RemoteGrantHold.read(row),
           row['main_faders'] == true,
+          row['device'],
         ),
       );
     }
@@ -147,6 +162,7 @@ class RemoteAccessView {
       data['revision'],
       initial,
       data['persistent'],
+      data['guards_new'] != false,
       catalogue['driver'],
       catalogue['epoch'],
       List.unmodifiable(targets.values),
@@ -173,6 +189,7 @@ class RemoteAccessEdit {
 
   bool get protectNew =>
       client != null &&
+      view.guardsNew &&
       role != RemoteRole.full &&
       view.defaultRole == RemoteRole.full;
 

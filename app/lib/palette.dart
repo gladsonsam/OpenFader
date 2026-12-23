@@ -132,6 +132,8 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get selectedLine => accent;
   // Physical controls and signal bars keep their console colors in both modes.
   // Only the surrounding UI surfaces and readable text adapt to brightness.
+  /// Cameras read a code best in black on white, in every look.
+  static const qrInk = Color(0xff000000), qrPaper = Color(0xffffffff);
   Color get meter => const Color(0xffa8e05f);
   Color get amber => pair(0xffe0a400, 0xff8a5d00, 0xffffc21a, 0xff6e4a00);
   Color get mute => pair(0xffd63a2c, 0xffb52520, 0xffc42818, 0xffa01510);

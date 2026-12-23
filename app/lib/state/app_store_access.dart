@@ -9,6 +9,7 @@ abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
   (String, String?)? _sendDestination(int slot);
   bool _accessParamAllowed(int ch, String field, {Map? command});
   bool _accessDestinationAllowed(DestinationControlVm control);
+  bool _directEditAllowed(int ch);
   void _expireOpenControls();
   void _invalidateAccess();
   Future<void> _command(String clientId, String json);
@@ -68,6 +69,7 @@ mixin _AppStoreAccess on _AppStoreContext {
 
   // Match the engine's direct-edit rule. A permitted bus feed doesn't
   // imply permission to move that bus's master.
+  @override
   bool _directEditAllowed(int ch) {
     final policy = engine.clientPolicy;
     if (policy == null) return true;
@@ -777,6 +779,10 @@ mixin _AppStoreAccess on _AppStoreContext {
         ),
         null => null,
       };
+
+  /// Whether [target] is a mix that a musician can open.
+  bool isPersonalMix(String target) =>
+      busRows.any((row) => personalMixRoute(row.id)?.target == target);
 
   /// Where the sends of this mix go. The same route in another connection to
   /// the same mixer is the same mix.

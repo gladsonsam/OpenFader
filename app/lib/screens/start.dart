@@ -8,6 +8,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/join_link.dart';
 import '../core/mix_draft.dart';
 import '../mixer/components/mix_draft.dart';
 import '../ui/console.dart';
@@ -19,6 +20,9 @@ class ConnectionsStartScreen extends StatefulWidget {
   final ConnectionStore store;
   final VoidCallback onSettings;
   final VoidCallback onHelp;
+
+  /// Shows a code for another device. Null where this one is no host.
+  final VoidCallback? onAddDevice;
 
   /// Row connected / already-connected tapped, or Work offline chosen.
   final VoidCallback onEnterMixer;
@@ -38,6 +42,7 @@ class ConnectionsStartScreen extends StatefulWidget {
     required this.onHelp,
     required this.onEnterMixer,
     required this.onWorkOffline,
+    this.onAddDevice,
     this.onOpenSceneFile,
     this.drafts,
     this.onConnectServer,
@@ -316,6 +321,16 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                       : widget.onWorkOffline,
                 ),
                 corner: [
+                  if (widget.onAddDevice case final add?)
+                    _CornerIcon(
+                      tooltip: 'Add a device',
+                      onTap: add,
+                      child: Icon(
+                        Icons.qr_code_2,
+                        size: 28,
+                        color: ConsolePalette.of(context).mutedText,
+                      ),
+                    ),
                   if (widget.onOpenSceneFile case final open?)
                     _CornerIcon(
                       tooltip: 'Open scene or preset',
@@ -1089,6 +1104,11 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
 
   void _submit() {
     final addr = _addr.text.trim();
+    if (JoinLink.matches(addr)) {
+      Navigator.pop(context);
+      openedJoinLink.value = addr;
+      return;
+    }
     if (_mixerType == MixerType.server) {
       if (addr.isEmpty) {
         setState(() => _error = 'Enter the server IP address or hostname.');
@@ -1141,7 +1161,7 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
           ),
           const SizedBox(height: AppDesign.spaceMd),
           const ConsoleText(
-            'IP address or hostname',
+            'Address or join link',
             role: ConsoleTextRole.controlLabel,
             tone: ConsoleTextTone.muted,
           ),
