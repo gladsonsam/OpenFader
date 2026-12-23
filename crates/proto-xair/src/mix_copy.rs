@@ -297,6 +297,10 @@ impl XAirDriver {
                 if source.stereo && destination.stereo {
                     after.pan = from.pan;
                 }
+                if from.tap_value.is_some() {
+                    after.tap = from.tap.clone();
+                    after.tap_value = from.tap_value;
+                }
             }
         }
         Ok(Row {

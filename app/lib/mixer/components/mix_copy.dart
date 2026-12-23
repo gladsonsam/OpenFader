@@ -239,18 +239,21 @@ class _CopyState extends State<_CopyDialog> {
                         color: palette.accent,
                       ),
                     ),
-                    if (item != null && !applying && warning == null)
+                    if (item != null &&
+                        !menu.live &&
+                        !applying &&
+                        warning == null)
                       Padding(
                         padding: const EdgeInsets.only(right: AppDesign.spaceXs),
                         child: Icon(
-                          copied || item.destinationMuted
+                          copied || item.destinationMuted == true
                               ? Icons.volume_off_rounded
                               : Icons.volume_up_rounded,
-                          semanticLabel: copied || item.destinationMuted
+                          semanticLabel: copied || item.destinationMuted == true
                               ? 'Destination muted'
                               : 'Destination unmuted',
                           size: AppDesign.iconSize,
-                          color: copied || item.destinationMuted
+                          color: copied || item.destinationMuted == true
                               ? palette.amber
                               : palette.text,
                         ),
@@ -267,9 +270,11 @@ class _CopyState extends State<_CopyDialog> {
                       child: ConsoleSections(
                         children: [
                           ConsolePanelNote(
-                            copied
-                                ? '$count verified · Destination muted'
-                                : warning!,
+                            !copied
+                                ? warning!
+                                : menu.live
+                                ? '$count verified'
+                                : '$count verified · Destination muted',
                             icon: copied
                                 ? Icons.check_circle_outline
                                 : Icons.warning_amber_rounded,
@@ -382,7 +387,12 @@ Widget _observation(BuildContext context, MixCopyObservation entry) {
   final p = ConsolePalette.of(context);
   final value = entry.inputs.first.after;
   final color = entry.verified ? p.accent : p.amber;
-  final field = entry.pan ? 'Pan' : 'Level';
+  final field = switch (entry.leaf) {
+    MixCopyLeaf.level => 'Level',
+    MixCopyLeaf.on => 'Send',
+    MixCopyLeaf.tap => 'Pre/post',
+    MixCopyLeaf.pan => 'Pan',
+  };
   return Padding(
     padding: AppDesign.panelPadding,
     child: Row(
@@ -406,9 +416,12 @@ Widget _observation(BuildContext context, MixCopyObservation entry) {
         Text(
           !entry.verified
               ? '$field · Check'
-              : entry.pan
-              ? 'Pan ${_value(value.pan)}'
-              : _sendLevel(value.db),
+              : switch (entry.leaf) {
+                  MixCopyLeaf.level => _sendLevel(value.db),
+                  MixCopyLeaf.on => 'Send ${_switch(value.on)}',
+                  MixCopyLeaf.tap => value.tap ?? field,
+                  MixCopyLeaf.pan => 'Pan ${_value(value.pan)}',
+                },
           style: mixerType(context, 13, color: color),
         ),
       ],
@@ -418,6 +431,8 @@ Widget _observation(BuildContext context, MixCopyObservation entry) {
 
 String _sendLevel(double? value) =>
     value == null ? 'Off' : '${_value(value)} dB';
+
+String _switch(bool? on) => on == true ? 'on' : 'off';
 
 class _Deltas extends StatelessWidget {
   final MixCopyMenu menu;
@@ -603,7 +618,9 @@ class _ChangeState extends State<_Change> {
     final extra = [
       if (r.quantized) 'Source ${_value(r.source.db)} dB',
       if (!r.panChanged && r.after.pan != null) 'Pan ${_value(r.after.pan)}',
-      if (r.before.tap != null) 'Tap · ${r.before.tap}',
+      if (r.after.on == false && r.before.on == false) 'Send off',
+      if (r.before.tap != null && r.before.tap == r.after.tap)
+        'Pre/post · ${r.before.tap}',
       if (r.muted) 'Muted',
       ...r.omissions,
     ];
@@ -678,6 +695,18 @@ class _ChangeState extends State<_Change> {
                               r.omissions.firstOrNull ?? 'Unchanged',
                               style: mixerType(context, 12, color: p.mutedText),
                             ),
+                          if (r.changed(MixCopyLeaf.on))
+                            _Swap(
+                              'Send',
+                              _switch(r.before.on),
+                              _switch(r.after.on),
+                            ),
+                          if (r.changed(MixCopyLeaf.tap))
+                            _Swap(
+                              'Tap',
+                              r.before.tap ?? '',
+                              r.after.tap ?? '',
+                            ),
                           if (r.levelChanged)
                             _Delta(
                               'dB',
@@ -722,6 +751,48 @@ class _ChangeState extends State<_Change> {
                 ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A choice that becomes another one.
+class _Swap extends StatelessWidget {
+  final String unit, before, after;
+  const _Swap(this.unit, this.before, this.after);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    Widget label(String text, Color color) => Expanded(
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(text, style: mixerType(context, 13, color: color)),
+      ),
+    );
+    return Semantics(
+      label: '$unit from $before to $after',
+      excludeSemantics: true,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 25,
+              child: Text(
+                unit,
+                style: mixerType(context, 10, color: p.mutedText),
+              ),
+            ),
+            label(before, p.mutedText),
+            Icon(
+              Icons.arrow_forward,
+              size: AppDesign.removeIconSize,
+              color: p.accent,
+            ),
+            label(after, p.accent),
+          ],
         ),
       ),
     );
