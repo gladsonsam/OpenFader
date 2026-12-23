@@ -610,6 +610,9 @@ pub struct EngineConfig {
     /// until reset or restart. `None` = in-memory only (tests default
     /// here and pass a temp dir when they want persistence).
     pub data_dir: Option<PathBuf>,
+    /// Also keep the addresses of found mixers in `data_dir`, so that a scan
+    /// asks them again after a restart.
+    pub keep_addresses: bool,
     /// R2 poller pipelining: max concurrent driver queries per tick.
     /// `None` in config = per-driver default (see [`DynDriver::poll_inflight`]).
     /// `--poll-inflight` sets this.
@@ -627,6 +630,7 @@ impl Default for EngineConfig {
             hydrate_on_connect: false,
             preset: None,
             data_dir: None,
+            keep_addresses: true,
             poll_inflight: None,
             scanner: None,
         }
