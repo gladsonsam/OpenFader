@@ -57,7 +57,7 @@ mixin _AppStorePrepared on _AppStoreContext {
     _ => null,
   };
 
-  void _keepUndo(int? review) {
+  void _keepPreparedUndo(int? review) {
     final before = preparedUndo;
     _preparedBack = review == null
         ? null
@@ -69,7 +69,7 @@ mixin _AppStorePrepared on _AppStoreContext {
   Future<List<PreparedModel>> preparedModels() async {
     final result = await _askPrepared({'op': 'models'});
     // Another device may have sent it, or this one lost the answer.
-    if (canPrepareMixer) _keepUndo(result['undo'] as int?);
+    if (canPrepareMixer) _keepPreparedUndo(result['undo'] as int?);
     return _preparedRows(result);
   }
 
@@ -246,7 +246,7 @@ mixin _AppStorePrepared on _AppStoreContext {
     required bool undone,
   }) {
     final canUndo = result['undo'] == true;
-    _keepUndo(canUndo ? review : null);
+    _keepPreparedUndo(canUndo ? review : null);
     return PreparedOutcome(
       review: review,
       arrived: result['arrived'] as int,
