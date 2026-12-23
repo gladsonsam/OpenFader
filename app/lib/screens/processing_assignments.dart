@@ -354,20 +354,15 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
                                     : () => choose(off))),
             ]),
           ]),
-      ConsoleStatusLine(
-          enabled
-              ? null
-              : store.localAccessMessage(leaf) ?? 'Not available now.',
-          role: ConsoleTextRole.caption,
-          tone: ConsoleTextTone.muted),
       if (_expanded && settings.isNotEmpty) ...[
         const SizedBox(height: 8),
         LayoutBuilder(builder: (context, box) {
           final fit = (box.maxWidth / 128).floor().clamp(1, settings.length);
           final count =
               (settings.length / (settings.length / fit).ceil()).ceil();
-          final width = (box.maxWidth - 6 * (count - 1)) / count;
-          return Wrap(spacing: 6, runSpacing: 6, children: [
+          final width =
+              (box.maxWidth - AppDesign.spaceSm * (count - 1)) / count;
+          return Wrap(spacing: AppDesign.spaceSm, runSpacing: AppDesign.spaceSm, children: [
             for (final control in settings)
               SizedBox(
                   width: width,
@@ -426,9 +421,7 @@ class _AutomixWeight extends StatelessWidget {
         live > native.last ||
         (metadata?['numeric_display'] != null && display == null) ||
         (metadata?['step'] != null && step == null)) {
-      return _InputReadout(
-          label: 'Weight',
-          value: store.localAccessMessage(leaf) ?? 'Unavailable');
+      return const _InputReadout(label: 'Weight', value: '–');
     }
 
     final captured = _automixContext(store, leaf);
@@ -489,7 +482,7 @@ class _AutomixWeight extends StatelessWidget {
           resolveRange: () => current() ? [low, high] : null,
           resolveChoice: increment?.resolve,
           choiceError: increment == null
-              ? 'Unavailable'
+              ? '–'
               : 'Use ${increment.size.toStringAsFixed(decimals)} $unit steps',
           apply: apply,
         ));
@@ -629,7 +622,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
               if (current()) store.setSendMute(send.slot, !send.muted);
             })
         : null;
-    final position = send.tapOptions.isEmpty
+    final position = send.tapOptions.isEmpty || !store.paramApplies(tapField)
         ? null
         : Opacity(
             opacity: store.supports(tapField) ? 1 : .45,
@@ -637,7 +630,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
               store: store,
               leaf: tapField,
               label: '${send.destName} position',
-              fallback: send.tap == null ? '…' : 'Unavailable',
+              fallback: send.tap == null ? '…' : '–',
               valueOnly: true,
               onOpened: () => _tapAtOpen = tapContext(),
               onChanged: (value) {
@@ -676,6 +669,26 @@ class _ProcessingSendState extends State<_ProcessingSend> {
     final minInlineWidth = AppDesign.inlineLabelWidth + AppDesign.spaceSm +
         AppDesign.touchTarget * 4 +
         choices.length * (AppDesign.compactSelectMaxWidth + AppDesign.spaceSm);
+    // The keys at the end of the level row.
+    Widget? ends(bool inlineSelectors) =>
+        !inlineSelectors && position == null && mute == null && !linked
+            ? null
+            : Row(mainAxisSize: MainAxisSize.min,
+                spacing: AppDesign.spaceSm, children: [
+                if (inlineSelectors) ...selectors,
+                ?position,
+                if (mute != null) mute else if (linked) const _LinkedEditIcon(),
+              ]);
+    // The same room without the keys, so that pan and level end in line.
+    Widget? endsRoom(bool inlineSelectors) => switch (ends(inlineSelectors)) {
+          final keys? => Visibility(
+              visible: false,
+              maintainState: true,
+              maintainAnimation: true,
+              maintainSize: true,
+              child: keys),
+          null => null,
+        };
     Widget content(bool inlineSelectors) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       ValueListenableBuilder<double?>(
@@ -698,10 +711,10 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                       Flexible(child: position)
                     else
                       Expanded(
-                          child: Text(send.inactiveMode ?? 'Unavailable',
+                          child: Text(send.inactiveMode ?? '–',
                               textAlign: TextAlign.end, style: disabled)),
                     ?assignment,
-                    if (mute != null) ...[const SizedBox(width: 6), mute],
+                    if (mute != null) ...[const SizedBox(width: AppDesign.spaceSm), mute],
                   ]));
             }
             final minDb = range.first;
@@ -756,15 +769,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                   store.setSendLevel(send.slot, v);
                   focusSend();
                 },
-                trailing: !inlineSelectors && position == null &&
-                        mute == null && !linked
-                    ? null
-                    : Row(mainAxisSize: MainAxisSize.min,
-                        spacing: AppDesign.spaceSm, children: [
-                  if (inlineSelectors) ...selectors,
-                  ?position,
-                  if (mute != null) mute else if (linked) const _LinkedEditIcon(),
-                ]));
+                trailing: ends(inlineSelectors));
           }),
       if (!inlineSelectors && selectors.isNotEmpty)
         Padding(
@@ -823,9 +828,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                   }));
 
               return Padding(
-                  padding: EdgeInsets.only(
-                      top: wide ? 7 : 0,
-                      right: send.canMute || linked ? 50 : 0),
+                  padding: EdgeInsets.only(top: wide ? AppDesign.spaceSm : 0),
                   child: ConsoleSlider(
                       key: ValueKey((rowKey, panField)),
                       label: '${send.destName} pan',
@@ -836,6 +839,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                       pan: true,
                       compact: !wide,
                       inline: true,
+                      trailing: endsRoom(inlineSelectors),
                       onFocus: focusPan,
                       onChanged: (v) {
                         if (!current()) return;
@@ -852,7 +856,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
         ]),
       if (store.supports('send${send.slot}_pre'))
         Padding(
-            padding: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.only(top: AppDesign.spaceSm),
             child: _ProcessingButton(
                 label: store.paramBool('send${send.slot}_pre') == true
                     ? 'Pre-fader'
@@ -869,10 +873,10 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                 })),
       for (final control in send.destinationControls.where((c) => c.choices.isEmpty))
         Padding(
-            padding: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.only(top: AppDesign.spaceSm),
             child: _ProcessingButton(
                 label:
-                    '${control.label}: ${control.valueLabel ?? 'Unavailable'}'
+                    '${control.label}: ${control.valueLabel ?? '–'}'
                     '${control.authority == 'accepted' ? ' (unconfirmed)' : ''}',
                 detail: 'All inputs feeding ${control.destinationName}',
                 semanticsLabel: '${control.destinationName} ${control.label}, '
@@ -919,7 +923,7 @@ class _SendDestinationChoiceState extends State<_SendDestinationChoice> {
     final control = widget.control;
     final sameStrip = _sameStrip(store);
     final editable = store.destinationControlIsCurrent(control);
-    final valueLabel = control.valueLabel ?? 'Unavailable';
+    final valueLabel = control.valueLabel ?? '–';
     final status = _sending
         ? 'Sending…'
         : control.authority == 'accepted'
@@ -974,14 +978,6 @@ class _SendDestinationChoiceState extends State<_SendDestinationChoice> {
           ),
         ),
         ConsoleFeedback(message: _error),
-        SizedBox(
-          width: AppDesign.compactSelectMaxWidth,
-          child: ConsoleStatusLine(
-            editable ? null : 'Not available now.',
-            role: ConsoleTextRole.caption,
-            tone: ConsoleTextTone.muted,
-          ),
-        ),
       ],
     );
   }
@@ -1014,14 +1010,14 @@ class _AutomixGainMeter extends StatelessWidget {
       }
       switch (store.automixGainState) {
         case AutomixGainState.unavailable:
-          return 'Unavailable';
+          return '–';
         case AutomixGainState.off:
           return 'Off';
         case AutomixGainState.disabled:
           return 'Group disabled';
         case AutomixGainState.metering:
           final value = store.automixGain.value;
-          if (value == null || !valid(value)) return 'Unavailable';
+          if (value == null || !valid(value)) return '–';
           final rounded = value.abs() < .05 ? 0.0 : value;
           return '${rounded.toStringAsFixed(1)}${unit.isEmpty ? '' : ' $unit'}';
       }

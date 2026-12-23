@@ -97,21 +97,18 @@ class _ValueRow extends StatelessWidget {
 class _ValueKey extends StatelessWidget {
   final String label, value;
   final bool linked;
-  final String? unavailableReason;
   final VoidCallback? onTap;
   const _ValueKey(
       {required this.label,
       required this.value,
       required this.onTap,
-      this.linked = false,
-      this.unavailableReason});
+      this.linked = false});
 
   @override
   Widget build(BuildContext context) => ConsoleKey(
       expand: true,
       label: value,
       semanticLabel: '$label, $value',
-      unavailableReason: unavailableReason,
       horizontalPadding: AppDesign.spaceSm,
       glyph: Row(mainAxisSize: MainAxisSize.min, children: [
         Flexible(

@@ -26,7 +26,14 @@ mixin _AppStoreDestinations on _AppStoreContext {
       engine.destinationControls.where((row) =>
           row.target == target &&
           row.id == (gate ? 'gate_key_listen' : 'comp_key_listen') &&
-          row.keyListen).singleOrNull;
+          row.keyListen &&
+          _destinationOpen(row)).singleOrNull;
+
+  /// Whether this device may ever change it.
+  @override
+  bool _destinationOpen(DestinationControlVm control) =>
+      engine.clientPolicy?.waiting == true ||
+      _accessDestinationAllowed(control);
 
   @override
   bool destinationControlIsCurrent(DestinationControlVm control) =>
