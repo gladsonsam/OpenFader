@@ -181,8 +181,8 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
       return;
     }
     final target = entry == null
-        ? '“$name” in “${store.show}”'
-        : '${_slotNumber(entry.number)} · $name';
+        ? sceneTarget(name, store.show)
+        : snapshotTarget(entry.number, name);
     switch (choice) {
       case 'inputs':
         await showSelectiveRecall(
@@ -257,7 +257,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         foreground: can ? null : p.disabledText,
         onPressed: can
             ? () => _confirm(
-                title: recallTitle('“$name” in “${store.show}”'),
+                title: recallTitle(sceneTarget(name, store.show)),
                 body: store.recallNote,
                 label: recallLabel,
                 action: () => store.recallShow(name))

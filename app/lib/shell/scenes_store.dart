@@ -231,7 +231,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     final scene = LocalRecallTarget(engine.localLibrary!.revision, name,
         number: number, show: show);
     final target = number == null
-        ? '“$name” in “$show”'
+        ? sceneTarget(name, show)
         : 'Snapshot ${number.toString().padLeft(3, '0')}';
     final run = ++_runId;
     final captured = actionContext;
@@ -264,7 +264,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
         _finish(switch (result.status) {
           LocalRecallStatus.success =>
             '$target · Recall sent$kept$locks$skipped',
-          LocalRecallStatus.refused => 'Recall refused · ${result.message}',
+          LocalRecallStatus.refused => 'Not recalled · ${result.message}',
           LocalRecallStatus.partial => 'Partial recall · Check levels and routing.',
           LocalRecallStatus.unconfirmed => 'Recall unconfirmed · Check the mixer.',
         }, warning: result.status != LocalRecallStatus.success ||
@@ -513,6 +513,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
       ButtonKind kind,
       String key,
       String name,
+      String asked,
       Future<String?> Function() recall, {
       String? label,
     }) {
@@ -527,7 +528,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
         reason: reason,
         result: () => recalled ?? Future.value('Mixer or scene changed'),
         review: (
-          title: recallTitle(name),
+          title: recallTitle(asked),
           detail: recallNote,
           action: recallLabel,
           confirm: () {
@@ -542,8 +543,8 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
         open == null || name == null
         ? ButtonTarget(ButtonKind.sceneStep, key, label,
             label: label, place: end, reason: '$end of ${open ?? 'the show'}')
-        : target(ButtonKind.sceneStep, key, name, () => _recallFrom(open, name),
-            label: label);
+        : target(ButtonKind.sceneStep, key, name, sceneTarget(name, open),
+            () => _recallFrom(open, name), label: label);
 
     return [
       if (showScenes.isNotEmpty) ...[
@@ -555,6 +556,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
           ButtonKind.snapshot,
           '${entry.number}',
           entry.name,
+          snapshotTarget(entry.number, entry.name),
           () => _recall(entry.name, number: entry.number),
         ),
       for (final MapEntry(key: show, value: scenes) in engine.shows.entries)
@@ -563,6 +565,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
             ButtonKind.scene,
             jsonEncode([show, name]),
             name,
+            sceneTarget(name, show),
             () => _recallFrom(show, name),
           ),
     ];
