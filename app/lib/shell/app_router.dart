@@ -1149,9 +1149,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _wasAway = true;
     } else if (state == AppLifecycleState.resumed && _wasAway) {
       _wasAway = false;
-      if (widget.desktop == null && widget.api is! RemoteHost) {
-        _conn.checkConnection();
-      }
+      _checkConnection();
+    }
+  }
+
+  /// The app shows again, or the network is another one.
+  void _checkConnection() {
+    if (!mounted || widget.desktop != null) return;
+    if (widget.api case final RemoteHost host) {
+      host.wake();
+    } else {
+      _conn.checkConnection();
     }
   }
 

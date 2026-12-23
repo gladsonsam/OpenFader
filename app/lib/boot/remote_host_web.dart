@@ -172,7 +172,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   }
 
   Future<void> _connect() =>
-      _connecting ??= _open().whenComplete(() => _connecting = null);
+      _connecting ??= openPaced(_open).whenComplete(() => _connecting = null);
 
   Future<void> _open() async {
     if (_disposed) throw StateError('Server disconnected');
@@ -229,6 +229,16 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         body: body, timeout: timeout);
   }
 
+  /// Leaves a dead connection. The browser ends it in its own time.
+  void _drop() {
+    final socket = _socket;
+    _socket = null;
+    unawaited(socket?.sink.close().then<void>((_) {}, onError: (Object _) {}));
+  }
+
+  /// The tab shows again, or the network is another one.
+  void wake() => askHost(_socket?.sink.add);
+
   @override
   Future<String> boot() async {
     await _connect();
@@ -248,6 +258,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
 
   @override
   Future<List<Object>> poll(String clientId, int cap) async {
+    if (_socket case final socket? when hostGone(socket.sink.add)) _drop();
     await _connect();
     return drainHostFrames(cap);
   }

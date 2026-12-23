@@ -11,6 +11,9 @@ abstract interface class _AppStorePollContract {
 mixin _AppStorePoll on _AppStoreContext {
   int? _hostSession;
 
+  /// Counts the connections to a host. Null without a host.
+  int? get hostConnection => _hostSession;
+
   // ------------------------------------------------------------------
   // Single shared 80 ms ticker target (driven ONLY by the AppShell loop).
   // ------------------------------------------------------------------
