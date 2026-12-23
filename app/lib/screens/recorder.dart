@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
+import '../core/file_dialog.dart';
 import '../core/plain_error.dart';
 import '../widgets/inline_feedback.dart';
 
@@ -906,19 +907,29 @@ class _RecorderPageState extends State<RecorderPage> {
     String? selected;
     try {
       if (importing && format == 'wav') {
-        selected = (await FilePicker.pickFiles(
-          type: FileType.custom,
-          allowedExtensions: ['wav'],
+        selected = (await openDialog(
+          () => FilePicker.pickFiles(
+            type: FileType.custom,
+            allowedExtensions: ['wav'],
+          ),
         )).firstOrNull?.path;
       } else {
-        selected = (await FilePicker.pickDirectory(
-          dialogTitle: importing
-              ? 'Choose take folder'
-              : 'Choose export destination',
-        ))?.toFilePath();
+        selected =
+            (importing
+                    ? await openDialog(
+                        () => FilePicker.pickDirectory(
+                          dialogTitle: 'Choose take folder',
+                        ),
+                      )
+                    : await saveDialog(
+                        () => FilePicker.pickDirectory(
+                          dialogTitle: 'Choose export destination',
+                        ),
+                      ))
+                ?.toFilePath();
       }
-    } catch (_) {
-      _fail('Could not open the picker. Check file access.');
+    } catch (error) {
+      _fail(plainError(error));
       return;
     }
     if (!mounted || selected == null) return;

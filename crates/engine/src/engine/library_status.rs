@@ -57,6 +57,7 @@ impl Engine {
             delete_empty_show: true,
             guarded_recall: true,
             document: true,
+            protect: true,
         }
     }
 
@@ -265,6 +266,7 @@ pub(super) fn show_frame(show: &Show) -> ShowFrame {
     ShowFrame {
         name: show.name.clone(),
         scenes: show.scenes.iter().map(scene_frame).collect(),
+        protected: show.protected.clone(),
     }
 }
 

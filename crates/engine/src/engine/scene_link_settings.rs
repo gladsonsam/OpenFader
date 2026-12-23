@@ -19,6 +19,15 @@ pub(super) struct PreparedLinks {
     native_generation: u64,
 }
 
+impl PreparedLinks {
+    /// Leave the link of this pair of buses as it is.
+    pub(super) fn keep_bus_pair(&mut self, pair: usize) {
+        if let Some(link) = self.wanted.bus_links.get_mut(pair) {
+            *link = self.before.bus_links[pair];
+        }
+    }
+}
+
 fn fields(values: StereoLinkSettings) -> Vec<(&'static str, &'static str, &'static str, bool)> {
     POLICY_IDS
         .iter()

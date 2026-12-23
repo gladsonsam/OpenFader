@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 
 import '../engine.dart';
+import '../core/file_dialog.dart';
 import '../core/mixer_check.dart';
 import '../core/provider_diagnostics.dart';
 import '../screens/debug.dart';
@@ -43,11 +44,13 @@ class ShellDebugStore extends ShellStoreAdapter implements DebugStore {
   Future<bool> saveMixerCheck() async {
     final report = engine.mixerCheck?.report;
     if (report == null) return false;
-    final path = await FilePicker.saveFile(
-      dialogTitle: 'Save result',
-      fileName: 'OpenFader mixer check.txt',
-      mimeType: 'text/plain',
-      bytes: utf8.encode(report),
+    final path = await saveDialog(
+      () => FilePicker.saveFile(
+        dialogTitle: 'Save result',
+        fileName: 'OpenFader mixer check.txt',
+        mimeType: 'text/plain',
+        bytes: utf8.encode(report),
+      ),
     );
     return path != null;
   }

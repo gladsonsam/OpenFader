@@ -195,7 +195,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
       case 'recall':
         await _confirm(
             title: recallTitle(target),
-            body: store.recallNote,
+            body: store.recallNote(entry == null ? store.show : null),
             label: recallLabel,
             action: () => entry == null
                 ? store.recallShow(name)
@@ -262,7 +262,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         onPressed: can
             ? () => _confirm(
                 title: recallTitle(sceneTarget(name, store.show)),
-                body: store.recallNote,
+                body: store.recallNote(store.show),
                 label: recallLabel,
                 action: () => store.recallShow(name))
             : null,
@@ -288,6 +288,33 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
             value: fade,
             options: recallFades,
             onChanged: _ready ? store.setFade : null),
+    ];
+  }
+
+  Future<void> _protect() async {
+    final store = widget.store;
+    final captured = store.actionContext;
+    final strips = store.protectable;
+    final keys = await showConsoleDialog<Set<String>>(context,
+        builder: (_) => _ProtectedStrips(strips));
+    if (keys == null || !mounted || !identical(store, widget.store)) return;
+    store.protect(keys, captured);
+  }
+
+  /// What recalls from the open show leave as it is.
+  List<Widget> get _protected {
+    final store = widget.store;
+    if (!store.showLibraryActions || !store.canRecall) return const [];
+    final strips = store.protectable;
+    if (strips.isEmpty) return const [];
+    final count = strips.where((strip) => strip.chosen).length;
+    return [
+      ConsoleNavigationTile(
+          label: count == 0
+              ? 'Not changed by a recall'
+              : 'Not changed by a recall · $count',
+          leading: const Icon(Icons.shield_outlined),
+          onTap: _ready ? _protect : null),
     ];
   }
 
@@ -406,6 +433,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
             _step('Next', Icons.skip_next, 'End of show', store.nextScene),
           ]),
         ..._fade,
+        ..._protected,
         if (store.showLibraryActions || widget.onOpenSceneFile != null)
           ConsoleKeys(fill: true, children: [
             if (store.showLibraryActions)
@@ -707,6 +735,39 @@ class SceneRecallBar extends StatelessWidget {
                     child: LinearProgressIndicator(minHeight: 2)),
             ]));
       });
+}
+
+/// Every channel and mix, to choose what recalls from a show leave alone.
+class _ProtectedStrips extends StatefulWidget {
+  final List<ProtectedStrip> strips;
+  const _ProtectedStrips(this.strips);
+
+  @override
+  State<_ProtectedStrips> createState() => _ProtectedStripsState();
+}
+
+class _ProtectedStripsState extends State<_ProtectedStrips> {
+  late final _chosen = {
+    for (final strip in widget.strips)
+      if (strip.chosen) ...strip.keys,
+  };
+
+  @override
+  Widget build(BuildContext context) => ConsoleDialog(
+      title: 'Not changed by a recall',
+      content: ConsoleSections(children: [
+        for (final strip in widget.strips)
+          ConsoleCheckRow(
+              label: strip.label,
+              checked: _chosen.contains(strip.keys.first),
+              onTap: () => setState(() =>
+                  _chosen.contains(strip.keys.first)
+                      ? _chosen.removeAll(strip.keys)
+                      : _chosen.addAll(strip.keys))),
+      ]),
+      actions: consoleDialogActions(context,
+          confirmLabel: 'Save',
+          onConfirm: () => Navigator.pop(context, _chosen)));
 }
 
 class _ScenePositionPicker extends StatefulWidget {
