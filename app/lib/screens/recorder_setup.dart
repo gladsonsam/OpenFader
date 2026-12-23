@@ -142,11 +142,12 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
                     tabs: [
                       (RecorderSetupTab.interface, Icons.usb, 'Interface'),
                       (RecorderSetupTab.inputs, Icons.grid_view, 'Inputs'),
-                      (
-                        RecorderSetupTab.monitor,
-                        _monitor.active ? Icons.headphones : Icons.headset,
-                        'Monitor',
-                      ),
+                      if (_monitor.supported)
+                        (
+                          RecorderSetupTab.monitor,
+                          _monitor.active ? Icons.headphones : Icons.headset,
+                          'Monitor',
+                        ),
                     ],
                     selected: _tab,
                     onSelected: (tab) => setState(() => _tab = tab),
@@ -326,9 +327,11 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
     return Semantics(
       liveRegion: true,
       container: true,
-      child: SizedBox(
-        height: AppDesign.touchTarget,
-        child: Padding(
+      button: fix != null,
+      child: InkWell(
+        onTap: fix,
+        child: Container(
+          height: AppDesign.touchTarget,
           padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
           child: Row(
             spacing: AppDesign.spaceSm,
@@ -342,13 +345,14 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
                 ),
               ),
               ?trailing,
-              if (fixLabel != null)
-                ConsoleButton(
-                  size: ConsoleButtonSize.dense,
-                  variant: ConsoleButtonVariant.quiet,
-                  label: fixLabel,
-                  onPressed: fix,
+              if (fix != null) ...[
+                ConsoleText(fixLabel!, weight: FontWeight.w600, maxLines: 1),
+                Icon(
+                  Icons.chevron_right,
+                  size: AppDesign.iconSize,
+                  color: p.mutedText,
                 ),
+              ],
             ],
           ),
         ),

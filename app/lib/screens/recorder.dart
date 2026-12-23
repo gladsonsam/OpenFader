@@ -1735,12 +1735,13 @@ class _RecorderPageState extends State<RecorderPage> {
         reason: 'Stop recording first.',
       ),
       if (store.canAdminRemote) _menuItem('web_access', 'Web access'),
-      _menuItem(
-        'monitor',
-        'Input monitor',
-        enabled: store.connected,
-        reason: 'Reconnect the recorder computer first.',
-      ),
+      if (recorderMonitorSupported(s0))
+        _menuItem(
+          'monitor',
+          'Input monitor',
+          enabled: store.connected,
+          reason: 'Reconnect the recorder computer first.',
+        ),
       if (recording || take != null || recorderChannelCount(s0) > 0) ...[
         const PopupMenuDivider(),
         _menuItem(
@@ -2370,7 +2371,7 @@ class _RecorderPageState extends State<RecorderPage> {
                     : 'No audio interface',
                 note: note,
                 dropouts: (s['xruns'] as num?)?.toInt() ?? 0,
-                monitor: monitorState,
+                monitor: recorderMonitorSupported(s) ? monitorState : null,
                 onMonitor: store.connected
                     ? () => showRecorderSetup(
                         context,

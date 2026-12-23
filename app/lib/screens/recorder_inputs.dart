@@ -308,24 +308,26 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
                                 ),
                         ),
                       ),
-                      ConsoleIconButton(
-                        label: monitorReason == null
-                            ? 'Monitor all inputs'
-                            : 'Monitor all inputs. $monitorReason',
-                        onPressed: monitorReason == null && monitored < count
-                            ? () => _setAll(true, count)
-                            : null,
-                        child: const Icon(Icons.select_all),
-                      ),
-                      ConsoleIconButton(
-                        label: monitorReason == null
-                            ? 'Monitor no inputs'
-                            : 'Monitor no inputs. $monitorReason',
-                        onPressed: monitorReason == null && monitored > 0
-                            ? () => _setAll(false, count)
-                            : null,
-                        child: const Icon(Icons.deselect),
-                      ),
+                      if (monitor.supported) ...[
+                        ConsoleIconButton(
+                          label: monitorReason == null
+                              ? 'Monitor all inputs'
+                              : 'Monitor all inputs. $monitorReason',
+                          onPressed: monitorReason == null && monitored < count
+                              ? () => _setAll(true, count)
+                              : null,
+                          child: const Icon(Icons.select_all),
+                        ),
+                        ConsoleIconButton(
+                          label: monitorReason == null
+                              ? 'Monitor no inputs'
+                              : 'Monitor no inputs. $monitorReason',
+                          onPressed: monitorReason == null && monitored > 0
+                              ? () => _setAll(false, count)
+                              : null,
+                          child: const Icon(Icons.deselect),
+                        ),
+                      ],
                       ConsoleIconButton(
                         label: automatic
                             ? 'Automatic names are on'
@@ -383,7 +385,7 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
             ),
           ),
           _HintRow(
-            reason: store.connected ? monitorReason : null,
+            reason: store.connected && monitor.supported ? monitorReason : null,
             canMonitor: monitorReason == null,
           ),
         ],
@@ -979,7 +981,7 @@ class _InputEditorState extends State<_InputEditor> {
         (name) => name.trim().isNotEmpty,
       );
       final nameLocked = namesReason != null || _saving;
-      final reasons = {?namesReason, ?monitorReason};
+      final reasons = {?namesReason, if (monitor.supported) ?monitorReason};
       return SingleChildScrollView(
         padding: AppDesign.panelPadding,
         child: Column(
@@ -1032,28 +1034,29 @@ class _InputEditorState extends State<_InputEditor> {
               ],
             ),
             ConsoleFeedback(message: _error),
-            Row(
-              children: [
-                const Expanded(child: ConsoleText('Monitor')),
-                Semantics(
-                  hint: monitorReason,
-                  child: Tooltip(
-                    message: monitorReason ?? '',
-                    child: ConsoleToggle(
-                      label: 'Monitor input ${index + 1}',
-                      value: monitored,
-                      onChanged: monitorReason == null
-                          ? (value) {
-                              monitor.setMonitored([index], value);
-                              monitor.apply();
-                            }
-                          : null,
+            if (monitor.supported)
+              Row(
+                children: [
+                  const Expanded(child: ConsoleText('Monitor')),
+                  Semantics(
+                    hint: monitorReason,
+                    child: Tooltip(
+                      message: monitorReason ?? '',
+                      child: ConsoleToggle(
+                        label: 'Monitor input ${index + 1}',
+                        value: monitored,
+                        onChanged: monitorReason == null
+                            ? (value) {
+                                monitor.setMonitored([index], value);
+                                monitor.apply();
+                              }
+                            : null,
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
-            if (monitored) ...[
+                ],
+              ),
+            if (monitored && monitor.supported) ...[
               MonitorDbSlider(
                 label: 'Gain',
                 value: monitor.gainDb(index),

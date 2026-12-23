@@ -6,6 +6,13 @@ import 'package:material_ui/material_ui.dart';
 import '../ui/console.dart';
 import 'recorder.dart';
 
+/// Whether the recorder host can play its inputs at all. A host that does not
+/// say so gives its reason in the Monitor tab.
+bool recorderMonitorSupported(Map<String, dynamic> state) {
+  final capabilities = state['capabilities'];
+  return capabilities is! Map || capabilities['monitor'] != false;
+}
+
 /// Owns the monitor config being edited and its coalescing save. The Monitor
 /// tab and the Inputs grid share one instance so both edit the same config.
 /// The recorder store owns state, commands and polling.
@@ -116,6 +123,9 @@ class RecorderMonitorController extends ChangeNotifier {
 
   /// True while the monitor output is running.
   bool get active => _monitor['active'] == true;
+
+  /// False when the system of the host has no input monitoring.
+  bool get supported => recorderMonitorSupported(store.state);
 
   /// Why monitoring cannot exist on this host at all, or null.
   String? get unavailableReason =>
