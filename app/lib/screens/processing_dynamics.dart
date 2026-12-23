@@ -236,11 +236,13 @@ class _DynTab extends StatelessWidget {
                 }
               : null);
       final plot = AnimatedBuilder(
-              animation: Listenable.merge([
-                store.levelDb,
-                store.dynamicsMeters,
-                store.reductionChanges,
-              ]),
+              // Only what the graph shows below.
+              animation: store.hasDynamicsMeters
+                  ? store.dynamicsMeters
+                  : Listenable.merge([
+                      store.levelDb,
+                      store.reductionChanges,
+                    ]),
               builder: (context, _) {
                 final meters = store.dynamicsMeters.value;
                 final gate = kind == DynKind.gate;

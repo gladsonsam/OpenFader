@@ -1175,7 +1175,9 @@ class _NavPreview extends StatelessWidget {
             ? palette.display.accent
             : palette.processingPurple;
         return ListenableBuilder(
-          listenable: Listenable.merge([store.levelDb, store.dynamicsMeters]),
+          listenable: store.hasDynamicsMeters
+              ? store.dynamicsMeters
+              : store.levelDb,
           builder: (context, _) {
             final meters = store.dynamicsMeters.value;
             final db = store.hasDynamicsMeters
