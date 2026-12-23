@@ -238,6 +238,18 @@ class _MixerStripState extends State<MixerStrip> {
       // takes the row, and Solo is in the channel.
       // Follows [visible], which loses rows below where the height is short.
       bool joins(StripElement row) => _joinedRows(visible).contains(row);
+      double keyHeight(StripElement row, double alone) =>
+          joins(row) ? AppDesign.sectionKeyHeight : alone;
+      heights[StripElement.mute] = keyHeight(
+        StripElement.mute,
+        AppDesign.touchTarget,
+      );
+      if (!paired) {
+        heights[StripElement.solo] = keyHeight(
+          StripElement.solo,
+          AppDesign.touchTarget,
+        );
+      }
       double half() =>
           box.maxWidth / 2 +
           (joins(StripElement.mute)
@@ -361,8 +373,10 @@ class _MixerStripState extends State<MixerStrip> {
           AppDesign.space2xl +
           roomyNameReserve -
           AppDesign.spaceXl +
-          (visible.contains(StripElement.mute) ? extraToggleHeight : 0) +
-          (visible.contains(StripElement.solo) ? extraToggleHeight : 0);
+          [StripElement.mute, StripElement.solo]
+                  .where((row) => visible.contains(row) && !joins(row))
+                  .length *
+              extraToggleHeight;
       final roomy =
           // A width may not move the rows of a short strip.
           (short || box.maxWidth >= AppDesign.touchTarget * 2) &&
@@ -385,8 +399,9 @@ class _MixerStripState extends State<MixerStrip> {
       var nameHeight = tapeHeight;
       if (roomy) {
         heights[StripElement.nameplate] = identityHeight + nameHeight;
-        heights[StripElement.mute] = AppDesign.controlHeight;
-        heights[StripElement.solo] = AppDesign.controlHeight;
+        for (final row in const [StripElement.mute, StripElement.solo]) {
+          heights[row] = keyHeight(row, AppDesign.controlHeight);
+        }
       }
       final toggleHeight = roomy
           ? AppDesign.actionLargeHeight
@@ -412,6 +427,13 @@ class _MixerStripState extends State<MixerStrip> {
       final panOverhang = sharesMeterLane
           ? AppDesign.touchTarget - AppDesign.spaceXl - AppDesign.spaceXs
           : 0.0;
+      // Mute takes taps in the last of the pan row, so pan starts higher.
+      final panReach =
+          panOverhang > 0 &&
+              joins(StripElement.mute) &&
+              visible.indexOf(StripElement.mute) == panIndex + 1
+          ? panOverhang + AppDesign.spaceXs
+          : panOverhang;
       if (panOverhang > 0) {
         heights[StripElement.pan] =
             AppDesign.touchTarget -
@@ -454,8 +476,8 @@ class _MixerStripState extends State<MixerStrip> {
             AppDesign.touchTarget + panOverhang,
           ),
           StripElement.pan: AppDesign.touchTarget - panOverhang,
-          StripElement.mute: AppDesign.touchTarget,
-          StripElement.solo: AppDesign.touchTarget,
+          for (final row in const [StripElement.mute, StripElement.solo])
+            row: keyHeight(row, AppDesign.touchTarget),
           StripElement.source: AppDesign.touchTarget,
           StripElement.automix: AppDesign.touchTarget,
           StripElement.sends: AppDesign.touchTarget * sends.length,
@@ -633,6 +655,7 @@ class _MixerStripState extends State<MixerStrip> {
         double leadingHitInset = 0,
         double inset = AppDesign.spaceXs,
         bool live = false,
+        bool reaches = false,
       }) {
         if (!has(element)) {
           child = const SizedBox.shrink();
@@ -676,11 +699,16 @@ class _MixerStripState extends State<MixerStrip> {
             child: child,
           );
         }
+        // A low key takes taps in a little of the empty space around it.
+        final reach = reaches && has(element) && joined.contains(element)
+            ? math.max(0.0, (AppDesign.touchTarget - rect.height) / 2)
+            : 0.0;
+        if (reach > 0) child = TapReach(reach: reach, child: child);
         return Positioned(
           left: rect.left + inset,
           width: rect.width - inset * 2,
-          top: rect.top - leadingHitInset,
-          height: rect.height + leadingHitInset,
+          top: rect.top - leadingHitInset - reach,
+          height: rect.height + leadingHitInset + 2 * reach,
           child: child,
         );
       }
@@ -739,7 +767,7 @@ class _MixerStripState extends State<MixerStrip> {
                   controller: controller,
                   ready: ready,
                   faceHeight: panHeight,
-                  leadingHitInset: panOverhang,
+                  leadingHitInset: panReach,
                   onMeterTap:
                       !personal &&
                           panOverhang > 0 &&
@@ -759,8 +787,9 @@ class _MixerStripState extends State<MixerStrip> {
                       : null,
                   onControlFocus: onControlFocus,
                 ),
-          leadingHitInset: isMaster && !personal ? 0 : panOverhang,
+          leadingHitInset: isMaster && !personal ? 0 : panReach,
           live: true,
+          reaches: isMaster && !personal,
         ),
         // A strip without these keeps their height, so the faders line up.
         StripElement.source: place(
@@ -833,18 +862,6 @@ class _MixerStripState extends State<MixerStrip> {
             ),
           ),
         ),
-        StripElement.mute: place(
-          StripElement.mute,
-          MixerToggleCell(
-            personalMixValid: widget.personalMixValid,
-            channel: ch,
-            controller: controller,
-            kind: MixerToggleKind.mute,
-            ready: ready,
-            visualHeight: faces[StripElement.mute]!,
-            section: corners(StripElement.mute),
-          ),
-        ),
         StripElement.fader: place(
           StripElement.fader,
           live: true,
@@ -860,6 +877,20 @@ class _MixerStripState extends State<MixerStrip> {
             onControlFocus: onControlFocus,
           ),
         ),
+        // Over the fader, whose space they reach into.
+        StripElement.mute: place(
+          StripElement.mute,
+          MixerToggleCell(
+            personalMixValid: widget.personalMixValid,
+            channel: ch,
+            controller: controller,
+            kind: MixerToggleKind.mute,
+            ready: ready,
+            visualHeight: faces[StripElement.mute]!,
+            section: corners(StripElement.mute),
+          ),
+          reaches: true,
+        ),
         StripElement.solo: place(
           StripElement.solo,
           MixerToggleCell(
@@ -871,6 +902,7 @@ class _MixerStripState extends State<MixerStrip> {
             visualHeight: faces[StripElement.solo]!,
             section: corners(StripElement.solo),
           ),
+          reaches: true,
         ),
         StripElement.nameplate: place(
           StripElement.nameplate,

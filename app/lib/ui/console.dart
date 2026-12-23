@@ -17,6 +17,7 @@ export 'controls/console_toggle.dart';
 export 'controls/value_entry.dart';
 export 'controls/console_switch.dart';
 export 'controls/console_tile.dart';
+export 'controls/tap_reach.dart';
 export 'icons/brand_logo.dart';
 export 'icons/design_icon.dart';
 export 'layout/console_navigation_tile.dart';

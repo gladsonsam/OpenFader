@@ -119,7 +119,8 @@ class MixerToggleCell extends StatelessWidget {
     final ch = channel;
     final isMaster = ch.master;
     final chIndex = ch.channel;
-    final fontSize = visualHeight >= AppDesign.actionLargeHeight
+    final fontSize =
+        section != null || visualHeight >= AppDesign.actionLargeHeight
         ? AppDesign.rowLabel
         : AppDesign.body;
     // A tap that lands after a mix or page switch must not act on the new

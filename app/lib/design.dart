@@ -54,6 +54,9 @@ abstract final class AppDesign {
   static const actionRegularHeight = 34.0;
   static const actionLargeHeight = 38.0;
   static const actionHeroHeight = controlHeight;
+
+  /// Mute and Solo as a section of the fader panel. Taps count around it too.
+  static const sectionKeyHeight = 36.0;
   static const actionRadius = 8.0;
 
   /// Rubber key: visual heights, base-edge band and hairline.
