@@ -14,9 +14,12 @@ use axum::{
 use openfader_core::seen::Seen;
 use openfader_engine::{ClientHandle, Engine};
 use serde_json::{json, Value};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify};
 
 use crate::{error_reply, recorder::Recorder, recorder_authorized, AppState};
+
+mod lanes;
+use lanes::{Lanes, Turn};
 
 /// Only requests that run now count here, so a long show does not reach it.
 const RUNNING: usize = 256;
@@ -30,6 +33,10 @@ const WAIT: Duration = Duration::from_secs(60);
 /// A press that says when it was made starts within this time or not at all.
 /// The mixer may then be silent for up to a second more.
 const START_WITHIN: Duration = Duration::from_secs(2);
+/// How long a request waits for the one that its client sent before it.
+const ARRIVES: Duration = Duration::from_millis(300);
+/// How long a recall may take on top of its fade.
+const RECALL: Duration = Duration::from_secs(90);
 const LATE: &str = "The host was busy or away for too long; nothing was done";
 
 fn receipt(id: &str, status: &str, result: Value, error: Option<String>) -> Value {
@@ -63,6 +70,11 @@ fn clock() -> Instant {
 fn made(request: &Value) -> Option<Instant> {
     let made = clock() + Duration::from_millis(request["made_ms"].as_u64()?.min(1 << 40));
     Some(made.min(Instant::now()))
+}
+/// The time that a request asks its recall to take.
+fn fade(request: &Value) -> Duration {
+    let ms = request["args"]["fade_ms"].as_u64().unwrap_or(0);
+    Duration::from_millis(ms.min(60_000))
 }
 /// Whether a request that says when it was made has waited too long.
 pub(crate) fn late(request: &Value) -> bool {
@@ -132,6 +144,8 @@ type Shared = Arc<Mutex<Requests>>;
 #[derive(Clone)]
 pub(crate) struct Automation {
     requests: Shared,
+    /// Rings when a request is admitted.
+    admitted: Arc<Notify>,
     jobs: mpsc::Sender<Job>,
     annotations: Option<crate::recording_annotations::AnnotationService>,
 }
@@ -182,33 +196,7 @@ impl Automation {
         let recorder_annotations = annotations.clone();
         let (jobs, mut rx) = mpsc::channel::<Job>(RUNNING);
         clock();
-        let (mixer_jobs, mut mixer_rx) = mpsc::channel::<Job>(RUNNING);
-        tokio::spawn(async move {
-            while let Some(job) = mixer_rx.recv().await {
-                if late(&job.request) {
-                    job.reject(LATE);
-                    continue;
-                }
-                let engine = engine.clone();
-                let id = job.id.clone();
-                let request = job.request.clone();
-                let result =
-                    tokio::spawn(async move { execute(engine, sim_only, &id, &request).await })
-                        .await
-                        .unwrap_or_else(|_| {
-                            receipt(
-                                &job.id,
-                                "uncertain",
-                                Value::Null,
-                                Some(
-                                    "Automation task failed; inspect state before another action"
-                                        .into(),
-                                ),
-                            )
-                        });
-                job.end(result);
-            }
-        });
+        let mut lanes = Lanes::start(engine, sim_only);
         tokio::spawn(async move {
             while let Some(job) = rx.recv().await {
                 if late(&job.request) {
@@ -284,15 +272,14 @@ impl Automation {
                         }
                         Err(error) => job.reject(&error.to_string()),
                     }
-                } else if let Err(error) = mixer_jobs.try_send(job) {
-                    error
-                        .into_inner()
-                        .reject("Mixer queue full or unavailable; nothing dispatched");
+                } else {
+                    lanes.place(job);
                 }
             }
         });
         Self {
             requests: Default::default(),
+            admitted: Default::default(),
             jobs,
             annotations,
         }
@@ -309,6 +296,26 @@ impl Automation {
             Some(service) => service.flush_all().await,
             None => json!({"ok":true,"durable":true,"available":false}),
         }
+    }
+
+    /// Requests come on connections of their own and can overtake each other.
+    /// Wait a moment for the one that was sent before.
+    async fn arrival(&self, before: &str) {
+        let arrived = async {
+            loop {
+                let next = self.admitted.notified();
+                tokio::pin!(next);
+                next.as_mut().enable();
+                {
+                    let requests = self.requests.lock().unwrap();
+                    if requests.entries.contains_key(before) || requests.gone.contains(before) {
+                        return;
+                    }
+                }
+                next.await;
+            }
+        };
+        let _ = tokio::time::timeout(ARRIVES, arrived).await;
     }
 
     /// Start a request, or find the one that has this ID.
@@ -362,10 +369,11 @@ impl Automation {
             requests: self.requests.clone(),
             ended: false,
         });
+        self.admitted.notify_waiters();
         Ok(rx)
     }
 
-    async fn request(&self, request: Value) -> Value {
+    async fn request(&self, mut request: Value) -> Value {
         let id = request["request_id"].as_str().unwrap_or("").to_owned();
         if id.is_empty() || id.len() > 80 || id.chars().any(char::is_control) {
             return rejected(
@@ -379,6 +387,12 @@ impl Automation {
         if request.get("made_ms").is_some_and(|made| !made.is_u64()) {
             return rejected(&id, "made_ms must be a time of this host");
         }
+        // Not a part of the request: a repeat can come after another one.
+        let before = request.as_object_mut().and_then(|r| r.remove("after"));
+        if let Some(before) = before.as_ref().and_then(Value::as_str) {
+            self.arrival(before).await;
+        }
+        let patience = WAIT + fade(&request);
         let mut rx = match self.admit(&id, request) {
             Ok(rx) => rx,
             Err(refusal) => return refusal,
@@ -398,7 +412,7 @@ impl Automation {
                 }
             }
         };
-        tokio::time::timeout(WAIT, wait).await.unwrap_or_else(|_| receipt(&id, "uncertain", Value::Null,
+        tokio::time::timeout(patience, wait).await.unwrap_or_else(|_| receipt(&id, "uncertain", Value::Null,
             Some("Still pending; repeat the identical request_id to retrieve its outcome, never use a new ID to retry".into())))
     }
 }
@@ -600,9 +614,103 @@ fn recorder_command(id: &str, request: &Value) -> anyhow::Result<Value> {
     Ok(command)
 }
 
-async fn execute(engine: Arc<Engine>, sim_only: bool, id: &str, request: &Value) -> Value {
+/// Recall a scene the way the app does. The settings go to the mixer first,
+/// then the levels move and leave out every fader that somebody takes.
+async fn recall_scene(
+    engine: &Engine,
+    client: &mut ClientHandle,
+    initial: &[Value],
+    (driver, epoch): (&str, u64),
+    (id, request): (&str, &Value),
+    turn: &Turn,
+    dispatched: &mut bool,
+) -> anyhow::Result<Value> {
+    let args = &request["args"];
+    let made = made(request).unwrap_or_else(Instant::now);
+    let named = args.get("show").is_some();
+    anyhow::ensure!(
+        !(named && args.get("n").is_some()),
+        "Choose either a numbered scene or a named scene"
+    );
+    let fade_ms = args.get("fade_ms").cloned().unwrap_or(json!(0));
+    anyhow::ensure!(
+        fade_ms.as_u64().is_some_and(|n| n <= 60_000),
+        "fade_ms must be in 0..=60000"
+    );
+    let status = json!({"cmd":"local_library_status"});
+    let library = send(engine, client, status, epoch, made).await?;
+    let revision = frame(&library, "local_library_status")
+        .and_then(|f| f["revision"].as_u64())
+        .ok_or_else(|| anyhow::anyhow!("Library revision unavailable"))?;
+    let scene = if named {
+        json!({"revision":revision,"show":text(args,"show")?,"name":text(args,"name")?})
+    } else {
+        let n = number(args, "n", u16::MAX.into())?;
+        let name = frame(initial, "scenes")
+            .and_then(|f| f["scenes"].as_array())
+            .and_then(|scenes| scenes.iter().find(|scene| scene["number"] == n))
+            .and_then(|scene| scene["name"].as_str())
+            .ok_or_else(|| anyhow::anyhow!("There is no scene {n}"))?;
+        json!({"revision":revision,"number":n,"name":name})
+    };
+    anyhow::ensure!(
+        engine.connection_generation() == epoch,
+        "Mixer session changed before dispatch"
+    );
+    anyhow::ensure!(!late(request), LATE);
+    if let Some(recall) = &turn.recall {
+        anyhow::ensure!(recall.begins(&client.id), "Recall stopped");
+    }
+    *dispatched = true;
+    let command = json!({"cmd":"local_library_recall","request_id":id,"driver":driver,
+        "epoch":epoch,"scene":scene,"fade_ms":fade_ms});
+    let frames = send(engine, client, command, epoch, made).await?;
+    turn.given();
+    let ours = |f: &Value| f["type"] == "local_library_recall_result" && f["request_id"] == id;
+    let result = match frames.iter().find(|f| ours(f)) {
+        Some(result) => result.clone(),
+        // The levels are on their way.
+        None => tokio::time::timeout(fade(request) + RECALL, async {
+            while let Some(event) = client.events.recv().await {
+                if let Ok(value) = serde_json::from_str::<Value>(&event.json) {
+                    if ours(&value) {
+                        return Some(value);
+                    }
+                }
+            }
+            None
+        })
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(|| anyhow::anyhow!("Recall result missing; inspect state"))?,
+    };
+    let fades = frame(initial, "caps")
+        .and_then(|caps| caps["functions"].as_array())
+        .is_none_or(|functions| functions.iter().any(|name| name == "scene_fade"));
+    let status = match result["status"].as_str() {
+        Some("success") if driver == "sim" => "completed",
+        Some("refused") => "rejected",
+        _ => "uncertain",
+    };
+    Ok(receipt(
+        id,
+        status,
+        json!({"recall":result,"frames":frames,"hardware_verified":false,"fade_supported":fades,
+            "note":"The levels were read back, other settings were not. Without fade_supported the usual time was used."}),
+        result["message"].as_str().map(str::to_owned),
+    ))
+}
+
+async fn execute(
+    engine: Arc<Engine>,
+    sim_only: bool,
+    id: &str,
+    request: &Value,
+    turn: &Turn,
+) -> Value {
     let mut dispatched = false;
-    match execute_inner(&engine, sim_only, id, request, &mut dispatched).await {
+    match execute_inner(&engine, sim_only, id, request, turn, &mut dispatched).await {
         Ok(result) => result,
         Err(error) => receipt(
             id,
@@ -618,6 +726,7 @@ async fn execute_inner(
     sim_only: bool,
     id: &str,
     request: &Value,
+    turn: &Turn,
     dispatched: &mut bool,
 ) -> anyhow::Result<Value> {
     let action = text(request, "action")?;
@@ -831,6 +940,18 @@ async fn execute_inner(
             "No connected mixer; retained values are read-only"
         );
     }
+    if action == "scene_recall" {
+        return recall_scene(
+            engine,
+            &mut client,
+            &initial,
+            (driver, epoch),
+            (id, request),
+            turn,
+            dispatched,
+        )
+        .await;
+    }
     let command = match action {
         "connect" => {
             let driver = text(args, "driver")?;
@@ -868,23 +989,6 @@ async fn execute_inner(
                 json!({"op":"save","n":number(args,"n",u16::MAX.into())?,"name":text(args,"name")?})
             };
             json!({"cmd":"local_library_mutate","request_id":id,"expected_revision":revision,"action":operation})
-        }
-        "scene_recall" => {
-            let named = args.get("show").is_some();
-            anyhow::ensure!(
-                !(named && args.get("n").is_some()),
-                "Choose either a numbered scene or a named scene"
-            );
-            let fade = args.get("fade_ms").cloned().unwrap_or(json!(0));
-            anyhow::ensure!(
-                fade.as_u64().is_some_and(|n| n <= 60_000),
-                "fade_ms must be in 0..=60000"
-            );
-            if named {
-                json!({"cmd":"recall_scene","show":text(args,"show")?,"name":text(args,"name")?,"fade_ms":fade})
-            } else {
-                json!({"cmd":"scene_recall","n":number(args,"n",u16::MAX.into())?,"fade_ms":fade})
-            }
         }
         "mute_group" => {
             let count = caps["groups"]["mute_groups"].as_u64().unwrap_or(0);
@@ -979,11 +1083,7 @@ async fn execute_inner(
     }
     Ok(receipt(
         id,
-        if action == "scene_recall" && driver != "sim" {
-            "uncertain"
-        } else {
-            "completed"
-        },
+        "completed",
         json!({"frames":frames,"hardware_verified":false,
         "note":"Engine command completed. Accepted echoes and retained state are not independent hardware verification."}),
         None,
