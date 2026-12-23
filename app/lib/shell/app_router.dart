@@ -333,8 +333,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _updateDesktopStatus();
     WidgetsBinding.instance.addObserver(this);
     _tab = widget.initialTab;
-    _syncChannelFocus();
-    widget.store.addListener(_syncChannelFocus);
     _showStart =
         widget.api is! RemoteHost &&
         PrefsService.instance.startupDest != 'last';
@@ -383,6 +381,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
     _conn.page = _loadedPage;
     // Not before the mixer, which already speaks while it is made.
+    _syncChannelFocus();
+    widget.store.addListener(_syncChannelFocus);
     _conn.addListener(_followView);
     _conn.loadProgress.addListener(_updateViewNote);
     _views.absentKeys = _absentKeys;
