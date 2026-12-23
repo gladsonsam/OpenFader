@@ -275,6 +275,17 @@ impl QueryLocks {
     }
 }
 
+/// How a query behaves on a session that repeats lost reads.
+#[derive(Clone, Copy, PartialEq)]
+enum Asks {
+    /// It may change something, or the mixer may not know it.
+    Once,
+    Again,
+    /// Whether the mixer still answers. It stands in no queue, and every wait
+    /// counts towards its timeout.
+    Health,
+}
+
 type Turn<'a> = (
     Option<tokio::sync::SemaphorePermit<'a>>,
     tokio::sync::OwnedMutexGuard<()>,
@@ -806,12 +817,27 @@ impl OscSession {
         let any = ReplyPredicate::Shape(|_| true);
         let known = self.retry.answered.lock().unwrap().contains(addr);
         let (_, message) = self
-            .query_received(addr, vec![], timeout, any, known)
+            .query_received(addr, vec![], timeout, any, if known { Asks::Again } else { Asks::Once })
             .await?;
         if !known {
             self.retry.answered.lock().unwrap().insert(addr.to_string());
         }
         Ok(message)
+    }
+
+    /// Ask whether the mixer still answers. Other reads never hold this up: a
+    /// silent mixer fails within the timeout, however much is being read. While
+    /// other packets still arrive, a lost reply gets more time.
+    pub async fn query_health(
+        &self,
+        addr: &str,
+        timeout: Duration,
+        accepts: fn(&OscMessage) -> bool,
+    ) -> anyhow::Result<OscMessage> {
+        let accepts = ReplyPredicate::Shape(accepts);
+        self.query_received(addr, vec![], timeout, accepts, Asks::Health)
+            .await
+            .map(|(_, message)| message)
     }
 
     /// Query through interleaved same-address notifications using a wire-value
@@ -893,7 +919,7 @@ impl OscSession {
         let accepts = ReplyPredicate::Shape(accepts);
         crate::edit::read(
             &self.silence,
-            self.query_received(addr, args, timeout, accepts, true),
+            self.query_received(addr, args, timeout, accepts, Asks::Again),
         )
         .await
         .map(|(_, message)| message)
@@ -906,10 +932,10 @@ impl OscSession {
         timeout: Duration,
         accepts: ReplyPredicate,
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
-        let repeat = args.is_empty();
+        let asks = if args.is_empty() { Asks::Again } else { Asks::Once };
         crate::edit::read(
             &self.silence,
-            self.query_received(addr, args, timeout, accepts, repeat),
+            self.query_received(addr, args, timeout, accepts, asks),
         )
         .await
     }
@@ -920,23 +946,35 @@ impl OscSession {
         args: Vec<OscType>,
         timeout: Duration,
         accepts: ReplyPredicate,
-        repeat: bool,
+        asks: Asks,
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
         let repeats = self.retry.enabled.load(Ordering::Relaxed);
-        let read = repeats && repeat;
+        let read = repeats && asks != Asks::Once;
+        let begun = std::time::Instant::now();
         let bytes = osc::encode_message(addr, args)?;
         // The few reads of an edit do not queue behind a load or a poll.
-        let background = read && crate::edit::current().is_none();
+        let background = asks == Asks::Again && read && crate::edit::current().is_none();
         let (_slot, _guard) = if background {
             self.background_turn(addr).await?
         } else {
-            (None, self.query_locks.of(addr, repeats).urgent().await)
+            let turn = self.query_locks.of(addr, repeats);
+            let turn = turn.urgent();
+            let guard = if asks == Asks::Health {
+                self.in_time(begun, timeout, turn).await
+            } else {
+                Some(turn.await)
+            };
+            let Some(guard) = guard else {
+                anyhow::bail!("{addr}: timed out after {timeout:?}");
+            };
+            (None, guard)
         };
         // A new read must not take the second reply to an older one.
         let due = self.retry.draining.lock().unwrap().remove(addr);
         if let Some(due) = due {
             tokio::time::sleep_until(due.into()).await;
         }
+        let begun = if asks == Asks::Health { begun } else { std::time::Instant::now() };
         let (tx, rx) = oneshot::channel();
         self.pending
             .lock()
@@ -948,7 +986,7 @@ impl OscSession {
             return Err(error.into());
         }
         let reply = if read {
-            self.await_read(addr, &bytes, timeout, rx).await
+            self.await_read(addr, &bytes, begun, timeout, rx).await
         } else {
             tokio::time::timeout(timeout, rx).await.ok()
         };
@@ -982,30 +1020,53 @@ impl OscSession {
         }
     }
 
+    /// How long a read that began then may take. More when the mixer was heard
+    /// since, because then only its reply got lost.
+    fn read_limit(&self, begun: std::time::Instant, timeout: Duration) -> Duration {
+        let since = (begun - self.started).as_micros() as u64;
+        let heard = self.retry.heard.load(Ordering::Relaxed);
+        if heard > since {
+            timeout.max(RETRY_LIMIT)
+        } else if heard + RETRY_RECENT.as_micros() as u64 > since {
+            timeout.max(RETRY_RECENT)
+        } else {
+            timeout
+        }
+    }
+
+    async fn in_time<T>(
+        &self,
+        begun: std::time::Instant,
+        timeout: Duration,
+        wait: impl std::future::Future<Output = T>,
+    ) -> Option<T> {
+        tokio::pin!(wait);
+        loop {
+            let limit = self.read_limit(begun, timeout);
+            let left = limit.checked_sub(begun.elapsed()).filter(|d| !d.is_zero())?;
+            if let Ok(done) = tokio::time::timeout(left, &mut wait).await {
+                return Some(done);
+            }
+        }
+    }
+
     /// Wait for the reply to a read that was just sent, repeating the read.
     async fn await_read(
         &self,
         addr: &str,
         bytes: &[u8],
+        begun: std::time::Instant,
         timeout: Duration,
         mut rx: oneshot::Receiver<(std::time::Instant, OscMessage)>,
     ) -> Option<Result<(std::time::Instant, OscMessage), oneshot::error::RecvError>> {
         let sent = std::time::Instant::now();
-        let since = (sent - self.started).as_micros() as u64;
         let mut interval = self.retry.interval();
         let mut repeated = false;
         // A late reply to an earlier repeat would look like a very short trip.
         let unclear = self.retry.maybe_late(addr);
         loop {
-            let heard = self.retry.heard.load(Ordering::Relaxed);
-            let limit = if heard > since {
-                timeout.max(RETRY_LIMIT)
-            } else if heard + RETRY_RECENT.as_micros() as u64 > since {
-                timeout.max(RETRY_RECENT)
-            } else {
-                timeout
-            };
-            let left = limit.checked_sub(sent.elapsed()).filter(|d| !d.is_zero())?;
+            let limit = self.read_limit(begun, timeout);
+            let left = limit.checked_sub(begun.elapsed()).filter(|d| !d.is_zero())?;
             if let Ok(reply) = tokio::time::timeout(interval.min(left), &mut rx).await {
                 self.retry.observe(sent.elapsed(), repeated || unclear);
                 if repeated {
@@ -1019,7 +1080,7 @@ impl OscSession {
                 self.retry.drain(addr);
                 return None;
             }
-            if sent.elapsed() < limit {
+            if begun.elapsed() < limit {
                 {
                     let now = std::time::Instant::now();
                     let mut late = self.retry.late.lock().unwrap();

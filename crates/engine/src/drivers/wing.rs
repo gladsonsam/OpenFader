@@ -10,6 +10,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         Self::discover(budget).await
     }
     fn discovered_name(&self, device: &openfader_transport::discovery::DiscoveredDevice) -> String { Self::discovered_name(device) }
+    async fn control_health(&self) -> anyhow::Result<()> { self.check_control_health().await }
     fn session_identity(&self) -> Option<openfader_core::MixerIdentity> { Self::session_identity(self) }
     async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> { Self::read_identity(self).await }
     fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
