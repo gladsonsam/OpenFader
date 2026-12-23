@@ -911,11 +911,14 @@ class _MixerPageState extends State<MixerPage> {
               final bare = arrangement?.main == false;
               final hasMain =
                   !bare && (!widget.personalMix || controller.personalMaster);
-              final pinned = pinCount == 0 || layout.pins.isEmpty || bare
+              final pinned =
+                  pinCount == 0 ||
+                      layout.pins.isEmpty && !widget.personalMix ||
+                      bare
                   ? const <MixerChannel>[]
                   : widget.personalMix
                   ? [
-                      for (final key in layout.pins)
+                      for (final key in {?controller.monitorMe, ...layout.pins})
                         for (final channel in pageChannels)
                           if (channel.key == key) channel,
                     ].take(pinCount).toList()

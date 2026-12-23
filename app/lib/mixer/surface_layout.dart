@@ -108,6 +108,9 @@ class SurfaceLayout {
 
   /// Channels a musician does not see, for each mix. New ones show up.
   final Map<String, List<String>> unseen;
+
+  /// The channel of the musician, for each mix. Empty for none of them.
+  final Map<String, String> me;
   static const defaultToolbar = [
     BarItem.effects,
     BarItem.settings,
@@ -139,6 +142,7 @@ class SurfaceLayout {
     this.barsChosen = false,
     this.buttons = const [],
     this.unseen = const {},
+    this.me = const {},
   });
 
   SurfaceLayout copyWith({
@@ -156,6 +160,7 @@ class SurfaceLayout {
     bool? barsChosen,
     List<CustomButton>? buttons,
     Map<String, List<String>>? unseen,
+    Map<String, String>? me,
   }) => SurfaceLayout(
     width: width ?? this.width,
     pins: pins ?? this.pins,
@@ -172,6 +177,7 @@ class SurfaceLayout {
     barsChosen: barsChosen ?? this.barsChosen,
     buttons: buttons ?? this.buttons,
     unseen: unseen ?? this.unseen,
+    me: me ?? this.me,
   );
 
   Map<String, Object> toJson() => {
@@ -191,6 +197,7 @@ class SurfaceLayout {
     if (buttons.isNotEmpty)
       'buttons': [for (final button in buttons) button.toJson()],
     if (unseen.isNotEmpty) 'unseen': unseen,
+    if (me.isNotEmpty) 'me': me,
   };
 
   factory SurfaceLayout.fromJson(Map data) {
@@ -245,6 +252,11 @@ class SurfaceLayout {
           for (final MapEntry(:key, :value) in unseen.entries)
             if (key is String && value is List)
               key: List.unmodifiable(value.whereType<String>().toSet()),
+      },
+      me: {
+        if (data['me'] case final Map me)
+          for (final MapEntry(:key, :value) in me.entries)
+            if (key is String && value is String) key: value,
       },
     );
   }

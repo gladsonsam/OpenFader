@@ -1,6 +1,7 @@
 part of 'layout_panel.dart';
 
-/// Which channels a musician sees in the open mix. A tap shows or hides one.
+/// Which channels a musician sees in the open mix, and which one is theirs. A
+/// tap shows or hides one.
 Future<void> showMonitorChannels(
   BuildContext anchor,
   MixerController controller,
@@ -26,6 +27,20 @@ Future<void> showMonitorChannels(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            ConsoleSections(
+              children: [
+                ConsoleSelectRow<String?>(
+                  label: 'Me',
+                  value: controller.monitorMe,
+                  options: [
+                    (null, 'None'),
+                    for (final (:channel, shown: _) in options)
+                      (channel.key, channel.name),
+                  ],
+                  onChanged: controller.setMonitorMe,
+                ),
+              ],
+            ),
             _Heading(
               'Channels you see',
               actions: [all('All', true), all('None', false)],

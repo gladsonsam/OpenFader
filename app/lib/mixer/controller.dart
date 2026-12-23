@@ -163,7 +163,7 @@ class MixerController extends ChangeNotifier {
         roster.firstOrNull;
     return source == null
         ? null
-        : _channel(source, selected: true, monitor: true);
+        : _monitorChannel(source, selected: true);
   }
 
   final _heldFaderPointers = <int>{};
@@ -674,12 +674,60 @@ class MixerController extends ChangeNotifier {
 
   /// Personal monitors follow the complete routable roster independently
   /// of the engineer's bank, layer or page. No master is part of this list.
+  /// The musician's own channel comes first.
   List<Strip> get _monitorSources {
-    final unseen = _unseen;
-    return unseen.isEmpty
-        ? _monitorRoster
-        : _monitorRoster.where((s) => !unseen.contains(s.key)).toList();
+    final unseen = _unseen, me = monitorMe;
+    final shown = [
+      for (final strip in _monitorRoster)
+        if (!unseen.contains(strip.key)) strip,
+    ];
+    final own = shown.indexWhere((strip) => strip.key == me);
+    if (own > 0) shown.insert(0, shown.removeAt(own));
+    return shown;
   }
+
+  MixerChannel _monitorChannel(Strip strip, {required bool selected}) =>
+      _channel(
+        strip,
+        selected: selected,
+        monitor: true,
+        nameOverride: strip.key == monitorMe ? 'Me' : null,
+      );
+
+  /// The channel of the musician in the open mix, or null. Until one is chosen
+  /// it is the only one with the first name of the mix or of who joined.
+  String? get monitorMe {
+    final chosen = surface.me[store.mixerFaderDestination];
+    if (chosen != null) {
+      return _monitorRoster.any((strip) => strip.key == chosen) ? chosen : null;
+    }
+    List<String> words(String name) => [
+      for (final word in name.toLowerCase().split(_noLetters))
+        if (word.length > 1) word,
+    ];
+    final names = {
+      ?words(sendsOnFadersBusName ?? '').firstOrNull,
+      ?words(PrefsService.instance.joinName).firstOrNull,
+    };
+    if (names.isEmpty) return null;
+    final roster = [
+      for (final strip in _monitorRoster) (strip.key, words(strip.name)),
+    ];
+    for (final name in names) {
+      final same = roster.where((row) => row.$2.contains(name));
+      if (same.length == 1) return same.single.$1;
+    }
+    return null;
+  }
+
+  static final _noLetters = RegExp(r'[^\p{L}]+', unicode: true);
+
+  /// Sets [monitorMe]. Null is for none, also where a name fits.
+  Future<void> setMonitorMe(String? key) => _saveMonitor(
+    surface.copyWith(
+      me: {...surface.me, store.mixerFaderDestination: key ?? ''},
+    ),
+  );
 
   /// Channels that were taken out of the mix a musician has open.
   List<String> get _unseen =>
@@ -695,7 +743,7 @@ class MixerController extends ChangeNotifier {
   ];
 
   /// Show or hide [keys] in the mix a musician has open.
-  Future<void> showMonitorSources(Iterable<String> keys, bool on) async {
+  Future<void> showMonitorSources(Iterable<String> keys, bool on) {
     final group = {for (final key in keys) ...edit._withPeer(key)};
     final next = {
       ...surface.unseen,
@@ -704,7 +752,10 @@ class MixerController extends ChangeNotifier {
           if (!on || !group.contains(key)) key,
       ],
     }..removeWhere((_, keys) => keys.isEmpty);
-    final layout = surface.copyWith(unseen: next);
+    return _saveMonitor(surface.copyWith(unseen: next));
+  }
+
+  Future<void> _saveMonitor(SurfaceLayout layout) async {
     if (edit.active) return edit.surface(layout);
     await PrefsService.instance.saveLayout(
       setup.withSurface(mixerScope, layout),
@@ -743,7 +794,7 @@ class MixerController extends ChangeNotifier {
         : visible.firstOrNull?.key;
     return [
       for (final s in visible)
-        _channel(s, selected: s.key == key, monitor: true),
+        _monitorChannel(s, selected: s.key == key),
     ];
   }
 

@@ -1162,6 +1162,7 @@ class LayoutEdit {
                 ? _mixer.surface.buttons
                 : null,
             unseen: _mixer.surface.unseen,
+            me: _mixer.surface.me,
           ),
         )
         .copyWith(strips: {..._setup.strips, ...layout.strips}),
