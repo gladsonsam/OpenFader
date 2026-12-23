@@ -231,6 +231,41 @@ class _U4FxPageState extends State<U4FxPage> {
                         minWidth,
                         double.infinity,
                       );
+                Widget card(_FxTarget target) => _FxCard(
+                  store: store,
+                  target: target,
+                  selected: target == selected,
+                  onSelect: () {
+                    setState(() => _selection = target.key);
+                    _focusedId = null;
+                    _focusedTarget = null;
+                    if (target.slot case final slot?) {
+                      store.selectSlot(slot.slot);
+                    }
+                  },
+                );
+                final detail = switch (selected) {
+                  _FxTarget(:final slot?) => _LegacyFxDetail(
+                    store: store,
+                    slot: slot,
+                    onFocus: focusOn,
+                  ),
+                  final target? => _NativeFxDetail(
+                    store: store,
+                    controls: target.controls,
+                    onFocus: focusOn,
+                  ),
+                  null => null,
+                };
+                if (targets.length > 1 &&
+                    AppDesign.landscapePhone(MediaQuery.sizeOf(context))) {
+                  return _SidewaysFx(
+                    height: bounds.maxHeight - 2 * AppDesign.spaceMd,
+                    cards: [for (final target in targets) card(target)],
+                    detailKey: ValueKey(selected?.key),
+                    detail: detail,
+                  );
+                }
                 return Column(
                   children: [
                     Expanded(
@@ -264,38 +299,12 @@ class _U4FxPageState extends State<U4FxPage> {
                                         final target = targets[index];
                                         return SizedBox(
                                           width: cardWidth,
-                                          child: _FxCard(
-                                            store: store,
-                                            target: target,
-                                            selected: target == selected,
-                                            onSelect: () {
-                                              setState(
-                                                () => _selection = target.key,
-                                              );
-                                              _focusedId = null;
-                                              _focusedTarget = null;
-                                              if (target.slot
-                                                  case final slot?) {
-                                                store.selectSlot(slot.slot);
-                                              }
-                                            },
-                                          ),
+                                          child: card(target),
                                         );
                                       },
                                     ),
                                   ),
-                                  if (selected?.slot case final slot?)
-                                    _LegacyFxDetail(
-                                      store: store,
-                                      slot: slot,
-                                      onFocus: focusOn,
-                                    )
-                                  else if (selected != null)
-                                    _NativeFxDetail(
-                                      store: store,
-                                      controls: selected.controls,
-                                      onFocus: focusOn,
-                                    ),
+                                  ?detail,
                                 ],
                               ),
                           ],
@@ -416,6 +425,60 @@ class _U4FxPageState extends State<U4FxPage> {
                 );
               }
             },
+    );
+  }
+}
+
+/// The effects under each other and the open one beside them, for a phone on
+/// its side.
+class _SidewaysFx extends StatelessWidget {
+  final double height;
+  final List<Widget> cards;
+  final Key detailKey;
+  final Widget? detail;
+  const _SidewaysFx({
+    required this.height,
+    required this.cards,
+    required this.detailKey,
+    required this.detail,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final least = MediaQuery.textScalerOf(context).scale(AppDesign.smallLabel);
+    final card = math.max(
+      AppDesign.touchTarget + least * 2,
+      (height - (cards.length - 1)) / cards.length,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: AppDesign.spaceSm,
+        children: [
+          SizedBox(
+            width: AppDesign.touchTarget * 3.5,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceMd),
+              child: ConsoleSections(
+                children: [
+                  for (final child in cards) SizedBox(height: card, child: child),
+                ],
+              ),
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              key: detailKey,
+              padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceMd),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: height),
+                child: ConsoleSections(children: [?detail]),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1281,8 +1344,7 @@ class _FxChoice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    final compact =
-        MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
+    final compact = _onPhone(MediaQuery.sizeOf(context));
     return Semantics(
       container: true,
       button: true,
@@ -1312,6 +1374,9 @@ class _FxChoice extends StatelessWidget {
     );
   }
 }
+
+bool _onPhone(Size size) =>
+    size.width < AppDesign.phoneBreakpoint || AppDesign.landscapePhone(size);
 
 double _knobSize(bool compact) => compact ? 66 : 88;
 
@@ -1390,7 +1455,9 @@ class _KnobLayout extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
       if (children.isEmpty) return const SizedBox.shrink();
-      final compact = bounds.maxWidth < _compactBankWidth;
+      final compact =
+          bounds.maxWidth < _compactBankWidth ||
+          AppDesign.landscapePhone(MediaQuery.sizeOf(context));
       final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
       final minWidth = (compact ? 82.0 : 132.0) * math.max(1.0, scale);
       final capacity = math.max(1, (bounds.maxWidth / minWidth).floor());
@@ -1503,8 +1570,7 @@ class _FxRotaryState extends State<_FxRotary> {
     final palette = ConsolePalette.of(context);
     final adjustable = widget.enabled && widget.onChange != null;
     final canReset = adjustable && widget.resetFraction != null;
-    final compact =
-        MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
+    final compact = _onPhone(MediaQuery.sizeOf(context));
     return Semantics(
       container: true,
       excludeSemantics: true,
