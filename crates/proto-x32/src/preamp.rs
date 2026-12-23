@@ -4,14 +4,20 @@
 //! the index again just before, so that a change of the source at the console
 //! cannot send it to another preamp.
 use crate::{
-    headamp_table::read_indexes,
+    headamp_table::{read_indexes, Since},
     mapping::{fam_of, ha_index_addr, Mapping, WireKind},
     X32Driver,
 };
 use anyhow::{ensure, Context};
 use openfader_core::{ParamValue, StripId};
 use openfader_transport::edit;
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
+
+/// How long to wait for a reading of all inputs that another one makes.
+const SHARE_LIMIT: Duration = Duration::from_secs(3);
 
 /// The strip was read, and its source has no preamp to control.
 #[derive(Debug)]
@@ -25,8 +31,8 @@ impl std::fmt::Display for NoPreamp {
 
 impl std::error::Error for NoPreamp {}
 
-/// What a gain edit needs to know about its input.
-struct GainScope {
+/// What an edit of a preamp needs to know about its input.
+struct PreampScope {
     source: ParamValue,
     index: i32,
     members: Vec<StripId>,
@@ -220,8 +226,8 @@ impl X32Driver {
         strip: StripId,
         param: &str,
     ) -> anyhow::Result<Vec<StripId>> {
-        if param == "gain" {
-            return Ok(self.gain_members(strip).await?.members);
+        if self.shares_indexes(param)? {
+            return Ok(self.preamp_members(strip).await?.members);
         }
         let index = self.resolve_headamp(strip).await?;
         let mut members = self.linked_members_now(strip).await?;
@@ -247,10 +253,18 @@ impl X32Driver {
         Ok(members)
     }
 
-    /// Every strip that a gain edit affects, and the route of the edited one,
+    /// Whether one reading of all inputs may serve several writes. A single
+    /// change of phantom power reads them for itself.
+    fn shares_indexes(&self, param: &str) -> anyhow::Result<bool> {
+        Ok(param == "gain" || self.session()?.logging_writes())
+    }
+
+    /// Every strip that a preamp edit affects, and the route of the edited one,
     /// which is always read. The moves of one gesture share what the other
-    /// inputs go by. It only decides whose access is checked.
-    async fn gain_members(&self, strip: StripId) -> anyhow::Result<GainScope> {
+    /// inputs go by, and so do the writes of a recall. It only decides whose
+    /// access is checked.
+    async fn preamp_members(&self, strip: StripId) -> anyhow::Result<PreampScope> {
+        let asked = Instant::now();
         let (session, table) = {
             let link = self.link.read().unwrap();
             let link = link.as_ref().context("x32: not connected")?;
@@ -260,19 +274,17 @@ impl X32Driver {
             tokio::join!(self.preamp_route(strip), self.linked_members_now(strip));
         let (source, index) = route?;
         let mut members = linked?;
-        let made = edit::made().filter(|_| !session.logging_writes());
+        let (since, limit) = match edit::made() {
+            _ if session.logging_writes() => (Since::Recall(asked), SHARE_LIMIT),
+            Some(made) => (Since::Edit(made), edit::EDIT_LIMIT),
+            None => (Since::Asked(asked), SHARE_LIMIT),
+        };
         let own = (usize::from(strip.0), index);
-        let known = || made.and_then(|made| table.known(made, own, &session.silence()));
+        let known = || table.known(since, own, &session.silence());
         let indexes = match known() {
             Some(indexes) => indexes,
             None => {
-                let _turn = match made {
-                    Some(_) => {
-                        let turn = table.turn.lock();
-                        tokio::time::timeout(edit::EDIT_LIMIT, turn).await.ok()
-                    }
-                    None => None,
-                };
+                let _turn = tokio::time::timeout(limit, table.turn.lock()).await.ok();
                 let indexes = match known() {
                     Some(indexes) => indexes,
                     None => {
@@ -296,7 +308,7 @@ impl X32Driver {
             }
         }
         members.sort_by_key(|member| member.0);
-        Ok(GainScope {
+        Ok(PreampScope {
             source,
             index,
             members,
@@ -371,18 +383,18 @@ impl X32Driver {
         let headamp = format!("/headamp/{captured_headamp:03}");
         let _guard = self.setting_guard(&session, &headamp).await;
         self.ensure_current(&session)?;
-        let members = if param == "gain" {
-            let captured = |scope: &GainScope| -> anyhow::Result<()> {
+        let members = if self.shares_indexes(param)? {
+            let captured = |scope: &PreampScope| -> anyhow::Result<()> {
                 ensure!(
                     scope.index == captured_headamp && scope.source == *captured_source,
                     "Input source or physical headamp changed; reopen the control."
                 );
                 Ok(())
             };
-            let scope = self.gain_members(strip).await?;
+            let scope = self.preamp_members(strip).await?;
             captured(&scope)?;
             check(&scope.members)?;
-            let again = self.gain_members(strip).await?;
+            let again = self.preamp_members(strip).await?;
             captured(&again)?;
             ensure!(
                 again.members == scope.members,
