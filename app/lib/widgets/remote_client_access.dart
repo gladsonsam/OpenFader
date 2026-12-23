@@ -38,7 +38,8 @@ class RemoteClientAccess extends StatelessWidget {
   }
 
   Future<void> _client(BuildContext context, RemoteClientGrant client) async {
-    final reviewed = await showConsoleDialog<RemoteAccessEdit>(context,
+    final reviewed = await showConsoleDialog<RemoteAccessEdit>(
+      context,
       builder: (context) => _RoleEditor(view: view, client: client),
     );
     if (reviewed == null || !context.mounted) return;
@@ -47,7 +48,7 @@ class RemoteClientAccess extends StatelessWidget {
       final confirmed = await showConsoleConfirmation(
         context,
         title: full
-            ? 'Give ${remoteClientCode(client.id)} full access?'
+            ? 'Give ${client.name} full access?'
             : 'Restrict this client?',
         message: full
             ? 'This client can edit the full mixer, scenes and recorder.'
@@ -58,6 +59,20 @@ class RemoteClientAccess extends StatelessWidget {
       if (!confirmed || !context.mounted) return;
     }
     await onApply(reviewed);
+  }
+
+  Future<void> _remove(BuildContext context, RemoteClientGrant client) async {
+    if (client.device != null) {
+      final confirmed = await showConsoleConfirmation(
+        context,
+        title: 'Remove ${client.name}?',
+        message: 'It will disconnect and need to join again.',
+        confirmLabel: 'Remove',
+        danger: true,
+      );
+      if (!confirmed || !context.mounted) return;
+    }
+    onRevoke(client.id);
   }
 
   @override
@@ -91,7 +106,14 @@ class RemoteClientAccess extends StatelessWidget {
           ListTile(
             contentPadding: EdgeInsets.zero,
             enabled: !busy,
-            title: Text(remoteClientCode(client.id)),
+            leading: client.device == null
+                ? null
+                : Icon(Icons.phonelink, color: p.mutedText),
+            title: Text(
+              client.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             subtitle: Text(
               client.hold != null
                   ? 'Read only · ${client.hold!.label}'
@@ -106,7 +128,11 @@ class RemoteClientAccess extends StatelessWidget {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ConsoleButton(label: 'Revoke', variant: ConsoleButtonVariant.quiet, onPressed: busy ? null : () => onRevoke(client.id)),
+                ConsoleButton(
+                  label: client.device == null ? 'Revoke' : 'Remove',
+                  variant: ConsoleButtonVariant.quiet,
+                  onPressed: busy ? null : () => _remove(context, client),
+                ),
                 Icon(Icons.chevron_right, color: p.mutedText),
               ],
             ),
@@ -148,7 +174,7 @@ class _RoleEditorState extends State<_RoleEditor> {
         !musician ||
         view.targets.any((t) => t.source && selected.contains(t.key));
     return ConsoleDialog(
-      title: 'Client ${remoteClientCode(client.id)}',
+      title: client.device ?? 'Client ${client.name}',
       content: SizedBox(
         width: AppDesign.dialogMaxWidth,
         child: Column(
@@ -166,67 +192,81 @@ class _RoleEditorState extends State<_RoleEditor> {
                   ),
               ],
             ),
-            if (musician) ...[
-              const SizedBox(height: 12),
-              Text(
-                view.targets.any((t) => t.source)
-                    ? 'Allows mutes, processing and selected sends. Masters stay locked.'
-                    : 'No inputs available for this mixer.',
-                style: TextStyle(color: p.mutedText),
-              ),
-              const SizedBox(height: AppDesign.spaceSm),
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Move main-mix faders',
-                          style: TextStyle(color: p.text),
-                        ),
-                        Text(
-                          'Selected inputs, up to -10 dB',
-                          style: TextStyle(color: p.mutedText),
-                        ),
-                      ],
-                    ),
-                  ),
-                  ConsoleSwitch(
-                    label: 'Move main-mix faders',
-                    value: mainFaders,
-                    onChanged: (value) => setState(() => mainFaders = value),
-                  ),
-                ],
-              ),
-              for (final source in [true, false])
-                if (view.targets.any((t) => t.source == source)) ...[
-                  const SizedBox(height: 14),
-                  Text(
-                    source ? 'Inputs & returns' : 'Sends',
-                    style: TextStyle(color: p.text),
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
+            // Stays in place for the other roles, so nothing moves.
+            ExcludeSemantics(
+              excluding: !musician,
+              child: IgnorePointer(
+                ignoring: !musician,
+                child: Opacity(
+                  opacity: musician ? 1 : .35,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final target in view.targets.where(
-                        (t) => t.source == source,
-                      ))
-                        ConsoleButton(
-                          label: target.label,
-                          selected: selected.contains(target.key),
-                          onPressed: () => setState(() {
-                            if (!selected.remove(target.key)) {
-                              selected.add(target.key);
-                            }
-                          }),
-                        ),
+                      const SizedBox(height: 12),
+                      Text(
+                        view.targets.any((t) => t.source)
+                            ? 'Allows mutes, processing and selected sends. Masters stay locked.'
+                            : 'No inputs available for this mixer.',
+                        style: TextStyle(color: p.mutedText),
+                      ),
+                      const SizedBox(height: AppDesign.spaceSm),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Move main-mix faders',
+                                  style: TextStyle(color: p.text),
+                                ),
+                                Text(
+                                  'Selected inputs, up to -10 dB',
+                                  style: TextStyle(color: p.mutedText),
+                                ),
+                              ],
+                            ),
+                          ),
+                          ConsoleSwitch(
+                            label: 'Move main-mix faders',
+                            value: mainFaders,
+                            onChanged: (value) =>
+                                setState(() => mainFaders = value),
+                          ),
+                        ],
+                      ),
+                      for (final source in [true, false])
+                        if (view.targets.any((t) => t.source == source)) ...[
+                          const SizedBox(height: 14),
+                          Text(
+                            source ? 'Inputs & returns' : 'Sends',
+                            style: TextStyle(color: p.text),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final target in view.targets.where(
+                                (t) => t.source == source,
+                              ))
+                                ConsoleButton(
+                                  label: target.label,
+                                  selected: selected.contains(target.key),
+                                  onPressed: () => setState(() {
+                                    if (!selected.remove(target.key)) {
+                                      selected.add(target.key);
+                                    }
+                                  }),
+                                ),
+                            ],
+                          ),
+                        ],
                     ],
                   ),
-                ],
-            ],
+                ),
+              ),
+            ),
           ],
         ),
       ),

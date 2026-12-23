@@ -30,6 +30,7 @@ dependencies:
   screen_retriever: 0.4.2
   dbus: 0.8.1
   material_ui: ^1.14.0
+  qr: ^4.0.1
 
 dev_dependencies:
   flutter_test:

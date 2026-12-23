@@ -1147,7 +1147,7 @@ async fn remote_admin(
     let result = match (method.as_str(), uri.path()) {
         ("GET", "/api/remote/v1/status") => {
             let mut status = web_host::status(&app).await;
-            status.as_object_mut().unwrap().extend(serde_json::json!({"enabled":listener.is_some(),"port":listener.as_ref().map(|v| v.0.port()),"fingerprint":app.remote.access.fingerprint(),"password_required":app.remote.access.password_required()}).as_object().unwrap().clone());
+            status.as_object_mut().unwrap().extend(serde_json::json!({"enabled":listener.is_some(),"port":listener.as_ref().map(|v| v.0.port()),"fingerprint":app.remote.access.fingerprint(),"password_required":app.remote.access.password_required(),"paired":app.remote.access.paired()}).as_object().unwrap().clone());
             status
         }
         ("POST", "/api/remote/v1/web_enable") => {
@@ -1240,22 +1240,48 @@ async fn remote_admin(
                 let web_clients = app.remote.web_clients.lock().unwrap();
                 for id in app.remote.access.clients() {
                     if !web_clients.contains(&id) {
-                        app.remote.access.revoke(&id);
+                        app.remote.access.end_session(&id);
                     }
                 }
             }
             stop_listener(listener.take()).await;
             serde_json::json!({"enabled":false})
         }
-        ("POST", "/api/remote/v1/pairing") => match (
-            listener.as_ref(),
-            app.remote.access.begin_pairing(Duration::from_secs(120)),
-        ) {
-            (Some((addr, _, _)), Ok(secret)) => {
-                serde_json::json!({"secret":secret,"expires_in":120,"fingerprint":app.remote.access.fingerprint(),"port":addr.port()})
-            }
-            _ => return error_reply(StatusCode::CONFLICT, "remote access disabled"),
-        },
+        ("POST", "/api/remote/v1/pairing") => {
+            // An app that names no role gets the default of new clients.
+            let grant = match body.as_ref().map(|b| &b.0).filter(|b| b.get("role").is_some()) {
+                Some(body) => match remote_access::RemoteAccess::requested_grant(&app.engine, body)
+                {
+                    Ok(grant) => Some(grant),
+                    Err(error) => return error_reply(StatusCode::CONFLICT, error.to_string()),
+                },
+                None => None,
+            };
+            let Some((addr, _, _)) = listener.as_ref() else {
+                return error_reply(StatusCode::CONFLICT, "remote access disabled");
+            };
+            let Ok(secret) = app
+                .remote
+                .access
+                .begin_pairing_as(Duration::from_secs(120), grant)
+            else {
+                return error_reply(StatusCode::CONFLICT, "remote access disabled");
+            };
+            let hosts: Vec<String> = if addr.ip().is_unspecified() {
+                openfader_transport::discovery::local_ipv4_interfaces()
+                    .into_iter()
+                    .filter(|i| !i.ip.is_loopback())
+                    .map(|i| i.ip.to_string())
+                    .collect()
+            } else {
+                vec![addr.ip().to_string()]
+            };
+            serde_json::json!({"secret":secret,"expires_in":120,"fingerprint":app.remote.access.fingerprint(),"port":addr.port(),"hosts":hosts,"paired":app.remote.access.paired()})
+        }
+        ("POST", "/api/remote/v1/pairing_end") => {
+            app.remote.access.end_pairing();
+            serde_json::json!({"ended":true})
+        }
         ("GET", "/api/remote/v1/clients") => app.remote.access.client_access(&app.engine),
         ("POST", "/api/remote/v1/access") => {
             let remote = Arc::clone(&app.remote);
@@ -1288,7 +1314,15 @@ async fn remote_admin(
                 .and_then(|v| v.0.get("client_id"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            serde_json::json!({"revoked":app.remote.access.revoke(id)})
+            match app.remote.access.remove(id) {
+                Ok(revoked) => serde_json::json!({"revoked":revoked}),
+                Err(_) => {
+                    return error_reply(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Removed until the next start. The change could not be saved.",
+                    )
+                }
+            }
         }
         _ => return error_reply(StatusCode::NOT_FOUND, "not found"),
     };
@@ -1335,7 +1369,10 @@ async fn remote_pair(
     match app
         .remote
         .access
-        .exchange(body["secret"].as_str().unwrap_or(""))
+        .exchange_as(
+            body["secret"].as_str().unwrap_or(""),
+            body["device"].as_str(),
+        )
     {
         Ok(c) => (
             StatusCode::OK,
@@ -1345,6 +1382,19 @@ async fn remote_pair(
             StatusCode::UNAUTHORIZED,
             "invalid or expired pairing secret",
         ),
+    }
+}
+/// Lets a joined device ask whether the host still knows it.
+async fn remote_device(
+    AxumState(app): AxumState<AppState>,
+    headers: axum::http::HeaderMap,
+) -> (StatusCode, Json<serde_json::Value>) {
+    if !app.remote.access.is_enabled() {
+        return error_reply(StatusCode::SERVICE_UNAVAILABLE, "remote access disabled");
+    }
+    match remote_token(&app, &headers).and_then(|t| app.remote.access.authenticate(t)) {
+        Some(id) => (StatusCode::OK, Json(serde_json::json!({"client_id":id}))),
+        None => error_reply(StatusCode::UNAUTHORIZED, "unknown device"),
     }
 }
 /// Routes every audience shares: the mixer socket and the recorder API.
@@ -1371,6 +1421,7 @@ fn remote_router(app: AppState) -> Router {
     Router::new()
         .route("/connect", get(remote_connect_info).post(remote_connect))
         .route("/pair", axum::routing::post(remote_pair))
+        .route("/device", get(remote_device))
         .merge(client_routes())
         .with_state(app)
 }
@@ -1579,6 +1630,7 @@ pub async fn run_with_full(
                 ))?
                 .with_password_file(root.join("remote-password.json"))?
                 .with_access_marker(root.join("new-clients-read-only"))?
+                .with_devices_file(root.join("remote-devices.json"))?
             } else {
                 remote_access::RemoteAccess::new(&MemoryIdentity::default())?
             }
@@ -1638,11 +1690,13 @@ pub async fn run_with_full(
         web_audience: false,
     };
     if let Some(password) = std::env::var_os("OPENFADER_SERVER_PASSWORD") {
-        remote.access.set_password(
-            password
-                .to_str()
-                .ok_or_else(|| anyhow::anyhow!("Server password is not valid Unicode"))?,
-        )?;
+        let password = password
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("Server password is not valid Unicode"))?;
+        // Setting it signs every device out.
+        if !remote.access.is_password(password) {
+            remote.access.set_password(password)?;
+        }
     }
     if let Some(port) = opts.app_port {
         enable_app_listener(

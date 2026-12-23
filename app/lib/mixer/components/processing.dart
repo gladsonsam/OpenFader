@@ -100,9 +100,16 @@ class MixerProcessingRack extends StatefulWidget {
   final MixerChannel channel;
   final MixerController controller;
   final bool demo;
-  static const fullMinHeight = AppDesign.touchTarget * 4;
+  static const fullMinHeight = AppDesign.touchTarget * 3;
+
+  /// Gate and compressor share one target.
   static double minimumHeight(Set<StripPreview> parts) =>
-      AppDesign.touchTarget * parts.length;
+      AppDesign.touchTarget *
+      (parts.length -
+          (parts.contains(StripPreview.gate) &&
+                  parts.contains(StripPreview.comp)
+              ? 1
+              : 0));
 
   /// Below this each part no longer has its own target: the whole rack opens
   /// the channel.
@@ -223,7 +230,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
             ? fixture[index] / 100
             : ((measured as num?)?.abs() ?? 0) / 30;
         return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
+          padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
           child: Row(
             children: [
               ExcludeSemantics(
@@ -239,7 +246,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
               const SizedBox(width: AppDesign.spaceXs),
               Expanded(
                 child: SizedBox(
-                  height: AppDesign.spaceSm,
+                  height: AppDesign.spaceMd,
                   // It moves all the time. Alone, it leaves the strip as it is.
                   child: RepaintBoundary(
                     child: CustomPaint(
@@ -258,7 +265,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
         );
       }
 
-      Widget meter(ChannelTab tab) {
+      Widget meterTarget(ChannelTab tab) {
         if (!available(tab)) return const SizedBox.shrink();
         final name = tab == ChannelTab.gate ? 'Gate' : 'Compressor';
         return Semantics(
@@ -269,7 +276,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => widget.onOpen(tab),
-              child: reduction(tab),
+              child: const SizedBox.expand(),
             ),
           ),
         );
@@ -344,6 +351,30 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
           ),
         );
       }
+      // The parts are drawn right next to each other. A target is taller than
+      // what it is for, and reaches over the edge of the EQ.
+      final withGain =
+          shows(StripPreview.gain) && (hasGain || widget.phantom != null);
+      final withEq = shows(StripPreview.eq);
+      final dynamics = [
+        for (final (part, tab) in const [
+          (StripPreview.gate, ChannelTab.gate),
+          (StripPreview.comp, ChannelTab.comp),
+        ])
+          if (shows(part)) tab,
+      ];
+      final gainHeight = !shows(StripPreview.gain)
+          ? 0.0
+          : dynamics.isEmpty && !withEq
+          ? box.maxHeight
+          : withEq
+          ? AppDesign.spaceXl + (widget.showGainValue ? AppDesign.spaceMd : 0)
+          : AppDesign.touchTarget;
+      final dynamicsHeight = dynamics.isEmpty
+          ? 0.0
+          : withEq
+          ? AppDesign.spaceLg * dynamics.length + AppDesign.spaceSm
+          : box.maxHeight - gainHeight;
       return Container(
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
@@ -354,102 +385,150 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
           borderRadius: AppDesign.radius,
           border: Border.all(color: palette.line),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Stack(
+          fit: StackFit.expand,
           children: [
-            if (shows(StripPreview.gain))
-              Expanded(
-                child: !hasGain && widget.phantom == null
-                    ? const SizedBox.shrink()
-                    : Semantics(
-                        label: '${channel.name} input',
-                        value: waiting
-                            ? 'Reading the preamp'
-                            : hasGain
-                            ? '$gain dB'
-                            : null,
-                        slider: hasGain,
-                        enabled: hasGain ? !waiting : null,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => widget.onOpen(ChannelTab.input),
-                          onHorizontalDragStart: !hasGain || waiting
-                              ? null
-                              : (_) => _gainDrag = gain.toDouble(),
-                          onHorizontalDragUpdate: !hasGain || waiting
-                              ? null
-                              : (d) {
-                                  final current = _gainDrag;
-                                  if (current == null) return;
-                                  final next =
-                                      (current +
-                                              d.delta.dx /
-                                                  box.maxWidth *
-                                                  (range.last - range.first))
-                                          .clamp(range.first, range.last);
-                                  if (widget.releaseGain) {
-                                    setState(() => _gainDrag = next);
-                                  } else {
-                                    _gainDrag = next;
-                                    widget.onGain(next);
-                                  }
-                                },
-                          onHorizontalDragEnd: (_) {
-                            final gain = _gainDrag;
-                            setState(() => _gainDrag = null);
-                            if (widget.releaseGain && gain != null) {
-                              widget.onGain(gain);
-                            }
-                          },
-                          onHorizontalDragCancel: () =>
-                              setState(() => _gainDrag = null),
-                          child: Padding(
-                            padding: const EdgeInsets.all(AppDesign.spaceXs),
-                            child: Tooltip(
-                              message: waiting ? 'Reading the preamp' : '',
-                              child: Opacity(
-                                opacity: waiting ? .4 : 1,
-                                child: CustomPaint(
-                                  painter: _GainPainter(
-                                    palette,
-                                    amount,
-                                    widget.phantom,
-                                    widget.phantomLabelSize,
-                                    value: widget.showGainValue && hasGain
-                                        ? '${gain.toStringAsFixed(1)} dB'
-                                        : null,
-                                  ),
-                                  child: const SizedBox.expand(),
-                                ),
-                              ),
-                            ),
+            if (withEq && available(ChannelTab.eq))
+              Positioned(
+                left: 0,
+                right: 0,
+                top: gainHeight,
+                bottom: dynamicsHeight,
+                child: MixerEqPreview(
+                  channel: channel,
+                  controller: widget.controller,
+                  compact: !widget.showGain,
+                  phantom: widget.phantom,
+                  phantomLabelSize: widget.phantomLabelSize,
+                  onOpen: () => widget.onOpen(ChannelTab.eq),
+                ),
+              ),
+            if (dynamics.isNotEmpty) ...[
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: dynamicsHeight,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: AppDesign.spaceXs,
+                  ),
+                  child: Column(
+                    children: [
+                      for (final tab in dynamics)
+                        Expanded(
+                          child: available(tab)
+                              ? reduction(tab)
+                              : const SizedBox.shrink(),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: math.max(AppDesign.touchTarget, dynamicsHeight),
+                child: Column(
+                  children: [
+                    for (final tab in dynamics)
+                      Expanded(child: meterTarget(tab)),
+                  ],
+                ),
+              ),
+            ],
+            if (withGain)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                height: math.max(AppDesign.touchTarget, gainHeight),
+                child: _gainTarget(
+                  box.maxWidth,
+                  hasGain ? range : null,
+                  gain,
+                  Align(
+                    alignment: Alignment.topCenter,
+                    child: SizedBox(
+                      height: gainHeight,
+                      width: double.infinity,
+                      child: Opacity(
+                        opacity: waiting ? .4 : 1,
+                        child: CustomPaint(
+                          painter: _GainPainter(
+                            palette,
+                            amount,
+                            widget.phantom,
+                            widget.phantomLabelSize,
+                            value: widget.showGainValue && hasGain
+                                ? '${gain.toStringAsFixed(1)} dB'
+                                : null,
                           ),
                         ),
                       ),
+                    ),
+                  ),
+                ),
               ),
-            if (shows(StripPreview.eq))
-              Expanded(
-                child: available(ChannelTab.eq)
-                    ? MixerEqPreview(
-                        channel: channel,
-                        controller: widget.controller,
-                        compact: !widget.showGain,
-                        phantom: widget.phantom,
-                        phantomLabelSize: widget.phantomLabelSize,
-                        onOpen: () => widget.onOpen(ChannelTab.eq),
-                      )
-                    : const SizedBox.shrink(),
-              ),
-            for (final (part, tab) in const [
-              (StripPreview.gate, ChannelTab.gate),
-              (StripPreview.comp, ChannelTab.comp),
-            ])
-              if (shows(part)) Expanded(child: meter(tab)),
           ],
         ),
       );
     },
   );
+
+  /// [range] is null when there is no gain to set.
+  Widget _gainTarget(
+    double width,
+    List<double>? range,
+    num? gain,
+    Widget child,
+  ) {
+    final waiting = widget.waiting;
+    final moves = range != null && gain != null && !waiting;
+    return Semantics(
+      label: '${widget.channel.name} input',
+      value: waiting
+          ? 'Reading the preamp'
+          : range != null
+          ? '$gain dB'
+          : null,
+      slider: range != null,
+      enabled: range != null ? !waiting : null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => widget.onOpen(ChannelTab.input),
+        onHorizontalDragStart: !moves
+            ? null
+            : (_) => _gainDrag = gain.toDouble(),
+        onHorizontalDragUpdate: !moves
+            ? null
+            : (d) {
+                final current = _gainDrag;
+                if (current == null) return;
+                final next =
+                    (current + d.delta.dx / width * (range.last - range.first))
+                        .clamp(range.first, range.last);
+                if (widget.releaseGain) {
+                  setState(() => _gainDrag = next);
+                } else {
+                  _gainDrag = next;
+                  widget.onGain(next);
+                }
+              },
+        onHorizontalDragEnd: (_) {
+          final gain = _gainDrag;
+          setState(() => _gainDrag = null);
+          if (widget.releaseGain && gain != null) widget.onGain(gain);
+        },
+        onHorizontalDragCancel: () => setState(() => _gainDrag = null),
+        child: Tooltip(
+          message: waiting ? 'Reading the preamp' : '',
+          child: child,
+        ),
+      ),
+    );
+  }
 }
 
 /// Shared EQ entry point. The compact variant gives phones the same access to
@@ -569,8 +648,7 @@ class _GainPainter extends CustomPainter {
   });
   @override
   void paint(Canvas c, Size s) {
-    mixerBox(c, Offset.zero & s, palette.panel, radius: 6);
-    const inset = AppDesign.spaceXs;
+    const inset = AppDesign.spaceSm, track = AppDesign.spaceSm;
     final label = phantom != null
         ? (TextPainter(
             text: TextSpan(
@@ -593,7 +671,7 @@ class _GainPainter extends CustomPainter {
       mixerText(
         c,
         reading,
-        const Offset(inset, AppDesign.spaceXs / 2),
+        const Offset(inset, AppDesign.spaceXs),
         AppDesign.caption,
         color: palette.text,
         weight: FontWeight.w600,
@@ -601,13 +679,16 @@ class _GainPainter extends CustomPainter {
     }
     // The track stays centred in what the value leaves.
     final top = reading == null ? 0.0 : AppDesign.caption + AppDesign.spaceXs;
-    final trackY = top + (s.height - top - 6) / 2;
+    final trackY = top + (s.height - top - track) / 2;
     if (label != null) {
       // Align the lettering's ink with the centre of the track.
       const labelOpticalLift = 1.0;
       label.paint(
         c,
-        Offset(labelX, trackY + 3 - label.height / 2 - labelOpticalLift),
+        Offset(
+          labelX,
+          trackY + track / 2 - label.height / 2 - labelOpticalLift,
+        ),
       );
       label.dispose();
     }
@@ -615,7 +696,7 @@ class _GainPainter extends CustomPainter {
     if (level == null || width < 3) return;
     mixerBox(
       c,
-      Rect.fromLTWH(inset, trackY, width, 6),
+      Rect.fromLTWH(inset, trackY, width, track),
       palette.control,
       radius: 3,
       border: palette.lineCtl,
@@ -623,13 +704,13 @@ class _GainPainter extends CustomPainter {
     final travel = math.max(0.0, width - 5);
     mixerBox(
       c,
-      Rect.fromLTWH(inset, trackY + 1, travel * level, 4),
+      Rect.fromLTWH(inset, trackY + 1, travel * level, track - 2),
       palette.meterCover,
       radius: 2,
     );
     mixerBox(
       c,
-      Rect.fromLTWH(inset + travel * level, trackY, 3, 6),
+      Rect.fromLTWH(inset + travel * level, trackY, 3, track),
       palette.textSecondary,
       radius: 1,
     );
