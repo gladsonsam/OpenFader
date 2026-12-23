@@ -521,7 +521,7 @@ class _U4EqGraphState extends State<U4EqGraph> {
             container: true,
             label: 'EQ graph',
             hint:
-                'Drag a band to change frequency and gain. Pinch to change bandwidth.',
+                'Drag a band, or set the same values in the controls beside it.',
             child: Container(
                 height: widget.framed ? widget.height : null,
                 padding: const EdgeInsets.fromLTRB(_padL, _padT, _padR, _padB),
