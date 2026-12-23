@@ -747,8 +747,7 @@ class _NameEditorState extends State<_NameEditor> {
         .where((c) => c.value == widget.store.colorForChannel(target))
         .firstOrNull;
     final assignments = widget.store.assignmentsForChannel(target);
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      ConsoleSections(children: [
+    final name = [
       if (_followed)
         ConsolePreferenceRow(
             label: 'Follow source name',
@@ -818,6 +817,8 @@ class _NameEditorState extends State<_NameEditor> {
               onPressed: _canRename ? _rename : null),
         ],
       ]),
+    ];
+    final rows = [
       if (colorChoices.isNotEmpty && widget.store.canChange(target, 'color'))
         _option('Color', Icons.palette_outlined,
             () => _appearance(false),
@@ -848,7 +849,12 @@ class _NameEditorState extends State<_NameEditor> {
         }, navigates: false),
       if (_moreRows().isNotEmpty)
         _option('More', Icons.more_horiz, () => _go(_ChannelPage.more)),
-      ]),
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (name.isNotEmpty) ConsoleSections(children: name),
+      if (name.isNotEmpty && rows.isNotEmpty)
+        const SizedBox(height: AppDesign.spaceMd),
+      if (rows.isNotEmpty) ConsoleSections(children: rows),
       // Below the rows, so that none of them moves.
       if (_nameError ?? nameUnavailable case final error?)
         Padding(
