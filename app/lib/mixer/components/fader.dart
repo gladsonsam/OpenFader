@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import '../../core/haptics.dart';
+import '../../core/steps.dart';
 import '../../ui/console.dart';
 
 import 'dart:math' as math;
@@ -403,13 +404,13 @@ class _MixerFaderState extends State<MixerFader> {
       String? adjacent(bool up) {
         if (!level.isFinite) return null;
         if (native != null) return up ? native.higher : native.lower;
-        return '${fmtDb(MixerFaderScale.toEngine(position + (up ? .01 : -.01)))} dB';
+        return '${fmtDb(MixerFaderScale.toEngine(stepped(position, up ? .01 : -.01)))} dB';
       }
 
       void adjust(bool up) {
         if (native == null) {
           widget.onSelect();
-          widget.onPosition(position + (up ? .01 : -.01));
+          widget.onPosition(stepped(position, up ? .01 : -.01));
         } else if (_contacts.isEmpty) {
           native.adjust(up);
         }
