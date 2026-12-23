@@ -1,7 +1,7 @@
 // Meter bridge: read-only ladders.
 // Unavailable ladders render dark because levels come only from the live engine.
 // Freshness comes from the single shell-owned 80 ms loop; this page sends
-// spectrum_target for the visible strip while visible and clears it on dispose.
+// nothing to the mixer.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -88,8 +88,6 @@ abstract class MetersStore extends ChangeNotifier {
   ValueListenable<OutputMeterVm> outputMeterFor(String target);
 
   Future<void> pollMeters();
-
-  void setSpectrumTarget(int? ch);
 }
 
 class U4MetersPage extends StatefulWidget {
@@ -111,50 +109,6 @@ class U4MetersPage extends StatefulWidget {
 }
 
 class _U4MetersPageState extends State<U4MetersPage> {
-  int? _target;
-
-  @override
-  void didUpdateWidget(covariant U4MetersPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.store != widget.store) {
-      oldWidget.store.removeListener(_retarget);
-      oldWidget.store.setSpectrumTarget(null);
-      _target = null;
-      widget.store.addListener(_retarget);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _retarget();
-      });
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    widget.store.addListener(_retarget);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _retarget());
-  }
-
-  /// Analyser follows the first visible ladder.
-  void _retarget() {
-    final first = widget.store.groups
-        .where((g) => g.ladders.isNotEmpty)
-        .firstOrNull
-        ?.ladders
-        .first
-        .ch;
-    if (first != _target) {
-      _target = first;
-      widget.store.setSpectrumTarget(first);
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.store.removeListener(_retarget);
-    widget.store.setSpectrumTarget(null);
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);

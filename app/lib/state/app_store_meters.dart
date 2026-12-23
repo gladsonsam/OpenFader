@@ -347,17 +347,6 @@ mixin _AppStoreMeters on _AppStoreContext {
     _clearAudioSpectrumPeaks();
   }
 
-  @override
-  void setSpectrumTarget(int? ch) {
-    if (!mixerProviderPolicy(engine.driver).meterSpectrumTarget) return;
-    // Meter and EQ pages can overlap during a route transition. A retiring
-    // meter page must not release the new EQ page's subscription.
-    if (ch == null && _channelSpectrumOwner != null) return;
-    _forgetSpectrumTarget();
-    _resetSpectrumTarget();
-    _followSpectrum(ch);
-  }
-
   /// The app moves the analyzer along with the open page by itself. The
   /// request number keeps a failure out of the notices about user changes.
   void _followSpectrum(int? ch) => _send(Cmds.spectrumTarget(
