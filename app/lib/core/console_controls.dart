@@ -68,6 +68,10 @@ abstract class ConsoleControlsStore extends ChangeNotifier {
   bool get loading;
   String? get unavailableReason;
   String? get receipt;
+
+  /// The value of each control, by path, that waits for the mixer's answer. It
+  /// shows as it was chosen and cannot be changed until then.
+  Map<String, Object?> get sent;
   void open(String path);
   void refresh();
   Future<String?> write(ConsoleControlItem captured, Object? value);
