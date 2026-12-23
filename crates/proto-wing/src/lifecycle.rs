@@ -104,6 +104,18 @@ impl WingDriver {
         *self.last_control.lock().unwrap() = Some(Instant::now());
         Ok(value)
     }
+    /// Whether the mixer still answers, whatever else is being read.
+    pub async fn check_control_health(&self) -> anyhow::Result<()> {
+        let session = self.session()?;
+        let main = crate::mapping::mapping(openfader_core::StripId(64), "fader")?;
+        let reply = session
+            .query_health(&main.path, crate::QUERY_TIMEOUT, crate::shared_reads::is_value)
+            .await?;
+        self.ensure_current(&session)?;
+        main.decode(&reply)?;
+        *self.last_control.lock().unwrap() = Some(Instant::now());
+        Ok(())
+    }
     pub fn session_identity(&self) -> Option<openfader_core::MixerIdentity> {
         let link = self.link.read().unwrap();
         link.as_ref().map(|link| openfader_core::MixerIdentity {
@@ -128,7 +140,7 @@ impl WingDriver {
     pub async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> {
         let reply = self
             .session()?
-            .query_timeout("/?", Duration::from_secs(1))
+            .query_health("/?", Duration::from_secs(1), |_| true)
             .await?;
         let [OscType::String(raw)] = reply.args.as_slice() else {
             anyhow::bail!("WING: invalid identity response")

@@ -2196,9 +2196,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           padding: const EdgeInsets.all(24),
           child: Text(
             'Scenes and shows are unavailable while local access limits are active. Bulk recalls can change restricted controls.',
-            style: TextStyle(
+            style: AppDesign.text(
               color: ConsolePalette.of(context).text,
-              fontSize: AppDesign.sectionTitle,
+              size: AppDesign.sectionTitle,
             ),
           ),
         ),
@@ -2530,12 +2530,12 @@ class _EngineTagBanner extends StatelessWidget {
         children: [
           Text(
             isReal ? 'ENGINE: embedded openfader-engine (real)' : 'ENGINE: FAKE sim fallback - native lib missing, desk impossible',
-            style: TextStyle(
+            style: AppDesign.text(
               color: isReal
                   ? ConsolePalette.of(context).onSuccessContainer
                   : ConsolePalette.of(context).onErrorContainer,
-              fontSize: AppDesign.smallLabel,
-              fontWeight: FontWeight.w700,
+              size: AppDesign.smallLabel,
+              weight: FontWeight.w700,
             ),
           ),
           if (err != null && err.isNotEmpty)
@@ -2543,9 +2543,9 @@ class _EngineTagBanner extends StatelessWidget {
               padding: const EdgeInsets.only(top: 2),
               child: Text(
                 'FFI: $err',
-                style: TextStyle(
+                style: AppDesign.text(
                   color: ConsolePalette.of(context).onErrorContainer,
-                  fontSize: AppDesign.minorText,
+                  size: AppDesign.minorText,
                 ),
               ),
             ),

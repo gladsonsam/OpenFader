@@ -17,9 +17,9 @@ class DebugDiagnostics extends StatelessWidget {
   Widget build(BuildContext context) {
     final data = snapshot;
     final palette = ConsolePalette.of(context);
-    final style = TextStyle(
-      fontFamily: 'monospace',
-      fontSize: AppDesign.minorText,
+    final style = AppDesign.text(
+      family: 'monospace',
+      size: AppDesign.minorText,
       height: 1.45,
       color: palette.text,
     );

@@ -144,6 +144,9 @@ impl Engine {
             if self.active_driver() != driver || self.reads_suspended.load(Ordering::Acquire) {
                 continue;
             }
+            if self.earlier_step(update.strip.0, &update.param, &update.value) {
+                continue;
+            }
             self.apply_received_inner(
                 update.strip.0,
                 &update.param,

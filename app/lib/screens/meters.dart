@@ -798,10 +798,10 @@ class _CollapsedGroup extends StatelessWidget {
           children: [
             Text(
               group.title,
-              style: TextStyle(
-                fontFamily: AppDesign.font,
-                fontSize: AppDesign.caption,
-                fontWeight: FontWeight.w600,
+              style: AppDesign.text(
+                family: AppDesign.font,
+                size: AppDesign.caption,
+                weight: FontWeight.w600,
                 color: palette.mutedText,
               ),
             ),
@@ -811,9 +811,9 @@ class _CollapsedGroup extends StatelessWidget {
                 reason,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: AppDesign.font,
-                  fontSize: AppDesign.minorText,
+                style: AppDesign.text(
+                  family: AppDesign.font,
+                  size: AppDesign.minorText,
                   color: palette.textSubtle,
                 ),
               ),
@@ -866,9 +866,9 @@ class _Ladder extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: AppDesign.font,
-              fontSize: width < 49 ? AppDesign.minorText : AppDesign.caption,
+            style: AppDesign.text(
+              family: AppDesign.font,
+              size: width < 49 ? AppDesign.minorText : AppDesign.caption,
               color: palette.text,
             ),
           ),
@@ -877,9 +877,9 @@ class _Ladder extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
-            style: TextStyle(
-              fontFamily: AppDesign.font,
-              fontSize: AppDesign.minorText,
+            style: AppDesign.text(
+              family: AppDesign.font,
+              size: AppDesign.minorText,
               color: palette.mutedText,
             ),
           ),

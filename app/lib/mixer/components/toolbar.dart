@@ -1009,7 +1009,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
               vertical: _error == null ? AppDesign.spaceSm : 0,
               horizontal: AppDesign.spaceXs,
             ),
-            errorStyle: const TextStyle(fontSize: AppDesign.caption, height: 1),
+            errorStyle: AppDesign.text(size: AppDesign.caption, height: 1),
             hintText: text,
             errorText: _error,
           ),

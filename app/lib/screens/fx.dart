@@ -480,8 +480,8 @@ class _FxCard extends StatelessWidget {
                       title == type ? '' : title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: AppDesign.minorText,
+                      style: AppDesign.text(
+                        size: AppDesign.minorText,
                         color: palette.mutedText,
                       ),
                     ),
@@ -519,8 +519,8 @@ class _FxCard extends StatelessWidget {
                   control!.valueLabel ?? 'Unavailable',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: AppDesign.minorText,
+                  style: AppDesign.text(
+                    size: AppDesign.minorText,
                     color: palette.mutedText,
                   ),
                 ),
@@ -553,9 +553,9 @@ class _RackTitle extends StatelessWidget {
               child: Text(text,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      height: 1.12, fontSize: size,
-                      fontWeight: FontWeight.w700, color: color))));
+                  style: AppDesign.text(
+                      height: 1.12, size: size,
+                      weight: FontWeight.w700, color: color))));
     });
   }
 }
@@ -978,9 +978,9 @@ class _LegacyFxDetail extends StatelessWidget {
                 child: store.typeOptions.isEmpty
                     ? Text(
                         store.typeLabel(slot.type),
-                        style: TextStyle(
-                          fontSize: AppDesign.sectionTitle,
-                          fontWeight: FontWeight.w600,
+                        style: AppDesign.text(
+                          size: AppDesign.sectionTitle,
+                          weight: FontWeight.w600,
                           color: palette.text,
                         ),
                       )
@@ -1043,8 +1043,8 @@ class _LegacyFxDetail extends StatelessWidget {
                   owners,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: AppDesign.minorText,
+                  style: AppDesign.text(
+                    size: AppDesign.minorText,
                     color: palette.mutedText,
                   ),
                 ),
@@ -1347,8 +1347,8 @@ class _FxRotaryState extends State<_FxRotary> {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: AppDesign.caption,
+                style: AppDesign.text(
+                  size: AppDesign.caption,
                   color: palette.mutedText,
                 ),
               ),
@@ -1358,9 +1358,9 @@ class _FxRotaryState extends State<_FxRotary> {
                 textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: AppDesign.smallLabel,
-                  fontWeight: FontWeight.w600,
+                style: AppDesign.text(
+                  size: AppDesign.smallLabel,
+                  weight: FontWeight.w600,
                   color: palette.text,
                 ),
               ),

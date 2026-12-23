@@ -258,7 +258,7 @@ impl XAirDriver {
         // A health sample is disposable. Leave room for independent checks
         // on successive ticks without changing the ordinary read deadline.
         let reply = session
-            .query_timeout(addrs::MAIN_FADER, std::time::Duration::from_secs(1))
+            .query_health(addrs::MAIN_FADER, std::time::Duration::from_secs(1), |_| true)
             .await?;
         anyhow::ensure!(current(), "Control session changed");
         osc::fader_value(&reply).map(|_| ())
@@ -277,7 +277,7 @@ impl XAirDriver {
         let session = self.health_session.lock().unwrap().1.upgrade();
         let reply = session
             .ok_or_else(|| anyhow::anyhow!("Control session changed"))?
-            .query_timeout(addrs::INFO, std::time::Duration::from_secs(1))
+            .query_health(addrs::INFO, std::time::Duration::from_secs(1), |_| true)
             .await?;
         let mut strings = osc::string_args(&reply).into_iter().skip(2);
         Ok(openfader_core::MixerIdentity {
