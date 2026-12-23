@@ -58,31 +58,18 @@ class MonitorChannelsButton extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
     builder: (context, _) {
-      final locked = controller.store.accessLocked;
       final some = controller.monitorOptions.any((option) => !option.shown);
-      final p = ConsolePalette.of(context);
       return ConsoleIconButton(
-        label: locked ? '$_label. $_reason' : _label,
+        label: 'Choose channels',
         filled: true,
         selected: some,
-        onPressed: () => locked
-            ? showConsoleNotice(
-                context,
-                const ConsoleNotice(_reason, icon: Icons.lock),
-              )
-            : showMonitorChannels(context, controller),
-        child: Opacity(
-          opacity: locked ? p.dimmed(.4) : 1,
-          child: Icon(
-            some ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-            size: AppDesign.iconSize,
-            color: locked ? p.disabledText : p.mutedText,
-          ),
+        onPressed: () => showMonitorChannels(context, controller),
+        child: Icon(
+          some ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+          size: AppDesign.iconSize,
+          color: ConsolePalette.of(context).mutedText,
         ),
       );
     },
   );
-
-  static const _label = 'Choose channels';
-  static const _reason = 'The limits of this device are locked.';
 }

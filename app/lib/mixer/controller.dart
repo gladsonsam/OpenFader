@@ -154,7 +154,9 @@ class MixerController extends ChangeNotifier {
       );
 
   MixerChannel? get monitorSelection {
-    if (_monitorKey == 'master') return masterFor(personalMix: true);
+    if (_monitorKey == 'master' && personalMaster) {
+      return masterFor(personalMix: true);
+    }
     final roster = _monitorSources;
     final source =
         roster.where((s) => s.key == _monitorKey).firstOrNull ??
@@ -715,6 +717,7 @@ class MixerController extends ChangeNotifier {
     final strips = store.assignmentStrips
         .where(store.isMixerStripVisible)
         .where((s) => store.accessTargetAllowed(s.key))
+        .where((s) => store.faderLockedReason(s.ch) == null)
         .toList();
     final ids = strips.map((s) => s.ch).toSet();
     return strips.where((s) {
@@ -724,16 +727,18 @@ class MixerController extends ChangeNotifier {
   }
 
   /// Whether a channel of the own mix has a pan. All strips then keep its row.
-  bool get personalPan => personalChannels.any(
-    (ch) =>
-        ch.channel != null &&
-        store.controlReadyNote(ch.channel!).value & 4 != 0,
+  bool get personalPan => _monitorSources.any(
+    (s) => store.controlReadyNote(s.ch).value & 4 != 0,
   );
+
+  /// Whether a musician may move the level of the mix itself.
+  bool get personalMaster => store.faderLockedReason(-1) == null;
 
   List<MixerChannel> get personalChannels {
     final visible = _monitorSources;
     final key =
-        _monitorKey == 'master' || visible.any((s) => s.key == _monitorKey)
+        _monitorKey == 'master' && personalMaster ||
+            visible.any((s) => s.key == _monitorKey)
         ? _monitorKey
         : visible.firstOrNull?.key;
     return [

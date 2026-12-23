@@ -780,7 +780,9 @@ class _MixerPageState extends State<MixerPage> {
               }
               final spillId = controller.spill?.group.id;
               final shownPage = controller.selectionKey;
-              final layoutChanged = _shownPage != shownPage;
+              // A musician has the same channels on every page.
+              final layoutChanged =
+                  !widget.personalMix && _shownPage != shownPage;
               if (layoutChanged || _spillId != spillId) {
                 if (_spillId == null && spillId != null) {
                   _beforeSpillOffset = _scroll.hasClients ? _scroll.offset : 0;
@@ -907,6 +909,8 @@ class _MixerPageState extends State<MixerPage> {
               // A page can be without the main strip, and then has only its
               // pieces.
               final bare = arrangement?.main == false;
+              final hasMain =
+                  !bare && (!widget.personalMix || controller.personalMaster);
               final pinned = pinCount == 0 || layout.pins.isEmpty || bare
                   ? const <MixerChannel>[]
                   : widget.personalMix
@@ -1413,7 +1417,7 @@ class _MixerPageState extends State<MixerPage> {
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.stretch,
                                             children: [
-                                              if (layout.masterLeft && !bare)
+                                              if (layout.masterLeft && hasMain)
                                                 master(),
                                               for (final ch in pinned)
                                                 SizedBox(
@@ -1461,7 +1465,7 @@ class _MixerPageState extends State<MixerPage> {
                                                     ? emptyState()
                                                     : list(),
                                               ),
-                                              if (!layout.masterLeft && !bare)
+                                              if (!layout.masterLeft && hasMain)
                                                 master(),
                                             ],
                                           ),

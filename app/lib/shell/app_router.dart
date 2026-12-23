@@ -1835,7 +1835,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         setState(_personalMix.leave);
                       },
                       readout: _monitorReadout(),
-                      tools: [MonitorChannelsButton(_mixer)],
+                      tools: [
+                        if (!store.accessLocked) MonitorChannelsButton(_mixer),
+                      ],
                       child: MixerPage(
                         controller: _mixer,
                         embedded: true,
