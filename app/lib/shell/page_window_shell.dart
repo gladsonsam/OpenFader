@@ -261,25 +261,21 @@ class _PageWindowShellState extends State<PageWindowShell>
     );
   }
 
-  Widget _toolbar({bool side = false}) => Stack(
-    children: [
-      ListenableBuilder(
-        listenable: Listenable.merge([_mixer, _fx]),
-        builder: (context, _) => MixerToolbar(
-          controller: _mixer,
-          side: side,
-          compact:
-              MediaQuery.sizeOf(context).width <
-              AppDesign.compactToolbarBreakpoint,
-          actions: _actions(context),
-          onHome: () => _ask(null),
-          homeLabel: 'Main window',
-        ),
+  Widget _toolbar({bool side = false}) => ConsoleBarCover(
+    cover: SceneRecallBar(store: _scenes, showSuccess: false),
+    child: ListenableBuilder(
+      listenable: Listenable.merge([_mixer, _fx]),
+      builder: (context, _) => MixerToolbar(
+        controller: _mixer,
+        side: side,
+        compact:
+            MediaQuery.sizeOf(context).width <
+            AppDesign.compactToolbarBreakpoint,
+        actions: _actions(context),
+        onHome: () => _ask(null),
+        homeLabel: 'Main window',
       ),
-      Positioned.fill(
-        child: SceneRecallBar(store: _scenes, showSuccess: false),
-      ),
-    ],
+    ),
   );
 
   @override

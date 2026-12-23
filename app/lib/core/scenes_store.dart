@@ -85,9 +85,15 @@ abstract class ScenesStore extends ChangeNotifier
   String? get previousScene => null;
   bool get canDeleteEmptyShow => false;
   bool get busy;
-  String? get status;
   String? get libraryDescription => online ? null : 'Read only';
   bool get showLibraryActions => online;
+
+  /// Whether the full recall and what belongs to it are there. As
+  /// [showLibraryActions], they stay while they cannot be used for a moment.
+  bool get showRecall => canRecall;
+
+  /// Why nothing can be changed or recalled for the moment.
+  String? get heldReason => null;
   bool get canBrowseShows => online && !busy && shows.isNotEmpty;
   String? get show; // active show for capture/recall, null = numbered only
   bool get online;

@@ -478,7 +478,6 @@ class _EqTabState extends State<_EqTab> {
           first: band.band == _eq.bands.first.band,
           last: band.band == _eq.bands.last.band);
       return Row(
-          mainAxisSize: MainAxisSize.min,
           spacing: AppDesign.spaceSm,
           children: [
             if (glyph != null) EqShapeGlyph(glyph),
@@ -495,9 +494,9 @@ class _EqTabState extends State<_EqTab> {
             semanticLabel: 'Band ${band.band} shape, '
                 '${shown == null ? '–' : eqShapeName(shown.label)}',
             unavailableReason: 'Shape is read only on this mixer',
-            glyph: Row(mainAxisSize: MainAxisSize.min, children: [
-              Flexible(child: shown == null ? const Text('–') : face(shown)),
-              const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
+            glyph: Row(spacing: AppDesign.spaceSm, children: [
+              Expanded(child: shown == null ? const Text('–') : face(shown)),
+              const ConsoleSelectArrow(),
             ]),
             onPressed: value == null || !store.supports(leaf)
                 ? null

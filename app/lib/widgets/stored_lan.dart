@@ -82,8 +82,6 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
     setState(() {
       _busy = true;
       _reading = false;
-      _snapshot = null;
-      _review = null;
       if (apply) _recovery = _reconnect(desired);
     });
     try {
@@ -102,7 +100,13 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
     } catch (_) {
       _message = 'Write unconfirmed. Check the mixer before retrying.';
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _snapshot = null;
+          _review = null;
+        });
+      }
     }
   }
 
@@ -131,7 +135,9 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
     listenable: widget.store,
     builder: (context, _) {
       final snapshot = _snapshot;
-      final current = snapshot != null && widget.store.lanIsCurrent(snapshot);
+      // What was there stays, dimmed, until the mixer has answered.
+      final current =
+          snapshot != null && (_busy || widget.store.lanIsCurrent(snapshot));
       final review = _review;
       final apply = _apply;
       final values = current ? review ?? _values(snapshot) : null;
@@ -144,13 +150,9 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
           title: review == null ? 'Stored LAN' : 'Review LAN settings',
           content: SizedBox(
             width: 400,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: AppDesign.spaceMd,
-              children: [
-                if (_busy)
-                  LinearProgressIndicator(color: palette.accent)
+            child: _Held(busy: _busy, children: [
+                if (snapshot == null && _busy)
+                  const SizedBox.shrink()
                 else if (!current) ...[
                   Text(
                     _message ??
@@ -175,8 +177,7 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
                       ),
                     ),
                 ],
-              ],
-            ),
+              ]),
           ),
           actions: [
             ConsoleButton(label: current && review != null ? 'Back' : 'Close', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: _busy && !_reading
@@ -193,12 +194,18 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
                     }),
             if (!_busy && !current && widget.store.lanUnavailable == null)
               ConsoleButton(label: 'Read again', onPressed: _read)
-            else if (current && snapshot.editable)
-              if (review == null)
+            else if (_busy || current && snapshot.editable)
+              if (snapshot == null)
+                const ConsoleButton(
+                  label: 'Review',
+                  variant: ConsoleButtonVariant.primary,
+                  onPressed: null,
+                )
+              else if (review == null)
                 ConsoleButton(
                   label: 'Review',
                   variant: ConsoleButtonVariant.primary,
-                  onPressed: error != null || (!changed && !snapshot.canApply)
+                  onPressed: _busy || error != null || (!changed && !snapshot.canApply)
                       ? null
                       : () {
                           dropFieldFocus(context);
@@ -211,7 +218,7 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
                       ? (changed ? 'Store & apply' : 'Apply')
                       : 'Store',
                   variant: apply ? ConsoleButtonVariant.destructive : ConsoleButtonVariant.primary,
-                  onPressed: error != null || (!changed && !apply)
+                  onPressed: _busy || error != null || (!changed && !apply)
                       ? null
                       : () => _save(snapshot, review, apply),
                 ),
@@ -335,4 +342,42 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
         const Text('Stores the settings. They are not applied from here.'),
     ];
   }
+}
+
+/// The settings in a place of a steady height, with the progress over them.
+class _Held extends StatelessWidget {
+  final bool busy;
+  final List<Widget> children;
+  const _Held({required this.busy, required this.children});
+
+  // The line of the connection, the mode and three fields.
+  static const _height = AppDesign.controlHeight * 5 + AppDesign.spaceMd * 4;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      ConsoleBusyBar(busy: busy),
+      const SizedBox(height: AppDesign.spaceMd),
+      ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: _height),
+        child: ExcludeFocus(
+          excluding: busy,
+          child: IgnorePointer(
+            ignoring: busy,
+            child: Opacity(
+              opacity: busy ? 0.5 : 1,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: AppDesign.spaceMd,
+                children: children,
+              ),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
 }

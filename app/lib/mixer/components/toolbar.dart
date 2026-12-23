@@ -132,6 +132,11 @@ class MixerToolbar extends StatelessWidget {
           // The keys while channels are chosen need two rows here.
           if (controller.choice.active && _items(context).length < 2)
             pair(const _NoKey(), const _NoKey()),
+          ConsoleBarCover.over(context, corners: ConsoleSections.corners, Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceXs,
+            children: [
           // The open page opens the others, the value in use can be typed.
           if (page != null) ConsoleSections(children: [still(page)]),
           ConsoleSections(
@@ -182,6 +187,8 @@ class MixerToolbar extends StatelessWidget {
               ),
             ],
           ),
+            ],
+          )),
         ],
       ),
     );
@@ -324,7 +331,7 @@ class MixerToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (status case final status?) {
-      if (side) return ConsoleNoticeSlot(child: _sideStatus(context, status));
+      if (side) return ConsoleNoticeSlot(covers: false, child: _sideStatus(context, status));
       return MixerStatusBar(
         source: status,
         compact: compact,
@@ -503,7 +510,7 @@ class MixerToolbar extends StatelessWidget {
                   ));
       },
     );
-    if (side) return ConsoleNoticeSlot(child: _side(context));
+    if (side) return ConsoleNoticeSlot(covers: false, child: _side(context));
     final leave = _leaveGain();
     return MixerBarFrame(
       compact: compact,
@@ -889,8 +896,7 @@ class MixerBarFrame extends StatelessWidget {
     final gap = SizedBox(
       width: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
     );
-    return ConsoleNoticeSlot(
-      child: ConsoleControlBar(
+    return ConsoleControlBar(
         verticalPadding: AppDesign.toolbarVerticalPadding,
         minHeight: compact
             ? AppDesign.toolbarCompactHeight
@@ -903,6 +909,12 @@ class MixerBarFrame extends StatelessWidget {
         ),
         child: Row(
           children: [
+            // A notice leaves the keys free, as Tools leads to other pages.
+            Expanded(
+              child: ConsoleNoticeSlot(
+                corners: AppDesign.radius,
+                child: Row(
+                  children: [
             _BrandButton(onHome: onHome, label: homeLabel),
             gap,
             Expanded(
@@ -928,10 +940,13 @@ class MixerBarFrame extends StatelessWidget {
                       ),
               ),
             ),
+                  ],
+                ),
+              ),
+            ),
             for (final action in actions) ...[gap, action],
           ],
         ),
-      ),
     );
   }
 }

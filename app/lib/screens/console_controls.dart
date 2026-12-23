@@ -388,9 +388,14 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                   ),
                 ),
               ConsoleBusyBar(busy: store.loading),
-              if (first && (store.receipt ?? store.unavailableReason) != null)
-                const SizedBox(height: AppDesign.spaceMd),
-              if (!first || (store.receipt ?? store.unavailableReason) != null)
+              // The first page has no line for them, so the list never moves.
+              if (first)
+                ConsoleFeedback(
+                  message:
+                      store.receipt ??
+                      (items.isEmpty ? null : store.unavailableReason),
+                )
+              else
                 status,
               Expanded(
                 child: items.isEmpty && !store.loading
@@ -400,9 +405,11 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                           spacing: AppDesign.spaceMd,
                           children: [
                             // Otherwise the line above says why.
-                            if (store.unavailableReason == null)
+                            if (first || store.unavailableReason == null)
                               Text(
-                                'No controls are available here.',
+                                store.unavailableReason ??
+                                    'No controls are available here.',
+                                textAlign: TextAlign.center,
                                 style: AppDesign.type(
                                   AppDesign.body,
                                   color: palette.mutedText,

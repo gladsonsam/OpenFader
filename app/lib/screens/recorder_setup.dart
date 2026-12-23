@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../ui/console.dart';
 import 'recorder.dart';
-import 'recorder_header.dart';
 import 'recorder_inputs.dart';
 import 'recorder_monitor.dart';
 
@@ -503,11 +502,13 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
               ),
             ),
             for (final device in devices) _deviceRow(context, device),
+            ConsoleFeedback(message: store.error),
+            ConsoleFeedback(
+              message: s['device_scan_error']?.toString(),
+              problem: true,
+            ),
           ],
         ),
-        if (store.error != null) ConsoleFeedback(message: store.error),
-        if (s['device_scan_error'] != null)
-          RecorderSurface(child: RecorderNotice('${s['device_scan_error']}')),
         ConsoleGroup(
           title: 'Disk space',
           note: free == null
