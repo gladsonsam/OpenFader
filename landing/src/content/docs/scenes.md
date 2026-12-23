@@ -2,7 +2,7 @@
 title: Scenes
 group: Mixer
 order: 9
-description: Saving and recalling scenes.
+description: Saving and recalling scenes, and preparing a show at home.
 ---
 
 Open **Tools**, then **Scenes**. There are up to three lists:
@@ -10,6 +10,8 @@ Open **Tools**, then **Scenes**. There are up to three lists:
 - **Shows:** named sets of scenes, stored on this device.
 - **Local snapshots:** numbered saves of the whole mix, stored on this device.
 - **Mixer snapshots:** the scenes stored on the mixer itself, if OpenFader can read them.
+
+Where your mixer allows it, **Prepared at home** is here too. See [Preparing a show](#preparing-a-show).
 
 On a phone, tap **Shows** or **Local snapshots** at the top to change the list.
 
@@ -42,7 +44,11 @@ Tap **Protected channels** under **Fade** and choose channels and mixes, such as
 
 Tap **Save snapshot** to save the mix in the next free number, from 001 to 999. Tap a snapshot to recall it. The dots beside it have **Selective recall…**, **Rename** and **Delete**. **Delete all** removes every local snapshot, after asking.
 
-**Selective recall…** lets you choose what comes back.
+### Selective recall
+
+1. Tap the dots beside a scene or snapshot, then **Selective recall…**.
+2. Choose the inputs and what comes back for them.
+3. Check the list of changes, then recall.
 
 ## Fade
 
@@ -55,6 +61,38 @@ What you can do here depends on the mixer. Tap **Show snapshots** to read the li
 - **X Air:** 64 slots. **Recall scope** chooses which parts come back.
 - **DL32S:** the stored show. **Recall Default** resets the mixer. **Save show file** copies the show to this device, and **Open show file** opens one to look at.
 - **X32 and M32:** scenes, snippets, cues and presets. **Files** exports and imports them as OpenFader files. These are not the files the desk saves to a USB stick.
+
+## Preparing a show
+
+Set up names, levels and processing at home, then put them on your mixer at the venue.
+
+### At home
+
+1. On the Connections screen, tap **Prepare a show** under **Without a mixer**.
+2. Choose your mixer. The menu lists the models this works for.
+3. If a show for this model exists, tap **Continue**, or **Start over** to delete it and begin again.
+4. Set up the mixer as usual.
+
+OpenFader saves the show on this device by itself. There is one for each model.
+
+To begin with the settings of a real mixer, connect to it first. Then open **Tools**, **Scenes**, **Prepared shows** and tap **Save a copy** under **Copy from this mixer**.
+
+### At the mixer
+
+1. Connect to the mixer.
+2. Open **Tools**, **Scenes**, then tap **Prepared shows**.
+3. Tap the show. OpenFader compares it with the mixer. Nothing is sent yet.
+4. Under **What**, **Channels** and **Effects**, choose what to send. **Names, colors and icons** and **Channel EQ and dynamics** are chosen at first.
+5. Tap **Put on mixer** and confirm.
+
+What gets louder is sent last. Faders and mutes work meanwhile and stay as you set them. **Stop** ends it after what is on its way.
+
+- For a show that began as a copy from a mixer, **Send** chooses between **My changes** and **Everything**.
+- Phantom power and routing are never sent.
+- [Protected channels](#channels-a-recall-leaves-alone) of the open show are left out, unless you choose them under **Protected**.
+- **Undo** under **Prepared at home** takes it back. What was changed on the mixer since then stays. **Undo** is gone after a scene recall or when the mixer disconnects.
+- To delete a show, tap the dots beside it, then **Delete**.
+- Prepared shows are not part of **Export backup**.
 
 ## Scene and preset files
 
