@@ -753,14 +753,21 @@ class EngineState {
   List<Strip> strips = [];
   List<GuardedProcessorTargets>? guardedProcessorTargets;
   List<double> meters = [];
-  List<String> outputMeterTargets = const [];
+  List<String> get outputMeterTargets => _outputMeterTargets;
+  List<String> _outputMeterTargets = const [];
+  Set<String> _outputMeterTargetSet = const {};
+  set outputMeterTargets(List<String> targets) {
+    _outputMeterTargets = targets;
+    _outputMeterTargetSet = targets.toSet();
+  }
+
   final _outputTelemetry = OutputMeterTelemetry();
 
   /// Scalar strip levels for one shell poll, in the current topology order.
   /// Resolve membership once and use the known flat-meter indices rather than
   /// scanning the topology and allocating a mono OutputMeterVm for every strip.
   List<double> stripMeterPeaks() {
-    final targets = outputMeterTargets.toSet();
+    final targets = _outputMeterTargetSet;
     final now = connected && targets.isNotEmpty ? DateTime.now() : null;
     final peaks = List<double>.filled(strips.length, double.nan);
     for (var i = 0; i < strips.length; i++) {
@@ -782,7 +789,7 @@ class EngineState {
 
   OutputMeterVm outputMeter(String target) {
     if (!connected) return const OutputMeterVm();
-    if (outputMeterTargets.contains(target)) {
+    if (_outputMeterTargetSet.contains(target)) {
       final sample = _outputTelemetry.samples[target];
       return sample != null && sample.isFresh
           ? sample.meter
