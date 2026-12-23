@@ -527,7 +527,8 @@ class _PhysicalLadderState extends State<_PhysicalLadder> {
       _taps[i].db.value = !level.isFinite
           ? double.nan
           : level > 0
-          ? 20 * math.log(level) / math.ln10
+          // Noise below the scale must not paint the ladder again.
+          ? math.max(bridgeFloorDb, 20 * math.log(level) / math.ln10)
           : double.negativeInfinity;
       _taps[i].clip.value = level.isFinite && level >= 1;
     }

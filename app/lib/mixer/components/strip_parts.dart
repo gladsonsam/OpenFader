@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../state/app_store.dart';
@@ -236,16 +237,12 @@ class StripAutomixCell extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: AppDesign.spaceXs),
-                ValueListenableBuilder<double?>(
-                  valueListenable: store.stripAutomixGain(ch),
-                  builder: (context, gain, _) => SizedBox(
+                // It moves all the time. Alone, it leaves the strip as it is.
+                RepaintBoundary(
+                  child: SizedBox(
                     height: AppDesign.spaceSm,
                     child: CustomPaint(
-                      painter: _BarPainter(
-                        p,
-                        gain == null ? null : 1 - (gain.abs() / 30).clamp(0, 1),
-                        p.meter,
-                      ),
+                      painter: _GainPainter(p, store.stripAutomixGain(ch)),
                     ),
                   ),
                 ),
@@ -445,6 +442,26 @@ class _SendState extends State<_Send> {
       ),
     );
   }
+}
+
+/// The gain of the automix as a bar that paints itself again when it moves.
+class _GainPainter extends CustomPainter {
+  final ConsolePalette p;
+  final ValueListenable<double?> gain;
+  _GainPainter(this.p, this.gain) : super(repaint: gain);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final now = gain.value;
+    _BarPainter(
+      p,
+      now == null ? null : 1 - (now.abs() / 30).clamp(0, 1),
+      p.meter,
+    ).paint(canvas, size);
+  }
+
+  @override
+  bool shouldRepaint(_GainPainter old) => old.p != p || old.gain != gain;
 }
 
 class _BarPainter extends CustomPainter {

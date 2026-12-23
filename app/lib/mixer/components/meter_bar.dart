@@ -1,6 +1,7 @@
 // The levels of all channels in one row. A tap goes to a channel.
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -26,6 +27,7 @@ class _MeterBarState extends State<MeterBar> {
   _Lanes? _lanes;
   Object? _lanesFrom;
   List<BridgeTap> _taps = const [];
+  _Shown _shown = _Shown(const []);
 
   _Lanes _lanesFor(double width) {
     final controller = widget.controller;
@@ -37,12 +39,15 @@ class _MeterBarState extends State<MeterBar> {
     _taps = [
       for (final channel in channels) controller.store.tapOf(channel.channel!),
     ];
+    _shown.dispose();
+    _shown = _Shown(_taps);
     return _lanes = _Lanes(channels, width);
   }
 
   @override
   void dispose() {
     _held.dispose();
+    _shown.dispose();
     super.dispose();
   }
 
@@ -97,7 +102,12 @@ class _MeterBarState extends State<MeterBar> {
                         ),
                         RepaintBoundary(
                           child: CustomPaint(
-                            painter: _LevelPainter(lanes, _taps, palette),
+                            painter: _LevelPainter(
+                              lanes,
+                              _taps,
+                              palette,
+                              _shown,
+                            ),
                           ),
                         ),
                         ValueListenableBuilder(
@@ -291,18 +301,52 @@ class _LanePainter extends CustomPainter {
       (old.open == null) != (open == null);
 }
 
+/// Says when the levels look different. The scale starts higher than that of
+/// the Meters page, and noise below it paints nothing.
+class _Shown extends ChangeNotifier {
+  final List<BridgeTap> taps;
+  late final _on = Listenable.merge([
+    for (final tap in taps) ...[tap.db, tap.peakDb, tap.clip],
+  ]);
+  late List<Object> _last;
+  _Shown(this.taps) {
+    _last = _now();
+    _on.addListener(_look);
+  }
+
+  static double _seen(double db) =>
+      db.isFinite ? math.max(_LevelPainter._floorDb, db) : double.infinity;
+
+  List<Object> _now() => [
+    for (final tap in taps) ...[
+      _seen(tap.db.value),
+      _seen(tap.peakDb.value),
+      tap.clip.value,
+    ],
+  ];
+
+  void _look() {
+    final now = _now();
+    if (listEquals(now, _last)) return;
+    _last = now;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _on.removeListener(_look);
+    super.dispose();
+  }
+}
+
 /// All levels at once. The mixer's meter values say when to paint.
 class _LevelPainter extends CustomPainter {
   static const _floorDb = -60.0;
   final _Lanes lanes;
   final List<BridgeTap> taps;
   final ConsolePalette palette;
-  _LevelPainter(this.lanes, this.taps, this.palette)
-    : super(
-        repaint: Listenable.merge([
-          for (final tap in taps) ...[tap.db, tap.peakDb, tap.clip],
-        ]),
-      );
+  _LevelPainter(this.lanes, this.taps, this.palette, _Shown shown)
+    : super(repaint: shown);
 
   @override
   void paint(Canvas canvas, Size size) {
