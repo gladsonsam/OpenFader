@@ -563,15 +563,15 @@ class _TransferPanelState extends State<_TransferPanel> {
     null => null,
   };
 
-  static Map<String, List<PreparedDifference>> _byPlace(
-    PreparedReview review,
-  ) => {
-    for (final place in review.places)
-      place.id: [
-        for (final row in review.rows)
-          if (row.place == place.id) row,
-      ],
-  };
+  static Map<String, List<PreparedDifference>> _byPlace(PreparedReview review) {
+    final found = <String, List<PreparedDifference>>{
+      for (final place in review.places) place.id: [],
+    };
+    for (final row in review.rows) {
+      found[row.place]?.add(row);
+    }
+    return found;
+  }
 
   /// [row], and a key that opens what is behind it.
   Widget _with(

@@ -171,6 +171,10 @@ mixin _AppStorePrepared on _AppStoreContext {
       for (final place in places.values)
         for (final key in place.keys) key: place.id,
     };
+    // Most changes are of a strip that had one before.
+    final titles = <String, String>{};
+    String title(List<String> keys) =>
+        titles[keys.join(' ')] ??= _preparedStrips(keys);
     // What a value means can depend on another one of the same strip.
     final from = <int, Map<String, Object>>{},
         to = <int, Map<String, Object>>{};
@@ -189,7 +193,7 @@ mixin _AppStorePrepared on _AppStoreContext {
             id: row['id'] as int,
             part: _preparedPart(row['part'] as String),
             place: placeOf[row['key']]!,
-            title: _preparedStrips(strips(row as Map)),
+            title: title(strips(row as Map)),
             setting: _preparedSetting(row['param'] as String),
             from: _preparedValue(from[row['ch']]!, row['param'] as String),
             to: _preparedValue(to[row['ch']]!, row['param'] as String),
