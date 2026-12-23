@@ -733,7 +733,7 @@ class _MixerConnectionStatus extends StatelessWidget {
           final ch = channels[i].channel!;
           final wanted =
               (controller.store.faderLockedReason(ch) == null ? 1 : 0) |
-              (controller.store.surfaceMuteOffered(ch) ? 2 : 0);
+              (controller.store.muteOpen(ch) ? 2 : 0);
           if (notes[i].value & wanted == wanted) ready++;
         }
         final syncing =

@@ -165,9 +165,9 @@ class GroupFader {
   }
 
   // --- mute -------------------------------------------------------------------
-  /// Whether every channel has a mute of its own in this mix.
+  /// Whether every channel can be muted from here.
   bool get offersMute =>
-      channels.every((c) => _store.surfaceMuteOffered(c.channel!));
+      channels.every((c) => _store.muteOpen(c.channel!));
 
   List<MixerChannel> get _mutes => [
     for (final channel in channels)

@@ -574,14 +574,17 @@ class _MixerStripState extends State<MixerStrip> {
       // What a strip does not have is not drawn. The row keeps its height, so
       // the faders line up.
       final hasMute =
-          isMaster ||
-          chIndex != null &&
+          isMaster && controller.store.muteOpen(-1) ||
+          !isMaster &&
+              chIndex != null &&
               controller.store.stripOffers(chIndex, 'mute') &&
+              controller.store.muteOpen(chIndex) &&
               // A musician has no use for a mute that belongs to the channel.
               (!personal || controller.store.surfaceMuteOffered(chIndex));
       final hasSolo =
           !personal &&
           (!isMaster || controller.store.showMasterSolo) &&
+          !controller.store.controlLocked(isMaster ? -1 : chIndex ?? -1, 'solo') &&
           (ready & 8 != 0 ||
               (isMaster || chIndex != null) &&
                   controller.store.stripOffers(

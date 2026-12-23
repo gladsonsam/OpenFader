@@ -103,18 +103,16 @@ class _ButtonNow {
           ch.name,
           on: can
               ? controller.muteNoteOf(ch.channel, ch.master).value
-              : !ch.master && !store.surfaceMuteOffered(at)
-              ? store.channelMuteOf(at).value
               : null,
           confirmed: at < 0 || store.muteConfirmed(at),
-          mix: ch.master ? null : controller.sendsOnFadersBusName,
+          mix: ch.master || !store.surfaceMuteOffered(at)
+              ? null
+              : controller.sendsOnFadersBusName,
           reason: can
               ? locked
                     ? 'Mute locked. Hold Mute on the strip to unlock.'
                     : null
-              : ch.master || store.surfaceMuteOffered(at)
-              ? 'Mute unavailable'
-              : 'No send mute on this mixer',
+              : 'Mute unavailable',
           act: () {
             controller.toggleMute(
               ch,
@@ -209,10 +207,7 @@ class _ButtonNow {
       if (ch != null) ...[
         controller.store.controlReadyNote(at),
         action.kind == ButtonKind.mute
-            ? Listenable.merge([
-                controller.muteNoteOf(ch.channel, ch.master),
-                if (at >= 0) controller.store.channelMuteOf(at),
-              ])
+            ? controller.muteNoteOf(ch.channel, ch.master)
             : controller.soloNoteOf(at),
       ],
     ]);
