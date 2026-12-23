@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/semantics.dart' show SemanticsService;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -239,6 +241,17 @@ VoidCallback showConsoleNotice(BuildContext context, ConsoleNotice notice) {
     ),
   );
   _shown[overlay] = dismiss;
+  // There a live region says nothing.
+  if (defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.macOS) {
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        notice.message,
+        Directionality.of(context),
+      ),
+    );
+  }
   overlay.insert(entry);
   timer = Timer(Duration(seconds: notice.onAction == null ? 6 : 10), dismiss);
   return dismiss;
