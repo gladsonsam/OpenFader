@@ -175,7 +175,9 @@ class _GroupPieceState extends State<GroupPiece> {
                         child: Column(
                           children: [
                             MusicianName(name),
-                            if (store.sendsOnFaders)
+                            // The travel comes first.
+                            if (store.sendsOnFaders &&
+                                box.maxHeight >= AppDesign.touchTarget * 4)
                               MusicianLabel(store.masterName, secondary: true),
                             const SizedBox(height: AppDesign.spaceXs),
                           ],

@@ -867,19 +867,22 @@ class LayoutEdit {
     );
   }
 
-  /// Change one piece, or take it off the page without a [next].
-  void putPiece(MusicianTile piece, MusicianTile? next) {
+  /// Change one piece, or take it off the page without a [next]. False when
+  /// there is no room for it.
+  bool putPiece(MusicianTile piece, MusicianTile? next) {
     final layout = _mixer.musicianLayout;
     final index = layout?.tiles.indexOf(piece) ?? -1;
-    if (layout == null || index < 0) return;
+    if (layout == null || index < 0) return true;
     if (next == null) {
-      return putPieces(layout.withTiles([...layout.tiles]..removeAt(index)));
+      putPieces(layout.withTiles([...layout.tiles]..removeAt(index)));
+      return true;
     }
     // One that grew can need another place.
     final at = layout.fits(next, replacing: index)
         ? next
         : layout.near(next, replacing: index);
     if (at != null) putPieces(layout.replace(index, at));
+    return at != null;
   }
 
   /// Put a new piece at the first free place from the screen [from]. Null when
@@ -1075,7 +1078,8 @@ class LayoutEdit {
     }
     if (_pieceAt(place) case final piece?) {
       final button = next.firstOrNull;
-      return putPiece(piece, button == null ? null : piece.withButton(button));
+      putPiece(piece, button == null ? null : piece.withButton(button));
+      return;
     }
     final page = this.page;
     final buttons = {...page.buttons, place.strip: next}

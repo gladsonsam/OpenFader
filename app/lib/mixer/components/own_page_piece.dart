@@ -1,5 +1,11 @@
 part of 'own_page.dart';
 
+/// Below this a strip has no room for its keys and enough travel.
+const _shortStrip = AppDesign.touchTarget * 5;
+
+/// Below this a level gives the room of its labels to its travel.
+const _shortLevel = AppDesign.touchTarget * 4;
+
 /// One piece as it is on the mixer. [plain] only shows it, for an edit.
 class _PieceView extends StatelessWidget {
   final OwnPageState page;
@@ -17,9 +23,13 @@ class _PieceView extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = page.controller;
     final view = switch ((tile.control, channel)) {
-      (MusicianControl.strip, final channel?) => page.widget.strip(
-        channel,
-        plain: plain,
+      (MusicianControl.strip, final channel?) => LayoutBuilder(
+        builder: (context, box) => box.maxHeight < _shortStrip
+            ? Padding(
+                padding: const EdgeInsets.all(AppDesign.spaceXs / 2),
+                child: _FaderPiece(page, tile, channel),
+              )
+            : page.widget.strip(channel, plain: plain),
       ),
       (MusicianControl.fader, final channel?) => _FaderPiece(
         page,
@@ -128,45 +138,69 @@ class _FaderPiece extends StatelessWidget {
   Widget build(BuildContext context) {
     final controller = page.controller;
     final at = channel.channel ?? -1;
-    return _Face(
-      // The fader itself shows the selection.
-      selected: false,
-      child: Column(
-        children: [
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.all(AppDesign.spaceXs),
-              child: RepaintBoundary(
-                child: ValueListenableBuilder<int>(
-                  valueListenable: controller.store.controlReadyNote(at),
-                  builder: (context, ready, _) => LayoutBuilder(
-                    builder: (context, box) => MixerFaderCell(
-                      channel: channel,
-                      controller: controller,
-                      ready: ready,
-                      compact: box.maxWidth < AppDesign.touchTarget * 3,
-                      onControlFocus: (control) =>
-                          controller.focusReadout(channel, control),
-                    ),
-                  ),
+    void hold() => controller.edit.beginAtPiece(tile);
+    return LayoutBuilder(
+      builder: (context, box) => _Face(
+        // The fader itself shows the selection.
+        selected: false,
+        child: _column(controller, at, hold, box.maxHeight < _shortLevel),
+      ),
+    );
+  }
+
+  Widget _column(
+    MixerController controller,
+    int at,
+    VoidCallback hold,
+    bool short,
+  ) => Column(
+    children: [
+      Expanded(
+        child: Padding(
+          padding: const EdgeInsets.all(AppDesign.spaceXs),
+          child: RepaintBoundary(
+            child: ValueListenableBuilder<int>(
+              valueListenable: controller.store.controlReadyNote(at),
+              builder: (context, ready, _) => LayoutBuilder(
+                builder: (context, box) => MixerFaderCell(
+                  channel: channel,
+                  controller: controller,
+                  ready: ready,
+                  compact: box.maxWidth < AppDesign.touchTarget * 3,
+                  onControlFocus: (control) =>
+                      controller.focusReadout(channel, control),
                 ),
               ),
             ),
           ),
-          SizedBox(
-            height: AppDesign.touchTarget,
+        ),
+      ),
+      if (short)
+        HoldToEdit(
+          controller: controller,
+          onEdit: hold,
+          child: SizedBox(
+            height: AppDesign.spaceXl,
             child: _PieceName(
               controller: controller,
               channel: channel,
-              height: AppDesign.touchTarget,
-              onOpen: () => page.widget.open(channel, null),
-              onEdit: () => controller.edit.beginAtPiece(tile),
+              height: AppDesign.spaceXl,
             ),
           ),
-        ],
-      ),
-    );
-  }
+        )
+      else
+        SizedBox(
+          height: AppDesign.touchTarget,
+          child: _PieceName(
+            controller: controller,
+            channel: channel,
+            height: AppDesign.touchTarget,
+            onOpen: () => page.widget.open(channel, null),
+            onEdit: hold,
+          ),
+        ),
+    ],
+  );
 }
 
 /// Something to look at, with the name of its channel below.

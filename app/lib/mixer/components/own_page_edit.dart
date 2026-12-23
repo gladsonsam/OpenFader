@@ -259,7 +259,9 @@ extension OwnPageEdit on OwnPageState {
   LayoutDrag? _resize(int index, _Corner corner, Offset at) {
     final from = layout, tile = from.tiles[index];
     final screen = _screenRect(tile.screen);
-    final (least, short) = tile.control.least;
+    final (narrow, low) = tile.control.smallest;
+    final least = math.min(narrow, tile.width);
+    final short = math.min(low, tile.height);
     var width = tile.width, height = tile.height;
     return LayoutDrag(
       move: (now) {
@@ -439,7 +441,7 @@ extension OwnPageEdit on OwnPageState {
                 dimension: AppDesign.iconSize,
                 child: PiecePicture(kind),
               ),
-              (_) => edit.putPiece(tile, tile.withControl(kind)),
+              (_) => _change(tile, tile.withControl(kind)),
               selected: kind == now,
             ),
           if (mixes.isNotEmpty)
@@ -487,6 +489,14 @@ extension OwnPageEdit on OwnPageState {
           ),
         ],
       ),
+    );
+  }
+
+  void _change(MusicianTile tile, MusicianTile next) {
+    if (edit.putPiece(tile, next)) return;
+    showConsoleNotice(
+      context,
+      const ConsoleNotice('No room here.', problem: true),
     );
   }
 
@@ -546,7 +556,7 @@ extension OwnPageEdit on OwnPageState {
     if (chosen == null || chosen == tile.mix || !edit.active || !mounted) {
       return;
     }
-    edit.putPiece(
+    _change(
       tile,
       chosen.isEmpty
           ? tile.withControl(MusicianControl.fader)
@@ -682,30 +692,41 @@ class _Inert extends StatelessWidget {
             border: Border.all(color: p.panelLine),
           ),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.link_off,
-                  size: AppDesign.iconSize,
-                  color: p.mutedText,
-                ),
-                ConsoleFitText(
-                  [name],
-                  leastSize: AppDesign.microText,
-                  style: AppDesign.type(AppDesign.caption, color: p.mutedText),
-                ),
-                ConsoleFitText(
-                  [missing],
-                  leastSize: AppDesign.microText,
-                  wrap: true,
-                  style: AppDesign.type(
-                    AppDesign.minorText,
-                    color: p.mutedText,
-                  ),
-                ),
-              ],
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final tall = box.maxHeight >= AppDesign.touchTarget * 2;
+                return Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.link_off,
+                      size: tall
+                          ? AppDesign.iconSize
+                          : AppDesign.removeIconSize,
+                      color: p.mutedText,
+                    ),
+                    ConsoleFitText(
+                      [name],
+                      leastSize: AppDesign.microText,
+                      style: AppDesign.type(
+                        AppDesign.caption,
+                        color: p.mutedText,
+                      ),
+                    ),
+                    if (tall)
+                      ConsoleFitText(
+                        [missing],
+                        leastSize: AppDesign.microText,
+                        wrap: true,
+                        style: AppDesign.type(
+                          AppDesign.minorText,
+                          color: p.mutedText,
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
           ),
         ),

@@ -426,7 +426,9 @@ class OwnPageState extends State<OwnPage> {
               Positioned.fromRect(
                 key: ValueKey(index),
                 rect: _rect(tile, size),
-                child: editing ? _held(index, tile) : _live(tile),
+                child: editing
+                    ? _held(index, tile)
+                    : _live(tile, _rect(tile, size).height),
               ),
           if (editing) _handles(size, pieces),
         ],
@@ -469,7 +471,7 @@ class OwnPageState extends State<OwnPage> {
         : _names = _PageNames(rooms);
   }
 
-  Widget _live(MusicianTile tile) {
+  Widget _live(MusicianTile tile, double height) {
     final channel = tile.strip == null
         ? null
         : controller.pieceStrip(tile.strip!);
@@ -494,7 +496,8 @@ class OwnPageState extends State<OwnPage> {
     if (tile.control == MusicianControl.group) {
       return IgnorePointer(ignoring: edit.pointing, child: piece);
     }
-    if (channel == null || tile.control == MusicianControl.strip) return piece;
+    final strip = tile.control == MusicianControl.strip;
+    if (channel == null || strip && height >= _shortStrip) return piece;
     if (edit.pointing) {
       return Stack(
         fit: StackFit.expand,
@@ -509,7 +512,7 @@ class OwnPageState extends State<OwnPage> {
         ],
       );
     }
-    if (tile.control == MusicianControl.fader &&
+    if ((strip || tile.control == MusicianControl.fader) &&
         controller.choice.active &&
         (controller.choice.asked || controller.choice.canChoose(channel))) {
       return ChoiceOverlay(

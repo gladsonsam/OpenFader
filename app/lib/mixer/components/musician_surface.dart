@@ -139,18 +139,27 @@ class MixPiece extends StatelessWidget {
                             ? () => _review(context, handle, focus)
                             : () => run(handle.press)),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
+                padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
                 child: ExcludeSemantics(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      if (tile.singleLevel && !blocked)
-                        MusicianLabel(main, secondary: true, color: ink)
-                      else
-                        Icon(icon, size: 21, color: ink),
-                      MusicianLabel(title, color: ink),
-                      MusicianLabel(hint, secondary: true, color: ink),
-                    ],
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      // A low one keeps the two lines that matter most: whether
+                      // a channel is muted, or what a button does.
+                      final low = box.maxHeight < AppDesign.touchTarget + AppDesign.spaceLg;
+                      final mutes = tile.control == MusicianControl.mute && !blocked;
+                      return Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (!low && tile.singleLevel && !blocked)
+                            MusicianLabel(main, secondary: true, color: ink)
+                          else if (!low || mutes)
+                            Icon(icon, size: low ? AppDesign.removeIconSize : AppDesign.iconSize, color: ink),
+                          MusicianLabel(title, color: ink),
+                          if (!low || !mutes)
+                            MusicianLabel(hint, secondary: true, color: ink),
+                        ],
+                      );
+                    },
                   ),
                 ),
               ),
@@ -218,8 +227,8 @@ class MixPiece extends StatelessWidget {
                   ),
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: Column(
+                  padding: const EdgeInsets.all(AppDesign.spaceXs),
+                  child: LayoutBuilder(builder: (context, box) => Column(
                     children: [
                       HoldToEdit(
                         controller: controller,
@@ -246,9 +255,11 @@ class MixPiece extends StatelessWidget {
                           ),
                         ),
                       ),
-                      MusicianLabel(live.levelLabel, secondary: true, color: p.text),
+                      // The travel comes first.
+                      if (box.maxHeight >= AppDesign.touchTarget * 4)
+                        MusicianLabel(live.levelLabel, secondary: true, color: p.text),
                     ],
-                  ),
+                  )),
                 ),
               );
             },
