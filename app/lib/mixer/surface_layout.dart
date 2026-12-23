@@ -13,6 +13,7 @@ enum BarItem {
   settings('Settings'),
   tools('Tools'),
   meters('Meters'),
+  monitor('Monitor'),
   scenes('Scenes'),
   routing('Routing'),
   recorder('Recorder'),

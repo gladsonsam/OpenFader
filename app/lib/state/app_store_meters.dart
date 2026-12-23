@@ -239,25 +239,6 @@ mixin _AppStoreMeters on _AppStoreContext {
   ValueNotifier<double> get masterMeter => _masterMeter;
 
   // ------------------------------------------------------------------
-  @override
-  List<DestinationControlVm> get monitorControls => List.unmodifiable(
-    engine.destinationControls.where((row) => row.surface == 'output_monitor'),
-  );
-
-  @override
-  bool monitorControlIsCurrent(DestinationControlVm control) =>
-      control.surface == 'output_monitor' &&
-      control.authority == 'verified' &&
-      !_destinationHasPending(control.target) &&
-      destinationControlIsCurrent(control);
-
-  @override
-  Future<String?> setMonitorControl(
-          DestinationControlVm control, double value) =>
-      monitorControlIsCurrent(control)
-          ? setDestinationControl(control, value)
-          : Future.value('Monitor settings changed.');
-
   // MetersStore
   // ------------------------------------------------------------------
   @override

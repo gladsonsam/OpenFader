@@ -47,7 +47,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
 
   void _onSettingsPrefs() {
     final mode = prefs.talkbackMode;
-    if (mode != _lastTalkbackMode) cancelTalkback();
+    if (mode != _lastTalkbackMode) letGoTalkback();
     _lastTalkbackMode = mode;
     forwardChange();
   }
@@ -55,7 +55,6 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   final _talkback = <(String, String), TalkbackGestureController>{};
   final _gestureClock = Stopwatch()..start();
 
-  @override
   TalkbackGestureController talkbackGesture(DestinationControlVm control) {
     final key = (control.target, control.id);
     return _talkback.putIfAbsent(
@@ -71,12 +70,23 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
           return rows.length == 1 ? rows.single : null;
         },
         isCurrent: app.destinationControlIsCurrent,
-        write: app.setDestinationControlWithReceipt,
+        write: (row, value) async {
+          await beforeTalk?.call(row.target);
+          return app.setDestinationControlWithReceipt(row, value);
+        },
         nowMilliseconds: () => _gestureClock.elapsedMilliseconds,
         changed: () => scheduleMicrotask(forwardChange),
       ),
     );
   }
+
+  /// Lets a change that is on its way arrive first.
+  Future<void> Function(String target)? beforeTalk;
+
+  bool talkbackBusy(String target) => _talkback.entries.any(
+    (entry) =>
+        entry.key.$1 == target && (entry.value.held || entry.value.busy),
+  );
 
   /// Uses the shell's existing ticker; gesture surfaces own no timers.
   void pollTalkback() {
@@ -85,17 +95,17 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
     }
   }
 
-  @override
+  /// Also ends one that this device latched.
+  void letGoTalkback() {
+    for (final gesture in _talkback.values.toList(growable: false)) {
+      gesture.letGo();
+    }
+  }
+
   void cancelTalkback() {
     for (final gesture in _talkback.values.toList(growable: false)) {
       gesture.cancel();
     }
-  }
-
-  @override
-  Future<void> setTalkbackMode(TalkbackModePreference mode) async {
-    cancelTalkback();
-    await prefs.setTalkbackMode(mode);
   }
 
   @override
@@ -114,8 +124,8 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   @override
   List<DestinationControlVm> get mixerSetupControls =>
       List.unmodifiable(engine.destinationControls.where((row) =>
-          row.talkbackGesture ||
-          row.surface == 'global' ||
+          // Monitor, talkback and oscillator have a page.
+          row.surface == 'global' && !engine.monitorPage.holds(row) ||
           row.surface == 'automix_settings' ||
           row.surface == 'bus_link_state' ||
           row.surface == 'bus_link' ||

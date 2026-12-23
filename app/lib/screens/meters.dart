@@ -1,8 +1,7 @@
-// Meter bridge: read-only ladders and provider-owned monitor controls.
+// Meter bridge: read-only ladders.
 // Unavailable ladders render dark because levels come only from the live engine.
 // Freshness comes from the single shell-owned 80 ms loop; this page sends
 // spectrum_target for the visible strip while visible and clears it on dispose.
-import '../widgets/inline_feedback.dart';
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -12,7 +11,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/output_meters.dart';
 import '../ui/console.dart';
-import '../core/destination_controls.dart';
 
 const bridgeTopDb = 0.0;
 const bridgeFloorDb = -72.0;
@@ -86,17 +84,9 @@ class BridgeTap {
 abstract class MetersStore extends ChangeNotifier {
   bool get online;
   bool get demo;
-  int get controlAccessEpoch;
-  int get connectionEpoch;
   List<BridgeGroup> get groups;
   BridgeTap tapOf(int ch);
   List<BridgeOutputGroup> get physicalOutputGroups => const [];
-  List<DestinationControlVm> get monitorControls => const [];
-  bool monitorControlIsCurrent(DestinationControlVm control) => false;
-  Future<String?> setMonitorControl(
-    DestinationControlVm control,
-    double value,
-  ) async => 'Monitor control unavailable.';
   ValueListenable<OutputMeterVm> outputMeterFor(String target);
 
   Future<void> pollMeters();
@@ -123,58 +113,7 @@ class U4MetersPage extends StatefulWidget {
 }
 
 class _U4MetersPageState extends State<U4MetersPage> {
-  final _feedback = InlineFeedbackController();
   int? _target;
-
-  Future<void> _editMonitor(
-    BuildContext anchor,
-    DestinationControlVm row,
-  ) async {
-    // The menu and its result belong to the revision the user opened.
-    // A rebuild must never substitute the newest row in a pending callback.
-    final store = widget.store;
-    final session = store.connectionEpoch;
-    final access = store.controlAccessEpoch;
-    bool current() =>
-        mounted &&
-        identical(widget.store, store) &&
-        store.connectionEpoch == session &&
-        store.controlAccessEpoch == access &&
-        store.monitorControlIsCurrent(row);
-    if (row.value == null || !current()) return;
-    final settled = InlineFeedbackScope.clearOnSuccess(anchor);
-    final selected = row.numeric
-        ? await showConsoleDialog<double>(
-            anchor,
-            builder: (_) =>
-                _MonitorPosition(store: store, row: row, current: current),
-          )
-        : await showAnchoredMenu<double>(anchor, [
-            for (final choice in row.choices)
-              CheckedPopupMenuItem<double>(
-                value: choice.value,
-                checked: choice.value == row.value,
-                child: Text(choice.label),
-              ),
-          ]);
-    if (!mounted ||
-        !anchor.mounted ||
-        selected == null ||
-        selected == row.value) {
-      return;
-    }
-    if (!current() || !row.allowsValue(selected)) {
-      _feedback.show('Monitor settings changed.');
-      return;
-    }
-    final error = await store.setMonitorControl(row, selected);
-    if (!mounted) return;
-    if (error == null) {
-      settled();
-    } else {
-      _feedback.show(error);
-    }
-  }
 
   @override
   void didUpdateWidget(covariant U4MetersPage oldWidget) {
@@ -215,107 +154,67 @@ class _U4MetersPageState extends State<U4MetersPage> {
   void dispose() {
     widget.store.removeListener(_retarget);
     widget.store.setSpectrumTarget(null);
-    _feedback.dispose();
     super.dispose();
-  }
-
-  void _openMonitor() {
-    final store = widget.store;
-    showConsoleDialog<void>(
-      context,
-      builder: (context) => ConsolePanelDialog(
-        title: 'Monitor',
-        maxWidth: 396,
-        sections: [
-          Flexible(
-            child: SingleChildScrollView(
-              child: InlineFeedbackScope(
-                controller: _feedback,
-                builder: (context) => ListenableBuilder(
-                  listenable: store,
-                  builder: (context, _) =>
-                      _MonitorControls(store: store, onEdit: _editMonitor),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    return InlineFeedbackScope(
-      expand: true,
-      controller: _feedback,
-      builder: (context) => Scaffold(
-        backgroundColor: palette.page,
-        body: SafeArea(
-          child: ListenableBuilder(
-            listenable: widget.store,
-            builder: (context, _) {
-              final store = widget.store;
-              final groups = store.groups;
-              final monitor = store.monitorControls.isEmpty
-                  ? null
-                  : ConsoleKey(
-                      section: true,
-                      icon: Icons.headphones,
-                      label: 'Monitor',
-                      onPressed: _openMonitor,
-                    );
-              return LayoutBuilder(
-                builder: (context, view) {
-                  final outputs = _packPorts(
-                    store.physicalOutputGroups,
-                    view.maxWidth - 2 * AppDesign.spaceMd,
-                  );
-                  // One bank alone needs no name.
-                  final titled = groups.length > 1 || outputs.isNotEmpty;
-                  final height = _ladderHeight(
-                    context,
-                    view,
-                    groups,
-                    outputs,
-                    titled: titled || !store.online,
-                    monitor: monitor != null,
-                  );
-                  final sections = [
-                    ?monitor,
-                    for (final group in groups)
-                      if (group.ladders.isNotEmpty)
-                        _LadderGroup(
-                          group: group,
-                          title: !store.online
-                              ? '${group.title} · Offline'
-                              : titled
-                              ? group.title
-                              : null,
-                          tapOf: store.tapOf,
-                          openChannel: widget.openChannel,
-                          height: height,
-                        )
-                      else
-                        _CollapsedGroup(group: group),
-                    if (groups.isEmpty && !store.online)
-                      const Padding(
-                        padding: AppDesign.panelPadding,
-                        child: Text('Offline · No meter data'),
-                      ),
-                    for (final row in outputs)
-                      _PortBanks(store: store, row: row, height: height),
-                  ];
-                  if (sections.isEmpty) return const SizedBox.shrink();
-                  return SingleChildScrollView(
-                    padding: const EdgeInsets.all(AppDesign.spaceMd),
-                    child: ConsoleSections(children: sections),
-                  );
-                },
-              );
-            },
-          ),
+    return Scaffold(
+      backgroundColor: palette.page,
+      body: SafeArea(
+        child: ListenableBuilder(
+          listenable: widget.store,
+          builder: (context, _) {
+            final store = widget.store;
+            final groups = store.groups;
+            return LayoutBuilder(
+              builder: (context, view) {
+                final outputs = _packPorts(
+                  store.physicalOutputGroups,
+                  view.maxWidth - 2 * AppDesign.spaceMd,
+                );
+                // One bank alone needs no name.
+                final titled = groups.length > 1 || outputs.isNotEmpty;
+                final height = _ladderHeight(
+                  context,
+                  view,
+                  groups,
+                  outputs,
+                  titled: titled || !store.online,
+                );
+                final sections = [
+                  for (final group in groups)
+                    if (group.ladders.isNotEmpty)
+                      _LadderGroup(
+                        group: group,
+                        title: !store.online
+                            ? '${group.title} · Offline'
+                            : titled
+                            ? group.title
+                            : null,
+                        tapOf: store.tapOf,
+                        openChannel: widget.openChannel,
+                        height: height,
+                      )
+                    else
+                      _CollapsedGroup(group: group),
+                  if (groups.isEmpty && !store.online)
+                    const Padding(
+                      padding: AppDesign.panelPadding,
+                      child: Text('Offline · No meter data'),
+                    ),
+                  for (final row in outputs)
+                    _PortBanks(store: store, row: row, height: height),
+                ];
+                if (sections.isEmpty) return const SizedBox.shrink();
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.all(AppDesign.spaceMd),
+                  child: ConsoleSections(children: sections),
+                );
+              },
+            );
+          },
         ),
       ),
     );
@@ -356,7 +255,6 @@ double _ladderHeight(
   List<BridgeGroup> groups,
   List<_PortRow> outputs, {
   required bool titled,
-  required bool monitor,
 }) {
   final scale = MediaQuery.textScalerOf(context);
   final width =
@@ -384,7 +282,6 @@ double _ladderHeight(
                   : 0) +
               // The line above it.
               1) +
-      (monitor ? ConsoleSectionRow.heightOf(context) : 0) +
       rows * names +
       (rows - cards.length) * AppDesign.spaceSm;
   return ((view.maxHeight - around) / rows).clamp(_leastLadder, _mostLadder);
@@ -939,206 +836,4 @@ class _LadderPainter extends CustomPainter {
   @override
   bool shouldRepaint(_LadderPainter old) =>
       old.tap != tap || old.palette != palette;
-}
-
-class _MonitorControls extends StatelessWidget {
-  final MetersStore store;
-  final void Function(BuildContext, DestinationControlVm) onEdit;
-  const _MonitorControls({required this.store, required this.onEdit});
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    final rows = store.monitorControls;
-    if (rows.isEmpty) {
-      return const Padding(
-        padding: AppDesign.panelPadding,
-        child: Text('Monitor unavailable'),
-      );
-    }
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (index, row) in rows.indexed) ...[
-          if (index > 0)
-            ColoredBox(color: palette.line, child: const SizedBox(height: 1)),
-          _setting(context, row),
-        ],
-      ],
-    );
-  }
-
-  Widget _setting(BuildContext context, DestinationControlVm row) {
-    final palette = ConsolePalette.of(context);
-    final enabled = row.available && store.monitorControlIsCurrent(row);
-    final pending = row.authority == 'accepted';
-    final content = Container(
-      constraints: const BoxConstraints(minHeight: AppDesign.controlHeight),
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppDesign.spaceMd,
-        vertical: AppDesign.spaceXs,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              row.label,
-              style: AppDesign.type(AppDesign.body, color: palette.text),
-            ),
-          ),
-          const SizedBox(width: AppDesign.spaceSm),
-          Flexible(
-            fit: FlexFit.tight,
-            child: Text(
-              row.valueLabel ?? 'Unavailable',
-              textAlign: TextAlign.end,
-              style: AppDesign.type(
-                AppDesign.body,
-                weight: FontWeight.w600,
-                color: enabled ? palette.accent : palette.mutedText,
-              ),
-            ),
-          ),
-          const SizedBox(width: AppDesign.spaceSm),
-          if (pending)
-            const Tooltip(
-              message: 'Unconfirmed',
-              child: ConsoleEndIcon(Icons.schedule),
-            )
-          else
-            ConsoleEndIcon(
-              row.numeric ? Icons.chevron_right : Icons.expand_more,
-              color: palette.mutedText,
-            ),
-        ],
-      ),
-    );
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      child: Tooltip(
-        message: row.description,
-        child: Builder(
-          builder: (anchor) => InkWell(
-            onTap: enabled ? () => onEdit(anchor, row) : null,
-            child: content,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MonitorPosition extends StatefulWidget {
-  final MetersStore store;
-  final DestinationControlVm row;
-  final bool Function() current;
-  const _MonitorPosition({
-    required this.store,
-    required this.row,
-    required this.current,
-  });
-
-  @override
-  State<_MonitorPosition> createState() => _MonitorPositionState();
-}
-
-class _MonitorPositionState extends State<_MonitorPosition> {
-  late double _value = widget.row.value!;
-
-  @override
-  Widget build(BuildContext context) {
-    final row = widget.row;
-    final positions = row.positions;
-    final discrete = positions.isNotEmpty;
-    final index = positions.indexWhere((stop) => stop.value == _value);
-    final min = discrete ? 0.0 : row.min!;
-    final max = discrete ? (positions.length - 1).toDouble() : row.max!;
-    final position = discrete ? index.toDouble() : _value;
-    final step = discrete ? 1.0 : row.step;
-    String label(double value) => discrete
-        ? positions[value.round()].label
-        : '${value.toStringAsFixed(row.decimals)} ${row.unit}'.trim();
-    void change(double next) {
-      final value = discrete
-          ? positions[next.round()].value
-          : row.wireValue(next);
-      if (value != null && value != _value) setState(() => _value = value);
-    }
-
-    return ConsoleDialog(
-      title: row.label,
-      scrollable: false,
-      content: SizedBox(
-        width: 340,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (step != null)
-                  ConsoleIconButton(
-                    label: 'Decrease ${row.label}',
-                    onPressed: position > min
-                        ? () => change((position - step).clamp(min, max))
-                        : null,
-                    child: const Icon(Icons.remove),
-                  ),
-                Expanded(
-                  child: Text(
-                    label(position),
-                    textAlign: TextAlign.center,
-                    style: consoleTextStyle(
-                      context,
-                      ConsoleTextRole.sheetTitle,
-                    ).copyWith(fontWeight: FontWeight.w600),
-                  ),
-                ),
-                if (step != null)
-                  ConsoleIconButton(
-                    label: 'Increase ${row.label}',
-                    onPressed: position < max
-                        ? () => change((position + step).clamp(min, max))
-                        : null,
-                    child: const Icon(Icons.add),
-                  ),
-              ],
-            ),
-            Slider(
-              min: min,
-              max: max,
-              divisions: discrete ? positions.length - 1 : null,
-              value: position.clamp(min, max),
-              semanticFormatterCallback: label,
-              onChanged: change,
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        ConsoleButton(
-          variant: ConsoleButtonVariant.quiet,
-          size: ConsoleButtonSize.regular,
-          onPressed: () => Navigator.pop(context),
-          label: 'Cancel',
-        ),
-        ListenableBuilder(
-          listenable: widget.store,
-          builder: (context, _) {
-            final current = widget.current();
-            return ConsoleButton(
-              variant: ConsoleButtonVariant.primary,
-              size: ConsoleButtonSize.regular,
-              onPressed: current && _value != row.value
-                  ? () => Navigator.pop(context, _value)
-                  : null,
-              label: current ? 'Apply' : 'Changed',
-            );
-          },
-        ),
-      ],
-    );
-  }
 }

@@ -129,6 +129,13 @@ class MonitorPageCaps {
     return laws;
   }
 
+  /// Whether [control] is on the page.
+  bool holds(DestinationControlVm control) =>
+      [..._monitor, ..._talkback, ..._oscillator].any(
+        (part) =>
+            part.target == control.target && part.surface == control.surface,
+      );
+
   static List<MonitorPart> _resolve(
     List<_PartDescriptor> parts,
     List<DestinationControlVm> controls,

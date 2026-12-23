@@ -101,6 +101,13 @@ Musicians can control their own mix from a phone. See [Joining with a code](/doc
 
 Picking a subgroup does not turn the faders into sends.
 
+## Monitor, talkback and oscillator
+
+**Tools**, **Monitor** has the monitor output of the mixer, with its talkback and oscillator. It shows only what the connected mixer has.
+
+- **Hold to talk** is on while you hold it. **Talk key** sets whether a tap keeps it on. It goes off when you leave the page or the app.
+- While an oscillator runs, a key in the top bar stops it from any page.
+
 ## Mute groups and DCAs
 
 If your mixer has mute groups, tap a group under **Mute** in the sidebar to turn it on or off. Without a sidebar, use **Tools**, **Banks & groups**, **Mute groups**.

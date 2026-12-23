@@ -5,7 +5,6 @@ library;
 
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 
 import '../core/layout_file_store.dart';
 import '../core/plain_error.dart';
@@ -17,7 +16,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/access_limits.dart';
 import '../core/destination_controls.dart';
-import '../core/talkback_gesture.dart';
 import '../core/mixer_name.dart';
 import '../core/name_action.dart';
 import '../core/setup_action.dart';
@@ -44,7 +42,6 @@ part 'settings/section_widgets.dart';
 part 'settings/controls.dart';
 part 'settings/connections.dart';
 part 'settings/mixer_setup.dart';
-part 'settings/talkback.dart';
 part 'settings/mixes.dart';
 part 'settings/data.dart';
 part 'settings/appearance.dart';
@@ -80,9 +77,6 @@ abstract class SettingsStore extends ChangeNotifier {
   RecentMixers get recents;
   LocalMixStore get mixes;
   bool get mixerConnected;
-  TalkbackGestureController talkbackGesture(DestinationControlVm control);
-  Future<void> setTalkbackMode(TalkbackModePreference mode);
-  void cancelTalkback();
   String? get exclusiveSoloScope;
   StoredLanStore get storedLan;
   SetupActionStore get setup;

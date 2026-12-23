@@ -81,6 +81,7 @@ class WorkspaceHome extends StatelessWidget {
                               BarItem.effects,
                               BarItem.settings,
                               BarItem.meters,
+                              BarItem.monitor,
                               BarItem.scenes,
                             ])
                               if (!absent.contains(key)) item(key),
