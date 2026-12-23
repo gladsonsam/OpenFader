@@ -4,6 +4,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
 import '../core/file_dialog.dart';
 import '../core/plain_error.dart';
+import '../core/recorder_error.dart';
 import '../widgets/inline_feedback.dart';
 
 import 'dart:convert';
@@ -77,27 +78,6 @@ abstract class RecorderStore extends ChangeNotifier {
 /// What to say while there is nothing to record from, and nothing recorded.
 const noRecorderInterface = 'No interface found. Connect one by USB.';
 const noRecorderTakes = 'No takes yet. Each recording is a take.';
-
-/// What went wrong with a recording, without the words of the recorder itself.
-/// Short enough for two lines beside a key on a phone.
-String _captureProblem(String error) {
-  final low = error.toLowerCase();
-  return low.contains('disk full')
-      ? low.contains('recover take')
-            ? 'Recording stopped: disk full. Recover the take.'
-            : 'Recording ended: disk full. The take is saved.'
-      : low.contains('queue overflow')
-      ? 'Recording stopped: computer too slow.'
-      : low.contains('channel layout')
-      ? 'Recording stopped: audio inputs changed.'
-      : low.contains('device failed')
-      ? 'Recording stopped: audio interface lost.'
-      : low.contains('interrupted')
-      ? 'The recording was interrupted.'
-      : low.contains('recover take')
-      ? 'Recording stopped: take not saved in full.'
-      : 'Recording problem: $error';
-}
 
 String? _inputWarning(Object? value) {
   if (value is! Map) return null;
@@ -645,7 +625,6 @@ class _RecorderPageState extends State<RecorderPage> {
       'take_id': take['id'],
       'gain_db': gain,
     });
-    if (store.error != null) _fail(store.error!);
   }
 
   /// Record and Playback share the arrangement with their own transport controls.
@@ -670,8 +649,7 @@ class _RecorderPageState extends State<RecorderPage> {
   void _observeCapture() {
     final id = _draftId;
     if (!mounted || id == null) return;
-    if (store.state['selected_take_id'] == id ||
-        store.takes.any((t) => t['id'] == id)) {
+    if (store.state['selected_take_id'] == id || _takeAvailable(id)) {
       setState(() {
         _previewTakeId = id;
         _draftId = _draftName = _draftDeviceId = null;
@@ -825,12 +803,10 @@ class _RecorderPageState extends State<RecorderPage> {
     while (true) {
       if (await FileSystemEntity.type(current, followLinks: false) ==
           FileSystemEntityType.link) {
-        throw StateError(
-          'Choose a location without symbolic links ($current).',
-        );
+        return File(place).resolveSymbolicLinks();
       }
       final parent = path.dirname(current);
-      if (parent == current) break;
+      if (parent == current) return place;
       current = parent;
     }
   }
@@ -980,9 +956,6 @@ class _RecorderPageState extends State<RecorderPage> {
           'The recorder has no transfer folder. Restart OpenFader on the recorder computer.',
         );
       }
-      final root = hostRoot;
-      await _rejectLinkedParents(root);
-      await _rejectLinkedParents(selected);
       if (!importing) {
         final filename = switch (format) {
           'wav' => '$takeId.wav',
@@ -1034,9 +1007,7 @@ class _RecorderPageState extends State<RecorderPage> {
         'transfer_name': name,
         'format': format,
       });
-      if (store.error != null) {
-        throw StateError('The recorder reported: ${store.error}');
-      }
+      if (store.error != null) return;
       // The host acknowledged the transfer. A failed destination copy can
       // discard staging; the source take and import source remain intact.
       safeToClean = true;
@@ -1306,21 +1277,13 @@ class _RecorderPageState extends State<RecorderPage> {
           return;
         }
         await store.command('select_device', {'device_id': deviceId});
-        if (store.error != null) {
-          _fail('Could not select the interface: ${store.error}');
-          return;
-        }
+        if (store.error != null) return;
       }
       if (!mounted) return;
       final selected = devices.firstWhere((d) => d['id'] == deviceId);
       final outputs = (selected['output_channels'] as num).toInt();
       await store.command('prepare_soundcheck');
-      if (!mounted || store.error != null) {
-        if (store.error != null) {
-          _fail('Playback setup failed: ${store.error}');
-        }
-        return;
-      }
+      if (!mounted || store.error != null) return;
       final caps = store.state['capabilities'] as Map? ?? {};
       if (caps['soundcheck'] == true) {
         // The provider revalidates its routing profile and physical state on
@@ -1410,9 +1373,6 @@ class _RecorderPageState extends State<RecorderPage> {
           }
         }
       }
-      if (store.error != null) {
-        _fail('Playback could not start: ${store.error}');
-      }
     } catch (error) {
       _fail('Playback could not start. ${plainError(error)}');
     } finally {
@@ -1423,11 +1383,7 @@ class _RecorderPageState extends State<RecorderPage> {
   Future<void> _returnManualLive() async {
     if (store.pending) return;
     await store.command('stop_manual_output');
-    if (store.error != null) {
-      _fail('Could not stop playback output: ${store.error}');
-      return;
-    }
-    if (!mounted || store.pending) return;
+    if (!mounted || store.error != null || store.pending) return;
     final restored = await showConsoleDialog<bool>(
       context,
       builder: (context) => ConsoleDialog(
@@ -1453,9 +1409,6 @@ class _RecorderPageState extends State<RecorderPage> {
     );
     if (restored == true && mounted) {
       await store.command('return_manual_live', {'routing_restored': true});
-      if (mounted && store.error != null) {
-        _fail('Could not return to live: ${store.error}');
-      }
     }
   }
 
@@ -1504,13 +1457,16 @@ class _RecorderPageState extends State<RecorderPage> {
     );
     if (!mounted || draft == null || !_canPrepare) return;
     setState(() {
-      _draftId = 'take-${DateTime.now().toUtc().microsecondsSinceEpoch}';
+      _draftId = _newTakeId();
       _draftName = draft.name;
       _draftDeviceId = draft.deviceId;
       _previewTakeId = null;
       _forgetLoop();
     });
   }
+
+  static String _newTakeId() =>
+      'take-${DateTime.now().toUtc().microsecondsSinceEpoch}';
 
   Future<void> _record() async {
     if (!_canPrepare || _startingRecord) return;
@@ -1538,7 +1494,19 @@ class _RecorderPageState extends State<RecorderPage> {
     });
     await store.command('start_recording', {'take_id': id, 'name': name});
     if (!mounted) return;
-    setState(() => _startingRecord = false);
+    setState(() {
+      _startingRecord = false;
+      if (store.error != null &&
+          !store.pending &&
+          store.state['transport'] == 'stopped') {
+        // What was begun of this take may lie on the disk already.
+        if (named) {
+          _draftId = _newTakeId();
+        } else {
+          _draftId = _draftName = _draftDeviceId = null;
+        }
+      }
+    });
     _observeCapture();
   }
 
@@ -1548,9 +1516,7 @@ class _RecorderPageState extends State<RecorderPage> {
       return;
     }
     await store.command('return_live');
-    if (mounted && store.error != null) {
-      _fail('Could not return to live: ${store.error}');
-    } else if (mounted && store.state['input_mode'] == 'live') {
+    if (mounted && store.error == null && store.state['input_mode'] == 'live') {
       _snapshotMessage(
         'Live inputs restored. Your mixer adjustments are kept.',
       );
@@ -2040,7 +2006,9 @@ class _RecorderPageState extends State<RecorderPage> {
           ? 'Restore live routing before recording.'
           : soundcheck
           ? 'Return to live inputs to record again.'
-          : store.pending || _startingRecord
+          : _startingRecord
+          ? 'Starting…'
+          : store.pending
           ? 'Waiting for the recorder…'
           : recording
           ? null
@@ -2630,7 +2598,8 @@ class _RecorderPageState extends State<RecorderPage> {
       final canRecover =
           store.connected &&
           store.canAdminRemote &&
-          store.error == null &&
+          (store.error == null ||
+              store.error == recordingProblem('${s['capture_error']}')) &&
           s['control_error'] == null &&
           !_takeAvailable('${s['selected_take_id']}') &&
           '${s['capture_error']}'.toLowerCase().contains('recover take');
@@ -2641,15 +2610,21 @@ class _RecorderPageState extends State<RecorderPage> {
         onAction: canRecover ? _openFailedTake : null,
         message: !store.connected
             ? 'Recorder computer unavailable. Check that it is on.'
+            // The last failure is no news while the next try runs.
+            : _startingRecord
+            ? null
             : store.error ??
                   (s['control_error'] != null
-                      ? 'Recorder control unavailable. Audio may still be running: ${s['control_error']}'
+                      ? 'Recorder control unavailable. Audio may still be running.'
                       : s['capture_error'] != null
-                      ? _captureProblem('${s['capture_error']}')
+                      ? recordingProblem('${s['capture_error']}')
                       : s['playback_error'] != null
-                      ? 'Playback problem: ${s['playback_error']}'
+                      ? plainError(
+                          s['playback_error'],
+                          fallback: 'Playback stopped. Check the interface.',
+                        )
                       : s['error'] != null
-                      ? 'Recorder error: ${s['error']}'
+                      ? recordingProblem('${s['error']}')
                       : null),
       );
 
@@ -2760,9 +2735,6 @@ class _RecorderPageState extends State<RecorderPage> {
     );
     if (!confirmed) return;
     await store.command('rebind_recovery');
-    if (mounted && store.error != null) {
-      _fail('Rebind failed: ${store.error}');
-    }
   }
 
   Future<void> _keepRouting() async {
@@ -2777,9 +2749,6 @@ class _RecorderPageState extends State<RecorderPage> {
     );
     if (!confirmed) return;
     await store.command('accept_current_routing', {'accept_current': true});
-    if (mounted && store.error != null) {
-      _fail('Routing does not match yet: ${store.error}');
-    }
   }
 
   /// The surface above names the state and has the key for the takes.

@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart'
 import 'dart:async';
 import 'dart:io';
 import '../core/plain_error.dart';
+import '../core/recorder_error.dart';
 import '../boot/desktop_host.dart';
 import 'dart:math';
 import 'package:flutter/services.dart';
@@ -424,6 +425,10 @@ class ShellRecorderStore extends RecorderStore {
   Future<bool> _readSnapshot() async {
     _stateGeneration++;
     final transferInstance = _uncertainTransferInstance;
+    // The recorder answers in order. What it says after a command that got no
+    // answer in time is the outcome of that command.
+    final overdue =
+        _uncertain && !_uncertainAutomatic && transferInstance == null;
     _lastRefresh = DateTime.now();
     Future<(Map<String, dynamic>?, String?)> read(String path) async {
       try {
@@ -476,6 +481,10 @@ class ShellRecorderStore extends RecorderStore {
           _uncertain = false;
           _uncertainAutomatic = false;
           _observedUncertainPending = false;
+        } else if (overdue &&
+            state['soundcheck_pending'] != true &&
+            state['monitor_pending'] != true) {
+          _uncertain = false;
         }
       }
       final deviceResult = results.elementAtOrNull(1)?.$1;
@@ -629,20 +638,15 @@ class ShellRecorderStore extends RecorderStore {
         debugPrint('Recorder command $action timed out: $e');
         _error = automatic
             ? 'Playback unconfirmed. Stop and check the mixer.'
-            : 'The recorder is taking longer than expected. Waiting for its status before allowing another action.';
+            : 'The recorder took too long. Check what it shows, then try again.';
       } catch (e) {
         // Permission and command validation failures do not disconnect a
         // reachable host. The refresh below still detects a lost transport.
         if (e is IOException) _connected = false;
         debugPrint('Recorder command $action failed: $e');
-        final detail = plainError(e);
-        _error = detail == 'unknown action'
-            ? 'The recorder service needs an update. Quit OpenFader on the recorder computer, then reopen the updated app.'
-            : detail == 'capture active'
-            ? 'Stop recording before starting playback.'
-            : e is IOException
+        _error = e is IOException
             ? 'The recorder computer disconnected. Reconnect before trying again.'
-            : detail;
+            : recorderError(e, action);
       } finally {
         _transferring = false;
         if (verification != null && identical(verification, _verification)) {
