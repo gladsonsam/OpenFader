@@ -977,39 +977,66 @@ class PreparedShowMark extends StatelessWidget {
   final bool wide;
   const PreparedShowMark({super.key, this.compact = false, this.wide = false});
 
+  /// Wide enough for its two lines on a phone, also with larger text.
+  static double _compactWidth(BuildContext context) =>
+      AppDesign.spaceLg +
+      AppDesign.touchTarget *
+          (MediaQuery.textScalerOf(context).scale(1).clamp(1, 1.5));
+
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
+    void tell() => showConsoleNotice(
+      context,
+      const ConsoleNotice(
+        'Saved here. Connect the mixer, then open Scenes, Prepared shows.',
+      ),
+    );
     return Semantics(
       container: true,
+      button: true,
       label: 'Prepared show, no mixer connected',
       excludeSemantics: true,
-      child: Tooltip(
-        message: 'Changes stay in this show until you put it on a mixer',
-        child: Container(
-          width: compact ? AppDesign.touchTarget + AppDesign.spaceLg : null,
-          margin: wide
-              ? null
-              : const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppDesign.spaceXs,
-            vertical: AppDesign.spaceXs / 2,
-          ),
-          decoration: BoxDecoration(
-            color: palette.accentFill,
+      onTap: tell,
+      child: Padding(
+        padding: wide
+            ? EdgeInsets.zero
+            : const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: tell,
             borderRadius: AppDesign.radius,
-          ),
-          // Two short lines on a phone, where the readout needs the width.
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              compact ? 'Prepared\nshow' : 'Prepared show',
-              textAlign: TextAlign.center,
-              style: mixerType(
-                context,
-                AppDesign.caption,
-                color: palette.onAccent,
-                weight: FontWeight.w600,
+            child: SizedBox(
+              width: compact ? _compactWidth(context) : null,
+              height: AppDesign.touchTarget,
+              child: Center(
+                widthFactor: compact || wide ? null : 1,
+                child: Container(
+                  width: wide ? double.infinity : null,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDesign.spaceXs,
+                    vertical: AppDesign.spaceXs / 2,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: palette.accent),
+                    borderRadius: AppDesign.radius,
+                  ),
+                  // Two short lines on a phone, where the readout needs the
+                  // width.
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      compact ? 'Prepared\nshow' : 'Prepared show',
+                      textAlign: TextAlign.center,
+                      style: mixerType(
+                        context,
+                        AppDesign.caption,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),

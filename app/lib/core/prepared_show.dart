@@ -71,17 +71,26 @@ typedef PreparedEffect = ({
 /// A strip, or the strips that the mixer changes together.
 typedef PreparedPlace = ({String id, String label, List<String> keys});
 
+/// Why a setting that another one needs is not sent.
+enum PreparedHold {
+  protected('is protected'),
+  unchosen('is not chosen');
+
+  final String words;
+  const PreparedHold(this.words);
+}
+
 /// What of a comparison goes to the mixer.
 class PreparedChoice {
   /// All of it, with [along].
   final List<PreparedDifference> rows;
   final List<int> effects;
 
-  /// From parts that were not chosen, because a chosen setting needs them.
+  /// From parts that nobody looked at, because a chosen setting needs them.
   final List<PreparedDifference> along;
 
-  /// Chosen, but not sent without the one it needs, which nobody chose.
-  final List<({PreparedDifference row, PreparedDifference needs})> held;
+  /// Chosen, but not sent without the one it needs, which is not sent either.
+  final List<PreparedHeld> held;
 
   /// Chosen, but not sent because they change something protected.
   final List<PreparedDifference> kept;
@@ -99,6 +108,12 @@ class PreparedChoice {
 
   int get count => rows.length + effects.length;
 }
+
+typedef PreparedHeld = ({
+  PreparedDifference row,
+  PreparedDifference needs,
+  PreparedHold why,
+});
 
 /// Where the connected mixer and a show differ.
 class PreparedReview {
@@ -125,22 +140,30 @@ class PreparedReview {
     required this.places,
   });
 
-  bool get empty => rows.isEmpty && effects.isEmpty;
+  bool get empty => count == 0;
+  int get count => rows.length + effects.length;
+
+  /// How many of them would change a protected strip.
+  int get guarded =>
+      rows.where((row) => row.reaches.isNotEmpty).length +
+      effects.where((row) => row.reaches.isNotEmpty).length;
 
   /// In the order of [PreparedPart].
   List<PreparedPart> get parts => [
     for (final part in PreparedPart.values)
-      if (count(part) > 0) part,
+      if (inPart(part) > 0) part,
   ];
 
-  int count(PreparedPart part) => part == PreparedPart.effects
+  int inPart(PreparedPart part) => part == PreparedPart.effects
       ? effects.length
       : rows.where((row) => row.part == part).length;
 
   /// What is sent of [parts] in [places], without what changes a [closed]
-  /// strip.
+  /// strip. Nothing goes along from a place that is not chosen, or from a part
+  /// in [refused], which somebody took out.
   PreparedChoice choose({
     required Set<PreparedPart> parts,
+    required Set<PreparedPart> refused,
     required Set<String> places,
     required Set<int> slots,
     required Set<String> closed,
@@ -152,17 +175,23 @@ class PreparedReview {
     bool chosen(PreparedDifference row) => wanted(row) && open(row);
     final sent = <int>{};
     final along = <int>{};
-    final held = <({PreparedDifference row, PreparedDifference needs})>[];
+    final held = <PreparedHeld>[];
+    bool stays(PreparedDifference need) =>
+        need.part.alone ||
+        refused.contains(need.part) ||
+        !places.contains(need.place) ||
+        !open(need);
     for (final row in rows.where(chosen)) {
       final needs = [
         for (final id in row.needs)
           if (byId[id] case final need? when !chosen(need)) need,
       ];
-      final missing = needs
-          .where((need) => need.part.alone || !open(need))
-          .firstOrNull;
-      if (missing != null) {
-        held.add((row: row, needs: missing));
+      if (needs.where(stays).firstOrNull case final missing?) {
+        held.add((
+          row: row,
+          needs: missing,
+          why: open(missing) ? PreparedHold.unchosen : PreparedHold.protected,
+        ));
         continue;
       }
       sent.add(row.id);
@@ -196,10 +225,12 @@ class PreparedReview {
 /// What the mixer did with a show.
 class PreparedOutcome {
   final int review;
-  final int arrived;
+  final int arrived, total;
 
-  /// Each setting that did not arrive, with the reason.
-  final List<String> missing;
+  /// What did not arrive, under each reason. What was never tried is only in
+  /// [untried].
+  final Map<String, List<String>> missing;
+  final int untried;
 
   /// Why not everything was sent.
   final String? message;
@@ -213,13 +244,18 @@ class PreparedOutcome {
   const PreparedOutcome({
     required this.review,
     required this.arrived,
+    required this.total,
     required this.missing,
+    required this.untried,
     required this.message,
     required this.overrode,
     required this.undone,
     required this.canUndo,
   });
 }
+
+/// How far a send is.
+typedef PreparedProgress = void Function(int done, int total);
 
 /// What taking a show from the mixer gave. [taken] is false where an earlier
 /// show would be lost.
@@ -258,11 +294,18 @@ abstract interface class PreparedShowStore implements Listenable {
   Future<PreparedOutcome> putPrepared(
     PreparedReview review,
     PreparedChoice choice,
+    PreparedProgress progress,
   );
+
+  /// How many strips of [choice] somebody else holds.
+  int preparedLocks(PreparedReview review, PreparedChoice choice);
 
   /// The last show that was put on this mixer, while it can be taken back.
   int? get preparedUndo;
-  Future<PreparedOutcome> undoPrepared(int review);
+
+  /// What [undoPrepared] brings back, as the differences to what is there now.
+  Future<PreparedReview> preparedBack();
+  Future<PreparedOutcome> undoPrepared(int review, PreparedProgress progress);
 
   /// End what is being read or sent. The answer to that says how far it came.
   void stopPrepared();

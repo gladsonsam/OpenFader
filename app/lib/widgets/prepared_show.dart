@@ -4,15 +4,20 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/plain_error.dart';
 import '../core/prepared_show.dart';
-import '../core/scenes_store.dart' show ProtectedStrip;
+import '../core/prepared_transfer.dart';
 import '../ui/console.dart';
-
-String _changes(int count) => count == 1 ? '1 change' : '$count changes';
+import 'bar_progress.dart';
 
 String _saved(PreparedModel show) => [
-  if (show.edits > 0) _changes(show.edits) else if (show.taken) 'From a mixer',
-  if (show.open) 'Open',
+  if (show.edits > 0)
+    preparedChanges(show.edits)
+  else if (show.taken)
+    'Copied from a mixer',
+  if (show.open) 'open now',
 ].join(', ');
+
+bool _isSaved(PreparedModel show) =>
+    show.edits > 0 || show.taken || show.open || show.problem != null;
 
 /// Asks which mixer to make a show for. Null for none.
 Future<({PreparedModel show, bool fresh})?> choosePreparedShow(
@@ -27,30 +32,52 @@ Future<({PreparedModel show, bool fresh})?> choosePreparedShow(
     return null;
   }
   if (!anchor.mounted) return null;
-  final index = await showAnchoredMenu<int>(anchor, [
-    for (final (index, show) in models.indexed) ...[
-      if (index > 0 && models[index - 1].driver != show.driver)
-        const PopupMenuDivider(),
-      PopupMenuItem(
-        value: index,
-        child: Row(
-          spacing: AppDesign.spaceSm,
-          children: [
-            Expanded(
-              child: Text(
-                show.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            ConsoleText(
-              _saved(show),
-              role: ConsoleTextRole.caption,
-              tone: ConsoleTextTone.muted,
-            ),
-          ],
+  PopupMenuItem<int> item(int index) => PopupMenuItem(
+    value: index,
+    child: Row(
+      spacing: AppDesign.spaceSm,
+      children: [
+        Expanded(
+          child: Text(
+            models[index].label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
-      ),
+        ConsoleText(
+          _saved(models[index]),
+          role: ConsoleTextRole.caption,
+          tone: ConsoleTextTone.muted,
+        ),
+      ],
+    ),
+  );
+  PopupMenuItem<int> title(String text) => PopupMenuItem(
+    enabled: false,
+    child: ConsoleText(
+      text,
+      role: ConsoleTextRole.smallLabel,
+      tone: ConsoleTextTone.muted,
+    ),
+  );
+  final saved = [
+    for (final (index, show) in models.indexed)
+      if (_isSaved(show)) index,
+  ];
+  final others = [
+    for (final index in models.indexed.map((row) => row.$1))
+      if (!saved.contains(index)) index,
+  ];
+  final index = await showAnchoredMenu<int>(anchor, [
+    if (saved.isNotEmpty) ...[
+      title('Saved'),
+      for (final index in saved) item(index),
+      if (others.isNotEmpty) ...[const PopupMenuDivider(), title('New')],
+    ],
+    for (final (place, index) in others.indexed) ...[
+      if (place > 0 && models[others[place - 1]].driver != models[index].driver)
+        const PopupMenuDivider(),
+      item(index),
     ],
   ]);
   if (index == null || !anchor.mounted) return null;
@@ -68,9 +95,10 @@ Future<({PreparedModel show, bool fresh})?> choosePreparedShow(
   final fresh = await showConsoleChoice<bool>(
     anchor,
     title: show.label,
-    message: show.edits > 0
-        ? '${_changes(show.edits)} saved. Starting over deletes this show.'
-        : 'Taken from a mixer. Starting over deletes this show.',
+    message:
+        '${show.edits > 0 ? '${preparedChanges(show.edits)} saved' : 'Copied from a mixer'}. '
+        'There is one prepared show for each model. '
+        'Starting over deletes this one.',
     actions: const [
       ConsoleDialogAction(
         label: 'Start over',
@@ -92,433 +120,397 @@ void _tell(BuildContext context, String message) => showConsoleNotice(
   ConsoleNotice(message, icon: Icons.block, problem: true),
 );
 
-/// Takes a show from the connected mixer, or puts one on it. What the open
-/// scene show protects is not chosen from the start.
+/// Opens the panel of [transfer], as it is now or at what an undo brings back.
+/// It goes on where the panel closes while something is sent.
 Future<void> showPreparedTransfer(
   BuildContext context,
-  PreparedShowStore store, {
-  required List<ProtectedStrip> Function() protected,
-
-  /// This device can open a show without a mixer.
-  required bool preparesHere,
-
-  /// Take back what was sent last, instead of anything new.
+  PreparedTransfer transfer, {
   bool undo = false,
-}) => showConsoleDialog<void>(
-  context,
-  barrierDismissible: false,
-  builder: (_) => _TransferView(store, protected, preparesHere, undo),
-);
-
-class _TransferView extends StatefulWidget {
-  final PreparedShowStore store;
-  final List<ProtectedStrip> Function() protected;
-  final bool preparesHere, undo;
-  const _TransferView(this.store, this.protected, this.preparesHere, this.undo);
-
-  @override
-  State<_TransferView> createState() => _TransferViewState();
+}) async {
+  unawaited(transfer.open(undo: undo));
+  await showConsoleDialog<void>(
+    context,
+    barrierDismissible: false,
+    builder: (_) => _TransferPanel(transfer),
+  );
+  transfer.close();
 }
 
-class _TransferViewState extends State<_TransferView> {
-  PreparedShowStore get store => widget.store;
-  late Object _session = store.preparedSession;
-
-  List<PreparedModel>? _shows;
-  bool _whole = false;
-  PreparedReview? _review;
-  PreparedOutcome? _outcome;
-  final _parts = <PreparedPart>{};
-  final _places = <String>{};
-  final _slots = <int>{};
-
-  /// What the open scene show protects and this show would change. Nothing of
-  /// it is sent before somebody opens it here.
-  List<ProtectedStrip> _protected = const [];
-  final _opened = <String>{};
-
-  bool _busy = false;
-
-  /// Settings are on their way to the mixer.
-  bool _writing = false;
-
-  /// The work was asked to stop, and has not ended yet.
-  bool _stopping = false;
-  String? _note;
-  bool _problem = false;
+/// Over the readout of the toolbar while a prepared show is sent and its panel
+/// is closed, and then how it ended. [child] is there the rest of the time.
+class PreparedBar extends StatelessWidget {
+  final PreparedTransfer transfer;
+  final VoidCallback onOpen;
+  final Widget child;
+  const PreparedBar({
+    super.key,
+    required this.transfer,
+    required this.onOpen,
+    required this.child,
+  });
 
   @override
-  void initState() {
-    super.initState();
-    store.addListener(_followMixer);
-    unawaited(_begin());
-  }
-
-  @override
-  void dispose() {
-    store.removeListener(_followMixer);
-    super.dispose();
-  }
-
-  /// What was compared belongs to one connection.
-  void _followMixer() {
-    final session = store.preparedSession;
-    if (session == _session) return;
-    setState(() {
-      _session = session;
-      if (_writing) return;
-      if (_review != null || _outcome != null) {
-        _say('The mixer changed. Compare again.', problem: true);
-      }
-      _review = null;
-      _outcome = null;
-    });
-  }
-
-  Future<void> _begin() async {
-    if (widget.undo) {
-      if (store.preparedUndo case final review?) return _undo(review);
-    }
-    await _load();
-  }
-
-  void _say(String? note, {bool problem = false}) {
-    _note = note;
-    _problem = problem;
-  }
-
-  Future<void> _run(
-    Future<void> Function() work, {
-    bool writing = false,
-  }) async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _writing = writing;
-      _stopping = false;
-      _say(null);
-    });
-    try {
-      await work();
-    } catch (error) {
-      if (mounted) _say(plainError(error), problem: true);
-    }
-    if (!mounted) return;
-    setState(() => _busy = _writing = _stopping = false);
-  }
-
-  void _stop() {
-    if (!_busy || _stopping) return;
-    setState(() => _stopping = true);
-    store.stopPrepared();
-  }
-
-  void _keep(List<PreparedModel> all) => _shows = [
-    for (final show in all)
-      if (show.driver == store.preparedDriver &&
-          (show.edits > 0 || show.taken || show.problem != null))
-        show,
-  ];
-
-  Future<void> _load() => _run(() async => _keep(await store.preparedModels()));
-
-  Future<void> _take() => _run(() async {
-    var taken = await store.takeShow();
-    if (!mounted) return;
-    if (!taken.taken) {
-      final replace = await showConsoleConfirmation(
-        context,
-        title: 'Replace show?',
-        message: taken.edits > 0
-            ? '${_changes(taken.edits)} for the ${taken.label} will be deleted.'
-            : 'The show taken from the ${taken.label} before will be deleted.',
-        confirmLabel: 'Replace',
-        danger: true,
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: transfer,
+    builder: (context, _) {
+      if (!transfer.inBar) return child;
+      final sends = transfer.writing;
+      return BarProgress(
+        text: transfer.summary,
+        pending: sends,
+        warning: transfer.summaryWarns,
+        value: sends ? transfer.share : null,
+        onTap: onOpen,
+        action: (narrow) => sends
+            ? ConsoleButton(
+                variant: ConsoleButtonVariant.quiet,
+                onPressed: transfer.stopping ? null : transfer.stop,
+                icon: narrow ? null : Icons.stop,
+                label: 'Stop',
+              )
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ConsoleIconButton(
+                    label: 'Show result',
+                    onPressed: onOpen,
+                    child: const Icon(Icons.list),
+                  ),
+                  ConsoleIconButton(
+                    label: 'Dismiss result',
+                    onPressed: transfer.dismiss,
+                    child: const Icon(Icons.close),
+                  ),
+                ],
+              ),
       );
-      if (!mounted || !replace) return;
-      taken = await store.takeShow(replace: true);
-    }
-    _keep(await store.preparedModels());
-    _say(
-      taken.missing == 0
-          ? widget.preparesHere
-                ? 'Taken. Open it under Prepare a show.'
-                : 'Taken.'
-          : 'Taken without ${taken.missing} settings that were not sent.',
-      problem: taken.missing > 0,
-    );
-  });
-
-  Future<void> _compare(PreparedModel show) => _run(() async {
-    final strips = widget.protected().where((strip) => strip.chosen).toList();
-    final review = await store.comparePrepared(
-      show,
-      // Without changes there is only what was taken.
-      whole: _whole || show.edits == 0,
-      protected: [for (final strip in strips) ...strip.keys],
-    );
-    if (!mounted) return;
-    _review = review;
-    final reached = {
-      for (final row in review.rows) ...row.reaches,
-      for (final effect in review.effects) ...effect.reaches,
-    };
-    _protected = [
-      for (final strip in strips)
-        if (strip.keys.any(reached.contains)) strip,
-    ];
-    _opened.clear();
-    _slots
-      ..clear()
-      ..addAll(review.effects.map((effect) => effect.slot));
-    _parts
-      ..clear()
-      ..addAll(review.parts.where((part) => part.usual));
-    _places
-      ..clear()
-      ..addAll(review.places.map((place) => place.id));
-  });
-
-  /// The keys of what is protected and was not opened.
-  Set<String> get _closed => {
-    for (final strip in _protected)
-      if (!strip.keys.every(_opened.contains)) ...strip.keys,
-  };
-
-  PreparedChoice _choice(PreparedReview review) => review.choose(
-    parts: _parts,
-    places: _places,
-    slots: _slots,
-    closed: _closed,
+    },
   );
+}
 
-  Future<void> _put(PreparedReview review) => _run(writing: true, () async {
-    try {
-      _outcome = await store.putPrepared(review, _choice(review));
-    } catch (_) {
-      await _refresh();
-      rethrow;
-    }
-  });
+class _TransferPanel extends StatefulWidget {
+  final PreparedTransfer transfer;
+  const _TransferPanel(this.transfer);
 
-  Future<void> _undo(int review) => _run(writing: true, () async {
-    try {
-      _outcome = await store.undoPrepared(review);
-    } catch (_) {
-      await _refresh();
-      rethrow;
-    }
-  });
+  @override
+  State<_TransferPanel> createState() => _TransferPanelState();
+}
 
-  /// The list also says whether the last show can still be taken back.
-  Future<void> _refresh() async {
-    try {
-      _keep(await store.preparedModels());
-    } catch (_) {
-      _shows ??= const [];
-    }
+typedef _Rows = List<Widget Function(BuildContext)>;
+
+class _TransferPanelState extends State<_TransferPanel> {
+  PreparedTransfer get transfer => widget.transfer;
+  PreparedShowStore get store => transfer.store;
+
+  /// A tap that was meant for the key before does nothing.
+  static const _settle = Duration(milliseconds: 600);
+  final _since = Stopwatch()..start();
+  Object? _keys;
+
+  void _keysAre(Object keys) {
+    if (_keys == keys) return;
+    _keys = keys;
+    _since.reset();
   }
 
-  Future<void> _discard(PreparedModel show) async {
+  VoidCallback? _settled(VoidCallback? act) => act == null
+      ? null
+      : () {
+          if (_since.elapsed >= _settle) act();
+        };
+
+  Future<void> _copy() async {
+    final found = await transfer.copy();
+    if (found == null || found.taken || !mounted) return;
+    final replace = await showConsoleConfirmation(
+      context,
+      title: 'Replace prepared show?',
+      message: found.edits > 0
+          ? '${preparedChanges(found.edits)} for the ${found.label} will be '
+                'deleted.'
+          : 'What was copied from the ${found.label} before will be deleted.',
+      confirmLabel: 'Replace',
+      danger: true,
+    );
+    if (mounted && replace) await transfer.copy(replace: true);
+  }
+
+  Future<void> _more(BuildContext anchor, PreparedModel show) async {
+    final chosen = await showAnchoredMenu<String>(anchor, [
+      PopupMenuItem(
+        value: 'delete',
+        child: Text(
+          'Delete',
+          style: TextStyle(
+            color: consoleTextColor(anchor, ConsoleTextTone.danger),
+          ),
+        ),
+      ),
+    ]);
+    if (chosen != 'delete' || !mounted) return;
+    final about = _saved(show);
     final sure = await showConsoleConfirmation(
       context,
-      title: 'Delete show?',
-      message: show.label,
+      title: 'Delete prepared show?',
+      message:
+          '${show.label}${about.isEmpty ? '' : ', $about'}. '
+          'This cannot be undone.',
       confirmLabel: 'Delete',
       danger: true,
     );
-    if (!mounted || !sure) return;
-    await _run(() async => _keep(await store.discardPrepared(show)));
+    if (mounted && sure) await transfer.discard(show);
   }
 
-  void _back() => setState(() {
-    _review = null;
-    _outcome = null;
-    _say(null);
-  });
+  Future<void> _put(PreparedReview review) async {
+    final choice = transfer.choice(review);
+    final locks = store.preparedLocks(review, choice);
+    final sure = await showConsoleConfirmation(
+      context,
+      title:
+          'Change ${preparedSettings(choice.count)} on '
+          '${transfer.mixerName()}?',
+      message: [
+        'They are heard at once.',
+        if (locks == 1)
+          'Somebody else is working on 1 of these channels. It changes too.'
+        else if (locks > 1)
+          'Others are working on $locks of these channels. They change too.',
+      ].join(' '),
+      confirmLabel: 'Put on mixer',
+    );
+    if (mounted && sure) await transfer.put();
+  }
 
   @override
-  Widget build(BuildContext context) {
-    final review = _review, outcome = _outcome;
-    final held = store.canPrepareMixer
-        ? store.preparedHeld
-        : 'Connect the mixer first';
-    final choice = review == null ? null : _choice(review);
-    final count = choice?.count ?? 0;
-    return PopScope(
-      canPop: !_writing,
-      child: ConsoleToolPanel(
-        title: outcome != null
-            ? 'Result'
-            : review != null
-            ? review.label
-            : 'Prepared shows',
-        height: AppDesign.touchTarget * 14,
-        busy: _busy,
-        leading: review != null && outcome == null
-            ? ConsoleIconButton(
-                label: 'Back to shows',
-                onPressed: _busy ? null : _back,
-                child: const Icon(Icons.arrow_back),
-              )
-            : null,
-        end: _writing ? const SizedBox.shrink() : null,
-        keys: [
-          if (_busy && (_writing || _shows != null))
-            ConsoleKey(
-              expand: true,
-              label: _stopping ? 'Stopping…' : 'Stop',
-              icon: Icons.stop,
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: transfer, builder: _panel);
+
+  Widget _panel(BuildContext context, Widget? _) {
+    final page = transfer.page, review = transfer.review;
+    final busy = transfer.busy;
+    _keysAre((page, busy, transfer.writing));
+    final choice = page == PreparedPage.review && review != null
+        ? transfer.choice(review)
+        : null;
+    return ConsoleToolPanel(
+      title: 'Prepared show for ${transfer.mixerName()}',
+      height: AppDesign.touchTarget * 14,
+      busy: busy,
+      leading: page == PreparedPage.shows
+          ? null
+          : ConsoleIconButton(
+              label: 'Back to prepared shows',
+              onPressed: busy ? null : _settled(transfer.back),
+              child: const Icon(Icons.arrow_back),
+            ),
+      endAir: 0,
+      // The two take turns in one place, which nothing else ever has.
+      end: busy
+          ? ConsoleKey(
+              width: AppDesign.touchTarget * 2,
+              horizontalPadding: AppDesign.spaceXs,
+              label: transfer.stopping ? 'Stopping' : 'Stop',
+              icon: transfer.stopping ? null : Icons.stop,
               unavailableReason: 'It stops after what is on its way',
-              onPressed: _stopping ? null : _stop,
+              onPressed: transfer.stopping ? null : transfer.stop,
             )
-          else if (outcome != null) ...[
-            if (outcome.canUndo)
-              ConsoleKey(
-                expand: true,
-                label: outcome.undone ? 'Undo the rest' : 'Undo',
-                icon: Icons.undo,
-                onPressed: () => _undo(outcome.review),
-              ),
-            ConsoleKey(
-              expand: true,
-              label: 'Done',
-              on: true,
-              tone: ConsoleKeyTone.accent,
-              onPressed: () => Navigator.pop(context),
+          : ConsoleKey(
+              width: AppDesign.touchTarget * 2,
+              horizontalPadding: AppDesign.spaceXs,
+              label: 'Close',
+              onPressed: _settled(() => Navigator.pop(context)),
             ),
-          ] else if (review != null && !review.empty)
-            ConsoleKey(
-              expand: true,
-              label: count == 0 ? 'Put on mixer' : 'Put on mixer, $count',
-              on: count > 0 && held == null,
-              tone: ConsoleKeyTone.accent,
-              unavailableReason: held ?? 'Nothing is chosen',
-              onPressed: count == 0 || held != null ? null : () => _put(review),
+      keys: [?_key(context, review, choice)],
+      children: [
+        // Always there, so that nothing below it moves.
+        ConsoleSections(
+          children: [
+            ConsolePanelNote(
+              transfer.note ?? _line1(review),
+              tone: transfer.note != null && transfer.problem
+                  ? ConsoleTextTone.warning
+                  : ConsoleTextTone.normal,
             ),
-        ],
-        children: [
-          // Always there, so that nothing below it moves.
-          ConsoleSections(
-            children: [
-              ConsolePanelNote(
-                _note ?? _hint(review, outcome),
-                tone: _note == null
-                    ? ConsoleTextTone.muted
-                    : _problem
-                    ? ConsoleTextTone.warning
-                    : ConsoleTextTone.normal,
-              ),
-            ],
-          ),
-          if (outcome != null)
-            _list(_resultRows(outcome))
-          else if (review != null)
-            _list(_reviewRows(review, choice!))
-          else
-            Expanded(
-              child: ConsoleMoreBelow(
-                child: SingleChildScrollView(child: _home(held)),
-              ),
+          ],
+        ),
+        if (page == PreparedPage.shows)
+          Expanded(
+            child: ConsoleMoreBelow(
+              child: SingleChildScrollView(child: _home()),
             ),
-        ],
-      ),
+          )
+        else
+          _list(switch (page) {
+            PreparedPage.review when choice != null => _reviewRows(
+              review!,
+              choice,
+            ),
+            PreparedPage.back when review != null => _backRows(review),
+            PreparedPage.result => _resultRows(),
+            _ => const [],
+          }),
+      ],
     );
   }
 
-  String _hint(PreparedReview? review, PreparedOutcome? outcome) {
-    if (_stopping) return 'Stopping';
-    if (_writing) return 'What gets louder is sent last';
-    if (outcome != null) {
-      return outcome.message ??
-          (outcome.missing.isEmpty ? 'All of it arrived' : 'Not all arrived');
-    }
-    return review == null
-        ? 'Shows made without a mixer'
-        : 'Phantom power and routing are never sent';
+  /// The one key at the bottom. Each page has it in the same place.
+  Widget? _key(
+    BuildContext context,
+    PreparedReview? review,
+    PreparedChoice? choice,
+  ) {
+    Widget key(
+      String label,
+      IconData? icon,
+      VoidCallback? act, {
+      String? reason,
+      bool main = false,
+    }) => ConsoleKey(
+      expand: true,
+      label: label,
+      icon: icon,
+      on: main && act != null,
+      tone: ConsoleKeyTone.accent,
+      unavailableReason: reason,
+      onPressed: _settled(act),
+    );
+    final held = store.canPrepareMixer
+        ? store.preparedHeld
+        : 'Connect the mixer first';
+    final outcome = transfer.outcome;
+    return switch (transfer.page) {
+      PreparedPage.shows => null,
+      PreparedPage.result when transfer.writing => key(
+        'Show mixer',
+        Icons.tune,
+        () => Navigator.pop(context),
+      ),
+      PreparedPage.result => key(
+        outcome == null || outcome.undone
+            ? 'Undo the rest'
+            : 'Undo ${preparedSettings(outcome.arrived)}',
+        Icons.undo,
+        transfer.canUndo && held == null ? transfer.undo : null,
+        reason: transfer.canUndo ? held : transfer.undoLimit,
+      ),
+      PreparedPage.back => key(
+        review == null ? 'Undo' : 'Undo ${preparedSettings(review.count)}',
+        Icons.undo,
+        review == null || held != null ? null : transfer.undo,
+        reason: held ?? 'Wait until this is read',
+        main: true,
+      ),
+      PreparedPage.review => key(
+        choice == null || choice.count == 0
+            ? 'Put on mixer'
+            : 'Put on mixer, ${choice.count}',
+        null,
+        review == null || choice!.count == 0 || held != null
+            ? null
+            : () => _put(review),
+        reason:
+            held ??
+            (review?.empty == true ? 'Nothing differs' : 'Nothing is chosen'),
+        main: true,
+      ),
+    };
   }
 
-  Widget _list(List<Widget Function(BuildContext)> rows) => ConsolePanelList(
+  /// What the page is about, in one line.
+  String _line1(PreparedReview? review) {
+    switch (transfer.page) {
+      case PreparedPage.shows:
+        return !store.canPrepareMixer
+            ? 'Connect the mixer first'
+            : store.preparedHeld ?? 'Phantom power and routing are never sent';
+      case PreparedPage.result:
+        return transfer.writing ? transfer.progress : transfer.result;
+      case PreparedPage.back:
+        return review == null
+            ? 'Reading what was changed'
+            : '${preparedSettings(review.count)} go back to what they were';
+      case PreparedPage.review:
+        if (review == null || review.empty) return 'Nothing differs';
+        final differ = review.count == 1
+            ? '1 setting differs.'
+            : '${review.count} settings differ.';
+        return switch (review.guarded) {
+          0 => differ,
+          1 => '$differ 1 is protected.',
+          final count => '$differ $count are protected.',
+        };
+    }
+  }
+
+  Widget _list(_Rows rows) => ConsolePanelList(
     itemCount: rows.length,
     itemBuilder: (context, index) => rows[index](context),
   );
 
-  Widget _home(String? held) {
-    final shows = _shows;
+  Widget _home() {
+    final shows = transfer.shows, busy = transfer.busy;
+    final held = !store.canPrepareMixer || store.preparedHeld != null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: AppDesign.spaceMd,
       children: [
         ConsoleGroup(
-          title: 'Take from the mixer',
-          note: 'Copies its settings, to change them without the mixer',
-          children: [
-            ConsoleKey(
-              expand: true,
-              label: 'Take show',
-              icon: Icons.download_outlined,
-              unavailableReason: 'Connect the mixer first',
-              onPressed: _busy || !store.canPrepareMixer ? null : _take,
-            ),
-          ],
-        ),
-        ConsoleGroup(
-          title: 'Put on the mixer',
+          title: 'Put on this mixer',
           note: shows == null
-              ? 'Reading the shows'
+              ? busy
+                    ? 'Reading the prepared shows'
+                    : 'The prepared shows could not be read'
               : shows.isEmpty
-              ? widget.preparesHere
-                    ? 'No show yet. Make one with Prepare a show'
-                    : 'No show yet'
-              : 'Shows the differences first',
+              ? 'Nothing is prepared for this mixer yet'
+              : 'Shows what differs before anything is sent',
           children: [
-            if (shows?.any((show) => show.taken && show.edits > 0) == true)
-              ConsoleSwitchRow(
-                label: 'Also what was not changed',
-                value: _whole,
-                onChanged: _busy
-                    ? null
-                    : (value) => setState(() => _whole = value),
+            if (shows == null)
+              ConsoleKey(
+                expand: true,
+                label: 'Try again',
+                icon: Icons.refresh,
+                unavailableReason: 'Reading the prepared shows',
+                onPressed: busy ? null : transfer.load,
               ),
             for (final show in shows ?? const <PreparedModel>[])
               Row(
-                spacing: AppDesign.spaceSm,
                 children: [
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        ConsoleText(
-                          show.label,
-                          role: ConsoleTextRole.controlLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        ConsoleText(
-                          show.problem ?? _saved(show),
-                          role: ConsoleTextRole.caption,
-                          tone: show.problem == null
-                              ? ConsoleTextTone.muted
-                              : ConsoleTextTone.warning,
-                        ),
-                      ],
+                    child: ConsoleNavigationTile(
+                      label: show.label,
+                      detail: show.problem ?? _saved(show),
+                      onTap: busy || held ? null : () => transfer.compare(show),
                     ),
                   ),
-                  ConsoleIconButton(
-                    label: 'Delete ${show.label}',
-                    onPressed: _busy ? null : () => _discard(show),
-                    child: const Icon(Icons.delete_outline),
-                  ),
-                  ConsoleKey(
-                    label: 'Compare',
-                    semanticLabel: 'Compare ${show.label}',
-                    unavailableReason: held,
-                    onPressed: _busy || held != null
-                        ? null
-                        : () => _compare(show),
+                  Builder(
+                    builder: (anchor) => ConsoleIconButton(
+                      label: 'More for ${show.label}',
+                      onPressed: busy ? null : () => _more(anchor, show),
+                      child: const Icon(Icons.more_horiz),
+                    ),
                   ),
                 ],
               ),
+            if (shows?.any((show) => show.taken && show.edits > 0) == true)
+              ConsoleChoicesRow<bool>(
+                label: 'Send',
+                options: const [(false, 'My changes'), (true, 'Everything')],
+                selected: transfer.whole,
+                onSelected: busy ? null : (whole) => transfer.whole = whole,
+              ),
+          ],
+        ),
+        ConsoleGroup(
+          title: 'Copy from this mixer',
+          note: 'Saves its settings, to change them without the mixer',
+          children: [
+            ConsoleKey(
+              expand: true,
+              label: 'Save a copy',
+              icon: Icons.download_outlined,
+              unavailableReason: 'Connect the mixer first',
+              onPressed: busy || !store.canPrepareMixer ? null : _copy,
+            ),
           ],
         ),
       ],
@@ -559,21 +551,96 @@ class _TransferViewState extends State<_TransferView> {
     semanticLabel: 'Protected',
   );
 
-  /// Nothing here comes or goes with a tick but the lists at the end.
-  List<Widget Function(BuildContext)> _reviewRows(
+  static String _name(PreparedDifference row) => '${row.title}, ${row.setting}';
+
+  static String _effect(PreparedEffect row) => row.from == row.to
+      ? '${row.to}, ${row.values} values'
+      : '${row.from} to ${row.to}';
+
+  static String? _heard(PreparedEffect row) => switch (row.on) {
+    true => 'It is off on the mixer and will be heard',
+    false => 'It will no longer be heard',
+    null => null,
+  };
+
+  static Map<String, List<PreparedDifference>> _byPlace(
     PreparedReview review,
-    PreparedChoice choice,
-  ) {
+  ) => {
+    for (final place in review.places)
+      place.id: [
+        for (final row in review.rows)
+          if (row.place == place.id) row,
+      ],
+  };
+
+  /// [row], and a key that opens what is behind it.
+  Widget _with(
+    Widget row, {
+    required String label,
+    required void Function(BuildContext anchor) onOpen,
+  }) => Row(
+    children: [
+      Expanded(child: row),
+      Builder(
+        builder: (anchor) => ConsoleIconButton(
+          label: label,
+          onPressed: () => onOpen(anchor),
+          child: const Icon(Icons.list),
+        ),
+      ),
+    ],
+  );
+
+  /// Rows beside what opened them. They follow the choice as it changes.
+  void _showRows(
+    BuildContext anchor,
+    String title,
+    _Rows Function(PreparedReview review) rows,
+  ) => unawaited(
+    showAnchoredPopover<void>(
+      anchor,
+      (context) => ListenableBuilder(
+        listenable: transfer,
+        builder: (context, _) {
+          final list = switch (transfer.review) {
+            final review? => rows(review),
+            null => <Widget Function(BuildContext)>[],
+          };
+          return ConsoleToolPanelBody(
+            title: title,
+            children: [
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: EdgeInsets.zero,
+                  itemCount: list.length,
+                  itemBuilder: (context, index) => list[index](context),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
+
+  void _showChanges(BuildContext anchor, PreparedPlace place) => _showRows(
+    anchor,
+    place.label,
+    (review) => [
+      for (final row in review.rows)
+        if (row.place == place.id)
+          (_) => _line(
+            place.keys.length > 1 ? _name(row) : row.setting,
+            value: '${row.from} to ${row.to}',
+          ),
+    ],
+  );
+
+  /// Nothing here comes or goes with a tick.
+  _Rows _reviewRows(PreparedReview review, PreparedChoice choice) {
     final closed = choice.closed;
-    void flip<T>(Set<T> set, T value) =>
-        setState(() => set.remove(value) || set.add(value));
-    final byPlace = {
-      for (final place in review.places)
-        place.id: [
-          for (final row in review.rows)
-            if (row.place == place.id) row,
-        ],
-    };
+    final byPlace = _byPlace(review);
     // What is all protected stays out of one tap for all channels.
     bool shut(PreparedPlace place) =>
         byPlace[place.id]!.every((row) => row.reaches.any(closed.contains));
@@ -581,209 +648,206 @@ class _TransferViewState extends State<_TransferView> {
       for (final place in review.places)
         if (!shut(place)) place.id,
     ];
-    final chosen = free.where(_places.contains).length;
-    String name(PreparedDifference row) => '${row.title}, ${row.setting}';
+    final chosen = free.where(transfer.hasPlace).length;
+    final slots = choice.effects.length;
     return [
-      if (review.empty)
-        (_) => _title('Nothing differs')
-      else ...[
-        (_) => _title('Parts'),
-        for (final part in review.parts)
+      (_) => Builder(
+        builder: (anchor) => ConsoleNavigationTile(
+          label: _apart(review, choice),
+          onTap:
+              choice.along.isEmpty &&
+                  choice.held.isEmpty &&
+                  choice.kept.isEmpty &&
+                  review.lacks.isEmpty
+              ? null
+              : () => _showRows(anchor, 'What else happens', _apartRows),
+        ),
+      ),
+      if (!review.empty) (_) => _title('What'),
+      for (final part in review.parts)
+        if (part == PreparedPart.effects)
+          (_) => _with(
+            ConsoleCheckRow(
+              label: part.label,
+              checked: slots == 0
+                  ? false
+                  : slots == review.effects.length
+                  ? true
+                  : null,
+              onTap: () => transfer.flipPart(part),
+              marks: [_count(review.inPart(part))],
+            ),
+            label: 'Choose effects',
+            onOpen: (anchor) => _showRows(anchor, 'Effects', _effectRows),
+          )
+        else
           (_) => ConsoleCheckRow(
             label: part.label,
-            checked: _parts.contains(part),
-            onTap: _busy ? null : () => flip(_parts, part),
-            marks: [_count(review.count(part))],
+            checked: transfer.hasPart(part),
+            onTap: () => transfer.flipPart(part),
+            marks: [_count(review.inPart(part))],
           ),
-      ],
-      if (_protected.isNotEmpty) ...[
-        (_) => _title('Protected'),
-        for (final strip in _protected)
-          (_) => ConsoleCheckRow(
-            label: 'Change ${strip.label}',
-            checked: strip.keys.every(_opened.contains),
-            onTap: _busy
-                ? null
-                : () => setState(
-                    () => strip.keys.every(_opened.contains)
-                        ? _opened.removeAll(strip.keys)
-                        : _opened.addAll(strip.keys),
-                  ),
-            marks: const [_shield],
-          ),
-      ],
-      if (review.effects.isNotEmpty) ...[
-        (_) => _title('Effects'),
-        for (final row in review.effects) ...[
-          (_) {
-            final kept = row.reaches.any(closed.contains);
-            final on =
-                !kept &&
-                _parts.contains(PreparedPart.effects) &&
-                _slots.contains(row.slot);
-            return ConsoleCheckRow(
-              label: 'Effect ${row.slot}',
-              semanticLabel: kept
-                  ? 'Effect ${row.slot}, used by a protected channel'
-                  : null,
-              checked: on,
-              onTap: _busy || kept
-                  ? null
-                  : () => setState(() {
-                      if (on) {
-                        _slots.remove(row.slot);
-                      } else if (_parts.add(PreparedPart.effects)) {
-                        // Only the one that was tapped.
-                        _slots
-                          ..clear()
-                          ..add(row.slot);
-                      } else {
-                        _slots.add(row.slot);
-                      }
-                    }),
-              marks: [if (row.reaches.isNotEmpty) _shield],
-            );
-          },
-          (_) => _line(
-            row.from == row.to
-                ? '${row.to}, ${row.values} values'
-                : '${row.from} to ${row.to}',
-            value: switch (row.on) {
-              true => 'It is off on the mixer and will be heard',
-              false => 'It will no longer be heard',
-              null => null,
-            },
-          ),
-        ],
-      ],
-      if (review.places.isNotEmpty) ...[
-        (_) => _title('Channels'),
-        if (review.places.length > 1)
-          (_) => ConsoleCheckRow(
-            label: 'All',
-            semanticLabel: 'All channels',
-            checked: free.isNotEmpty && chosen == free.length
-                ? true
-                : chosen == 0
-                ? false
-                : null,
-            onTap: _busy || free.isEmpty
-                ? null
-                : () => setState(
-                    () => chosen == free.length
-                        ? _places.removeAll(free)
-                        : _places.addAll(free),
-                  ),
-          ),
-        for (final place in review.places)
-          (_) => Row(
-            children: [
-              Expanded(
-                child: ConsoleCheckRow(
-                  label: place.label,
-                  semanticLabel: shut(place)
-                      ? '${place.label}, protected'
-                      : null,
-                  checked: !shut(place) && _places.contains(place.id),
-                  onTap: _busy || shut(place)
-                      ? null
-                      : () => flip(_places, place.id),
-                  marks: [
-                    if (byPlace[place.id]!.any((row) => row.reaches.isNotEmpty))
-                      _shield,
-                    _count(byPlace[place.id]!.length),
-                  ],
-                ),
-              ),
-              Builder(
-                builder: (anchor) => ConsoleIconButton(
-                  label: 'Changes of ${place.label}',
-                  onPressed: () => _showChanges(anchor, place, byPlace),
-                  child: const Icon(Icons.list),
-                ),
-              ),
+      (_) => _title('Protected'),
+      if (transfer.protected.isEmpty)
+        (_) => _line(
+          transfer.protects
+              ? 'No protected channel would change.'
+              : 'No channel is protected. A show in Scenes can protect some.',
+        ),
+      for (final strip in transfer.protected)
+        (_) => ConsoleCheckRow(
+          label: 'Change ${strip.label}',
+          checked: transfer.isOpened(strip),
+          onTap: () => transfer.flipProtected(strip),
+          marks: const [_shield],
+        ),
+      if (review.places.isNotEmpty) (_) => _title('Channels'),
+      if (review.places.length > 1)
+        (_) => ConsoleCheckRow(
+          label: 'All',
+          semanticLabel: 'All channels',
+          checked: free.isNotEmpty && chosen == free.length
+              ? true
+              : chosen == 0
+              ? false
+              : null,
+          onTap: free.isEmpty
+              ? null
+              : () => transfer.setPlaces(free, chosen != free.length),
+        ),
+      for (final place in review.places)
+        (_) => _with(
+          ConsoleCheckRow(
+            label: place.label,
+            semanticLabel: shut(place) ? '${place.label}, protected' : null,
+            checked: !shut(place) && transfer.hasPlace(place.id),
+            onTap: shut(place) ? null : () => transfer.flipPlace(place.id),
+            marks: [
+              if (byPlace[place.id]!.any((row) => row.reaches.isNotEmpty))
+                _shield,
+              _count(byPlace[place.id]!.length),
             ],
           ),
-      ],
+          label: 'Changes of ${place.label}',
+          onOpen: (anchor) => _showChanges(anchor, place),
+        ),
+    ];
+  }
+
+  /// What goes along and what stays behind, in one line.
+  static String _apart(PreparedReview review, PreparedChoice choice) {
+    final along = choice.along.length;
+    final behind = choice.held.length + choice.kept.length;
+    final parts = [
+      if (along > 0) along == 1 ? '1 goes along' : '$along go along',
+      if (behind > 0) behind == 1 ? '1 is not sent' : '$behind are not sent',
+    ];
+    return parts.isNotEmpty
+        ? parts.join(', ')
+        : review.lacks.isNotEmpty
+        ? 'Not all of it fits this mixer'
+        : 'All that is chosen can be sent';
+  }
+
+  _Rows _apartRows(PreparedReview review) {
+    final choice = transfer.choice(review);
+    return [
       if (choice.along.isNotEmpty) ...[
         (_) => _title('Goes along'),
         (_) => _line('What is chosen needs these too.'),
         for (final row in choice.along)
-          (_) => _line(name(row), value: '${row.from} to ${row.to}'),
+          (_) => _line(_name(row), value: '${row.from} to ${row.to}'),
       ],
       if (choice.held.isNotEmpty || choice.kept.isNotEmpty) ...[
         (_) => _title('Not sent'),
-        for (final (:row, :needs) in choice.held)
+        for (final (:row, :needs, :why) in choice.held)
           (_) => _line(
-            name(row),
-            value: 'Needs ${needs.setting}, which is not chosen',
+            _name(row),
+            value:
+                'Needs ${needs.place == row.place ? needs.setting : _name(needs)}, '
+                'which ${why.words}',
           ),
         for (final row in choice.kept)
-          (_) => _line(name(row), value: 'Changes ${_keptBy(row, closed)}'),
+          (_) => _line(
+            _name(row),
+            value: 'Changes ${_keptBy(row, choice.closed)}, protected',
+          ),
       ],
       if (review.lacks.isNotEmpty) ...[
-        (_) => _title('Left out'),
+        (_) => _title('Not on this mixer'),
         for (final text in review.lacks) (_) => _line(text),
+      ],
+    ];
+  }
+
+  _Rows _effectRows(PreparedReview review) {
+    final closed = transfer.closed;
+    return [
+      for (final row in review.effects) ...[
+        (_) {
+          final kept = row.reaches.any(closed.contains);
+          return ConsoleCheckRow(
+            label: 'Effect ${row.slot}',
+            semanticLabel: kept
+                ? 'Effect ${row.slot}, used by a protected channel'
+                : null,
+            checked: !kept && transfer.hasSlot(row.slot),
+            onTap: kept ? null : () => transfer.flipSlot(row.slot),
+            marks: [if (row.reaches.isNotEmpty) _shield],
+          );
+        },
+        (_) => _line(_effect(row), value: _heard(row)),
       ],
     ];
   }
 
   /// The names of what a change reaches and nobody opened.
   String _keptBy(PreparedDifference row, Set<String> closed) => [
-    for (final strip in _protected)
+    for (final strip in transfer.protected)
       if (strip.keys.any(
         (key) => closed.contains(key) && row.reaches.contains(key),
       ))
         strip.label,
   ].join(', ');
 
-  void _showChanges(
-    BuildContext anchor,
-    PreparedPlace place,
-    Map<String, List<PreparedDifference>> byPlace,
-  ) => unawaited(
-    showAnchoredPopover<void>(anchor, (context) {
-      final rows = byPlace[place.id]!;
-      return ConsoleToolPanelBody(
-        title: place.label,
-        children: [
-          Flexible(
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final row in rows)
-                    _line(
-                      place.keys.length > 1
-                          ? '${row.title}, ${row.setting}'
-                          : row.setting,
-                      value: '${row.from} to ${row.to}',
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      );
-    }),
-  );
+  _Rows _backRows(PreparedReview review) {
+    final byPlace = _byPlace(review);
+    return [
+      (_) => _line('What was changed on the mixer since then stays.'),
+      if (review.effects.isNotEmpty) (_) => _title('Effects'),
+      for (final row in review.effects)
+        (_) => _line('Effect ${row.slot}: ${_effect(row)}', value: _heard(row)),
+      if (review.places.isNotEmpty) (_) => _title('Channels'),
+      for (final place in review.places)
+        (_) => _with(
+          _line(place.label, value: preparedChanges(byPlace[place.id]!.length)),
+          label: 'Changes of ${place.label}',
+          onOpen: (anchor) => _showChanges(anchor, place),
+        ),
+    ];
+  }
 
-  List<Widget Function(BuildContext)> _resultRows(PreparedOutcome outcome) => [
-    (_) => _title(
-      outcome.arrived == 1
-          ? outcome.undone
-                ? '1 setting is back'
-                : '1 setting is on the mixer'
-          : outcome.undone
-          ? '${outcome.arrived} settings are back'
-          : '${outcome.arrived} settings are on the mixer',
-    ),
-    if (outcome.overrode > 0)
-      (_) => _line('Others were working on ${outcome.overrode} channels.'),
-    if (outcome.missing.isNotEmpty) ...[
-      (_) => _title('Did not arrive'),
-      for (final text in outcome.missing) (_) => _line(text),
-    ],
-  ];
+  _Rows _resultRows() {
+    final outcome = transfer.outcome;
+    if (transfer.writing || outcome == null) {
+      return [
+        (_) => _line('What gets louder is sent last.'),
+        (_) => _line('You can mute channels meanwhile. They stay muted.'),
+      ];
+    }
+    return [
+      (_) => _line(transfer.undoLimit),
+      if (outcome.overrode > 0)
+        (_) => _line(
+          outcome.overrode == 1
+              ? 'Somebody else was working on 1 of the channels.'
+              : 'Others were working on ${outcome.overrode} of the channels.',
+        ),
+      for (final MapEntry(key: reason, value: rows)
+          in outcome.missing.entries) ...[
+        (_) => _title(reason),
+        for (final text in rows) (_) => _line(text),
+      ],
+    ];
+  }
 }

@@ -11,11 +11,12 @@ class _PreparedRequest {
 
   /// Null for work on the mixer. The engine ends it, or somebody stops it.
   final double? deadline;
+  final PreparedProgress? progress;
   final done = Completer<Map<String, dynamic>>();
-  _PreparedRequest(this.client, this.deadline);
+  _PreparedRequest(this.client, this.deadline, this.progress);
 }
 
-const _preparedOdd = 'The answer about this show cannot be read.';
+const _preparedOdd = 'The answer about this prepared show cannot be read.';
 
 /// Shows made without a mixer. The engine keeps them and does the comparing
 /// and writing. Here its answers become words.
@@ -39,9 +40,9 @@ mixin _AppStorePrepared on _AppStoreContext {
 
   @override
   String? get preparedHeld => engine.clientPolicy?.allowRecall == false
-      ? 'The host does not allow this here'
+      ? 'Read only · Server permissions'
       : blockedAccess.isNotEmpty
-      ? 'Limited on this device'
+      ? 'Read only · Access limits'
       : null;
 
   @override
@@ -131,6 +132,15 @@ mixin _AppStorePrepared on _AppStoreContext {
       'whole': whole,
       if (protected.isNotEmpty) 'protected': protected,
     });
+    return _preparedReview(result);
+  }
+
+  @override
+  Future<PreparedReview> preparedBack() async => _preparedReview(
+    await _askPrepared({'op': 'undoable', 'epoch': _preparedEpoch}),
+  );
+
+  PreparedReview _preparedReview(Map<String, dynamic> result) {
     _preparedNames = (result['names'] as Map? ?? const {}).cast();
     final raw = result['rows'] as List;
     List<String> strips(Map row) => [
@@ -216,6 +226,7 @@ mixin _AppStorePrepared on _AppStoreContext {
   Future<PreparedOutcome> putPrepared(
     PreparedReview review,
     PreparedChoice choice,
+    PreparedProgress progress,
   ) async => _preparedOutcome(
     await _askPrepared({
       'op': 'put',
@@ -224,21 +235,37 @@ mixin _AppStorePrepared on _AppStoreContext {
       'rows': [for (final row in choice.rows) row.id],
       'effects': choice.effects,
       if (choice.closed.isNotEmpty) 'protected': choice.closed.toList(),
-    }),
+    }, progress),
     review.id,
     undone: false,
   );
 
   @override
-  Future<PreparedOutcome> undoPrepared(int review) async => _preparedOutcome(
+  Future<PreparedOutcome> undoPrepared(
+    int review,
+    PreparedProgress progress,
+  ) async => _preparedOutcome(
     await _askPrepared({
       'op': 'undo',
       'epoch': _preparedEpoch,
       'review': review,
-    }),
+    }, progress),
     review,
     undone: true,
   );
+
+  @override
+  int preparedLocks(PreparedReview review, PreparedChoice choice) {
+    final places = {for (final row in choice.rows) row.place};
+    final keys = {
+      for (final place in review.places)
+        if (places.contains(place.id)) ...place.keys,
+    };
+    return engine.strips.where((strip) {
+      final holder = engine.locks[strip.ch];
+      return holder != null && holder != _clientId && keys.contains(strip.key);
+    }).length;
+  }
 
   PreparedOutcome _preparedOutcome(
     Map<String, dynamic> result,
@@ -247,13 +274,22 @@ mixin _AppStorePrepared on _AppStoreContext {
   }) {
     final canUndo = result['undo'] == true;
     _keepPreparedUndo(canUndo ? review : null);
+    final missing = <String, List<String>>{};
+    var untried = 0;
+    for (final row in result['missing'] as List) {
+      if ((row as Map)['untried'] == true) {
+        untried++;
+        continue;
+      }
+      final (what, reason) = _preparedMissing(row);
+      (missing[reason] ??= []).add(what);
+    }
     return PreparedOutcome(
       review: review,
       arrived: result['arrived'] as int,
-      missing: [
-        for (final row in result['missing'] as List)
-          _preparedMissing(row as Map),
-      ],
+      total: result['total'] as int,
+      missing: missing,
+      untried: untried,
       message: result['message'] as String?,
       overrode: (result['overrode_locks'] as List? ?? const []).length,
       undone: undone,
@@ -285,7 +321,8 @@ mixin _AppStorePrepared on _AppStoreContext {
     );
   }
 
-  String _preparedMissing(Map row) {
+  /// What did not arrive, and why.
+  (String, String) _preparedMissing(Map row) {
     final what = switch (row['slot']) {
       final int slot => 'Effect $slot',
       _ =>
@@ -296,13 +333,18 @@ mixin _AppStorePrepared on _AppStoreContext {
       'key': final String key,
       'param': final String param,
     }) {
-      return '$what: Not sent without ${_preparedSetting(param)} of '
-          '${_preparedStrip(key)}. ${row['reason']}';
+      return (
+        '$what, needs ${_preparedSetting(param)} of ${_preparedStrip(key)}',
+        'Not sent without another setting',
+      );
     }
     final reason = row['reason'];
-    return reason is String && reason.isNotEmpty
-        ? '$what: $reason'
-        : '$what: The mixer kept its own value';
+    return (
+      what,
+      reason is String && reason.isNotEmpty
+          ? reason
+          : 'The mixer kept its own value',
+    );
   }
 
   int get _preparedEpoch =>
@@ -423,11 +465,16 @@ mixin _AppStorePrepared on _AppStoreContext {
       ? names.join(', ')
       : '${names.take(3).join(', ')} and ${names.length - 3} more';
 
-  Future<Map<String, dynamic>> _askPrepared(Map<String, dynamic> action) {
-    if (_preparedClosed) throw StateError('The engine was closed.');
-    if (_pendingPrepared.isNotEmpty) {
-      throw StateError('Wait until this is done.');
+  /// One after the other. What came before ends by itself, or was stopped.
+  Future<Map<String, dynamic>> _askPrepared(
+    Map<String, dynamic> action, [
+    PreparedProgress? progress,
+  ]) async {
+    while (_pendingPrepared.isNotEmpty) {
+      final before = _pendingPrepared.values.first;
+      await before.done.future.then<void>((_) {}, onError: (Object _) {});
     }
+    if (_preparedClosed) throw StateError('The engine was closed.');
     final id =
         'prepare-${DateTime.now().microsecondsSinceEpoch}-${++_preparedSequence}';
     // A whole mixer can take a while, which nobody here can foresee.
@@ -435,6 +482,7 @@ mixin _AppStorePrepared on _AppStoreContext {
     final pending = _PreparedRequest(
       _clientId,
       files ? _nowMs() + 10000 : null,
+      progress,
     );
     _pendingPrepared[id] = pending;
     unawaited(
@@ -453,6 +501,12 @@ mixin _AppStorePrepared on _AppStoreContext {
     final id = frame['request_id'];
     final pending = _pendingPrepared[id];
     if (id is! String || pending == null) return;
+    if (frame['type'] == 'prepare_progress') {
+      if (frame case {'done': final int done, 'total': final int total}) {
+        pending.progress?.call(done, total);
+      }
+      return;
+    }
     final result = frame['result'];
     if (result is Map<String, dynamic> && result['ok'] == true) {
       _pendingPrepared.remove(id);

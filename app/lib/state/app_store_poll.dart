@@ -384,7 +384,8 @@ mixin _AppStorePoll on _AppStoreContext {
           _receiveSceneFile(e);
           continue;
         }
-        if (e['type'] == 'prepare_result') {
+        if (e['type'] == 'prepare_result' ||
+            e['type'] == 'prepare_progress') {
           _receivePrepared(e);
           continue;
         }

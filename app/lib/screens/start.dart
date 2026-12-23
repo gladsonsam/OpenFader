@@ -818,6 +818,9 @@ class _WithoutMixer extends StatelessWidget {
 
   Widget _group({Widget? draft}) => ConsoleGroup(
     title: 'Without a mixer',
+    note: prepares
+        ? 'A prepared show is saved and can be put on your mixer later.'
+        : null,
     children: [
       ConsoleKeys(
         children: [

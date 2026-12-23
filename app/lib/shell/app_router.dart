@@ -85,6 +85,7 @@ import '../screens/routing.dart';
 import '../screens/recorder.dart';
 import 'recorder_store.dart';
 import '../screens/scenes.dart';
+import '../core/prepared_transfer.dart';
 import '../widgets/prepared_show.dart';
 import '../widgets/scene_file_editor.dart';
 import '../screens/settings.dart';
@@ -236,6 +237,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final ShellConnectionStore _conn;
   late final ShellRoutingStore _routing;
   late final ShellScenesStore _scenes;
+  late final PreparedTransfer _prepared;
   late final ShellSettingsStore _settings;
   late final ShellMonitorStore _monitor;
   late final ShellFxStore _fx;
@@ -360,6 +362,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _lastView = widget.lastView;
     _routing = ShellRoutingStore(widget.store);
     _scenes = ShellScenesStore(widget.store);
+    _prepared = PreparedTransfer(
+      widget.store,
+      protectable: () => _scenes.protectable,
+      mixerName: () => _mixer.connectionDisplayName,
+      savedOn: () => switch (widget.api) {
+        final RemoteHost host =>
+          host.name.isEmpty ? host.endpoint.host : host.name,
+        _ => null,
+      },
+    );
     _settings = ShellSettingsStore(widget.store);
     _monitor = ShellMonitorStore(widget.store, _settings);
     _fx = ShellFxStore(widget.store);
@@ -667,7 +679,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         showConsoleNotice(
           context,
           ConsoleNotice(
-            'The show for the ${show.label} did not open. Try again.',
+            'The prepared show for the ${show.label} did not open. Try again.',
             icon: Icons.block,
             problem: true,
           ),
@@ -703,15 +715,28 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       ..start();
   }
 
-  void _openPrepared({bool undo = false}) => unawaited(
-    showPreparedTransfer(
-      context,
-      widget.store,
-      protected: () => _scenes.protectable,
-      preparesHere: widget.api is! RemoteHost,
-      undo: undo,
-    ),
-  );
+  void _openPrepared({bool undo = false}) =>
+      unawaited(showPreparedTransfer(context, _prepared, undo: undo));
+
+  /// Null where this mixer cannot be prepared.
+  PreparedAccess? _preparedAccess(AppStore store) =>
+      store.engine.prepared
+      ? (
+          note: 'Saved here. Connect the mixer to put it there.',
+          held: 'Connect the mixer first',
+          onOpen: null,
+          onUndo: null,
+        )
+      : !store.canPrepareMixer
+      ? null
+      : (
+          note: 'Made without the mixer, or copied from it',
+          held: null,
+          onOpen: _openPrepared,
+          onUndo: store.preparedUndo == null
+              ? null
+              : () => _openPrepared(undo: true),
+        );
 
   void _enterMixer() {
     setState(() {
@@ -1532,6 +1557,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _fxReadout.dispose();
     _conn.dispose();
     _routing.dispose();
+    _prepared.dispose();
     _scenes.dispose();
     _monitor.dispose();
     _settings.dispose();
@@ -2739,8 +2765,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  Widget _recallBar() =>
-      SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes);
+  Widget _recallBar() => PreparedBar(
+    transfer: _prepared,
+    onOpen: _openPrepared,
+    child: SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes),
+  );
 
   /// A recall in progress lies over the readout, with its Stop. So does what
   /// is done about a lost connection.
@@ -3282,10 +3311,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         store: _scenes,
         onSteps: _mixer.midi.release,
         onOpenSceneFile: _openSceneFile,
-        onPreparedShows: store.canPrepareMixer ? _openPrepared : null,
-        onUndoPrepared: store.canPrepareMixer && store.preparedUndo != null
-            ? () => _openPrepared(undo: true)
-            : null,
+        prepared: _preparedAccess(store),
       ),
       AppTab.fx => U4FxPage(
         store: _fx,
