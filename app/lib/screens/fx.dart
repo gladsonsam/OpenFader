@@ -443,7 +443,7 @@ class _FxCard extends StatelessWidget {
         : store.typeLabel(slot.type);
     final status = slot != null
         ? !store.stateControlsSupported
-              ? slot.mode?.valueLabel ?? '–'
+              ? slot.mode?.valueLabel ?? ''
               : slot.bypass
               ? 'Bypassed'
               : slot.on
@@ -462,7 +462,11 @@ class _FxCard extends StatelessWidget {
       selected: selected,
       onTap: onSelect,
       excludeSemantics: true,
-      label: [title, if (type != title) type, status].join(', '),
+      label: [
+        title,
+        if (type != title) type,
+        if (status.isNotEmpty) status,
+      ].join(', '),
       child: InkWell(
         onTap: onSelect,
         child: Ink(

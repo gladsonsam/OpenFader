@@ -293,36 +293,57 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
           final needed = text.width.ceilToDouble() + 2 * AppDesign.spaceMd;
           if (needed > minimum) minimum = needed;
         }
-        final width =
-            (minimum * store.targets.length + store.targets.length - 1).clamp(
-              constraints.maxWidth,
-              double.infinity,
-            );
-        return SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: SizedBox(
-            width: width,
-            child: ConsoleTabStrip<String>(
-              tabs: [for (final t in store.targets) (t.key, t.label)],
-              selected: store.target,
-              onSelected: (key) {
-                if (key == store.target) return;
-                setState(() {
-                  _previewStrip = null;
-                  _previewSource = null;
-                  _feedback = null;
-                  _pickedStrip = null;
-                  _pickedSource = null;
-                  _dragStart = null;
-                  _dragPending = [];
-                });
-                store.selectTarget(key);
-              },
+        final count = store.targets.length;
+        if (minimum * count + count - 1 <= constraints.maxWidth) {
+          return ConsoleTabStrip<String>(
+            tabs: [for (final t in store.targets) (t.key, t.label)],
+            selected: store.target,
+            onSelected: _selectTarget,
+          );
+        }
+        // No room for them all: one key names the open group and lists them.
+        final open = store.targets
+            .where((t) => t.key == store.target)
+            .firstOrNull;
+        return Builder(
+          builder: (anchor) => ConsoleKey(
+            section: true,
+            label: open?.label ?? 'Choose group',
+            semanticLabel: 'Routing group, ${open?.label ?? 'none'}',
+            trailing: const Icon(
+              Icons.arrow_drop_down,
+              size: AppDesign.iconSize,
             ),
+            onPressed: () async {
+              final key = await showAnchoredMenu<String>(anchor, [
+                for (final target in store.targets)
+                  CheckedPopupMenuItem(
+                    value: target.key,
+                    checked: target.key == store.target,
+                    height: AppDesign.controlHeight,
+                    child: Text(target.label),
+                  ),
+              ]);
+              if (mounted && key != null) _selectTarget(key);
+            },
           ),
         );
       },
     );
+  }
+
+  void _selectTarget(String key) {
+    if (key == store.target || !store.targets.any((t) => t.key == key)) return;
+    setState(() {
+      _previewStrip = null;
+      _previewSource = null;
+      _feedback = null;
+      _pickedStrip = null;
+      _pickedSource = null;
+      _dragStart = null;
+      _dragPending = [];
+    });
+    store.selectTarget(key);
   }
 
   /// The one panel of the page: what is routed, and its destinations.
@@ -396,15 +417,21 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     );
   }
 
-  Widget _modeCell(RouteStrip strip, RouteSrcTile mode) => ConsoleKey(
-    section: true,
-    toggle: true,
-    on: strip.isRoutedFrom(mode),
-    label: mode.label,
-    semanticLabel: '${strip.name}, ${mode.label}',
-    horizontalPadding: AppDesign.spaceXs,
-    onPressed: () => _choose(strip, mode),
-  );
+  // A column of normal modes stays quiet, so that the others stand out.
+  Widget _modeCell(RouteStrip strip, RouteSrcTile mode) {
+    final p = ConsolePalette.of(context);
+    return ConsoleKey(
+      section: true,
+      toggle: true,
+      on: strip.isRoutedFrom(mode),
+      onColor: mode.normal ? p.selected : null,
+      foreground: mode.normal ? p.text : null,
+      label: mode.label,
+      semanticLabel: '${strip.name}, ${mode.label}',
+      horizontalPadding: AppDesign.spaceXs,
+      onPressed: () => _choose(strip, mode),
+    );
+  }
 
   List<RouteSrcTile> _commonModes() {
     final rows = store.strips;
