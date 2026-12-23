@@ -63,6 +63,15 @@ pub trait DynDriver: Send + Sync {
     ) -> anyhow::Result<Arc<openfader_transport::read_only::Traffic>> {
         anyhow::bail!("{}: no read-only connection", self.name())
     }
+    /// The models a show can be prepared for without a connection.
+    fn offline_models(&self) -> Vec<OfflineModel> {
+        Vec::new()
+    }
+    /// A new driver, without a connection, that describes this model. Takes
+    /// the name the mixer reports about itself.
+    fn offline_model(&self, _model: &str) -> Option<(OfflineModel, Arc<dyn DynDriver>)> {
+        None
+    }
     /// Refuse every write of this session until the mixer is confirmed.
     fn hold_writes(&self, _hold: bool) {}
     /// This device slept, so the mixer may have stopped to report changes. Ask
@@ -1403,6 +1412,10 @@ pub trait DynDriver: Send + Sync {
     /// FX slot count behind `caps.fx` and slot range checks.
     fn fx_slot_count(&self) -> usize {
         0
+    }
+    /// Keys of the strips that always bring back the sound of this effect.
+    fn fx_return_strips(&self, _slot: u8) -> Vec<String> {
+        Vec::new()
     }
     /// Explicit association for supplemental controls on a numbered rack.
     fn fx_control_target(&self, _slot: u8) -> Option<String> {

@@ -53,6 +53,10 @@ static M32: ModelFacts = console("M32", "Midas", FULL, Some(1));
 static M32R: ModelFacts = console("M32R", "Midas", HALF, None);
 static M32C: ModelFacts = console("M32C", "Midas", CORE, Some(0));
 
+/// Every model, in the order people choose from.
+pub static ALL: [&ModelFacts; 8] =
+    [&X32, &X32C, &X32P, &X32RACK, &X32CORE, &M32, &M32R, &M32C];
+
 /// Facts for the model string in an `/info` reply. An unknown model has none,
 /// and the driver refuses it.
 pub fn facts(model: &str) -> Option<&'static ModelFacts> {

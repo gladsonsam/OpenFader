@@ -6,11 +6,10 @@ impl Engine {
     /// Supported catalogue ids of the named driver (its
     /// [`DynDriver::capabilities`]).
     pub(super) fn driver_capabilities(&self, driver: &str) -> Vec<&'static str> {
-        self.drivers
-            .get(driver)
-            .map_or_else(Vec::new, |registered| {
-                registered.driver.capabilities().to_vec()
-            })
+        if !self.known(driver) {
+            return Vec::new();
+        }
+        self.drv(driver).capabilities().to_vec()
     }
 
     /// Merged param registry of the named driver (canonical catalogue +

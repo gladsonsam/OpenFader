@@ -31,7 +31,7 @@ pub(in crate::engine) struct Protected {
 
 impl Protected {
     /// No strip in particular, only the limits of a scoped recall.
-    pub(super) fn within(scope: Option<&RecallScope>) -> Self {
+    pub(in crate::engine) fn within(scope: Option<&RecallScope>) -> Self {
         Self {
             strips: BTreeSet::new(),
             scope: scope.cloned(),

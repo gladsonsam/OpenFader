@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../engine.dart' show NativeSnapshotsVm, NativeSnapshotsStatus;
 import '../core/scenes_store.dart';
 import '../mixer/components/layer_action_review.dart';
+import '../widgets/bar_progress.dart';
 import '../widgets/native_library.dart';
 import '../ui/console.dart';
 
@@ -16,9 +17,20 @@ String _slotNumber(int number) => number.toString().padLeft(3, '0');
 TextStyle _numberStyle(Color color) => AppDesign.text(
     color: color, features: const [FontFeature.tabularFigures()]);
 
+/// What can be done with prepared shows. A key without an action says [held].
+typedef PreparedAccess = ({
+  String note,
+  String? held,
+  VoidCallback? onOpen,
+  VoidCallback? onUndo,
+});
+
 class U4ScenesPage extends StatefulWidget {
   final ScenesStore store;
   final VoidCallback? onOpenSceneFile;
+
+  /// Null where this mixer cannot be prepared without a connection.
+  final PreparedAccess? prepared;
 
   /// Runs before a snapshot step, which can change what is under a finger.
   final VoidCallback onSteps;
@@ -27,7 +39,8 @@ class U4ScenesPage extends StatefulWidget {
       {super.key,
       required this.store,
       required this.onSteps,
-      this.onOpenSceneFile});
+      this.onOpenSceneFile,
+      this.prepared});
 
   @override
   State<U4ScenesPage> createState() => _U4ScenesPageState();
@@ -623,6 +636,33 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     );
   }
 
+  /// Prepared shows are for a mixer, and no scenes of a show.
+  Widget _atHome(PreparedAccess prepared) {
+    final held = prepared.held ?? widget.store.heldReason;
+    Widget key(String label, IconData icon, VoidCallback? act, String none,
+            {String? spoken}) =>
+        ConsoleKey(
+            label: label,
+            semanticLabel: spoken,
+            icon: icon,
+            expand: true,
+            horizontalPadding: AppDesign.spaceSm,
+            unavailableReason: held ?? none,
+            onPressed: held == null ? act : null);
+    return ConsoleGroup(
+      title: 'Prepared at home',
+      note: prepared.note,
+      children: [
+        ConsoleKeys(fill: true, columns: 2, children: [
+          key('Prepared shows', Icons.edit_calendar_outlined, prepared.onOpen,
+              'Connect the mixer first'),
+          key('Undo', Icons.undo, prepared.onUndo, 'Nothing to undo',
+              spoken: 'Undo prepared show'),
+        ]),
+      ],
+    );
+  }
+
   /// The mixer as tall as it is, and the libraries in the rest of the page.
   /// Where that is too little for a list, the page scrolls as a whole.
   Widget _page(BuildContext context) {
@@ -637,6 +677,10 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                       busy: store.busy &&
                           !store.nativeBusy &&
                           store.recallNotice?.pending != true)))),
+      if (widget.prepared case final prepared?)
+        SliverPadding(
+            padding: const EdgeInsets.only(bottom: AppDesign.spaceMd),
+            sliver: SliverToBoxAdapter(child: _atHome(prepared))),
       SliverLayoutBuilder(
           builder: (context, page) => SliverToBoxAdapter(
               child: SizedBox(
@@ -729,59 +773,20 @@ class SceneRecallBar extends StatelessWidget {
         if (notice == null || (!notice.pending && !notice.warning && !showSuccess)) {
           return const SizedBox.shrink();
         }
-        final p = ConsolePalette.of(context);
-        final text = SingleChildScrollView(
-            key: ValueKey(notice.text),
-            primary: false,
-            padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceXs),
-            child: Semantics(
-                liveRegion: true,
-                child: ConsoleText(notice.text,
-                    role: ConsoleTextRole.smallLabel)));
-        Widget action({bool narrow = false}) => notice.pending
-            ? ConsoleButton(
-                variant: ConsoleButtonVariant.quiet,
-                onPressed: store.canStopRecall ? store.stopRecall : null,
-                icon: narrow ? null : Icons.stop,
-                label: 'Stop recall')
-            : ConsoleIconButton(
-                label: 'Dismiss recall result',
-                onPressed: store.dismissRecallNotice,
-                child: const Icon(Icons.close));
-        return ColoredBox(
-            color: notice.warning
-                ? Color.alphaBlend(p.amber.withValues(alpha: .16), p.panel)
-                : p.panel,
-            child: Stack(alignment: Alignment.center, children: [
-              LayoutBuilder(builder: (context, box) {
-                // In the sidebar of a phone on its side.
-                if (box.maxWidth < AppDesign.touchTarget * 5) {
-                  return Column(children: [
-                    Expanded(
-                        child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: AppDesign.spaceXs),
-                            child: text)),
-                    action(narrow: true),
-                  ]);
-                }
-                return Row(children: [
-                  const SizedBox(width: AppDesign.spaceMd),
-                  Expanded(
-                      child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                              maxHeight: MediaQuery.sizeOf(context).height * .2),
-                          child: text)),
-                  action(),
-                ]);
-              }),
-              if (notice.pending)
-                const Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: LinearProgressIndicator(minHeight: 2)),
-            ]));
+        return BarProgress(
+            text: notice.text,
+            pending: notice.pending,
+            warning: notice.warning,
+            action: (narrow) => notice.pending
+                ? ConsoleButton(
+                    variant: ConsoleButtonVariant.quiet,
+                    onPressed: store.canStopRecall ? store.stopRecall : null,
+                    icon: narrow ? null : Icons.stop,
+                    label: 'Stop recall')
+                : ConsoleIconButton(
+                    label: 'Dismiss recall result',
+                    onPressed: store.dismissRecallNotice,
+                    child: const Icon(Icons.close)));
       });
 }
 

@@ -268,6 +268,12 @@ class MixerController extends ChangeNotifier {
     _maybeRestoreSelection();
   }
   bool get demo => store.engine.driver == 'sim';
+
+  /// A show is open for a mixer that is not here.
+  bool get prepared => store.engine.prepared;
+
+  /// There is no name of a mixer to show as connected.
+  bool get noMixer => store.engine.noMixer;
   bool get connected => store.engine.connected && !store.lastKnown;
   String get connectionDisplayName {
     final model = store.engine.model.trim();

@@ -822,7 +822,8 @@ async fn execute_inner(
     }
     if matches!(action, "mute_toggle" | "mute_group_toggle") {
         anyhow::ensure!(
-            frame(&initial, "link").is_some_and(|f| f["state"] == "connected"),
+            frame(&initial, "link")
+                .is_some_and(|f| f["state"] == "connected" && f["offline"] != true),
             "No connected mixer"
         );
         let expected = args["expected_muted"]
@@ -953,7 +954,8 @@ async fn execute_inner(
     // an automation write into an offline model that looks like a live desk.
     if !matches!(action, "connect" | "disconnect" | "scene_save") {
         anyhow::ensure!(
-            frame(&initial, "link").is_some_and(|f| f["state"] == "connected"),
+            frame(&initial, "link")
+                .is_some_and(|f| f["state"] == "connected" && f["offline"] != true),
             "No connected mixer; retained values are read-only"
         );
     }

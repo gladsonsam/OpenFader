@@ -219,6 +219,7 @@ mixin _AppStorePoll on _AppStoreContext {
     _pollMonitorGroup(now);
     _pollSendTaps(now);
     _pollSceneFiles(now);
+    _pollPrepared(now);
     _pollLan(now);
     _pollSetup(now);
     _pollMixerName(now);
@@ -403,6 +404,11 @@ mixin _AppStorePoll on _AppStoreContext {
         }
         if (e['type'] == 'scene_file_result') {
           _receiveSceneFile(e);
+          continue;
+        }
+        if (e['type'] == 'prepare_result' ||
+            e['type'] == 'prepare_progress') {
+          _receivePrepared(e);
           continue;
         }
         if (e['type'] == 'mixer_name_result') {

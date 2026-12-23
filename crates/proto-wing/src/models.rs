@@ -40,16 +40,20 @@ static RACK: ModelFacts = ModelFacts {
     aux_outputs: 0,
 };
 
+/// Every model with the name it reports, in the order people choose from.
+pub static ALL: [(&str, &ModelFacts); 4] = [
+    ("ngc-full", &WING),
+    ("wing-bk", &WING_BK),
+    ("wing-compact", &COMPACT),
+    ("wing-rack", &RACK),
+];
+
 /// Facts for the model string in an identity reply. An unknown model has none,
 /// and the driver refuses it.
 pub fn facts(model: &str) -> Option<&'static ModelFacts> {
-    Some(match model.to_ascii_lowercase().as_str() {
-        "ngc-full" => &WING,
-        "wing-bk" => &WING_BK,
-        "wing-compact" => &COMPACT,
-        "wing-rack" => &RACK,
-        _ => return None,
-    })
+    ALL.iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(model))
+        .map(|(_, facts)| *facts)
 }
 
 impl ModelFacts {

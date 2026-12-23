@@ -60,6 +60,7 @@ mod metadata;
 mod models;
 mod offline;
 mod output_levels;
+mod prepared;
 mod poll_catalogue;
 mod poll_lanes;
 mod poll_reads;
@@ -369,6 +370,9 @@ pub struct Engine {
     read_failures: RwLock<ReadFailures>,
     /// R2 offline-editing state.
     offline: RwLock<OfflineState>,
+    /// The model that is open to prepare a show, instead of a mixer.
+    offline_desk: RwLock<Option<Arc<crate::drivers::OfflineDesk>>>,
+    prepared: prepared::Prepared,
     /// R2 visible strips (most-recent `focus`, capped): the poller's
     /// visible-group lane serves these strips' EQ/dyn/sends first.
     visible: RwLock<Vec<u16>>,
@@ -611,6 +615,8 @@ impl Engine {
             control_recoveries: Arc::default(),
             read_failures: RwLock::new(HashMap::new()),
             offline: RwLock::new(OfflineState::default()),
+            offline_desk: RwLock::new(None),
+            prepared: Default::default(),
             visible: RwLock::new(Vec::new()),
             open_fx: AtomicU8::new(0),
             read_first: RwLock::new(Vec::new()),

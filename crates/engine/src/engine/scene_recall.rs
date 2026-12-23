@@ -517,6 +517,7 @@ impl Engine {
         out: &mut Vec<Event>,
     ) -> anyhow::Result<Recalled> {
         self.begin_presses();
+        self.prepared.forget_undo();
         let result = self
             .recall_transaction(scene, fade_ms, protected, access, out, None)
             .await;

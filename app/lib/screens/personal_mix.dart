@@ -22,6 +22,9 @@ abstract interface class PersonalMixStore {
   /// A mix is stereo now, and the host opened one side of it.
   bool get halfMix;
   String get name;
+
+  /// A show for a mixer that is not here.
+  bool get prepared;
 }
 
 class MixerEntry extends StatelessWidget {
@@ -397,6 +400,7 @@ class PersonalMixPage extends StatelessWidget {
               homeLabel: leave,
               homeIcon: out,
               keys: keys,
+              mark: store.prepared ? const PreparedShowMark(wide: true) : null,
               readout: readout,
             ),
           ),
@@ -415,6 +419,13 @@ class PersonalMixPage extends StatelessWidget {
             homeLabel: leave,
             homeIcon: out,
             homeStays: true,
+            mark: store.prepared
+                ? PreparedShowMark(
+                    compact:
+                        MediaQuery.sizeOf(context).width <
+                        AppDesign.compactToolbarBreakpoint,
+                  )
+                : null,
             readout: readout,
             actions: keys,
           ),

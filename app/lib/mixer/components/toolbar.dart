@@ -132,6 +132,9 @@ class MixerToolbar extends StatelessWidget {
           const _NoKey(),
         ],
       ],
+      mark: status == null && controller.prepared
+          ? const PreparedShowMark(wide: true)
+          : null,
       page: page == null ? null : still(page),
       readout: _besideKeys(context, page == null ? leave : null, Stack(
                   fit: StackFit.expand,
@@ -358,7 +361,7 @@ class MixerToolbar extends StatelessWidget {
                       ),
                       if (_lane case final lane?)
                         Expanded(child: lane)
-                      else if (!compact && !controller.demo)
+                      else if (!compact && !controller.noMixer)
                         Expanded(
                           child: Align(
                             alignment: Alignment.centerRight,
@@ -434,7 +437,7 @@ class MixerToolbar extends StatelessWidget {
                               )
                             : !compact &&
                                   controller.connected &&
-                                  !controller.demo
+                                  !controller.noMixer
                             ? Semantics(
                                 button: true,
                                 label:
@@ -478,6 +481,7 @@ class MixerToolbar extends StatelessWidget {
           _paged(context) &&
           _page() != null,
       endKey: leave,
+      mark: controller.prepared ? PreparedShowMark(compact: compact) : null,
       readout: Stack(
         fit: StackFit.expand,
         children: [
@@ -546,6 +550,9 @@ class MixerSideFrame extends StatelessWidget {
   final IconData? homeIcon;
   final List<Widget> keys;
 
+  /// As in [MixerBarFrame], in a row of its own.
+  final Widget? mark;
+
   /// Over the readout, where there is a choice of pages.
   final Widget? page;
   final Widget readout;
@@ -555,6 +562,7 @@ class MixerSideFrame extends StatelessWidget {
     required this.homeLabel,
     this.homeIcon,
     required this.keys,
+    this.mark,
     this.page,
     required this.readout,
   });
@@ -578,6 +586,7 @@ class MixerSideFrame extends StatelessWidget {
               keys.length > 1 ? keys.last : const _NoKey(),
             ],
           ),
+        ?mark,
         // Notices lie here, so that every key stays free.
         ConsoleNoticeSlot(
           corners: ConsoleSections.corners,
@@ -1020,10 +1029,14 @@ class MixerBarFrame extends StatelessWidget {
     required this.actions,
     this.startsWithKey = false,
     this.endKey,
+    this.mark,
     this.homeStays = false,
     this.homeIcon,
   });
   final bool compact;
+
+  /// What the whole page is about, beside the readout and never over it.
+  final Widget? mark;
 
   /// A notice leaves [onHome] free too. It is the only way out of the page.
   final bool homeStays;
@@ -1076,7 +1089,9 @@ class MixerBarFrame extends StatelessWidget {
               child: Container(
                 padding: EdgeInsets.only(
                   left: startsWithKey ? 0 : AppDesign.spaceMd,
-                  right: endKey == null ? AppDesign.spaceMd : 0,
+                  right: endKey == null && mark == null
+                      ? AppDesign.spaceMd
+                      : 0,
                 ),
                 height: AppDesign.touchTarget,
                 decoration: BoxDecoration(
@@ -1084,13 +1099,14 @@ class MixerBarFrame extends StatelessWidget {
                   borderRadius: AppDesign.radius,
                   border: Border.all(color: palette.line),
                 ),
-                child: endKey == null
+                child: endKey == null && mark == null
                     ? readout
                     : Row(
                         children: [
                           Expanded(child: readout),
+                          ?mark,
                           // The frame takes a line of the height.
-                          FittedBox(child: endKey),
+                          if (endKey case final key?) FittedBox(child: key),
                         ],
                       ),
               ),
@@ -1102,6 +1118,84 @@ class MixerBarFrame extends StatelessWidget {
             for (final action in actions) ...[gap, action],
           ],
         ),
+    );
+  }
+}
+
+/// In the place of the mixer name while a show is prepared: what is changed
+/// here reaches no mixer.
+class PreparedShowMark extends StatelessWidget {
+  final bool compact;
+
+  /// A row of its own in the sidebar.
+  final bool wide;
+  const PreparedShowMark({super.key, this.compact = false, this.wide = false});
+
+  /// Wide enough for its two lines on a phone, also with larger text.
+  static double _compactWidth(BuildContext context) =>
+      AppDesign.spaceLg +
+      AppDesign.touchTarget *
+          (MediaQuery.textScalerOf(context).scale(1).clamp(1, 1.5));
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    void tell() => showConsoleNotice(
+      context,
+      const ConsoleNotice(
+        'Saved here. Connect the mixer, then open Scenes, Prepared shows.',
+      ),
+    );
+    return Semantics(
+      container: true,
+      button: true,
+      label: 'Prepared show, no mixer connected',
+      excludeSemantics: true,
+      onTap: tell,
+      child: Padding(
+        padding: wide
+            ? EdgeInsets.zero
+            : const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: tell,
+            borderRadius: AppDesign.radius,
+            child: SizedBox(
+              width: compact ? _compactWidth(context) : null,
+              height: AppDesign.touchTarget,
+              child: Center(
+                widthFactor: compact || wide ? null : 1,
+                child: Container(
+                  width: wide ? double.infinity : null,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDesign.spaceXs,
+                    vertical: AppDesign.spaceXs / 2,
+                  ),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: palette.accent),
+                    borderRadius: AppDesign.radius,
+                  ),
+                  // Two short lines on a phone, where the readout needs the
+                  // width.
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      compact ? 'Prepared\nshow' : 'Prepared show',
+                      textAlign: TextAlign.center,
+                      style: mixerType(
+                        context,
+                        AppDesign.caption,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

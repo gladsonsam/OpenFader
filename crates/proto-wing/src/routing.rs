@@ -70,7 +70,10 @@ fn route_prefix(strip: StripId, target: &str) -> anyhow::Result<String> {
 impl WingDriver {
     pub(crate) fn model_facts(&self) -> anyhow::Result<&'static ModelFacts> {
         let link = self.link.read().unwrap();
-        Ok(link.as_ref().context("WING: not connected")?.facts)
+        link.as_ref()
+            .map(|link| link.facts)
+            .or(self.planned)
+            .context("WING: not connected")
     }
 
     /// Source groups of the connected model, without the ones it has no

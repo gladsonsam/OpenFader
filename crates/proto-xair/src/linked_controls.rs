@@ -101,6 +101,10 @@ impl XAirDriver {
         if param.ends_with("_pan") && self.send_edit_fields(param).is_some() {
             return Ok(vec![strip]);
         }
+        // These never follow the pair, whatever its link preferences say.
+        if matches!(self.linked_control(param), Some(LinkedControl::Independent)) {
+            return Ok(vec![strip]);
+        }
         if (matches!(param, "fader" | "mute") || self.input_stage_guard(param).is_some())
             && self.shared_input(strip, param) == Some(false)
         {

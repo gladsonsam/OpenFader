@@ -557,6 +557,16 @@ class FakeSimEngine implements EngineApi {
           },
         }));
         return;
+      case 'prepare':
+        _mailbox.add(jsonEncode({
+          'type': 'prepare_result',
+          'request_id': c['request_id'],
+          'result': {
+            'ok': false,
+            'message': 'Shows for a mixer require the local Rust engine.',
+          },
+        }));
+        return;
       case 'mixer_name':
         _mailbox.add(jsonEncode({
           'type': 'mixer_name_result',

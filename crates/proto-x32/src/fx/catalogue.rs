@@ -1274,6 +1274,19 @@ pub fn switches(code: &str) -> Vec<u8> {
     rows.iter().filter(named).map(|row| row.par).collect()
 }
 
+/// The parameter that follows a tapped tempo: the time of a delay, else the
+/// speed of a modulation.
+pub fn tap_target(code: &str) -> Option<u8> {
+    let count = param_count(code)? as u8;
+    let find = |labels: &[&str], unit: &str| {
+        (1..=count).find(|&par| {
+            param_info(code, par)
+                .is_some_and(|info| labels.contains(&info.label.as_str()) && info.unit == unit)
+        })
+    };
+    find(&["Time"], "ms").or_else(|| find(&["Speed", "Lo Speed"], "Hz"))
+}
+
 /// Resolved parameter view: table rows borrow their static label, graphic-EQ
 /// bands generate the documented `Eq Level` / `Master Level` labels.
 #[derive(Clone, Debug)]

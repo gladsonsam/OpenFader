@@ -986,6 +986,8 @@ async fn offline_diff_push_flow() {
     client
         .send(Cmd::Offline {
             model: "xair".to_string(),
+            driver: None,
+            fresh: false,
         })
         .await
         .unwrap();
@@ -1063,6 +1065,8 @@ async fn offline_diff_push_flow() {
     client
         .send(Cmd::Offline {
             model: "nope".to_string(),
+            driver: None,
+            fresh: false,
         })
         .await
         .unwrap();
@@ -1071,6 +1075,8 @@ async fn offline_diff_push_flow() {
     client
         .send(Cmd::Offline {
             model: "dl32s".to_string(),
+            driver: None,
+            fresh: false,
         })
         .await
         .unwrap();

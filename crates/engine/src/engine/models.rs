@@ -559,6 +559,8 @@ pub struct LinkState {
     pub fs: u32,
     pub latency_ms: f32,
     pub device_id: Option<String>,
+    /// A model that is prepared without a connection.
+    pub offline: bool,
 }
 
 impl Default for LinkState {
@@ -570,6 +572,7 @@ impl Default for LinkState {
             fs: DESK_SAMPLE_RATE,
             latency_ms: 0.0,
             device_id: None,
+            offline: false,
         }
     }
 }

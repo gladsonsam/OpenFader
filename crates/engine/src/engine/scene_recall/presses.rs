@@ -96,7 +96,9 @@ pub(in crate::engine) struct Presses {
     opening: Mutex<()>,
     hurry: Notify,
     /// Faders that somebody moves.
-    pub(super) levels: Levels,
+    pub(super) levels: Arc<Levels>,
+    /// The same for other numbers, by their name.
+    numbers: std::sync::Mutex<BTreeMap<String, Arc<Levels>>>,
 }
 
 /// An open may leave as long as this is held.
@@ -210,7 +212,7 @@ impl Presses {
 
     /// The mixer answered with this mute. One that was open before was muted
     /// by somebody: the recall only mutes what the scene has muted.
-    pub(super) fn look(&self, strip: u16, muted: bool) {
+    pub(in crate::engine) fn look(&self, strip: u16, muted: bool) {
         let mut state = self.state.lock().unwrap();
         if !muted {
             state.shut.remove(&strip);
@@ -277,7 +279,7 @@ impl Presses {
     }
 
     /// Whether somebody muted this strip.
-    pub(super) fn by_hand(&self, strip: u16) -> bool {
+    pub(in crate::engine) fn by_hand(&self, strip: u16) -> bool {
         self.state.lock().unwrap().by_hand(Muted::Strip(strip))
     }
 
@@ -386,6 +388,66 @@ impl Presses {
         }
         state.shut.insert(strip, Instant::now());
     }
+
+    /// Open one strip with `open`, which also reaches `members`. False when
+    /// it stays muted. See `sends` for an open that got lost.
+    pub(in crate::engine) async fn open_once(
+        &self,
+        driver: &dyn DynDriver,
+        strip: StripId,
+        members: &[StripId],
+        open: impl std::future::Future<Output = anyhow::Result<()>>,
+    ) -> anyhow::Result<bool> {
+        let mut reached: BTreeSet<u16> = members.iter().map(|member| member.0).collect();
+        reached.insert(strip.0);
+        let which: Vec<_> = reached.iter().copied().map(Muted::Strip).collect();
+        let turn = self.turn(&which).await;
+        let Some(turn) = turn.filter(|_| self.sends(strip.0, &reached)) else {
+            self.leave(strip.0);
+            return Ok(false);
+        };
+        let sent = turn.run(open, sends_packets(driver)).await;
+        if matches!(&sent, Some(Err(error)) if !may_have_left(error)) {
+            self.unsent(strip.0);
+        }
+        drop(turn);
+        // Somebody pressed it meanwhile, and that comes after this.
+        sent.map_or(Ok(false), |sent| sent.map(|()| true))
+    }
+
+    fn hands_on(&self, param: &str) -> Arc<Levels> {
+        if param == "fader" {
+            return self.levels.clone();
+        }
+        let mut numbers = self.numbers.lock().unwrap();
+        numbers.entry(param.to_string()).or_default().clone()
+    }
+
+    /// Whether somebody moved this number of one of these strips.
+    pub(in crate::engine) fn moved(&self, param: &str, strips: &[u16]) -> bool {
+        let hands = self.hands_on(param);
+        strips.iter().any(|strip| hands.taken(*strip))
+    }
+
+    /// Set a number of one strip with `set`, which also reaches `members`.
+    /// False when somebody moved it, and then nothing leaves.
+    pub(in crate::engine) async fn set_unless_moved(
+        &self,
+        param: &str,
+        strip: StripId,
+        members: &[u16],
+        value: f32,
+        set: impl std::future::Future<Output = anyhow::Result<()>>,
+    ) -> anyhow::Result<bool> {
+        if self.moved(param, members) {
+            return Ok(false);
+        }
+        let hands = self.hands_on(param);
+        let Some(_turn) = hands.turn(strip.0, value).await else {
+            return Ok(false);
+        };
+        set.await.map(|()| true)
+    }
 }
 
 fn unmuted(strip: u16, why: &str) -> anyhow::Error {
@@ -408,22 +470,9 @@ impl ScopedSceneFade<'_> {
         strip: StripId,
         members: &[StripId],
     ) -> anyhow::Result<bool> {
-        let mut reached: BTreeSet<u16> = members.iter().map(|member| member.0).collect();
-        reached.insert(strip.0);
-        let which: Vec<_> = reached.iter().copied().map(Muted::Strip).collect();
-        let turn = self.presses.turn(&which).await;
-        let Some(turn) = turn.filter(|_| self.presses.sends(strip.0, &reached)) else {
-            self.presses.leave(strip.0);
-            return Ok(false);
-        };
         let open = self.write(strip, "mute", ParamValue::Bool(false));
-        let sent = turn.run(open, sends_packets(self.driver.as_ref())).await;
-        if matches!(&sent, Some(Err(error)) if !may_have_left(error)) {
-            self.presses.unsent(strip.0);
-        }
-        drop(turn);
-        // Somebody pressed it meanwhile, and that comes after this.
-        sent.map_or(Ok(false), |sent| sent.map(|()| true))
+        let driver = self.driver.as_ref();
+        self.presses.open_once(driver, strip, members, open).await
     }
 
     /// Open the strips of a mixer whose surface is not checked one by one.
@@ -597,7 +646,7 @@ impl Engine {
         *self.presses.lock().unwrap() = Some(Arc::default());
     }
 
-    pub(super) fn recall_presses(&self) -> Arc<Presses> {
+    pub(in crate::engine) fn recall_presses(&self) -> Arc<Presses> {
         self.presses
             .lock()
             .unwrap()
@@ -614,6 +663,17 @@ impl Engine {
         if let Some(presses) = self.pressed_during_recall() {
             let which: Vec<_> = strips.iter().map(|strip| Muted::Strip(strip.0)).collect();
             presses.pressed(&which, muted).await;
+        }
+    }
+
+    /// Somebody sets this number of these strips now, such as a send level.
+    /// Call this before the write. `take_levels` does it for a fader.
+    pub(in crate::engine) async fn take_number(&self, strips: &[StripId], param: &str) {
+        if self.registry(&self.active_driver()).find(param).is_none() {
+            return;
+        }
+        if let Some(presses) = self.pressed_during_recall() {
+            presses.hands_on(param).take(strips).await;
         }
     }
 

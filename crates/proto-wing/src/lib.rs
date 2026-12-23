@@ -53,6 +53,8 @@ const QUERY_TIMEOUT: Duration = Duration::from_millis(700);
 
 pub struct WingDriver {
     link: RwLock<Option<Link>>,
+    /// The model described while no console is connected.
+    planned: Option<&'static models::ModelFacts>,
     generation: AtomicU64,
     native_revision: AtomicU64,
     show_library: Mutex<show_library::State>,
@@ -83,6 +85,7 @@ impl WingDriver {
     pub fn new() -> Self {
         Self {
             link: RwLock::new(None),
+            planned: None,
             generation: AtomicU64::new(0),
             native_revision: AtomicU64::new(0),
             show_library: Mutex::new(show_library::State::default()),
@@ -102,6 +105,13 @@ impl WingDriver {
             updates: broadcast::channel(2048).0,
             last_control: Arc::new(Mutex::new(None)),
         }
+    }
+    /// A driver that describes this model without a connection.
+    pub fn planned(model: &str) -> Option<Self> {
+        Some(Self {
+            planned: Some(models::facts(model)?),
+            ..Self::new()
+        })
     }
     pub(crate) fn has_legacy_dynamics_selectors(&self) -> bool {
         let link = self.link.read().unwrap();

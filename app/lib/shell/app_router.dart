@@ -86,6 +86,8 @@ import '../screens/routing.dart';
 import '../screens/recorder.dart';
 import 'recorder_store.dart';
 import '../screens/scenes.dart';
+import '../core/prepared_transfer.dart';
+import '../widgets/prepared_show.dart';
 import '../widgets/scene_file_editor.dart';
 import '../screens/settings.dart';
 
@@ -236,6 +238,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final ShellConnectionStore _conn;
   late final ShellRoutingStore _routing;
   late final ShellScenesStore _scenes;
+  late final PreparedTransfer _prepared;
   late final ShellSettingsStore _settings;
   late final ShellMonitorStore _monitor;
   late final ShellFxStore _fx;
@@ -360,6 +363,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _lastView = widget.lastView;
     _routing = ShellRoutingStore(widget.store);
     _scenes = ShellScenesStore(widget.store);
+    _prepared = PreparedTransfer(
+      widget.store,
+      protectable: () => _scenes.protectable,
+      mixerName: () => _mixer.connectionDisplayName,
+      savedOn: () => switch (widget.api) {
+        final RemoteHost host =>
+          host.name.isEmpty ? host.endpoint.host : host.name,
+        _ => null,
+      },
+    );
     _settings = ShellSettingsStore(widget.store);
     _monitor = ShellMonitorStore(widget.store, _settings);
     _fx = ShellFxStore(widget.store);
@@ -616,7 +629,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         }
       });
     }
-    if (!engine.connected || engine.driver == 'sim' || engine.linkIp.isEmpty) {
+    if (!engine.connected || engine.noMixer || engine.linkIp.isEmpty) {
       return;
     }
     // The row of the mixer shows the progress until its page is complete.
@@ -643,18 +656,88 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// empty one is seen.
   final _offlineWait = Stopwatch();
 
+  /// The model that was asked for with [_prepareShow].
+  ({String driver, String model, String label})? _offlineShow;
+
   void _openOffline() {
     if (!_offlineWait.isRunning) return;
     final engine = widget.store.engine;
+    final show = _offlineShow;
     final ready =
         _conn.isOffline &&
+        engine.prepared == (show != null) &&
+        (show == null ||
+            engine.driver == show.driver && engine.model == show.model) &&
         engine.capsReady &&
         engine.strips.isNotEmpty &&
         widget.store.mixerIdentified;
-    if (!ready && _offlineWait.elapsed < const Duration(seconds: 2)) return;
+    final limit = Duration(seconds: show == null ? 2 : 10);
+    if (!ready && _offlineWait.elapsed < limit) return;
     _offlineWait.stop();
+    // The page of another mixer is not the one that was asked for.
+    if (!ready && show != null) {
+      if (_showStart && !_conn.probing) {
+        showConsoleNotice(
+          context,
+          ConsoleNotice(
+            'The prepared show for the ${show.label} did not open. Try again.',
+            icon: Icons.block,
+            problem: true,
+          ),
+        );
+      }
+      return;
+    }
     if (_showStart && !_conn.probing) _enterMixer();
   }
+
+  Future<void> _prepareShow(BuildContext anchor) async {
+    final picked = await choosePreparedShow(anchor, widget.store);
+    if (picked == null || !mounted || !_showStart || _conn.probing) return;
+    final (:show, :fresh) = picked;
+    if (show.open && _conn.showOpen && !fresh) return _enterMixer();
+    if (_conn.isConnected && !_mixer.noMixer) {
+      final leave = await showConsoleConfirmation(
+        context,
+        title: 'Disconnect from ${_mixer.connectionDisplayName}?',
+        message: 'A show is prepared without a mixer.',
+        confirmLabel: 'Disconnect',
+      );
+      if (!leave || !mounted || !_showStart || _conn.probing) return;
+    }
+    _offlineShow = (
+      driver: show.driver,
+      model: show.model,
+      label: show.label,
+    );
+    _conn.openShow(show.driver, show.model, fresh: fresh);
+    _offlineWait
+      ..reset()
+      ..start();
+  }
+
+  void _openPrepared({bool undo = false}) =>
+      unawaited(showPreparedTransfer(context, _prepared, undo: undo));
+
+  /// Null where this mixer cannot be prepared.
+  PreparedAccess? _preparedAccess(AppStore store) =>
+      store.engine.prepared
+      ? (
+          note: 'Saved here. Connect the mixer to put it there.',
+          held: 'Connect the mixer first',
+          onOpen: null,
+          onUndo: null,
+        )
+      : !store.canPrepareMixer
+      ? null
+      : (
+          note: 'Made without the mixer, or copied from it',
+          held: null,
+          onOpen: _openPrepared,
+          onUndo: store.preparedUndo == null
+              ? null
+              : () => _openPrepared(undo: true),
+        );
 
   void _enterMixer() {
     setState(() {
@@ -934,7 +1017,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ? _coldReconnectAddr == null
           : _personalMix.rightsUnknown
           ? false
-          : engine.driver == 'sim' ||
+          : engine.noMixer ||
                 const {'offline', 'disconnected'}.contains(engine.linkState);
       if (live || left || _conn.viewUnavailable || view.contradicts(engine)) {
         _dropView();
@@ -1283,6 +1366,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         state == AppLifecycleState.paused) {
       _pointers.release();
       widget.store.sendWaitingEdits();
+      widget.store.savePrepared();
     }
     if (state == AppLifecycleState.resumed) _conn.resumeDiscovery();
     _away = switch (state) {
@@ -1475,6 +1559,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _fxReadout.dispose();
     _conn.dispose();
     _routing.dispose();
+    _prepared.dispose();
     _scenes.dispose();
     _monitor.dispose();
     _settings.dispose();
@@ -1773,7 +1858,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ? null
           : here is RemoteHost
           ? here.endpoint.host
-          : _conn.isConnected && !_mixer.demo
+          : _conn.isConnected && !_mixer.noMixer
           ? _mixer.connectionDisplayName
           : null,
       name: _deviceName,
@@ -2390,8 +2475,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           onSettings: () => _openSettings(null),
           onHelp: () => _openSettings(SettingsSection.about),
           onOpenSceneFile: _openSceneFile,
+          onPrepare: widget.api is LocalSceneFileEngine
+              ? (anchor) => unawaited(_prepareShow(anchor))
+              : null,
           onEnterMixer: _enterMixer,
           onWorkOffline: () {
+            _offlineShow = null;
             _conn.connectSim();
             if (const bool.fromEnvironment('OPENFADER_MARKETING_FIXTURE')) {
               unawaited(stageMarketingFixture(store));
@@ -2816,7 +2905,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 _hold.waits(engine, place) ||
             place == _ownMix && _hold.holds(place) && _personalMix.waiting ||
             tab == AppTab.mixer && _viewWaits) &&
-        engine.driver != 'sim' &&
+        !engine.noMixer &&
         engine.linkState != 'offline' &&
         _mixerPages.contains(tab);
   }
@@ -2890,8 +2979,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  Widget _recallBar() =>
-      SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes);
+  Widget _recallBar() => PreparedBar(
+    transfer: _prepared,
+    onOpen: _openPrepared,
+    child: SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes),
+  );
 
   /// A recall in progress lies over the readout, with its Stop. So does what
   /// is done about a lost connection.
@@ -2928,7 +3020,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           data: data,
           stacked: side,
           compact: compact || side,
-          connectionName: _mixer.demo ? '' : _mixer.connectionDisplayName,
+          connectionName: _mixer.noMixer ? '' : _mixer.connectionDisplayName,
           onConnection: () => _go(AppTab.connect),
         );
         }
@@ -2951,7 +3043,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           onAllNames: _absentKeys().contains(BarItem.names)
               ? null
               : () => _go(AppTab.names),
-          trailing: _mixer.demo
+          trailing: _mixer.noMixer
               ? null
               : ConsoleButton(
                   label: _mixer.connectionDisplayName,
@@ -3408,7 +3500,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             : () => _go(AppTab.fx),
         onSettings: () => _go(AppTab.settings),
         onTools: () => _go(AppTab.home),
-        mixerName: _mixer.demo ? '' : _mixer.connectionDisplayName,
+        mixerName: _mixer.noMixer ? '' : _mixer.connectionDisplayName,
       ),
       AppTab.meters => U4MetersPage(
         store: store,
@@ -3446,6 +3538,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         store: _scenes,
         onSteps: _mixer.midi.release,
         onOpenSceneFile: _openSceneFile,
+        prepared: _preparedAccess(store),
       ),
       AppTab.fx => U4FxPage(
         store: _fx,

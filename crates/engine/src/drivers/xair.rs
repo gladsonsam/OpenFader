@@ -56,6 +56,15 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn display_name(&self, model: &str) -> String {
         format!("X-Air {model}")
     }
+    fn offline_models(&self) -> Vec<OfflineModel> {
+        let models = openfader_proto_xair::models::ALL.iter();
+        models.map(|facts| offline_model(DynDriver::display_name(self, facts.name), facts.name)).collect()
+    }
+    fn offline_model(&self, model: &str) -> Option<(OfflineModel, Arc<dyn DynDriver>)> {
+        let name = openfader_proto_xair::models::facts(model)?.name;
+        let model = offline_model(DynDriver::display_name(self, name), name);
+        Some((model, Arc::new(Self::planned(name)?)))
+    }
     fn dial_addr(&self, ip: &str) -> String {
         openfader_transport::session::dial_addr_with_port(ip, openfader_proto_xair::addrs::PORT)
     }
@@ -684,6 +693,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     fn fx_slot_count(&self) -> usize {
         usize::from(openfader_proto_xair::fx::SLOT_MAX)
+    }
+    fn fx_return_strips(&self, slot: u8) -> Vec<String> {
+        self.fx_return_targets().filter(|(at, _)| *at == slot).map(|(_, key)| key).collect()
     }
     fn fx_control_target(&self, slot: u8) -> Option<String> {
         self.fx_slot_target(slot)

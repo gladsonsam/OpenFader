@@ -94,7 +94,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     if (_view != null ||
         !engine.connected ||
         !engine.capsReady ||
-        engine.driver == 'sim' ||
+        engine.noMixer ||
         engine.linkName.isEmpty ||
         engine.model.isEmpty) {
       return;
@@ -117,7 +117,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     if (!_viewFromHost && !_maySwitch ||
         engine.linkState == 'offline' ||
         engine.linkState == 'disconnected' ||
-        _viewFromHost && engine.driver == 'sim') {
+        _viewFromHost && engine.noMixer) {
       _forgetView();
       notifyListeners();
       return;
@@ -171,7 +171,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   void _watchRefill() {
     // A failed attempt says "disconnected" too, so that ends nothing.
-    if (engine.driver == 'sim') {
+    if (engine.noMixer) {
       _refilling = false;
       _readSession = null;
     } else if (engine.linkState == 'reconnecting' ||
@@ -202,7 +202,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   /// Finds out now whether the mixer still answers: the app shows again, or the
   /// network is another one. If it does not, a new connection starts at once.
   void checkConnection() {
-    if (engine.driver == 'sim' || !_maySwitch) return;
+    if (engine.noMixer || !_maySwitch) return;
     _recovery.hurry();
     if (engine.connected || engine.linkState == 'reconnecting') requestInfo();
   }
@@ -248,7 +248,8 @@ class ShellConnectionStore extends ShellStoreAdapter
       busy: _probing,
       connected: engine.connected,
       state: engine.linkState,
-      driver: engine.driver,
+      // Nothing is lost while there is no mixer.
+      driver: engine.noMixer ? 'sim' : engine.driver,
       host: engine.linkIp,
     );
   }
@@ -315,7 +316,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   final ValueNotifier<double> opening = ValueNotifier(0);
 
   /// A mixer answers. Until then the engine describes its offline one.
-  bool get reached => engine.connected && engine.driver != 'sim';
+  bool get reached => engine.connected && !engine.noMixer;
 
   /// How far a mixer is: found, open, and then as much as [page] says.
   double partOf(({bool read, double part})? page) => !reached
@@ -521,7 +522,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   static String _fmtTime(DateTime t) => t.toIso8601String().substring(11, 19);
 
-  bool get _isSim => engine.driver == 'sim';
+  bool get _isSim => engine.noMixer;
 
   @override
   String get title {
@@ -530,7 +531,9 @@ class ShellConnectionStore extends ShellStoreAdapter
     if (engine.linkState == 'reconnecting') {
       return 'Connection lost, ${engine.linkName}';
     }
-    if (_isSim && engine.connected) return 'Working offline';
+    if (_isSim && engine.connected) {
+      return engine.prepared ? engine.linkName : 'Working offline';
+    }
     if (!isConnected) {
       return 'No mixer connected';
     }
@@ -556,6 +559,9 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   bool get isOffline => engine.connected && _isSim;
+
+  @override
+  bool get showOpen => engine.connected && engine.prepared;
 
   @override
   bool get scanning => _scanning;
@@ -604,7 +610,7 @@ class ShellConnectionStore extends ShellStoreAdapter
             ? 'available'
             : d.state,
         connected:
-            engine.connected && engine.driver != 'sim' && d.ip == engine.linkIp,
+            engine.connected && !engine.noMixer && d.ip == engine.linkIp,
       ),
     for (final server in engine.servers)
       ConnDevice(
@@ -640,7 +646,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   String get connectedHost =>
-      engine.driver == 'sim' || !engine.connected ? '' : engine.linkIp;
+      engine.noMixer || !engine.connected ? '' : engine.linkIp;
 
   @override
   String get linkInfo {
@@ -1015,7 +1021,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   /// The mixer that was asked for is connected and its faders are in.
   bool get arrived =>
       engine.connected &&
-      engine.driver != 'sim' &&
+      !engine.noMixer &&
       engine.linkIp.isNotEmpty &&
       !probing &&
       canonicalHost(engine.linkIp) == canonicalHost(_lastProbe);
@@ -1130,6 +1136,14 @@ class ShellConnectionStore extends ShellStoreAdapter
     _cancelConnection();
     unawaited(WifiNet.unbindWifi());
     send(Cmds.connectSim());
+  }
+
+  /// Opens a model without a mixer, to make a show for it.
+  void openShow(String driver, String model, {bool fresh = false}) {
+    if (_blockedByServer()) return;
+    _cancelConnection();
+    unawaited(WifiNet.unbindWifi());
+    send(Cmds.offline(driver, model, fresh: fresh));
   }
 
   @override
