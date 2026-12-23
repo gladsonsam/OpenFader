@@ -1435,7 +1435,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       widget.api is RemoteHost &&
       (_personalMix.rightsUnknown ||
           _personalMix.assigned &&
-              (!_personalMix.allRead || _personalMix.choices.isNotEmpty));
+              (!_personalMix.allRead ||
+                  _personalMix.halfMix ||
+                  _personalMix.choices.isNotEmpty));
 
   bool _enterMix(MonitorChoice choice) {
     if (!_personalMix.enter(choice)) return false;
@@ -1452,6 +1454,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _assignedMix &&
         !_personalMix.rightsUnknown &&
         _personalMix.allRead &&
+        !_personalMix.halfMix &&
         _personalMix.choices.length == 1;
     if (_openingMix || !only()) return;
     _openingMix = true;
@@ -1574,8 +1577,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         _rememberRole('');
                         // There is nothing else to choose with one mix.
                         if (_assignedMix &&
-                            _personalMix.valid &&
-                            _personalMix.choices.length == 1) {
+                            (_personalMix.valid &&
+                                    _personalMix.choices.length == 1 ||
+                                _personalMix.halfMix &&
+                                    _personalMix.choices.isEmpty)) {
                           return _leaveRoleChoice();
                         }
                         setState(_personalMix.leave);

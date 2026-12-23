@@ -14,6 +14,9 @@ abstract interface class PersonalMixStore {
 
   /// After a reconnect, until the mixer has shown whether it has the mix.
   bool get waiting;
+
+  /// A mix is stereo now, and the host opened one side of it.
+  bool get halfMix;
   String get name;
 }
 
@@ -190,6 +193,9 @@ class MixerEntry extends StatelessWidget {
   }
 }
 
+const _halfMix = 'One side of your stereo mix is missing';
+const _halfMixHelp = 'Ask the host to add the other side.';
+
 /// For a device that the host gave mixes: which of them.
 class AssignedMixEntry extends StatelessWidget {
   const AssignedMixEntry({
@@ -217,7 +223,15 @@ class AssignedMixEntry extends StatelessWidget {
       size: ConsoleButtonSize.regular,
       onPressed: onBack,
     );
-    if (!ready || choices.length == 1) {
+    if (ready && store.halfMix && choices.isEmpty) {
+      return ConsoleStatus(
+        label: _halfMix,
+        detail: _halfMixHelp,
+        icon: Icons.headset_off,
+        action: back,
+      );
+    }
+    if (!ready || choices.length == 1 && !store.halfMix) {
       return ConsoleStatus(
         label: 'Opening the mixer',
         loading: true,
@@ -268,6 +282,12 @@ class AssignedMixEntry extends StatelessWidget {
                           }
                         },
                       ),
+                    if (store.halfMix)
+                      const ConsoleText(
+                        '$_halfMix. $_halfMixHelp',
+                        tone: ConsoleTextTone.muted,
+                        textAlign: TextAlign.center,
+                      ),
                     back,
                   ],
                 ),
@@ -307,6 +327,14 @@ class PersonalMixPage extends StatelessWidget {
         label: 'Reading your mix',
         loading: true,
         action: ConsoleButton(label: 'Choose mix', onPressed: onLeave),
+      );
+    }
+    if (!store.valid && store.halfMix) {
+      return ConsoleStatus(
+        label: _halfMix,
+        detail: _halfMixHelp,
+        icon: Icons.headset_off,
+        action: ConsoleButton(label: 'Leave mix', onPressed: onLeave),
       );
     }
     if (!store.valid) {

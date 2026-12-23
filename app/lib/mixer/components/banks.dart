@@ -287,13 +287,19 @@ class MixerMixPicker extends StatelessWidget {
         controller.store.gainFadersAvailable;
     final active = controller.store.sendsOnFaders;
     final action = canPick ? () => showMixerBuses(context, controller) : null;
+    final reason = canPick
+        ? null
+        : controller.store.engine.clientPolicy != null
+        ? 'Other mixes are not open to you'
+        : 'No other mixes on this mixer';
     return Semantics(
         button: true,
         excludeSemantics: true,
         enabled: canPick,
         label: '${active ? 'Sends' : 'Mix'}, ${controller.store.masterName}',
+        hint: reason,
         onTap: action,
-        child: LayoutBuilder(builder: (context, box) {
+        child: ConsoleReasonTap(reason: reason, child: LayoutBuilder(builder: (context, box) {
           final style = AppDesign.type(ConsoleButtonSize.compact.fontSize,
               weight: FontWeight.w600);
           final room = box.maxWidth - 2 * AppDesign.spaceSm;
@@ -310,7 +316,7 @@ class MixerMixPicker extends StatelessWidget {
                   ? const Icon(Icons.expand_more, size: arrow)
                   : null,
               onPressed: action);
-        }));
+        })));
   }
 }
 

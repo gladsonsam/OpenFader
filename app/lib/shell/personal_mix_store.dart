@@ -55,10 +55,15 @@ class ShellPersonalMixStore implements PersonalMixStore {
   bool _allRead = false;
   final _reading = Stopwatch();
 
-  /// Looks at what is read by now. True when [allRead] changed.
+  @override
+  bool get halfMix => _half;
+  bool _half = false;
+
+  /// Looks at what is read by now. True when [allRead] or [halfMix] changed.
   bool look() {
     final engine = _app.engine;
-    final before = _allRead;
+    final before = (_allRead, _half);
+    _half = assigned && engine.capsReady && _app.halfMix(_route?.target);
     if (!assigned || !engine.capsReady) {
       _allRead = false;
       _reading
@@ -69,9 +74,10 @@ class ShellPersonalMixStore implements PersonalMixStore {
       _allRead =
           engine.loadProgress?.finished == true ||
           _app.ownMixesRead ||
+          _half ||
           _reading.elapsed >= _patience;
     }
-    return _allRead != before;
+    return (_allRead, _half) != before;
   }
 
   @override
@@ -113,7 +119,7 @@ class ShellPersonalMixStore implements PersonalMixStore {
   @override
   bool get waiting {
     final choice = _choice, mixer = _mixer, before = _route;
-    if (choice == null || mixer == null || before == null || valid) {
+    if (choice == null || mixer == null || before == null || valid || _half) {
       return false;
     }
     final connected = _connected;
