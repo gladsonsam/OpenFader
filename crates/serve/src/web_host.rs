@@ -185,12 +185,10 @@ async fn join(
 }
 async fn connect(
     AxumState(app): AxumState<AppState>,
+    peer: Option<Peer>,
     Json(body): Json<serde_json::Value>,
 ) -> axum::response::Response {
-    let password = body["password"].as_str().unwrap_or("").to_owned();
-    let remote = app.remote.clone();
-    let result = tokio::task::spawn_blocking(move || remote.access.connect(&password)).await;
-    match result {
+    match sign_in(app.remote.clone(), peer, body).await {
         Ok(Ok(client)) => signed_in(&app, client, 43200),
         Ok(Err(e)) if e.to_string() == "retry later" => error_reply(
             StatusCode::TOO_MANY_REQUESTS,
@@ -434,7 +432,8 @@ pub(super) async fn enable(app: &AppState, ip: std::net::IpAddr, port: u16) -> R
                     None
                 }
             };
-        let _ = axum::serve(bound, router)
+        let service = router.into_make_service_with_connect_info::<std::net::SocketAddr>();
+        let _ = axum::serve(bound, service)
             .with_graceful_shutdown(async {
                 let _ = stopped.await;
             })

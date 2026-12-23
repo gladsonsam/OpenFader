@@ -11,9 +11,11 @@
 mod devices;
 mod roles;
 
+pub(crate) use roles::{start_read_only, NEW_CLIENTS};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
+    net::IpAddr,
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
@@ -125,11 +127,13 @@ struct State {
     paired: u64,
     clients: HashMap<String, Client>,
     password: Option<Password>,
-    next_login: Option<Instant>,
+    /// Until when an address has to wait before it can sign in again.
+    waits: HashMap<Option<IpAddr>, Instant>,
     read_only_default: bool,
     access_revision: u64,
 }
 
+#[derive(Clone)]
 struct Password {
     salt: [u8; 32],
     hash: [u8; 32],
@@ -184,6 +188,10 @@ struct Client {
     /// It joined in a browser, which keeps its token in a cookie.
     browser: bool,
     grant: openfader_engine::engine::HostGrant,
+    /// The owner has not decided yet what it may do.
+    waiting: bool,
+    /// What a sign-in calls itself. It is not kept.
+    label: Option<String>,
     actors: std::collections::HashSet<String>,
     active: tokio::sync::watch::Sender<bool>,
 }
@@ -200,6 +208,8 @@ impl Client {
             device,
             browser: false,
             grant,
+            waiting: false,
+            label: None,
             actors: Default::default(),
             active: tokio::sync::watch::channel(true).0,
         }
@@ -210,15 +220,18 @@ impl Client {
     /// Ends what is open. The device can connect again.
     fn disconnect(&mut self) {
         self.active.send_replace(false);
-        let browser = self.browser;
+        let (browser, waiting) = (self.browser, self.waiting);
         *self = Self::new(self.token_hash, self.grant.clone(), self.device.take());
         self.browser = browser;
+        self.waiting = waiting;
     }
 }
 
 pub struct RemoteAccess {
     identity: TlsIdentity,
     state: Mutex<State>,
+    /// One password is checked at a time, and nothing else waits for that.
+    checking: Mutex<()>,
     password_file: Option<std::path::PathBuf>,
     access_marker: Option<std::path::PathBuf>,
     devices_file: Option<std::path::PathBuf>,
@@ -256,6 +269,7 @@ impl RemoteAccess {
         Ok(Self {
             identity,
             state: Mutex::new(State::default()),
+            checking: Mutex::new(()),
             password_file: None,
             access_marker: None,
             devices_file: None,
@@ -327,7 +341,7 @@ impl RemoteAccess {
         }
         state.password = password;
         state.pending = None;
-        state.next_login = None;
+        state.waits.clear();
         for client in state.clients.values() {
             client.active.send_replace(false);
         }
@@ -337,30 +351,62 @@ impl RemoteAccess {
     }
     /// Whether [value] is the password now, so setting it changes nothing.
     pub fn is_password(&self, value: &str) -> bool {
-        match &self.state.lock().unwrap().password {
+        let password = self.state.lock().unwrap().password.clone();
+        match password {
             Some(password) => password.verify(value),
             None => value.is_empty(),
         }
     }
     pub fn connect(&self, password: &str) -> anyhow::Result<ClientCredential> {
+        self.connect_from(None, password, None)
+    }
+    /// A wrong password makes only its own [address] wait.
+    pub(crate) fn connect_from(
+        &self,
+        address: Option<IpAddr>,
+        password: &str,
+        name: Option<&str>,
+    ) -> anyhow::Result<ClientCredential> {
+        const PAUSE: Duration = Duration::from_secs(1);
+        anyhow::ensure!(password.len() <= 1024, "invalid password");
+        let asked = {
+            let mut state = self.state.lock().unwrap();
+            anyhow::ensure!(state.enabled, "remote access disabled");
+            let now = Instant::now();
+            state.waits.retain(|_, until| now < *until);
+            anyhow::ensure!(!state.waits.contains_key(&address), "retry later");
+            let asked = state.password.clone();
+            if asked.is_some() {
+                state.waits.insert(address, now + PAUSE);
+            }
+            asked
+        };
+        let right = asked.as_ref().is_none_or(|asked| {
+            let _one = self.checking.lock().unwrap();
+            asked.verify(password)
+        });
         let mut state = self.state.lock().unwrap();
-        anyhow::ensure!(state.enabled, "remote access disabled");
-        anyhow::ensure!(
-            !state.next_login.is_some_and(|next| Instant::now() < next),
-            "retry later"
-        );
-        if password.len() > 1024 || state.password.as_ref().is_some_and(|p| !p.verify(password)) {
-            state.next_login = Some(Instant::now() + Duration::from_secs(1));
+        if !right {
+            state.waits.insert(address, Instant::now() + PAUSE);
             anyhow::bail!("invalid password");
         }
+        state.waits.remove(&address);
+        // It can have changed while this one was checked.
+        anyhow::ensure!(
+            state.password.as_ref().map(|p| p.hash) == asked.map(|p| p.hash),
+            "invalid password"
+        );
+        anyhow::ensure!(state.enabled, "remote access disabled");
         let client_id = random_hex(16)?;
         let bearer_token = random_hex(32)?;
         let grant = state.initial_grant();
         state.access_revision += 1;
-        state.clients.insert(
-            client_id.clone(),
-            Client::new(hash_token(&bearer_token), grant, None),
-        );
+        let mut client = Client::new(hash_token(&bearer_token), grant, None);
+        client.waiting = !client.grant.is_full();
+        client.label = name
+            .filter(|n| !n.trim().is_empty())
+            .map(devices::plain_name);
+        state.clients.insert(client_id.clone(), client);
         Ok(ClientCredential {
             client_id,
             bearer_token,
@@ -469,16 +515,17 @@ impl RemoteAccess {
         );
         let client_id = random_hex(16)?;
         let bearer_token = random_hex(32)?;
-        let grant = match state.pending.take().and_then(|p| p.grant) {
+        let (grant, chosen) = match state.pending.take().and_then(|p| p.grant) {
             Some(grant) => {
                 self.guard_new_clients(&mut state, &grant)?;
-                grant
+                (grant, true)
             }
-            None => state.initial_grant(),
+            None => (state.initial_grant(), false),
         };
         let lasting = device.is_some();
         let mut client = Client::new(hash_token(&bearer_token), grant, device);
         client.browser = browser;
+        client.waiting = !chosen && !client.grant.is_full();
         state.clients.insert(client_id.clone(), client);
         if lasting {
             if let Err(error) = self.save_devices(&state) {

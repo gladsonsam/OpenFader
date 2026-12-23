@@ -17,6 +17,34 @@ impl State {
     }
 }
 
+/// On the first start new clients begin without rights. An installation that
+/// was used before keeps what it had, also if it never chose.
+pub(crate) fn start_read_only(root: &std::path::Path) -> anyhow::Result<()> {
+    let used = [
+        "remote-identity.json",
+        "remote-password.json",
+        "remote-devices.json",
+        "web-host.json",
+    ]
+    .iter()
+    .any(|name| {
+        !matches!(std::fs::symlink_metadata(root.join(name)),
+            Err(error) if error.kind() == ErrorKind::NotFound)
+    });
+    if used {
+        return Ok(());
+    }
+    std::fs::create_dir_all(root)?;
+    match std::fs::File::create_new(root.join(NEW_CLIENTS)) {
+        Ok(file) => Ok(file.sync_all()?),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// While this file is there, new clients begin without rights.
+pub(crate) const NEW_CLIENTS: &str = "new-clients-read-only";
+
 impl RemoteAccess {
     pub(crate) fn with_access_marker(mut self, path: PathBuf) -> anyhow::Result<Self> {
         self.state.get_mut().unwrap().read_only_default = match std::fs::symlink_metadata(&path) {
@@ -110,6 +138,15 @@ impl RemoteAccess {
         })
     }
 
+    /// How many connected clients wait for the owner to decide.
+    pub(crate) fn waiting(&self) -> usize {
+        let state = self.state.lock().unwrap();
+        let clients = state.clients.values();
+        clients
+            .filter(|c| c.waiting && !c.actors.is_empty())
+            .count()
+    }
+
     pub(crate) fn client_access(&self, engine: &Engine) -> Value {
         let state = self.state.lock().unwrap();
         let mut ids = state.clients.keys().collect::<Vec<_>>();
@@ -118,7 +155,7 @@ impl RemoteAccess {
         let clients = ids
             .iter()
             .map(|&id| {
-                let Client { grant, actors, device, .. } = &state.clients[id];
+                let Client { grant, actors, device, label, waiting, .. } = &state.clients[id];
                 let hold = grant.hold(engine);
                 let stale = hold.is_some();
                 let role = if grant.is_full() {
@@ -128,7 +165,7 @@ impl RemoteAccess {
                 } else {
                     "musician"
                 };
-                json!({"id":id, "device":device, "role":role, "stale":stale, "hold":hold, "connections":actors.len(),
+                json!({"id":id, "device":device, "label":label, "waiting":waiting, "role":role, "stale":stale, "hold":hold, "connections":actors.len(),
                 "main_faders":!stale && grant.main_faders(),
                 "strips":if stale {&[]} else {grant.selection()}})
             })
@@ -218,6 +255,7 @@ impl RemoteAccess {
             .clients
             .get_mut(id)
             .expect("authenticated under this lock");
+        client.waiting = false;
         if !grant.is_full() {
             client.recorder_grant = std::sync::Arc::new(());
         }

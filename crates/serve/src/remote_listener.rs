@@ -114,7 +114,7 @@ pub async fn serve<F: Future<Output = ()>>(
             _ = &mut shutdown => break Ok(()),
             Some(_) = tasks.join_next(), if !tasks.is_empty() => {},
             accepted = listener.accept() => {
-                let (stream, _) = match accepted { Ok(v) => v, Err(e) => break Err(e.into()) };
+                let (stream, peer) = match accepted { Ok(v) => v, Err(e) => break Err(e.into()) };
                 let result = (|| -> io::Result<_> {
                     crate::configure_accepted(&stream)?;
                     let stream = stream.into_std()?;
@@ -127,7 +127,7 @@ pub async fn serve<F: Future<Output = ()>>(
                 sockets.lock().unwrap().insert(id, control);
                 let tracked = Tracked { inner: stream, id, sockets: sockets.clone() };
                 let acceptor = acceptor.clone();
-                let svc = TowerToHyperService::new(app.clone());
+                let svc = TowerToHyperService::new(app.clone().layer(axum::Extension(axum::extract::ConnectInfo(peer))));
                 tasks.spawn(async move {
                     if let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(5), acceptor.accept(tracked)).await {
                         let _ = Builder::new(TokioExecutor::new()).serve_connection_with_upgrades(TokioIo::new(stream), svc).await;
