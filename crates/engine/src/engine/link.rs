@@ -313,6 +313,7 @@ impl Engine {
         let catalogue = self.static_poll_list(&driver);
         let barrier = Instant::now();
         let masters = master_recovery::MasterRecovery::new(self.active_drv().as_ref(), barrier);
+        self.forget_frames();
         sync.typed.retain(|_, event| {
             !matches!(
                 event,

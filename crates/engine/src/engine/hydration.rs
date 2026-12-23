@@ -167,10 +167,7 @@ impl Engine {
         }
         let sampled = Instant::now();
         // Everything was just read. Ask again only when something is missing.
-        let state = match self.observed_state_message(None) {
-            Event::State { strips, .. } if strips.is_empty() => self.state_message(None).await,
-            state => state,
-        };
+        let state = self.known_state_message().await;
         if self.connection_gen.load(Ordering::Acquire) != generation {
             return;
         }
