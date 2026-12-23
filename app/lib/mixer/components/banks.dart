@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import '../../core/channel_name.dart' show ChannelNameTarget;
 import '../../core/mix_copy.dart';
@@ -247,7 +248,7 @@ Future<void> showMixerBuses(
     BuildContext context, MixerController controller) async {
   final store = controller.store;
   final epoch = store.connectionEpoch;
-  final wide = store.busRows.length > 5;
+  final short = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
   Future<void> Function()? tool;
 
   void open(BuildContext panel, Future<void> Function() action) {
@@ -287,23 +288,33 @@ Future<void> showMixerBuses(
     return Column(mainAxisSize: MainAxisSize.min, children: [
       Flexible(
           child: SingleChildScrollView(
-              child: ConsoleSectionGrid(
-                  columns: wide ? 2 : 1,
-                  height: AppDesign.controlHeight,
+              padding: AppDesign.panelPadding,
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-            for (final row in rows)
-              MixKey(
-                  key: ValueKey(row.id),
-                  controller: controller,
-                  row: row,
-                  start: true,
-                  semanticLabel: '${row.remembered ?? row.name}, ${row.sub}',
-                  onPressed: () => Navigator.pop(panel, row.id)),
-          ]))),
+                    for (final (index, kind) in [
+                      for (final kind in MixKind.values)
+                        if (rows.any((row) => row.kind == kind)) kind,
+                    ].indexed) ...[
+                      if (index > 0)
+                        SizedBox(
+                            height: short
+                                ? AppDesign.spaceSm
+                                : AppDesign.spaceMd),
+                      _MixGroup(
+                          key: ValueKey(kind),
+                          controller: controller,
+                          kind: kind,
+                          short: short,
+                          rows: [
+                            for (final row in rows)
+                              if (row.kind == kind) row,
+                          ],
+                          onPressed: (row) => Navigator.pop(panel, row.id)),
+                    ],
+                  ]))),
       // Not another mix.
       if (tools.isNotEmpty) ...[
-        const ConsoleSectionLine(),
-        const SizedBox(height: AppDesign.spaceSm),
         const ConsoleSectionLine(),
         ConsoleSectionRow(height: AppDesign.controlHeight, children: tools),
       ],
@@ -312,7 +323,7 @@ Future<void> showMixerBuses(
 
   final selected = await showAnchoredPopover<String>(context,
       (_) => ListenableBuilder(listenable: controller, builder: mixes),
-      width: wide ? 332 : 222);
+      width: short ? 600 : 372);
   if (tool case final action?) {
     if (context.mounted && store.connectionEpoch == epoch) await action();
     return;
@@ -326,6 +337,97 @@ Future<void> showMixerBuses(
   }
 }
 
+/// The mixes of one kind under its name, each a key of its own.
+class _MixGroup extends StatelessWidget {
+  final MixerController controller;
+  final MixKind kind;
+  final List<MixerBusRow> rows;
+
+  /// The name of the kind stands before its keys, where height is short.
+  final bool short;
+  final ValueChanged<MixerBusRow> onPressed;
+  const _MixGroup({
+    super.key,
+    required this.controller,
+    required this.kind,
+    required this.rows,
+    required this.short,
+    required this.onPressed,
+  });
+
+  static const _gap = AppDesign.spaceSm;
+
+  static double _cell(double width, int columns) =>
+      (width - (columns - 1) * _gap) / columns;
+
+  /// As few rows as the names allow, and then as few columns.
+  int _columns(BuildContext context, double width) {
+    final style =
+        AppDesign.type(AppDesign.body, weight: FontWeight.w600);
+    final longest = rows.fold<double>(
+        0,
+        (most, row) => math.max(
+            most,
+            consoleTextWidth(context, row.remembered ?? row.name, style) +
+                (row.muted || row.insert ? AppDesign.spaceXl : 0)));
+    var best = 1;
+    for (var n = 2; n <= rows.length; n++) {
+      if (_cell(width, n) < AppDesign.touchTarget * 1.5 ||
+          _cell(width, n) < longest + 2 * AppDesign.spaceMd) {
+        break;
+      }
+      if ((rows.length / n).ceil() < (rows.length / best).ceil()) best = n;
+    }
+    return best;
+  }
+
+  Widget _keys() => LayoutBuilder(builder: (context, box) {
+        final columns = _columns(context, box.maxWidth);
+        final width = _cell(box.maxWidth, columns);
+        return Wrap(spacing: _gap, runSpacing: _gap, children: [
+          for (final row in rows)
+            SizedBox(
+                key: ValueKey(row.id),
+                // A hair less, so that rounding never breaks a row.
+                width: width - .01,
+                height:
+                    short ? AppDesign.touchTarget : AppDesign.controlHeight,
+                child: MixKey(
+                    controller: controller,
+                    row: row,
+                    own: true,
+                    height:
+                        short ? AppDesign.touchTarget : AppDesign.controlHeight,
+                    semanticLabel: '${row.remembered ?? row.name}, ${row.sub}',
+                    onPressed: () => onPressed(row))),
+        ]);
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    if (kind == MixKind.main && rows.length == 1) return _keys();
+    final heading = Semantics(
+        header: true,
+        child: ConsoleText(kind.label,
+            role: ConsoleTextRole.body,
+            tone: ConsoleTextTone.muted,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis));
+    return short
+        ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(
+                width: AppDesign.touchTarget * 2,
+                height: AppDesign.touchTarget,
+                child: Align(alignment: Alignment.centerLeft, child: heading)),
+            Expanded(child: _keys()),
+          ])
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceXs,
+            children: [heading, _keys()]);
+  }
+}
+
 /// A mix to choose. The open one has its color at the left and the brighter
 /// name; no other key is filled for it.
 class MixKey extends StatelessWidget {
@@ -333,15 +435,18 @@ class MixKey extends StatelessWidget {
   final MixerBusRow row;
   final VoidCallback onPressed;
 
-  /// The name at the left with the state of the mix after it, as in a list.
-  final bool start;
+  /// A key with a body of its own and the state of the mix after its name,
+  /// instead of one in a list.
+  final bool own;
+  final double? height;
   final String semanticLabel;
   const MixKey({
     super.key,
     required this.controller,
     required this.row,
     required this.onPressed,
-    this.start = false,
+    this.own = false,
+    this.height,
     required this.semanticLabel,
   });
 
@@ -350,29 +455,30 @@ class MixKey extends StatelessWidget {
     final palette = ConsolePalette.of(context);
     final name = ConsoleFitText([row.remembered ?? row.name],
         leastSize: AppDesign.smallLabel,
-        textAlign: start ? TextAlign.start : TextAlign.center,
+        textAlign: TextAlign.center,
         style:
             AppDesign.type(AppDesign.controlLabel, weight: FontWeight.w600));
+    final shown = row.remembered == null
+        ? name
+        // Until the mixer sends its own.
+        : Opacity(opacity: AppDesign.lastKnownOpacity, child: name);
     final key = ConsoleKey(
         label: row.name,
         semanticLabel: row.remembered == null
             ? semanticLabel
             : '$semanticLabel, name from last time',
-        section: true,
+        section: !own,
         width: double.infinity,
-        height: start ? AppDesign.controlHeight : null,
-        horizontalPadding: start ? AppDesign.spaceMd : AppDesign.spaceSm,
+        height: height,
+        horizontalPadding: own ? AppDesign.spaceMd : AppDesign.spaceSm,
         foreground: row.active ? palette.text : palette.mutedText,
-        glyph: row.remembered == null
-            ? name
-            // Until the mixer sends its own.
-            : Opacity(opacity: AppDesign.lastKnownOpacity, child: name),
-        trailing: !start
-            ? null
+        glyph: !own || !row.insert && !row.muted
+            ? shown
             : Row(
                 mainAxisSize: MainAxisSize.min,
                 spacing: AppDesign.spaceXs,
                 children: [
+                    Flexible(child: shown),
                     if (row.insert)
                       Icon(Icons.swap_horiz,
                           color: palette.amber, size: AppDesign.removeIconSize),
@@ -389,7 +495,7 @@ class MixKey extends StatelessWidget {
               key,
               if (row.active)
                 Positioned(
-                    left: AppDesign.spaceXs / 2,
+                    left: own ? AppDesign.spaceXs : AppDesign.spaceXs / 2,
                     top: 0,
                     bottom: 0,
                     child: IgnorePointer(
