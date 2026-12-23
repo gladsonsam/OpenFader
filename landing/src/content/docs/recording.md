@@ -91,7 +91,7 @@ On the computer:
 On the phone or tablet:
 
 1. Tap **Search** on Connections and connect to the computer, or open the browser address. If the computer does not appear, use **Connect by address**.
-2. Enter the server password if asked.
+2. Enter the password if asked.
 3. If the phone shows **View only**, tap **Device waiting** on the computer and choose **Full access**.
 
 With full access the phone can record, stop, play and run soundchecks on the computer. To disconnect a device, tap the bin next to its name in **Access settings**.
@@ -111,4 +111,4 @@ To let someone join by scanning a code, see [Joining with a code](/docs/joining)
 | No usable ASIO interfaces found... | Install the interface's 64-bit ASIO driver, connect it, close other audio programs, then tap **Refresh**. |
 | No interface is set to ... Hz, the take's rate. | Set the interface to that sample rate, then press **Play** again. |
 | ...layout changed; refresh and select the interface again | You changed the settings of the interface. Refresh and pick it again. |
-| Recorder host unavailable. Check the recorder computer. | The recorder is not running. Restart OpenFader on the recorder computer. |
+| Recorder computer unavailable. Check that it is on. | The recorder is not running. Restart OpenFader on the recorder computer. |

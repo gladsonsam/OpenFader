@@ -66,9 +66,9 @@ If your mixer does not show up, use **Connect by address**. The mixer shows its 
 
 The **Type** list includes Behringer X32 and WING. Support for those is still being tested. See [Supported mixers](/docs/mixers).
 
-## Connect through a server
+## Connect through a computer
 
-A computer running OpenFader can host the mixer connection for other devices.
+A computer running OpenFader can share its mixer connection with other devices.
 
 The quickest way is a code: tap **Add device** on **Connections**. See [Joining with a code](/docs/joining).
 
@@ -81,31 +81,31 @@ To use an address and a password instead:
 
 Then connect from the other device:
 
-- In another OpenFader app, tap **Search** on **Connections**. Then tap **Connect** for an app server or **Browser** for a browser server. You can also tap **Add mixer** and enter the computer's address and app port.
+- In another OpenFader app, tap **Search** on **Connections**. Then tap **Connect**, or **Browser** to use the browser. You can also tap **Add mixer** and enter the computer's address and app port.
 - In a browser, open the address shown on the computer, such as `http://<computer address>:8846`.
 
-The browser loads the same OpenFader app and connects to the server's current mixer session.
-If the server has a password, enter it before connecting. With no password set, it connects directly.
+The browser loads the same OpenFader app and connects to the same mixer session.
+If the computer has a password, enter it before connecting. With no password set, it connects directly.
 
-New devices start with **View only**, unless you chose **Full access** for them in **Access settings**. To give a device access, tap **Device waiting** on the computer, choose what it can do and tap **Apply**. On a phone or small tablet **Device waiting** is in **Tools**.
+New devices start with **View only**, unless you chose **Full access** for them in **Access settings**. To give a device access, tap **Device waiting** on the computer, choose what it can do and tap **Apply**. On a phone or small tablet **Device waiting** is in **Tools**. The device keeps this access when it connects again.
 
-Keep the hosting computer running and both devices on the same network. If local discovery is unavailable on your device or network, use the displayed address.
+Keep the computer running and both devices on the same network. If local discovery is unavailable on your device or network, use the displayed address.
 
-### Run the same server in Docker
+### Run it in Docker
 
-The Docker image bundles the same Flutter web app and uses the same server connection and optional password. Browser hosting is enabled when the container starts.
+The Docker image bundles the same Flutter web app and uses the same connection and optional password. Browser hosting is enabled when the container starts.
 
 ```sh
 docker build -t openfader-serve .
 docker run --rm -p 8080:8080 -p 8845:8845 -v openfader-data:/data openfader-serve
 ```
 
-Open `http://localhost:8080` on the host, or use the host's address from another device. The OpenFader app connects to the host on port `8845`. Both control the same server session. Use **Connections** in the browser to select a mixer reachable from the container. You can also append the server's `--driver` and `--addr` flags to the run command.
+Open `http://localhost:8080` on the host, or use the host's address from another device. The OpenFader app connects to the host on port `8845`. Both control the same mixer session. Use **Connections** in the browser to select a mixer reachable from the container. You can also append the `--driver` and `--addr` flags to the run command.
 
 - Set `OPENFADER_SERVER_PASSWORD` in the container environment to require a password. It is saved in `/data`; leaving the variable unset on a later run keeps the saved password. Setting it to an empty string removes the saved password.
 - To change the browser port, set `PORT=9090` and publish `-p 9090:9090`.
 - To change the native app port, set `APP_PORT=9190` and publish `-p 9190:9190`.
-- Keep the `/data` volume to preserve takes, scenes and server settings.
+- Keep the `/data` volume to preserve takes, scenes and settings.
 - Mixer discovery broadcasts may need host networking on Linux. Directed connections use the container's route to the mixer.
 - Recording uses the container's Linux audio devices. Give it access to the intended device and its host audio group if you want to record; the image cannot create an audio interface.
 
