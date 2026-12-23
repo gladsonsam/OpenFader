@@ -1308,7 +1308,7 @@ class _BottomCell extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(
+              ConsoleShrink(child: Text(
                 _tabLabels[tab]!,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -1318,7 +1318,7 @@ class _BottomCell extends StatelessWidget {
                   weight: FontWeight.w600,
                   color: active ? palette.accent : palette.mutedText,
                 ),
-              ),
+              )),
               const SizedBox(height: AppDesign.spaceXs),
               Expanded(
                 child: RepaintBoundary(

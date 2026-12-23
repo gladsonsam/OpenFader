@@ -754,20 +754,23 @@ class _Brand extends StatelessWidget {
   const _Brand({required this.size});
 
   @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    spacing: size.gap,
-    children: [
-      BrandLogo(size: size.logo, semanticsLabel: 'OpenFader logo'),
-      Text(
-        'OpenFader',
-        style: AppDesign.type(
-          size.text,
-          weight: FontWeight.w600,
-          color: ConsolePalette.of(context).text,
+  Widget build(BuildContext context) => FittedBox(
+    fit: BoxFit.scaleDown,
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: size.gap,
+      children: [
+        BrandLogo(size: size.logo, semanticsLabel: 'OpenFader logo'),
+        Text(
+          'OpenFader',
+          style: AppDesign.type(
+            size.text,
+            weight: FontWeight.w600,
+            color: ConsolePalette.of(context).text,
+          ),
         ),
-      ),
-    ],
+      ],
+    ),
   );
 }
 

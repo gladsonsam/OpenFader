@@ -190,6 +190,7 @@ class _ProcessorFrame extends StatelessWidget {
                       title,
                       role: ConsoleTextRole.sectionTitle,
                       maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],

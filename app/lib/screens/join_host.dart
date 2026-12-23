@@ -585,16 +585,18 @@ class _Bar extends StatelessWidget {
             child: const Icon(Icons.arrow_back),
           ),
           Expanded(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: mixerType(
-                context,
-                compact
-                    ? AppDesign.compactParameterValue
-                    : AppDesign.parameterValue,
-                weight: FontWeight.w600,
+            child: ConsoleShrink(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: mixerType(
+                  context,
+                  compact
+                      ? AppDesign.compactParameterValue
+                      : AppDesign.parameterValue,
+                  weight: FontWeight.w600,
+                ),
               ),
             ),
           ),
