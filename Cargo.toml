@@ -9,3 +9,7 @@ license = "GPL-3.0-or-later"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
+
+# The library in the packages is about a quarter smaller this way.
+[profile.release]
+codegen-units = 1
