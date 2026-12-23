@@ -22,10 +22,11 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     // The desk pushes nothing to us, so polling is the only way to see a fader
     // moved on its surface. Keep most of each tick for faders and mutes even
     // while the long parameter queue drains.
-    fn poll_inflight(&self) -> usize { 12 }
+    fn poll_inflight(&self) -> usize { 16 }
     fn load_inflight(&self) -> usize { self.read_window() }
     fn poll_focus_limit(&self, inflight: usize) -> usize { (inflight / 3).max(1) }
-    fn poll_visible_take(&self, rest: usize) -> usize { (rest / 4).max(1).min(rest) }
+    fn poll_visible_take(&self, rest: usize) -> usize { (rest / 6).max(1).min(rest) }
+    fn poll_shown_take(&self, rest: usize) -> usize { (rest / 3).max(1).min(rest) }
     // The open channel has to follow the console all the time, and the rest
     // must come around within minutes. Neither adds to the reads per tick.
     fn prio_always_armed(&self) -> bool { true }

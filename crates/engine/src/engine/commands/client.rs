@@ -113,6 +113,16 @@ impl Engine {
                 *self.read_first.write().unwrap() = fields;
                 Ok(None)
             }
+            Cmd::Shown { mut chs } => {
+                chs.truncate(poll_lanes::MOST_SHOWN);
+                let clients = self.clients.read().unwrap();
+                let mut shown = self.shown.write().unwrap();
+                shown.retain(|client, _| clients.contains_key(client));
+                if clients.contains_key(writer) {
+                    shown.insert(writer.to_owned(), chs);
+                }
+                Ok(None)
+            }
             Cmd::SelectStrip { key } => {
                 // One who cannot change the mixer does not move the view of
                 // those who can.

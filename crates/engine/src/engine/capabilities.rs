@@ -229,6 +229,7 @@ impl Engine {
                 .drv(&driver)
                 .console_controls_capability()
                 .available,
+            shown_first: self.drv(&driver).poll_shown_take(1) > 0,
             fx: self.fx_caps(&driver),
             routing: self.routing_caps(&driver),
             groups: self.groups_caps(&driver),

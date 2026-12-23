@@ -857,6 +857,10 @@ class EngineState {
 
   bool dynamicsMetersSupported = false;
 
+  /// The host reads the faders on screen first, and which ones it was told.
+  bool shownFirst = false;
+  String? shownStrips;
+
   /// The mixer has controls of its own to browse.
   bool consoleControls = false;
   Set<int>? dynamicsMeterChannels;
@@ -1094,6 +1098,8 @@ class EngineState {
     _audioSpectrumEpoch = null;
     _retiredSelectorEpoch = null;
     dynamicsMetersSupported = false;
+    shownFirst = false;
+    shownStrips = null;
     consoleControls = false;
     dynamicsMeterChannels = null;
     automixGain.clear();
@@ -1463,6 +1469,7 @@ class EngineState {
         if (!nativeCaps.supported) _nativeSnapshots = null;
         _nativeSnapshotsCaps = nativeCaps;
         dynamicsMetersSupported = e['dynamics_meters'] == true;
+        shownFirst = e['shown_first'] == true;
         // An older host does not say.
         consoleControls = e['console_controls'] != false;
         final dynamicsChannels = e['dynamics_meter_channels'];

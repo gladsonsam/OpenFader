@@ -352,6 +352,13 @@ pub struct Engine {
     visible: RwLock<Vec<u16>>,
     /// Fields from [`Cmd::ReadFirst`]. They stay for the next connection.
     read_first: RwLock<Vec<String>>,
+    /// The strips from [`Cmd::Shown`], for each client.
+    shown: RwLock<HashMap<String, Vec<u16>>>,
+    shown_cursor: AtomicU64,
+    /// The connection whose levels were read, so the search for changes starts.
+    levels_read: AtomicU64,
+    /// The connection on which the search for changes sees every part.
+    search_works: AtomicU64,
     /// Round-robin cursor into the visible-group lane.
     prio_cursor: AtomicU64,
     /// Entries served since the visible boost armed (sweep tracking).
@@ -568,6 +575,10 @@ impl Engine {
             offline: RwLock::new(OfflineState::default()),
             visible: RwLock::new(Vec::new()),
             read_first: RwLock::new(Vec::new()),
+            shown: RwLock::new(HashMap::new()),
+            shown_cursor: AtomicU64::new(0),
+            levels_read: AtomicU64::new(0),
+            search_works: AtomicU64::new(0),
             prio_cursor: AtomicU64::new(0),
             prio_taken: AtomicU64::new(0),
             prio_armed: AtomicBool::new(false),

@@ -9,12 +9,13 @@ use crate::{
 };
 use anyhow::Context;
 use openfader_core::{StripId, StripKind};
-use openfader_transport::OscSession;
+use openfader_transport::{osc, OscSession};
 use rosc::OscType;
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Mutex, Weak},
 };
+use tokio::sync::broadcast::error::RecvError;
 
 const MUTE_GROUPS: u16 = 8;
 /// Source groups whose sockets carry a preamp or a mode.
@@ -94,6 +95,32 @@ fn differing(before: &str, after: &str) -> Option<Vec<String>> {
     )
 }
 
+/// A mixer or a network that does not carry these long replies must not hold up
+/// the values, so this uses neither their queues nor their repeats.
+async fn node_text(session: &OscSession, path: &str) -> anyhow::Result<String> {
+    let mut replies = session.subscribe_updates();
+    let node = vec![OscType::String("*".into())];
+    session
+        .socket()
+        .send(&osc::encode_message(path, node)?)
+        .await?;
+    tokio::time::timeout(QUERY_TIMEOUT, async {
+        loop {
+            match replies.recv().await {
+                Ok(message) if message.addr == path => {
+                    if let Some(OscType::String(text)) = message.args.into_iter().next() {
+                        return Ok(text);
+                    }
+                }
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => anyhow::bail!("WING: the connection ended"),
+            }
+        }
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("{path}: timed out after {QUERY_TIMEOUT:?}"))?
+}
+
 impl WingDriver {
     pub fn change_parts(&self) -> usize {
         STRIPS + SOURCES.len() + 1
@@ -103,18 +130,8 @@ impl WingDriver {
     pub async fn changed_settings(&self, part: usize) -> anyhow::Result<Vec<Change>> {
         let looked = Part::at(part).context("WING: no such part")?;
         let session = self.session()?;
-        let reply = session
-            .read_with_args_timeout(
-                &looked.path()?,
-                vec![OscType::String("*".into())],
-                QUERY_TIMEOUT,
-                |msg| matches!(msg.args.as_slice(), [OscType::String(text)] if text.contains('=')),
-            )
-            .await?;
+        let text = node_text(&session, &looked.path()?).await?;
         self.ensure_current(&session)?;
-        let Some(OscType::String(text)) = reply.args.into_iter().next() else {
-            anyhow::bail!("WING: invalid node text")
-        };
         let before = {
             let mut texts = self.changes.0.lock().unwrap();
             if !texts.session.ptr_eq(&std::sync::Arc::downgrade(&session)) {

@@ -2125,6 +2125,15 @@ mixin _AppStoreStrips on _AppStoreContext {
     _invalidateDerived();
   }
 
+  @override
+  void showStrips(List<int> channels) {
+    if (!engine.shownFirst || _api is LastKnownEngine) return;
+    final shown = '${engine.clientId}:${channels.join(',')}';
+    if (shown == engine.shownStrips) return;
+    engine.shownStrips = shown;
+    _send(Cmds.shown(channels));
+  }
+
   /// The next connection reads the faders of this mix before anything else
   /// of a send. A host reads for many devices and keeps its own order.
   void _readMixFirst() {

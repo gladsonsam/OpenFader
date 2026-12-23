@@ -235,6 +235,12 @@ pub trait DynDriver: Send + Sync {
     fn poll_visible_take(&self, rest: usize) -> usize {
         rest
     }
+    /// Share of one tick for the levels and mutes on a screen, for a mixer that
+    /// does not report them itself.
+    fn poll_shown_take(&self, rest: usize) -> usize {
+        let _ = rest;
+        0
+    }
     /// Guaranteed background share of one tick (0 = periodic only).
     fn poll_bg_share(&self, inflight: usize, tick: u64, remaining: usize) -> usize {
         if tick.is_multiple_of(inflight.max(2) as u64) {
