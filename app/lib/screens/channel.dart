@@ -236,7 +236,7 @@ abstract class ChannelStore extends ChangeNotifier
   bool? muteGroupAssigned(int g);
   bool get locked;
 
-  /// What the lock of the channel offers now.
+  /// What the lock offers now, or null while another device keeps it.
   String? get lockAction;
   bool get focused;
 

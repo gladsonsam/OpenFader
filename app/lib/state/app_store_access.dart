@@ -1116,6 +1116,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     _interruptInputLink();
     _failNameEdits('Access limits changed. Reopen the name editor.');
     _invalidateDerived();
+    _dropClosedUndo();
     _syncControlNotes();
     notifyListeners();
   }

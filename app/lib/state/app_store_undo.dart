@@ -44,6 +44,7 @@ abstract interface class _AppStoreUndoContract {
   void _noteUndoWrite(Map command);
   void _noteUndoMaster(String output, String field, Object? before);
   void _pollUndo(double now);
+  void _dropClosedUndo();
   void _clearUndo();
 }
 
@@ -290,6 +291,44 @@ mixin _AppStoreUndo on _AppStoreContext {
     return false;
   }
 
+  /// Whether this device may still change [key], whatever the mixer does now.
+  bool _undoOpen(_UndoKey key) {
+    final ch = key.ch, policy = engine.clientPolicy;
+    final fader = key.field == 'fader';
+    if (ch == null) return _undoMasterOpen(key.output, fader: fader);
+    final strip = engine.strips.where((s) => s.ch == ch).firstOrNull;
+    return strip != null &&
+        accessTargetAllowed(strip.key) &&
+        _accessParamAllowed(ch, key.field, lasting: true) &&
+        !(fader && policy?.allowMainFaders == false);
+  }
+
+  bool _undoMasterOpen(String output, {required bool fader}) {
+    final policy = engine.clientPolicy;
+    return accessTargetAllowed(output) &&
+        (policy == null ||
+            _ownMix(output) ||
+            policy.allowMain && !(fader && !policy.allowMainFaders));
+  }
+
+  /// After the access of this device changed. What it may not change any more
+  /// is not offered, and does not stand in the way of an older change.
+  @override
+  void _dropClosedUndo() {
+    if (engine.clientPolicy?.waiting == true) return;
+    for (final change in _openChanges.values) {
+      change
+        ..before.removeWhere((key, _) => !_undoOpen(key))
+        ..values?.removeWhere((value) => !_undoOpen(value.key));
+    }
+    _openChanges.removeWhere((_, change) => change.before.isEmpty);
+    for (final step in _undoSteps) {
+      step.values.removeWhere((value) => !_undoOpen(value.key));
+    }
+    _undoSteps.removeWhere((step) => step.values.isEmpty);
+    _nameUndo();
+  }
+
   void _nameUndo() {
     final step = _undoSteps.lastOrNull;
     _undoName.value = step == null ? null : _stepName(step);
@@ -403,7 +442,7 @@ mixin _AppStoreUndo on _AppStoreContext {
     final name = _stepName(step);
     if (step.values.any((value) => _undoValue(value.key) == null)) {
       _undoSteps.add(step);
-      _nameUndo();
+      _dropClosedUndo();
       return 'Not undone: $name is not read yet.';
     }
     var stayed = 0;
@@ -431,7 +470,7 @@ mixin _AppStoreUndo on _AppStoreContext {
       // The next Undo is for this one again, not for an older change.
       if (_undoLater.contains(failed)) {
         _undoSteps.insert(math.min(place, _undoSteps.length), step);
-        _nameUndo();
+        _dropClosedUndo();
       }
       return 'Not undone: $name. ${failed.replaceFirst(RegExp(r'\.$'), '')}.';
     }
@@ -447,11 +486,11 @@ mixin _AppStoreUndo on _AppStoreContext {
     final policy = engine.clientPolicy;
     if (context == null ||
         context.target != output ||
-        !accessTargetAllowed(output) ||
-        policy != null &&
+        !_undoMasterOpen(output, fader: key.field == 'fader') ||
+        key.field == 'fader' &&
+            policy != null &&
             !_ownMix(output) &&
-            (!policy.allowMain ||
-                key.field == 'fader' && !policy.allowsFader(value))) {
+            !policy.allowsFader(value)) {
       return 'Limited on this device';
     }
     final relationship = context.relationship;
