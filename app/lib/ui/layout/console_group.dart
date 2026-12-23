@@ -94,38 +94,44 @@ class ConsoleKeys extends StatelessWidget {
   /// Below this a name gets too little room.
   static const leastWidth = AppDesign.touchTarget * 3;
 
+  /// Null for as many as have room for a name.
+  final int? columns;
   final List<Widget> children;
-  const ConsoleKeys({super.key, required this.children});
+  const ConsoleKeys({super.key, this.columns, required this.children});
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, box) {
-      final least = MediaQuery.textScalerOf(context).scale(leastWidth);
-      final fit =
-          ((box.maxWidth + AppDesign.spaceSm) / (least + AppDesign.spaceSm))
-              .floor()
-              .clamp(1, 4);
-      final rows = (children.length / fit).ceil();
-      // Four keys where three fit are two rows of two.
-      final columns = rows == 0 ? 1 : (children.length / rows).ceil();
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        spacing: AppDesign.spaceSm,
-        children: [
-          for (var from = 0; from < children.length; from += columns)
-            Row(
-              spacing: AppDesign.spaceSm,
-              children: [
-                for (var i = from; i < from + columns; i++)
-                  Expanded(
-                    child: i < children.length
-                        ? children[i]
-                        : const SizedBox.shrink(),
-                  ),
-              ],
-            ),
-        ],
-      );
-    },
+  Widget build(BuildContext context) => switch (columns) {
+    final columns? => _rows(columns),
+    null => LayoutBuilder(
+      builder: (context, box) {
+        final least = MediaQuery.textScalerOf(context).scale(leastWidth);
+        final fit =
+            ((box.maxWidth + AppDesign.spaceSm) / (least + AppDesign.spaceSm))
+                .floor()
+                .clamp(1, 4);
+        final rows = (children.length / fit).ceil();
+        // Four keys where three fit are two rows of two.
+        return _rows(rows == 0 ? 1 : (children.length / rows).ceil());
+      },
+    ),
+  };
+
+  Widget _rows(int columns) => Column(
+    mainAxisSize: MainAxisSize.min,
+    spacing: AppDesign.spaceSm,
+    children: [
+      for (var from = 0; from < children.length; from += columns)
+        Row(
+          spacing: AppDesign.spaceSm,
+          children: [
+            for (var i = from; i < from + columns; i++)
+              Expanded(
+                child: i < children.length
+                    ? children[i]
+                    : const SizedBox.shrink(),
+              ),
+          ],
+        ),
+    ],
   );
 }

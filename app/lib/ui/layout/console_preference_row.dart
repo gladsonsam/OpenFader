@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
@@ -12,6 +14,9 @@ class ConsolePreferenceRow extends StatelessWidget {
 
   /// Empty space [trailing] has at its own right end, as an icon in a key.
   final double endAir;
+
+  /// At both sides. None in a group, which has it already.
+  final double inset;
   const ConsolePreferenceRow(
       {super.key,
       required this.label,
@@ -19,6 +24,7 @@ class ConsolePreferenceRow extends StatelessWidget {
       required this.trailing,
       this.foreground,
       this.endAir = 0,
+      this.inset = AppDesign.spaceMd,
       this.minHeight = AppDesign.readoutHeight});
 
   @override
@@ -28,8 +34,8 @@ class ConsolePreferenceRow extends StatelessWidget {
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
     return Container(
       constraints: BoxConstraints(minHeight: minHeight),
-      padding: EdgeInsets.fromLTRB(AppDesign.spaceMd, AppDesign.spaceXs,
-          AppDesign.spaceMd - endAir, AppDesign.spaceXs),
+      padding: EdgeInsets.fromLTRB(inset, AppDesign.spaceXs,
+          math.max(0, inset - endAir), AppDesign.spaceXs),
       child: Row(children: [
         Expanded(
             child:

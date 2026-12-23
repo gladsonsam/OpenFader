@@ -1266,7 +1266,7 @@ class _NameEditorState extends State<_NameEditor> {
     final error = _presetStore.presetTargetError(target);
     final pasteError = error ?? _presetStore.processorPasteError(target);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      ConsoleKeyGrid(columns: 2, children: [
+      ConsoleKeys(columns: 2, children: [
       _option('Save', Icons.add, () => _editPresetName(),
           reason: error, navigates: false, section: false),
       if (error == null)
@@ -1300,7 +1300,7 @@ class _NameEditorState extends State<_NameEditor> {
         _option('Recall', Icons.settings_backup_restore,
             () => _reviewProcessor(_preset!),
             reason: error, section: false),
-        ConsoleKeyGrid(columns: 2, children: [
+        ConsoleKeys(columns: 2, children: [
           _option('Rename', Icons.edit_outlined,
               () => _editPresetName(preset: _preset),
               reason: error, navigates: false, section: false),

@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
-import '../layout/console_key_grid.dart';
+import '../layout/console_group.dart';
 import '../layout/console_sections.dart';
 import '../text/console_fit_text.dart';
 import 'console_key.dart';
@@ -23,7 +23,7 @@ class ConsoleChoiceGrid<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.all(AppDesign.spaceSm),
-    child: ConsoleKeyGrid(
+    child: ConsoleKeys(
       columns: columns,
       children: [
         for (final (option, name) in options)
