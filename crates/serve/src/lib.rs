@@ -28,6 +28,7 @@ pub mod coordinator_backend;
 pub mod engine_adapter;
 mod monitor_interrupt;
 pub mod playback_client;
+mod plugins;
 mod recorder;
 pub mod recording_annotations;
 mod session_shutdown;
@@ -749,6 +750,18 @@ async fn recorder_request(
             Some("stop" | "stop_recording")
         );
     let is_start = request["op"] == "command" && request["command"]["action"] == "start_recording";
+    let command = &request["command"];
+    let take = command["args"]["take_id"].as_str().map(str::to_owned);
+    let plugins = app.plugins.as_ref().zip(take);
+    let plugins = plugins.filter(|_| request["op"] == "command");
+    let deletes = command["action"] == "delete_take";
+    if let (Some((plugins, take)), Some("enter_soundcheck" | "enter_manual_soundcheck")) =
+        (&plugins, command["action"].as_str())
+    {
+        if let Some(recorder) = &app.recorder {
+            plugins.prepare_take(recorder, take).await;
+        }
+    }
     let mut value = app
         .recorder
         .as_ref()
@@ -756,6 +769,9 @@ async fn recorder_request(
         .request_with_permit(request, automatic_permit)
         .await;
     if value["ok"] == true {
+        if let Some((plugins, take)) = plugins.filter(|_| deletes) {
+            plugins.forget_take(&take).await;
+        }
         if let Some(automation) = &app.automation {
             if is_stop {
                 let flush = automation.flush_annotations().await;
@@ -825,6 +841,9 @@ async fn desktop_shutdown(
     }
     let result = recorder.request(serde_json::json!({"op":"shutdown"})).await;
     if result["ok"] == true {
+        if let Some(plugins) = &app.plugins {
+            plugins.shut_down().await;
+        }
         app.shutdown.notify_one();
         (StatusCode::OK, Json(result))
     } else {
@@ -1047,6 +1066,7 @@ struct AppState {
     engine: Arc<openfader_engine::Engine>,
     static_dir: Option<Arc<PathBuf>>,
     recorder: Option<recorder::Recorder>,
+    plugins: Option<plugins::Plugins>,
     automation: Option<automation::Automation>,
     recorder_token: Option<Arc<String>>,
     desktop_instance: Option<Arc<String>>,
@@ -1413,6 +1433,11 @@ fn client_routes() -> Router<AppState> {
             "/api/recorder/v1/command",
             axum::routing::post(recorder_command),
         )
+        .route("/api/recorder/v1/plugins", get(plugins::state))
+        .route(
+            "/api/recorder/v1/plugins/command",
+            axum::routing::post(plugins::command),
+        )
 }
 fn remote_router(app: AppState) -> Router {
     Router::new()
@@ -1599,6 +1624,10 @@ pub async fn run_with_full(
     } else {
         None
     };
+    let plugins = recorder
+        .as_ref()
+        .and_then(|_| recorder::data_dir())
+        .map(plugins::Plugins::start);
     let desktop_instance = std::env::var("OPENFADER_DESKTOP_INSTANCE")
         .ok()
         .map(Arc::new);
@@ -1678,6 +1707,7 @@ pub async fn run_with_full(
         static_dir,
         sim_only: opts.sim_only,
         recorder,
+        plugins: plugins.clone(),
         automation,
         recorder_token,
         desktop_instance,
@@ -1725,6 +1755,9 @@ pub async fn run_with_full(
     remote.access.set_enabled(false);
     web_host::disable(&state, false).await;
     stop_listener(remote.listener.lock().await.take()).await;
+    if let Some(plugins) = plugins {
+        plugins.shut_down().await;
+    }
     result?;
     Ok(())
 }
@@ -2032,6 +2065,7 @@ mod remote_router_tests {
             static_dir: None,
             sim_only: true,
             recorder: None,
+            plugins: None,
             automation: None,
             recorder_token: Some(Arc::new(MASTER.into())),
             desktop_instance: None,
@@ -2112,6 +2146,7 @@ mod remote_router_tests {
         let app = AppState {
             sim_only: true,
             recorder: Some(recorder::Recorder::start(root.clone(), engine.clone())),
+            plugins: None,
             automation: None,
             engine,
             static_dir: None,
