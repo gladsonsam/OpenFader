@@ -69,6 +69,9 @@ struct Header {
     heartbeat: AtomicU32,
     /// Counts the clients; the newest one owns the link.
     epoch: AtomicU32,
+    /// The client that gave the chain up, by its count. The host has to start
+    /// again then.
+    given_up: AtomicU32,
     places: [PlaceHead; PLACES],
 }
 
@@ -386,6 +389,17 @@ impl ChainClient {
         }
         now - self.changed.get() <= HUNG_AFTER
     }
+
+    /// The chain is of no use any more, though its host may live. Asks for a
+    /// new one, unless a newer client has the link. Just drop the client when
+    /// the chain is not needed for now.
+    pub fn give_up(self) {
+        if self.mine() {
+            let given_up = &self.memory.header().given_up;
+            given_up.store(self.epoch, Release);
+            self.ringer.ring();
+        }
+    }
 }
 
 /// A block the host took. Give it back with [`ChainServer::finish`].
@@ -527,6 +541,13 @@ impl ChainServer {
 
     fn beat(&self) {
         self.memory.header().heartbeat.fetch_add(1, Relaxed);
+    }
+
+    /// The newest client wants no more of this chain.
+    pub fn given_up(&self) -> bool {
+        let header = self.memory.header();
+        let by = header.given_up.load(Acquire);
+        by != 0 && by == header.epoch.load(Relaxed)
     }
 
     pub fn report(&self, latency: u32, load: f32) {

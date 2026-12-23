@@ -1,5 +1,6 @@
 //! What the app, the host program and the plugin host say to each other.
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 /// A chain carries this many channels at most.
 pub const MAX_CHAIN_CHANNELS: usize = 8;
@@ -13,6 +14,15 @@ pub const MAX_SLOTS: usize = 16;
 pub enum Format {
     Clap,
     Vst3,
+}
+
+/// The format a file name stands for.
+pub fn format_of(path: &Path) -> Option<Format> {
+    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "clap" => Some(Format::Clap),
+        "vst3" => Some(Format::Vst3),
+        _ => None,
+    }
 }
 
 /// Names one plugin. `path` is where it was last seen; `format` and `id`

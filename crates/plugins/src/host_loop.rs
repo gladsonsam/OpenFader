@@ -2,6 +2,47 @@
 //! messages even while no window is open.
 use std::time::Duration;
 
+/// How often the host looks after its work while a plugin or the system runs
+/// an event loop of its own: a menu is open, or the user drags a window.
+#[cfg(any(windows, target_os = "macos"))]
+const INNER: Duration = Duration::from_millis(20);
+
+/// Work for that time, and when our own loop was last seen.
+#[cfg(any(windows, target_os = "macos"))]
+mod inner {
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        time::{Duration, Instant},
+    };
+
+    thread_local! {
+        static WORK: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
+        static SEEN: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+
+    pub fn set(work: impl Fn() + 'static) {
+        WORK.set(Some(Rc::new(work)));
+    }
+
+    pub fn seen() {
+        SEEN.set(Some(Instant::now()));
+    }
+
+    /// Called by a timer that also runs in other event loops.
+    pub fn tick() {
+        let late = SEEN
+            .get()
+            .is_some_and(|at| at.elapsed() > Duration::from_millis(60));
+        if late {
+            let work = WORK.with_borrow(Clone::clone);
+            if let Some(work) = work {
+                work();
+            }
+        }
+    }
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 mod system {
     use super::*;
@@ -23,6 +64,11 @@ mod system {
             Ok((Self { poked }, Poker(poker)))
         }
 
+        /// Nothing here runs an event loop of its own.
+        pub fn while_inner(&self, _work: impl Fn() + 'static) {}
+
+        pub fn set_windows(&mut self, _open: bool) {}
+
         /// Handle events until poked or for `limit` at most.
         pub fn wait(&mut self, limit: Duration) {
             let mut fd = libc::pollfd {
@@ -38,6 +84,10 @@ mod system {
         }
     }
 
+    pub fn with_pool<T>(run: impl FnOnce() -> T) -> T {
+        run()
+    }
+
     impl Poker {
         pub fn poke(&self) {
             let _ = (&self.0).write(&[1]);
@@ -50,19 +100,29 @@ mod system {
     use super::*;
     use crate::wake::Handle;
     use std::{io, sync::Arc};
+    use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::{
         System::{
             Ole::OleInitialize,
             Threading::{CreateEventW, SetEvent},
         },
-        UI::WindowsAndMessaging::{
-            DispatchMessageW, MsgWaitForMultipleObjectsEx, PeekMessageW, TranslateMessage, MSG,
-            MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT,
+        UI::{
+            HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
+            WindowsAndMessaging::{
+                DispatchMessageW, KillTimer, MsgWaitForMultipleObjectsEx, PeekMessageW, SetTimer,
+                TranslateMessage, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT,
+            },
         },
     };
 
     pub struct EventLoop {
         poked: Arc<Handle>,
+        /// Runs while windows are open.
+        timer: usize,
+    }
+
+    unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
+        inner::tick();
     }
 
     /// Ends a wait early, from any thread.
@@ -73,16 +133,42 @@ mod system {
             // SAFETY: called on the main thread; a null name makes an event of
             // this process.
             let event = unsafe {
+                // Before the first window, or plugins are drawn blurred.
+                SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
                 OleInitialize(std::ptr::null());
                 CreateEventW(std::ptr::null(), 0, 0, std::ptr::null())
             };
             let poked = Arc::new(Handle::new(event)?);
             let poker = Poker(poked.clone());
-            Ok((Self { poked }, poker))
+            Ok((Self { poked, timer: 0 }, poker))
+        }
+
+        /// `work` runs on this thread now and then while another event loop
+        /// keeps [`EventLoop::wait`] from being called.
+        pub fn while_inner(&self, work: impl Fn() + 'static) {
+            inner::set(work);
+        }
+
+        /// Only windows can bring up another event loop.
+        pub fn set_windows(&mut self, open: bool) {
+            if open == (self.timer != 0) {
+                return;
+            }
+            // SAFETY: a timer of this thread without a window.
+            unsafe {
+                if open {
+                    let period = INNER.as_millis() as u32;
+                    self.timer = SetTimer(std::ptr::null_mut(), 0, period, Some(tick));
+                } else {
+                    KillTimer(std::ptr::null_mut(), self.timer);
+                    self.timer = 0;
+                }
+            }
         }
 
         /// Handle events until poked or for `limit` at most.
         pub fn wait(&mut self, limit: Duration) {
+            inner::seen();
             let handle = self.poked.raw();
             // SAFETY: one valid handle, and a message structure of our own.
             unsafe {
@@ -106,6 +192,10 @@ mod system {
         }
     }
 
+    pub fn with_pool<T>(run: impl FnOnce() -> T) -> T {
+        run()
+    }
+
     impl Poker {
         pub fn poke(&self) {
             // SAFETY: a valid event.
@@ -117,50 +207,27 @@ mod system {
 #[cfg(target_os = "macos")]
 mod system {
     use super::*;
+    use crate::objc::{class, send, Id};
     use core_foundation_sys::{
+        base::CFRelease,
         date::CFAbsoluteTimeGetCurrent,
-        runloop::{kCFRunLoopDefaultMode, CFRunLoopRunInMode},
+        runloop::{
+            kCFRunLoopCommonModes, kCFRunLoopDefaultMode, CFRunLoopAddTimer, CFRunLoopGetMain,
+            CFRunLoopRunInMode, CFRunLoopTimerCreate, CFRunLoopTimerInvalidate, CFRunLoopTimerRef,
+        },
     };
-    use std::{
-        ffi::{c_char, c_void, CStr},
-        io,
-    };
+    use std::{ffi::c_void, io, ptr::null_mut};
 
-    type Id = *mut c_void;
-
-    #[link(name = "objc")]
-    extern "C" {
-        fn objc_getClass(name: *const c_char) -> Id;
-        fn sel_registerName(name: *const c_char) -> Id;
-        fn objc_msgSend();
-        fn objc_autoreleasePoolPush() -> *mut c_void;
-        fn objc_autoreleasePoolPop(pool: *mut c_void);
-    }
-
-    #[link(name = "AppKit", kind = "framework")]
-    extern "C" {}
-
-    fn class(name: &CStr) -> Id {
-        // SAFETY: a valid C string.
-        unsafe { objc_getClass(name.as_ptr()) }
-    }
-
-    fn selector(name: &CStr) -> Id {
-        // SAFETY: a valid C string.
-        unsafe { sel_registerName(name.as_ptr()) }
-    }
-
-    /// `objc_msgSend` has to be called with the exact type of the method.
-    macro_rules! send {
-        ($to:expr, $name:literal, ($($kind:ty),*) -> $result:ty $(, $value:expr)*) => {{
-            let call: unsafe extern "C" fn(Id, Id $(, $kind)*) -> $result =
-                std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-            call($to, selector($name) $(, $value)*)
-        }};
-    }
+    pub use crate::objc::with_pool;
 
     pub struct EventLoop {
         application: Id,
+        /// Runs while windows are open.
+        timer: Option<CFRunLoopTimerRef>,
+    }
+
+    extern "C" fn tick(_: CFRunLoopTimerRef, _: *mut c_void) {
+        inner::tick();
     }
 
     /// Requests are seen within one round of the loop, so there is nothing to
@@ -178,16 +245,55 @@ mod system {
                 send!(application, c"finishLaunching", () -> ());
                 application
             };
-            Ok((Self { application }, Poker))
+            let timer = None;
+            Ok((Self { application, timer }, Poker))
+        }
+
+        /// `work` runs on this thread now and then while another event loop
+        /// keeps [`EventLoop::wait`] from being called.
+        pub fn while_inner(&self, work: impl Fn() + 'static) {
+            inner::set(work);
+        }
+
+        /// Only windows can bring up another event loop.
+        pub fn set_windows(&mut self, open: bool) {
+            // SAFETY: main thread; the run loop keeps the timer until it is
+            // made invalid, which happens once.
+            unsafe {
+                match self.timer {
+                    None if open => {
+                        let period = INNER.as_secs_f64();
+                        let first = CFAbsoluteTimeGetCurrent() + period;
+                        let timer = CFRunLoopTimerCreate(
+                            std::ptr::null(),
+                            first,
+                            period,
+                            0,
+                            0,
+                            tick,
+                            null_mut(),
+                        );
+                        if !timer.is_null() {
+                            CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+                            self.timer = Some(timer);
+                        }
+                    }
+                    Some(timer) if !open => {
+                        CFRunLoopTimerInvalidate(timer);
+                        CFRelease(timer as *const c_void);
+                        self.timer = None;
+                    }
+                    _ => {}
+                }
+            }
         }
 
         /// Handle events for `limit`, 10 ms at most.
         pub fn wait(&mut self, limit: Duration) {
+            inner::seen();
             let limit = limit.min(Duration::from_millis(10));
-            // SAFETY: main thread, matching signatures; objects made in here
-            // are released with the pool.
-            unsafe {
-                let pool = objc_autoreleasePoolPush();
+            // SAFETY: main thread, matching signatures.
+            with_pool(|| unsafe {
                 let until = CFAbsoluteTimeGetCurrent() + limit.as_secs_f64();
                 CFRunLoopRunInMode(kCFRunLoopDefaultMode, limit.as_secs_f64(), 0);
                 loop {
@@ -196,7 +302,7 @@ mod system {
                         c"nextEventMatchingMask:untilDate:inMode:dequeue:",
                         (usize, Id, Id, i8) -> Id,
                         usize::MAX,
-                        std::ptr::null_mut(),
+                        null_mut(),
                         kCFRunLoopDefaultMode as Id,
                         1
                     );
@@ -208,8 +314,7 @@ mod system {
                         break;
                     }
                 }
-                objc_autoreleasePoolPop(pool);
-            }
+            });
         }
     }
 

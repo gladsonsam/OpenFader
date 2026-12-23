@@ -93,6 +93,12 @@ pub struct Reply {
 pub struct ChainStatus {
     pub latency: u32,
     pub load: f32,
+    /// The audio thread is stuck in a plugin. The chain can only be closed.
+    #[serde(default)]
+    pub hung: bool,
+    /// The audio side wants no more of this link; it needs a new one.
+    #[serde(default)]
+    pub given_up: bool,
     pub slots: Vec<SlotStatus>,
 }
 

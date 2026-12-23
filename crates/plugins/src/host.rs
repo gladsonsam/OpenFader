@@ -2,8 +2,8 @@
 use crate::{
     chain::{Chain, Loader, Runner},
     format::{self, Module, Setup},
-    host_loop::EventLoop,
-    link::{self, ChainServer, LinkInfo},
+    host_loop::{with_pool, EventLoop},
+    link::{self, ChainServer, LinkInfo, HUNG_AFTER},
     model::{Format, MAX_BLOCK, MAX_CHAIN_CHANNELS},
     protocol::{ChainStatus, Event, Notice, Op, Reply, Request},
     shm,
@@ -18,7 +18,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::{
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
         mpsc, Arc,
     },
     thread::JoinHandle,
@@ -162,7 +162,16 @@ pub fn loader() -> Loader {
 struct Audio {
     thread: JoinHandle<Runner>,
     stop: Arc<AtomicBool>,
+    signs: Arc<Signs>,
     link: LinkInfo,
+}
+
+/// What the audio thread shows to the main thread.
+#[derive(Default)]
+struct Signs {
+    /// Counts its rounds.
+    rounds: AtomicU32,
+    given_up: AtomicBool,
 }
 
 impl Audio {
@@ -170,12 +179,19 @@ impl Audio {
         let stop = Arc::new(AtomicBool::new(false));
         let link = server.info().clone();
         let stopped = stop.clone();
+        let signs = Arc::new(Signs::default());
+        let shown = signs.clone();
         let thread = std::thread::Builder::new()
             .name("audio".into())
             // Some plugins use a lot of it.
             .stack_size(4 << 20)
-            .spawn(move || run_audio(server, runner, &stopped))?;
-        Ok(Self { thread, stop, link })
+            .spawn(move || run_audio(server, runner, &stopped, &shown))?;
+        Ok(Self {
+            thread,
+            stop,
+            signs,
+            link,
+        })
     }
 
     /// `None` when the thread hangs or has failed; its plugins are lost then.
@@ -193,7 +209,12 @@ impl Audio {
     }
 }
 
-fn run_audio(mut server: ChainServer, mut runner: Runner, stop: &AtomicBool) -> Runner {
+fn run_audio(
+    mut server: ChainServer,
+    mut runner: Runner,
+    stop: &AtomicBool,
+    signs: &Signs,
+) -> Runner {
     raise_priority();
     let info = server.info();
     let channel = || vec![0.0; info.max_block as usize];
@@ -202,6 +223,8 @@ fn run_audio(mut server: ChainServer, mut runner: Runner, stop: &AtomicBool) -> 
     server.report(runner.latency() as u32, 0.0);
     let mut last = Instant::now();
     while !stop.load(Relaxed) {
+        signs.rounds.fetch_add(1, Relaxed);
+        signs.given_up.store(server.given_up(), Relaxed);
         if let Some(job) = server.take(&mut audio) {
             runner.process(&mut audio, job.frames, job.reset);
             server.report(runner.latency() as u32, runner.load());
@@ -279,12 +302,40 @@ struct Entry {
     audio: Audio,
     told: ChainStatus,
     told_at: Instant,
+    /// The audio thread's round when it last moved on, and when that was.
+    round: (u32, Instant),
+    looked: Instant,
+    hung: bool,
+}
+
+impl Entry {
+    fn status(&self) -> ChainStatus {
+        ChainStatus {
+            hung: self.hung,
+            given_up: self.audio.signs.given_up.load(Relaxed),
+            ..self.chain.status()
+        }
+    }
+
+    fn watch(&mut self) {
+        let now = Instant::now();
+        let round = self.audio.signs.rounds.load(Relaxed);
+        // After a long pause of this thread, or of the computer, the audio
+        // thread gets the full time once more.
+        let rested = now - std::mem::replace(&mut self.looked, now) > HUNG_AFTER / 2;
+        if rested || round != self.round.0 {
+            self.round = (round, now);
+        }
+        self.hung = now - self.round.1 > HUNG_AFTER;
+    }
 }
 
 struct Host {
     chains: BTreeMap<u32, Entry>,
     loader: Loader,
     out: Output,
+    /// Taken from the queue, not handled yet. The inner `None` is the end.
+    held: Option<Option<Vec<u8>>>,
 }
 
 /// Runs until `Quit` or until stdin closes.
@@ -311,21 +362,31 @@ pub fn run(loader: Loader) -> ! {
         std::thread::sleep(GRACE);
         end(0)
     });
-    let mut host = Host {
+    let host = Rc::new(RefCell::new(Host {
         chains: BTreeMap::new(),
         loader,
         out: Output(output),
-    };
-    loop {
-        let idle = host.chains.values().all(|entry| entry.chain.is_empty());
-        events.wait(if idle { TICK * 50 } else { TICK });
-        while let Ok(request) = requests.try_recv() {
-            match request {
-                Some(line) => host.request(&line),
-                None => host.quit(),
-            }
+        held: None,
+    }));
+    let requests = Rc::new(requests);
+    let (inner_host, inner_requests) = (host.clone(), requests.clone());
+    events.while_inner(move || {
+        // Not from within a call to a plugin.
+        if let Ok(mut host) = inner_host.try_borrow_mut() {
+            host.round(&inner_requests, true);
         }
-        host.pump();
+    });
+    loop {
+        let (idle, windows) = {
+            let chains = &host.borrow().chains;
+            let mut all = chains.values();
+            let idle = all.all(|entry| entry.chain.is_empty());
+            let mut all = chains.values();
+            (idle, all.any(|entry| entry.chain.has_open_window()))
+        };
+        events.set_windows(windows);
+        events.wait(if idle { TICK * 50 } else { TICK });
+        with_pool(|| host.borrow_mut().round(&requests, false));
     }
 }
 
@@ -345,7 +406,45 @@ fn read_lines(input: File, mut each: impl FnMut(Vec<u8>)) {
     }
 }
 
+/// Whether this request can take a plugin or its window away.
+fn takes_away(request: &Option<Vec<u8>>) -> bool {
+    let Some(line) = request else {
+        return true;
+    };
+    serde_json::from_slice::<Request>(line).is_ok_and(|request| {
+        matches!(
+            request.op,
+            Op::SetChain { .. }
+                | Op::SetBypass { .. }
+                | Op::Reopen { .. }
+                | Op::LoadState { .. }
+                | Op::CloseWindow { .. }
+                | Op::Close
+                | Op::Quit
+        )
+    })
+}
+
 impl Host {
+    /// Do what was asked, then what is due. While `inner`, another event loop
+    /// may be busy with a plugin, so nothing is taken away from under it.
+    fn round(&mut self, requests: &mpsc::Receiver<Option<Vec<u8>>>, inner: bool) {
+        loop {
+            if self.held.is_none() {
+                self.held = requests.try_recv().ok();
+            }
+            if inner && self.held.as_ref().is_some_and(takes_away) {
+                break;
+            }
+            match self.held.take() {
+                Some(Some(line)) => self.request(&line),
+                Some(None) => self.quit(),
+                None => break,
+            }
+        }
+        self.pump(inner);
+    }
+
     fn request(&mut self, line: &[u8]) {
         if line.iter().all(u8::is_ascii_whitespace) {
             return;
@@ -398,6 +497,9 @@ impl Host {
                     audio,
                     told,
                     told_at: Instant::now(),
+                    round: (0, Instant::now()),
+                    looked: Instant::now(),
+                    hung: false,
                 };
                 self.chains.insert(id, entry);
             }
@@ -419,14 +521,15 @@ impl Host {
                 let runner = entry.chain.start(setup);
                 entry.chain.set_waker(waker);
                 entry.audio = Audio::start(server, runner).map_err(no_link)?;
+                entry.round = (0, Instant::now());
                 reply.link = Some(entry.audio.link.clone());
-                reply.status = Some(entry.chain.status());
+                reply.status = Some(entry.status());
                 self.chains.insert(id, entry);
             }
             Op::SetChain { slots } => {
                 let entry = self.entry(id)?;
                 entry.chain.set(&slots)?;
-                reply.status = Some(entry.chain.status());
+                reply.status = Some(entry.status());
             }
             Op::SetBypass { slot, bypass } => self.entry(id)?.chain.set_bypass(&slot, bypass)?,
             Op::Params { slot } => reply.params = Some(self.entry(id)?.chain.params(&slot)?),
@@ -443,16 +546,9 @@ impl Host {
                 chain.saved(&slot);
             }
             Op::LoadState { slot, path } => self.entry(id)?.chain.load_state(&slot, &path)?,
-            // The windows get their place here, over `Chain::instance` and
-            // `EventLoop`.
-            Op::OpenWindow { slot, .. } => {
-                self.entry(id)?.chain.instance(&slot)?;
-                return Err("Plugin windows cannot be opened yet.".into());
-            }
-            Op::CloseWindow { slot } => {
-                self.entry(id)?.chain.instance(&slot)?;
-            }
-            Op::Status => reply.status = Some(self.entry(id)?.chain.status()),
+            Op::OpenWindow { slot, title } => self.entry(id)?.chain.open_window(&slot, &title)?,
+            Op::CloseWindow { slot } => self.entry(id)?.chain.close_window(&slot)?,
+            Op::Status => reply.status = Some(self.entry(id)?.status()),
             Op::Close => {
                 self.entry(id)?;
                 if let Some(mut entry) = self.chains.remove(&id) {
@@ -469,12 +565,14 @@ impl Host {
     }
 
     /// The plugins' timers, and news for the parent.
-    fn pump(&mut self) {
+    fn pump(&mut self, inner: bool) {
         for (&chain, entry) in &mut self.chains {
+            entry.chain.follow_windows(inner);
             for event in entry.chain.pump() {
                 self.out.line(&Notice { chain, event });
             }
-            let status = entry.chain.status();
+            entry.watch();
+            let status = entry.status();
             let plain = |status: &ChainStatus| {
                 let mut status = status.clone();
                 status.load = 0.0;

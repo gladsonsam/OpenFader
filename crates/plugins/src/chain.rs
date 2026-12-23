@@ -10,6 +10,7 @@ use crate::{
     model::{ParamInfo, PluginRef, SlotSpec, SlotStatus, MAX_CHAIN_CHANNELS, MAX_SLOTS},
     protocol::{ChainStatus, Event},
     wake::Ringer,
+    window::PluginWindow,
 };
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
@@ -594,6 +595,8 @@ pub type Loader = Rc<dyn Fn(&PluginRef) -> Result<Box<dyn Instance>>>;
 struct Slot {
     spec: SlotSpec,
     instance: Option<Box<dyn Instance>>,
+    /// Below the instance, because it has to go after it.
+    window: Option<PluginWindow>,
     key: Key,
     /// Its processor is with the audio side or on the way there.
     active: bool,
@@ -601,6 +604,8 @@ struct Slot {
     /// Set while the processor is on its way back; it did not see them.
     late: Vec<(u32, f64)>,
     error: Option<String>,
+    /// The plugin closed its view by itself.
+    window_gone: bool,
     /// Asked once: some plugins take long to answer.
     has_window: bool,
     latency: u32,
@@ -611,6 +616,13 @@ struct Slot {
 }
 
 impl Slot {
+    fn close_window(&mut self) {
+        self.window_gone = false;
+        if let (Some(window), Some(instance)) = (self.window.take(), &mut self.instance) {
+            window.close(&mut **instance);
+        }
+    }
+
     fn status(&self) -> SlotStatus {
         SlotStatus {
             slot: self.spec.slot.clone(),
@@ -619,7 +631,7 @@ impl Slot {
             latency: self.latency,
             load: self.load,
             has_window: self.has_window,
-            window_open: false,
+            window_open: self.window.is_some(),
             dirty: self.dirty,
         }
     }
@@ -891,11 +903,13 @@ impl Chain {
         let mut slot = Slot {
             spec: spec.clone(),
             instance: None,
+            window: None,
             key: 0,
             active: false,
             detaching: false,
             late: Vec::new(),
             error: None,
+            window_gone: false,
             has_window: false,
             latency: 0,
             load: 0.0,
@@ -927,7 +941,8 @@ impl Chain {
     }
 
     /// Destroy a slot, now or when the audio side has let go of it.
-    fn discard(&mut self, slot: Slot) {
+    fn discard(&mut self, mut slot: Slot) {
+        slot.close_window();
         let Some(mut instance) = slot.instance else {
             return;
         };
@@ -948,7 +963,48 @@ impl Chain {
         at.ok_or_else(|| NO_SLOT.into())
     }
 
-    /// Main side of a loaded plugin, for its window.
+    /// Open the plugin's own window, or bring it to the front.
+    pub fn open_window(&mut self, slot: &str, title: &str) -> Result<()> {
+        let index = self.find(slot)?;
+        let slot = &mut self.slots[index];
+        let instance = slot.instance.as_mut().ok_or(NOT_LOADED)?;
+        match &mut slot.window {
+            Some(window) => window.raise(),
+            None => {
+                slot.window = Some(PluginWindow::open(&mut **instance, title)?);
+                slot.window_gone = false;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn close_window(&mut self, slot: &str) -> Result<()> {
+        let index = self.find(slot)?;
+        self.slots[index].close_window();
+        Ok(())
+    }
+
+    pub fn has_open_window(&self) -> bool {
+        self.slots.iter().any(|slot| slot.window.is_some())
+    }
+
+    /// Let the windows follow the user. None is closed while `inner`: another
+    /// event loop may still be busy with it.
+    pub fn follow_windows(&mut self, inner: bool) {
+        for slot in &mut self.slots {
+            let (Some(window), Some(instance)) = (&mut slot.window, &mut slot.instance) else {
+                continue;
+            };
+            let stays = window.follow(&mut **instance) && !slot.window_gone;
+            if !stays && !inner {
+                slot.close_window();
+                let slot = slot.spec.slot.clone();
+                self.events.push(Event::WindowClosed { slot });
+            }
+        }
+    }
+
+    /// Main side of a loaded plugin.
     pub fn instance(&mut self, slot: &str) -> Result<&mut dyn Instance> {
         let index = self.find(slot)?;
         match &mut self.slots[index].instance {
@@ -1229,10 +1285,12 @@ impl Chain {
                         self.events.push(Event::ParamsChanged { slot: name() });
                     }
                     InstanceEvent::Dirty => slot.dirty = true,
-                    InstanceEvent::WindowSize { .. } => {}
-                    InstanceEvent::WindowClosed => {
-                        self.events.push(Event::WindowClosed { slot: name() });
+                    InstanceEvent::WindowSize { width, height } => {
+                        if let Some(window) = &mut slot.window {
+                            window.plugin_resized((width, height));
+                        }
                     }
+                    InstanceEvent::WindowClosed => slot.window_gone = true,
                 }
             }
             if restart {
@@ -1258,6 +1316,8 @@ impl Chain {
         ChainStatus {
             latency: self.slots.iter().map(|slot| slot.latency).sum(),
             load: self.load,
+            hung: false,
+            given_up: false,
             slots: self.slots.iter().map(Slot::status).collect(),
         }
     }

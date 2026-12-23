@@ -120,11 +120,4 @@ pub fn load(format: Format, path: &Path) -> Result<Box<dyn Module>> {
     }
 }
 
-/// The format a file name stands for.
-pub fn format_of(path: &Path) -> Option<Format> {
-    match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "clap" => Some(Format::Clap),
-        "vst3" => Some(Format::Vst3),
-        _ => None,
-    }
-}
+pub use crate::model::format_of;

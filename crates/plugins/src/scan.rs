@@ -1,15 +1,16 @@
 //! Finding plugins. Every file is loaded in a process of its own, because
 //! some crash or hang, and only again when it has changed.
+#[cfg(feature = "host")]
+use crate::{format, host};
 use crate::{
-    format, host,
-    model::{Format, PluginInfo},
+    model::{format_of, PluginInfo},
     protocol::ScanReply,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, Metadata},
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
@@ -159,7 +160,7 @@ fn search(
         let Ok(meta) = fs::metadata(&path) else {
             continue;
         };
-        let plugin = format::format_of(&path).is_some();
+        let plugin = format_of(&path).is_some();
         if plugin && (meta.is_file() || path.join("Contents").is_dir()) {
             if let Ok(real) = path.canonicalize() {
                 found.entry(real).or_insert(path);
@@ -340,7 +341,9 @@ fn kill(child: &mut Child) {
 }
 
 /// `--scan`: load one file, print one line, end.
+#[cfg(feature = "host")]
 pub fn run(file: &Path) -> ! {
+    use std::io::Write;
     host::crash_silently();
     // In case nobody is left to end us.
     host::end_after(SECOND_LIMIT + LIMIT, 1);
@@ -348,8 +351,7 @@ pub fn run(file: &Path) -> ! {
         host::end(1)
     };
     let events = crate::host_loop::EventLoop::new();
-    let format: Option<Format> = format::format_of(file);
-    let loaded = match format {
+    let loaded = match format_of(file) {
         Some(format) => format::load(format, file),
         None => Err("This is not a plugin file.".into()),
     };

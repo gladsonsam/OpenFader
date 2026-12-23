@@ -293,6 +293,13 @@ impl Chain {
         }
     }
 
+    /// The rack then starts it again with a new link.
+    fn give_up(&mut self) {
+        if let Some(client) = self.client.take() {
+            client.give_up();
+        }
+    }
+
     /// Start from silence, to be heard from `frame` on.
     fn restart(&mut self, frame: u64) {
         if let Some(client) = &self.client {
@@ -330,7 +337,7 @@ impl Chain {
             match client.wait(sent.number, outputs, std::mem::take(&mut wait)) {
                 Block::Pending => break,
                 Block::Failed => {
-                    self.client = None;
+                    self.give_up();
                     break;
                 }
                 Block::Ready => {}
@@ -364,7 +371,7 @@ impl Chain {
             || self.latency > LONGEST_DELAY * work.rate
             || self.fed + FARTHEST_BEHIND * (work.rate as u64) < out
         {
-            self.client = None;
+            self.give_up();
         }
         self.feed(source, work, out.max(self.valid) + n as u64)
     }
@@ -388,7 +395,7 @@ impl Chain {
             let Some(number) = client.submit(inputs, frames, self.reset) else {
                 if self.sent.is_empty() {
                     // Nothing is on the way and still it takes nothing.
-                    self.client = None;
+                    self.give_up();
                 }
                 break;
             };
@@ -450,7 +457,7 @@ impl Chain {
             self.missing += FORGIVE * n as u64;
             let limit = STALLED.as_millis() as u64 * rate as u64 / 1000;
             if self.missing > FORGIVE * limit {
-                self.client = None;
+                self.give_up();
             }
         }
         self.steady

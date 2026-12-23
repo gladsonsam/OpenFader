@@ -20,7 +20,10 @@ pub mod format;
 pub mod host;
 #[cfg(feature = "host")]
 mod host_loop;
+#[cfg(all(feature = "host", target_os = "macos"))]
+mod objc;
 #[cfg(feature = "host")]
 pub mod render;
-#[cfg(feature = "host")]
 pub mod scan;
+#[cfg(feature = "host")]
+mod window;
