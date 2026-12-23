@@ -243,6 +243,23 @@ class _InputTab extends StatelessWidget {
     }
   }
 
+  Future<void> _editSourceName(BuildContext context) async {
+    final snapshot = store.sourceSettings;
+    if (snapshot == null || !snapshot.editable) return;
+    final name = await showConsoleTextInput(
+      context,
+      title: 'Name of ${snapshot.sourceLabel}',
+      fieldLabel: 'Source name',
+      confirmLabel: 'Apply',
+      initialValue: snapshot.name ?? '',
+      validate: (value) =>
+          utf8.encode(value).length > 16 ? 'Use at most 16 characters' : null,
+    );
+    if (name != null && name != snapshot.name && context.mounted) {
+      store.setSourceName(snapshot, name);
+    }
+  }
+
   Future<void> _editSources(BuildContext context) async {
     final current = _sameStrip(store);
     await showAnchoredPopover<void>(
@@ -546,6 +563,67 @@ class _InputTab extends StatelessWidget {
               label: 'Source mode',
               value: _choiceText(store, 'provider:input_mode', '–'),
             ),
+        ],
+        if (store.sourceSettings case final socket?) ...[
+          const SizedBox(height: AppDesign.spaceSm),
+          _ProcessingButton(
+            label: 'Source name',
+            detail: socket.name == null
+                ? '–'
+                : socket.name!.isEmpty
+                ? 'No name'
+                : socket.name!,
+            semanticsLabel: 'Edit shared source name',
+            onTap: socket.editable && socket.name != null
+                ? () => _editSourceName(context)
+                : null,
+          ),
+          const SizedBox(height: AppDesign.spaceSm),
+          Row(
+            children: [
+              Expanded(
+                child: ConsoleText(
+                  'Source color',
+                  role: ConsoleTextRole.body,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: AppDesign.spaceSm),
+              Flexible(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: ConsoleSelect<double?>(
+                    label: 'Source color',
+                    value: socket.color,
+                    displayLabel: socket.color == null
+                        ? '–'
+                        : socket.colors
+                                  .where((choice) => choice.$1 == socket.color)
+                                  .firstOrNull
+                                  ?.$2 ??
+                              'Color ${socket.color!.toInt()}',
+                    options: socket.colors,
+                    onChanged: socket.editable && socket.color != null
+                        ? (color) {
+                            if (color != null) {
+                              store.setSourceColor(socket, color);
+                            }
+                          }
+                        : null,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppDesign.spaceSm),
+          _InputToggleRow(
+            label: 'Source mute',
+            value: socket.muted == true ? 'On' : 'Off',
+            active: socket.muted == true,
+            enabled: socket.editable && socket.muted != null,
+            onTap: () => store.setSourceMuted(socket, socket.muted != true),
+          ),
         ],
         if (store.paramApplies('provider:source_auto')) ...[
           const SizedBox(height: 8),

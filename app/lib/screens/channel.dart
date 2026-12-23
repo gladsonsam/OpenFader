@@ -9,7 +9,7 @@ import '../widgets/key_listen.dart';
 import '../core/processor_presets.dart';
 
 import 'dart:async';
-import 'dart:convert' show jsonEncode;
+import 'dart:convert' show jsonEncode, utf8;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
@@ -176,6 +176,10 @@ abstract class ChannelStore extends ChangeNotifier
   ) {}
   ChannelSourceModeVm? get sourceMode => null;
   void setSourceMode(ChannelSourceModeVm snapshot, int mode) {}
+  ChannelSourceSettingsVm? get sourceSettings => null;
+  void setSourceName(ChannelSourceSettingsVm snapshot, String name) {}
+  void setSourceColor(ChannelSourceSettingsVm snapshot, double color) {}
+  void setSourceMuted(ChannelSourceSettingsVm snapshot, bool muted) {}
   void setSourceSelected(int selected);
   void setSendPan(int slot, double pan);
 

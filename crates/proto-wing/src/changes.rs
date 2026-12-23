@@ -29,6 +29,9 @@ const SOCKET: &[&str] = &[
     source::MODE,
     source::WRITABLE,
     source::EFFECTIVE,
+    source::NAME,
+    source::COLOR,
+    source::MUTE,
 ];
 
 /// A setting to read again, or everything of the strip.

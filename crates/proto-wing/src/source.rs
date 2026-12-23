@@ -17,6 +17,23 @@ pub const EFFECTIVE: &str = "wing:input_mode";
 pub const AUTO: &str = "wing:source_auto";
 pub const BALANCE: &str = "wing:input_balance";
 pub const WIDTH: &str = "wing:width";
+pub const NAME: &str = "wing:source_name";
+pub const COLOR: &str = "wing:source_color";
+pub const MUTE: &str = "wing:source_mute";
+
+/// What the socket itself carries, for every strip that uses it. The value
+/// names its socket, as the mode does: `A/1:Vocal`.
+fn label(param: &str) -> Option<(&'static str, WireKind)> {
+    Some(match param {
+        NAME => ("name", WireKind::Text(16)),
+        COLOR => ("col", WireKind::Int(1, 18)),
+        MUTE => ("mute", WireKind::Bool),
+        _ => return None,
+    })
+}
+pub fn is_label(param: &str) -> bool {
+    label(param).is_some()
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Target {
@@ -227,6 +244,9 @@ pub const DEFS: &[ParamDef] = &[
         "",
         SCOPES_INPUT_AUX,
     ),
+    def(NAME, "Source name", ParamKind::Text, 0., 0., "", SCOPES_INPUT_AUX),
+    def(COLOR, "Source color", ParamKind::Text, 0., 0., "", SCOPES_INPUT_AUX),
+    def(MUTE, "Source mute", ParamKind::Text, 0., 0., "", SCOPES_INPUT_AUX),
     def(
         AUTO,
         "Automatic alternate source",
@@ -281,6 +301,70 @@ const fn def(
         },
     }
 }
+impl WingDriver {
+    pub async fn source_label(&self, strip: StripId, param: &str) -> anyhow::Result<String> {
+        let session = self.session()?;
+        let target = self.source_mode_target(strip).await?;
+        let value = self.read(&target.label(param)?).await?;
+        ensure!(
+            self.source_mode_target(strip).await? == target,
+            "WING: selected source changed during read"
+        );
+        self.ensure_current(&session)?;
+        Ok(match value {
+            ParamValue::Text(name) => format!("{}:{name}", target.token),
+            ParamValue::Float(color) => format!("{}:{color}", target.token),
+            ParamValue::Bool(muted) => format!("{}:{}", target.token, u8::from(muted)),
+        })
+    }
+    pub async fn set_source_label(
+        &self,
+        strip: StripId,
+        param: &str,
+        tagged: &str,
+    ) -> anyhow::Result<()> {
+        let (token, value) = tagged
+            .split_once(':')
+            .context("WING: source settings require source-tagged text")?;
+        let session = self.session()?;
+        let _guard = self.writes.write().await;
+        self.ensure_current(&session)?;
+        let target = self.source_mode_target(strip).await?;
+        ensure!(
+            target.token == token,
+            "WING: selected source changed; reopen the control"
+        );
+        let mapping = target.label(param)?;
+        let desired = match mapping.kind {
+            WireKind::Text(_) => ParamValue::Text(value.into()),
+            WireKind::Bool => ParamValue::Bool(match value {
+                "0" => false,
+                "1" => true,
+                _ => anyhow::bail!("WING: invalid source mute"),
+            }),
+            _ => ParamValue::Float(value.parse()?),
+        };
+        session
+            .send(&mapping.path, vec![mapping.encode(desired.clone())?])
+            .await?;
+        ensure!(
+            self.read(&mapping).await? == desired,
+            "WING: the mixer did not take this source setting"
+        );
+        self.ensure_current(&session)
+    }
+}
+impl Target {
+    fn label(&self, param: &str) -> anyhow::Result<Mapping> {
+        let (leaf, kind) = label(param).context("WING: unknown source setting")?;
+        Ok(Mapping {
+            path: format!("{}/{leaf}", self.path.trim_end_matches("/mode")),
+            kind,
+            model: None,
+        })
+    }
+}
+
 pub const PRESENTATIONS: &[ParamPresentation] = &[ParamPresentation {
     id: EFFECTIVE,
     when: None,
