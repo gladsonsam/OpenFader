@@ -4,7 +4,8 @@
 //! subscription. Drivers, retries and keepalives all send through it, so none
 //! of them can change the mixer by mistake.
 use crate::osc;
-use rosc::{OscPacket, OscType};
+use rosc::OscPacket;
+pub use rosc::OscType;
 use std::future::Future;
 use std::io;
 use std::net::SocketAddr;

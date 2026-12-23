@@ -22,6 +22,8 @@ mod local_recall;
 mod local_group;
 pub(crate) use local_group::LocalGroups;
 mod mix_draft;
+mod mixer_check;
+pub(crate) use mixer_check::RunningCheck;
 pub(crate) use mix_draft::MixDrafts;
 mod gain_compensation;
 pub(crate) use gain_compensation::GainReviews;
@@ -360,6 +362,7 @@ impl Engine {
                 | Cmd::RefreshDevices { .. }
                 | Cmd::MixDraft(_)
                 | Cmd::Diagnostics { .. }
+                | Cmd::MixerCheck { .. }
                 | Cmd::ConsoleControls { .. }
                 | Cmd::SceneFile { .. }
         ))
@@ -444,6 +447,7 @@ impl Engine {
                     data,
                 }))
             }
+            Cmd::MixerCheck { run } => Ok(self.apply_mixer_check(run, writer)),
             cmd @ Cmd::MixerName { .. } => Ok(Some(self.apply_mixer_name(cmd, writer, out).await)),
             cmd @ (Cmd::LanRead { .. } | Cmd::LanWrite { .. }) => {
                 Ok(Some(self.apply_lan(cmd, writer).await))

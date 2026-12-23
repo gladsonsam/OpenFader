@@ -543,6 +543,10 @@ pub enum Cmd {
         #[serde(default)]
         offset: usize,
     },
+    /// Start or stop the check of the connected mixer. It only reads.
+    MixerCheck {
+        run: bool,
+    },
     /// R2 numbered scene save (`{"cmd":"scene_save","n":1,"name":"Set 1"}`).
     /// Captures the FULL param-plane cache (every catalogue value of every
     /// strip + main), not just fader/mute.
@@ -900,6 +904,7 @@ impl Cmd {
             "disconnect",
             "info",
             "diagnostics",
+            "mixer_check",
             "lan_read",
             "lan_write",
             "mixer_name",
@@ -1420,6 +1425,14 @@ pub struct DeviceCheck {
     pub device: Option<DeviceDesc>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MixerCheckResult {
+    pub passed: bool,
+    pub summary: String,
+    /// The text to attach to a report. `None` when the check could not start.
+    pub report: Option<String>,
+}
+
 /// One `scenes` library entry (R2): a numbered slot (`001..` display).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SceneEntry {
@@ -1891,6 +1904,12 @@ pub enum Event {
         driver: String,
         data: serde_json::Value,
     },
+    /// Progress of a mixer check. The last one carries the result.
+    MixerCheck {
+        done: usize,
+        total: usize,
+        result: Option<MixerCheckResult>,
+    },
     /// R2 numbered scene library: slots `001..` with names, the current
     /// slot flag and save timestamps. Broadcast after every scene
     /// mutation; unicast in the attach snapshot.
@@ -2312,6 +2331,7 @@ impl Event {
             Event::Link { .. } => "link",
             Event::Info { .. } => "info",
             Event::Diagnostics { .. } => "diagnostics",
+            Event::MixerCheck { .. } => "mixer_check",
             Event::MixerNameResult { .. } => "mixer_name_result",
             Event::Scenes { .. } => "scenes",
             Event::LocalLibraryStatus { .. } => "local_library_status",
