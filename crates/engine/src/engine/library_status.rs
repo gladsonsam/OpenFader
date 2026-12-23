@@ -141,13 +141,21 @@ impl Engine {
         )
     }
 
-    /// Recheck the capture pin and commit under the SAME `sync_state`
-    /// barrier, so `invalidate_connection` cannot slip between the check
-    /// and the publish. Call with [`Engine::lib_lock`] held; `None` pin
-    /// (pure-local actions) commits exactly like before. Synchronous
-    /// disk commit may hold the barrier briefly, never across `.await`.
-    /// Preserves the retained session on failed connects: only a
-    /// mid-capture desk change rejects, never a steady state.
+    /// Validate + durably commit candidate libraries. Call with
+    /// [`Engine::lib_lock`] held: it keeps the order of saves. The new file is
+    /// written and synced first, because a slow disk must not hold up the
+    /// values that arrive meanwhile. The capture pin is rechecked and the file
+    /// renamed under the SAME `sync_state` barrier, so `invalidate_connection`
+    /// cannot slip between the check and the publish. A `None` pin (pure-local
+    /// actions) needs no barrier. Never across `.await`. Preserves the
+    /// retained session on failed connects: only a mid-capture desk change
+    /// rejects, never a steady state.
+    ///
+    /// Pre-replace failures return `Err` with disk AND memory untouched;
+    /// post-replace directory-sync / stat failures still swap (the rename
+    /// landed) but latch `uncertain` and block further writes — never a silent
+    /// rollback. Memory was swapped in both success cases, so callers publish
+    /// success frames only on [`CommitDisposition::Committed`].
     pub(super) fn commit_with_capture_guard(
         &self,
         pin: Option<(u64, String, u64)>,
@@ -155,92 +163,78 @@ impl Engine {
         shows: Vec<Show>,
         current: Option<u16>,
     ) -> Result<CommitDisposition, String> {
-        if let Some((pin_gen, pin_driver, pin_native)) = pin {
-            let sync = self.sync_state.lock().unwrap();
-            let cur_gen = self.connection_gen.load(Ordering::Acquire);
-            let cur_driver = self.active.read().unwrap().clone();
-            let suspended = self.reads_suspended.load(Ordering::Acquire)
-                || self.native_control_in_flight.load(Ordering::Acquire);
-            if suspended {
-                drop(sync);
-                return Err(
-                    "scene capture rejected: desk session changed (reads suspended)".to_string(),
-                );
-            }
-            if cur_gen != pin_gen
-                || cur_driver != pin_driver
-                || self.native_control_generation.load(Ordering::Acquire) != pin_native
-            {
-                drop(sync);
-                return Err("scene capture rejected: desk changed during capture".to_string());
-            }
-            let res = self.commit_locked(numbered, shows, current);
-            drop(sync);
-            res
-        } else {
-            self.commit_locked(numbered, shows, current)
-        }
-    }
-
-    /// Validate + durably commit candidate libraries, then swap memory.
-    /// Call with [`Engine::lib_lock`] held. Pre-replace failures return
-    /// `Err` with disk AND memory untouched; post-replace directory-sync /
-    /// stat failures still swap (the rename landed) but latch `uncertain`
-    /// and block further writes — never a silent rollback. Memory was
-    /// swapped in both success cases, so callers publish success frames
-    /// only on [`CommitDisposition::Committed`].
-    pub(super) fn commit_locked(
-        &self,
-        numbered: HashMap<u16, StoredScene>,
-        shows: Vec<Show>,
-        current: Option<u16>,
-    ) -> Result<CommitDisposition, String> {
         let mode = self.lib_health.read().unwrap().mode;
-        if mode == LibraryMode::Device {
-            let Some(data_dir) = self.data_dir.clone() else {
+        let mut file = if mode == LibraryMode::Device {
+            let Some(data_dir) = &self.data_dir else {
                 return Err("local library device mode without a data dir".to_string());
             };
             let temp_id = self.lib_temp.fetch_add(1, Ordering::Relaxed);
-            match local_library::commit_file(&data_dir, &numbered, &shows, temp_id) {
-                Err(e) => Err(e),
-                Ok(local_library::CommitResult::Committed) => {
-                    *self.scenes_lib.write().unwrap() = numbered;
-                    *self.shows.write().unwrap() = shows;
-                    *self.scenes_current.write().unwrap() = current;
-                    let revision = self.lib_revision.fetch_add(1, Ordering::Relaxed) + 1;
-                    *self.lib_health.write().unwrap() = LibraryHealth {
-                        mode,
-                        state: LibraryStatus::Ready,
-                        error: None,
-                    };
-                    Ok(CommitDisposition::Committed { revision })
-                }
-                Ok(local_library::CommitResult::Uncertain { error }) => {
-                    *self.scenes_lib.write().unwrap() = numbered;
-                    *self.shows.write().unwrap() = shows;
-                    *self.scenes_current.write().unwrap() = current;
-                    let revision = self.lib_revision.fetch_add(1, Ordering::Relaxed) + 1;
-                    *self.lib_health.write().unwrap() = LibraryHealth {
-                        mode,
-                        state: LibraryStatus::Uncertain,
-                        error: Some(error.clone()),
-                    };
-                    Ok(CommitDisposition::Uncertain { revision, error })
-                }
-            }
+            Some(local_library::prepare_file(
+                data_dir, &numbered, &shows, temp_id,
+            )?)
         } else {
             local_library::validate_candidate(&numbered, &shows)?;
+            None
+        };
+        let revision = {
+            let _sync = match &pin {
+                Some(pin) => Some(self.hold_capture_pin(pin)?),
+                None => None,
+            };
+            if let Some(file) = &mut file {
+                file.replace()?;
+            }
             *self.scenes_lib.write().unwrap() = numbered;
             *self.shows.write().unwrap() = shows;
             *self.scenes_current.write().unwrap() = current;
-            let revision = self.lib_revision.fetch_add(1, Ordering::Relaxed) + 1;
+            self.lib_revision.fetch_add(1, Ordering::Relaxed) + 1
+        };
+        let Some(file) = file else {
             debug_assert_eq!(
                 self.lib_health.read().unwrap().state,
                 LibraryStatus::Ready,
                 "memory mode never latches"
             );
-            Ok(CommitDisposition::Committed { revision })
+            return Ok(CommitDisposition::Committed { revision });
+        };
+        let (state, error) = match file.confirm() {
+            local_library::CommitResult::Committed => (LibraryStatus::Ready, None),
+            local_library::CommitResult::Uncertain { error } => {
+                (LibraryStatus::Uncertain, Some(error))
+            }
+        };
+        *self.lib_health.write().unwrap() = LibraryHealth {
+            mode,
+            state,
+            error: error.clone(),
+        };
+        Ok(match error {
+            None => CommitDisposition::Committed { revision },
+            Some(error) => CommitDisposition::Uncertain { revision, error },
+        })
+    }
+
+    /// The `sync_state` barrier, when the desk is still the one that the
+    /// capture was taken from.
+    fn hold_capture_pin(
+        &self,
+        (pin_gen, pin_driver, pin_native): &(u64, String, u64),
+    ) -> Result<std::sync::MutexGuard<'_, SyncState>, String> {
+        let sync = self.sync_state.lock().unwrap();
+        if self.reads_suspended.load(Ordering::Acquire)
+            || self.native_control_in_flight.load(Ordering::Acquire)
+        {
+            return Err(
+                "scene capture rejected: desk session changed (reads suspended)".to_string(),
+            );
         }
+        if self.connection_gen.load(Ordering::Acquire) != *pin_gen
+            || *self.active.read().unwrap() != *pin_driver
+            || self.native_control_generation.load(Ordering::Acquire) != *pin_native
+        {
+            return Err("scene capture rejected: desk changed during capture".to_string());
+        }
+        Ok(sync)
     }
 
     /// Full `shows` event: every show with its scenes.

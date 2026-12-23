@@ -26,10 +26,6 @@ pub(super) struct Position {
 }
 
 impl Position {
-    fn mute_now(&self, released: bool) -> bool {
-        self.target_mute || (!released && self.muted)
-    }
-
     fn matches_level(&self, driver: &dyn DynDriver, observed: f32) -> bool {
         driver
             .param_readback_equivalent(
@@ -163,6 +159,7 @@ impl ScopedSceneFade<'_> {
         self.recall_mutes = false;
         self.pin_inputs(strips).await?;
         let levels = self.levels(strips.iter().map(|(_, index)| *index)).await?;
+        self.presses.copied();
         for (&(saved, index), (start, muted)) in strips.iter().zip(levels) {
             let strip = StripId(index);
             (self.check)()?;
@@ -323,7 +320,10 @@ impl ScopedSceneFade<'_> {
     }
 
     /// Read the level and mute of several strips at the same time.
-    async fn levels(&self, strips: impl Iterator<Item = u16>) -> Result<Vec<(f32, bool)>> {
+    pub(super) async fn levels(
+        &self,
+        strips: impl Iterator<Item = u16>,
+    ) -> Result<Vec<(f32, bool)>> {
         (self.check)()?;
         let mut reads = Vec::new();
         for index in strips {
@@ -332,6 +332,7 @@ impl ScopedSceneFade<'_> {
                     self.driver.get_fader(StripId(index)),
                     self.driver.get_mute(StripId(index))
                 )?;
+                self.presses.look(index, muted);
                 Ok::<_, anyhow::Error>((validate_fader(level)?, muted))
             });
         }
@@ -340,6 +341,14 @@ impl ScopedSceneFade<'_> {
         Ok(levels)
     }
 
+    /// Whether a strip that the scene opens may be muted now: it waits for
+    /// its release, or somebody muted it.
+    fn may_be_muted(&self, strip: u16, row: &Position, released: bool) -> bool {
+        (!released && row.muted) || self.presses.stays(strip)
+    }
+
+    /// The levels are where they belong and the muted strips are closed. A
+    /// strip that somebody muted meanwhile stays closed and stops nothing.
     async fn verify(&self, released: bool) -> Result<()> {
         // An echo of an earlier fade step can still be on its way and look
         // like the reply. A real change is still there on the third read.
@@ -347,9 +356,14 @@ impl ScopedSceneFade<'_> {
         for wait in [0, 100, 200] {
             tokio::time::sleep(Duration::from_millis(wait)).await;
             levels = self.levels(self.positions.keys().copied()).await?;
-            if self.positions.values().zip(&levels).all(|(row, now)| {
-                row.matches_level(self.driver.as_ref(), now.0) && now.1 == row.mute_now(released)
-            }) {
+            let settled = self.positions.iter().zip(&levels).all(|((&strip, row), now)| {
+                row.matches_level(self.driver.as_ref(), now.0)
+                    && match now.1 {
+                        true => row.target_mute || self.may_be_muted(strip, row, released),
+                        false => !row.target_mute,
+                    }
+            });
+            if settled {
                 break;
             }
         }
@@ -362,30 +376,33 @@ impl ScopedSceneFade<'_> {
                 row.check(self.driver.as_ref(), strip, "mute", &members)?;
             }
             ensure!(
-                row.matches_level(self.driver.as_ref(), level)
-                    && muted == row.mute_now(released),
+                row.matches_level(self.driver.as_ref(), level) && (muted || !row.target_mute),
                 "Strip {} level or mute changed during scene recall",
                 usize::from(index) + 1
             );
+            if muted && !row.target_mute && !self.may_be_muted(index, row, released) {
+                self.presses.leave(index);
+            }
         }
         self.verify_inputs().await
     }
 
-    /// A linked switch can change two physical strips. Check each leg
-    /// independently and never repeat a write to repair a missing reply.
-    pub(super) async fn switches(&self, muted: bool) -> Result<()> {
+    /// Close the strips that the scene mutes. A linked switch can change two
+    /// physical strips. Check each leg independently and never repeat a write
+    /// to repair a missing reply.
+    pub(super) async fn close(&self) -> Result<()> {
         let mut changed = BTreeSet::new();
         for (&index, row) in &self.positions {
-            if row.target_mute != muted || row.muted == muted {
+            if !row.target_mute || row.muted {
                 continue;
             }
             (self.check)()?;
             let strip = StripId(index);
-            let current = self.driver.get_mute(strip).await?;
+            // Somebody may have been faster.
+            if self.driver.get_mute(strip).await? {
+                continue;
+            }
             if changed.contains(&index) {
-                if current == muted {
-                    continue;
-                }
                 // A peer advertised as physically shared is an independent
                 // witness. It cannot be used as a second write attempt.
                 ensure!(
@@ -393,34 +410,76 @@ impl ScopedSceneFade<'_> {
                     "Linked scene mute unconfirmed"
                 );
             }
+            self.write(strip, "mute", ParamValue::Bool(true)).await?;
             ensure!(
-                current == row.muted,
-                "Scene mute changed on strip {}",
+                self.settles(strip, true).await?,
+                "Scene mute unconfirmed on strip {}",
                 usize::from(index) + 1
             );
-            if !muted {
-                (self.check)()?;
-                let level = validate_fader(self.driver.get_fader(strip).await?)?;
-                ensure!(
-                    row.matches_level(self.driver.as_ref(), level),
-                    "Scene level changed on strip {}",
-                    usize::from(index) + 1
-                );
-            }
-            self.write(strip, "mute", ParamValue::Bool(muted)).await?;
-            // Some desks briefly return the old state after dispatch.
-            // A second observation may settle it, never a second send.
-            (self.check)()?;
-            if self.driver.get_mute(strip).await? != muted {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-                (self.check)()?;
-                ensure!(
-                    self.driver.get_mute(strip).await? == muted,
-                    "Scene mute unconfirmed on strip {}",
-                    usize::from(index) + 1
-                );
-            }
             changed.extend(row.mutes.iter().map(|s| s.0));
+        }
+        Ok(())
+    }
+
+    /// Whether a mute that was just written is there. Some desks briefly
+    /// return the old state after dispatch. A second observation may settle
+    /// it, never a second send.
+    async fn settles(&self, strip: StripId, muted: bool) -> Result<bool> {
+        for wait in [0, 20] {
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            (self.check)()?;
+            let now = self.driver.get_mute(strip).await?;
+            self.presses.look(strip.0, now);
+            if now == muted {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Open the strips that waited for the rest of the scene, one after the
+    /// other. One that somebody muted meanwhile stays closed, and so does one
+    /// that is still muted after its open. The others go on.
+    async fn release(&self) -> Result<()> {
+        let mut opened = BTreeSet::new();
+        for (&index, row) in &self.positions {
+            if row.target_mute || !row.muted {
+                continue;
+            }
+            (self.check)()?;
+            let strip = StripId(index);
+            let muted = self.driver.get_mute(strip).await?;
+            self.presses.look(index, muted);
+            if !muted {
+                continue;
+            }
+            if opened.contains(&index) {
+                if self.settles(strip, false).await? {
+                    continue;
+                }
+                // A peer advertised as physically shared is an independent
+                // witness. It cannot be used as a second write attempt.
+                if self.shared_peer(strip, Control::Mute).is_some() {
+                    self.presses.leave(index);
+                }
+            }
+            if self.presses.stays(index) {
+                continue;
+            }
+            (self.check)()?;
+            let level = validate_fader(self.driver.get_fader(strip).await?)?;
+            ensure!(
+                row.matches_level(self.driver.as_ref(), level),
+                "Scene level changed on strip {}",
+                usize::from(index) + 1
+            );
+            if !self.send_open(strip, &row.mutes).await? {
+                continue;
+            }
+            if !self.settles(strip, false).await? {
+                self.presses.leave(index);
+            }
+            opened.extend(row.mutes.iter().map(|s| s.0));
         }
         Ok(())
     }
@@ -458,7 +517,8 @@ impl ScopedSceneFade<'_> {
 
     /// For a mixer that reports no changes: read the levels and mutes that
     /// were just sent and send the lost ones again. A fader outside the way to
-    /// its level was moved by someone else and stays there.
+    /// its level was moved by someone else and stays there. An open is never
+    /// sent again: a strip that is muted now may have been muted by someone.
     pub(super) async fn confirm_sent(&self, sent: &[(u16, Option<f32>, Option<bool>)]) -> Result<()> {
         // Fader positions the mixer cannot tell apart, and the coarsest step
         // it may round a level to.
@@ -475,8 +535,10 @@ impl ScopedSceneFade<'_> {
                     let near = if round == 5 { ROUNDED } else { SAME };
                     start != *level && way.contains(&now.0) && (now.0 - level).abs() > near
                 });
-                let muted = muted
-                    .filter(|muted| now.1 != *muted && before.is_none_or(|b| b.1 != *muted));
+                if muted == Some(false) && now.1 {
+                    self.presses.leave(strip);
+                }
+                let muted = muted.filter(|muted| *muted && !now.1 && before.is_none_or(|b| !b.1));
                 if level.is_some() || muted.is_some() {
                     lost.push((StripId(strip), level, muted));
                 }
@@ -527,7 +589,7 @@ impl ScopedSceneFade<'_> {
             .any(|row| row.muted && !row.target_mute)
         {
             self.released.store(true, Ordering::Release);
-            self.switches(false).await?;
+            self.release().await?;
             self.verify(true).await?;
         }
         Ok(())

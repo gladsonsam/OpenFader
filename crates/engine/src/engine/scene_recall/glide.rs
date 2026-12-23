@@ -347,13 +347,16 @@ impl ScopedSceneFade<'_> {
 }
 
 impl Engine {
-    /// The strip whose fader this value is.
-    fn fader_strip(&self, ch: u16, param: &str) -> Option<u16> {
-        let family = match param {
-            "fader" => return Some(ch),
-            "_bus_fader" => "bus",
-            "_subgroup_fader" => "subgroup",
-            "_main_fader" => {
+    /// The strip whose fader or mute this value is.
+    pub(super) fn master_strip(&self, ch: u16, param: &str) -> Option<u16> {
+        let master = ["fader", "mute"]
+            .into_iter()
+            .find_map(|field| param.strip_suffix(field))?;
+        let family = match master {
+            "" => return Some(ch),
+            "_bus_" => "bus",
+            "_subgroup_" => "subgroup",
+            "_main_" => {
                 let topology = self.driver_topology(&self.active_driver());
                 let main = topology
                     .iter()
@@ -388,7 +391,7 @@ impl Engine {
         if asked.is_some_and(|at| at < glide.began) {
             return;
         }
-        let Some(strip) = self.fader_strip(ch, param) else {
+        let Some(strip) = self.master_strip(ch, param) else {
             return;
         };
         glide.reported(strip, *value);
@@ -410,7 +413,7 @@ impl Engine {
 
     /// The same for a master that has its own command.
     pub(in crate::engine) async fn take_master(&self, ch: u16, param: &str) {
-        if let Some(strip) = self.fader_strip(ch, param) {
+        if let Some(strip) = self.master_strip(ch, param) {
             self.take_levels(&[StripId(strip)]).await;
         }
     }

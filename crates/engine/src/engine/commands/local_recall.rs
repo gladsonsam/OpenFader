@@ -324,6 +324,7 @@ impl Engine {
                 .try_lock()
                 .map_err(|_| anyhow!(BUSY))?;
             let _library = self.lib_lock.try_lock().map_err(|_| anyhow!(BUSY))?;
+            self.begin_presses();
             revision = self.lib_revision.load(Ordering::Acquire);
             let (scene, strips) = self.reviewed_scene(&req.scene, &req.driver)?;
             let protected = match &req.scene.show {
