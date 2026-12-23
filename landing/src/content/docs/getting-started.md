@@ -16,8 +16,11 @@ Downloads are on the [GitHub releases page](https://github.com/gladsonsam/OpenFa
 | Windows, 64-bit | `OpenFader-<version>-windows-x64-setup.exe` | Installs into your user folder. No admin rights needed. |
 | Windows, portable | `openfader-windows-x64.zip` | Unzip and run `openfader.exe`. Keep the other files in the folder next to it. |
 | Android | `OpenFader-<version>-android.apk` | Not on the Play Store. Install the APK directly. |
+| Linux, 64-bit | `OpenFader-<version>-linux-x64.AppImage` | One file, nothing to install. |
 
-There are no iPhone, iPad, Mac or Linux downloads yet.
+There are no iPhone, iPad or Mac downloads yet.
+
+To start the AppImage, make it executable in the file properties, or run `chmod +x OpenFader-*.AppImage`. Then open it.
 
 Before you install on Windows:
 
