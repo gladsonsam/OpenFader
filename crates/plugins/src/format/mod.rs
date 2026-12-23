@@ -5,7 +5,9 @@
 use crate::model::{Format, ParamInfo, PluginInfo};
 use std::path::Path;
 
+mod binary;
 pub mod clap;
+mod support;
 pub mod vst3;
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -71,7 +73,8 @@ pub trait Instance {
     fn deactivate(&mut self, processor: Box<dyn Processor>);
     /// Samples; valid while active.
     fn latency(&self) -> u32;
-    fn save_state(&mut self) -> Result<Vec<u8>>;
+    /// `None` when the plugin has no state; an error when saving failed.
+    fn save_state(&mut self) -> Result<Option<Vec<u8>>>;
     /// Also valid while active.
     fn load_state(&mut self, state: &[u8]) -> Result<()>;
     /// Run timers and callbacks the plugin asked for. Called about every 10 ms.
@@ -97,6 +100,7 @@ pub trait Processor: Send {
     /// Audio thread. No allocation, lock or system call on our side.
     /// `inputs` and `outputs` have the channel counts of [`Layout`]; every
     /// channel holds `frames` samples. `Err` means the plugin refused.
+    #[allow(clippy::result_unit_err)]
     fn process(
         &mut self,
         inputs: &[&[f32]],

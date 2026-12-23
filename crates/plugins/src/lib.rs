@@ -9,6 +9,8 @@ pub mod fallback;
 pub mod link;
 pub mod model;
 pub mod protocol;
+mod shm;
+mod wake;
 
 #[cfg(feature = "host")]
 pub mod chain;
@@ -16,6 +18,8 @@ pub mod chain;
 pub mod format;
 #[cfg(feature = "host")]
 pub mod host;
+#[cfg(feature = "host")]
+mod host_loop;
 #[cfg(feature = "host")]
 pub mod render;
 #[cfg(feature = "host")]

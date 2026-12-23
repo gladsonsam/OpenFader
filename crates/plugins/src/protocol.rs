@@ -82,6 +82,9 @@ pub struct Reply {
     pub link: Option<LinkInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<Vec<ParamInfo>>,
+    /// The value of `SetParam` as the plugin writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<ChainStatus>,
 }

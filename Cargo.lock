@@ -1695,6 +1695,7 @@ name = "openfader-plugins"
 version = "0.1.6"
 dependencies = [
  "clap-sys",
+ "core-foundation-sys",
  "libc",
  "libloading 0.9.1",
  "rtrb",
