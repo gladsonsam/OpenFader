@@ -115,11 +115,14 @@ mixin _AppStorePrepared on _AppStoreContext {
       rows: [
         for (final row in raw)
           (
+            id: row['id'] as int,
             part: _preparedPart(row['part'] as String),
             strip: row['key'] as String,
             setting: _preparedSetting(row['param'] as String),
             from: _preparedValue(from[row['ch']]!, row['param'] as String),
             to: _preparedValue(to[row['ch']]!, row['param'] as String),
+            into: (row['into'] as List).cast<String>(),
+            needs: (row['needs'] as List).cast<int>(),
           ),
       ],
       effects: [
@@ -129,6 +132,14 @@ mixin _AppStorePrepared on _AppStoreContext {
             from: row['from'] as String,
             to: row['to'] as String,
             values: row['values'] as int,
+            on: row['on'] as bool?,
+            strips: {
+              for (final control in engine.destinationControls)
+                if (control.surface == 'fx_insert' &&
+                    control.target ==
+                        'fx/${'${row['slot']}'.padLeft(2, '0')}')
+                  ...control.members,
+            },
           ),
       ],
       lacks: [
@@ -148,15 +159,14 @@ mixin _AppStorePrepared on _AppStoreContext {
   @override
   Future<PreparedOutcome> putPrepared(
     PreparedReview review,
-    Set<PreparedPart> parts,
-    Set<String> strips,
+    PreparedChoice choice,
   ) async => _preparedOutcome(
     await _askPrepared({
       'op': 'put',
       'epoch': _preparedEpoch,
       'review': review.id,
-      'parts': [for (final part in parts) part.name],
-      'strips': strips.toList(),
+      'rows': [for (final row in choice.rows) row.id],
+      'effects': choice.effects,
     }),
     review.id,
   );

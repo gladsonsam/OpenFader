@@ -314,10 +314,10 @@ impl Engine {
                 PrepareAction::Put {
                     epoch,
                     review,
-                    parts,
-                    strips,
+                    rows,
+                    effects,
                 } => {
-                    self.put_prepared(&ask, epoch, review, &parts, strips.as_deref(), out)
+                    self.put_prepared(&ask, epoch, review, (&rows, &effects), out)
                         .await
                 }
                 PrepareAction::Undo { epoch, review } => {

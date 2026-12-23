@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/plain_error.dart';
 import '../core/prepared_show.dart';
+import '../core/scenes_store.dart' show ProtectedStrip;
 import '../ui/console.dart';
 
 String _changes(int count) => count == 1 ? '1 change' : '$count changes';
@@ -82,19 +83,22 @@ void _tell(BuildContext context, String message) => showConsoleNotice(
   ConsoleNotice(message, icon: Icons.block, problem: true),
 );
 
-/// Takes a show from the connected mixer, or puts one on it.
+/// Takes a show from the connected mixer, or puts one on it. What the open
+/// scene show protects is not chosen from the start.
 Future<void> showPreparedTransfer(
   BuildContext context,
-  PreparedShowStore store,
-) => showConsoleDialog<void>(
+  PreparedShowStore store, {
+  required List<ProtectedStrip> Function() protected,
+}) => showConsoleDialog<void>(
   context,
   barrierDismissible: false,
-  builder: (_) => _TransferView(store),
+  builder: (_) => _TransferView(store, protected),
 );
 
 class _TransferView extends StatefulWidget {
   final PreparedShowStore store;
-  const _TransferView(this.store);
+  final List<ProtectedStrip> Function() protected;
+  const _TransferView(this.store, this.protected);
 
   @override
   State<_TransferView> createState() => _TransferViewState();
@@ -111,6 +115,15 @@ class _TransferViewState extends State<_TransferView> {
   bool _undone = false;
   final _parts = <PreparedPart>{};
   final _strips = <String>{};
+  final _slots = <int>{};
+
+  /// Protected strips, and which mixes of them get no sends.
+  Set<String> _protected = const {};
+  Set<String> _protectedMixes = const {};
+  bool _mixesOpen = false;
+
+  /// The names of the protected strips that the show would change.
+  List<String> _protectedNames = const [];
 
   bool _busy = false;
 
@@ -212,16 +225,44 @@ class _TransferViewState extends State<_TransferView> {
     );
     if (!mounted) return;
     _review = review;
+    final kept = widget.protected().where((strip) => strip.chosen).toList();
+    _protected = {for (final strip in kept) ...strip.keys};
+    _protectedMixes = {
+      for (final row in review.rows) ...row.into.where(_protected.contains),
+    };
+    _mixesOpen = false;
+    final changed = {
+      ...review.strips.keys,
+      ..._protectedMixes,
+      for (final effect in review.effects) ...effect.strips,
+    };
+    _protectedNames = [
+      for (final strip in kept)
+        if (strip.keys.any(changed.contains)) strip.label,
+    ];
+    _slots
+      ..clear()
+      ..addAll([
+        for (final effect in review.effects)
+          if (!effect.strips.any(_protected.contains)) effect.slot,
+      ]);
     _parts
       ..clear()
       ..addAll(review.parts.where((part) => part.usual));
     _strips
       ..clear()
-      ..addAll(review.strips.keys);
+      ..addAll(review.strips.keys.where((key) => !_protected.contains(key)));
   });
 
+  PreparedChoice _choice(PreparedReview review) => review.choose(
+    parts: _parts,
+    strips: _strips,
+    slots: _slots,
+    closed: _mixesOpen ? const {} : _protectedMixes,
+  );
+
   Future<void> _put(PreparedReview review) => _run(writing: true, () async {
-    final outcome = await store.putPrepared(review, {..._parts}, {..._strips});
+    final outcome = await store.putPrepared(review, _choice(review));
     _undone = false;
     _outcome = outcome;
   });
@@ -255,7 +296,8 @@ class _TransferViewState extends State<_TransferView> {
     final held = store.canPrepareMixer
         ? store.preparedHeld
         : 'Connect the mixer first';
-    final count = review?.count(_parts, _strips) ?? 0;
+    final choice = review == null ? null : _choice(review);
+    final count = choice?.count ?? 0;
     return PopScope(
       canPop: !_writing,
       child: ConsoleToolPanel(
@@ -317,7 +359,7 @@ class _TransferViewState extends State<_TransferView> {
           if (outcome != null)
             _list(_resultRows(outcome))
           else if (review != null)
-            _list(_reviewRows(review))
+            _list(_reviewRows(review, choice!))
           else
             Expanded(
               child: ConsoleMoreBelow(
@@ -442,13 +484,34 @@ class _TransferViewState extends State<_TransferView> {
     tone: ConsoleTextTone.muted,
   );
 
-  List<Widget Function(BuildContext)> _reviewRows(PreparedReview review) {
+  static const _shield = Icon(
+    Icons.shield_outlined,
+    size: AppDesign.iconSize,
+    semanticLabel: 'Protected',
+  );
+
+  List<Widget Function(BuildContext)> _reviewRows(
+    PreparedReview review,
+    PreparedChoice choice,
+  ) {
     final byStrip = <String, List<PreparedDifference>>{};
     for (final row in review.rows) {
-      if (_parts.contains(row.part)) (byStrip[row.strip] ??= []).add(row);
+      if (!_parts.contains(row.part)) continue;
+      if (!_mixesOpen && row.into.any(_protectedMixes.contains)) continue;
+      (byStrip[row.strip] ??= []).add(row);
     }
-    final chosen = byStrip.keys.where(_strips.contains).length;
+    final sent = {for (final row in choice.rows) row.id};
+    // One tap for all of them leaves out what is protected.
+    final free = [
+      for (final key in byStrip.keys)
+        if (!_protected.contains(key)) key,
+    ];
+    final chosen = free.where(_strips.contains).length;
     void change(void Function() edit) => setState(edit);
+    void flip<T>(Set<T> set, T value) =>
+        change(() => set.remove(value) || set.add(value));
+    String title(PreparedDifference row) =>
+        '${review.strips[row.strip] ?? row.strip}, ${row.setting}';
     return [
       if (review.empty)
         (_) => _title('Nothing differs')
@@ -459,37 +522,65 @@ class _TransferViewState extends State<_TransferView> {
           (_) => ConsoleCheckRow(
             label: part.label,
             checked: _parts.contains(part),
-            onTap: _busy
-                ? null
-                : () => change(
-                    () =>
-                        _parts.contains(part)
-                            ? _parts.remove(part)
-                            : _parts.add(part),
-                  ),
-            marks: [
-              _count(review.count({part}, review.strips.keys.toSet())),
-            ],
+            onTap: _busy ? null : () => flip(_parts, part),
+            marks: [_count(review.count(part))],
+          ),
+        if (_parts.contains(PreparedPart.sends) && _protectedMixes.isNotEmpty)
+          (_) => ConsoleCheckRow(
+            label: 'Sends into protected mixes',
+            checked: _mixesOpen,
+            onTap: _busy ? null : () => change(() => _mixesOpen = !_mixesOpen),
+            marks: const [_shield],
+          ),
+        if (_protectedNames.isNotEmpty)
+          (_) => _line(
+            'Protected, so not chosen',
+            value: _protectedNames.join(', '),
           ),
         (_) => _line('Phantom power and routing are never sent.'),
       ],
+      if (choice.along.isNotEmpty) ...[
+        (_) => _title('Goes along'),
+        (_) => _line('What is chosen needs these too.'),
+        for (final row in choice.along)
+          (_) => _line(title(row), value: '${row.from} to ${row.to}'),
+      ],
+      if (choice.held.isNotEmpty) ...[
+        (_) => _title('Not sent'),
+        for (final (:row, :needs) in choice.held)
+          (_) => _line(
+            title(row),
+            value: 'Needs ${needs.setting}, which is not chosen',
+          ),
+      ],
       if (_parts.contains(PreparedPart.effects) && review.effects.isNotEmpty) ...[
         (_) => _title('Effects'),
-        for (final row in review.effects)
+        for (final row in review.effects) ...[
+          (_) => ConsoleCheckRow(
+            label: 'Effect ${row.slot}',
+            checked: _slots.contains(row.slot),
+            onTap: _busy ? null : () => flip(_slots, row.slot),
+            marks: [if (row.strips.any(_protected.contains)) _shield],
+          ),
           (_) => _line(
-            'Effect ${row.slot}',
-            value: row.from == row.to
+            row.from == row.to
                 ? '${row.to}, ${row.values} values'
                 : '${row.from} to ${row.to}',
+            value: switch (row.on) {
+              true => 'It is off on the mixer and will be heard',
+              false => 'It will no longer be heard',
+              null => null,
+            },
           ),
+        ],
       ],
       if (byStrip.isNotEmpty) ...[
         (_) => _title('Channels'),
-        if (byStrip.length > 1)
+        if (free.length > 1)
           (_) => ConsoleCheckRow(
             label: 'All',
             semanticLabel: 'All channels',
-            checked: chosen == byStrip.length
+            checked: chosen == free.length
                 ? true
                 : chosen == 0
                 ? false
@@ -497,27 +588,23 @@ class _TransferViewState extends State<_TransferView> {
             onTap: _busy
                 ? null
                 : () => change(
-                    () => chosen == byStrip.length
-                        ? _strips.removeAll(byStrip.keys)
-                        : _strips.addAll(byStrip.keys),
+                    () => chosen == free.length
+                        ? _strips.removeAll(free)
+                        : _strips.addAll(free),
                   ),
           ),
         for (final MapEntry(:key, :value) in byStrip.entries) ...[
           (_) => ConsoleCheckRow(
             label: review.strips[key] ?? key,
             checked: _strips.contains(key),
-            onTap: _busy
-                ? null
-                : () => change(
-                    () =>
-                        _strips.contains(key)
-                            ? _strips.remove(key)
-                            : _strips.add(key),
-                  ),
-            marks: [_count(value.length)],
+            onTap: _busy ? null : () => flip(_strips, key),
+            marks: [
+              if (_protected.contains(key)) _shield,
+              _count(value.length),
+            ],
           ),
-          if (_strips.contains(key))
-            for (final row in value)
+          for (final row in value)
+            if (sent.contains(row.id))
               (_) => _line(row.setting, value: '${row.from} to ${row.to}'),
         ],
       ],

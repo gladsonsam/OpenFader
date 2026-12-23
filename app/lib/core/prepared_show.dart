@@ -16,9 +16,9 @@ enum PreparedPart {
   processing('EQ and dynamics', usual: true),
   sends('Sends', usual: true),
   effects('Effects', usual: true),
-  levels('Channel levels and mutes'),
-  main('Main level and mute'),
-  preamp('Preamp gain and input'),
+  levels('Channel levels and mutes', alone: true),
+  main('Main level and mute', alone: true),
+  preamp('Preamp gain and input', alone: true),
   other('Other settings');
 
   final String label;
@@ -26,20 +26,59 @@ enum PreparedPart {
   /// Chosen from the start. The others can be heard at once, or depend on
   /// what is plugged in.
   final bool usual;
-  const PreparedPart(this.label, {this.usual = false});
+
+  /// Never sent for the sake of another setting, only when it is chosen.
+  final bool alone;
+  const PreparedPart(this.label, {this.usual = false, this.alone = false});
 }
 
 /// One setting that the mixer has at another value than the show.
 typedef PreparedDifference = ({
+  int id,
   PreparedPart part,
   String strip,
   String setting,
   String from,
   String to,
+
+  /// The mixes a send goes to, by strip.
+  List<String> into,
+
+  /// The other differences without which this one means something else.
+  List<int> needs,
 });
 
-/// An effect slot with other contents than in the show.
-typedef PreparedEffect = ({int slot, String from, String to, int values});
+/// An effect slot with other contents than in the show. [on] is set where the
+/// effect gets heard, or is no longer heard. [strips] hold it as an insert.
+typedef PreparedEffect = ({
+  int slot,
+  String from,
+  String to,
+  int values,
+  bool? on,
+  Set<String> strips,
+});
+
+/// What of a comparison goes to the mixer.
+class PreparedChoice {
+  /// All of it, with [along].
+  final List<PreparedDifference> rows;
+  final List<int> effects;
+
+  /// From parts that were not chosen, because a chosen setting needs them.
+  final List<PreparedDifference> along;
+
+  /// Chosen, but not sent without the one it needs, which nobody chose.
+  final List<({PreparedDifference row, PreparedDifference needs})> held;
+  const PreparedChoice({
+    required this.rows,
+    required this.effects,
+    required this.along,
+    required this.held,
+  });
+
+  int get count => rows.length + effects.length;
+}
 
 /// Where the connected mixer and a show differ.
 class PreparedReview {
@@ -73,14 +112,56 @@ class PreparedReview {
     if (effects.isNotEmpty) PreparedPart.effects,
   };
 
-  /// How much is sent of [parts] on [strips].
-  int count(Set<PreparedPart> parts, Set<String> strips) =>
-      rows
-          .where(
-            (row) => parts.contains(row.part) && strips.contains(row.strip),
-          )
-          .length +
-      (parts.contains(PreparedPart.effects) ? effects.length : 0);
+  int count(PreparedPart part) => part == PreparedPart.effects
+      ? effects.length
+      : rows.where((row) => row.part == part).length;
+
+  /// What is sent of [parts] on [strips], without sends into [closed] mixes.
+  PreparedChoice choose({
+    required Set<PreparedPart> parts,
+    required Set<String> strips,
+    required Set<int> slots,
+    required Set<String> closed,
+  }) {
+    final byId = {for (final row in rows) row.id: row};
+    bool open(PreparedDifference row) => !row.into.any(closed.contains);
+    bool chosen(PreparedDifference row) =>
+        parts.contains(row.part) && strips.contains(row.strip) && open(row);
+    final sent = <int>{};
+    final along = <int>{};
+    final held = <({PreparedDifference row, PreparedDifference needs})>[];
+    for (final row in rows.where(chosen)) {
+      final needs = [
+        for (final id in row.needs)
+          if (byId[id] case final need? when !chosen(need)) need,
+      ];
+      final missing = needs
+          .where((need) => need.part.alone || !open(need))
+          .firstOrNull;
+      if (missing != null) {
+        held.add((row: row, needs: missing));
+        continue;
+      }
+      sent.add(row.id);
+      along.addAll(needs.map((need) => need.id));
+    }
+    return PreparedChoice(
+      rows: [
+        for (final row in rows)
+          if (sent.contains(row.id) || along.contains(row.id)) row,
+      ],
+      effects: [
+        if (parts.contains(PreparedPart.effects))
+          for (final row in effects)
+            if (slots.contains(row.slot)) row.slot,
+      ],
+      along: [
+        for (final row in rows)
+          if (along.contains(row.id)) row,
+      ],
+      held: held,
+    );
+  }
 }
 
 /// What the mixer did with a show.
@@ -141,8 +222,7 @@ abstract interface class PreparedShowStore implements Listenable {
   });
   Future<PreparedOutcome> putPrepared(
     PreparedReview review,
-    Set<PreparedPart> parts,
-    Set<String> strips,
+    PreparedChoice choice,
   );
   Future<PreparedOutcome> undoPrepared(int review);
 }

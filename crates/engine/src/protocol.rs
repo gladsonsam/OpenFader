@@ -285,15 +285,15 @@ pub enum PrepareAction {
         #[serde(default)]
         whole: bool,
     },
-    /// Put the chosen parts of a comparison on the mixer: `names`,
-    /// `processing`, `sends`, `effects`, `levels`, `main`, `preamp`, `other`.
-    /// Without `strips`, every strip.
+    /// Put these rows and effect slots of a comparison on the mixer, and
+    /// nothing else. A row whose `needs` are not all there is refused.
     Put {
         epoch: u64,
         review: u64,
-        parts: Vec<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        strips: Option<Vec<String>>,
+        #[serde(default)]
+        rows: Vec<usize>,
+        #[serde(default)]
+        effects: Vec<u8>,
     },
     /// Bring back what was on the mixer before.
     Undo { epoch: u64, review: u64 },

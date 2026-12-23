@@ -307,6 +307,16 @@ impl OfflineDesk {
 
     /// What a slot holds, with every value of its effect.
     pub fn effect(&self, slot: u8) -> anyhow::Result<OfflineEffect> {
+        let mut held = self.known_effect(slot)?;
+        let caps = self.slot_effects(slot).find(|caps| caps.id == held.fx_type);
+        for param in caps.into_iter().flat_map(|caps| &caps.params) {
+            held.params.entry(param.id.clone()).or_insert(param.default);
+        }
+        Ok(held)
+    }
+
+    /// The same without the values that nobody took or set.
+    pub fn known_effect(&self, slot: u8) -> anyhow::Result<OfflineEffect> {
         anyhow::ensure!(
             (1..=self.plan.fx_slot_count()).contains(&usize::from(slot)),
             "This mixer does not have effect {slot}"
@@ -330,9 +340,6 @@ impl OfflineDesk {
                 held.params
                     .extend(values.map(|(id, value)| (id.clone(), *value)));
             }
-        }
-        for param in &caps.params {
-            held.params.entry(param.id.clone()).or_insert(param.default);
         }
         Ok(held)
     }
@@ -550,6 +557,7 @@ impl_dyn_driver!(OfflineDesk {
     fn param_read_only(&self, param: &str) -> bool { self.plan.param_read_only(param) }
     fn extra_param_families(&self, id: &str) -> &'static [&'static str] { self.plan.extra_param_families(id) }
     fn extra_param_strips(&self, id: &str) -> Vec<StripId> { self.plan.extra_param_strips(id) }
+    fn input_params(&self) -> &'static [&'static str] { self.plan.input_params() }
     fn param_applicable_strips(&self, param: &str) -> Option<Vec<u16>> { self.plan.param_applicable_strips(param) }
     fn param_applies(&self, def: &ParamDef, family: &StripFamily) -> bool { self.plan.param_applies(def, family) }
     fn param_applies_at(&self, def: &ParamDef, family: &StripFamily, strip: StripId) -> bool {

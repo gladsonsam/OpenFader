@@ -12,6 +12,7 @@ use scene_recall::{Protected, RecallProgress, SceneRecallAccess};
 
 const CHANGED: &str = "The mixer changed since the comparison. Compare again";
 const MOVED: &str = "Changed on the mixer in the meantime";
+const SILENT: &str = "The mixer did not answer";
 const BUSY: &str = "The mixer is busy with another change. Try again in a moment";
 /// How long a mixer may take to show a value it was sent.
 const ARRIVES: [Duration; 4] = [
@@ -37,6 +38,10 @@ struct Row {
     key: String,
     param: &'static str,
     part: &'static str,
+    /// The mixes that a send goes to.
+    into: Vec<String>,
+    /// The rows that decide what this one means.
+    needs: Vec<usize>,
     from: ParamValue,
     to: ParamValue,
 }
@@ -160,10 +165,52 @@ fn arrived(
 
 fn why(error: &anyhow::Error) -> String {
     if is_timeout_error(error) {
-        "The mixer did not answer".into()
+        SILENT.into()
     } else {
         error.to_string()
     }
+}
+
+/// For each row the ones that decide what it means, and what decides about
+/// those. Without them on the mixer the value would be another one.
+fn needs_of(drv: &dyn DynDriver, rows: &[Row]) -> Vec<Vec<usize>> {
+    let mut deciding = HashMap::new();
+    rows.iter()
+        .map(|row| {
+            let mut found = vec![row.id];
+            let mut next = 0;
+            while let Some(&id) = found.get(next) {
+                let ids = deciding
+                    .entry(rows[id].param)
+                    .or_insert_with(|| deciding_params(drv, rows[id].param));
+                next += 1;
+                if ids.is_empty() {
+                    continue;
+                }
+                for other in rows {
+                    if other.strip == row.strip
+                        && ids.contains(other.param)
+                        && !found.contains(&other.id)
+                    {
+                        found.push(other.id);
+                    }
+                }
+            }
+            found.remove(0);
+            found.sort_unstable();
+            found
+        })
+        .collect()
+}
+
+/// The values that turn a whole effect on and off, by its type.
+type Switches = HashMap<String, Vec<String>>;
+
+/// Whether an effect is heard, by the switches it has of its own.
+fn heard(effect: &OfflineEffect, switches: &Switches) -> bool {
+    let own = switches.get(&effect.fx_type).into_iter().flatten();
+    let mut known = own.filter_map(|id| effect.params.get(id));
+    known.clone().next().is_none() || known.any(|value| *value >= 0.5)
 }
 
 impl Engine {
@@ -179,6 +226,8 @@ impl Engine {
             self.hydrating.load(Ordering::Acquire) == 0,
             "The mixer is still being read. Try again in a moment"
         );
+        // The settings of a strip that nobody opened may still come, and one
+        // that got lost waits for its next turn. Both are asked for here.
         Ok((driver, drv))
     }
 
@@ -196,8 +245,19 @@ impl Engine {
         if let Some(value) = cached.then(known).flatten() {
             return Ok(value);
         }
-        ensure!(self.session_live(driver, epoch), CHANGED);
-        self.read_param(driver, StripId(strip), id).await
+        let drv = self.drv(driver);
+        let mut again = true;
+        loop {
+            ensure!(self.session_live(driver, epoch), CHANGED);
+            match drv.get_param(StripId(strip), id).await {
+                Ok(value) => {
+                    self.note_read_ok(driver, strip, id);
+                    return Ok(value);
+                }
+                Err(error) if again && is_timeout_error(&error) => again = false,
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     /// Read settings side by side, without holding up the mixer.
@@ -222,8 +282,20 @@ impl Engine {
         Ok(read)
     }
 
-    /// The effect of a slot in the names an offline desk uses.
     async fn live_effect(
+        &self,
+        drv: &dyn DynDriver,
+        desk: &OfflineDesk,
+        slot: u8,
+    ) -> anyhow::Result<OfflineEffect> {
+        match self.read_effect(drv, desk, slot).await {
+            Err(error) if is_timeout_error(&error) => self.read_effect(drv, desk, slot).await,
+            read => read,
+        }
+    }
+
+    /// The effect of a slot in the names an offline desk uses.
+    async fn read_effect(
         &self,
         drv: &dyn DynDriver,
         desk: &OfflineDesk,
@@ -342,7 +414,7 @@ impl Engine {
         let desk = OfflineDesk::new(model.clone(), plan, work.clone()).await?;
 
         // A setting means what the ones that decide about it say, so those
-        // go with it where they can.
+        // are compared too, but never with a start value.
         let live_caps = self.driver_capabilities(&driver);
         let offline_caps = desk.capabilities();
         let mut deciding = HashMap::<String, HashSet<&'static str>>::new();
@@ -354,11 +426,10 @@ impl Engine {
                 if !offline_caps.contains(&decides) || drv.param_read_only(decides) {
                     continue;
                 }
-                if let Ok(value) = desk.get_param(StripId(strip), decides).await {
-                    wanted
-                        .params
-                        .entry((strip, decides.to_string()))
-                        .or_insert(value);
+                let key = (strip, decides.to_string());
+                let known = work.edited.params.get(&key);
+                if let Some(value) = known.or(work.taken.params.get(&key)) {
+                    wanted.params.entry(key).or_insert(value.clone());
                 }
             }
         }
@@ -411,6 +482,7 @@ impl Engine {
 
         let mut rows = Vec::new();
         let mut same = 0;
+        let mut mixes = HashMap::<&'static str, Option<Vec<String>>>::new();
         for (strip, index, key, id, kind, value) in plan_rows {
             let Some(Ok(now)) = read.get(&(index, id)) else {
                 lacks.entry("unread".into()).or_default().insert(key);
@@ -428,7 +500,9 @@ impl Engine {
                 let live = read
                     .get(&(index, id))
                     .and_then(|read| number(read.as_ref().ok()?));
-                there.extend(goes.or(live).map(|value| (id, value)));
+                // One that was not read does not go.
+                let then = live.map(|live| goes.unwrap_or(live));
+                there.extend(then.map(|value| (id, value)));
             }
             let meant = meanings(drv.as_ref(), id, &|id| here.get(id).copied());
             if meant != meanings(drv.as_ref(), id, &|id| there.get(id).copied()) {
@@ -439,12 +513,29 @@ impl Engine {
                 same += 1;
                 continue;
             }
+            let part = part_of(drv.as_ref(), kind, id);
+            if part == "sends" && !mixes.contains_key(id) {
+                let members = self.send_master_members(&driver, id).await.ok();
+                let keys = members.map(|members| {
+                    members
+                        .into_iter()
+                        .filter_map(|mix| openfader_core::strip_key_for_index(&to, mix.0.into()))
+                        .collect()
+                });
+                mixes.insert(id, keys);
+            }
+            let Some(into) = mixes.get(id).cloned().unwrap_or_else(|| Some(Vec::new())) else {
+                lacks.entry("unread".into()).or_default().insert(key);
+                continue;
+            };
             rows.push(Row {
                 id: 0,
                 strip: index,
                 key,
                 param: id,
-                part: part_of(drv.as_ref(), kind, id),
+                part,
+                into,
+                needs: Vec::new(),
                 from: now.clone(),
                 to: value,
             });
@@ -455,7 +546,13 @@ impl Engine {
         for (id, row) in rows.iter_mut().enumerate() {
             row.id = id;
         }
+        let needs = needs_of(drv.as_ref(), &rows);
+        for (row, needs) in rows.iter_mut().zip(needs) {
+            row.needs = needs;
+        }
 
+        let caps = drv.fx_type_caps().into_iter();
+        let switches: Switches = caps.map(|caps| (caps.id, caps.switches)).collect();
         let mut effects = Vec::new();
         let mut slots: HashSet<u8> = work.edited.effects.keys().copied().collect();
         if whole {
@@ -478,12 +575,30 @@ impl Engine {
                     .insert(slot.to_string());
                 continue;
             };
-            let mut to = desk.effect(slot)?;
-            if to.fx_type == now.fx_type && !whole {
-                // The same effect: only what was changed at home.
-                let edited = work.edited.effects.get(&slot);
+            let mut to = desk.known_effect(slot)?;
+            let edited = work.edited.effects.get(&slot);
+            let edited = edited.filter(|effect| effect.fx_type == to.fx_type);
+            let changed = edited
+                .map(|effect| effect.params.clone())
+                .unwrap_or_default();
+            // One that is off on the mixer stays off, unless its switch itself
+            // was changed at home.
+            let was_heard = heard(&now, &switches);
+            let same_type = to.fx_type == now.fx_type;
+            for id in switches.get(&to.fx_type).into_iter().flatten() {
+                if changed.contains_key(id) {
+                    continue;
+                }
+                let held = now.params.get(id).filter(|_| same_type);
+                let off = (!same_type && !was_heard).then_some(&0.);
+                if let Some(value) = held.or(off) {
+                    to.params.insert(id.clone(), *value);
+                }
+            }
+            if same_type {
+                // The same effect: only what was changed at home, or taken.
                 let mut params = now.params.clone();
-                params.extend(edited.into_iter().flat_map(|effect| effect.params.clone()));
+                params.extend(if whole { to.params } else { changed });
                 to.params = params;
             }
             if same_effect(&now, &to) {
@@ -511,7 +626,8 @@ impl Engine {
             .iter()
             .map(|row| {
                 json!({
-                    "part": row.part, "ch": row.strip, "key": row.key, "param": row.param,
+                    "id": row.id, "part": row.part, "ch": row.strip, "key": row.key,
+                    "param": row.param, "into": row.into, "needs": row.needs,
                     "from": param_value_json(&row.from), "to": param_value_json(&row.to),
                 })
             })
@@ -532,9 +648,12 @@ impl Engine {
                                 .is_none_or(|now| !same_position(*now, **value))
                     })
                     .count();
+                let on = heard(&row.to, &switches);
+                let switched = on != heard(&row.from, &switches);
                 json!({
                     "slot": row.slot, "from": label(row.slot, &row.from.fx_type),
                     "to": label(row.slot, &row.to.fx_type), "values": changed,
+                    "on": switched.then_some(on),
                 })
             })
             .collect();
@@ -571,8 +690,7 @@ impl Engine {
         ask: &Ask<'_>,
         epoch: u64,
         review: u64,
-        parts: &[String],
-        strips: Option<&[String]>,
+        (rows, slots): (&[usize], &[u8]),
         out: &mut Vec<Event>,
     ) -> anyhow::Result<Value> {
         self.policy_of(ask.writer).allow_recall()?;
@@ -581,19 +699,32 @@ impl Engine {
         let reviewed = reviewed
             .filter(|held| held.id == review && held.epoch == epoch && held.driver == driver)
             .ok_or_else(|| anyhow::anyhow!(CHANGED))?;
-        let wants = |part: &str| parts.iter().any(|wanted| wanted == part);
-        let here = |key: &String| strips.is_none_or(|strips| strips.contains(key));
-        let chosen = |row: &&Row| wants(row.part) && here(&row.key);
-        let mut rows: Vec<Row> = reviewed.rows.iter().filter(chosen).cloned().collect();
-        self.add_deciding(&driver, &reviewed.rows, &mut rows);
-        let effects = match wants("effects") {
-            true => reviewed.effects.clone(),
-            false => Vec::new(),
-        };
+        let chosen: HashSet<_> = rows.iter().copied().collect();
+        let slots: HashSet<_> = slots.iter().copied().collect();
+        let rows = reviewed.rows.iter().filter(|row| chosen.contains(&row.id));
+        let rows: Vec<_> = rows.cloned().collect();
+        let effects = reviewed.effects.iter();
+        let effects = effects.filter(|row| slots.contains(&row.slot));
+        let effects: Vec<_> = effects.cloned().collect();
+        ensure!(
+            rows.len() == chosen.len() && effects.len() == slots.len(),
+            CHANGED
+        );
         ensure!(
             !rows.is_empty() || !effects.is_empty(),
             "Nothing was chosen"
         );
+        // Nothing goes along that was not asked for.
+        for row in &rows {
+            let missing = row.needs.iter().find(|id| !chosen.contains(*id));
+            ensure!(
+                missing.is_none(),
+                "{} of {} needs {} too",
+                row.param,
+                row.key,
+                missing.map_or("", |id| reviewed.rows[*id].param)
+            );
+        }
         let (mut result, done) = self
             .write_reviewed(ask, epoch, &driver, (rows, effects), true, out)
             .await?;
@@ -612,30 +743,6 @@ impl Engine {
         result["undo"] = json!(undoes);
         result["review"] = json!(review);
         Ok(result)
-    }
-
-    /// A chosen setting needs the ones that decide about it, also where they
-    /// belong to a part that was left out.
-    fn add_deciding(&self, driver: &str, all: &[Row], rows: &mut Vec<Row>) {
-        let drv = self.drv(driver);
-        let mut have: HashSet<usize> = rows.iter().map(|row| row.id).collect();
-        let mut next = 0;
-        while next < rows.len() {
-            let (strip, ids) = (
-                rows[next].strip,
-                deciding_params(drv.as_ref(), rows[next].param),
-            );
-            for row in all
-                .iter()
-                .filter(|row| row.strip == strip && ids.contains(row.param))
-            {
-                if have.insert(row.id) {
-                    rows.push(row.clone());
-                }
-            }
-            next += 1;
-        }
-        rows.sort_by_key(|row| row.id);
     }
 
     pub(super) async fn undo_prepared(
@@ -887,6 +994,7 @@ impl Engine {
         let registry = self.registry(driver);
         let mut done = Done::default();
         let mut waiting = rows;
+        let mut unread = HashSet::new();
         for pause in ARRIVES {
             if waiting.is_empty() {
                 break;
@@ -897,8 +1005,10 @@ impl Engine {
             let now = self.read_settings(driver, epoch, places, false).await?;
             waiting.retain(|row| {
                 let Ok(read) = &now[&(row.strip, row.param)] else {
+                    unread.insert(row.id);
                     return true;
                 };
+                unread.remove(&row.id);
                 self.apply_received(row.strip, row.param, read, Instant::now(), Some(started));
                 let near = || {
                     let (before, read) = (number(&row.from)?, number(read)?);
@@ -925,7 +1035,7 @@ impl Engine {
             .map(|row| {
                 let refused = open.rows.iter().find(|(open, _)| open.id == row.id);
                 let reason = refused.map(|(_, reason)| reason.as_str()).or(stopped);
-                row.missing(reason)
+                row.missing(reason.or(unread.contains(&row.id).then_some(SILENT)))
             })
             .collect();
         for row in effects {
@@ -1073,12 +1183,25 @@ async fn recall_of(
             false => vec!["fx".to_string()],
         }),
     };
+    // These mixers have no on or bypass for a slot, only a switch among the
+    // values of some effects and the inserts of the strips. What does not
+    // differ is not sent, so both stay as they are on the mixer.
+    let differs = |row: &EffectRow, id: &str, value: f32| {
+        let held = row.from.params.get(id);
+        row.from.fx_type != row.to.fx_type || held.is_none_or(|held| !same_position(*held, value))
+    };
     let fx = effects.iter().map(|row| StoredFx {
         slot: row.slot,
         fx_type: row.to.fx_type.clone(),
         on: true,
         bypass: false,
-        params: row.to.params.clone(),
+        params: row
+            .to
+            .params
+            .iter()
+            .filter(|(id, value)| differs(row, id, **value))
+            .map(|(id, value)| (id.clone(), *value))
+            .collect(),
         insert: None,
     });
     let scene = StoredScene {

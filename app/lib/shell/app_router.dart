@@ -3049,7 +3049,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onSteps: _mixer.midi.release,
         onOpenSceneFile: _openSceneFile,
         onPreparedShows: store.canPrepareMixer
-            ? () => unawaited(showPreparedTransfer(context, store))
+            ? () => unawaited(showPreparedTransfer(context, store,
+                protected: () => _scenes.protectable))
             : null,
       ),
       AppTab.fx => U4FxPage(
