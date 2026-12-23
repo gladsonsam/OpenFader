@@ -30,7 +30,7 @@ impl RemoteAccess {
 
     // Existence alone selects read-only, so a failed or partial file write
     // cannot accidentally upgrade a new client on startup.
-    fn set_default(&self, state: &mut State, read_only: bool) -> anyhow::Result<()> {
+    pub(super) fn set_default(&self, state: &mut State, read_only: bool) -> anyhow::Result<()> {
         if state.read_only_default == read_only {
             return Ok(());
         }
@@ -118,29 +118,9 @@ impl RemoteAccess {
         }})
     }
 
-    pub(crate) fn update_access(&self, engine: &Engine, body: &Value) -> anyhow::Result<()> {
-        let mut state = self.state.lock().unwrap();
-        anyhow::ensure!(
-            body["revision"].as_u64() == Some(state.access_revision),
-            "Client access changed. Reopen the editor."
-        );
-        let role = body["role"].as_str().unwrap_or("");
-        if body["scope"] == "default" {
-            anyhow::ensure!(
-                body["confirmed"] == true
-                    && matches!(role, "full" | "read_only")
-                    && body.get("client_id").is_none(),
-                "Confirm access for new clients."
-            );
-            return self.set_default(&mut state, role == "read_only");
-        }
-        anyhow::ensure!(body["scope"] == "client", "Invalid client scope.");
-        let id = body["client_id"].as_str().unwrap_or("");
-        anyhow::ensure!(
-            state.clients.contains_key(id),
-            "Client no longer authorized."
-        );
-        let grant = match role {
+    /// The role asked for in [body], checked against the present mixer.
+    pub(crate) fn requested_grant(engine: &Engine, body: &Value) -> anyhow::Result<HostGrant> {
+        Ok(match body["role"].as_str().unwrap_or("") {
             "full" if body["confirmed"] == true => HostGrant::full(),
             "read_only" => HostGrant::read_only(),
             "musician" => {
@@ -168,7 +148,32 @@ impl RemoteAccess {
                 engine.personal_grant(driver, epoch, strips, main_faders)?
             }
             _ => anyhow::bail!("Invalid or unconfirmed client role."),
-        };
+        })
+    }
+
+    pub(crate) fn update_access(&self, engine: &Engine, body: &Value) -> anyhow::Result<()> {
+        let mut state = self.state.lock().unwrap();
+        anyhow::ensure!(
+            body["revision"].as_u64() == Some(state.access_revision),
+            "Client access changed. Reopen the editor."
+        );
+        let role = body["role"].as_str().unwrap_or("");
+        if body["scope"] == "default" {
+            anyhow::ensure!(
+                body["confirmed"] == true
+                    && matches!(role, "full" | "read_only")
+                    && body.get("client_id").is_none(),
+                "Confirm access for new clients."
+            );
+            return self.set_default(&mut state, role == "read_only");
+        }
+        anyhow::ensure!(body["scope"] == "client", "Invalid client scope.");
+        let id = body["client_id"].as_str().unwrap_or("");
+        anyhow::ensure!(
+            state.clients.contains_key(id),
+            "Client no longer authorized."
+        );
+        let grant = Self::requested_grant(engine, body)?;
         if !grant.is_full() && !state.read_only_default {
             anyhow::ensure!(
                 body["protect_new"] == true,

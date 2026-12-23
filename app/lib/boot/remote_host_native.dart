@@ -31,6 +31,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   final String clientId;
   @override
   String get publicSessionCode => remoteClientCode(clientId);
+  String get fingerprint => _fingerprint;
   String? _token;
   WebSocket? _socket;
   Future<void>? _connecting;
@@ -140,10 +141,49 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         result['client_id'] as String, result['token'] as String);
   }
 
+  /// Uses the one-time secret of a join code at the first of the [endpoints]
+  /// that answers. It is sent only to the host with this [fingerprint]. A
+  /// [StateError] is a refusal.
+  static Future<RemoteHost> join(
+    List<Uri> endpoints, {
+    required String fingerprint,
+    required String secret,
+  }) async {
+    var other = false;
+    Object? failure;
+    for (final endpoint in endpoints) {
+      try {
+        final result = await _request(
+          endpoint,
+          fingerprint,
+          '/pair',
+          body: {'secret': secret},
+          refused: 'This code was used or has ended. Scan a new one.',
+        );
+        if (result case {
+          'client_id': final String id,
+          'token': final String token,
+        } when id.isNotEmpty && token.isNotEmpty) {
+          return RemoteHost._(endpoint, fingerprint, id, token);
+        }
+        throw const FormatException('Invalid server authentication response');
+      } on TlsException {
+        other = true;
+      } on StateError {
+        rethrow;
+      } catch (error) {
+        failure = error;
+      }
+    }
+    if (other) throw StateError('This is another computer. Not joined.');
+    throw failure ?? StateError('This code has no address.');
+  }
+
   static Future<Map<String, dynamic>> _request(
       Uri endpoint, String fingerprint, String path,
       {String? token,
       Map<String, dynamic>? body,
+      String? refused,
       Duration timeout = const Duration(seconds: 4)}) async {
     final client = _client(endpoint, fingerprint);
     try {
@@ -168,7 +208,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       final response = await req.close().timeout(timeout);
       final text = await utf8.decoder.bind(response).join().timeout(ioTimeout);
       if (response.statusCode == 401 || response.statusCode == 403) {
-        throw StateError(
+        throw StateError(refused ??
             'Server password incorrect, or access denied (HTTP ${response.statusCode})');
       }
       if (response.statusCode == 429) {

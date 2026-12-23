@@ -33,6 +33,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   final String clientId;
   @override
   String get publicSessionCode => remoteClientCode(clientId);
+  String get fingerprint => '';
   WebSocketChannel? _socket;
   Future<void>? _connecting;
   bool _disposed = false;
@@ -72,6 +73,12 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     }
     return RemoteHost._(server.endpoint, id);
   }
+
+  static Future<RemoteHost> join(
+    List<Uri> endpoints, {
+    required String fingerprint,
+    required String secret,
+  }) => throw UnsupportedError('Open the code on the device itself.');
 
   static Future<Map<String, dynamic>> _request(Uri endpoint, String path,
       {Map<String, dynamic>? body,

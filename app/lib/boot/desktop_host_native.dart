@@ -7,6 +7,9 @@ import '../engine.dart';
 import '../ffi_engine_native.dart';
 import 'host_transport.dart';
 
+/// How other devices know this computer.
+String get hostComputerName => Platform.localHostname;
+
 /// Connects the desktop UI to the independently running local host.
 class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngine, LocalMidiEngine {
   DesktopHost._(this.endpoint, this.token, this.instanceId);

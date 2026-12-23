@@ -112,11 +112,15 @@ pub struct ClientCredential {
 struct Pending {
     secret: String,
     expires: Instant,
+    /// The role chosen for it. `None` is the default of new clients.
+    grant: Option<openfader_engine::engine::HostGrant>,
 }
 #[derive(Default)]
 struct State {
     enabled: bool,
     pending: Option<Pending>,
+    /// How many clients joined with a one-time secret.
+    paired: u64,
     clients: HashMap<String, Client>,
     password: Option<Password>,
     next_login: Option<Instant>,
@@ -361,6 +365,13 @@ impl RemoteAccess {
     }
     /// Replaces the pending secret. Zero duration is rejected.
     pub fn begin_pairing(&self, lifetime: Duration) -> anyhow::Result<String> {
+        self.begin_pairing_as(lifetime, None)
+    }
+    pub(crate) fn begin_pairing_as(
+        &self,
+        lifetime: Duration,
+        grant: Option<openfader_engine::engine::HostGrant>,
+    ) -> anyhow::Result<String> {
         let mut state = self.state.lock().unwrap();
         anyhow::ensure!(state.enabled, "remote access disabled");
         anyhow::ensure!(!lifetime.is_zero(), "pairing lifetime must be positive");
@@ -371,8 +382,15 @@ impl RemoteAccess {
         state.pending = Some(Pending {
             secret: secret.clone(),
             expires,
+            grant,
         });
         Ok(secret)
+    }
+    pub(crate) fn end_pairing(&self) {
+        self.state.lock().unwrap().pending = None;
+    }
+    pub(crate) fn paired(&self) -> u64 {
+        self.state.lock().unwrap().paired
     }
     /// A successful exchange consumes the secret atomically.
     pub fn exchange(&self, secret: &str) -> anyhow::Result<ClientCredential> {
@@ -385,9 +403,18 @@ impl RemoteAccess {
         anyhow::ensure!(valid, "invalid or expired pairing secret");
         let client_id = random_hex(16)?;
         let bearer_token = random_hex(32)?;
-        state.pending = None;
+        let grant = match state.pending.take().and_then(|p| p.grant) {
+            Some(grant) => {
+                // Otherwise signing in again would give more than the code did.
+                if !grant.is_full() {
+                    self.set_default(&mut state, true)?;
+                }
+                grant
+            }
+            None => state.initial_grant(),
+        };
         let (active, _) = tokio::sync::watch::channel(true);
-        let grant = state.initial_grant();
+        state.paired += 1;
         state.access_revision += 1;
         state.clients.insert(
             client_id.clone(),
