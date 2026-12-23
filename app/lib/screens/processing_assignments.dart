@@ -442,7 +442,7 @@ class _AutomixWeight extends StatelessWidget {
         live > native.last ||
         (metadata?['numeric_display'] != null && display == null) ||
         (metadata?['step'] != null && step == null)) {
-      return const _InputReadout(label: 'Weight', value: '–');
+      return const ConsoleReadoutRow(label: 'Weight', value: '–');
     }
 
     final captured = _automixContext(store, leaf);

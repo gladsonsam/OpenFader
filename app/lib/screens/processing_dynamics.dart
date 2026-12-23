@@ -168,7 +168,7 @@ class _DynTab extends StatelessWidget {
 
     Widget controlNow(_KnobDef k) {
       if (awaiting(k.prop)) {
-        return _InputReadout(
+        return ConsoleReadoutRow(
             label: k.label,
             value: store.localAccessMessage('${kind.name}_${k.prop}') ??
                 '–');
@@ -400,7 +400,7 @@ class _AdvancedDynamics extends StatelessWidget {
       final metadata = store.paramMetadata(leaf);
       if (store.paramApplies(leaf) && metadata?['hidden'] != true &&
           _requiresLinkedEdit(metadata)) {
-        controls.add(_InputReadout(
+        controls.add(ConsoleReadoutRow(
             label: label, value: store.localAccessMessage(leaf) ?? '–'));
       }
     }
