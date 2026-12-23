@@ -23,17 +23,11 @@ fn revision_of(src: i32, tap: i32, invert: i32) -> u64 {
     hash
 }
 
-/// Recently verified route states, keyed by `(generation, plane id)`. The
-/// sync engine contract (`output_route`) cannot do network I/O: the shell
-/// cadence fingerprint polls every output destination on every tick, so a
-/// blocking read there would stall the mixer surface. Async plane reads
-/// and writes refresh this cache; sync readers only ever see
-/// independently-read values younger than the TTL, with the session
-/// generation rechecked on every hit. Anything older or from a previous
-/// session honestly reports unavailable (never a guess, never an
-/// own-write echo: entries are stored only after independent readback).
-/// Raw `(src, tap, invert)` triples ride alongside so guarded tap writes
-/// can compare integers, not labels.
+/// A route that was read, by connection and destination. The shell looks at
+/// every destination on each tick and cannot wait for the network, so it reads
+/// from here. Only a reading of the mixer gets in, never our own write, and it
+/// counts for a few seconds. The numbers of the mixer stay beside the labels,
+/// because a write compares numbers.
 pub(super) struct CachedRoute {
     pub(super) state: RouteState,
     pub(super) signature: u64,
@@ -89,18 +83,9 @@ pub(crate) fn retire_console_proof(generation: u64) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Independently observed extra-control values (`invert`, `delay_on`,
-/// `delay_time`) behind `/outputs/*` destinations, keyed by
-/// `(generation, destination id, control id)`. Same freshness contract
-/// as the route cache: sync descriptor readers only ever see
-/// independently-read values younger than the TTL on the live session,
-/// with the session generation rechecked on every hit. Stored only
-/// after independent readback, never as an own-write echo. Each
-/// control carries its own monotonic observed revision: any observed
-/// value change (including a desk-side or guarded delay write) bumps
-/// only that control's revision and invalidates stale expected values
-/// for exactly that control — delay changes never ride the
-/// source/tap guard and source/tap moves never validate a delay write.
+/// Invert or delay of an output that was read, under the same rules as a route.
+/// Each setting counts its own changes, so moving a delay does not void a change
+/// of the source, nor the other way round.
 pub(super) struct CachedOutputControl {
     pub(super) value: f32,
     pub(super) revision: u64,
@@ -174,9 +159,6 @@ pub(crate) fn invalidate_output_controls(generation: u64, id: &str) {
 }
 
 fn next_counter(counter: &std::sync::atomic::AtomicU64) -> anyhow::Result<u64> {
-    // `compare_exchange` loop: `fetch_update` fits but reads less
-    // obviously under the workspace's deprecation lint, and the retry
-    // budget here is one increment per session or revision.
     let mut current = counter.load(std::sync::atomic::Ordering::Relaxed);
     loop {
         let next = current
@@ -287,13 +269,9 @@ pub(crate) fn cached_route_raws(
     fresh_route(session_ptr, id, |hit| (hit.src, hit.tap, hit.invert))
 }
 
-/// Push-plane entry: record or invalidate one desk-originated route leaf.
-/// Bank/user/mode/FX leaves carry the whole state, so a well-formed int is
-/// recorded directly; output leaves only
-/// invalidate their destination (the maintenance task re-reads the full
-/// independent triple, plus the extra-control leaves). Malformed leaves
-/// invalidate too — never stored. Stale generations are ignored, never
-/// stored.
+/// The console changed a route. It is read again rather than taken from the
+/// message, which may be older than our latest write. An output keeps its route
+/// if the message says nothing new, and a delay casts doubt on the delay alone.
 pub(crate) fn note_route_push(
     msg: &rosc::OscMessage,
     generation: u64,

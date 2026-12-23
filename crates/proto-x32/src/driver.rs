@@ -125,16 +125,9 @@ pub fn send_level_agrees(param: &str, read: &ParamValue, written: &ParamValue) -
     (send.2 == "level").then(|| readback_agrees(written, read, &WireKind::LevelDb))
 }
 
-/// Engineering-unit agreement against the nearest documented desk
-/// quantum. Exact for bool/text/int/enum leaves (enum indices compare
-/// exactly; the encode side already rounds FX enums, mapping enums
-/// require exact indices). Quantized float leaves compare in the wire
-/// domain: an exact echo (emulator or already-on-quantum write) within
-/// float roundoff, or a readback on the documented grid within half a
-/// wire step of the request (desk rounded to the nearest quantum).
-/// Anything else — including a refused write still sitting at its old
-/// value — is a mismatch, never a confirm. Unknown `linf`/`logf`
-/// quanta never guess: only an exact echo passes.
+/// Whether the mixer has what was written. Switches, texts and choices must be
+/// the same. A number may be rounded to the nearest step, as far as the steps of
+/// this setting are known.
 pub(crate) fn readback_agrees(written: &ParamValue, read: &ParamValue, kind: &WireKind) -> bool {
     use crate::codec;
     match (written, read) {

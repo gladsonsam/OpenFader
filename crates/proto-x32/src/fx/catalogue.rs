@@ -1,27 +1,10 @@
-//! X32 FX effect catalogue: 61 documented algorithms with per-parameter
-//! metadata (protocol reference v4.09-02, Effects Parameters pp88-118; enum appendix
-//! p166 for the slot domain tables, which live in `super::FX_TYPES_1_4` /
-//! `FX_TYPES_5_8` and are preserved verbatim).
+//! The 61 effects and their parameters (protocol reference v4.09-02, Effects
+//! Parameters pp88-118). Which slot takes which effect is in `super`.
 //!
-//! Wire types come from the doc's own `Parameters` column (`f` = normalized
-//! float `0..1`, `i` = OSC int enum/switch). Ranges and option lists are the
-//! doc's `Type & Range` column; `linf`/`logf` select the documented fader
-//! law. Units are absent from the doc, so none are advertised. Effect full
-//! names are the appendix preset names.
-//!
-//! Known doc gaps, transcribed honestly rather than filled in: RPLT/ROOM
-//! par 15+16 both read "Echo Feed L", CHAM par 15+16 both read
-//! "Reflection Gain L", LEC/LEC2 repeat the "Gain" label, and FAC1M/FAC2
-//! par 08 is an int with no documented label (placeholder "Par 08").
-//! Canonical id for the wave designer is WAVD (both type tables); the
-//! parameter page heads it WAV. TEQ's appendix name has a doc typo
-//! ("Strereo"); the catalogue uses "Stereo TrueEQ".
-//!
-//! Independent-emulator conflicts (kept as evidence, never patched around):
-//! the old emulator swaps 16 type-table entries (GEQ/TEQ2 etc., see
-//! `fx_type_index` docs) and models ENH2 with 18 params (extra Spread A/B)
-//! and PIT2 with 12 (no Hi Cut) where the doc lists 16 and 13 consecutive
-//! rows. Catalogue counts follow the doc rows.
+//! Labels, ranges and lists are those of the document, which gives no units.
+//! Where it has a gap, so has this table: two parameters of RPLT, ROOM and CHAM
+//! share a label, and parameter 08 of FAC1M and FAC2 has none. The wave designer
+//! is WAVD, as in the lists of types.
 
 /// Documented fader law / wire kind of one FX parameter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

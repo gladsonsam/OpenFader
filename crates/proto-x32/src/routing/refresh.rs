@@ -174,12 +174,8 @@ impl UnansweredRoutes {
     }
 }
 
-/// Independently re-read the extra-control leaves behind one
-/// `/outputs/*` destination id and refresh the per-control cache.
-/// Non-output destinations are a no-op. Per-leaf honesty: a failed
-/// leaf drops only its own control row (via the missing cache entry),
-/// never the route triple and never a sibling control. `rec` has no
-/// documented invert leaf and is never probed for that control.
+/// Read invert and delay of an output. A setting that does not answer loses only
+/// its own row. Recorder outputs have neither, so they are not asked.
 pub(crate) async fn refresh_output_controls_on(
     session: &std::sync::Arc<openfader_transport::OscSession>,
     generation: u64,
@@ -194,8 +190,7 @@ pub(crate) async fn refresh_output_controls_on(
         generation_for_session(session)? == generation,
         "x32: output session changed during control refresh"
     );
-    // The recorder plane has source/tap only. Never probe or advertise
-    // an undocumented leaf even if an emulator happens to answer it.
+    // Recorder outputs have neither invert nor delay.
     if *plane == "rec" {
         return Ok(());
     }

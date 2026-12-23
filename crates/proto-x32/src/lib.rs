@@ -1,11 +1,6 @@
-//! Behringer X32 / Midas M32 family provider. OSC control on UDP 10023.
+//! Behringer X32 and Midas M32. OSC over UDP port 10023.
 //!
-//! Unconfirmed writes are not reported as readback.
-//!
-//! Layout mirrors `proto-wing`: this file owns the session struct,
-//! `addrs` the topology + wire roots, `codec` the engineering-unit
-//! conversions, `mapping` the param plane, `lifecycle` the session +
-//! identity validation, and the remaining modules one domain each.
+//! A setting counts as written only after it was read back.
 pub mod addrs;
 mod codec;
 pub mod console_controls;

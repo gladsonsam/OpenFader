@@ -1,46 +1,14 @@
-//! X32/M32 routing and output patching (protocol reference v4.09-02).
+//! Routing and output patching of X32 and M32 (protocol reference v4.09-02).
 //!
-//! Three independent layers, all provider-owned:
+//! 1. Source of a channel: `/ch/NN/config/source` and `/auxin/NN/config/source`.
+//!    FX returns have none. Which preamp it means is in `crate::preamp`.
+//! 2. Banks of eight or four: `/config/routing/*`, with one switch between
+//!    recording and playback.
+//! 3. Single outputs: `/outputs/<plane>/NN/src|pos|invert`, and a delay on the
+//!    main outputs. Recorder outputs have no invert.
+//! 4. User routing: `/config/userrout/*`, with later firmware only.
 //!
-//! 1. **Input source selection** — `/ch/NN/config/source` and
-//!    `/auxin/NN/config/source`, wire int `0..64`
-//!    (`OFF`, `In01..32`, `Aux 1..6`, `USB L`, `USB R`, `Fx 1L..4R`,
-//!    `Bus 01..16`). FX returns carry no source leaf. A source write
-//!    re-resolves the shared headamp (see `crate::preamp`) and the push
-//!    plane already invalidates displayed preamp values on
-//!    `/config/source` traffic.
-//! 2. **Routing banks** — `/config/routing/IN|PLAY/AUX` (input/aux bank
-//!    feeds), `/config/routing/AES50A|AES50B|CARD` (digital port feeds),
-//!    `/config/routing/OUT` (physical output bank feeds) and the
-//!    `/config/routing/routswitch` REC/PLAY selector. Option tables below
-//!    follow the protocol document exactly; the independent emulator only
-//!    implements the pre-UIN subset (20 IN / 26 AES / 26 OUT options), so
-//!    indices above the emulator envelope are document-defined and flagged
-//!    as emulator-unconfirmed in the coverage report.
-//! 3. **Output patch** — `/outputs/main|aux|p16|aes|rec/NN/src|pos|invert`
-//!    plus `delay/on|time` on `main` only. Source wire int `0..76`
-//!    (`OFF`, `Main L`, `Main R`, `M/C`, `MixBus 01..16`, `Matrix 1..6`,
-//!    direct outs, `Monitor L/R`, `Talkback`); tap wire enum `0..8`
-//!    (`crate::addrs::OUT_POSITIONS`). There is no documented `card` or
-//!    `user` *output* plane: card/user routing lives in layer 2 and
-//!    `/config/userrout/*`.
-//!
-//! Emulator checks (
-//! fresh state, 127.0.0.4, this slice): fresh reads succeed on all 161
-//! advertised output/bank/user/FX destinations; guarded writes round-trip
-//! with fresh readback for `outputs/aux/01` (`src`, `pos` 0->1->0,
-//! `invert` 0->1->0 via both the patch leaf and the routing control),
-//! `outputs/main/01` (`src`, `delay/on` 0->1->0, `delay/time` within
-//! 0.101 ms over 0.3..500 ms), `fx/source/01/l` (`Source 1`->`Source 2`->
-//! `Source 1`), `/config/routing/IN/1-8`, `/config/routing/routswitch`
-//! (both modes), `/config/userrout/out/01` (incl. `Monitor 1`/`Monitor 2`)
-//! and `/ch/01/config/source` (cleared->`In 1`->cleared). Stale guards,
-//! A->B->A repaints and post-reconnect generations all fail closed.
-//! `p16`/`aes`/`rec` planes answer fresh reads here; `rec` has no
-//! documented invert leaf and is reported honestly where its invert read
-//! is unavailable. `/bus/*/mix/*/level`, `/main/*/mix/*/type` and
-//! `/main/m/mix/*/level` are implemented per document and reported as
-//! emulator-unconfirmed, never widened to fit the emulator.
+//! A write needs a value that was read a moment ago, and is read back after it.
 use crate::{
     addrs,
     mapping::{Mapping, WireKind},
@@ -310,9 +278,8 @@ fn bank_addr(bank: &str, slot: u16) -> anyhow::Result<(String, &'static [&'stati
         }
         "aes50a" => ("AES50A", BANK_SLOTS_48, ROUTING_AES),
         "aes50b" => ("AES50B", BANK_SLOTS_48, ROUTING_AES),
-        // The document lists CARD bank addresses without an option table;
-        // the independent emulator serves the AES table there, so the AES
-        // table applies pending a hardware check (see coverage report).
+        // The document gives the card banks no list of their own. The AES50 list is
+        // assumed here and still needs a check on a console.
         "card" => ("CARD", BANK_SLOTS_32, ROUTING_AES),
         "out-a" => ("OUT", &["1-4", "9-12"], ROUTING_OUT_A),
         "out-b" => ("OUT", &["5-8", "13-16"], ROUTING_OUT_B),
@@ -751,15 +718,9 @@ impl X32Driver {
         shown_route_state(generation, id)
     }
 
-    /// Guarded route write: the caller's `expected` state must still be
-    /// live (same generation, source and companion triple), then exactly
-    /// one int leaf is written and confirmed by fresh readback with
-    /// companions rechecked. The lane pins one session [`Arc`] before the
-    /// write lock and every step re-validates that same session, so a
-    /// reconnect mid-write fails closed instead of dispatching or
-    /// reading back across sessions. OSC has no transaction identity: a
-    /// desk-side A -> B -> A repaint across this write is undetectable on
-    /// the wire and is never claimed as detected.
+    /// Change one source, if the route still is as the caller saw it. Everything
+    /// happens on one connection, so a reconnect in between fails the write. Nobody
+    /// can tell when the console changes a route and changes it back meanwhile.
     pub async fn set_output_route_guarded(
         &self,
         id: &str,
@@ -917,18 +878,11 @@ impl X32Driver {
             .0)
     }
 
-    /// Guarded tap/invert/delay write behind an `/outputs/*` destination id.
-    /// `leaf` is `pos`, `invert`, `delay/on` (main only) or `delay/time`
-    /// (main only, ms `0.3..500`). `guard` binds the write to one verified
-    /// route state: same generation, same revision, same source. The lane
-    /// pins one session [`Arc`] before the write lock and re-resolves the
-    /// source under that lock, so a desk-side repatch between the first
-    /// read and the dispatch fails closed instead of binding this leaf to
-    /// the new socket. Readback agreement is exact for integral leaves
-    /// (`pos`, `invert`, `delay/on`: wire ints); `delay/time` rides a
-    /// normalized wire float and agrees within one assumed 0.1 ms desk
-    /// step plus f32 error. Returns the post-write detail and its verified
-    /// route state.
+    /// Change one setting of an output, if its route still is as `guard` says.
+    /// `leaf` is `pos` or `invert`, and for main outputs also `delay/on` or
+    /// `delay/time` (0.3 to 500 ms). The source is read again under the write lock,
+    /// so a patch from the console in between fails the write. A delay may read back
+    /// one step of 0.1 ms off. Returns the output and its route after the write.
     pub async fn set_output_patch_leaf(
         &self,
         id: &str,
@@ -1144,17 +1098,10 @@ impl X32Driver {
         out
     }
 
-    /// Guarded extra-control write (`invert`, `delay_on`, `delay_time`)
-    /// behind an `/outputs/*` destination. The caller's descriptor row
-    /// must still be the cached row (same control revision, generation
-    /// and verified value); the write lane then re-reads the live leaf
-    /// and requires exact agreement before dispatch, and exact readback
-    /// (0.101 ms tolerance for the normalized `delay/time` float) plus an
-    /// unchanged source companion after. Delay writes never validate
-    /// against the source/tap guard: each control carries its own
-    /// revision, and a delay move bumps only its own row. Returns the
-    /// fresh control row; a missing row after the write fails the result
-    /// as uncertain rather than echoing the request.
+    /// Change invert or delay of an output, if the row the caller saw still is the
+    /// latest one and the mixer still has that value. Each of these settings counts
+    /// its own changes, apart from source and tap. Returns the row that was read
+    /// back, and fails as uncertain without one.
     pub(crate) async fn write_output_extra_control(
         &self,
         id: &str,
@@ -1388,19 +1335,12 @@ impl X32Driver {
         Ok(row)
     }
 
-    /// Neutral tap-write core behind `set_output_tap_guarded` (source-bound
-    /// scene recall) and `set_routing_control_guarded` (live-source control
-    /// write). `source` is the bound socket: the captured one for recall,
-    /// or the just-read live one for control writes. The descriptor row
-    /// the caller validated must still be the cached row (same revision,
-    /// generation and verified tap value); the write lane then re-reads
-    /// the raw triple and requires exact integer agreement before
-    /// dispatch, and exact readback plus unchanged companions after.
-    /// Returns the fresh control row; a missing row after the write fails
-    /// the result as uncertain rather than echoing the request.
-    // Eight arguments: the neutral contract tuple (id, control, value,
-    // expected, snapshot, source, check) arrives as one; bundling it
-    // would hide the contract mapping.
+    /// Change the tap of an output, for a scene recall or by hand. `source` is the
+    /// one in the scene, or the one that was just read. The row the caller saw must
+    /// still be the latest one, and source, tap and invert must still be what the
+    /// mixer has. Returns the row that was read back, and fails as uncertain without
+    /// one.
+    // The arguments are those of the shared contract.
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn write_output_tap_control(
         &self,
