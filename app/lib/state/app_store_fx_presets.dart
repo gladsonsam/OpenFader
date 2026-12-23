@@ -92,6 +92,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
     if (_fxBusy.contains(target.target)) return 'An FX operation is pending.';
     if (target.slot case final slot?) {
       final now = engine.fx.where((s) => s.slot == slot.slot).singleOrNull;
+      if (now?.kept == true) return 'Waiting for the values of this effect.';
       return now == null ||
               now.type != slot.algorithm ||
               now.target != slot.target ||

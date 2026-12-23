@@ -43,7 +43,7 @@ extension _InputStage on _AppStoreContext {
     final guard = _maps.confirmed[ch]?[leaf];
     if (!_stripParamApplies(ch, leaf) ||
         !engine.valueKnown(ch, leaf) ||
-        _presetVerifiedFields[ch]?.contains(leaf) != true ||
+        !_verifiedForGuard(ch, leaf) ||
         guard is! String ||
         observed == null ||
         !(observed is bool || observed is num && observed.isFinite)) {
@@ -93,7 +93,7 @@ extension _InputStage on _AppStoreContext {
         _accessParamAllowed(ch, field) &&
         (lock == null || lock == engine.clientId) &&
         engine.valueKnown(ch, field) &&
-        _presetVerifiedFields[ch]?.contains(field) == true &&
+        _verifiedForGuard(ch, field) &&
         _maps.confirmed[ch]?[field] == observed &&
         !ps.isPending(_maps, ch, field) &&
         !_presetEditingBlocked(ch, field);
@@ -404,7 +404,8 @@ mixin _AppStoreInput on _AppStoreContext {
     final raw = _maps.confirmed[channel]?[leaf];
     final strips = {for (final strip in engine.strips) strip.ch: strip};
     final members = (state['members'] as List).cast<int>();
-    final verified = _presetVerifiedFields[channel] ?? const <String>{};
+    bool verified(List<String> fields) =>
+        fields.every((field) => _verifiedForGuard(channel, field));
     final gain = _maps.confirmed[channel]?['gain'];
     final phantom = _maps.confirmed[channel]?['phantom'];
     final editable = engine.connected &&
@@ -412,7 +413,7 @@ mixin _AppStoreInput on _AppStoreContext {
         raw == ps.optimisticValue(_maps, channel, leaf) &&
         (read.choices.isEmpty ||
             read.choices.any((r) => r.source == state['source'] && r.gain == gain)) &&
-        verified.containsAll(['source', leaf]) &&
+        verified(['source', leaf]) &&
         members.every((ch) =>
             accessTargetAllowed(strips[ch]!.key) &&
             !engine.locks.containsKey(ch) &&
@@ -427,7 +428,7 @@ mixin _AppStoreInput on _AppStoreContext {
         state['gain_pair'] == null &&
         state['preamp_link'] == null &&
         read.choices.isEmpty &&
-        verified.containsAll(['source', leaf, 'gain']) &&
+        verified(['source', leaf, 'gain']) &&
         gain is num && gain.isFinite;
     return ChannelPreampScopeVm(
         gainIndependent: independent,
@@ -441,11 +442,11 @@ mixin _AppStoreInput on _AppStoreContext {
         ]),
         linked: state['preamp_link'] != null,
         editable: editable,
-        gain: verified.contains('gain') && gain is num && gain.isFinite
+        gain: verified(['gain']) && gain is num && gain.isFinite
             ? gain.toDouble()
             : null,
         phantom: state['phantom_present'] == true &&
-                verified.contains('phantom') &&
+                verified(['phantom']) &&
                 phantom is bool
             ? phantom
             : null);

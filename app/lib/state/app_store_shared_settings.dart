@@ -83,7 +83,7 @@ mixin _AppStoreSharedSettings on _AppStoreContext {
 
   /// The value the mixer confirmed, or null.
   Object? settingOf(int channel, String field) =>
-      engine.valueKnown(channel, field)
+      engine.valueCurrent(channel, field)
       ? (_maps.confirmed[channel]?[field])
       : null;
 

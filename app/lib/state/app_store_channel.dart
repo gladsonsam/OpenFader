@@ -1161,7 +1161,7 @@ mixin _AppStoreChannel on _AppStoreContext {
     if (supports(field)) return paramBool(field);
     if (_sendProfile(_channel, field) == null ||
         !_leafApplies(field) ||
-        _presetVerifiedFields[_channel]?.contains(field) != true) {
+        !_verifiedForGuard(_channel, field)) {
       return null;
     }
     final row = paramMetadata(field);

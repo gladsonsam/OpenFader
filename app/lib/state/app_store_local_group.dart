@@ -228,7 +228,7 @@ mixin _AppStoreLocalGroups
     return pair == null ||
         pair.every(
           (ch) =>
-              engine.valueKnown(ch, 'link') &&
+              engine.valueCurrent(ch, 'link') &&
               engine.params[ch]?['link'] == false &&
               !ps.isPending(_maps, ch, 'link'),
         );
