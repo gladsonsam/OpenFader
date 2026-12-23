@@ -709,6 +709,9 @@ class LoadProgress {
   bool get levelsReady =>
       total > 0 && stage != 'levels' && stage != 'mutes' || finished;
 
+  /// Names and colors too, but for what the mixer leaves unanswered.
+  bool get namesReady => levelsReady && stage != 'names';
+
   /// Null while there is nothing to count yet.
   double? get fraction => finished
       ? 1
