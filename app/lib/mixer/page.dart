@@ -674,7 +674,11 @@ class _MixerPageState extends State<MixerPage> {
   /// After a click or touch the keys belong to the selected strip again, not
   /// to the control that had them before.
   void _keysToStrips(PointerDownEvent _) {
-    if (!_focus.hasFocus || _focus.hasPrimaryFocus || ConsoleFocus.typing) {
+    // The page around it has the keyboard after a menu was closed by a click.
+    final holder = FocusManager.instance.primaryFocus;
+    if (_focus.hasPrimaryFocus ||
+        ConsoleFocus.typing ||
+        !_focus.hasFocus && !_focus.ancestors.contains(holder)) {
       return;
     }
     // Once everything that hears the click has let go of the old control.

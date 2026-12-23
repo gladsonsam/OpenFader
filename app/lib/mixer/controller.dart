@@ -1438,6 +1438,10 @@ class MixerController extends ChangeNotifier {
   /// them. A mixer does not have every value that its model could have.
   static const _previewPatience = Duration(milliseconds: 400);
 
+  /// The same for a fader or name that the mixer left unanswered. It shows as
+  /// not read then.
+  static const _answerPatience = Duration(milliseconds: 1500);
+
   /// Whether the open page has everything it shows, and how much of that it
   /// has. [onScreen] are the strips in sight, whose previews count as well.
   ({bool read, double part}) pageLoad({
@@ -1506,7 +1510,9 @@ class MixerController extends ChangeNotifier {
           needed &&
           (read == of ||
               engine.loadProgress?.finished == true ||
-              _pageStill.elapsed > _previewPatience),
+              _pageStill.elapsed > _previewPatience) ||
+          engine.loadProgress?.namesReady == true &&
+              _pageStill.elapsed > _answerPatience,
       part: of == 0 ? 1 : read / of,
     );
   }

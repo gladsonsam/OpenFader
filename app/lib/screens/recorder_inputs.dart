@@ -559,6 +559,10 @@ class _InputGridState extends State<_InputGrid> {
         ).any((source) => source != null)
         ? _tileSourceHeight
         : _tileNameHeight;
+    _tileHeight *= math.max(
+      1,
+      MediaQuery.textScalerOf(context).scale(AppDesign.body) / AppDesign.body,
+    );
     _built = null;
     return SliverLayoutBuilder(
       builder: (context, box) {

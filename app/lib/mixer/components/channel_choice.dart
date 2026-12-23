@@ -172,6 +172,7 @@ class ChoiceBar extends StatelessWidget {
                 busy ? '${progress.done + 1}/${progress.all}' : '$count',
                 role: ConsoleTextRole.sectionTitle,
                 maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
               onPressed: busy ? null : () => unawaited(_pick(anchor)),
             ),

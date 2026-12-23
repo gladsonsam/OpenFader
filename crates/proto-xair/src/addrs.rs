@@ -71,7 +71,8 @@ pub const MAX_BUS: u8 = 6;
 /// is silent on 10023 — the fallback is a no-op there by design.
 pub const FALLBACK_PORT: u16 = 10023;
 
-/// Per-probe timeout for the connect-time port sweep. Connect path only;
+/// Time for one try of the connect-time probe, and how long one port waits for
+/// the other. Connect path only;
 /// steady-state queries keep the 2 s `DEFAULT_QUERY_TIMEOUT` (venue-wifi
 /// safety: a slow gig reply must not drop a poll read).
 pub const CONNECT_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(400);

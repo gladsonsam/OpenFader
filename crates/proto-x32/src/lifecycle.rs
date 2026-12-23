@@ -119,24 +119,13 @@ impl X32Driver {
         session.forward_received_addresses(crate::telemetry::received_meter_addresses())?;
         // Authoritative ping: UDP "connect" always succeeds, so a silent
         // host must fail fast instead of linking phantom.
-        let mut verified: Option<Vec<String>> = None;
-        for _ in 0..2 {
-            if let Ok(reply) = session
-                .query_timeout(
-                    addrs::INFO,
-                    openfader_transport::session::CONNECT_BURST_TIMEOUT,
-                )
-                .await
-            {
-                verified = Some(osc::string_args(&reply));
-                break;
-            }
-        }
-        let Some(strings) = verified else {
-            anyhow::bail!(
+        let timeout = openfader_transport::session::CONNECT_TIMEOUT;
+        let reply = session.query_timeout(addrs::INFO, timeout).await.map_err(|_| {
+            anyhow::anyhow!(
                 "no reply from {peer} - check the desk is powered, on this network, and the IP is correct"
-            );
-        };
+            )
+        })?;
+        let strings = osc::string_args(&reply);
         let (model, firmware) = addrs::info_model_firmware(&strings);
         let facts = models::facts(&model)
             .with_context(|| openfader_core::unsupported_model(models::FAMILY, &model))?;

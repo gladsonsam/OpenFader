@@ -76,6 +76,7 @@ class OutputLevelMeter extends StatelessWidget {
                         weight: FontWeight.w600,
                         textAlign: TextAlign.end,
                         maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                   ],

@@ -68,7 +68,8 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   bool get busy => _busy || nativeBusy || app.libraryResetting || app.libraryActive;
 
   /// What was there before its permissions or the library went for a moment.
-  bool _offered = true, _recallOffered = true;
+  bool _offered = true, _recallOffered = true, _fades = false;
+  List<ProtectedStrip> _protectable = const [];
 
   // What can be done keeps its place while it cannot be used, as during a
   // recall. Only a lasting limit takes it away.
@@ -341,10 +342,15 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   }
 
   @override
-  List<ProtectedStrip> get protectable =>
-      engine.localLibrary?.protect == true && engine.connected
+  List<ProtectedStrip> get protectable {
+    final library = engine.localLibrary;
+    if (library != null && engine.connected && engine.strips.isNotEmpty) {
+      _protectable = library.protect
           ? _strips(engine.protectedStrips[show] ?? const {})
           : const [];
+    }
+    return _protectable;
+  }
 
   @override
   int protectedIn(String show) {
@@ -446,7 +452,12 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   // An older host does not say what it can do.
   @override
   int? get fadeMs {
-    if (engine.functions?.contains('scene_fade') != true) return null;
+    if (engine.functions case final functions?) {
+      _fades = functions.contains('scene_fade');
+    } else if (engine.connected && engine.capsReady) {
+      _fades = false;
+    }
+    if (!_fades) return null;
     final chosen = PrefsService.instance.recallFade;
     return recallFades.any((fade) => fade.$1 == chosen) ? chosen : usualFade;
   }

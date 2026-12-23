@@ -4,6 +4,10 @@ import 'package:flutter/widgets.dart';
 
 import '../../design.dart';
 
+/// Whether the reader's text is so large that a phone needs shorter lines.
+bool consoleLargeText(BuildContext context) =>
+    MediaQuery.textScalerOf(context).scale(10) > 12;
+
 /// Whether [text] fits [width] on one line, at the reader's text size.
 bool consoleTextFits(
   BuildContext context,

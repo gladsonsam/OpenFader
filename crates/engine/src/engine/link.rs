@@ -3,7 +3,28 @@
 use super::session::LinkTarget;
 use super::*;
 
+/// Not every mixer tells its sample rate. A connection waits this much longer
+/// for it than for the reads it needs, and the identity this long.
+const SAMPLE_RATE_GRACE: Duration = Duration::from_millis(100);
+const SAMPLE_RATE_WAIT: Duration = Duration::from_secs(1);
+
 impl Engine {
+    /// Do `work` and read the sample rate at the same time. The rate is `None`
+    /// when it did not come within `grace` after the end of `work`.
+    async fn with_sample_rate<T>(
+        drv: &dyn DynDriver,
+        grace: Duration,
+        work: impl std::future::Future<Output = T>,
+    ) -> (T, Option<u32>) {
+        let rate = drv.reported_sample_rate();
+        tokio::pin!(work, rate);
+        tokio::select! {
+            biased;
+            done = &mut work => (done, tokio::time::timeout(grace, rate).await.ok().flatten()),
+            rate = &mut rate => (work.await, rate),
+        }
+    }
+
     /// Keep explicit device labels. A generated model label from discovery
     /// is only a fallback once the console can report its actual name.
     pub(super) async fn resolve_link(&self, device_id: Option<&str>, ip: &str) -> LinkState {
@@ -73,8 +94,9 @@ impl Engine {
             (verified, started.elapsed())
         };
         // Independent reads: one round trip instead of three in a row.
-        let ((name, device), sample_rate, (verified, latency)) =
-            tokio::join!(naming, drv.reported_sample_rate(), health);
+        let needed = async { tokio::join!(naming, health) };
+        let (((name, device), (verified, latency)), sample_rate) =
+            Self::with_sample_rate(drv.as_ref(), SAMPLE_RATE_GRACE, needed).await;
         let sample_rate = sample_rate.unwrap_or(0);
         LinkState {
             state: if verified {
@@ -601,12 +623,19 @@ impl Engine {
         let generation = self.connection_gen.load(Ordering::Acquire);
         let driver = self.active_driver();
         let drv = self.drv(&driver);
-        let (info, sample_rate) = tokio::join!(drv.query_info(), drv.reported_sample_rate());
+        let (info, sample_rate) =
+            Self::with_sample_rate(drv.as_ref(), SAMPLE_RATE_WAIT, drv.query_info()).await;
         let (info, sample_rate) = (info?, sample_rate.unwrap_or(0));
         anyhow::ensure!(
             self.connection_gen.load(Ordering::Acquire) == generation,
             "connection changed during identity read"
         );
+        if sample_rate != 0 {
+            let mut link = self.link.write().unwrap();
+            if link.state == "connected" {
+                link.fs = sample_rate;
+            }
+        }
         Ok(Event::Info {
             model: info.model,
             firmware: info.firmware,

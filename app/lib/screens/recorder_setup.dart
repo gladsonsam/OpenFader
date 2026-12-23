@@ -209,6 +209,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
                 'Recording setup',
                 role: ConsoleTextRole.sectionTitle,
                 maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
             ConsoleIconButton(
@@ -246,6 +247,8 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
     final canRefresh = !store.pending && store.connected && !scanning;
     final onInterface = _tab == RecorderSetupTab.interface;
 
+    // Two for each message or for none, so that the tabs keep their place.
+    final lines = consoleLargeText(context) ? 2 : 1;
     var icon = Icons.info_outline;
     var iconColor = p.mutedText;
     String message;
@@ -324,7 +327,15 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
           ? '$free free'
           : null;
       if (disk != null && !onInterface) {
-        trailing = ConsoleText(disk, tone: ConsoleTextTone.muted, maxLines: 1);
+        trailing = Flexible(
+          child: ConsoleText(
+            disk,
+            tone: ConsoleTextTone.muted,
+            textAlign: TextAlign.end,
+            maxLines: lines,
+            overflow: TextOverflow.ellipsis,
+          ),
+        );
       }
     }
     return Semantics(
@@ -334,7 +345,13 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
       child: InkWell(
         onTap: fix,
         child: Container(
-          height: AppDesign.touchTarget,
+          height: max(
+            AppDesign.touchTarget,
+            MediaQuery.textScalerOf(context).scale(AppDesign.body) *
+                    AppDesign.textHeight *
+                    lines +
+                AppDesign.spaceSm,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
           child: Row(
             spacing: AppDesign.spaceSm,
@@ -343,7 +360,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
               Expanded(
                 child: ConsoleText(
                   message,
-                  maxLines: 1,
+                  maxLines: lines,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -430,7 +447,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
                             maxLines: 3,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          Row(
+                          Wrap(
                             spacing: AppDesign.spaceMd,
                             children: [
                               for (final part in detail)

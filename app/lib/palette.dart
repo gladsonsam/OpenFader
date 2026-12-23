@@ -317,7 +317,6 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get lineCtl => pair(0xff484848, 0xff6a6a6a, 0xffa0a0a0, 0xff2a2a2a);
   Color get railBorder => line;
   Color get divider => line;
-  Color get bankOff => panel;
   Color get tileBg => control;
   Color get tileBorder => line;
   Color get textSecondary => pair(0xffc8c8c8, 0xff000000, 0xffffffff, 0xff000000);

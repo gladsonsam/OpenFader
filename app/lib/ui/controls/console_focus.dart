@@ -1,3 +1,5 @@
+import 'dart:async' show scheduleMicrotask;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -20,6 +22,9 @@ class ConsoleFocus extends StatelessWidget {
   final ValueChanged<bool>? onStep;
   final Axis axis;
 
+  /// Home and End, the end for true.
+  final ValueChanged<bool>? onEnd;
+
   /// Enter and Space for as long as they are held, instead of [onTap].
   final VoidCallback? onPress, onRelease;
   final Widget child;
@@ -29,6 +34,7 @@ class ConsoleFocus extends StatelessWidget {
     this.onHold,
     this.onStep,
     this.axis = Axis.horizontal,
+    this.onEnd,
     this.onPress,
     this.onRelease,
     required this.child,
@@ -78,6 +84,12 @@ class ConsoleFocus extends StatelessWidget {
     }
     if (onHold != null && event is KeyDownEvent && holds(event)) {
       onHold!();
+      return KeyEventResult.handled;
+    }
+    final last = event.logicalKey == LogicalKeyboardKey.end;
+    if (onEnd != null &&
+        (last || event.logicalKey == LogicalKeyboardKey.home)) {
+      if (event is KeyDownEvent) onEnd!(last);
       return KeyEventResult.handled;
     }
     if (onStep == null ||
@@ -144,11 +156,15 @@ class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
   final _sinceStep = Stopwatch()..start();
   bool _shown = false, _waits = false;
 
+  /// Controls that had the line.
+  static final _lined = Expando<bool>();
+
   @override
   void initState() {
     super.initState();
     FocusManager.instance
       ..addListener(_follow)
+      ..addListener(_giveBack)
       ..addEarlyKeyEventHandler(_early)
       ..addLateKeyEventHandler(_late);
     GestureBinding.instance.pointerRouter.addGlobalRoute(_pointer);
@@ -158,6 +174,7 @@ class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
   void dispose() {
     FocusManager.instance
       ..removeListener(_follow)
+      ..removeListener(_giveBack)
       ..removeEarlyKeyEventHandler(_early)
       ..removeLateKeyEventHandler(_late);
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointer);
@@ -175,6 +192,16 @@ class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
     if (node != null && node is! FocusScopeNode && !ConsoleFocus.typing) {
       node.unfocus();
     }
+  }
+
+  /// A menu that a click closed gives the keyboard back to what had it before,
+  /// where no line would show it.
+  void _giveBack() {
+    final node = FocusManager.instance.primaryFocus;
+    if (_shown || node == null || _lined[node] != true) return;
+    scheduleMicrotask(() {
+      if (!_shown && node.hasPrimaryFocus) node.unfocus();
+    });
   }
 
   KeyEventResult _early(KeyEvent event) {
@@ -255,7 +282,9 @@ class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
       box.getTransformTo(area),
       Offset.zero & box.size,
     ).intersect(Offset.zero & area.size);
-    return place.width <= 0 || place.height <= 0 ? null : place;
+    if (place.width <= 0 || place.height <= 0) return null;
+    _lined[node] = true;
+    return place;
   }
 
   @override
