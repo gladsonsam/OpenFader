@@ -53,7 +53,7 @@ pub(super) struct ChangeWatch {
     stopped: bool,
     looks: f64,
     reads: f64,
-    unseen: bool,
+    resting: bool,
     /// Parts to look at without a pause, because somebody looks again.
     hurry: usize,
     looking: tokio::task::JoinSet<Found>,
@@ -186,7 +186,7 @@ impl Engine {
             return;
         }
         let unseen = self.all_quiet();
-        if std::mem::replace(&mut state.unseen, unseen) && !unseen {
+        if std::mem::replace(&mut state.resting, unseen) && !unseen {
             state.hurry = parts;
         }
         let round = if unseen {
