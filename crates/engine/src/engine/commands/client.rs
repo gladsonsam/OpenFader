@@ -256,6 +256,7 @@ impl Engine {
                 binary_outputs,
                 joined_params,
                 quiet,
+                spectrum,
             } => {
                 if let Some(v) = binary_meters {
                     if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
@@ -299,6 +300,11 @@ impl Engine {
                         self.meters_wanted.fetch_add(1, Ordering::Relaxed);
                         self.notice_sleep();
                         self.looked_at.notify_waiters();
+                    }
+                }
+                if let Some(v) = spectrum {
+                    if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
+                        entry.spectrum = v;
                     }
                 }
                 if let Some(v) = binary_outputs {

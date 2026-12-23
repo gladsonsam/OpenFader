@@ -185,6 +185,7 @@ impl Engine {
                         binary_outputs: false,
                         joined_params: false,
                         quiet: false,
+                        spectrum: true,
                         caps_full: false,
                     },
                 );

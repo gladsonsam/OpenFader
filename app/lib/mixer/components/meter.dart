@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import '../../core/timings.dart';
 import '../../palette.dart';
 
 import 'package:flutter/foundation.dart';
@@ -159,6 +160,7 @@ class _MeterPainter extends CustomPainter {
   }) : super(repaint: signal);
   @override
   void paint(Canvas c, Size s) {
+    Timings.painted('meter');
     final (:measured, :level, :peak, :clipped) = signal.drawn;
     if (!measured && !empty) {
       final center = s.center(Offset.zero);

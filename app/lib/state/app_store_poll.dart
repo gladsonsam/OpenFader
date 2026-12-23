@@ -82,6 +82,28 @@ mixin _AppStorePoll on _AppStoreContext {
   /// More is waiting than the last poll took. Poll again without a pause.
   bool get pollBehind => _behind.isNotEmpty;
 
+  /// What the host was last told about the spectrum, and on which connection.
+  /// Null when it is not known.
+  bool? _spectrumTold;
+  Object? _spectrumSource;
+
+  /// A spectrum is most of what a host sends, and it comes for every device as
+  /// soon as one of them looks at it. Only an open equalizer page needs it.
+  void _tellSpectrum() {
+    if (!engine.connected || _api is LastKnownEngine) return;
+    if (_spectrumSource != _behindSource) _spectrumTold = null;
+    final source = _spectrumSource = _behindSource;
+    final shown = _audioSpectrum.shown || _spectrum.shown;
+    if (_spectrumTold == shown) return;
+    _spectrumTold = shown;
+    unawaited(
+      _command(_clientId, Cmds.spectrum(shown)).then((_) {}, onError: (_) {
+        // The next poll says it again.
+        if (_spectrumSource == source) _spectrumTold = null;
+      }),
+    );
+  }
+
   /// The next frames, in order. A long queue is fetched whole, so values that
   /// a later connection in it replaces are left out before they cost any time.
   Future<List<Object>> _drain() async {
@@ -616,6 +638,7 @@ mixin _AppStorePoll on _AppStoreContext {
       _demo = engine.driver == 'sim';
     }
     _syncMeters(now);
+    _tellSpectrum();
     // Push any control traffic (local optimistic writes already did; echoes
     // land here) into the stable per-strip notifiers. ValueNotifiers only
     // wake their own strip; the shell/page ListenableBuilders stay quiet.
