@@ -128,6 +128,9 @@ impl Engine {
     /// set no matter how fast the ticker runs.
     pub(super) fn push_to(entry: &ClientEntry, frame: SharedEvent) {
         if let Some(key) = rt_slot_key(&frame) {
+            if entry.quiet {
+                return;
+            }
             let mut rt = entry.rt.lock().unwrap();
             if rt.inflight {
                 rt.store(key, frame);

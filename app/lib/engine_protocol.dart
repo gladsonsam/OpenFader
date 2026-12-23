@@ -135,6 +135,10 @@ class Cmds {
     'joined_params': ?joinedParams,
   });
 
+  /// Whether nobody looks at this device now. The host sends it no meters
+  /// then. Everything else still arrives.
+  static String quiet(bool on) => '{"cmd":"hello","quiet":$on}';
+
   /// Ask for all outputs again. The host sends only changes otherwise.
   static String wholeDestinations() =>
       '{"cmd":"hello","destination_changes":true}';

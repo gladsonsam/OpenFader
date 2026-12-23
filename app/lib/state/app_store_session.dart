@@ -150,6 +150,19 @@ mixin _AppStoreSession on _AppStoreContext {
     }));
   }
 
+  /// Meters are only sent while this device is looked at. A connection that is
+  /// gone needs no word: the next one starts with meters.
+  /// False when it could not be sent.
+  Future<bool> setQuiet(bool on) async {
+    if (_api is LastKnownEngine) return true;
+    try {
+      await _command(_clientId, Cmds.quiet(on));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // Raw Cmd JSON write for commands with no dedicated store method.
 
   void sendRaw(String json) {

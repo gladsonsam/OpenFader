@@ -394,6 +394,9 @@ pub(super) struct ClientEntry {
     /// Several `params` events in one message. Set by
     /// `hello {"joined_params":true}`; default off.
     pub(super) joined_params: bool,
+    /// Nobody looks at this client, so it gets no meters. Set by
+    /// `hello {"quiet":true}`; default off.
+    pub(super) quiet: bool,
     /// No full `state` after a name, fader or mute write. Set by
     /// `hello {"strip_params":true}`; default off.
     pub(super) strip_params: bool,

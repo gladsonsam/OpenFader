@@ -3,6 +3,9 @@
 use super::poll_lanes::SETTLE_DELAY;
 use super::*;
 
+/// While every client is quiet, one tick in this many reads in the background.
+const QUIET_POLL_EVERY: u64 = 10;
+
 impl Engine {
     /// One pipelined poller tick (R2): up to `effective_inflight` driver
     /// queries per tick, strict lanes (focus > visible-group one-shot >
@@ -62,6 +65,14 @@ impl Engine {
                 Some(e) => batch.push(e),
                 None => break,
             }
+        }
+        // The mixer reports its changes. What the poller only looks at once
+        // more can wait while nobody looks.
+        if batch.is_empty()
+            && self.all_quiet()
+            && self.quiet_tick.fetch_add(1, Ordering::Relaxed) % QUIET_POLL_EVERY != 0
+        {
+            return;
         }
         // Everything that was not asked for is read again elsewhere.
         let rechecked = self.drv(&driver).reports_can_get_lost();

@@ -459,7 +459,7 @@ impl Engine {
                             frames: Vec::new(),
                         });
                         output_source_generation = snapshot.generation;
-                        let clients = engine.next_client.load(Ordering::Relaxed);
+                        let clients = engine.meter_audience();
                         let joined = std::mem::replace(&mut output_clients, clients) != clients;
                         outputs_live = !snapshot.frames.is_empty();
                         let row = |m: &openfader_core::OutputMeterFrame| {
@@ -505,7 +505,7 @@ impl Engine {
                         })).collect() });
                     }
                     // A new client needs every current value.
-                    let joined = engine.next_client.load(Ordering::Relaxed);
+                    let joined = engine.meter_audience();
                     let refresh = joined != meter_clients;
                     meter_clients = joined;
                     if gr_count > 0 {

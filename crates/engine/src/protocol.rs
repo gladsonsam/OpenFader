@@ -741,6 +741,8 @@ pub enum Cmd {
     /// binary frames, see [`Event::levels_to_binary`].
     /// `"joined_params":true`: one text message can hold several `params`
     /// events, one per line.
+    /// `"quiet":true`: nobody looks at this client now. It gets no meters
+    /// until it sends `"quiet":false`. Everything else still arrives.
     Hello {
         binary_meters: Option<bool>,
         #[serde(default)]
@@ -757,6 +759,8 @@ pub enum Cmd {
         binary_outputs: Option<bool>,
         #[serde(default)]
         joined_params: Option<bool>,
+        #[serde(default)]
+        quiet: Option<bool>,
     },
     /// Provider-backed complete-block capture or guarded input recall step.
     InputProcessor {

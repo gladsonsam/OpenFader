@@ -929,6 +929,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _scenes.suspendRecall();
     }
     if (state == AppLifecycleState.resumed) _conn.resumeDiscovery();
+    _rest(switch (state) {
+      AppLifecycleState.resumed || AppLifecycleState.inactive => false,
+      _ => true,
+    });
     if (state == AppLifecycleState.paused) {
       unawaited(_saveView());
     }
@@ -1007,16 +1011,51 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     MeterTuning.holdClips = prefs.holdClips;
   }
 
+  /// The app is in the background of a phone or its screen is off.
+  bool _resting = false;
+
+  /// Nobody sees the meters then, so none are sent and the loop only keeps up
+  /// with the mixer. Pages are right when they show again, without a reload.
+  /// A window on a computer goes on: its controllers and recorder need it.
+  void _rest(bool resting) {
+    if (_resting == resting ||
+        widget.desktop != null ||
+        defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS) {
+      return;
+    }
+    _resting = resting;
+    unawaited(_tellQuiet());
+    if (_shellLoop?.isActive != true) return;
+    _restartLoop();
+    if (!resting) unawaited(_tick());
+  }
+
+  bool _toldQuiet = false;
+
+  /// The loop asks again when it could not be sent.
+  Future<void> _tellQuiet() async {
+    final quiet = _resting;
+    if (_toldQuiet == quiet) return;
+    _toldQuiet = quiet;
+    if (!await widget.store.setQuiet(quiet) && _toldQuiet == quiet) {
+      _toldQuiet = !quiet;
+    }
+  }
+
   void _restartLoop() {
     _shellLoop?.cancel();
     if (_desktopQuitting) return;
-    final ms = (1000 / PrefsService.instance.meterRate).round().clamp(16, 250);
+    final ms = _resting
+        ? 1000
+        : (1000 / PrefsService.instance.meterRate).round().clamp(16, 250);
     _shellLoop = Timer.periodic(Duration(milliseconds: ms), (_) => _tick());
   }
 
   Future<void> _tick() async {
     if (_desktopQuitting) return;
     try {
+      unawaited(_tellQuiet());
       await widget.store.pollMeters();
       _settings.pollTalkback();
       _fx.syncMeters();
