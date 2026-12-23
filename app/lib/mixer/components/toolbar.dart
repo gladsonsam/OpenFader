@@ -784,6 +784,32 @@ Widget _readoutLabels(
   );
 }
 
+/// A small line over a name, together in the middle of the bar.
+Widget _readoutName(BuildContext context, String over, String name) => Column(
+  mainAxisAlignment: MainAxisAlignment.center,
+  crossAxisAlignment: CrossAxisAlignment.start,
+  spacing: AppDesign.spaceXs / 2,
+  children: [
+    Flexible(
+      child: ConsoleShrink(child: Text(
+        over,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: mixerType(
+          context,
+          AppDesign.minorText,
+          color: ConsolePalette.of(context).mutedText,
+        ).copyWith(height: 1),
+      )),
+    ),
+    ConsoleFitText(
+      [name],
+      textAlign: TextAlign.start,
+      style: mixerType(context, AppDesign.body, weight: FontWeight.w600),
+    ),
+  ],
+);
+
 /// Accent numeric value shown in the readout's centre lane.
 TextStyle _valueStyle(BuildContext context, bool compact) => mixerType(
   context,
@@ -1179,11 +1205,6 @@ class _SelectedLevelState extends State<_SelectedLevel> {
     );
     final caption = widget.caption;
     if (beside) {
-      final small = mixerType(
-        context,
-        AppDesign.minorText,
-        color: p.mutedText,
-      ).copyWith(height: 1);
       final channel = widget.channel;
       // Always two lines, so the name keeps its place when another control is
       // in use.
@@ -1195,31 +1216,9 @@ class _SelectedLevelState extends State<_SelectedLevel> {
       return Row(
         children: [
           Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: AppDesign.spaceXs / 2,
-              children: [
-                if (channel != null)
-                  Flexible(
-                    child: ConsoleShrink(child: Text(
-                      over,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: small,
-                    )),
-                  ),
-                ConsoleFitText(
-                  [channel == null ? '' : _targetLabel(channel)],
-                  textAlign: TextAlign.start,
-                  style: mixerType(
-                    context,
-                    AppDesign.body,
-                    weight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
+            child: channel == null
+                ? const SizedBox.shrink()
+                : _readoutName(context, over, _targetLabel(channel)),
           ),
           const SizedBox(width: AppDesign.spaceSm),
           value,
@@ -1353,13 +1352,15 @@ class SelectedControlReadout extends StatelessWidget {
         : CrossAxisAlignment.center,
     children: [
       Expanded(
-        child: _readoutLabels(
-          context,
-          data.target,
-          data.label,
-          compact,
-          centered: stacked,
-        ),
+        child: compact && !stacked
+            ? _readoutName(context, data.target, data.label)
+            : _readoutLabels(
+                context,
+                data.target,
+                data.label,
+                compact,
+                centered: stacked,
+              ),
       ),
       Expanded(
         child: Semantics(
@@ -1386,7 +1387,10 @@ class SelectedControlReadout extends StatelessWidget {
                     fit: BoxFit.scaleDown,
                     child: Text(
                       data.value,
-                      style: _valueStyle(context, compact),
+                      style: _valueStyle(
+                        context,
+                        compact,
+                      ).copyWith(height: 1),
                     ),
                   ),
                   if (data.unconfirmed)
