@@ -1138,6 +1138,7 @@ impl Engine {
                 {
                     return Ok(Some(error));
                 }
+                self.press_master(bus.into(), "_bus_mute", muted).await;
                 if !self
                     .dispatch_output_master(
                         &target,
@@ -1230,6 +1231,8 @@ impl Engine {
                 let (driver_id, epoch, relationship) =
                     self.admit_master_relationship(&target, &output_relationship)?;
                 let fader = self.active_drv().get_subgroup_fader(group).await.ok();
+                self.press_master(group.into(), "_subgroup_mute", muted)
+                    .await;
                 if !self
                     .dispatch_output_master(
                         &target,
@@ -1339,6 +1342,7 @@ impl Engine {
                     !driver.guarded_mute_group_writes(),
                     "Mute group requires a current member guard."
                 );
+                self.press_group(group.into(), muted).await;
                 driver.set_mute_group(group, muted).await?;
                 self.note_writer_activity(writer);
                 // Display-continuity echo: the inclusive getter already

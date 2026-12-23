@@ -5,6 +5,7 @@ mod glide;
 mod inserts;
 mod mute_groups;
 mod output_taps;
+mod presses;
 mod protected;
 mod retry;
 mod settings;
@@ -12,6 +13,8 @@ mod surface;
 pub(super) use glide::Glide;
 use mute_groups::{selected_mute_members, validate_mute_group_snapshot};
 use output_taps::validate_scene_output_taps;
+use presses::Muted;
+pub(super) use presses::Presses;
 pub(super) use protected::Protected;
 pub(super) use settings::snapshot_control_allows;
 use settings::{
@@ -511,6 +514,7 @@ impl Engine {
         access: &SceneRecallAccess<'_>,
         out: &mut Vec<Event>,
     ) -> anyhow::Result<Recalled> {
+        self.begin_presses();
         let result = self
             .recall_transaction(scene, fade_ms, protected, access, out, None)
             .await;
@@ -911,6 +915,17 @@ impl Engine {
             &late_affected_preamp,
         )
         .await?;
+        let presses = self.recall_presses();
+        // Two linked buses take over the mute of one of them.
+        let buses = topo.iter().find(|family| family.kind == StripKind::Bus);
+        presses.copies(
+            late_affected_preamp
+                .lock()
+                .unwrap()
+                .iter()
+                .copied()
+                .filter(|strip| buses.is_some_and(|family| family.contains((*strip).into()))),
+        );
         check()?;
         self.bind_scene_output_eq(&mut output_eq, &driver, link_settings.is_some())?;
         self.restore_scene_input_links(
@@ -1019,6 +1034,7 @@ impl Engine {
             released: &attempt.released,
             glide: attempt.glide,
             glides: BTreeMap::new(),
+            presses,
         };
         fade.prepare(&strips, want_fader, want_mute, scope, &topo)
             .await
@@ -1031,7 +1047,11 @@ impl Engine {
         if fade.positions.is_empty() && !drv.reports_changes() {
             fade.before = fade.read_before(&strips).await?;
         }
-        fade.switches(true).await.map_err(surface::incomplete)?;
+        fade.close().await.map_err(surface::incomplete)?;
+        fade.presses.copied();
+        fade.open_first(&strips)
+            .await
+            .map_err(surface::incomplete)?;
         if want_fader && !strips.is_empty() {
             let targets: Vec<_> = strips
                 .iter()
@@ -1042,9 +1062,9 @@ impl Engine {
                 .map_err(surface::incomplete)?;
             fade.after_levels().await.map_err(surface::incomplete)?;
         } else if fade.recall_mutes {
-            for (s, r) in &strips {
+            for (_, r) in strips.iter().filter(|(s, _)| s.mute) {
                 check()?;
-                fade.write(StripId(*r), "mute", ParamValue::Bool(s.mute))
+                fade.write(StripId(*r), "mute", ParamValue::Bool(true))
                     .await?;
             }
         }
@@ -1061,6 +1081,10 @@ impl Engine {
         for (s, r) in &strips {
             let key = openfader_core::strip_key_for_index(&topo, *r as usize);
             let want_fader = want_fader && !fade.glides.contains_key(r);
+            // Somebody muted this one, or its open is not confirmed. Clients
+            // keep what they show.
+            let want_mute =
+                want_mute && (s.mute || !fade.positions.is_empty() || !fade.presses.shut(*r));
             if want_fader {
                 check()?;
                 self.reconcile_scene_write(StripId(*r), "fader", &json!(s.fader))
@@ -1637,6 +1661,8 @@ impl Engine {
         drv.confirm_scene_writes(&check).await?;
         fade.finish().await.map_err(surface::incomplete)?;
         let glides = std::mem::take(&mut fade.glides);
+        release_echoes
+            .retain(|event| !matches!(event, Event::Param { ch, .. } if fade.presses.shut(*ch)));
         out.extend(release_echoes);
         self.refresh_fx_cache().await;
         check()?;
@@ -1729,12 +1755,22 @@ impl Engine {
             }
         }
         if scope.is_none_or(|sc| sc.allows_global("mute_groups")) {
+            let presses = self.recall_presses();
             for (group, &muted) in groups.masters.iter().enumerate() {
                 check(&[])?;
+                // A group that somebody muted during the recall stays muted.
+                let turn = match muted {
+                    true => None,
+                    false => match presses.turn(&[Muted::Group(group as u16)]).await {
+                        None => continue,
+                        turn => turn,
+                    },
+                };
                 let started = Instant::now();
                 drv.restore_mute_group_master(group as u8, muted, &|| check(&[])).await.map_err(|error| {
                     anyhow::anyhow!("snapshot recall incomplete: mute group {}: {error}; mixer may be partly changed", group + 1)
                 })?;
+                drop(turn);
                 check(&[])?;
                 self.retire_group_observation(group as u16, "_mute_group", started);
                 out.push(Event::MuteGroup {
@@ -1853,6 +1889,8 @@ struct ScopedSceneFade<'a> {
     /// The levels take longer than the rest of the recall.
     glide: bool,
     glides: BTreeMap<u16, glide::Row>,
+    /// Mutes that somebody pressed since the recall began.
+    presses: Arc<Presses>,
 }
 impl ScopedSceneFade<'_> {
     async fn read_before(
@@ -1865,6 +1903,7 @@ impl ScopedSceneFade<'_> {
                 let level = self.driver.get_fader(StripId(*strip));
                 let muted = self.driver.get_mute(StripId(*strip));
                 let (level, muted) = futures::try_join!(level, muted)?;
+                self.presses.look(*strip, muted);
                 Ok::<_, anyhow::Error>((*strip, (level, muted)))
             })
             .collect();
@@ -1906,8 +1945,9 @@ impl ScopedSceneFade<'_> {
 impl openfader_core::show::FadeDriver for ScopedSceneFade<'_> {
     async fn fade_set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()> {
         (self.check)()?;
-        if self.recall_mutes && self.before.get(&strip.0).is_none_or(|b| b.1 != muted) {
-            self.write(strip, "mute", ParamValue::Bool(muted)).await
+        // `open_first` and `release` open the strips.
+        if muted && self.recall_mutes && self.before.get(&strip.0).is_none_or(|b| !b.1) {
+            self.write(strip, "mute", ParamValue::Bool(true)).await
         } else {
             Ok(())
         }

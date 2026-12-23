@@ -291,6 +291,10 @@ impl Engine {
             self.take_levels(&members).await;
             self.take_levels(&[StripId(ch)]).await;
         }
+        if let ParamValue::Bool(muted) = value {
+            self.press_mutes(&members, muted).await;
+            self.press_mutes(&[StripId(ch)], muted).await;
+        }
         let stable_handled = if relationship.is_some() {
             self.dispatch_output_master(
                 target.as_deref().expect("relationship target"),
@@ -460,6 +464,7 @@ impl Engine {
             Cmd::MainMute { muted } => {
                 policy.allow_master_mute()?;
                 check_grant()?;
+                self.press_master(0, "_main_mute", muted).await;
                 self.active_drv().set_main_mute(muted).await?;
                 self.note_writer_activity(writer);
                 // `main` echo (same display-continuity rationale as above).
@@ -871,6 +876,10 @@ impl Engine {
                 if field == "fader" {
                     self.take_levels(&source_members).await;
                     self.take_levels(&[StripId(ch)]).await;
+                }
+                if let ("mute", ParamValue::Bool(muted)) = (field.as_str(), &pv) {
+                    self.press_mutes(&source_members, *muted).await;
+                    self.press_mutes(&[StripId(ch)], *muted).await;
                 }
                 if expected.is_some() || send || stable_send || is_guarded_strip {
                     let empty = BTreeMap::new();
