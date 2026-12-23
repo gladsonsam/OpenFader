@@ -94,33 +94,35 @@ class _DisplayPreferences extends StatelessWidget {
                 },
               ),
             ),
-            _PrefRow(
-              label: 'Peak hold',
-              desc: 'How long peaks stay',
-              trailing: _Select(
+            if (!ownMix) ...[
+              _PrefRow(
                 label: 'Peak hold',
-                value: '${prefs.peakHold}',
-                options: const [
-                  ('1', '1 second'),
-                  ('3', '3 seconds'),
-                  ('5', '5 seconds'),
-                ],
-                onChanged: (v) async {
-                  await prefs.setPeakHold(int.parse(v));
-                },
+                desc: 'How long peaks stay',
+                trailing: _Select(
+                  label: 'Peak hold',
+                  value: '${prefs.peakHold}',
+                  options: const [
+                    ('1', '1 second'),
+                    ('3', '3 seconds'),
+                    ('5', '5 seconds'),
+                  ],
+                  onChanged: (v) async {
+                    await prefs.setPeakHold(int.parse(v));
+                  },
+                ),
               ),
-            ),
-            _PrefRow(
-              label: 'Hold clip indicators',
-              desc: 'Stay lit as long as the peak',
-              trailing: _Toggle(
+              _PrefRow(
                 label: 'Hold clip indicators',
-                value: prefs.holdClips,
-                onChanged: (v) async {
-                  await prefs.setHoldClips(v);
-                },
+                desc: 'Stay lit as long as the peak',
+                trailing: _Toggle(
+                  label: 'Hold clip indicators',
+                  value: prefs.holdClips,
+                  onChanged: (v) async {
+                    await prefs.setHoldClips(v);
+                  },
+                ),
               ),
-            ),
+            ],
           ],
         ),
         if (!ownMix)
