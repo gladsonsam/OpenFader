@@ -262,27 +262,39 @@ mixin _AppStoreMeters on _AppStoreContext {
           sub: named ? tag : '');
     }
     final built = (!_online || engine.strips.isEmpty)
-        ? const [
-            BridgeGroup(
-              key: 'in',
-              title: 'Channels',
-              ladders: [],
-              collapsedReason: 'offline',
-            ),
-          ]
-        : List<BridgeGroup>.unmodifiable([
-            BridgeGroup(
-              key: 'in',
-              title: 'Channels',
-              ladders: [
-                for (final s in engine.strips)
-                  if (engine.hasConnector(s.ch) && engine.hasMeter(s.ch))
-                    ladder(s),
-              ],
-            ),
-          ]);
+        ? const <BridgeGroup>[]
+        : _bridgeGroups(ladder);
     _groupsCache = built;
     return built;
+  }
+
+  /// A bank for each kind of strip, in the order of the mixer.
+  List<BridgeGroup> _bridgeGroups(BridgeLadder Function(Strip) ladder) {
+    final banks = <String, List<BridgeLadder>>{};
+    for (final strip in engine.strips) {
+      if (!engine.hasConnector(strip.ch) || !engine.hasMeter(strip.ch)) {
+        continue;
+      }
+      final family = engine.topology.where((family) {
+        final first = (family['first'] as num?)?.toInt() ?? 0;
+        final count = (family['count'] as num?)?.toInt() ?? 0;
+        return strip.ch >= first && strip.ch < first + count;
+      }).firstOrNull;
+      final title = switch (family?['kind']) {
+        'in' || null => 'Channels',
+        'bus' => 'Buses',
+        'mtx' => 'Matrices',
+        'main' => 'Main',
+        // Without its numbers, which stand under the meters.
+        _ => '${family?['label'] ?? 'Channels'}'
+            .replaceFirst(RegExp(r'\s+\d+\s*-\s*\d+$'), ''),
+      };
+      banks.putIfAbsent(title, () => []).add(ladder(strip));
+    }
+    return List.unmodifiable([
+      for (final MapEntry(key: title, value: ladders) in banks.entries)
+        BridgeGroup(key: title, title: title, ladders: ladders),
+    ]);
   }
 
   @override

@@ -36,13 +36,11 @@ class BridgeGroup {
   final String key;
   final String title;
   final List<BridgeLadder> ladders;
-  final String? collapsedReason;
 
   const BridgeGroup({
     required this.key,
     required this.title,
     required this.ladders,
-    this.collapsedReason,
   });
 }
 
@@ -80,7 +78,7 @@ class BridgeTap {
   }
 }
 
-// Implemented by the shell over the live engine; offline groups collapse.
+// Implemented by the shell over the live engine; without groups while offline.
 abstract class MetersStore extends ChangeNotifier {
   bool get online;
   bool get demo;
@@ -167,50 +165,68 @@ class _U4MetersPageState extends State<U4MetersPage> {
           listenable: widget.store,
           builder: (context, _) {
             final store = widget.store;
-            final groups = store.groups;
+            final offline = store.online ? '' : ' · Offline';
             return LayoutBuilder(
               builder: (context, view) {
-                final outputs = _packPorts(
-                  store.physicalOutputGroups,
-                  view.maxWidth - 2 * AppDesign.spaceMd,
-                );
-                // One bank alone needs no name.
-                final titled = groups.length > 1 || outputs.isNotEmpty;
-                final height = _ladderHeight(
-                  context,
-                  view,
-                  groups,
-                  outputs,
-                  titled: titled || !store.online,
-                );
-                final sections = [
-                  for (final group in groups)
+                final width = view.maxWidth - 2 * AppDesign.spaceMd;
+                final banks = [
+                  for (final group in store.groups)
                     if (group.ladders.isNotEmpty)
-                      _LadderGroup(
-                        group: group,
-                        title: !store.online
-                            ? '${group.title} · Offline'
-                            : titled
-                            ? group.title
-                            : null,
-                        tapOf: store.tapOf,
-                        openChannel: widget.openChannel,
-                        height: height,
-                      )
-                    else if (group.collapsedReason != null)
-                      _CollapsedGroup(group: group),
-                  if (groups.isEmpty && !store.online)
-                    const Padding(
-                      padding: AppDesign.panelPadding,
-                      child: Text('Offline · No meter data'),
-                    ),
-                  for (final row in outputs)
-                    _PortBanks(store: store, row: row, height: height),
+                      _Bank(
+                        '${group.title}$offline',
+                        group.ladders.length,
+                        (height) => _LadderGroup(
+                          group: group,
+                          tapOf: store.tapOf,
+                          openChannel: widget.openChannel,
+                          height: height,
+                        ),
+                      ),
+                  for (final group in store.physicalOutputGroups)
+                    if (group.meters.isNotEmpty)
+                      _Bank(
+                        group.title,
+                        _lanesOf(group),
+                        (height) => _PhysicalOutputs(
+                          group: group,
+                          meterOf: store.outputMeterFor,
+                          height: height,
+                        ),
+                      ),
                 ];
-                if (sections.isEmpty) return const SizedBox.shrink();
+                if (banks.isEmpty) {
+                  return store.online
+                      ? const SizedBox.shrink()
+                      : const ConsoleStatus(
+                          label: 'No meters while offline',
+                          icon: Icons.bar_chart,
+                        );
+                }
+                final rows = _packBanks(banks, width);
+                final height = _ladderHeight(context, view, rows);
                 return SingleChildScrollView(
                   padding: const EdgeInsets.all(AppDesign.spaceMd),
-                  child: ConsoleSections(children: sections),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: AppDesign.spaceMd,
+                    children: [
+                      for (final row in rows)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: AppDesign.spaceMd,
+                          children: [
+                            for (final bank in row)
+                              Expanded(
+                                flex: bank.width,
+                                child: ConsoleGroup(
+                                  title: bank.title,
+                                  children: [bank.build(height)],
+                                ),
+                              ),
+                          ],
+                        ),
+                    ],
+                  ),
                 );
               },
             );
@@ -221,28 +237,39 @@ class _U4MetersPageState extends State<U4MetersPage> {
   }
 }
 
-typedef _PortRow = List<({int width, BridgeOutputGroup group})>;
+/// Meters that belong together, on a surface of their own.
+class _Bank {
+  final String title;
 
-// Pack consecutive short banks into the same row when they both fit.
-// Count lanes, not ports. Unknown stereo widths keep room for both sides.
-List<_PortRow> _packPorts(List<BridgeOutputGroup> groups, double available) {
-  const gap = 1.0;
-  const gutter = 2 * AppDesign.spaceMd + _MeterRow.scaleWidth;
-  final rows = <_PortRow>[];
+  /// Lanes, not ports: a stereo port takes two.
+  final int lanes;
+  final Widget Function(double height) build;
+  const _Bank(this.title, this.lanes, this.build);
+
+  static const _gutter = 2 * AppDesign.spaceMd + _MeterRow.scaleWidth;
+
+  /// With all lanes in one row.
+  int get width =>
+      math.max(162, (_gutter + lanes * _MeterRow.minWidth).ceil());
+}
+
+/// Unknown stereo widths keep room for both sides.
+int _lanesOf(BridgeOutputGroup group) => group.meters.fold<int>(
+  0,
+  (total, meter) => total + (meter.stereo == false ? 1 : 2),
+);
+
+/// Short banks that follow each other share a row where they both fit.
+List<List<_Bank>> _packBanks(List<_Bank> banks, double available) {
+  final rows = <List<_Bank>>[];
   var used = 0.0;
-  for (final group in groups) {
-    if (group.meters.isEmpty) continue;
-    final lanes = group.meters.fold<int>(
-      0,
-      (total, meter) => total + (meter.stereo == false ? 1 : 2),
-    );
-    final width = math.max(162, (gutter + lanes * _MeterRow.minWidth).ceil());
-    if (rows.isEmpty || used + width > available) {
+  for (final bank in banks) {
+    if (rows.isEmpty || used + bank.width > available) {
       rows.add([]);
       used = 0;
     }
-    rows.last.add((width: width, group: group));
-    used += width + gap;
+    rows.last.add(bank);
+    used += bank.width + AppDesign.spaceMd;
   }
   return rows;
 }
@@ -252,78 +279,37 @@ List<_PortRow> _packPorts(List<BridgeOutputGroup> groups, double available) {
 double _ladderHeight(
   BuildContext context,
   BoxConstraints view,
-  List<BridgeGroup> groups,
-  List<_PortRow> outputs, {
-  required bool titled,
-}) {
+  List<List<_Bank>> banks,
+) {
   final scale = MediaQuery.textScalerOf(context);
   final width =
       view.maxWidth -
       2 * AppDesign.spaceMd -
       AppDesign.panelPadding.horizontal -
       _MeterRow.scaleWidth;
-  final cards = [
-    for (final group in groups)
-      if (group.ladders.isNotEmpty)
-        _MeterRow.rowsOf(group.ladders.length, width),
-    for (final _ in outputs) 1,
-  ];
-  if (cards.isEmpty) return _leastLadder;
-  final rows = cards.reduce((a, b) => a + b);
+  final rows = banks.fold<int>(
+    0,
+    (total, row) =>
+        total +
+        (row.length == 1 ? _MeterRow.rowsOf(row.single.lanes, width) : 1),
+  );
   final names =
       AppDesign.spaceMd +
       scale.scale(AppDesign.caption + AppDesign.minorText) * 1.3;
   final around =
       AppDesign.spaceMd * 2 +
-      cards.length *
+      banks.length *
           (AppDesign.panelPadding.vertical +
-              (titled
-                  ? scale.scale(AppDesign.smallLabel) * 1.3 + AppDesign.spaceSm
-                  : 0) +
-              // The line above it.
-              1) +
+              scale.scale(AppDesign.sectionTitle) * 1.3 +
+              AppDesign.spaceSm) +
+      (banks.length - 1) * AppDesign.spaceMd +
       rows * names +
-      (rows - cards.length) * AppDesign.spaceSm;
+      (rows - banks.length) * AppDesign.spaceSm;
   return ((view.maxHeight - around) / rows).clamp(_leastLadder, _mostLadder);
 }
 
 const _leastLadder = 84.0;
 const _mostLadder = 340.0;
-
-class _PortBanks extends StatelessWidget {
-  final MetersStore store;
-  final _PortRow row;
-  final double height;
-  const _PortBanks({
-    required this.store,
-    required this.row,
-    required this.height,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final line = BorderSide(color: ConsolePalette.of(context).line);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final (index, bank) in row.indexed)
-          Expanded(
-            flex: bank.width,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                border: index == 0 ? null : Border(left: line),
-              ),
-              child: _PhysicalOutputs(
-                group: bank.group,
-                meterOf: store.outputMeterFor,
-                height: height,
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
 
 class _PhysicalOutputs extends StatelessWidget {
   final BridgeOutputGroup group;
@@ -336,27 +322,20 @@ class _PhysicalOutputs extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final lanes = group.meters.fold<int>(
-      0,
-      (total, meter) => total + (meter.stereo == false ? 1 : 2),
-    );
-    return _MeterRow(
-      title: group.title,
-      lanes: lanes,
-      height: height,
-      buildLadders: (width, height) => [
-        for (final meter in group.meters)
-          _PhysicalLadder(
-            key: ValueKey(meter.target),
-            width: width,
-            height: height,
-            port: meter,
-            meter: meterOf(meter.target),
-          ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => _MeterRow(
+    lanes: _lanesOf(group),
+    height: height,
+    buildLadders: (width, height) => [
+      for (final meter in group.meters)
+        _PhysicalLadder(
+          key: ValueKey(meter.target),
+          width: width,
+          height: height,
+          port: meter,
+          meter: meterOf(meter.target),
+        ),
+    ],
+  );
 }
 
 // Adapt provider telemetry to the same visual scale as channel meters.
@@ -470,7 +449,6 @@ class _PhysicalLadderState extends State<_PhysicalLadder> {
 
 class _LadderGroup extends StatelessWidget {
   final BridgeGroup group;
-  final String? title;
   final BridgeTap Function(int ch) tapOf;
   final VoidCallback? Function(int ch)? openChannel;
   final double height;
@@ -478,14 +456,12 @@ class _LadderGroup extends StatelessWidget {
   const _LadderGroup({
     required this.height,
     required this.group,
-    required this.title,
     required this.tapOf,
     this.openChannel,
   });
 
   @override
   Widget build(BuildContext context) => _MeterRow(
-    title: title,
     lanes: group.ladders.length,
     height: height,
     stacks: true,
@@ -530,7 +506,6 @@ class _MeterRow extends StatelessWidget {
   // input, output and stereo lanes so the ticks read across the whole bank.
   static const scaleWidth = 24.0;
   static const minWidth = 40.0;
-  final String? title;
   final int lanes;
   final double height;
   final List<Widget> Function(double width, double height) buildLadders;
@@ -538,7 +513,6 @@ class _MeterRow extends StatelessWidget {
   /// Puts what does not fit in one row below it. One lane for each ladder.
   final bool stacks;
   const _MeterRow({
-    required this.title,
     required this.lanes,
     required this.height,
     required this.buildLadders,
@@ -575,108 +549,41 @@ class _MeterRow extends StatelessWidget {
         ),
       ),
     );
-    return Padding(
-      padding: AppDesign.panelPadding,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (title case final title?) ...[
-            Text(
-              title,
-              style: AppDesign.type(
-                AppDesign.smallLabel,
-                color: palette.text,
-                weight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: AppDesign.spaceSm),
-          ],
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final room = constraints.maxWidth - scaleWidth;
-              final rows = stacks ? rowsOf(lanes, room) : 1;
-              final across = (lanes / rows).ceil();
-              final visible = (room / minWidth).floor().clamp(1, across);
-              final ladders = buildLadders(
-                (room / visible).clamp(minWidth, 76.0),
-                height,
-              );
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: AppDesign.spaceSm,
-                children: [
-                  for (var row = 0; row < rows; row++)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        scale,
-                        Expanded(
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: rows == 1
-                                  ? ladders
-                                  : ladders
-                                        .skip(row * across)
-                                        .take(across)
-                                        .toList(),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                ],
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CollapsedGroup extends StatelessWidget {
-  final BridgeGroup group;
-  const _CollapsedGroup({required this.group});
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    final reason = group.collapsedReason == 'offline'
-        ? 'no data (offline)'
-        : (group.collapsedReason ?? '');
-    return Opacity(
-      opacity: 0.75,
-      child: Padding(
-        padding: AppDesign.panelPadding,
-        child: Row(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final room = constraints.maxWidth - scaleWidth;
+        final rows = stacks ? rowsOf(lanes, room) : 1;
+        final across = (lanes / rows).ceil();
+        final visible = (room / minWidth).floor().clamp(1, across);
+        final ladders = buildLadders(
+          (room / visible).clamp(minWidth, 76.0),
+          height,
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: AppDesign.spaceSm,
           children: [
-            Text(
-              group.title,
-              style: AppDesign.text(
-                family: AppDesign.font,
-                size: AppDesign.caption,
-                weight: FontWeight.w600,
-                color: palette.mutedText,
+            for (var row = 0; row < rows; row++)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  scale,
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: rows == 1
+                            ? ladders
+                            : ladders.skip(row * across).take(across).toList(),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ),
-            const SizedBox(width: AppDesign.spaceSm),
-            Expanded(
-              child: ConsoleShrink(child: Text(
-                reason,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppDesign.text(
-                  family: AppDesign.font,
-                  size: AppDesign.minorText,
-                  color: palette.textSubtle,
-                ),
-              )),
-            ),
           ],
-        ),
-      ),
+        );
+      },
     );
   }
 }
