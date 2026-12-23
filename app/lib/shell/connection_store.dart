@@ -450,11 +450,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     if (engine.serverDiscoveryError?.isNotEmpty == true) {
       return engine.serverDiscoveryError;
     }
-    final e = app.visibleError;
-    if (e.isEmpty) return null;
-    final at = app.visibleErrorAt;
-    final ts = at == null ? '' : ' (${_fmtTime(at)})';
-    return '$e$ts';
+    return app.visibleError.isEmpty ? null : _plainFailure;
   }
 
   @override
@@ -938,14 +934,13 @@ class ShellConnectionStore extends ShellStoreAdapter
   String? get connectError => probing ? null : _connectError;
 
   String _connectFailure() {
-    final own = _operationError;
-    if (own != null) return own;
-    final error = app.visibleError;
-    return error.startsWith('no reply')
-        ? 'The mixer did not answer. Check that it is on and that this '
-              'device is on the same network.'
-        : plainError(error, fallback: 'The mixer refused the connection.');
+    return _operationError ?? _plainFailure;
   }
+
+  String get _plainFailure => plainError(
+    app.visibleError,
+    fallback: 'The mixer refused the connection.',
+  );
 
   @override
   void dismissConnectError() {
