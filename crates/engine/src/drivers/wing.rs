@@ -24,6 +24,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     // while the long parameter queue drains.
     fn poll_inflight(&self) -> usize { 16 }
     fn load_inflight(&self) -> usize { self.read_window() }
+    fn param_loads_later(&self, param: &str) -> bool { openfader_proto_wing::loads_later(param) }
     fn poll_focus_limit(&self, inflight: usize) -> usize { (inflight / 3).max(1) }
     fn poll_visible_take(&self, rest: usize) -> usize { (rest / 6).max(1).min(rest) }
     fn poll_shown_take(&self, rest: usize) -> usize { (rest / 3).max(1).min(rest) }

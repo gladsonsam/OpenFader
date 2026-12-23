@@ -106,6 +106,11 @@ fn split(param: &str) -> Option<(bool, &str)> {
     .then_some((gate, leaf))
 }
 
+/// Only the page of the gate or the compressor shows these.
+pub fn loads_later(param: &str) -> bool {
+    split(param).is_some()
+}
+
 pub fn scope(param: &str) -> Option<&'static [StripKind]> {
     split(param).map(|(gate, _)| if gate { SCOPES_INPUT } else { COMP })
 }

@@ -190,7 +190,9 @@ impl Engine {
                 continue;
             };
             for id in &caps {
-                if !is_priority_id(id) {
+                if !is_priority_id(id)
+                    || provider.param_loads_later(id) && vis.first() != Some(&ch)
+                {
                     continue;
                 }
                 let scoped = reg

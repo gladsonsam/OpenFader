@@ -219,6 +219,13 @@ pub trait DynDriver: Send + Sync {
         // saturated, so slow venue wifi backs off on its own.
         4
     }
+    /// A setting that only its own page shows. The first load leaves it out, so
+    /// the mixer is ready sooner. It is read when its strip opens, and for the
+    /// other strips in the slow round through everything.
+    fn param_loads_later(&self, param: &str) -> bool {
+        let _ = param;
+        false
+    }
     /// Reads in flight while a mixer loads after connecting. Nothing else
     /// polls during that time, so a provider can allow more than per tick.
     fn load_inflight(&self) -> usize {

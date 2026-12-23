@@ -527,6 +527,9 @@ impl Engine {
         let drv = self.drv(&driver);
         let hardware = drv.is_hardware();
         let mut list = self.static_poll_list(&driver);
+        // A strip that is open during a reload keeps all of its settings.
+        let open = self.visible.read().unwrap().first().copied();
+        list.retain(|(ch, id)| open == Some(*ch) || !drv.param_loads_later(id));
         list.sort_by_key(|(ch, id)| (initial_load_priority(id), *ch));
         let mut waiting = self.load_reads(&driver, &list, |ch, id| self.fill_settled(&driver, ch, id));
         let inputs = self.drv(&driver).preamp_invalidation_fields(true);
