@@ -11,6 +11,10 @@ pub const PRE_SLOT: &str = "insert_sel";
 pub const POST_ON: &str = "wing:post_insert_on";
 pub const POST_SLOT: &str = "wing:post_insert_sel";
 pub const POST_MODE: &str = "wing:post_insert_mode";
+/// How much of the shared gain the channel gets in its automix group.
+pub const WEIGHT: &str = "automix_weight";
+pub const WEIGHT_DB: (f32, f32) = (-12., 12.);
+pub const WEIGHT_STEP: f32 = 0.1;
 
 pub const SLOTS: &[&str] = &[
     "NONE", "FX1", "FX2", "FX3", "FX4", "FX5", "FX6", "FX7", "FX8", "FX9", "FX10", "FX11", "FX12",
@@ -41,7 +45,7 @@ pub fn scope(param: &str) -> Option<&'static [StripKind]> {
         PRE_ON | PRE_SLOT => Some(DSP),
         // An aux strip has no post insert.
         POST_ON | POST_SLOT => Some(COMP),
-        POST_MODE => Some(&[StripKind::In]),
+        POST_MODE | WEIGHT => Some(&[StripKind::In]),
         _ => None,
     }
 }
@@ -55,6 +59,7 @@ pub fn mapping(root: &str, kind: StripKind, param: &str) -> Option<Mapping> {
         PRE_SLOT => ("preins/ins", WireKind::Enum(SLOTS)),
         POST_ON => ("postins/on", WireKind::Bool),
         POST_SLOT => ("postins/ins", WireKind::Enum(SLOTS)),
+        WEIGHT => ("postins/w", WireKind::Float(WEIGHT_DB.0, WEIGHT_DB.1)),
         _ => ("postins/mode", WireKind::Enum(&["FX", "AUTO_X", "AUTO_Y"])),
     };
     Some(Mapping {
@@ -119,4 +124,16 @@ pub const PRESENTATIONS: &[ParamPresentation] = &[
             choice(2., "Automix Y"),
         ],
     ),
+    ParamPresentation {
+        hidden: true,
+        ..row(WEIGHT, &[])
+    },
+    ParamPresentation {
+        when: Some(ParamCondition::Range {
+            id: POST_MODE,
+            min: 1.,
+            max: 2.,
+        }),
+        ..row(WEIGHT, &[])
+    },
 ];
