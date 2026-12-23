@@ -149,6 +149,53 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     }
   }
 
+  /// Where the keys want the take to play, until the recorder is there.
+  double? _seekTo;
+  bool _seeking = false;
+
+  /// Keys come faster than the recorder answers: only the last place counts.
+  Future<void> _sendSeek() async {
+    if (_seeking || _seekTo == null) return;
+    _seeking = true;
+    try {
+      while (mounted && !widget.store.pending) {
+        final to = _seekTo;
+        if (to == null) return;
+        final store = widget.store;
+        if (store.connected) {
+          await store.command('seek', {'position_frames': to.round()});
+        }
+        if (!mounted) return;
+        if (_seekTo == to || store.error != null || !store.connected) {
+          setState(() => _seekTo = null);
+        }
+      }
+    } finally {
+      _seeking = false;
+    }
+  }
+
+  /// [at] and [frames] are frames of the take.
+  void _seekByKey(double at, double frames) {
+    if (!widget.store.connected) return;
+    final to = at.clamp(0.0, frames);
+    setState(() => _seekTo = to);
+    _scrollAfterLayout((position) {
+      final x =
+          to / frames * (position.maxScrollExtent + position.viewportDimension);
+      final inside =
+          x >= position.pixels &&
+          x <= position.pixels + position.viewportDimension;
+      return inside ? position.pixels : x - position.viewportDimension / 2;
+    });
+    _sendSeek();
+  }
+
+  static String _clock(double seconds) {
+    final whole = seconds.floor();
+    return '${whole ~/ 60}:${(whole % 60).toString().padLeft(2, '0')}';
+  }
+
   void _openMix(BuildContext lane, int track, String title) {
     showAnchoredPopover<void>(
       lane,
@@ -253,15 +300,22 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   void initState() {
     super.initState();
     _horizontal.addListener(_onScroll);
-    widget.store.addListener(_sendMix);
+    widget.store
+      ..addListener(_sendMix)
+      ..addListener(_sendSeek);
   }
 
   @override
   void didUpdateWidget(covariant RecorderArrangement oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.store, widget.store)) {
-      oldWidget.store.removeListener(_sendMix);
-      widget.store.addListener(_sendMix);
+      oldWidget.store
+        ..removeListener(_sendMix)
+        ..removeListener(_sendSeek);
+      widget.store
+        ..addListener(_sendMix)
+        ..addListener(_sendSeek);
+      _seekTo = null;
       _mixTaps.clear();
     }
     if (oldWidget.fitRequest != widget.fitRequest) {
@@ -284,6 +338,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       _peakError = null;
       _requestKey = null;
       _desiredKey = null;
+      _seekTo = null;
       _loopStart = null;
       _loopEnd = null;
       _followRecording = true;
@@ -398,7 +453,9 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
 
   @override
   void dispose() {
-    widget.store.removeListener(_sendMix);
+    widget.store
+      ..removeListener(_sendMix)
+      ..removeListener(_sendSeek);
     _mixShown.dispose();
     _horizontal.dispose();
     _vertical.dispose();
@@ -689,13 +746,15 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                 ? s['recorded_frames']
                 : s['position_frames'])
             as num?;
-    final current = (active ? (position?.toDouble() ?? 0) : 0.0).clamp(
-      0.0,
-      frames,
-    );
+    final current = (active ? (_seekTo ?? position?.toDouble() ?? 0) : 0.0)
+        .clamp(0.0, frames);
     final enabled = widget.store.connected && !widget.store.pending;
     final canSeek = enabled && prepared && caps['seek'] == true;
     final canLoop = enabled && prepared && caps['loop'] == true;
+    // Kept while the recorder is busy, or a key would lose its place.
+    final keysSeek = prepared && caps['seek'] == true && !recording;
+    void step(double seconds) =>
+        _seekByKey((_seekTo ?? current) + seconds * rate, frames);
     return LayoutBuilder(
       builder: (context, arrangementConstraints) {
         // Never narrower than a short name or the two keys above the names.
@@ -1129,16 +1188,53 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                             top: 0,
                             right: 0,
                             height: rulerHeight,
-                            child: IgnorePointer(
-                              child: ClipRect(
-                                child: CustomPaint(
-                                  painter: _StickyRulerPainter(
-                                    p,
-                                    frames,
-                                    rate,
-                                    current,
-                                    width,
-                                    scrollOffset,
+                            child: Semantics(
+                              slider: keysSeek,
+                              label: keysSeek ? 'Position' : null,
+                              value: keysSeek
+                                  ? '${_clock(current / rate)} of ${_clock(frames / rate)}'
+                                  : null,
+                              increasedValue: keysSeek
+                                  ? _clock(
+                                      math.min(frames, current + rate * 5) /
+                                          rate,
+                                    )
+                                  : null,
+                              decreasedValue: keysSeek
+                                  ? _clock(
+                                      math.max(0, current - rate * 5) / rate,
+                                    )
+                                  : null,
+                              onIncrease: keysSeek ? () => step(5) : null,
+                              onDecrease: keysSeek ? () => step(-5) : null,
+                              child: ConsoleFocus(
+                                onStep: !keysSeek
+                                    ? null
+                                    : (on) {
+                                        final by =
+                                            HardwareKeyboard
+                                                .instance
+                                                .isShiftPressed
+                                            ? 1.0
+                                            : 5.0;
+                                        step(on ? by : -by);
+                                      },
+                                onEnd: !keysSeek
+                                    ? null
+                                    : (last) =>
+                                          _seekByKey(last ? frames : 0, frames),
+                                child: IgnorePointer(
+                                  child: ClipRect(
+                                    child: CustomPaint(
+                                      painter: _StickyRulerPainter(
+                                        p,
+                                        frames,
+                                        rate,
+                                        current,
+                                        width,
+                                        scrollOffset,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -1197,8 +1293,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                       return Padding(
                         padding: AppDesign.panelPadding,
                         child: LayoutBuilder(
-                          builder: (context, overviewBox) => Semantics(
-                            label: 'Take overview',
+                          builder: (context, overviewBox) => ExcludeSemantics(
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
                               onTapDown: (d) => move(
