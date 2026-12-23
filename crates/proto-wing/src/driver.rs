@@ -180,7 +180,7 @@ impl MixerDriver for WingDriver {
         })
     }
     fn meter_taps(&self) -> &'static [&'static str] {
-        &["in", "post"]
+        &["in", "post", "gr_gate", "gr_comp"]
     }
     fn metered_strips(&self, family: &StripFamily) -> usize {
         crate::lifecycle::metered_strips(family)
@@ -196,8 +196,8 @@ impl MixerDriver for WingDriver {
         Some(self.updates.subscribe())
     }
     fn telemetry_timestamps(&self) -> Option<(Option<Instant>, Option<Instant>)> {
-        // This stream carries input/post levels, not gain reduction.
-        Some((self.meter_sample().map(|s| s.received), None))
+        let at = self.meter_sample().map(|s| s.received);
+        Some((at, at))
     }
     async fn connect(&self, addr: &str) -> anyhow::Result<()> {
         self.connect_session(addr, openfader_transport::read_only::Access::Full)

@@ -32,6 +32,9 @@ impl WingMeterSpec {
 pub struct WingLevel {
     pub input: f32,
     pub post: f32,
+    /// Gain reduction of gate and dynamics as a part of the full scale, which
+    /// depends on the model. A strip that has none sends no such words.
+    pub reduction: Option<[f32; 2]>,
 }
 #[derive(Clone, Debug)]
 pub struct WingMeterSample {
@@ -114,9 +117,16 @@ pub fn decode_meters(data: &[u8], report: u32, specs: &[WingMeterSpec]) -> Optio
             // +dBFS values remain finite and are clamped by display consumers.
             10f32.powf(db / 20.).min(1.)
         };
+        // Input, output, then key and gain of the gate and of the dynamics.
+        let part = |i: usize| {
+            let offset = pos + i * 2;
+            let word = i16::from_be_bytes([data[offset], data[offset + 1]]);
+            (word != i16::MIN).then(|| f32::from(word).abs() / 256.)
+        };
         out.push(WingLevel {
             input: sample(0).max(sample(1)),
             post: sample(2).max(sample(3)),
+            reduction: (words == 8).then(|| Some([part(5)?, part(7)?])).flatten(),
         });
         pos += words * 2;
     }

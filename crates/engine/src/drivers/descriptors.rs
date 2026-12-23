@@ -35,8 +35,9 @@ pub enum FxFlavor {
 pub struct TapLevels {
     pub input: f32,
     pub post: f32,
-    pub gr_gate_db: f32,
-    pub gr_comp_db: f32,
+    /// `None` while the provider has no reading for this strip.
+    pub gr_gate_db: Option<f32>,
+    pub gr_comp_db: Option<f32>,
 }
 
 /// Group masters that can independently hold a strip muted. A provider

@@ -305,6 +305,13 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
 
     // ---- Meters and spectrum ----
     fn poll_taps(&self) -> Option<Vec<TapLevels>> {
-        self.meter_sample().map(|s| s.levels.into_iter().map(|v| TapLevels { input: v.input, post: v.post, gr_gate_db: 0., gr_comp_db: 0. }).collect())
+        self.meter_sample().map(|s| {
+            let strips = s.levels.into_iter().enumerate();
+            strips.map(|(strip, v)| {
+                let reduction = self.gain_reduction_db(StripId(strip as u16), &v);
+                let [gate, comp] = reduction.map_or([None; 2], |db| db.map(Some));
+                TapLevels { input: v.input, post: v.post, gr_gate_db: gate, gr_comp_db: comp }
+            }).collect()
+        })
     }
 });

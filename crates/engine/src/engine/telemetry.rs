@@ -29,7 +29,9 @@ impl Engine {
             if !supported.contains(&"gr_gate") && !supported.contains(&"gr_comp") {
                 return None;
             }
-            return taps.get(ch).map(|t| (t.gr_gate_db, t.gr_comp_db));
+            return taps
+                .get(ch)
+                .and_then(|t| Some((t.gr_gate_db?, t.gr_comp_db?)));
         }
         if !drv.dyn_gr() {
             return None;
@@ -74,11 +76,11 @@ impl Engine {
                 ("post".to_string(), taps.iter().map(|t| t.post).collect()),
                 (
                     "gr_gate".to_string(),
-                    taps.iter().map(|t| t.gr_gate_db).collect(),
+                    taps.iter().map(|t| t.gr_gate_db.unwrap_or(0.)).collect(),
                 ),
                 (
                     "gr_comp".to_string(),
-                    taps.iter().map(|t| t.gr_comp_db).collect(),
+                    taps.iter().map(|t| t.gr_comp_db.unwrap_or(0.)).collect(),
                 ),
             ]
             .into_iter()
