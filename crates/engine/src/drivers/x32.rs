@@ -459,7 +459,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         use openfader_proto_x32::fx as xfx;
         let mut out = Vec::new();
         for (slot, table) in [(1u8, xfx::FX_TYPES_1_4), (5u8, xfx::FX_TYPES_5_8)] {
-            for name in table {
+            for (position, name) in table.iter().enumerate() {
                 // Full documented catalogue: actual counts, names, wire
                 // types, ranges and options from the Effects Parameters
                 // tables (no raw-`parNN`-only rows). Units are absent from
@@ -512,7 +512,8 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                     });
                 }
                 out.push(crate::protocol::FxTypeCaps {
-                number: None,
+                    // An effect that is in both tables has the number of the first.
+                    number: Some(position as u32 + if slot == 1 { 0 } else { 100 }),
                     tap_target: None,
                     slots: ((slot)..(slot + 4)).collect(),
                     id: (*name).to_string(),

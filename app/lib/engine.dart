@@ -514,6 +514,10 @@ class FxSlot {
   final Object? guard;
   bool get guarded => guard != null;
 
+  /// How access rules and presets name this slot.
+  String get target =>
+      controlTarget ?? 'fx/${slot.toString().padLeft(2, '0')}';
+
   FxAlgorithm? get algorithm {
     if (guard case {
       'driver': final String driver,
