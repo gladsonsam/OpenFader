@@ -107,6 +107,16 @@ int recorderChannelCount(dynamic value) {
   return 0;
 }
 
+/// What the interface delivered, from the host's `capture_sample_format` of a
+/// running recording or a take. Null where nobody noted it.
+String? recorderBits(dynamic format) => switch (format) {
+  'I8' || 'U8' => '8-bit',
+  'I16' || 'U16' => '16-bit',
+  // The file holds 24 bits of the larger ones.
+  String() => '24-bit',
+  _ => null,
+};
+
 /// A name that no take has yet, also after some were deleted.
 String nextTakeName(List<Map<String, dynamic>> takes) {
   var last = takes.length;
@@ -1613,6 +1623,9 @@ class _RecorderPageState extends State<RecorderPage> {
                   Text(
                     'Manifest: ${manifest['frames']} frames, ${manifest['sample_rate']} Hz, ${manifest['channels']} channels, complete ${manifest['complete']}',
                   ),
+                  if (recorderBits(manifest['capture_sample_format'])
+                      case final bits?)
+                    Text('Recorded from the interface in $bits'),
                   for (final h in data['wav_headers'] as List)
                     Text(
                       'WAV ${h['file']}: ${h['channels']} channels, ${h['bits_per_sample']} bit, ${h['sample_rate']} Hz, ${h['frames']} frames',
@@ -2119,7 +2132,7 @@ class _RecorderPageState extends State<RecorderPage> {
           : null;
       final format = [
         ?kHz,
-        '24-bit',
+        ?recorderBits(s['capture_sample_format']),
         if (channels > 0) '$channels ch',
       ].join(', ');
       final remaining = recorderRemainingLabel(

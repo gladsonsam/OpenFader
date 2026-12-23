@@ -92,6 +92,40 @@ fn max_channels_at(
         .unwrap_or(0)
 }
 
+/// How well a format keeps the sound, the best first. Takes are 24-bit, so the
+/// formats that hold that much come before those that lose some of it.
+fn format_rank(format: cpal::SampleFormat) -> u8 {
+    match format {
+        cpal::SampleFormat::I32 => 0,
+        cpal::SampleFormat::I24 => 1,
+        cpal::SampleFormat::F32 => 2,
+        cpal::SampleFormat::F64 => 3,
+        cpal::SampleFormat::U32 => 4,
+        cpal::SampleFormat::U24 => 5,
+        cpal::SampleFormat::I64 => 6,
+        cpal::SampleFormat::U64 => 7,
+        cpal::SampleFormat::I16 => 8,
+        cpal::SampleFormat::U16 => 9,
+        cpal::SampleFormat::I8 => 10,
+        cpal::SampleFormat::U8 => 11,
+        _ => u8::MAX,
+    }
+}
+
+/// The best format an interface offers for this layout and rate. Some list
+/// their formats from the smallest up, so the first match can be the worst.
+fn best_config(
+    configs: impl Iterator<Item = cpal::SupportedStreamConfigRange>,
+    channels: u16,
+    rate: u32,
+) -> Option<cpal::SupportedStreamConfigRange> {
+    configs
+        .filter(|c| {
+            c.channels() == channels && c.min_sample_rate() <= rate && c.max_sample_rate() >= rate
+        })
+        .min_by_key(|c| format_rank(c.sample_format()))
+}
+
 fn capture_segment_frames(rate: u32, layout: ChannelLayout) -> u64 {
     // Ten minutes where possible, always below the RIFF/WAV 32-bit size limit.
     (u64::from(rate) * 600).min(layout.max_segment_frames())
@@ -1143,17 +1177,10 @@ impl RecorderService {
             ));
         }
         progress("reading_supported_input_formats");
-        let supported = device
-            .supported_input_configs()
-            .map_err(error)?
-            .find(|c| {
-                c.channels() == channels
-                    && c.min_sample_rate() <= rate
-                    && c.max_sample_rate() >= rate
-            })
-            .ok_or_else(|| {
-                error("device does not support capture with this layout at its current sample rate")
-            })?;
+        let configs = device.supported_input_configs().map_err(error)?;
+        let supported = best_config(configs, channels, rate).ok_or_else(|| {
+            error("device does not support capture with this layout at its current sample rate")
+        })?;
         let sample_format = supported.sample_format();
         let config = supported.with_sample_rate(rate).config();
 
@@ -1290,6 +1317,7 @@ impl RecorderService {
         )?;
         // From here on the folder is this start's own.
         let waveform_dir = self.root.join(id);
+        writer.note_capture_format(&sample_format);
         if let Err(e) = writer.set_capture_sources(&self.capture_sources) {
             drop(writer);
             let _ = crate::discard_unstarted(&waveform_dir);
@@ -1735,17 +1763,11 @@ impl RecorderService {
             return Err(error("device sample rate differs from take"));
         }
         #[cfg(any(target_os = "windows", target_os = "linux"))]
-        let supported = device
-            .supported_output_configs()
-            .map_err(error)?
-            .find(|c| {
-                c.channels() == channels
-                    && c.min_sample_rate() <= current
-                    && c.max_sample_rate() >= current
-            })
-            .ok_or_else(|| {
-                error("device does not support playback with this layout at take rate")
-            })?;
+        let configs = device.supported_output_configs().map_err(error)?;
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let supported = best_config(configs, channels, current).ok_or_else(|| {
+            error("device does not support playback with this layout at take rate")
+        })?;
         #[cfg(any(target_os = "windows", target_os = "linux"))]
         let sample_format = supported.sample_format();
         #[cfg(any(target_os = "windows", target_os = "linux"))]

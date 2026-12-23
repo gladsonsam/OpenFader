@@ -479,6 +479,13 @@ impl TakeWriter {
         }
         publish(&self.dir, &self.manifest)
     }
+    /// What the interface delivered. The file is 24-bit whatever that was.
+    /// Written with the next publish of the manifest.
+    pub fn note_capture_format(&mut self, format: &str) {
+        self.manifest
+            .metadata
+            .insert("capture_sample_format".into(), format.into());
+    }
     /// Persist capture provenance before the first audio frame is committed.
     pub fn set_capture_sources(&mut self, sources: &[String]) -> io::Result<()> {
         validate_capture_sources(sources, self.manifest.channels)?;
