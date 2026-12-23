@@ -11,22 +11,94 @@ pub(super) struct Hidden {
     keys: HashSet<String>,
 }
 
+/// What a client with hidden strips gets of one event.
+enum Shown {
+    Whole,
+    /// What [`Hidden::take_out`] leaves of it.
+    Part,
+    Nothing,
+}
+
+const HIDDEN: &str = "This needs a channel that is not shown to you";
+
 impl Hidden {
-    /// `None` when the event is only about a hidden strip. Lists that go by strip
-    /// number keep their length, with silence in the place of a hidden one.
+    /// `None` when nothing of the event is for this client. Lists that go by
+    /// strip number keep their length, with silence in the place of a hidden one.
     pub(super) fn left_of(&self, frame: SharedEvent) -> Option<SharedEvent> {
-        let mut event = match &*frame.event {
+        match self.sees(&frame.event) {
+            Shown::Whole => Some(frame),
+            Shown::Nothing => None,
+            Shown::Part => {
+                let mut event = (*frame.event).clone();
+                self.take_out(&mut event);
+                Some(SharedEvent::new(event))
+            }
+        }
+    }
+
+    /// There is no arm for the rest on purpose: a new event does not compile
+    /// until somebody has decided here what a musician gets of it.
+    fn sees(&self, event: &Event) -> Shown {
+        let about = |ch: &u16| {
+            if self.strips.contains(ch) {
+                Shown::Nothing
+            } else {
+                Shown::Whole
+            }
+        };
+        match event {
+            // The client itself, the connection and which mixer it is.
+            Event::You { .. }
+            | Event::ClientPolicy { .. }
+            | Event::Hello { .. }
+            | Event::Clients { .. }
+            | Event::SyncEpoch { .. }
+            | Event::LoadProgress { .. }
+            | Event::NativeControlsInvalidated { .. }
+            | Event::Devices { .. }
+            | Event::Servers { .. }
+            | Event::DeviceOperationComplete { .. }
+            | Event::Link { .. }
+            | Event::Info { .. } => Shown::Whole,
+            // Outputs and groups. Only inputs and returns are hidden.
+            Event::Main { .. }
+            | Event::Bus { .. }
+            | Event::Subgroup { .. }
+            | Event::MuteGroup { .. }
+            | Event::MuteGroupName { .. } => Shown::Whole,
+            Event::Master { target: key, .. } | Event::StripSelected { key } => {
+                if self.keys.contains(key) {
+                    Shown::Nothing
+                } else {
+                    Shown::Whole
+                }
+            }
             Event::Param { ch, .. }
             | Event::Params { ch, .. }
             | Event::ParamInvalidated { ch, .. }
             | Event::Spectrum { ch, .. }
-            | Event::AudioSpectrum { ch: Some(ch), .. }
             | Event::Gr { ch, .. }
             | Event::AutomixGain { ch, .. }
             | Event::SubgroupAssign { ch, .. }
             | Event::MuteGroupAssign { ch, .. }
-            | Event::Solo { ch, .. } => return (!self.strips.contains(ch)).then_some(frame),
-            Event::StripSelected { key } => return (!self.keys.contains(key)).then_some(frame),
+            | Event::Solo { ch, .. } => about(ch),
+            Event::EditNotSent { ch, .. } => ch.as_ref().map_or(Shown::Whole, about),
+            Event::AudioSpectrum {
+                ch, priority_base, ..
+            } => {
+                if ch
+                    .iter()
+                    .chain(priority_base)
+                    .any(|ch| self.strips.contains(ch))
+                {
+                    Shown::Nothing
+                } else {
+                    Shown::Whole
+                }
+            }
+            Event::SpectrumTargetResult { ch: Some(ch), .. } if self.strips.contains(ch) => {
+                Shown::Nothing
+            }
             Event::State { .. }
             | Event::Meters { .. }
             | Event::Taps { .. }
@@ -37,21 +109,68 @@ impl Hidden {
             | Event::GroupMutes { .. }
             | Event::Locks { .. }
             | Event::DestinationControls { .. }
+            | Event::DestinationChanges { .. }
             | Event::Caps { .. }
+            | Event::Fx { .. }
             | Event::Routing { .. }
             | Event::Scenes { .. }
             | Event::Shows { .. }
-            | Event::NativeSnapshots { .. } => (*frame.event).clone(),
-            Event::OfflineDiff { .. } => return None,
-            _ => return Some(frame),
-        };
+            | Event::NativeSnapshots { .. }
+            | Event::LocalLibraryStatus { .. }
+            | Event::Recalled { .. }
+            | Event::Error { .. }
+            // Answers to what a musician may ask, see [`Self::refuses`].
+            | Event::SpectrumTargetResult { .. }
+            | Event::InputProcessorResult { .. }
+            | Event::DestinationControlResult { .. }
+            | Event::ProcessorGroupResult { .. }
+            | Event::LocalGroupResult { .. }
+            | Event::MonitorGroupResult { .. } => Shown::Part,
+            // Levels without names: nobody can tell which are hidden. Such a
+            // client gets `output_meters`.
+            Event::OutputLevels { .. }
+            // Answers about the whole mixer, which a musician cannot ask for.
+            | Event::ConsoleControls { .. }
+            | Event::ConsoleControlResult { .. }
+            | Event::FxPresetResult { .. }
+            | Event::FxParamResult { .. }
+            | Event::FxTypeResult { .. }
+            | Event::Diagnostics { .. }
+            | Event::MixerCheck { .. }
+            | Event::LocalLibraryRecallResult { .. }
+            | Event::LocalLibraryResult { .. }
+            | Event::RouteStepResult { .. }
+            | Event::OfflineDiff { .. }
+            | Event::File { .. }
+            | Event::MixerNameResult { .. }
+            | Event::LanResult { .. }
+            | Event::SceneFileResult { .. }
+            | Event::MixDraftResult { .. }
+            | Event::GainCompensationResult { .. }
+            | Event::InputLinkResult { .. }
+            | Event::SetupActionResult { .. }
+            | Event::MixCopyResult { .. }
+            | Event::SendTapBatchResult { .. }
+            | Event::LayerActionResult { .. }
+            | Event::FeedbackEqResult { .. }
+            | Event::NativeLibraryResult { .. } => Shown::Nothing,
+        }
+    }
+
+    fn take_out(&self, event: &mut Event) {
         let shown = |ch: &u16| !self.strips.contains(ch);
-        let targets = |row: &Value| {
+        // A row that does not say what it is about is not sent.
+        let target = |row: &Value| {
             row["target"]
                 .as_str()
-                .is_none_or(|target| !self.keys.contains(target))
+                .is_some_and(|target| !self.keys.contains(target))
         };
-        match &mut event {
+        let control = |row: &mut Value| {
+            if let Some(members) = row.get_mut("members") {
+                self.prune(members);
+            }
+        };
+        match event {
             Event::State {
                 strips,
                 output_meter_targets,
@@ -67,23 +186,54 @@ impl Hidden {
                     }
                 }
             }
-            Event::OutputMeters { frames, .. } => frames.retain(targets),
+            Event::OutputMeters { frames, .. } => frames.retain(target),
             Event::DynamicsMeters { frames } => frames.retain(|row| {
                 row["ch"]
                     .as_u64()
                     .and_then(|ch| u16::try_from(ch).ok())
-                    .is_none_or(|ch| shown(&ch))
+                    .is_some_and(|ch| shown(&ch))
             }),
             Event::GrBatch { rows } => rows.retain(|(ch, ..)| shown(ch)),
             Event::AutomixGainBatch { rows, .. } => rows.retain(|(ch, _)| shown(ch)),
             Event::GroupMutes { rows, .. } => rows.retain(|row| shown(&row.ch)),
             Event::Locks { holds } => {
-                holds.retain(|ch, _| ch.parse::<u16>().map_or(true, |ch| shown(&ch)));
+                holds.retain(|ch, _| ch.parse::<u16>().is_ok_and(|ch| shown(&ch)));
             }
-            Event::DestinationControls { controls, .. } => controls.retain(targets),
+            Event::DestinationControls {
+                controls,
+                output_relationships,
+                fx_reset_targets,
+                ..
+            } => {
+                controls.retain(target);
+                controls.iter_mut().for_each(control);
+                output_relationships
+                    .retain(|row| !row.members.iter().any(|key| self.keys.contains(key)));
+                fx_reset_targets.retain(|target| !self.keys.contains(target));
+            }
+            // Only one from before the strips were hidden. It counts more rows
+            // than the client has by then, which makes it ask for all of them.
+            Event::DestinationChanges { rows, .. } => {
+                rows.retain(|(_, row)| target(row));
+                rows.iter_mut().for_each(|(_, row)| control(row));
+            }
             // What only the whole mixer has a use for. Its names and rows can
             // be about any channel.
             Event::Caps { setup_actions, .. } => setup_actions.clear(),
+            // The rack stays, without the return of an effect that is hidden.
+            Event::Fx { slots } => {
+                for slot in slots {
+                    if slot
+                        .return_meter
+                        .as_ref()
+                        .is_some_and(|key| self.keys.contains(key))
+                    {
+                        slot.return_meter = None;
+                        slot.level = None;
+                        slot.ret_label.clear();
+                    }
+                }
+            }
             Event::Routing {
                 destinations,
                 patches,
@@ -97,16 +247,109 @@ impl Hidden {
             }
             Event::Scenes { scenes } => scenes.clear(),
             Event::Shows { shows } => shows.clear(),
-            Event::NativeSnapshots { slots, .. } => slots.clear(),
+            Event::NativeSnapshots {
+                slots,
+                current,
+                error,
+                ..
+            } => {
+                slots.clear();
+                *current = None;
+                *error = None;
+            }
+            // Its status says that something is wrong; the text can name a scene.
+            Event::LocalLibraryStatus { error, .. } => *error = None,
+            Event::Recalled {
+                overrode_locks,
+                skipped,
+            } => {
+                overrode_locks.retain(shown);
+                skipped.clear();
+            }
+            Event::Error {
+                message,
+                locked_by,
+                ch,
+            } => {
+                if ch.as_ref().is_some_and(|ch| !shown(ch)) || self.told_in(message) {
+                    *message = HIDDEN.into();
+                    *locked_by = None;
+                    *ch = None;
+                }
+            }
+            Event::SpectrumTargetResult {
+                selection, message, ..
+            } => {
+                if let Some(selection) = selection {
+                    selection.sources.retain(shown);
+                }
+                self.plain(message);
+            }
+            Event::InputProcessorResult {
+                snapshot, message, ..
+            } => {
+                if snapshot.as_ref().is_some_and(|value| self.named_in(value)) {
+                    *snapshot = None;
+                    *message = Some(HIDDEN.into());
+                }
+                self.plain(message);
+            }
+            Event::DestinationControlResult {
+                applied, message, ..
+            } => {
+                applied.take_if(|value| self.named_in(value));
+                self.plain(message);
+            }
+            Event::ProcessorGroupResult { result, .. }
+            | Event::LocalGroupResult { result, .. }
+            | Event::MonitorGroupResult { result, .. } => {
+                self.prune(result);
+                if self.named_in(result) {
+                    // What became of a write is still said.
+                    *result = json!({"status": result["status"], "message": HIDDEN});
+                }
+            }
+            // Decided in [`Self::sees`].
             _ => {}
         }
-        Some(SharedEvent::new(event))
+    }
+
+    fn plain(&self, message: &mut Option<String>) {
+        if message.as_ref().is_some_and(|text| self.told_in(text)) {
+            *message = Some(HIDDEN.into());
+        }
+    }
+
+    /// Whether a text for a person names a hidden strip, by its key or as
+    /// "strip 5".
+    fn told_in(&self, text: &str) -> bool {
+        let mut before = "";
+        text.split(|c: char| !c.is_ascii_alphanumeric() && c != '/')
+            .filter(|word| !word.is_empty())
+            .any(|word| {
+                let numbered = matches!(before, "strip" | "ch")
+                    && word.parse().is_ok_and(|ch| self.strips.contains(&ch));
+                before = word;
+                numbered || self.keys.contains(word)
+            })
+    }
+
+    /// Take the rows about hidden strips out of every list in here.
+    fn prune(&self, value: &mut Value) {
+        match value {
+            Value::Array(rows) => {
+                rows.retain(|row| !self.named_in(row));
+                rows.iter_mut().for_each(|row| self.prune(row));
+            }
+            Value::Object(fields) => fields.values_mut().for_each(|value| self.prune(value)),
+            _ => {}
+        }
     }
 
     /// Whether a request is about a hidden strip, wherever it says so.
     fn named_in(&self, value: &Value) -> bool {
         match value {
-            Value::String(text) => self.keys.contains(text),
+            Value::String(text) => self.told_in(text),
             Value::Array(rows) => rows.iter().any(|row| self.named_in(row)),
             Value::Object(fields) => fields.iter().any(|(name, value)| {
                 self.keys.contains(name)
