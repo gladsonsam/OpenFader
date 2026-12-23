@@ -256,7 +256,7 @@ const WITHOUT_AUDIO: [&str; 5] = [
 /// Remove the folder of a take that could not start. Only for a folder that
 /// the caller has just made. It stays as it is when it holds audio, a link or
 /// anything else that a start does not write.
-pub(crate) fn discard_unstarted(dir: &Path) -> io::Result<()> {
+pub fn discard_unstarted(dir: &Path) -> io::Result<()> {
     transfer::reject_link(dir)?;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;

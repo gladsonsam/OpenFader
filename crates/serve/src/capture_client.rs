@@ -40,6 +40,7 @@ struct Request {
 pub struct CapturePreparation {
     client: Option<CaptureClient>,
     ready: oneshot::Receiver<Result<Value, String>>,
+    ended: Option<oneshot::Receiver<()>>,
 }
 pub struct CaptureClient {
     generation: u64,
@@ -56,6 +57,7 @@ impl CaptureClient {
     ) -> CapturePreparation {
         let (tx, rx) = mpsc::sync_channel::<Request>(1);
         let (ready_tx, ready) = oneshot::channel();
+        let (ended_tx, ended) = oneshot::channel::<()>();
         let cancelled = Arc::new(AtomicBool::new(false));
         let flag = cancelled.clone();
         std::thread::spawn(move || {
@@ -115,6 +117,8 @@ impl CaptureClient {
             // Dropping the ready sender also reports spawn failures to the caller.
             let _ = run();
             flag.store(true, Ordering::Release);
+            // The helper has exited here.
+            drop(ended_tx);
         });
         CapturePreparation {
             client: Some(Self {
@@ -123,6 +127,7 @@ impl CaptureClient {
                 cancelled,
             }),
             ready,
+            ended: Some(ended),
         }
     }
     /// Soft requests keep the helper alive: a helper-side failure comes back as
@@ -309,6 +314,11 @@ impl CapturePreparation {
         if let Some(client) = &self.client {
             client.cancel();
         }
+    }
+    /// Resolves once the helper process is gone, also after a cancel. It can be
+    /// taken once.
+    pub fn take_ended(&mut self) -> Option<oneshot::Receiver<()>> {
+        self.ended.take()
     }
     pub async fn ready(mut self) -> Result<CaptureClient, String> {
         self.ready
