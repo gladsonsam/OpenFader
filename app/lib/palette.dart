@@ -89,8 +89,6 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get arrangementOrange => const Color(0xffe08f5f);
   Color get arrangementPurple => const Color(0xffc79ae0);
   Color get arrangementGrey => const Color(0xffb5b5b5);
-  Color get recorderSurface => pair(0xff181818, 0xffc8c8c8, 0xff000000, 0xffffffff);
-  Color get recorderOlive => pair(0xff262b14, 0xffe4eeb0);
   Color get recorderMuted => pair(0xffb5b5b5, 0xff101010, 0xffffffff, 0xff000000);
   Color get background => pair(0xff1c1c1c, 0xffa2a2a2, 0xff000000, 0xffb8b8b8);
   Color get selected => pair(0xff232323, 0xffb6b6b6, 0xff1c1c1c, 0xffd4d4d4);

@@ -112,10 +112,67 @@ class RecorderTitle extends StatelessWidget {
   );
 }
 
-/// The keys, the clock and the transport in one panel above the tracks.
-class RecorderHeaderBar extends StatelessWidget {
-  const RecorderHeaderBar({super.key, required this.sections});
-  final List<Widget> sections;
+/// A key of the recorder that can be chosen or on. A line around it shows
+/// that, so it does not look like the key that records.
+class RecorderKey extends StatelessWidget {
+  const RecorderKey({
+    super.key,
+    required this.label,
+    this.semanticLabel,
+    this.selected,
+    this.icon,
+    this.expand = false,
+    this.width,
+    required this.onPressed,
+    this.unavailableReason,
+  });
+  final String label;
+  final String? semanticLabel;
+
+  /// Null for a key that only does something.
+  final bool? selected;
+  final IconData? icon;
+  final bool expand;
+  final double? width;
+  final VoidCallback? onPressed;
+  final String? unavailableReason;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final key = ConsoleKey(
+      label: label,
+      semanticLabel: semanticLabel,
+      icon: icon,
+      height: AppDesign.touchTarget,
+      horizontalPadding: AppDesign.spaceSm,
+      expand: expand,
+      width: width,
+      onPressed: onPressed,
+      unavailableReason: unavailableReason,
+    );
+    if (selected == null) return key;
+    return Semantics(
+      container: true,
+      selected: selected,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          borderRadius: AppDesign.actionCorners,
+          border: selected!
+              ? Border.all(color: p.selectedLine, width: p.selectedWidth)
+              : null,
+        ),
+        child: key,
+      ),
+    );
+  }
+}
+
+/// The keys of the page and the surfaces above the tracks.
+class RecorderHeader extends StatelessWidget {
+  const RecorderHeader({super.key, required this.children});
+  final List<Widget> children;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -125,7 +182,22 @@ class RecorderHeaderBar extends StatelessWidget {
       AppDesign.spaceMd,
       0,
     ),
-    child: ConsoleSections(children: sections),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
+      children: children,
+    ),
+  );
+}
+
+/// One surface of the recorder with the usual space around what is in it.
+class RecorderSurface extends StatelessWidget {
+  const RecorderSurface({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ConsoleSections(
+    children: [Padding(padding: AppDesign.panelPadding, child: child)],
   );
 }
 
@@ -222,120 +294,121 @@ class _MonitorBar extends StatelessWidget {
   }
 }
 
-/// Dropouts and device status along the bottom of the recording view.
-class RecorderStatusBar extends StatelessWidget {
-  const RecorderStatusBar({
+/// The audio interface that is used, and what listens to it.
+class RecorderInterface extends StatelessWidget {
+  const RecorderInterface({
     super.key,
     required this.device,
     required this.note,
-    required this.dropouts,
     this.format,
     this.onDevice,
     this.monitor,
     this.onMonitor,
   });
-  final String device;
 
-  /// Its channels and rate, where its name does not fit.
+  /// Null while none is chosen.
+  final String? device;
+
+  /// Its channels and rate.
   final String? format;
 
-  /// Opens the page that has the whole name.
+  /// Opens the page to choose one.
   final VoidCallback? onDevice;
+
+  /// Instead of the name while there is something to know.
   final String? note;
-  final int dropouts;
 
   /// Input monitor state; null hides the monitor group.
   final RecorderMonitorSummary? monitor;
   final VoidCallback? onMonitor;
 
+  static const _offline = 'Reconnect the recorder computer first.';
+
+  /// The two keys, also for a page without room for this surface.
+  static List<Widget> keys({
+    required bool chosen,
+    required VoidCallback? onDevice,
+    required RecorderMonitorSummary? monitor,
+    required VoidCallback? onMonitor,
+    bool named = false,
+  }) => [
+    RecorderKey(
+      label: named
+          ? 'Interface'
+          : chosen
+          ? 'Change'
+          : 'Choose',
+      semanticLabel: chosen
+          ? 'Change audio interface'
+          : 'Choose audio interface',
+      onPressed: onDevice,
+      unavailableReason: _offline,
+    ),
+    if (monitor != null)
+      RecorderKey(
+        label: 'Monitor',
+        semanticLabel: monitor.active ? 'Input monitor, on' : 'Input monitor',
+        selected: monitor.active,
+        onPressed: onMonitor,
+        unavailableReason: 'Input monitoring is unavailable.',
+      ),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final narrow = MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
     final m = monitor;
-    return ConsoleSectionRow(
-      children: [
-        Expanded(
-          child: InkWell(
-            onTap: onDevice,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppDesign.spaceMd,
-              ),
-              child: Row(
-                spacing: AppDesign.spaceMd,
-                children: [
-                  // A phone has room for one of the two.
-                  if (note == null || !narrow)
-                    Flexible(
-                      child: Semantics(
-                        label: device,
-                        excludeSemantics: true,
-                        child: ConsoleFitText(
-                          [device, ?format],
-                          style: consoleTextStyle(
-                            context,
-                            ConsoleTextRole.body,
-                            tone: ConsoleTextTone.muted,
-                            weight: FontWeight.w600,
+    final text = note ?? [device ?? 'None chosen', ?format].join(', ');
+    return RecorderSurface(
+      child: Row(
+        spacing: AppDesign.spaceSm,
+        children: [
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const ConsoleText(
+                  'Audio interface',
+                  role: ConsoleTextRole.sectionTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Tooltip(
+                  message: text,
+                  child: Stack(
+                    children: [
+                      // Keeps the height of the surface, whatever it says.
+                      if (narrow)
+                        const ExcludeSemantics(
+                          child: ConsoleText(
+                            '\n',
+                            role: ConsoleTextRole.caption,
                           ),
                         ),
+                      ConsoleText(
+                        text,
+                        role: ConsoleTextRole.caption,
+                        tone: ConsoleTextTone.muted,
+                        maxLines: narrow ? 2 : 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                    ),
-                  if (note != null)
-                    Expanded(
-                      flex: 2,
-                      child: Tooltip(
-                        message: note!,
-                        child: ConsoleText(
-                          note!,
-                          role: ConsoleTextRole.caption,
-                          tone: ConsoleTextTone.muted,
-                          maxLines: narrow ? 2 : 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        if (dropouts > 0)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-            child: Center(
-              widthFactor: 1,
-              child: Semantics(
-                label: 'Audio dropouts $dropouts',
-                excludeSemantics: true,
-                child: ConsoleText(
-                  'Dropouts $dropouts',
-                  tone: ConsoleTextTone.warning,
-                  weight: FontWeight.w600,
-                  maxLines: 1,
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
-        if (m != null) ...[
-          if (m.active && (!narrow || m.drops > 0))
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppDesign.spaceMd,
-              ),
-              child: _monitorGroup(context, m),
-            ),
-          ConsoleKey(
-            label: 'Monitor',
-            section: true,
-            width: AppDesign.inlineLabelWidth,
-            toggle: true,
-            on: m.active,
-            onPressed: onMonitor,
-            unavailableReason: 'Input monitoring is unavailable.',
+          if (m != null && m.active && (!narrow || m.drops > 0))
+            _monitorGroup(context, m),
+          ...keys(
+            chosen: device != null,
+            onDevice: onDevice,
+            monitor: m,
+            onMonitor: onMonitor,
           ),
         ],
-      ],
+      ),
     );
   }
 
