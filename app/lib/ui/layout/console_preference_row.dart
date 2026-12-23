@@ -15,7 +15,7 @@ class ConsolePreferenceRow extends StatelessWidget {
       this.description,
       required this.trailing,
       this.foreground,
-      this.minHeight = AppDesign.settingsRowHeight});
+      this.minHeight = AppDesign.readoutHeight});
 
   @override
   Widget build(BuildContext context) {
@@ -25,7 +25,7 @@ class ConsolePreferenceRow extends StatelessWidget {
     return Container(
       constraints: BoxConstraints(minHeight: minHeight),
       padding: const EdgeInsets.symmetric(
-          horizontal: AppDesign.spaceLg, vertical: AppDesign.spaceMd),
+          horizontal: AppDesign.spaceMd, vertical: AppDesign.spaceXs),
       child: Row(children: [
         Expanded(
             child:
@@ -37,13 +37,12 @@ class ConsolePreferenceRow extends StatelessWidget {
                       weight: FontWeight.w500)
                   .copyWith(height: 1.3)),
           if (description != null) ...[
-            const SizedBox(height: AppDesign.spaceXs),
             Text(description!,
                 style: AppDesign.type(AppDesign.body, color: palette.mutedText)
                     .copyWith(height: 1.4)),
           ],
         ])),
-        SizedBox(width: wide ? AppDesign.spaceXl : AppDesign.spaceLg),
+        const SizedBox(width: AppDesign.spaceMd),
         trailing,
       ]),
     );

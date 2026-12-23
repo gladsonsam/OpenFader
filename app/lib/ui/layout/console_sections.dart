@@ -54,13 +54,16 @@ class ConsoleSections extends StatelessWidget {
 /// width of its own.
 class ConsoleSectionRow extends StatelessWidget {
   final List<Widget> children;
-  const ConsoleSectionRow({super.key, required this.children});
+
+  /// Instead of one touch target. Keys in the row need it too.
+  final double? height;
+  const ConsoleSectionRow({super.key, this.height, required this.children});
 
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     return SizedBox(
-      height: ConsoleSectionRow.heightOf(context),
+      height: height ?? ConsoleSectionRow.heightOf(context),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

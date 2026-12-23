@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../design.dart';
 import '../../palette.dart';
 import '../controls/console_button.dart';
+import '../controls/console_icon_button.dart';
 import '../layout/console_more_below.dart';
+import '../layout/console_sections.dart';
 import '../motion.dart';
 import '../text/console_text.dart';
 
@@ -84,6 +86,59 @@ class ConsoleDialog extends StatelessWidget {
       buttonPadding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
     );
   }
+}
+
+/// A dialog that is one flat panel, for lists: the title with a key to close
+/// it, then [sections] from edge to edge. A list among them is [Flexible].
+class ConsolePanelDialog extends StatelessWidget {
+  final String title;
+  final List<Widget> sections;
+  final double maxWidth;
+  const ConsolePanelDialog({
+    super.key,
+    required this.title,
+    required this.sections,
+    this.maxWidth = AppDesign.dialogMaxWidth,
+  });
+
+  @override
+  Widget build(BuildContext context) => Dialog(
+    backgroundColor: ConsolePalette.of(context).panel,
+    shape: const RoundedRectangleBorder(borderRadius: ConsoleSections.corners),
+    insetPadding: const EdgeInsets.all(AppDesign.spaceLg),
+    constraints: BoxConstraints(maxWidth: maxWidth),
+    child: Semantics(
+      scopesRoute: true,
+      namesRoute: true,
+      explicitChildNodes: true,
+      label: title,
+      child: ConsoleSections(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppDesign.spaceMd,
+              AppDesign.spaceXs,
+              AppDesign.spaceXs,
+              AppDesign.spaceXs,
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: ConsoleText(title, role: ConsoleTextRole.sectionTitle),
+                ),
+                ConsoleIconButton(
+                  label: 'Close',
+                  onPressed: () => Navigator.pop(context),
+                  child: const Icon(Icons.close),
+                ),
+              ],
+            ),
+          ),
+          ...sections,
+        ],
+      ),
+    ),
+  );
 }
 
 /// Standard Cancel + primary action pair for a [ConsoleDialog]. Cancel pops

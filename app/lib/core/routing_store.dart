@@ -34,6 +34,9 @@ class RouteSrcTile {
   final int index;
   final bool current;
   final bool mode;
+
+  /// What the mixer starts with, among the modes of a strip.
+  final bool normal;
   final String? operationKey;
 
   const RouteSrcTile({
@@ -44,6 +47,7 @@ class RouteSrcTile {
     this.operationKey,
     this.current = false,
     this.mode = false,
+    this.normal = false,
   });
 }
 

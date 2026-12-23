@@ -1596,9 +1596,9 @@ class _RecorderPageState extends State<RecorderPage> {
   static const double _recordKeyWidth = 220;
   static const double _modeKeyWidth = 120;
   static const double _transportKeyWidth = 112;
-  static const double _pickerKeyWidth = 240;
   static const double _soundcheckKeyWidth = 160;
   static const double _toolsKeyWidth = 100;
+  static const double _toolsKeyWidthTight = 72;
 
   static String _hms(dynamic frames, dynamic rate) {
     final seconds = (frames is num && rate is num && rate > 0)
@@ -1735,12 +1735,13 @@ class _RecorderPageState extends State<RecorderPage> {
         reason: 'Stop recording first.',
       ),
       if (store.canAdminRemote) _menuItem('web_access', 'Web access'),
-      _menuItem(
-        'monitor',
-        'Input monitor',
-        enabled: store.connected,
-        reason: 'Reconnect the recorder computer first.',
-      ),
+      if (recorderMonitorSupported(s0))
+        _menuItem(
+          'monitor',
+          'Input monitor',
+          enabled: store.connected,
+          reason: 'Reconnect the recorder computer first.',
+        ),
       if (recording || take != null || recorderChannelCount(s0) > 0) ...[
         const PopupMenuDivider(),
         _menuItem(
@@ -2072,55 +2073,20 @@ class _RecorderPageState extends State<RecorderPage> {
 
       final home = ConsoleIconButton(
         label: 'Mixer',
-        filled: true,
         onPressed: widget.onMixer,
         child: const Icon(Icons.home_outlined),
       );
-      // On a phone the two keys share what the others leave.
+      // On a phone the keys share the whole width.
       final tight =
           MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
       Widget modeKey(Widget key) => tight
           ? Expanded(child: key)
           : SizedBox(width: _modeKeyWidth, child: key);
-      final modeKeys = Row(
-        mainAxisSize: tight ? MainAxisSize.max : MainAxisSize.min,
-        children: [
-          modeKey(
-            ConsoleKey(
-              label: 'Record',
-              toggle: true,
-              on: !playbackView,
-              foreground: playbackView ? p.mute : p.onAccent,
-              expand: true,
-              onPressed: !playbackView
-                  ? () {}
-                  : soundcheck || recovery
-                  ? null
-                  : () => setState(() => _playbackView = false),
-              unavailableReason: 'Return to live inputs to record.',
-            ),
-          ),
-          const SizedBox(width: AppDesign.spaceSm),
-          modeKey(
-            ConsoleKey(
-              label: 'Playback',
-              toggle: true,
-              on: playbackView,
-              expand: true,
-              onPressed: playbackView
-                  ? () {}
-                  : recording
-                  ? null
-                  : () => setState(() => _playbackView = true),
-              unavailableReason: 'Stop recording to open playback.',
-            ),
-          ),
-        ],
-      );
       final tools = Builder(
         builder: (anchor) => ConsoleKey(
           label: 'Tools',
-          width: tight ? null : _toolsKeyWidth,
+          section: true,
+          width: tight ? _toolsKeyWidthTight : _toolsKeyWidth,
           onPressed: () => _openTools(
             anchor,
             take: take,
@@ -2137,95 +2103,134 @@ class _RecorderPageState extends State<RecorderPage> {
           ),
         ),
       );
-
-      final lead = Row(
-        mainAxisSize: tight ? MainAxisSize.max : MainAxisSize.min,
+      final title = Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: RecorderTitle(title: recordTitle, detail: format),
+        ),
+      );
+      final keys = ConsoleSectionRow(
         children: [
           home,
-          const SizedBox(width: AppDesign.spaceSm),
-          if (tight) Expanded(child: modeKeys) else modeKeys,
+          modeKey(
+            ConsoleKey(
+              label: 'Record',
+              section: true,
+              toggle: true,
+              on: !playbackView,
+              onPressed: !playbackView
+                  ? () {}
+                  : soundcheck || recovery
+                  ? null
+                  : () => setState(() => _playbackView = false),
+              unavailableReason: 'Return to live inputs to record.',
+            ),
+          ),
+          modeKey(
+            ConsoleKey(
+              label: 'Playback',
+              section: true,
+              toggle: true,
+              on: playbackView,
+              onPressed: playbackView
+                  ? () {}
+                  : recording
+                  ? null
+                  : () => setState(() => _playbackView = true),
+              unavailableReason: 'Stop recording to open playback.',
+            ),
+          ),
+          if (!tight)
+            Expanded(child: playbackView ? const SizedBox.shrink() : title),
+          tools,
         ],
       );
+
       final Widget header;
       if (!playbackView) {
-        header = RecorderHeaderBar(
-          lead: lead,
-          info: RecorderTitle(title: recordTitle, detail: format),
-          clock: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  child: RecorderClockWell(
-                    hero: true,
-                    text: _hms(recording ? s['recorded_frames'] : 0, rate),
-                    danger: recording,
-                    dim: !recording,
-                  ),
+        final clockHeight = RecorderClockWell.heightOf(context, true);
+        final clock = RecorderClockWell(
+          hero: true,
+          text: _hms(recording ? s['recorded_frames'] : 0, rate),
+          danger: recording,
+          dim: !recording,
+        );
+        final disk = remaining == null
+            ? null
+            : Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceMd,
                 ),
-              ),
-              const SizedBox(width: AppDesign.spaceLg),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ConsoleText(
+                      remaining,
+                      role: ConsoleTextRole.sectionTitle,
+                      maxLines: 1,
+                    ),
+                    const ConsoleText(
+                      'left on disk',
+                      role: ConsoleTextRole.caption,
+                      tone: ConsoleTextTone.muted,
+                      maxLines: 1,
+                    ),
+                  ],
+                ),
+              );
+        final keyHeight = tight ? heroKeyHeight : clockHeight;
+        final keyWidth = tight ? null : _recordKeyWidth;
+        final record = recording
+            ? ConsoleKey(
+                label: 'Stop',
+                icon: Icons.stop,
+                section: true,
+                size: ConsoleKeySize.hero,
+                height: keyHeight,
+                tone: ConsoleKeyTone.danger,
+                on: true,
+                width: keyWidth,
+                onPressed: store.pending || !store.canOperate
+                    ? null
+                    : () => store.command('stop'),
+                unavailableReason: 'Waiting for the recorder…',
+              )
+            : ConsoleKey(
+                label: 'Record',
+                icon: Icons.fiber_manual_record,
+                section: true,
+                size: ConsoleKeySize.hero,
+                height: keyHeight,
+                foreground: p.readable(p.mute),
+                width: keyWidth,
+                onPressed: canRecord ? _record : null,
+                unavailableReason: recordReason,
+              );
+        header = RecorderHeaderBar(
+          sections: [
+            keys,
+            if (tight) ...[
+              ConsoleSectionRow(
+                height: AppDesign.readoutHeight,
                 children: [
-                  ConsoleText(
-                    remaining ?? '—',
-                    role: ConsoleTextRole.sectionTitle,
-                    maxLines: 1,
-                  ),
-                  ConsoleText(
-                    remaining == null ? 'disk space unknown' : 'left on disk',
-                    role: ConsoleTextRole.caption,
-                    tone: ConsoleTextTone.muted,
-                    maxLines: 1,
-                  ),
+                  Expanded(child: title),
+                  ?disk,
                 ],
               ),
-            ],
-          ),
-          actions: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ConsoleKey(
-                label: '',
-                semanticLabel: 'Add marker',
-                icon: Icons.flag_outlined,
-                width: AppDesign.touchTarget + AppDesign.spaceXl,
-                height: heroKeyHeight,
-                onPressed: null,
-                unavailableReason:
-                    'Markers are not supported by the recorder host yet.',
+              clock,
+              record,
+            ] else
+              ConsoleSectionRow(
+                height: clockHeight,
+                children: [
+                  Expanded(child: clock),
+                  ?disk,
+                  record,
+                ],
               ),
-              const SizedBox(width: AppDesign.spaceSm),
-              recording
-                  ? ConsoleKey(
-                      label: 'Stop',
-                      icon: Icons.stop,
-                      size: ConsoleKeySize.hero,
-                      height: heroKeyHeight,
-                      tone: ConsoleKeyTone.danger,
-                      on: true,
-                      width: _recordKeyWidth,
-                      onPressed: store.pending || !store.canOperate
-                          ? null
-                          : () => store.command('stop'),
-                      unavailableReason: 'Waiting for the recorder…',
-                    )
-                  : ConsoleKey(
-                      label: 'Record',
-                      icon: Icons.fiber_manual_record,
-                      size: ConsoleKeySize.hero,
-                      height: heroKeyHeight,
-                      foreground: p.readable(p.mute),
-                      width: _recordKeyWidth,
-                      onPressed: canRecord ? _record : null,
-                      unavailableReason: recordReason,
-                    ),
-            ],
-          ),
-          tools: tools,
+          ],
         );
       } else {
         final playLabel = _startingPlay
@@ -2238,92 +2243,96 @@ class _RecorderPageState extends State<RecorderPage> {
         final duration = take == null
             ? null
             : _hms(take['duration_frames'], take['sample_rate']);
+        final play = ConsoleKey(
+          label: playLabel,
+          icon: transport == 'playing' ? Icons.pause : Icons.play_arrow,
+          section: true,
+          tone: ConsoleKeyTone.accent,
+          on: transport == 'playing',
+          width: tight ? null : _transportKeyWidth,
+          onPressed: canPlay ? () => _playSelected(previewId) : null,
+          unavailableReason: playReason,
+        );
+        final transportKeys = [
+          tight ? Expanded(child: play) : play,
+          ConsoleKey(
+            label: 'Stop playback',
+            glyph: const Icon(Icons.stop, size: AppDesign.iconSize),
+            section: true,
+            width: AppDesign.touchTarget + AppDesign.spaceSm,
+            onPressed: soundcheck && enabled
+                ? () => store.command('stop')
+                : null,
+            unavailableReason: soundcheck
+                ? 'Waiting for the recorder…'
+                : 'Nothing is playing',
+          ),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesign.spaceSm,
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    RecorderClockWell(
+                      text: _hms(prepared ? s['position_frames'] : 0, rate),
+                      dim: !prepared,
+                    ),
+                    if (duration != null)
+                      ConsoleText(
+                        'of $duration',
+                        tone: ConsoleTextTone.muted,
+                        maxLines: 1,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ];
+        final soundcheckKey = ConsoleKey(
+          label: 'Soundcheck',
+          icon: Icons.tune,
+          section: true,
+          toggle: true,
+          on: soundcheck,
+          tone: ConsoleKeyTone.accent,
+          width: tight ? null : _soundcheckKeyWidth,
+          onPressed: soundcheck
+              ? (enabled && !manualRestore ? _returnLive : null)
+              : canPlay
+              ? () => _playSelected(previewId)
+              : null,
+          unavailableReason: soundcheck
+              ? 'Waiting for the recorder…'
+              : playReason,
+        );
+        final takeKeys = [
+          Expanded(
+            child: ConsoleKey(
+              label: take != null ? _takeName(take) : 'Takes',
+              semanticLabel: 'Choose take',
+              icon: Icons.format_list_bulleted,
+              section: true,
+              trailing: const Icon(Icons.expand_more, size: AppDesign.iconSize),
+              onPressed: store.pending ? null : () => _openTakes(previewId),
+              unavailableReason: 'Waiting for the recorder…',
+            ),
+          ),
+          tight ? Expanded(child: soundcheckKey) : soundcheckKey,
+        ];
         header = RecorderHeaderBar(
-          lead: lead,
-          clock: Row(
-            children: [
-              ConsoleKey(
-                label: playLabel,
-                icon: transport == 'playing' ? Icons.pause : Icons.play_arrow,
-                tone: ConsoleKeyTone.accent,
-                on: transport == 'playing',
-                width: _transportKeyWidth,
-                onPressed: canPlay ? () => _playSelected(previewId) : null,
-                unavailableReason: playReason,
-              ),
-              const SizedBox(width: AppDesign.spaceSm),
-              ConsoleKey(
-                label: '',
-                semanticLabel: 'Stop playback',
-                icon: Icons.stop,
-                width: AppDesign.touchTarget + AppDesign.spaceSm,
-                onPressed: soundcheck && enabled
-                    ? () => store.command('stop')
-                    : null,
-                unavailableReason: soundcheck
-                    ? 'Waiting for the recorder…'
-                    : 'Nothing is playing',
-              ),
-              const SizedBox(width: AppDesign.spaceSm),
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 200),
-                  child: RecorderClockWell(
-                    text: _hms(prepared ? s['position_frames'] : 0, rate),
-                    dim: !prepared,
-                  ),
-                ),
-              ),
-              if (duration != null) ...[
-                const SizedBox(width: AppDesign.spaceMd),
-                ConsoleText(
-                  'of $duration',
-                  role: ConsoleTextRole.body,
-                  tone: ConsoleTextTone.muted,
-                  maxLines: 1,
-                ),
-              ],
-            ],
-          ),
-          actions: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: ConsoleKey(
-                  label: take != null ? _takeName(take) : 'Takes',
-                  semanticLabel: 'Choose take',
-                  icon: Icons.format_list_bulleted,
-                  trailing: const Icon(
-                    Icons.expand_more,
-                    size: AppDesign.iconSize,
-                  ),
-                  width: _pickerKeyWidth,
-                  onPressed: store.pending ? null : () => _openTakes(previewId),
-                  unavailableReason: 'Waiting for the recorder…',
-                ),
-              ),
-              const SizedBox(width: AppDesign.spaceSm),
-              Flexible(
-                child: ConsoleKey(
-                  label: 'Soundcheck',
-                  icon: Icons.tune,
-                  toggle: true,
-                  on: soundcheck,
-                  tone: ConsoleKeyTone.accent,
-                  width: _soundcheckKeyWidth,
-                  onPressed: soundcheck
-                      ? (enabled && !manualRestore ? _returnLive : null)
-                      : canPlay
-                      ? () => _playSelected(previewId)
-                      : null,
-                  unavailableReason: soundcheck
-                      ? 'Waiting for the recorder…'
-                      : playReason,
-                ),
-              ),
-            ],
-          ),
-          tools: tools,
+          sections: [
+            keys,
+            if (tight) ...[
+              ConsoleSectionRow(children: transportKeys),
+              ConsoleSectionRow(children: takeKeys),
+            ] else
+              ConsoleSectionRow(children: [...transportKeys, ...takeKeys]),
+          ],
         );
       }
 
@@ -2339,8 +2348,7 @@ class _RecorderPageState extends State<RecorderPage> {
             : null;
         body = Padding(
           padding: const EdgeInsets.all(AppDesign.spaceMd),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: ConsoleSections(
             children: [
               Expanded(
                 child: RecorderArrangement(
@@ -2357,14 +2365,13 @@ class _RecorderPageState extends State<RecorderPage> {
                   onLoopSelection: (start, end, total) {},
                 ),
               ),
-              const SizedBox(height: AppDesign.spaceSm),
               RecorderStatusBar(
                 device: device != null
                     ? 'Input, ${device['name']}'
                     : 'No audio interface',
                 note: note,
                 dropouts: (s['xruns'] as num?)?.toInt() ?? 0,
-                monitor: monitorState,
+                monitor: recorderMonitorSupported(s) ? monitorState : null,
                 onMonitor: store.connected
                     ? () => showRecorderSetup(
                         context,
@@ -2381,21 +2388,28 @@ class _RecorderPageState extends State<RecorderPage> {
       } else {
         body = Padding(
           padding: const EdgeInsets.all(AppDesign.spaceMd),
-          child: RecorderArrangement(
-            store: store,
-            previewTakeId: previewId,
-            enlargeWaveforms: _enlargeWaveforms,
-            fitRequest: _fitTimelineRequest,
-            zoomRequest: _zoomTimelineRequest,
-            followRequest: _followTimelineRequest,
-            takeName: _draftName ?? (take != null ? _takeName(take) : null),
-            loopStartFrame: _loopTake == previewId ? _loopStart : null,
-            loopEndFrame: _loopTake == previewId ? _loopEnd : null,
-            onLoopSelection: (start, end, total) => setState(() {
-              _loopStart = start;
-              _loopEnd = end;
-              _loopTake = store.state['selected_take_id'];
-            }),
+          child: ConsoleSections(
+            children: [
+              Expanded(
+                child: RecorderArrangement(
+                  store: store,
+                  previewTakeId: previewId,
+                  enlargeWaveforms: _enlargeWaveforms,
+                  fitRequest: _fitTimelineRequest,
+                  zoomRequest: _zoomTimelineRequest,
+                  followRequest: _followTimelineRequest,
+                  takeName:
+                      _draftName ?? (take != null ? _takeName(take) : null),
+                  loopStartFrame: _loopTake == previewId ? _loopStart : null,
+                  loopEndFrame: _loopTake == previewId ? _loopEnd : null,
+                  onLoopSelection: (start, end, total) => setState(() {
+                    _loopStart = start;
+                    _loopEnd = end;
+                    _loopTake = store.state['selected_take_id'];
+                  }),
+                ),
+              ),
+            ],
           ),
         );
       }

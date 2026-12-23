@@ -471,14 +471,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
           220.0,
         );
         // A phone on its side has room for one line.
-        final short = arrangementConstraints.maxHeight < AppDesign.touchTarget * 4;
-        return Container(
-          decoration: BoxDecoration(
-            color: p.panel,
-            border: Border.all(color: p.line),
-            borderRadius: AppDesign.radius,
-          ),
-          clipBehavior: Clip.antiAlias,
+        final short =
+            arrangementConstraints.maxHeight < AppDesign.touchTarget * 4;
+        return ColoredBox(
+          color: p.panel,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1377,53 +1373,8 @@ class _LaneHeader extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (selected) ...[
-                const _LaneKey(label: 'M', reason: 'Mute track'),
-                const SizedBox(width: AppDesign.spaceXs),
-                const _LaneKey(label: 'S', reason: 'Solo track'),
-              ],
               const SizedBox(width: AppDesign.spaceSm),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Painted, non-interactive key for an action the recorder cannot perform yet.
-class _LaneKey extends StatelessWidget {
-  const _LaneKey({required this.label, required this.reason});
-  final String label, reason;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
-    final skin = RubberKeySkin.off(p, text: p.mutedText);
-    const keySize = Size(
-      AppDesign.keyCompactHeight,
-      AppDesign.keyCompactHeight - AppDesign.spaceSm,
-    );
-    return Semantics(
-      button: true,
-      enabled: false,
-      label: '$reason, unavailable',
-      excludeSemantics: true,
-      child: Tooltip(
-        message: '$reason is not available in the recorder yet.',
-        child: CustomPaint(
-          size: keySize,
-          painter: RubberKeyPainter(skin: skin),
-          child: SizedBox.fromSize(
-            size: keySize,
-            child: Center(
-              child: ConsoleText(
-                label,
-                role: ConsoleTextRole.minor,
-                tone: ConsoleTextTone.muted,
-                weight: FontWeight.w700,
-              ),
-            ),
           ),
         ),
       ),
