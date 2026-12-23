@@ -41,6 +41,9 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
 
   /// Turns true when the host has removed this joined device.
   final ValueNotifier<bool> removed = ValueNotifier(false);
+
+  /// The name in the code it was joined with, or empty.
+  String name = '';
   String? _token;
   WebSocket? _socket;
   Future<void>? _connecting;

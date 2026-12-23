@@ -1067,8 +1067,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       if (!mounted) return null;
       final prefsService = PrefsService.instance;
+      final saved = RecentMixers.instance.items.any(
+        (entry) => entry.addr == endpoint.toString() && entry.name.isNotEmpty,
+      );
       await RecentMixers.instance.remember(
-        'OpenFader server',
+        host.name.isEmpty && !saved ? 'OpenFader server' : host.name,
         endpoint.toString(),
         driver: MixerType.server.driver,
       );
@@ -1214,7 +1217,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         } catch (_) {
           continue; // Not at this address.
         }
-        if (known != null) return known;
+        if (known != null) return known..name = link.name;
         await prefs.remove(key);
         break;
       }
@@ -1225,7 +1228,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       secret: link.secret,
     );
     if (host.deviceToken case final token?) await prefs.setString(key, token);
-    return host;
+    return host..name = link.name;
   }
 
   void _addDevice() => Navigator.of(context).push<void>(
