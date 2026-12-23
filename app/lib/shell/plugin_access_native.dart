@@ -22,8 +22,9 @@ bool get _computer =>
 /// Null where plugins have no place.
 PluginAccess? startPlugins(HostTransport? host, RecorderStore recorder) {
   if (_computer) {
-    if (host != null)
+    if (host != null) {
       return _Plugins(ShellPluginStore(host, recorder), recorder);
+    }
   }
   return null;
 }

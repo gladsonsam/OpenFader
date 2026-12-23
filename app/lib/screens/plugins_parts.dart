@@ -33,8 +33,9 @@ String pluginLoad(double load) =>
 String? pluginMark(PluginChain chain) {
   final missing = chain.slots.where((slot) => slot.missing).length;
   if (chain.state == PluginChainState.replaced) return 'Plugins stopped';
-  if (missing > 0)
+  if (missing > 0) {
     return missing == 1 ? 'Not installed' : '$missing not installed';
+  }
   if (chain.error != null || chain.slots.any((slot) => slot.error != null)) {
     return 'Has a problem';
   }

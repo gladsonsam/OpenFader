@@ -1716,12 +1716,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final plugins = _plugins;
     if (plugins == null) return screen;
     return ListenableBuilder(
-      listenable: Listenable.merge([
-        plugins.live,
-        _mixer,
-        _conn,
-        _personalMix,
-      ]),
+      // Every change of the personal mix comes with one of the connection or a
+      // rebuild of the shell.
+      listenable: Listenable.merge([plugins.live, _mixer, _conn]),
       child: Expanded(child: screen),
       builder: (context, screen) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

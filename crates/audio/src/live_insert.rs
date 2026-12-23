@@ -770,7 +770,8 @@ impl Engine {
             return false;
         };
         let (first, second) = chunk.as_slices();
-        for (input, plane) in self.planes.chunks_exact_mut(LARGEST).enumerate() {
+        let planes = self.planes.as_chunks_mut::<LARGEST>().0;
+        for (input, plane) in planes.iter_mut().enumerate() {
             if used[input] {
                 for (sample, frame) in plane.iter_mut().zip(first.iter().chain(second)) {
                     *sample = frame[input] as f32 / 8_388_608.0;

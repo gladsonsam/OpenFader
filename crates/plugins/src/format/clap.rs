@@ -259,7 +259,7 @@ impl Host {
 unsafe fn shared<'a>(host: *const clap_host) -> Option<&'a HostShared> {
     // SAFETY: `host_data` points into the `Arc` that `Host` holds, and `Host`
     // outlives the plugin.
-    unsafe { ((*host.as_ref()?).host_data as *const HostShared).as_ref() }
+    unsafe { (host.as_ref()?.host_data as *const HostShared).as_ref() }
 }
 
 /// # Safety

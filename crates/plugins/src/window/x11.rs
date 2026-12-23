@@ -157,10 +157,8 @@ impl Window {
                         let delete = self.delete as c_long;
                         self.closed |= event.format == 32 && event.data.get_long(0) == delete;
                     }
-                    FocusIn => {
-                        if XFocusChangeEvent::from(event).detail != NotifyInferior {
-                            self.focus_view();
-                        }
+                    FocusIn if XFocusChangeEvent::from(event).detail != NotifyInferior => {
+                        self.focus_view();
                     }
                     _ => {}
                 }

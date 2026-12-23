@@ -452,6 +452,9 @@ impl Track {
     }
 }
 
+/// Epoch, take position of the next frame, and loop.
+type Key = (u64, u64, Option<(u64, u64)>);
+
 /// The plugin side of the playback worker.
 pub(crate) struct PluginPlayback {
     links: Links,
@@ -459,8 +462,7 @@ pub(crate) struct PluginPlayback {
     tracks: Vec<Track>,
     source: Source,
     work: Work,
-    /// Epoch, take position of the next frame, and loop.
-    key: Option<(u64, u64, Option<(u64, u64)>)>,
+    key: Option<Key>,
     /// Next frame to play.
     out: u64,
     /// Nothing is heard yet, there is time to wait for the chains.

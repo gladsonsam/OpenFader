@@ -51,7 +51,8 @@ pub fn inserts_off_now() {
     let count = INSERTS_OFF.fetch_add(1, Ordering::AcqRel) + 1;
     let mut helpers = HELPERS.lock().unwrap_or_else(PoisonError::into_inner);
     helpers.retain(ChildLine::is_open);
-    for helper in helpers.iter().cloned() {
+    for helper in helpers.iter() {
+        let helper = helper.clone();
         // A helper that reads nothing must not hold up the others.
         std::thread::spawn(move || {
             let _ = helper.send(&json!({"op":"inserts_off_now", "off_count":count}));
