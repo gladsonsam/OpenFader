@@ -2069,7 +2069,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 _tab != AppTab.mixer &&
                 !(narrow && _tab == AppTab.channel),
             child: _besideToolbar(
-              ConsolePageReveal(token: _tab, child: _pageFor(_tab, store)),
+              _pageFor(_tab, store),
             ),
           );
           return Stack(

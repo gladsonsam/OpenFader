@@ -34,7 +34,6 @@ abstract final class AppDesign {
   static const pageSwipeDistance = touchTarget;
   static const pageFlingDistance = spaceXl;
   static const pageFlingVelocity = 450.0;
-  static const pageDragFeedback = .25;
 
   /// Draggable graph node (EQ band, gate/compressor handle). One size for every
   /// graph; held is the base radius times [graphNodeHeldScale].

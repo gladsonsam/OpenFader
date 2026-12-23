@@ -16,6 +16,11 @@ class _EqTabState extends State<_EqTab> {
   _RtaView _view = _RtaView.overlay;
   bool _loadedView = false;
   bool _sawMeasurement = false;
+
+  /// What the analyzer key said last. The next channel shows it until its own
+  /// analyzer answers, so the key does not blink on every change.
+  static (int, String)? _lastLive;
+  Timer? _settling;
   int? _displaySession;
   AudioSpectrumHistory _history = const AudioSpectrumHistory.empty();
   (int, String)? _spectrumSession;
@@ -112,6 +117,9 @@ class _EqTabState extends State<_EqTab> {
     super.initState();
     widget.store.addListener(_followSpectrumSession);
     widget.store.audioSpectrum.addListener(_captureSpectrum);
+    _settling = Timer(const Duration(seconds: 1), () {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
@@ -128,6 +136,7 @@ class _EqTabState extends State<_EqTab> {
 
   @override
   void dispose() {
+    _settling?.cancel();
     widget.store.removeListener(_followSpectrumSession);
     widget.store.audioSpectrum.removeListener(_captureSpectrum);
     if (_spectrumSession != null) {
@@ -157,7 +166,16 @@ class _EqTabState extends State<_EqTab> {
     final palette = ConsolePalette.of(context);
     final active = _showRta && (measured || demo);
     final resume = _showRta && !active ? store.spectrumResumeToken(this) : null;
-    final label = !_showRta
+    final last = _lastLive;
+    final kept =
+        _showRta &&
+            !active &&
+            resume == null &&
+            _settling?.isActive == true &&
+            last?.$1 == epoch
+        ? last!.$2
+        : null;
+    final label = kept ?? (!_showRta
         ? 'RTA off'
         : !active
             ? resume != null
@@ -167,7 +185,8 @@ class _EqTabState extends State<_EqTab> {
                 ? 'RTA shared'
                 : selection == null
                     ? 'RTA'
-                    : 'RTA ${selection.position.replaceFirst(' EQ', '')}';
+                    : 'RTA ${selection.position.replaceFirst(' EQ', '')}');
+    if (active) _lastLive = (epoch, label);
     return PopupMenuButton<Object>(
         key: ValueKey((epoch, access, key)),
         popUpAnimationStyle: AnimationStyle.noAnimation,
@@ -279,7 +298,7 @@ class _EqTabState extends State<_EqTab> {
                   _view == _RtaView.spectrograph
                       ? Icons.gradient
                       : Icons.graphic_eq,
-                  color: active ? palette.accent : palette.mutedText,
+                  color: active || kept != null ? palette.accent : palette.mutedText,
                   size: 19),
               const SizedBox(width: AppDesign.spaceXs),
               Flexible(

@@ -345,20 +345,25 @@ class ChannelPage extends StatefulWidget {
 }
 
 class _ChannelPageState extends State<ChannelPage> {
-  double _motionDirection = 1;
-  Axis _motionAxis = Axis.vertical;
   final _swipePointers = <int>{};
   bool _swipeMultiTouch = false;
   double _swipeDistance = 0;
   ChannelTab? _swipeTab;
   String? _swipeStripKey;
   int? _swipeEpoch;
+  String? _stepStripKey;
+  int? _stepEpoch;
   VelocityTracker? _swipeVelocity;
   Offset _swipeOrigin = Offset.zero;
   bool _scrollGesture = false;
   int _swipeSequence = 0;
-  final _swipeFeedback = ValueNotifier<Offset>(Offset.zero);
   final _contentScroll = ScrollController();
+
+  /// Counts the processors opened by a swipe. Each of them starts at its top.
+  int _swipedPages = 0;
+
+  /// This drag has already opened the next channel.
+  bool _stepped = false;
   double _edgeSwipeDistance = 0;
   bool _scrollStartedAtTop = false, _scrollStartedAtBottom = false;
 
@@ -377,7 +382,6 @@ class _ChannelPageState extends State<ChannelPage> {
       if (_swipeTab != null) {
         _swipeTab = null;
         _swipeMultiTouch = true;
-        _swipeFeedback.value = Offset.zero;
       }
       _focus.value = null;
       widget.store.cmdFocus();
@@ -386,7 +390,6 @@ class _ChannelPageState extends State<ChannelPage> {
 
   @override
   void dispose() {
-    _swipeFeedback.dispose();
     _contentScroll.dispose();
     if (widget.controlFocus == null) _focus.dispose();
     super.dispose();
@@ -396,20 +399,6 @@ class _ChannelPageState extends State<ChannelPage> {
     if (tab == store.tab) return;
     _stopContentScroll();
     _openTab(store, _focus, tab);
-  }
-
-  ChannelTab? _shownTab;
-  String? _shownStrip;
-
-  /// The page moves in from the side of the tab it was opened from.
-  void _followTab(ChannelStore store, ChannelTab tab) {
-    final from = _shownTab;
-    if (from != null && from != tab && _shownStrip == store.stripKey) {
-      _motionAxis = Axis.vertical;
-      _motionDirection = tab.index > from.index ? 1 : -1;
-    }
-    _shownTab = tab;
-    _shownStrip = store.stripKey;
   }
 
   ChannelTab _navigationTab(ChannelStore store) =>
@@ -422,57 +411,64 @@ class _ChannelPageState extends State<ChannelPage> {
     }
   }
 
-  void _finishSwipe(
-    ChannelStore store,
-    Axis axis,
-    double distance,
-    double velocity, {
-    bool flickOnly = false,
-  }) {
+  static bool _flick(double distance, double velocity) =>
+      distance.abs() >= AppDesign.pageFlingDistance &&
+      velocity.abs() >= AppDesign.pageFlingVelocity &&
+      velocity.sign == distance.sign;
+
+  /// Swipe up at the end of a page for the next processor, down at its start
+  /// for the one before. The first and the last do not wrap.
+  void _finishSwipe(ChannelStore store, double distance, double velocity) {
     if (!mounted) return;
     final start = _swipeTab;
     _swipeTab = null;
     _edgeSwipeDistance = 0;
-    _swipeFeedback.value = Offset.zero;
     if (_swipeMultiTouch ||
         start == null ||
         _navigationTab(store) != start ||
         store.stripKey != _swipeStripKey ||
-        store.connectionEpoch != _swipeEpoch) {
-      return;
-    }
-    final flick =
-        distance.abs() >= AppDesign.pageFlingDistance &&
-        velocity.abs() >= AppDesign.pageFlingVelocity &&
-        velocity.sign == distance.sign;
-    if (!flick && (flickOnly || distance.abs() < AppDesign.pageSwipeDistance)) {
-      return;
-    }
-    if (axis == Axis.horizontal) {
-      _stopContentScroll();
-      _motionAxis = Axis.horizontal;
-      _motionDirection = distance < 0 ? 1 : -1;
-      widget.onChannelStep?.call(distance < 0 ? 1 : -1);
+        store.connectionEpoch != _swipeEpoch ||
+        distance.abs() < AppDesign.pageSwipeDistance &&
+            !_flick(distance, velocity)) {
       return;
     }
     final tabs = _availableTabs(store);
     final index = tabs.indexOf(start);
     if (index < 0) return;
-    // Swipe up to advance through processors, down to return to the previous
-    // processor. Boundaries stop rather than wrapping.
     final next = index + (distance < 0 ? 1 : -1);
-    if (next >= 0 && next < tabs.length) _switchTab(store, tabs[next]);
+    if (next < 0 || next >= tabs.length) return;
+    _swipedPages++;
+    _switchTab(store, tabs[next]);
   }
 
-  void _previewSwipe(Axis axis, double distance) {
-    if (!mounted || _swipeMultiTouch || _swipeTab == null) return;
-    final shift = (distance * AppDesign.pageDragFeedback).clamp(
-      -AppDesign.pageSwipeDistance,
-      AppDesign.pageSwipeDistance,
-    );
-    _swipeFeedback.value = axis == Axis.horizontal
-        ? Offset(shift, 0)
-        : Offset(0, shift);
+  void _startStep(ChannelStore store) {
+    _swipeDistance = 0;
+    _stepped = false;
+    _stepStripKey = store.stripKey;
+    _stepEpoch = store.connectionEpoch;
+  }
+
+  /// The next channel opens as soon as the finger has gone far enough, once in
+  /// a drag.
+  void _dragStep(ChannelStore store, double delta) {
+    _swipeDistance += delta;
+    if (_swipeDistance.abs() >= AppDesign.pageSwipeDistance) _step(store);
+  }
+
+  void _endStep(ChannelStore store, double velocity) {
+    if (_flick(_swipeDistance, velocity)) _step(store);
+  }
+
+  void _step(ChannelStore store) {
+    if (_stepped ||
+        _swipePointers.length > 1 ||
+        store.stripKey != _stepStripKey ||
+        store.connectionEpoch != _stepEpoch) {
+      return;
+    }
+    _stepped = true;
+    _stopContentScroll();
+    widget.onChannelStep?.call(_swipeDistance < 0 ? 1 : -1);
   }
 
   bool _trackScrollEdge(ScrollNotification notification) {
@@ -493,8 +489,8 @@ class _ChannelPageState extends State<ChannelPage> {
     if (details == null || _swipeMultiTouch || _swipeTab == null) return false;
     _scrollGesture = true;
     final delta = details.delta.dy;
-    // A deliberate outward drag at a boundary can navigate at any speed.
-    // Within a long page only a fast flick navigates; slow drags still scroll.
+    // Only a drag that starts where there is nothing more to scroll turns the
+    // page. One that ends there has only scrolled.
     final outward =
         (_scrollStartedAtTop &&
             notification.metrics.extentBefore <= .5 &&
@@ -503,7 +499,6 @@ class _ChannelPageState extends State<ChannelPage> {
             notification.metrics.extentAfter <= .5 &&
             delta < 0);
     _edgeSwipeDistance = outward ? _edgeSwipeDistance + delta : 0;
-    if (outward) _previewSwipe(Axis.vertical, _edgeSwipeDistance);
     return false;
   }
 
@@ -514,7 +509,6 @@ class _ChannelPageState extends State<ChannelPage> {
       _swipeSequence++;
       _swipeOrigin = event.position;
       _scrollGesture = false;
-      _swipeFeedback.value = Offset.zero;
       _swipeTab = _navigationTab(store);
       _swipeStripKey = store.stripKey;
       _swipeEpoch = store.connectionEpoch;
@@ -527,7 +521,6 @@ class _ChannelPageState extends State<ChannelPage> {
     _swipePointers.add(event.pointer);
     if (_swipePointers.length > 1) {
       _swipeMultiTouch = true;
-      _swipeFeedback.value = Offset.zero;
     }
   }
 
@@ -540,11 +533,10 @@ class _ChannelPageState extends State<ChannelPage> {
       _swipeVelocity?.addPosition(event.timeStamp, event.position);
     }
     final travel = event.position - _swipeOrigin;
-    final distance = _edgeSwipeDistance != 0 ? _edgeSwipeDistance : travel.dy;
+    final distance = _edgeSwipeDistance;
     final velocity = _swipeVelocity?.getVelocity().pixelsPerSecond.dy ?? 0;
     final sequence = _swipeSequence;
     final scroll = _scrollGesture && travel.dy.abs() > travel.dx.abs();
-    final flickOnly = _edgeSwipeDistance == 0;
     _swipePointers.remove(event.pointer);
     // Let child recognizers finish their edit or scroll before replacing a
     // page. Never complete an old gesture after a newer pointer has started.
@@ -553,16 +545,9 @@ class _ChannelPageState extends State<ChannelPage> {
         return;
       }
       if (scroll) {
-        _finishSwipe(
-          store,
-          Axis.vertical,
-          distance,
-          velocity,
-          flickOnly: flickOnly,
-        );
+        _finishSwipe(store, distance, velocity);
       } else {
         _swipeTab = null;
-        _swipeFeedback.value = Offset.zero;
       }
     });
   }
@@ -572,13 +557,6 @@ class _ChannelPageState extends State<ChannelPage> {
   Widget _stripSwipe(ChannelStore store) {
     final step = widget.onChannelStep;
     if (step == null) return widget.mixerControls ?? const SizedBox.shrink();
-    void shift(double by) => _swipeFeedback.value = Offset(
-      (by * AppDesign.pageDragFeedback).clamp(
-        -AppDesign.pageSwipeDistance,
-        AppDesign.pageSwipeDistance,
-      ),
-      0,
-    );
     return Semantics(
       container: true,
       customSemanticsActions: {
@@ -587,34 +565,11 @@ class _ChannelPageState extends State<ChannelPage> {
       },
       child: GestureDetector(
         dragStartBehavior: DragStartBehavior.down,
-        onHorizontalDragStart: (_) {
-          _swipeDistance = 0;
-          _swipeStripKey = store.stripKey;
-          _swipeEpoch = store.connectionEpoch;
-        },
-        onHorizontalDragUpdate: (details) {
-          _swipeDistance += details.delta.dx;
-          shift(_swipeDistance);
-        },
-        onHorizontalDragCancel: () => shift(0),
-        onHorizontalDragEnd: (_) {
-          shift(0);
-          if (_swipeDistance.abs() < AppDesign.pageFlingDistance ||
-              store.stripKey != _swipeStripKey ||
-              store.connectionEpoch != _swipeEpoch) {
-            return;
-          }
-          final by = _swipeDistance < 0 ? 1 : -1;
-          _motionAxis = Axis.horizontal;
-          _motionDirection = by.toDouble();
-          step(by);
-        },
-        child: ValueListenableBuilder(
-          valueListenable: _swipeFeedback,
-          child: widget.mixerControls,
-          builder: (context, offset, child) =>
-              Transform.translate(offset: Offset(offset.dx, 0), child: child),
-        ),
+        onHorizontalDragStart: (_) => _startStep(store),
+        onHorizontalDragUpdate: (details) => _dragStep(store, details.delta.dx),
+        onHorizontalDragEnd: (details) =>
+            _endStep(store, details.primaryVelocity ?? 0),
+        child: widget.mixerControls,
       ),
     );
   }
@@ -637,7 +592,6 @@ class _ChannelPageState extends State<ChannelPage> {
         _swipePointers.remove(event.pointer);
         _swipeMultiTouch = true;
         _swipeTab = null;
-        _swipeFeedback.value = Offset.zero;
       },
       child: NotificationListener<ScrollNotification>(
         onNotification: _trackScrollEdge,
@@ -646,25 +600,15 @@ class _ChannelPageState extends State<ChannelPage> {
           dragStartBehavior: DragStartBehavior.down,
           // Graph/slider recognizers retain their edits. Scroll views consume
           // vertical drags while they have content in that direction.
-          onHorizontalDragStart: (_) => _swipeDistance = 0,
-          onHorizontalDragUpdate: (details) {
-            _swipeDistance += details.delta.dx;
-            _previewSwipe(Axis.horizontal, _swipeDistance);
-          },
-          onHorizontalDragEnd: (details) => _finishSwipe(
-            store,
-            Axis.horizontal,
-            _swipeDistance,
-            details.primaryVelocity ?? 0,
-          ),
+          onHorizontalDragStart: (_) => _startStep(store),
+          onHorizontalDragUpdate: (details) =>
+              _dragStep(store, details.delta.dx),
+          onHorizontalDragEnd: (details) =>
+              _endStep(store, details.primaryVelocity ?? 0),
           onVerticalDragStart: (_) => _swipeDistance = 0,
-          onVerticalDragUpdate: (details) {
-            _swipeDistance += details.delta.dy;
-            _previewSwipe(Axis.vertical, _swipeDistance);
-          },
+          onVerticalDragUpdate: (details) => _swipeDistance += details.delta.dy,
           onVerticalDragEnd: (details) => _finishSwipe(
             store,
-            Axis.vertical,
             _swipeDistance,
             details.primaryVelocity ?? 0,
           ),
@@ -690,7 +634,6 @@ class _ChannelPageState extends State<ChannelPage> {
                 AppDesign.landscapePhone(size);
             final selectedTab = _navigationTab(store);
             final tabbed = _availableTabs(store).length > 1;
-            _followTab(store, selectedTab);
             final content = ValueEntry(
               type: () => _focus.value = _focus.value?.forTyping,
               child: StripProcessorPanel(
@@ -698,6 +641,7 @@ class _ChannelPageState extends State<ChannelPage> {
                 store: store,
                 selectedTab: selectedTab,
                 scrollController: _contentScroll,
+                scrollPage: _swipedPages,
                 onFocus: (focus) => _focus.value = focus,
               ),
             );
@@ -742,17 +686,7 @@ class _ChannelPageState extends State<ChannelPage> {
                               child: Column(
                                 children: [
                                   Expanded(
-                                    child: _ChannelContentMotion(
-                                      identity: (
-                                        store.connectionEpoch,
-                                        store.stripKey,
-                                        selectedTab,
-                                      ),
-                                      direction: _motionDirection,
-                                      axis: _motionAxis,
-                                      dragOffset: _swipeFeedback,
-                                      child: content,
-                                    ),
+                                    child: content,
                                   ),
                                   if (!wide && tabbed)
                                     _BottomNav(
@@ -786,6 +720,9 @@ class StripProcessorPanel extends StatelessWidget {
   final ChannelTab selectedTab;
   final ValueChanged<ChannelFocus> onFocus;
   final ScrollController? scrollController;
+
+  /// Another number starts at the top again.
+  final int scrollPage;
   final bool besideStrip;
 
   const StripProcessorPanel({
@@ -795,6 +732,7 @@ class StripProcessorPanel extends StatelessWidget {
     required this.selectedTab,
     required this.onFocus,
     this.scrollController,
+    this.scrollPage = 0,
   });
 
   @override
@@ -811,11 +749,12 @@ class StripProcessorPanel extends StatelessWidget {
       builder: (context, viewport) => SingleChildScrollView(
         controller: scrollController,
         // The processors share their frame and scroll position.
-        key: PageStorageKey(
+        key: PageStorageKey((
           selectedTab == ChannelTab.input
               ? 'processing-input'
               : 'processing-frame',
-        ),
+          scrollPage,
+        )),
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: viewport.maxHeight),
           child: KeyedSubtree(
@@ -835,92 +774,6 @@ class StripProcessorPanel extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Only navigation starts this animation; live meter/parameter rebuilds keep
-/// the current progress and all gesture ownership stays with the active page.
-class _ChannelContentMotion extends StatefulWidget {
-  final Object identity;
-  final double direction;
-  final Axis axis;
-  final ValueListenable<Offset> dragOffset;
-  final Widget child;
-  const _ChannelContentMotion({
-    required this.identity,
-    required this.direction,
-    required this.axis,
-    required this.dragOffset,
-    required this.child,
-  });
-
-  @override
-  State<_ChannelContentMotion> createState() => _ChannelContentMotionState();
-}
-
-class _ChannelContentMotionState extends State<_ChannelContentMotion>
-    with SingleTickerProviderStateMixin {
-  late final _animation = AnimationController(
-    vsync: this,
-    duration: ConsoleMotion.page,
-    value: 1,
-  );
-  double _direction = 1;
-  Axis _axis = Axis.vertical;
-
-  @override
-  void didUpdateWidget(covariant _ChannelContentMotion oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.identity != widget.identity) {
-      _direction = widget.direction;
-      _axis = widget.axis;
-      if (MediaQuery.disableAnimationsOf(context)) {
-        _animation.value = 1;
-      } else {
-        _animation.forward(from: 0);
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _animation.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => ClipRect(
-    child: ValueListenableBuilder<Offset>(
-      valueListenable: widget.dragOffset,
-      builder: (context, offset, child) => TweenAnimationBuilder<Offset>(
-        tween: Tween(end: offset),
-        duration:
-            offset == Offset.zero && !MediaQuery.disableAnimationsOf(context)
-            ? ConsoleMotion.state
-            : Duration.zero,
-        curve: Curves.easeOutCubic,
-        child: child,
-        builder: (context, shift, child) => Transform.translate(
-          offset: MediaQuery.disableAnimationsOf(context) ? Offset.zero : shift,
-          child: child,
-        ),
-      ),
-      child: AnimatedBuilder(
-        animation: _animation,
-        child: widget.child,
-        builder: (context, child) {
-          final progress = MediaQuery.disableAnimationsOf(context)
-              ? 1.0
-              : Curves.easeOutCubic.transform(_animation.value);
-          return FractionalTranslation(
-            translation: _axis == Axis.vertical
-                ? Offset(0, (1 - progress) * .12 * _direction)
-                : Offset((1 - progress) * .12 * _direction, 0),
-            child: Opacity(opacity: .65 + .35 * progress, child: child),
-          );
-        },
-      ),
-    ),
-  );
 }
 
 List<ChannelTab> _availableTabs(ChannelStore store) => [
