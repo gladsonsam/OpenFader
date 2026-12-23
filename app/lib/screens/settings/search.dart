@@ -115,12 +115,34 @@ List<_Found> _findSettings(String query, SettingsStore store, bool desktop) {
   final words = query.toLowerCase().split(' ').where((w) => w.isNotEmpty);
   if (words.isEmpty) return const [];
   const onDesktop = {'Close to tray', 'Start at sign-in in the tray'};
+  // Without files of its own a browser has none of these.
+  const withFiles = {
+    'Local mixes',
+    'Back up changes automatically',
+    'Backups',
+    'App storage',
+    'Clear cache',
+    'Delete local mixes',
+    'Export diagnostics',
+  };
+  const ofLayout = {
+    'Setups',
+    'Save to a file',
+    'Share',
+    'Open a file',
+    'Starting layouts',
+    'Earlier layouts',
+  };
+  final files = store.mixes.unavailableReason == null;
+  final layout = store.layouts.unavailable == null;
   final all = <_Found>[
     for (final (section, rows) in _settingsRows) ...[
       if (!rows.any((row) => row.$1 == section.label))
         (section: section, row: section.label, words: ''),
       for (final (row, words) in rows)
         if ((desktop || !onDesktop.contains(row)) &&
+            (files || !withFiles.contains(row)) &&
+            (layout || !ofLayout.contains(row)) &&
             (row != 'Share' || store.layouts.canShare) &&
             (row != 'Go back to previous layout' ||
                 store.layouts.hasPrevious) &&

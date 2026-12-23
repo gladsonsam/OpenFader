@@ -17,27 +17,23 @@ class _MixesDetail extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      _LayoutSetupSection(store: store, toast: toast),
-      _LayoutFileSection(store: store, toast: toast),
-      _mixes(context),
+      // The layout is that of an open mixer.
+      if (store.layouts.unavailable == null)
+        _LayoutSetupSection(store: store, toast: toast),
+      if (store.layouts.unavailable == null || store.layouts.hasPrevious)
+        _LayoutFileSection(store: store, toast: toast),
+      if (store.mixes.unavailableReason == null) _mixes(context),
     ],
   );
 
   Widget _mixes(BuildContext context) {
-    final unavailable = store.mixes.unavailableReason;
-    if (unavailable != null) {
-      return _Section(
-        title: 'Local mixes',
-        children: [
-          Padding(padding: AppDesign.panelPadding, child: Text(unavailable)),
-        ],
-      );
-    }
     final mixes = store.mixes.mixes;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _Section(
+          first:
+              store.layouts.unavailable != null && !store.layouts.hasPrevious,
           title: 'Local mixes',
           children: [
             if (mixes.isEmpty)
@@ -183,56 +179,50 @@ class _LayoutFileSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final layouts = store.layouts;
-    final blocked = layouts.unavailable;
-    Widget layout(String label, String? reason, Future<void> Function() run) =>
-        reason == null
-        ? _ActionRow(label: label, onTap: run)
-        : _PrefRow(
-            label: label,
-            desc: reason,
-            trailing: const _ValueText('Unavailable'),
-          );
+    final ready = layouts.unavailable == null;
+    Widget layout(String label, Future<void> Function() run) =>
+        _ActionRow(label: label, onTap: run);
     final backups = layouts.backups;
     return _Section(
+      first: !ready,
       title: 'Mixer layout',
       children: [
-        layout('Save to a file', blocked, () async {
-          if (await layouts.save()) toast('Layout saved');
-        }),
-        if (layouts.canShare)
-          layout('Share', blocked, () async {
+        if (ready)
+          layout('Save to a file', () async {
+            if (await layouts.save()) toast('Layout saved');
+          }),
+        if (ready && layouts.canShare)
+          layout('Share', () async {
             if (await layouts.share()) toast('Layout shared');
           }),
-        layout('Open a file', blocked, () async {
-          final picked = await layouts.pick();
-          if (picked == null) return;
-          if (!context.mounted) return;
-          final open = await showConsoleConfirmation(
-            context,
-            title: 'Open this layout?',
-            message:
-                '“${picked.name}” replaces the pages, strips, buttons and colors of this mixer. You can go back to the present layout.',
-            confirmLabel: 'Open layout',
-          );
-          if (open == true) toast(await layouts.open(picked.file));
-        }),
-        Builder(
-          builder: (anchor) => layout(
-            'Starting layouts',
-            blocked,
-            () => _startFrom(context, anchor),
+        if (ready)
+          layout('Open a file', () async {
+            final picked = await layouts.pick();
+            if (picked == null) return;
+            if (!context.mounted) return;
+            final open = await showConsoleConfirmation(
+              context,
+              title: 'Open this layout?',
+              message:
+                  '“${picked.name}” replaces the pages, strips, buttons and colors of this mixer. You can go back to the present layout.',
+              confirmLabel: 'Open layout',
+            );
+            if (open == true) toast(await layouts.open(picked.file));
+          }),
+        if (ready)
+          Builder(
+            builder: (anchor) =>
+                layout('Starting layouts', () => _startFrom(context, anchor)),
           ),
-        ),
         if (layouts.hasPrevious)
-          layout('Go back to previous layout', null, () async {
+          layout('Go back to previous layout', () async {
             await layouts.goBack();
             toast('Previous layout is back');
           }),
-        if (backups.isNotEmpty)
+        if (ready && backups.isNotEmpty)
           Builder(
             builder: (anchor) => layout(
               'Earlier layouts',
-              blocked,
               () => _earlier(context, anchor, backups),
             ),
           ),
@@ -340,23 +330,23 @@ class _LayoutSetupSection extends StatelessWidget {
         },
         child: const Text('Rename'),
       ),
-      PopupMenuItem(
-        enabled: !used,
-        value: () async {
-          final delete = await showConsoleConfirmation(
-            context,
-            title: 'Delete “${setup.name}”?',
-            message: store.prefs.autoBackup
-                ? 'Its layout stays in Earlier layouts for a while.'
-                : 'Its layout is deleted with it.',
-            confirmLabel: 'Delete setup',
-          );
-          if (delete != true) return;
-          await layouts.deleteSetup(setup);
-          toast('“${setup.name}” deleted');
-        },
-        child: Text(used ? 'Delete: in use now' : 'Delete'),
-      ),
+      if (!used)
+        PopupMenuItem(
+          value: () async {
+            final delete = await showConsoleConfirmation(
+              context,
+              title: 'Delete “${setup.name}”?',
+              message: store.prefs.autoBackup
+                  ? 'Its layout stays in Earlier layouts for a while.'
+                  : 'Its layout is deleted with it.',
+              confirmLabel: 'Delete setup',
+            );
+            if (delete != true) return;
+            await layouts.deleteSetup(setup);
+            toast('“${setup.name}” deleted');
+          },
+          child: const Text('Delete'),
+        ),
     ]);
     await action?.call();
   }
@@ -365,19 +355,6 @@ class _LayoutSetupSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final layouts = store.layouts;
-    if (layouts.unavailable case final reason?) {
-      return _Section(
-        first: true,
-        title: 'Setups',
-        children: [
-          _PrefRow(
-            label: 'Layouts by name',
-            desc: reason,
-            trailing: const _ValueText('Unavailable'),
-          ),
-        ],
-      );
-    }
     final now = layouts.setup;
     Widget row(LayoutSetup setup) {
       final used = setup.id == now;

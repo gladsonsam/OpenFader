@@ -58,10 +58,12 @@ mixin _AppStoreSetupAction on _AppStoreContext {
         prefs.accessSaving ||
         blockedAccess.isNotEmpty ||
         !engine.serverSetupAllowed) {
-      return 'Full mixer access is required.';
+      return blockedAccess.isNotEmpty
+          ? 'Off while access limits are on.'
+          : 'Not ready yet.';
     }
     if (engine.locks.values.any((owner) => owner != engine.clientId)) {
-      return 'Another operator holds a strip lock.';
+      return 'Another device holds a channel lock.';
     }
     return null;
   }

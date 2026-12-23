@@ -25,9 +25,6 @@ class _MixerSetupDetail extends StatelessWidget {
     }
     final controls = store.mixerSetupControls;
     final lanBlock = store.storedLan.lanUnavailable;
-    if (controls.isEmpty && lanBlock != null) {
-      return _Note(lanBlock);
-    }
     final groups = <(String, String), List<DestinationControlVm>>{};
     for (final control in controls) {
       final key = (
@@ -39,7 +36,9 @@ class _MixerSetupDetail extends StatelessWidget {
     final actions = <String, List<SetupAction>>{};
     for (final action in store.setup.setupActions) {
       // Bus links keep their rows, which open the review.
-      if (action.id != 'bus_link') (actions[action.group] ??= []).add(action);
+      if (action.id != 'bus_link' && action.unavailable == null) {
+        (actions[action.group] ??= []).add(action);
+      }
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -55,12 +54,11 @@ class _MixerSetupDetail extends StatelessWidget {
             title: name,
             children: [
               for (final action in group)
-                if (action.unavailable ?? store.setup.setupUnavailable
-                    case final String reason)
+                if (store.setup.setupUnavailable case final reason?)
                   _PrefRow(
                     label: action.label,
                     desc: reason,
-                    trailing: const _ValueText('Unavailable'),
+                    trailing: const SizedBox.shrink(),
                   )
                 else
                   _ActionRow(
@@ -133,7 +131,7 @@ class _MixerSetupDetail extends StatelessWidget {
     final label = raw.toLowerCase().startsWith('${title.toLowerCase()} ')
         ? raw.substring(title.length + 1)
         : raw;
-    final value = control.valueLabel ?? 'Unavailable';
+    final value = control.valueLabel ?? '–';
     if (control.readOnly ||
         control.surface == 'bus_link_state' ||
         control.surface == 'link_policy_state') {
@@ -147,7 +145,9 @@ class _MixerSetupDetail extends StatelessWidget {
               .firstOrNull
         : null;
     if (control.value != null && (binary || review != null)) {
-      final reason = enabled ? null : 'Check mixer access and connection.';
+      final reason = enabled
+          ? null
+          : store.setup.setupUnavailable ?? 'Not ready yet.';
       return _PrefRow(
         label: label.isEmpty
             ? raw
@@ -197,7 +197,8 @@ class _MixerSetupDetail extends StatelessWidget {
               label: value,
               semanticLabel: '$title, $label, $value',
               trailing: menu ? const Icon(Icons.expand_more) : null,
-              unavailableReason: 'Check mixer access and connection.',
+              unavailableReason:
+                  store.setup.setupUnavailable ?? 'Not ready yet.',
               onPressed: !enabled
                   ? null
                   : menu

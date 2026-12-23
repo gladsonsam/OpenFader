@@ -57,15 +57,16 @@ class _AboutDetail extends StatelessWidget {
               icon: Icons.open_in_new,
               onTap: () => _open('$_repo/issues/new?labels=enhancement'),
             ),
-            _ActionRow(
-              label: 'Export diagnostics',
-              desc: 'App settings and counts. No mixer addresses or mix contents.',
-              icon: Icons.download_outlined,
-              onTap: () async {
-                await store.exportDiagnostics();
-                toast('Diagnostics exported');
-              },
-            ),
+            if (store.mixes.unavailableReason == null)
+              _ActionRow(
+                label: 'Export diagnostics',
+                desc: 'App settings and counts. No mixer addresses or mix contents.',
+                icon: Icons.download_outlined,
+                onTap: () async {
+                  await store.exportDiagnostics();
+                  toast('Diagnostics exported');
+                },
+              ),
           ],
         ),
         _Section(

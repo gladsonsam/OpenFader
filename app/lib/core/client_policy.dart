@@ -139,6 +139,9 @@ class ClientPolicy {
   /// Who was given a mix of their own changes the levels in that mix only.
   bool get allowsChannels => role != 'musician' || !hasOwnMix;
 
+  /// Whether any channel can be soloed.
+  bool get allowsSolo => allowsChannels && allowedStrips?.isEmpty != true;
+
   /// Whether the inputs of the channels can be chosen.
   bool get allowsPatching => role != 'musician';
 

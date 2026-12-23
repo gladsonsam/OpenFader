@@ -94,6 +94,7 @@ import 'layout_file_store.dart';
 import 'settings_store.dart';
 import 'monitor_store.dart';
 import 'button_targets.dart';
+import 'closed_keys.dart';
 import 'fx_store.dart';
 import 'join_host_store.dart';
 import 'debug_store.dart';
@@ -642,11 +643,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final saved = PrefsService.instance.lastPage(addr);
     final name = saved.split(':').first;
     final tab = _keptPages.where((tab) => tab.name == name).firstOrNull;
-    if (tab == null ||
-        tab == AppTab.routing &&
-            widget.store.engine.clientPolicy?.allowsPatching == false) {
-      return;
-    }
+    if (tab == null || _closed(tab)) return;
     if (tab == AppTab.channel) {
       final key = saved.substring(name.length).replaceFirst(':', '');
       final strip = widget.store.engine.strips
@@ -658,6 +655,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     _go(tab);
   }
+
+  /// Whether [tab] is a page without a key here.
+  bool _closed(AppTab tab) => switch (tab) {
+    AppTab.recorder => _recorderClosed,
+    AppTab.consoleControls =>
+      widget.store.engine.clientPolicy?.allowsSharedChanges == false,
+    _ =>
+      closedKeys(_mixer)?.contains(switch (tab) {
+            AppTab.fx => BarItem.effects,
+            AppTab.routing => BarItem.routing,
+            AppTab.scenes => BarItem.scenes,
+            AppTab.names => BarItem.names,
+            _ => null,
+          }) ??
+          false,
+  };
 
   /// This mixer was in use here before. Opening it again goes on the same way,
   /// under this device's access limits as they are now.
@@ -2463,32 +2476,37 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  /// Keys for what this mixer does not have. Kept while the mixer is away, so
-  /// no key moves.
+  /// Keys for what this mixer does not have or this device may not use. Kept
+  /// while the mixer is away, so no key moves.
   Set<BarItem> _absent = const {BarItem.talkback, BarItem.monitor};
 
   Set<BarItem> _absentKeys() => {
     ..._mixerLacks(),
-    // Nothing on this device can record.
-    if (widget.api is! HostTransport) BarItem.recorder,
+    // Nothing on this device can record, or its host does not let it.
+    if (widget.api is! HostTransport || _recorderClosed) BarItem.recorder,
   };
 
+  bool get _recorderClosed {
+    final policy = widget.store.engine.clientPolicy;
+    return widget.api is RemoteHost &&
+        policy != null &&
+        !policy.waiting &&
+        !policy.allowsSharedChanges;
+  }
+
   Set<BarItem> _mixerLacks() {
+    final closed = closedKeys(_mixer);
+    if (closed == null) return _absent;
     final engine = widget.store.engine;
-    if (!engine.connected || !engine.capsReady) return _absent;
     // The switch of the talkback is read while the mixer loads.
     final loading = engine.loadProgress?.finished == false;
     return _absent = {
-      if (engine.fx.isEmpty && engine.fxSlotCount == 0) BarItem.effects,
-      if (engine.routingCaps['supported'] == false ||
-          engine.clientPolicy?.allowsPatching == false)
-        BarItem.routing,
+      ...closed,
       if (_talkback == null &&
           (!loading || _absent.contains(BarItem.talkback)))
         BarItem.talkback,
       if (!_monitor.offered && (!loading || _absent.contains(BarItem.monitor)))
         BarItem.monitor,
-      if (!hasMixTools(_mixer)) BarItem.mixTools,
     };
   }
 
@@ -2559,23 +2577,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _hasConsoleControls = false;
 
   Widget _pageContent(AppTab t, AppStore store) {
-    if (store.engine.connected && store.engine.capsReady) {
-      _hasSnapshotSteps = nativeLibraryPolicy(
-        store.engine.driver,
-      ).supportsSnapshotSteps;
-      _hasConsoleControls = store.engine.consoleControls;
+    if (store.engine.connected &&
+        store.engine.capsReady &&
+        store.engine.clientPolicy?.waiting != true) {
+      _hasSnapshotSteps =
+          store.engine.serverNativeWriteAllowed &&
+          nativeLibraryPolicy(store.engine.driver).supportsSnapshotSteps;
+      _hasConsoleControls =
+          store.engine.consoleControls &&
+          store.engine.clientPolicy?.allowsSharedChanges != false;
     }
     if (t == AppTab.scenes && store.blockedAccess.isNotEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            'Scenes and shows are unavailable while local access limits are active. Bulk recalls can change restricted controls.',
-            style: AppDesign.text(
-              color: ConsolePalette.of(context).text,
-              size: AppDesign.sectionTitle,
-            ),
-          ),
+      return ConsoleStatus(
+        label: 'Scenes need full access',
+        icon: Icons.bookmarks_outlined,
+        action: ConsoleButton(
+          label: 'Access limits',
+          onPressed: () => _openSettings(SettingsSection.access),
         ),
       );
     }
