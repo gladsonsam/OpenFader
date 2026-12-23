@@ -749,7 +749,12 @@ class StripProcessorPanel extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => besideStrip
+      ? _page(onFocus)
+      // The page of a channel offers typing itself.
+      : _TypedValues(onFocus: onFocus, builder: _page);
+
+  Widget _page(ValueChanged<ChannelFocus> onFocus) {
     final tabContent = switch (selectedTab) {
       ChannelTab.input => _InputTab(store: store, onFocus: onFocus),
       ChannelTab.eq => _EqTab(store: store, onFocus: onFocus),
@@ -775,7 +780,8 @@ class StripProcessorPanel extends StatelessWidget {
             child: Padding(
               padding: EdgeInsets.fromLTRB(
                 AppDesign.spaceMd,
-                AppDesign.spaceMd,
+                // Under the surface that chooses the output, which has the gap.
+                besideStrip ? AppDesign.spaceMd : 0,
                 // A strip has the rest of the space in its own lane.
                 AppDesign.spaceMd - (besideStrip ? AppDesign.spaceXs : 0),
                 AppDesign.spaceMd,
@@ -787,6 +793,28 @@ class StripProcessorPanel extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Opens the value touched last for typing.
+class _TypedValues extends StatefulWidget {
+  final ValueChanged<ChannelFocus> onFocus;
+  final Widget Function(ValueChanged<ChannelFocus> onFocus) builder;
+  const _TypedValues({required this.onFocus, required this.builder});
+
+  @override
+  State<_TypedValues> createState() => _TypedValuesState();
+}
+
+class _TypedValuesState extends State<_TypedValues> {
+  ChannelFocus? _last;
+
+  @override
+  Widget build(BuildContext context) => ValueEntry(
+    type: () {
+      if (_last case final focus?) widget.onFocus(focus.forTyping);
+    },
+    child: widget.builder((focus) => widget.onFocus(_last = focus)),
+  );
 }
 
 List<ChannelTab> _availableTabs(ChannelStore store) => [

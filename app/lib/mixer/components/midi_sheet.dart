@@ -51,7 +51,14 @@ class MidiStatusButton extends StatelessWidget {
   );
 }
 
-enum _Tab { screen, channels, buttons }
+enum _Tab {
+  screen('On screen'),
+  channels('Channels'),
+  buttons('Buttons');
+
+  final String label;
+  const _Tab(this.label);
+}
 
 class _MidiSheet extends StatefulWidget {
   final MixerController controller;
@@ -188,6 +195,7 @@ class _MidiSheetState extends State<_MidiSheet> {
     ValueChanged<MidiPort?> choose, {
     Widget? end,
   }) => ConsoleSelectRow<MidiPort?>(
+    section: false,
     label: label,
     value: chosen,
     options: [
@@ -244,25 +252,23 @@ class _MidiSheetState extends State<_MidiSheet> {
     );
   }
 
-  Widget _buttons() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      for (final (index, (label, actions)) in buttonChoices(
-        controller,
-      ).indexed) ...[
-        ConsoleSectionTitle(label, first: index == 0),
-        _grid([
-          for (final action in actions)
-            (
-              MidiTarget.action(action),
-              action.kind == ButtonKind.muteGroup && action.name.length < 3
-                  ? 'Group ${action.name}'
-                  : action.name,
-            ),
-        ]),
-      ],
-    ],
-  );
+  List<Widget> _buttons() => [
+    for (final (label, actions) in buttonChoices(controller))
+      ConsoleGroup(
+        title: label,
+        children: [
+          _grid([
+            for (final action in actions)
+              (
+                MidiTarget.action(action),
+                action.kind == ButtonKind.muteGroup && action.name.length < 3
+                    ? 'Group ${action.name}'
+                    : action.name,
+              ),
+          ]),
+        ],
+      ),
+  ];
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -280,7 +286,7 @@ class _MidiSheetState extends State<_MidiSheet> {
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: AppDesign.spaceSm,
+            spacing: AppDesign.spaceMd,
             children: [
               // As high without a switch.
               Container(
@@ -305,7 +311,8 @@ class _MidiSheetState extends State<_MidiSheet> {
                   ],
                 ),
               ),
-              ConsoleSections(
+              ConsoleGroup(
+                title: 'Control surface',
                 children: [
                   _port(
                     'Input',
@@ -315,6 +322,7 @@ class _MidiSheetState extends State<_MidiSheet> {
                     (port) => midi.choose(input: port),
                     end: ConsoleIconButton(
                       label: 'Look for devices',
+                      filled: true,
                       onPressed: () => unawaited(midi.look()),
                       child: Icon(
                         Icons.refresh,
@@ -331,40 +339,62 @@ class _MidiSheetState extends State<_MidiSheet> {
                       midi.chooseOutput,
                     ),
                   if (input != null && midi.output != null)
-                    ConsolePreferenceRow(
+                    ConsoleSwitchRow(
                       label: 'Motor faders',
-                      trailing: ConsoleSwitch(
-                        label: 'Motor faders',
-                        value: midi.motor,
-                        onChanged: midi.setMotor,
-                      ),
+                      value: midi.motor,
+                      onChanged: midi.setMotor,
                     ),
+                ],
+              ),
+              ConsoleGroup(
+                title: 'What it controls',
+                children: [
+                  ConsoleKeys(
+                    columns: _Tab.values.length,
+                    children: [
+                      for (final tab in _Tab.values)
+                        ConsoleKey(
+                          label: tab.label,
+                          expand: true,
+                          toggle: true,
+                          on: tab == _tab,
+                          tone: ConsoleKeyTone.accent,
+                          horizontalPadding: AppDesign.spaceXs,
+                          onPressed: () => setState(() => _tab = tab),
+                        ),
+                    ],
+                  ),
                 ],
               ),
               _status(),
-              ConsoleSections(
-                children: [
-                  ConsoleTabStrip<_Tab>(
-                    tabs: const [
-                      (_Tab.screen, 'On screen'),
-                      (_Tab.channels, 'Channels'),
-                      (_Tab.buttons, 'Buttons'),
-                    ],
-                    selected: _tab,
-                    onSelected: (tab) => setState(() => _tab = tab),
-                  ),
-                  if (_tab != _Tab.buttons)
-                    ConsoleTabStrip<MidiPart>(
-                      tabs: [
+              if (_tab == _Tab.buttons)
+                ..._buttons()
+              else ...[
+                ConsoleGroup(
+                  title: _tab == _Tab.screen ? 'Strips on screen' : _tab.label,
+                  children: [
+                    ConsoleKeys(
+                      columns: MidiPart.values.length - 1,
+                      children: [
                         for (final part in MidiPart.values)
-                          if (part != MidiPart.action) (part, part.label),
+                          if (part != MidiPart.action)
+                            ConsoleKey(
+                              label: part.label,
+                              expand: true,
+                              toggle: true,
+                              on: part == _part,
+                              tone: ConsoleKeyTone.accent,
+                              horizontalPadding: AppDesign.spaceXs,
+                              onPressed: () => setState(() => _part = part),
+                            ),
                       ],
-                      selected: _part,
-                      onSelected: (part) => setState(() => _part = part),
                     ),
-                ],
-              ),
-              if (_tab == _Tab.buttons) _buttons() else _grid(_targets),
+                    // The strips, apart from what of them is chosen.
+                    const SizedBox(height: AppDesign.spaceXs),
+                    _grid(_targets),
+                  ],
+                ),
+              ],
             ],
           ),
         ),

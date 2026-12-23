@@ -297,116 +297,121 @@ class RecorderMonitorPanel extends StatelessWidget {
         : ', ${endpoint['channels'] is num ? endpoint['channels'] : '?'} '
               'channels, ${endpoint['sample_rate'] is num ? endpoint['sample_rate'] : '?'} Hz';
     final showSave = controller._dirty && config.outputDeviceId.isNotEmpty;
-    final save = ConsoleKey(
-      label: controller._saving ? 'Saving' : 'Save settings',
-      section: true,
-      onPressed: busy ? null : controller.apply,
-    );
-    return ConsoleSections(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceMd,
       children: [
-        ConsoleSectionRow(
+        ConsoleGroup(
+          title: 'Monitor output',
           children: [
-            Expanded(
-              child: ConsoleSelect<String>(
-                label: 'Monitor output$detail',
-                value: config.outputDeviceId,
-                section: true,
-                expand: true,
-                maxWidth: double.infinity,
-                options: [
-                  const ('', 'Choose an output'),
-                  for (final item in outputs)
-                    ('${item['id']}', '${item['name']}'),
-                ],
-                onChanged: busy || outputs.isEmpty
-                    ? null
-                    : (id) => controller._editAndApply(
-                        (config) => config.outputDeviceId = id,
-                      ),
-              ),
-            ),
-            ConsoleIconButton(
-              label: active
-                  ? 'Stop monitoring'
-                  : startReason ?? 'Start monitoring',
-              selected: active,
-              onPressed: busy
+            ConsoleSelect<String>(
+              label: 'Monitor output$detail',
+              value: config.outputDeviceId,
+              expand: true,
+              maxWidth: double.infinity,
+              options: [
+                const ('', 'Choose an output'),
+                for (final item in outputs)
+                  ('${item['id']}', '${item['name']}'),
+              ],
+              onChanged: busy || outputs.isEmpty
                   ? null
-                  : active
-                  ? controller.stop
-                  : ready
-                  ? () => controller.apply(startAfter: true)
-                  : null,
-              child: const Icon(Icons.power_settings_new),
-            ),
-            ConsoleIconButton(
-              label: 'Mute output',
-              selected: config.muted,
-              onPressed: busy
-                  ? null
-                  : () => controller._editAndApply(
-                      (config) => config.muted = !config.muted,
+                  : (id) => controller._editAndApply(
+                      (config) => config.outputDeviceId = id,
                     ),
-              child: Icon(config.muted ? Icons.volume_off : Icons.volume_up),
             ),
-            ConsoleIconButton(
-              label: 'Start automatically',
-              selected: config.autoStart,
-              onPressed: busy
-                  ? null
-                  : () => controller._editAndApply(
-                      (config) => config.autoStart = !config.autoStart,
-                    ),
-              child: const Icon(Icons.restart_alt),
-            ),
-            Builder(
-              builder: (anchor) => ConsoleIconButton(
-                label: 'Diagnostics',
-                onPressed: () => showAnchoredPopover<void>(
-                  anchor,
-                  (_) => _DiagnosticsPopover(store: controller.store),
-                  width: 260,
+            if (notice != null) RecorderNotice(notice),
+            ConsoleKeys(
+              children: [
+                ConsoleKey(
+                  label: active ? 'Stop' : 'Start',
+                  semanticLabel: active
+                      ? 'Stop monitoring'
+                      : 'Start monitoring',
+                  icon: Icons.headphones,
+                  expand: true,
+                  onPressed: busy
+                      ? null
+                      : active
+                      ? controller.stop
+                      : ready
+                      ? () => controller.apply(startAfter: true)
+                      : null,
+                  unavailableReason: busy
+                      ? 'Wait for the current operation.'
+                      : startReason,
                 ),
-                child: const Icon(Icons.info_outline),
-              ),
+                if (showSave)
+                  ConsoleKey(
+                    label: controller._saving ? 'Saving' : 'Save settings',
+                    expand: true,
+                    onPressed: busy ? null : controller.apply,
+                    unavailableReason: 'Wait for the current operation.',
+                  ),
+              ],
+            ),
+            ConsoleSwitchRow(
+              label: 'Start automatically',
+              value: config.autoStart,
+              onChanged: busy
+                  ? null
+                  : (on) => controller._editAndApply(
+                      (config) => config.autoStart = on,
+                    ),
             ),
           ],
         ),
-        if (notice != null)
-          Padding(
-            padding: AppDesign.panelPadding,
-            child: RecorderNotice(notice),
-          ),
-        if (showSave) save,
-        Padding(
-          padding: AppDesign.panelPadding,
-          child: MonitorDbSlider(
-            label: 'Master gain',
-            value: config.masterGainDb,
-            enabled: !busy,
-            onChanged: (value) =>
-                controller._edit((config) => config.masterGainDb = value),
-            onChangeEnd: (_) => controller.apply(),
-          ),
+        ConsoleGroup(
+          title: 'Level',
+          children: [
+            MonitorDbSlider(
+              label: 'Gain',
+              value: config.masterGainDb,
+              enabled: !busy,
+              onChanged: (value) =>
+                  controller._edit((config) => config.masterGainDb = value),
+              onChangeEnd: (_) => controller.apply(),
+            ),
+            ListenableBuilder(
+              listenable: controller.store.live,
+              builder: (context, _) => Column(
+                spacing: AppDesign.spaceXs,
+                children: [
+                  _PeakMeter(
+                    label: 'L',
+                    peak: _number(controller._monitor['peak_left']),
+                    muted: config.muted,
+                  ),
+                  _PeakMeter(
+                    label: 'R',
+                    peak: _number(controller._monitor['peak_right']),
+                    muted: config.muted,
+                  ),
+                ],
+              ),
+            ),
+            ConsoleSwitchRow(
+              label: 'Mute',
+              semanticLabel: 'Mute output',
+              value: config.muted,
+              onChanged: busy
+                  ? null
+                  : (on) =>
+                        controller._editAndApply((config) => config.muted = on),
+            ),
+          ],
         ),
-        Padding(
-          padding: AppDesign.panelPadding,
-          child: ListenableBuilder(
-            listenable: controller.store.live,
-            builder: (context, _) => Column(
-              spacing: AppDesign.spaceXs,
-              children: [
-                _PeakMeter(
-                  label: 'L',
-                  peak: _number(controller._monitor['peak_left']),
-                  muted: config.muted,
-                ),
-                _PeakMeter(
-                  label: 'R',
-                  peak: _number(controller._monitor['peak_right']),
-                  muted: config.muted,
-                ),
-              ],
+        ConsoleGroup(
+          title: 'Diagnostics',
+          end: Builder(
+            builder: (anchor) => ConsoleKey(
+              label: 'Show',
+              semanticLabel: 'Show diagnostics',
+              onPressed: () => showAnchoredPopover<void>(
+                anchor,
+                (_) => _DiagnosticsPopover(store: controller.store),
+                width: 260,
+              ),
             ),
           ),
         ),

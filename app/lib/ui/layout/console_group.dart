@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
+import '../../palette.dart';
 import '../text/console_text.dart';
 import 'console_sections.dart';
 
@@ -47,6 +48,41 @@ class ConsoleGroup extends StatelessWidget {
       ),
     ],
   );
+}
+
+/// A [ConsoleGroup] in a page that builds a long list as it scrolls.
+class ConsoleGroupSliver extends StatelessWidget {
+  final String title;
+  final Widget sliver;
+  const ConsoleGroupSliver({
+    super.key,
+    required this.title,
+    required this.sliver,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return DecoratedSliver(
+      decoration: BoxDecoration(
+        color: p.well,
+        borderRadius: ConsoleSections.corners,
+        border: Border.all(color: p.panelLine),
+      ),
+      sliver: SliverPadding(
+        padding: AppDesign.panelPadding,
+        sliver: SliverMainAxisGroup(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
+              sliver: SliverToBoxAdapter(child: ConsoleGroupTitle(title)),
+            ),
+            sliver,
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// The name of a [ConsoleGroup], also for a surface that holds a long list.

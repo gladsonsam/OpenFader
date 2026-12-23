@@ -74,26 +74,20 @@ class _EqTabState extends State<_EqTab> {
           Widget choice(String label, int current, List<int> values,
                   ValueChanged<int> change,
                   {String Function(int)? show}) =>
-              PopupMenuButton<int>(
-                popUpAnimationStyle: AnimationStyle.noAnimation,
-                initialValue: current,
-                tooltip: label,
-                color: ConsolePalette.of(context).processingPanel,
-                onSelected: (value) {
+              _MenuChoice<int>(
+                label: label,
+                value: show?.call(current) ?? '$current dB',
+                current: current,
+                options: [
+                  for (final v in values) (v, show?.call(v) ?? '$v dB'),
+                ],
+                onChanged: (value) {
                   if (!active() || !dialog.mounted || !context.mounted) return;
                   setState(() => change(value));
                   refresh(() {});
                 },
-                itemBuilder: (_) => [
-                  for (final v in values)
-                    PopupMenuItem(
-                        value: v, child: Text(show?.call(v) ?? '$v dB')),
-                ],
-                child: _ProcessingButton(
-                    label: '$label  ${show?.call(current) ?? '$current dB'}',
-                    enabled: true),
               );
-          return ConsoleActionGroup(children: [
+          return ConsoleGroup(title: 'Display', children: [
             choice('Range', _rangeDb, const [30, 60, 90],
                 (v) => _rangeDb = v),
             choice('Display gain', _displayGain, const [-12, 0, 12, 24],
@@ -220,19 +214,18 @@ class _EqTabState extends State<_EqTab> {
               content: ListenableBuilder(
                 listenable: store,
                 builder: (_, _) => current()
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (display) _displayControls(dialog, current),
-                          if (store.rtaSettings.isNotEmpty) ...[
-                            const SizedBox(height: 12),
-                            const ConsoleText('Shared RTA',
-                                role: ConsoleTextRole.controlLabel),
-                            const SizedBox(height: 6),
-                            _RtaSettings(store: store),
+                    ? SizedBox(
+                        width: AppDesign.dialogMaxWidth,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: AppDesign.spaceMd,
+                          children: [
+                            if (display) _displayControls(dialog, current),
+                            if (store.rtaSettings.isNotEmpty)
+                              _RtaSettings(store: store),
                           ],
-                        ],
+                        ),
                       )
                     : const ConsoleText('RTA unavailable',
                         role: ConsoleTextRole.body),
@@ -962,19 +955,16 @@ class _EqTabState extends State<_EqTab> {
                   onChanged: (value) =>
                       store.cmdParam('provider:hcf_slope', value)),
             ],
+    ];
+    final tool = [
             if (store.paramApplies('provider:filter_model')) ...[
-              Row(children: [
-                Expanded(
-                    child: _ParameterChoices(
-                        store: store,
-                        leaf: 'provider:filter_model',
-                        label: 'Tool filter',
-                        fallback: '–',
-                        onChanged: (value) =>
-                            store.cmdParam('provider:filter_model', value))),
-                const SizedBox(width: AppDesign.spaceSm),
-                onButton('provider:filter_on', 'Tool filter'),
-              ]),
+              _ParameterChoices(
+                  store: store,
+                  leaf: 'provider:filter_model',
+                  label: 'Model',
+                  fallback: '–',
+                  onChanged: (value) =>
+                      store.cmdParam('provider:filter_model', value)),
               for (final control in const [
                 ('provider:filter_tilt', 'Tilt'),
                 ('provider:filter_low', 'Low contour'),
@@ -993,14 +983,6 @@ class _EqTabState extends State<_EqTab> {
                           onFocus: widget.onFocus),
             ],
     ];
-    final filterSection = Padding(
-        padding: AppDesign.panelPadding,
-        child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: AppDesign.spaceSm,
-            children: filters));
-    final filterPanel =
-        filters.isEmpty ? null : ConsoleSections(children: [filterSection]);
     final analyzer = ListenableBuilder(
         listenable: Listenable.merge([store.spectrum, store.audioSpectrum]),
         builder: (context, _) => _analyzerMenu(context));
@@ -1044,10 +1026,53 @@ class _EqTabState extends State<_EqTab> {
                           child: _panel(band.band,
                               () => _bandSections(band, alone: false))),
                   ])),
-            ?filterPanel,
+            if (filters.isNotEmpty)
+              ConsoleGroup(title: 'Filters', children: filters),
+            if (tool.isNotEmpty)
+              ConsoleGroup(
+                  title: 'Tool filter',
+                  end: onButton('provider:filter_on', 'Tool filter'),
+                  children: tool),
           ]);
     });
   }
+}
+
+/// A named choice of the analyzer. Its menu opens beside the key.
+class _MenuChoice<T> extends StatelessWidget {
+  final String label, value;
+  final T? current;
+  final List<(T, String)> options;
+  final ValueChanged<T>? onChanged;
+  const _MenuChoice({
+    required this.label,
+    required this.value,
+    required this.current,
+    required this.options,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) => Builder(
+    builder: (anchor) => ConsoleChoiceRow(
+      label: label,
+      value: value,
+      onTap: switch (onChanged) {
+        null => null,
+        final change => () async {
+          final next = await showAnchoredMenu<T>(anchor, [
+            for (final (option, name) in options)
+              CheckedPopupMenuItem(
+                value: option,
+                checked: option == current,
+                child: Text(name),
+              ),
+          ]);
+          if (next != null) change(next);
+        },
+      },
+    ),
+  );
 }
 
 class _RtaSettings extends StatelessWidget {
@@ -1056,7 +1081,6 @@ class _RtaSettings extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
     final epoch = store.connectionEpoch;
     final accessEpoch = store.controlAccessEpoch;
     final key = store.stripKey;
@@ -1067,33 +1091,30 @@ class _RtaSettings extends StatelessWidget {
         store.stripKey == key &&
         row.authority == 'verified' &&
         store.destinationControlIsCurrent(row);
-    return ConsoleActionGroup(children: [
+    return ConsoleGroup(title: 'Shared RTA', children: [
       for (final row in store.rtaSettings)
         if (row.choices.isNotEmpty)
-          PopupMenuButton<double>(
-            popUpAnimationStyle: AnimationStyle.noAnimation,
-            enabled: current(row),
-            initialValue: row.value,
-            tooltip: 'Shared RTA ${row.label}',
-            color: palette.processingPanel,
-            onSelected: (value) {
-              if (current(row) &&
-                  value != row.value &&
-                  row.allowsValue(value)) {
-                store.setDestinationControl(row, value);
-              }
-            },
-            itemBuilder: (_) => [
-              for (final choice in row.choices)
-                PopupMenuItem(value: choice.value, child: Text(choice.label)),
+          _MenuChoice<double>(
+            label: row.label,
+            value: row.valueLabel ?? '–',
+            current: row.value,
+            options: [
+              for (final choice in row.choices) (choice.value, choice.label),
             ],
-            child: _ProcessingButton(
-                label: '${row.label}  ${row.valueLabel ?? '–'}',
-                enabled: current(row)),
+            onChanged: !current(row)
+                ? null
+                : (value) {
+                    if (current(row) &&
+                        value != row.value &&
+                        row.allowsValue(value)) {
+                      store.setDestinationControl(row, value);
+                    }
+                  },
           )
         else if (row.numeric)
-          _ProcessingButton(
-            label: '${row.label}  ${row.valueLabel ?? '–'}',
+          ConsoleChoiceRow(
+            label: row.label,
+            value: row.valueLabel ?? '–',
             onTap: !current(row)
                 ? null
                 : () async {
