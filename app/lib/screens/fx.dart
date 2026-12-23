@@ -124,6 +124,10 @@ abstract class FxStore extends ChangeNotifier implements FxPresetStore {
   ValueNotifier<double> meterOf(int slot);
 
   void selectSlot(int slot);
+
+  /// The effect on screen, null when there is none. The mixer is asked for
+  /// its values first.
+  void showSlot(int? slot);
   String? get typeGuard;
   Future<String?> setType(String type, String? guard);
   void setParam(String id, double value);
@@ -156,6 +160,7 @@ class _U4FxPageState extends State<U4FxPage> {
   @override
   void dispose() {
     widget.store.closeEditor();
+    widget.store.showSlot(null);
     super.dispose();
   }
 
@@ -211,6 +216,7 @@ class _U4FxPageState extends State<U4FxPage> {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted && readoutSession == store.controlSession) {
                 widget.onReadout(readout);
+                store.showSlot(selected?.slot?.slot);
               }
             });
             return LayoutBuilder(

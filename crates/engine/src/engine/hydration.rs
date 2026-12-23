@@ -29,6 +29,7 @@ pub(super) struct LoadRead {
 }
 
 pub(super) enum LoadStep {
+    /// The levels of the outputs, or the open effect. Both are stored already.
     Masters,
     Read(LoadRead, Instant, anyhow::Result<Vec<(u16, &'static str, ParamValue)>>),
 }
@@ -611,6 +612,7 @@ impl Engine {
         let mut running = FuturesUnordered::<BoxFuture<'_, LoadStep>>::new();
         let mut levels = waiting.iter().filter(|read| read.phase == 0).count();
         let mut masters_asked = false;
+        let mut fx_asked = None;
         let mut answered = start;
         // The last moment without a sign of the mixer.
         let mut silent: Option<Instant> = None;
@@ -661,6 +663,21 @@ impl Engine {
                     }
                     .boxed(),
                 );
+            }
+            // An open effect does not wait for the settings of every strip.
+            if masters_asked && quiet < LOAD_SILENCE {
+                let open = self.open_numbered_fx(drv.as_ref());
+                if let Some(slot) = open.filter(|_| open != fx_asked) {
+                    fx_asked = open;
+                    let drv = drv.as_ref();
+                    running.push(
+                        async move {
+                            self.read_open_fx(drv, generation, slot).await;
+                            LoadStep::Masters
+                        }
+                        .boxed(),
+                    );
+                }
             }
             // A write in progress goes first. Reads already sent still finish.
             let yields = Self::poller_yields(self.writes_in_flight.load(Ordering::Relaxed));

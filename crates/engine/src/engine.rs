@@ -350,6 +350,8 @@ pub struct Engine {
     /// R2 visible strips (most-recent `focus`, capped): the poller's
     /// visible-group lane serves these strips' EQ/dyn/sends first.
     visible: RwLock<Vec<u16>>,
+    /// The effect from [`Cmd::Focus`], 0 for none.
+    open_fx: AtomicU8,
     /// Fields from [`Cmd::ReadFirst`]. They stay for the next connection.
     read_first: RwLock<Vec<String>>,
     /// The strips from [`Cmd::Shown`], for each client.
@@ -574,6 +576,7 @@ impl Engine {
             read_failures: RwLock::new(HashMap::new()),
             offline: RwLock::new(OfflineState::default()),
             visible: RwLock::new(Vec::new()),
+            open_fx: AtomicU8::new(0),
             read_first: RwLock::new(Vec::new()),
             shown: RwLock::new(HashMap::new()),
             shown_cursor: AtomicU64::new(0),

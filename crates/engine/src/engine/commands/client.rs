@@ -131,7 +131,7 @@ impl Engine {
                 self.broadcast_except(Event::StripSelected { key }, writer);
                 Ok(None)
             }
-            Cmd::Focus { ch, chs } => {
+            Cmd::Focus { ch, chs, fx } => {
                 // Poll-priority hint: either `{"cmd":"focus","ch":N}` or
                 // `{"cmd":"focus","chs":[...]}`. Entries may be indices or
                 // stable strip keys (`ch/01`, …, `main`; `mix/..` accepted).
@@ -163,7 +163,14 @@ impl Engine {
                 if valid.is_empty() {
                     anyhow::bail!("focus channel(s) out of range 0..{nch}");
                 }
-                self.request_focus(writer, &valid);
+                if let Some(slot) = fx {
+                    self.open_fx.store(slot, Ordering::Release);
+                }
+                // An effect opened. The channel behind it is the same, so its
+                // settings are not read again.
+                if fx.is_none() || self.visible.read().unwrap().first() != valid.first() {
+                    self.request_focus(writer, &valid);
+                }
                 if ignored.is_empty() {
                     Ok(None)
                 } else {

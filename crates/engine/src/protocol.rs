@@ -446,6 +446,10 @@ pub enum Cmd {
     Focus {
         ch: Option<u16>,
         chs: Option<Vec<serde_json::Value>>,
+        /// The effect that is open, counted from 1. It is read before the
+        /// other effects. 0 when none is open; without it nothing changes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fx: Option<u8>,
     },
     /// The user selected this strip. Clients that follow select it too.
     SelectStrip {
