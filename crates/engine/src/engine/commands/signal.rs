@@ -20,11 +20,14 @@ struct Held {
     heard: Option<Instant>,
     /// Set after a release that did not work.
     again: Option<Instant>,
+    /// Its client may not hold it any more.
+    revoked: bool,
 }
 
 impl Held {
     fn due(&self) -> bool {
-        self.heard.is_some_and(|at| at.elapsed() > QUIET)
+        self.revoked
+            || self.heard.is_some_and(|at| at.elapsed() > QUIET)
             || self.again.is_some_and(|at| at.elapsed() > AGAIN)
     }
 }
@@ -58,6 +61,8 @@ impl Engine {
         let receipt = driver
             .set_destination_control_guarded(&row.target, &row.id, value, expected, block)
             .await?;
+        // The client may have left or lost its rights during the change.
+        let revoked = self.client_policy_revision(writer) != Some(policy_revision);
         let mut held = self.signals.held.lock().unwrap();
         held.retain(|h| h.target != row.target || h.control != row.id);
         if let Some(receipt) = receipt.as_ref().filter(|_| value != 0.) {
@@ -70,6 +75,7 @@ impl Engine {
                 generation: receipt.generation,
                 heard: None,
                 again: None,
+                revoked,
             });
         }
         Ok(receipt)
@@ -92,6 +98,14 @@ impl Engine {
             if let Some(heard) = &mut held.heard {
                 *heard = Instant::now();
             }
+        }
+    }
+
+    /// Turned off soon by the watch, because this can be called with locks held.
+    pub(in crate::engine) fn revoke_signals(&self, id: &str) {
+        let mut held = self.signals.held.lock().unwrap();
+        for held in held.iter_mut().filter(|h| h.writer == id) {
+            held.revoked = true;
         }
     }
 
@@ -131,6 +145,7 @@ impl Engine {
                 continue;
             }
             signal.heard = None;
+            signal.revoked = false;
             signal.again = Some(Instant::now());
             self.signals.held.lock().unwrap().push(signal);
         }
