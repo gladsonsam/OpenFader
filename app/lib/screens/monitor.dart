@@ -123,15 +123,8 @@ class _MonitorPageState extends State<MonitorPage> {
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              for (final (index, part) in column.indexed) ...[
-                                ConsoleSectionTitle(
-                                  part.title,
-                                  first: index == 0,
-                                ),
-                                part,
-                              ],
-                            ],
+                            spacing: AppDesign.spaceMd,
+                            children: column,
                           ),
                         ),
                     ],
@@ -197,36 +190,48 @@ class _Part extends StatelessWidget {
             (talk == null || control.id != 'enable'))
           control,
     ];
+    // The switch of the whole part stands beside its name.
+    final power = rest
+        .where(
+          (control) =>
+              const {'enable', 'power'}.contains(control.id) &&
+              _switch(control) &&
+              !control.readOnly,
+        )
+        .firstOrNull;
     final switches = [
       for (final control in rest)
-        if (_switch(control) && !control.readOnly) control,
+        if (control != power && _switch(control) && !control.readOnly) control,
     ];
     final level = rest.where((control) => control.id == 'level').firstOrNull;
-    return ConsoleSections(
+    return ConsoleGroup(
+      title: title,
+      note: oscillator && part?.enable == null
+          ? 'Keeps running after the app closes.'
+          : null,
+      end: power == null
+          ? null
+          : ConsoleSwitch(
+              label: title,
+              value: store.value(power) == 1,
+              onChanged: _usable(power)
+                  ? (on) => _set(context, power, on ? 1 : 0)
+                  : null,
+            ),
       children: [
         if (part != null && talk != null) _talk(context, part, talk),
-        if (mode) _mode(context),
-        // What sounds by itself has its switch over the level.
-        if (level != null && !oscillator) _range(context, level),
-        if (switches.isNotEmpty) _switches(context, switches),
-        if (level != null && oscillator) _range(context, level),
+        if (mode) _mode(),
+        if (level != null) _range(context, level),
+        if (switches.isNotEmpty) _keys(context, switches),
         for (final control in rest)
-          if (control != level && !switches.contains(control))
+          if (control != level &&
+              control != power &&
+              !switches.contains(control))
             _setting(context, control),
         if (destinations.isNotEmpty) ...[
-          const Padding(
-            padding: EdgeInsets.fromLTRB(
-              AppDesign.spaceMd,
-              AppDesign.spaceMd,
-              AppDesign.spaceMd,
-              AppDesign.spaceSm,
-            ),
-            child: ConsoleText('Send to'),
-          ),
-          _destinations(context, destinations),
+          const ConsoleText('Send to', tone: ConsoleTextTone.muted),
+          _keys(context, destinations, small: true),
         ],
-        if (oscillator && part?.enable == null)
-          const ConsolePanelNote('Keeps running after the app closes.'),
       ],
     );
   }
@@ -261,51 +266,37 @@ class _Part extends StatelessWidget {
         height: _talkHeight,
       );
 
-  Widget _mode(BuildContext context) => _labelled('Talk key', [
-    for (final mode in TalkbackModePreference.values)
-      ConsoleKey(
-        section: true,
-        toggle: true,
-        horizontalPadding: AppDesign.spaceXs,
-        label: switch (mode) {
-          TalkbackModePreference.momentary => 'Hold',
-          TalkbackModePreference.latch => 'Tap',
-          TalkbackModePreference.auto => 'Both',
-        },
-        semanticLabel: switch (mode) {
-          TalkbackModePreference.momentary => 'Hold to talk',
-          TalkbackModePreference.latch => 'Tap to talk',
-          TalkbackModePreference.auto => 'Tap or hold to talk',
-        },
-        tone: ConsoleKeyTone.accent,
-        on: mode == store.talkbackMode,
-        onPressed: () => unawaited(store.setTalkbackMode(mode)),
-      ),
-  ]);
+  Widget _mode() => ConsoleChoicesRow<TalkbackModePreference>(
+    label: 'Talk key',
+    options: const [
+      (TalkbackModePreference.momentary, 'Hold'),
+      (TalkbackModePreference.latch, 'Tap'),
+      (TalkbackModePreference.auto, 'Both'),
+    ],
+    selected: store.talkbackMode,
+    onSelected: (mode) => unawaited(store.setTalkbackMode(mode)),
+  );
 
-  static Widget _labelled(String label, List<Widget> keys) => ConsoleSectionRow(
+  /// What is on or off, all of it seen at once.
+  Widget _keys(
+    BuildContext context,
+    List<DestinationControlVm> controls, {
+    bool small = false,
+  }) => ConsoleKeys(
+    leastWidth: AppDesign.touchTarget * (small ? 1.5 : 2),
+    most: small ? 6 : _mostKeys,
     children: [
-      Container(
-        width: AppDesign.inlineLabelWidth + AppDesign.spaceMd,
-        padding: const EdgeInsets.only(left: AppDesign.spaceMd),
-        alignment: Alignment.centerLeft,
-        child: ConsoleText(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-      ),
-      for (final key in keys) Expanded(child: key),
+      for (final control in controls) _switchKey(context, control),
     ],
   );
 
-  Widget _switchKey(
-    BuildContext context,
-    DestinationControlVm control, {
-    double horizontalPadding = AppDesign.spaceSm,
-  }) {
+  Widget _switchKey(BuildContext context, DestinationControlVm control) {
     final on = store.value(control) == 1;
     final label = _label(control);
     return ConsoleKey(
-      section: true,
+      expand: true,
       toggle: true,
-      horizontalPadding: horizontalPadding,
+      horizontalPadding: AppDesign.spaceXs,
       label: label,
       semanticLabel: '$title, $label',
       tone: control.isMute || control.id == 'mute'
@@ -319,39 +310,11 @@ class _Part extends StatelessWidget {
     );
   }
 
-  Widget _switches(BuildContext context, List<DestinationControlVm> switches) =>
-      ConsoleSectionGrid(
-        columns: _mostKeys,
-        height: ConsoleSectionRow.heightOf(context),
-        children: [
-          for (final control in switches) _switchKey(context, control),
-        ],
-      );
-
-  Widget _destinations(
-    BuildContext context,
-    List<DestinationControlVm> destinations,
-  ) => LayoutBuilder(
-    builder: (context, box) => ConsoleSectionGrid(
-      columns:
-          (box.maxWidth /
-                  MediaQuery.textScalerOf(context)
-                      .scale(AppDesign.touchTarget * 1.75))
-              .floor()
-              .clamp(1, 6),
-      height: ConsoleSectionRow.heightOf(context),
-      children: [
-        for (final control in destinations)
-          _switchKey(context, control, horizontalPadding: AppDesign.spaceXs),
-      ],
-    ),
-  );
-
   Widget _setting(BuildContext context, DestinationControlVm control) {
     if (control.readOnly) {
-      return ConsolePreferenceRow(
+      return ConsoleReadoutRow(
         label: _label(control),
-        trailing: ConsoleText(control.valueLabel ?? '–'),
+        value: control.valueLabel ?? '–',
       );
     }
     if (control.numeric) return _range(context, control);
@@ -359,36 +322,44 @@ class _Part extends StatelessWidget {
     final usable = _usable(control);
     final label = _label(control);
     if (control.choices.length <= _mostKeys) {
-      return _labelled(label, [
-        for (final choice in control.choices)
-          ConsoleKey(
-            section: true,
-            toggle: true,
-            horizontalPadding: AppDesign.spaceXs,
-            label: choice.label,
-            semanticLabel: '$title, $label, ${choice.label}',
-            tone: ConsoleKeyTone.accent,
-            on: choice.value == value,
-            unavailableReason: _reason(control),
-            onPressed: usable
-                ? () => _set(context, control, choice.value)
-                : null,
-          ),
-      ]);
+      return ConsoleChoicesRow<double>(
+        label: label,
+        semanticLabel: '$title, $label',
+        options: [
+          for (final choice in control.choices) (choice.value, choice.label),
+        ],
+        selected: value,
+        unavailableReason: _reason(control),
+        onSelected: usable ? (next) => _set(context, control, next) : null,
+      );
     }
-    return ConsoleSelectRow<double?>(
-      label: label,
-      labelWidth: AppDesign.inlineLabelWidth + AppDesign.spaceMd,
-      value: value,
-      options: [
-        if (value == null) (null, '–'),
-        for (final choice in control.choices) (choice.value, choice.label),
-      ],
-      onChanged: usable
-          ? (next) {
-              if (next != null) _set(context, control, next);
-            }
-          : null,
+    return Builder(
+      builder: (anchor) => ConsoleChoiceRow(
+        label: label,
+        semanticLabel: '$title, $label',
+        value:
+            control.choices
+                .where((choice) => choice.value == value)
+                .firstOrNull
+                ?.label ??
+            '–',
+        onTap: usable
+            ? () async {
+                final next = await showAnchoredMenu<double>(anchor, [
+                  for (final choice in control.choices)
+                    CheckedPopupMenuItem(
+                      value: choice.value,
+                      checked: choice.value == value,
+                      height: AppDesign.controlHeight,
+                      child: Text(choice.label),
+                    ),
+                ]);
+                if (next != null && context.mounted && _usable(control)) {
+                  await _set(context, control, next);
+                }
+              }
+            : null,
+      ),
     );
   }
 
@@ -416,37 +387,19 @@ class _Part extends StatelessWidget {
     final law = part!.law(control)!;
     final value = store.value(control);
     final text = _text(control, value);
-    return Container(
-      constraints: BoxConstraints(
-        minHeight: ConsoleSectionRow.heightOf(context),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-      alignment: Alignment.center,
-      child: ConsoleSlider(
-        label: _label(control),
-        value: value == null ? 0 : law.positionOf(value).clamp(0, 1).toDouble(),
-        min: 0,
-        max: 1,
-        text: text,
-        inline: true,
-        fillFromStart: true,
-        resetEnabled: false,
-        showValue: false,
-        enabled: _usable(control),
-        onChanged: (position) => _set(context, control, law.valueAt(position)),
-        trailing: SizedBox(
-          width: MediaQuery.textScalerOf(context)
-              .scale(AppDesign.touchTarget + AppDesign.spaceLg),
-          child: ConsoleText(
-            text,
-            role: ConsoleTextRole.caption,
-            weight: FontWeight.w600,
-            textAlign: TextAlign.right,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ),
+    return ConsoleSlider(
+      headed: true,
+      label: _label(control),
+      semanticLabel: '$title, ${_label(control)}',
+      value: value == null ? 0 : law.positionOf(value).clamp(0, 1).toDouble(),
+      min: 0,
+      max: 1,
+      text: text,
+      format: (position) => _text(control, law.valueAt(position)),
+      fillFromStart: true,
+      resetEnabled: false,
+      enabled: _usable(control),
+      onChanged: (position) => _set(context, control, law.valueAt(position)),
     );
   }
 }
@@ -512,6 +465,7 @@ class _TalkKeyState extends State<_TalkKey> {
         return DecoratedBox(
           position: DecorationPosition.foreground,
           decoration: BoxDecoration(
+            borderRadius: AppDesign.actionCorners,
             border: focused
                 ? Border.all(color: ConsolePalette.of(context).accent)
                 : null,
@@ -525,7 +479,6 @@ class _TalkKeyState extends State<_TalkKey> {
                 final gesture = widget.talkback.gesture;
                 final usable = on || gesture.canPress || gesture.held;
                 return ConsoleKey(
-                  section: true,
                   height: widget.height,
                   expand: true,
                   icon: on ? Icons.mic : Icons.mic_none,
