@@ -454,7 +454,11 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
         backgroundColor: p.panel,
         insetPadding: AppDesign.panelPadding,
         shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-        child: LayoutBuilder(
+        child: Semantics(
+          namesRoute: true,
+          explicitChildNodes: true,
+          label: 'Review $label',
+          child: LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
             child: Container(
               width: 424,
@@ -597,6 +601,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
               ),
             ),
           ),
+        ),
         ),
       ),
     );

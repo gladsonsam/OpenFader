@@ -1171,7 +1171,11 @@ class _SlotBrowserState extends State<_SlotBrowser> {
     final rows = _displayRows();
     return Dialog(
         insetPadding: const EdgeInsets.all(AppDesign.spaceLg),
-        child: ConstrainedBox(
+        child: Semantics(
+            namesRoute: true,
+            explicitChildNodes: true,
+            label: view.label,
+            child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 460, maxHeight: 600),
             child: Padding(
                 // The icons at the right end bring space of their own.
@@ -1265,7 +1269,7 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                                                 size: AppDesign.iconSize)),
                                     ])));
                           })))),
-                ]))));
+                ])))));
   }
 }
 
