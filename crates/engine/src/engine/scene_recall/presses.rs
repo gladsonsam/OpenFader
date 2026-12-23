@@ -4,6 +4,9 @@
 use super::*;
 use std::collections::BTreeSet;
 
+/// How long an open that is on its way holds up a mute that somebody presses.
+const GRACE: Duration = Duration::from_millis(50);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::engine) enum Muted {
     Strip(u16),
@@ -28,8 +31,12 @@ struct State {
     shut: BTreeSet<u16>,
     /// A link that the recall sets can copy a mute to these.
     copying: BTreeSet<u16>,
+    /// Reports after this are no copies any more.
+    copied: Option<Instant>,
     /// What an open on its way to the mixer reaches.
     leaving: Vec<Muted>,
+    /// Somebody presses one of `leaving` and waits.
+    hurried: bool,
 }
 
 impl State {
@@ -46,6 +53,7 @@ pub(in crate::engine) struct Presses {
     state: std::sync::Mutex<State>,
     /// Held while an open is on its way to the mixer.
     opening: Mutex<()>,
+    hurry: Notify,
 }
 
 /// An open may leave as long as this is held.
@@ -56,8 +64,47 @@ pub(super) struct Turn<'a> {
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        self.presses.state.lock().unwrap().leaving.clear();
+        let mut state = self.presses.state.lock().unwrap();
+        state.leaving.clear();
+        state.hurried = false;
     }
+}
+
+impl Turn<'_> {
+    /// Do the write of this turn. When somebody presses one of its strips, a
+    /// write that `may_stop` has a moment to finish. Then it is dropped, and
+    /// with it the wait for an answer and every lock of the driver. `None`
+    /// when that happened: it may have left before.
+    pub(super) async fn run<T>(
+        &self,
+        write: impl std::future::Future<Output = T>,
+        may_stop: bool,
+    ) -> Option<T> {
+        let pressed = async {
+            loop {
+                let hurry = self.presses.hurry.notified();
+                tokio::pin!(hurry);
+                hurry.as_mut().enable();
+                let hurried = self.presses.state.lock().unwrap().hurried;
+                if hurried && may_stop {
+                    break;
+                }
+                hurry.await;
+            }
+            tokio::time::sleep(GRACE).await;
+        };
+        tokio::select! {
+            biased;
+            done = write => Some(done),
+            () = pressed => None,
+        }
+    }
+}
+
+/// Whether a write to this mixer can be dropped at any point. On a stream it
+/// could leave half a message behind, and there it does not wait for answers.
+pub(super) fn sends_packets(driver: &dyn DynDriver) -> bool {
+    driver.reports_can_get_lost() || !driver.reports_changes()
 }
 
 impl Presses {
@@ -77,19 +124,24 @@ impl Presses {
                     state.left.remove(&strip);
                 }
             }
-            which.iter().any(|one| state.leaving.contains(one))
+            let wait = which.iter().any(|one| state.leaving.contains(one));
+            state.hurried |= wait;
+            wait
         };
         if wait {
+            self.hurry.notify_waiters();
             drop(self.opening.lock().await);
         }
     }
 
     /// The mixer reported a mute without being asked. It does not report the
     /// writes of this app, so one that was open was muted by somebody.
-    fn reported(&self, which: Muted, muted: bool, was_open: bool) {
+    fn reported(&self, which: Muted, muted: bool, was_open: bool, received: Instant) {
         let mut state = self.state.lock().unwrap();
         if let Muted::Strip(strip) = which {
-            if state.copying.contains(&strip) {
+            // The report of a copy can be handled after its end.
+            let copying = state.copied.is_none_or(|end| received <= end);
+            if copying && state.copying.contains(&strip) {
                 return;
             }
             let known = state.open.contains(&strip) || state.reached.contains(&strip);
@@ -127,6 +179,9 @@ impl Presses {
     /// of them can be a copy, until `copied` ends that.
     pub(super) fn copies(&self, strips: impl Iterator<Item = u16>) {
         let mut state = self.state.lock().unwrap();
+        if state.copied.take().is_some() {
+            state.copying.clear();
+        }
         for strip in strips {
             state.open.remove(&strip);
             state.reported.remove(&Muted::Strip(strip));
@@ -135,7 +190,11 @@ impl Presses {
     }
 
     pub(super) fn copied(&self) {
-        self.state.lock().unwrap().copying.clear();
+        self.state
+            .lock()
+            .unwrap()
+            .copied
+            .get_or_insert_with(Instant::now);
     }
 
     /// Leave a muted strip closed that nobody is known to have muted.
@@ -172,6 +231,7 @@ impl Presses {
             return None;
         }
         state.leaving = which.to_vec();
+        state.hurried = false;
         drop(state);
         Some(Turn {
             presses: self,
@@ -198,6 +258,11 @@ impl Presses {
     }
 }
 
+/// Whether a write that failed can have reached the mixer.
+fn may_have_left(error: &anyhow::Error) -> bool {
+    is_timeout_error(error) || format!("{error:#}").contains("readback")
+}
+
 impl ScopedSceneFade<'_> {
     /// Send the open of one strip, which also reaches `members`. False when
     /// it stays muted. An open is never sent twice: after the first one, a
@@ -211,16 +276,18 @@ impl ScopedSceneFade<'_> {
         reached.insert(strip.0);
         let which: Vec<_> = reached.iter().copied().map(Muted::Strip).collect();
         let turn = self.presses.turn(&which).await;
-        if turn.is_none() || !self.presses.sends(strip.0, &reached) {
+        let Some(turn) = turn.filter(|_| self.presses.sends(strip.0, &reached)) else {
             self.presses.leave(strip.0);
             return Ok(false);
-        }
-        let sent = self.write(strip, "mute", ParamValue::Bool(false)).await;
-        if sent.as_ref().is_err_and(|error| !is_timeout_error(error)) {
+        };
+        let open = self.write(strip, "mute", ParamValue::Bool(false));
+        let sent = turn.run(open, sends_packets(self.driver.as_ref())).await;
+        if matches!(&sent, Some(Err(error)) if !may_have_left(error)) {
             self.presses.unsent(strip.0);
         }
         drop(turn);
-        sent.map(|()| true)
+        // Somebody pressed it meanwhile, and that comes after this.
+        sent.map_or(Ok(false), |sent| sent.map(|()| true))
     }
 
     /// Open the strips of a mixer whose surface is not checked one by one.
@@ -309,6 +376,7 @@ impl Engine {
         ch: u16,
         param: &str,
         value: &ParamValue,
+        received: Instant,
         asked: Option<Instant>,
     ) {
         let group = param == "_mute_group";
@@ -335,7 +403,7 @@ impl Engine {
             .and_then(Value::as_bool)
             == Some(false);
         if let Some(which) = which {
-            presses.reported(which, *muted, was_open);
+            presses.reported(which, *muted, was_open, received);
         }
     }
 }

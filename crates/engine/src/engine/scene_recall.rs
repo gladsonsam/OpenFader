@@ -1767,10 +1767,18 @@ impl Engine {
                     },
                 };
                 let started = Instant::now();
-                drv.restore_mute_group_master(group as u8, muted, &|| check(&[])).await.map_err(|error| {
+                let still = || check(&[]);
+                let write = drv.restore_mute_group_master(group as u8, muted, &still);
+                let written = match &turn {
+                    None => Some(write.await),
+                    Some(turn) => turn.run(write, presses::sends_packets(drv)).await,
+                };
+                drop(turn);
+                // Somebody pressed it meanwhile, and that comes after this.
+                let Some(written) = written else { continue };
+                written.map_err(|error| {
                     anyhow::anyhow!("snapshot recall incomplete: mute group {}: {error}; mixer may be partly changed", group + 1)
                 })?;
-                drop(turn);
                 check(&[])?;
                 self.retire_group_observation(group as u16, "_mute_group", started);
                 out.push(Event::MuteGroup {
