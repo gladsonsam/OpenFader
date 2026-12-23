@@ -13,17 +13,17 @@ class _AppearanceDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final prefs = store.prefs;
-    return _Sections(
-      children: [
-        if (desktop != null) _DesktopBehavior(desktop: desktop!),
-        _DisplayPreferences(store: store, prefs: prefs),
-      ],
-    );
+    return _DisplayPreferences(store: store, prefs: prefs, desktop: desktop);
   }
 }
 
 class _DisplayPreferences extends StatelessWidget {
-  const _DisplayPreferences({required this.store, required this.prefs});
+  const _DisplayPreferences({
+    required this.store,
+    required this.prefs,
+    this.desktop,
+  });
+  final DesktopIntegration? desktop;
   final SettingsStore store;
   final PrefsService prefs;
 
@@ -32,6 +32,7 @@ class _DisplayPreferences extends StatelessWidget {
     final soloScope = store.exclusiveSoloScope;
     return _Sections(
       children: [
+        if (desktop case final desktop?) _DesktopBehavior(desktop: desktop),
         _Section(
           title: 'Display',
           children: [

@@ -112,9 +112,8 @@ class RemoteClientAccess extends StatelessWidget {
     ];
     const starting = [RemoteRole.readOnly, RemoteRole.full];
     if (!section) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: AppDesign.spaceMd,
+      return ConsoleGroupColumns(
+        most: 2,
         children: [
           ConsoleGroup(
             title: fresh,

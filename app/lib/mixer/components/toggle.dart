@@ -213,6 +213,32 @@ class MixerToggleCell extends StatelessWidget {
   }
 }
 
+/// The word on the key. A [label] with a [short] form shows only at its full
+/// size and clear of both edges, so that all strips of a page say the same.
+class _ToggleWord extends StatelessWidget {
+  final String label;
+  final String? short, initial;
+  final double size;
+  const _ToggleWord(this.label, this.short, this.initial, this.size);
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, room) {
+      final style = DefaultTextStyle.of(context).style.copyWith(fontSize: size);
+      // The body of the key keeps the first part of the inset.
+      const inset = 2 * (AppDesign.spaceSm - AppDesign.spaceXs);
+      final whole =
+          short == null ||
+          consoleTextWidth(context, label, style) <= room.maxWidth - inset;
+      return ConsoleFitText(
+        [whole ? label : short!, ?initial],
+        style: AppDesign.text(size: size),
+        leastSize: AppDesign.caption,
+      );
+    },
+  );
+}
+
 /// Shared mute/solo control. A minimum 44-point hit target is independent of
 /// the strip density, and screen readers receive both name and toggle state.
 class MixerToggle extends StatelessWidget {
@@ -292,9 +318,7 @@ class MixerToggle extends StatelessWidget {
               decorate: (button) =>
                   _mark(ConsolePalette.of(context), button),
               // One letter where the word does not fit.
-              child: ConsoleFitText([label, ?short, ?initial],
-                  style: AppDesign.text(size: fontSize),
-                  leastSize: AppDesign.caption))))));
+              child: _ToggleWord(label, short, initial, fontSize))))));
 
   RubberKeySkin _sectionSkin(ConsolePalette p) => RubberKeySkin(
       fill: on

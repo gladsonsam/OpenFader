@@ -569,7 +569,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
             );
             final size = MediaQuery.sizeOf(context);
             final beside =
-                size.width > AppDesign.settingsSidebarBreakpoint ||
+                size.width >= AppDesign.twoColumnBreakpoint ||
                 AppDesign.landscapePhone(size);
             return Stack(
               children: [

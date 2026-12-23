@@ -67,9 +67,8 @@ class _U4DebugPageState extends State<U4DebugPage> {
             final palette = ConsolePalette.of(context);
             return SingleChildScrollView(
               padding: const EdgeInsets.all(AppDesign.spaceMd),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: AppDesign.spaceMd,
+              child: ConsoleGroupColumns(
+                leastWidth: AppDesign.touchTarget * 8,
                 children: [
                   if (store.canCheckMixer)
                     DebugMixerCheck(

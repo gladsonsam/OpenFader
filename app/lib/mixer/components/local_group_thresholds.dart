@@ -116,7 +116,8 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
   /// The processor, where the group has more than one.
   Widget? _selector() {
     final fields = options?.fields;
-    if (fields == null || fields.length < 2) return null;
+    // Keeps its place until it is known what the inputs have.
+    if (fields == null ? !reading : fields.length < 2) return null;
     final enabled = live && !busy && !finished && !dragging;
     return ConsoleSections(
       children: [
@@ -126,7 +127,7 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
             label: 'Processor',
             options: [
               for (final option in [DynKind.comp, DynKind.gate])
-                if (fields.containsKey(option))
+                if (fields == null || fields.containsKey(option))
                   (option, option == DynKind.comp ? 'Comp' : 'Gate'),
             ],
             selected: kind,

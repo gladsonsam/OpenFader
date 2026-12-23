@@ -131,6 +131,9 @@ abstract final class AppDesign {
   static bool landscapePhone(Size size) =>
       size.height < shortHeight && size.width >= narrowBreakpoint;
   static const settingsSidebarBreakpoint = 900.0;
+
+  /// From here two columns stand beside each other, also on an upright tablet.
+  static const twoColumnBreakpoint = 744.0;
   static const menuConstraints = BoxConstraints(
     minWidth: 224,
     maxWidth: 320,
