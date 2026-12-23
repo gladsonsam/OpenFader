@@ -807,8 +807,11 @@ class _RecorderPageState extends State<RecorderPage> {
       store.canAdminRemote &&
       (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
 
-  Future<void> _rejectLinkedParents(String value) async {
-    var current = path.absolute(value);
+  /// The place itself where a folder on the way to [value] is a link, as the
+  /// home folder is on some systems.
+  Future<String> _withoutLinks(String value) async {
+    final place = path.absolute(value);
+    var current = place;
     while (true) {
       if (await FileSystemEntity.type(current, followLinks: false) ==
           FileSystemEntityType.link) {
@@ -819,6 +822,19 @@ class _RecorderPageState extends State<RecorderPage> {
       final parent = path.dirname(current);
       if (parent == current) break;
       current = parent;
+    }
+  }
+
+  /// [name] in [folder], with a number when that is taken already.
+  Future<String> _freeName(String folder, String name) async {
+    final stem = path.basenameWithoutExtension(name);
+    final end = path.extension(name);
+    for (var n = 1; ; n++) {
+      final place = path.join(folder, n == 1 ? name : '$stem $n$end');
+      if (await FileSystemEntity.type(place, followLinks: false) ==
+          FileSystemEntityType.notFound) {
+        return place;
+      }
     }
   }
 
@@ -964,18 +980,13 @@ class _RecorderPageState extends State<RecorderPage> {
           'tracks' => '$takeId-tracks',
           _ => '$takeId-native',
         };
-        exportDestination = path.join(selected, filename);
-        if (await FileSystemEntity.type(
-              exportDestination,
-              followLinks: false,
-            ) !=
-            FileSystemEntityType.notFound) {
-          throw StateError(
-            '"$filename" already exists in that folder. Choose another folder.',
-          );
-        }
+        exportDestination = await _freeName(
+          await _withoutLinks(selected),
+          filename,
+        );
       }
-      await Directory(root).create(recursive: true);
+      await Directory(hostRoot).create(recursive: true);
+      final root = await _withoutLinks(hostRoot);
       if (await FileSystemEntity.type(root, followLinks: false) !=
           FileSystemEntityType.directory) {
         throw StateError(
@@ -989,7 +1000,7 @@ class _RecorderPageState extends State<RecorderPage> {
       final name = 'transfer-$nonce';
       staged = path.join(root, name);
       if (importing) {
-        await _copyTransfer(selected, staged);
+        await _copyTransfer(await _withoutLinks(selected), staged);
         safeToClean = true;
       }
       final id = importing
