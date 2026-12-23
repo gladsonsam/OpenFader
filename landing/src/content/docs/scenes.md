@@ -17,21 +17,21 @@ Open **Tools**, then **Scenes**. There are up to three lists:
 
 Use a show for one service or one band, for example.
 
-1. Tap **+**. For the first show, type a name and tap **Capture**. The current mix is saved as its first scene.
-2. Tap **+** again to capture more scenes in the same show.
+1. Tap **New show**. Type a name and tap **Capture**. The current mix is saved as its first scene.
+2. Tap **Capture scene** to capture more scenes in the same show.
 3. To start another show, tap the name of the show and choose **New show**.
 
 Tap a scene for **Recall scene**, **Selective recall…**, **Move…** and **Delete**. Capturing with a name that already exists asks before replacing it.
 
 ## Local snapshots
 
-Tap **Save snapshot** to save the mix in the next free number, from 001 to 999. Tap a snapshot for **Recall snapshot**, **Selective recall…**, **Rename** and **Delete**. **Manage snapshots** has **Delete all**.
+Tap **Save snapshot** to save the mix in the next free number, from 001 to 999. Tap a snapshot for **Recall snapshot**, **Selective recall…**, **Rename** and **Delete**. **Delete all** removes every local snapshot, after asking.
 
 **Selective recall…** lets you choose what comes back.
 
 ## Mixer snapshots
 
-What you can do here depends on the mixer. Tap **Refresh snapshots** to read the list, then tap a snapshot to see its actions, such as **Recall**, **Rename** and **Delete**. Every change asks you first.
+What you can do here depends on the mixer. Tap **Show snapshots** to read the list, then tap a snapshot to see its actions, such as **Recall**, **Rename** and **Delete**. Every change asks you first.
 
 - **X Air:** 64 slots. **Recall scope** chooses which parts come back.
 - **DL32S:** the stored show. **Recall Default** resets the mixer. **Save show file** copies the show to this device, and **Open show file** opens one to look at.
@@ -39,7 +39,7 @@ What you can do here depends on the mixer. Tap **Refresh snapshots** to read the
 
 ## Scene and preset files
 
-The folder key, **Open scene or preset**, opens a scene or preset file to look at and edit without a mixer. **Save a copy** writes your changes to a new file.
+**Open file**, under **Shows**, opens a scene or preset file to look at and edit without a mixer. **Save a copy** writes your changes to a new file.
 
 ## Before the gig
 

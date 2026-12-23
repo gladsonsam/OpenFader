@@ -12,7 +12,7 @@ Tap **Effects** in the top bar, or **Tools**, then **Effects**, to open the effe
 ## Change the effect in a slot
 
 1. Tap a slot card.
-2. Tap **Choose effect** and pick one from the list. This can reset the settings of that slot.
+2. Tap the value beside **Effect** and pick one from the list. This can reset the settings of that slot.
 
 Only effects your mixer offers for that slot are listed.
 
@@ -30,7 +30,7 @@ Where the mixer supports it, each slot has **Presets**. **Store** saves the sett
 
 ## On and bypass
 
-Some mixers can switch a whole slot with **On** and **Bypass**. The keys only appear on those.
+Some mixers can switch a whole slot with **On** and **Bypass**. The switches only appear on those.
 
 ## Getting signal into an effect
 
