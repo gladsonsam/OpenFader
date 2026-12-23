@@ -12,6 +12,9 @@ enum ButtonKind {
   page('Page'),
   mix('Mix'),
   scene('Scene'),
+
+  /// To the scene after or before the last one of the open show.
+  sceneStep('Show'),
   snapshot('Snapshot');
 
   final String label;
@@ -225,6 +228,9 @@ class ButtonTarget {
     this.act,
   });
 }
+
+/// The two targets of [ButtonKind.sceneStep].
+const stepNext = 'next', stepPrevious = 'previous';
 
 /// The effects, scenes and snapshots of the mixer that is connected.
 abstract interface class ButtonTargets {

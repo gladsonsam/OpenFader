@@ -235,10 +235,45 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         action: widget.store.clearAll);
   }
 
+  /// One of the two keys through the open show, with the name of its scene.
+  Widget _step(String label, IconData icon, String end, String? name) {
+    final store = widget.store;
+    final can = name != null && _ready && store.fullRecallUnavailable == null;
+    final p = ConsolePalette.of(context);
+    Widget line(String text, double size, FontWeight weight) => ConsoleFitText(
+        [text],
+        leastSize: AppDesign.microText,
+        style: AppDesign.text(
+            size: size, weight: weight, height: AppDesign.lineHeight));
+    return ConsoleKey(
+        label: '$label ${name ?? end}',
+        height: AppDesign.touchTarget + AppDesign.spaceSm,
+        expand: true,
+        horizontalPadding: AppDesign.spaceSm,
+        foreground: can ? null : p.disabledText,
+        onPressed: can
+            ? () => _confirm(
+                title: recallTitle('“$name” in “${store.show}”'),
+                body: recallDetail,
+                label: recallLabel,
+                action: () => store.recallShow(name))
+            : null,
+        glyph: Row(spacing: AppDesign.spaceSm, children: [
+          Icon(icon, size: AppDesign.iconSize),
+          Expanded(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+            line(label, AppDesign.minorText, FontWeight.w500),
+            line(name ?? end, AppDesign.body, FontWeight.w600),
+          ])),
+        ]));
+  }
+
   Widget _row(BuildContext context, String name, Object captured,
       {SceneEntryVm? entry, int? position}) {
     final palette = ConsolePalette.of(context);
-    final active = entry?.current == true;
+    final active = entry == null
+        ? widget.store.lastScene == name
+        : entry.current;
     return Builder(
         builder: (anchor) => Semantics(
           button: _ready,
@@ -259,7 +294,8 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                             color: active ? palette.accent : palette.mutedText))
                   else if (position != null)
                     Text(position.toString().padLeft(2, '0'),
-                        style: TextStyle(color: palette.mutedText))
+                        style: TextStyle(
+                            color: active ? palette.accent : palette.mutedText))
                   else
                     Icon(Icons.layers_outlined,
                         size: AppDesign.iconSize, color: palette.mutedText),
@@ -274,7 +310,9 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                   if (active)
                     Icon(Icons.check,
                         color: palette.accent,
-                        semanticLabel: 'Current snapshot',
+                        semanticLabel: entry == null
+                            ? 'Last recalled scene'
+                            : 'Current snapshot',
                         size: AppDesign.iconSize),
                   if (widget.store.showLibraryActions) ...[
                     const SizedBox(width: AppDesign.spaceSm),
@@ -330,6 +368,12 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                       ? const ConsoleEndIcon(Icons.arrow_drop_down)
                       : null,
                   onTap: choose ? () => _chooseShow(anchor) : null)),
+        if (scenes.isNotEmpty && store.showLibraryActions && store.canRecall)
+          ConsoleKeys(columns: 2, children: [
+            _step('Previous', Icons.skip_previous, 'Start of show',
+                store.previousScene),
+            _step('Next', Icons.skip_next, 'End of show', store.nextScene),
+          ]),
         if (store.showLibraryActions || widget.onOpenSceneFile != null)
           ConsoleKeys(children: [
             if (store.showLibraryActions)

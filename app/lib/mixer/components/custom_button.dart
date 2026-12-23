@@ -198,9 +198,11 @@ class _ButtonNow {
       case ButtonKind.effect ||
           ButtonKind.tap ||
           ButtonKind.scene ||
+          ButtonKind.sceneStep ||
           ButtonKind.snapshot:
         final library =
             action.kind == ButtonKind.scene ||
+            action.kind == ButtonKind.sceneStep ||
             action.kind == ButtonKind.snapshot;
         final targets = controller.buttonTargets?.targets ?? const [];
         final target = targets
@@ -208,7 +210,11 @@ class _ButtonNow {
             .firstOrNull;
         if (target == null) {
           return missing(
-            library ? 'No longer in the library' : 'Not on this mixer now',
+            action.kind == ButtonKind.sceneStep
+                ? 'No scenes in this show'
+                : library
+                ? 'No longer in the library'
+                : 'Not on this mixer now',
             // The library and the effects arrive after the mixer itself.
             read: library
                 ? engine.localLibrary != null
@@ -544,7 +550,10 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
             final edit = widget.onEdit;
             final off = now.reason != null && edit == null;
             final spoken = [
-              '${_action.kind.label} ${now.name}',
+              if (_action.kind == ButtonKind.sceneStep)
+                [now.name, ?now.place].join(' ')
+              else
+                '${_action.kind.label} ${now.name}',
               ?now.mix,
               if (hold) 'while held',
               if (edit == null) ?now.reason,
@@ -627,7 +636,8 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
 
 /// What a step does, in words.
 String buttonActionLabel(ButtonAction action) => [
-  action.kind.label,
+  // Its name already says what it does.
+  if (action.kind != ButtonKind.sceneStep) action.kind.label,
   action.name,
   if (action.to case final to?) to ? 'on' : 'off',
 ].join(' ');
@@ -651,6 +661,8 @@ IconData buttonActionIcon(
   ButtonKind.page => Icons.layers_outlined,
   ButtonKind.mix => Icons.call_split,
   ButtonKind.scene || ButtonKind.snapshot => Icons.bookmarks_outlined,
+  ButtonKind.sceneStep =>
+    action.target == stepPrevious ? Icons.skip_previous : Icons.skip_next,
 };
 
 IconData _muteIcon(ButtonAction action) =>
@@ -1079,6 +1091,7 @@ List<(String, List<ButtonAction>)> buttonChoices(MixerController controller) {
       ('Effects on and off', of(ButtonKind.effect)),
       ('Tap tempo', of(ButtonKind.tap)),
       ('Snapshots', of(ButtonKind.snapshot)),
+      ('Show', of(ButtonKind.sceneStep)),
       ('Scenes', of(ButtonKind.scene)),
     ])
       if (group.$2.isNotEmpty) group,
