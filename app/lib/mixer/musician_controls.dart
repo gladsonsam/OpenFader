@@ -164,20 +164,29 @@ extension MusicianControls on MixerController {
 
   /// Whether this mixer has what [piece] shows. One it does not have is left
   /// out, also while another mix is open.
-  bool hasPiece(MusicianTile piece) {
-    if (piece.control.ofMix && !store.hasMusicianMix(piece.mix)) return false;
+  bool hasPiece(MusicianTile piece) => pieceMissing(piece) == null;
+
+  /// Why [piece] is left out here, or null.
+  String? pieceMissing(MusicianTile piece) {
+    const absent = 'Not on this mixer';
     if (piece.strip case final key?) {
       final strip = pieceStrip(key);
-      if (strip == null) return false;
-      return switch (piece.control) {
+      if (strip == null) {
+        return store.engine.strips.any((s) => s.key == key) &&
+                !store.accessTargetAllowed(key)
+            ? 'Limited for you'
+            : absent;
+      }
+      final has = switch (piece.control) {
         MusicianControl.eq => hasProcessor(strip, ChannelTab.eq),
         MusicianControl.meter => store.groups.any(
           (group) => group.ladders.any((lane) => lane.ch == strip.channel),
         ),
         _ => true,
       };
+      if (!has) return absent;
     }
-    return true;
+    return piece.control.ofMix ? store.musicianMissing(piece) : null;
   }
 
   MusicianLayout? get musicianLayout {
@@ -219,6 +228,9 @@ extension MusicianControls on MixerController {
 
   String? targetUnavailable(MusicianTile tile) =>
       store.musicianTargetUnavailable(tile);
+
+  bool loadsTarget(MusicianTile tile) => store.loadsMusicianTarget(tile);
+  bool loadsLevel(MusicianTile tile) => store.musicianLevelLoading(tile);
 
   bool canRetryTarget(MusicianTile tile) => !store.hasMusicianTargetProfile(tile);
 

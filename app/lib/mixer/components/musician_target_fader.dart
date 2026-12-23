@@ -162,11 +162,13 @@ class _TargetFaderState extends State<MusicianTargetFader> {
             padding: const EdgeInsets.all(4),
             child: Column(
               children: [
-                MusicianLabel(name, color: p.text),
+                MusicianName(name, color: p.text),
                 MusicianLabel(mix, secondary: true, color: p.bus),
                 Expanded(
                   child: Center(
-                    child: input == null || level == null
+                    child: input == null && retry && controller.loadsTarget(tile)
+                        ? const LevelLoading()
+                        : input == null || level == null
                         ? ConsoleIconButton(
                             label: why ?? 'Level unavailable',
                             onPressed: _check,
@@ -199,7 +201,12 @@ class _TargetFaderState extends State<MusicianTargetFader> {
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: MusicianLabel(
-                      label ?? (retry ? 'Read' : 'Locked'),
+                      label ??
+                          (!retry
+                              ? 'Locked'
+                              : controller.loadsTarget(tile)
+                              ? 'Loading'
+                              : 'Read'),
                       secondary: true,
                       color: level?.pending == true ? p.bus : p.text,
                     ),

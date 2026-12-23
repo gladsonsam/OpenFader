@@ -19,6 +19,7 @@ extension MusicianSurface on AppStore {
   bool hasMusicianTargetProfile(MusicianTile tile) => _musicianTargets.supports(tile);
   bool offersMusicianTarget(String strip, String mix) =>
       _musicianTargets.offers(strip, mix);
+  bool loadsMusicianTarget(MusicianTile tile) => _musicianTargets.loading(tile);
   bool musicianTargetSharesLevel(MusicianTile tile, MusicianTile active) {
     final proof = _musicianTargets.resolve(tile);
     return proof != null &&
@@ -262,6 +263,48 @@ extension MusicianSurface on AppStore {
 
   bool hasMusicianMix(String key) =>
       busRows.any((row) => _musicianTarget(row) == key);
+
+  /// Why a piece of one mix is not on the mixer here, or null. What is only
+  /// not read yet, or in use by someone else, is there.
+  String? musicianMissing(MusicianTile tile) {
+    const absent = 'Not on this mixer', limited = 'Limited for you';
+    if (!hasMusicianMix(tile.mix)) return absent;
+    if (!accessTargetAllowed(tile.mix)) return limited;
+    for (final step in tile.actions) {
+      if (!engine.strips.any((s) => s.key == step.strip)) return absent;
+      if (!accessTargetAllowed(step.strip) ||
+          step.field == LayerField.fader &&
+              engine.clientPolicy?.allowsFader(step.target.value) == false) {
+        return limited;
+      }
+    }
+    if (tile.control == MusicianControl.shortcut) return null;
+    final level = tile.control == MusicianControl.level;
+    if (level &&
+        tile.mix == 'main' &&
+        engine.clientPolicy?.allowMainFaders == false) {
+      return limited;
+    }
+    if (isMusicianTarget(tile)) {
+      return _musicianTargets.missing(tile) ? absent : null;
+    }
+    return busRows.any(
+          (row) => row.id == _busId && _musicianTarget(row) == tile.mix,
+        )
+        ? null
+        : 'Only while its mix is open';
+  }
+
+  /// Whether the level of a piece in the open mix is still to be read.
+  bool musicianLevelLoading(MusicianTile tile) {
+    final strip = engine.strips.where((s) => s.key == tile.strip).firstOrNull;
+    final field = tile.control == MusicianControl.mute
+        ? 'mute'
+        : tile.mix == 'main'
+        ? 'fader'
+        : _routes[tile.mix]?.level;
+    return strip != null && field != null && !engine.valueKnown(strip.ch, field);
+  }
 
   MusicianBinding? musicianBinding(MusicianTile tile, {bool midi = false}) {
     final owner = _musicianOwner;

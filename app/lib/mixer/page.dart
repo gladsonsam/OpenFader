@@ -13,7 +13,6 @@ import 'components/custom_button.dart';
 import 'controller.dart';
 import 'custom_buttons.dart';
 import 'strip_layout.dart';
-import 'design.dart';
 import 'geometry.dart';
 import 'mixer_layers.dart';
 import 'musician_layout.dart';
@@ -27,7 +26,6 @@ import 'components/layout_gestures.dart';
 import 'components/layout_panel.dart';
 import 'components/meter_bar.dart';
 import 'components/rail.dart';
-import 'components/midi_sheet.dart';
 import 'components/nameplate.dart' show StripNames;
 import 'components/own_page.dart';
 import 'components/space_strip.dart';
@@ -1347,12 +1345,6 @@ class _MixerPageState extends State<MixerPage> {
                         if (meters == MeterBarPlace.top)
                           MeterBar(controller: controller),
                         if (buttonRow > 0) buttonStrip(Axis.horizontal),
-                        if (arrangement != null &&
-                            !editing &&
-                            arrangement.tiles.any(
-                              (tile) => tile.control == MusicianControl.level,
-                            ))
-                          _ArrangementBar(controller: controller),
                         Expanded(
                           child: withPanel(
                             !widget.personalMix &&
@@ -1504,59 +1496,4 @@ class _StripGrid {
   /// Places before the list.
   int get before => pins.length + (mainLeft ? 1 : 0);
   int get count => pins.length + order.length + 1;
-}
-
-/// Active arranged layer: names the layer and its mix, with MIDI mapping.
-class _ArrangementBar extends StatelessWidget {
-  final MixerController controller;
-  const _ArrangementBar({required this.controller});
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    return Material(
-      color: palette.panel,
-      child: Container(
-        height: AppDesign.touchTarget + AppDesign.spaceSm,
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppDesign.spaceLg,
-          vertical: AppDesign.spaceXs,
-        ),
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: palette.line)),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              Icons.layers_outlined,
-              size: AppDesign.iconSize,
-              color: palette.mutedText,
-            ),
-            const SizedBox(width: AppDesign.spaceSm),
-            Expanded(
-              child: ConsoleText(
-                controller.activeLayer.name,
-                weight: FontWeight.w600,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            Flexible(
-              child: Text(
-                controller.store.masterName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: mixerType(
-                  context,
-                  AppDesign.caption,
-                  color: palette.bus,
-                ),
-              ),
-            ),
-            MidiSurfaceButton(controller),
-          ],
-        ),
-      ),
-    );
-  }
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -292,7 +293,10 @@ class OwnPageState extends State<OwnPage> {
                 : null,
             itemCount: count,
             itemBuilder: (context, screen) => LayoutBuilder(
-              builder: (context, box) => _screen(context, screen, box.biggest),
+              builder: (context, box) => StripNames(
+                fit: _namesFor(box.maxWidth),
+                child: _screen(context, screen, box.biggest),
+              ),
             ),
           ),
         ),
@@ -365,7 +369,7 @@ class OwnPageState extends State<OwnPage> {
               child: ColoredBox(color: p.background),
             ),
           for (final (index, tile) in pieces)
-            if (editing || controller.hasPiece(tile) && _hasButton(tile))
+            if (editing || _missing(tile) == null)
               Positioned.fromRect(
                 key: ValueKey(index),
                 rect: _rect(tile, size),
@@ -377,8 +381,37 @@ class OwnPageState extends State<OwnPage> {
     );
   }
 
-  bool _hasButton(MusicianTile tile) =>
-      tile.button == null || hasButtonTarget(controller, tile.button!);
+  /// Why a piece is not on the live page, or null.
+  String? _missing(MusicianTile tile) =>
+      tile.button == null || hasButtonTarget(controller, tile.button!)
+      ? controller.pieceMissing(tile)
+      : 'Not on this mixer';
+
+  /// Room beside a name in its piece.
+  static const _besideName = AppDesign.spaceXs * 3.5;
+  _PageNames? _names;
+
+  /// One text size for the names of all screens, as on other pages.
+  _PageNames _namesFor(double width) {
+    final rooms = <String, double>{};
+    for (final tile in layout.tiles) {
+      if (tile.strip == null ||
+          tile.control == MusicianControl.shortcut ||
+          tile.control == MusicianControl.mute ||
+          _missing(tile) != null) {
+        continue;
+      }
+      final name = tile.control == MusicianControl.level
+          ? controller.musicianStripName(tile.strip!)
+          : controller.pieceStrip(tile.strip!)!.name;
+      final room = width * tile.width / MusicianLayout.columns - _besideName;
+      rooms[name] = math.min(room, rooms[name] ?? room);
+    }
+    final now = _names;
+    return now != null && mapEquals(now.rooms, rooms)
+        ? now
+        : _names = _PageNames(rooms);
+  }
 
   Widget _live(MusicianTile tile) {
     final channel = tile.strip == null
@@ -415,6 +448,32 @@ class OwnPageState extends State<OwnPage> {
       );
     }
     return piece;
+  }
+}
+
+/// The names of a page whose places differ in width.
+class _PageNames extends ConsoleSharedFit {
+  /// The narrowest place of each name.
+  final Map<String, double> rooms;
+  double? _size;
+  TextScaler? _scaler;
+  _PageNames(this.rooms)
+    : super(rooms.keys.toSet(), leastSize: AppDesign.microText);
+
+  @override
+  double size(BuildContext context, TextStyle style, double room) {
+    final scaler = MediaQuery.textScalerOf(context);
+    if (_size case final size? when _scaler == scaler) return size;
+    _scaler = scaler;
+    final full = style.copyWith(fontSize: AppDesign.controlLabel);
+    return _size = [
+      AppDesign.controlLabel,
+      for (final MapEntry(key: name, value: room) in rooms.entries)
+        ConsoleSharedFit(
+          {name},
+          leastSize: leastSize,
+        ).size(context, full, room),
+    ].reduce(math.min);
   }
 }
 

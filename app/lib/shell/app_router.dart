@@ -30,6 +30,7 @@ import '../mixer/geometry.dart';
 
 import '../engine.dart';
 import '../ffi_engine.dart';
+import '../mixer/components/midi_sheet.dart';
 import '../mixer/components/talkback_key.dart';
 import '../mixer/components/meter.dart';
 import '../mixer/components/bar_keys.dart';
@@ -2081,7 +2082,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return MixerToolbar(
         controller: _mixer,
         side: side,
-        pendingAction: PendingFeedbackEqButton(store: store.feedbackEq),
+        pendingAction: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PendingFeedbackEqButton(store: store.feedbackEq),
+            MidiStatusButton(_mixer),
+          ],
+        ),
         compact: compact,
         actions: _barActions(context),
         onHome: () =>
@@ -2248,6 +2255,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           _scenes,
           _mixer.midi.disarm,
         ),
+        onMidi: !_mixer.midi.offered
+            ? null
+            : () {
+                _go(AppTab.mixer);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) unawaited(showMidiControls(context, _mixer));
+                });
+              },
         serverError: widget.api is RemoteHost ? store.transportError : '',
         onReloadServer: widget.api is RemoteHost && kIsWeb
             ? reloadBrowserSession

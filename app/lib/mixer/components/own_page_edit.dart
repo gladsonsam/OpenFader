@@ -313,7 +313,7 @@ extension OwnPageEdit on OwnPageState {
 
   /// A piece in an edit: a tap has its tools, a drag moves it.
   Widget _held(int index, MusicianTile tile) {
-    final there = controller.hasPiece(tile) && _hasButton(tile);
+    final missing = _missing(tile);
     final name = _pieceName(controller, tile);
     return ValueListenableBuilder(
       valueListenable: gestures.ghost,
@@ -324,7 +324,7 @@ extension OwnPageEdit on OwnPageState {
           _arrive(anchor, index, tile);
           return Semantics(
             button: true,
-            label: 'Edit $name${there ? '' : ', not on this mixer'}',
+            label: 'Edit $name${missing == null ? '' : ', $missing'}',
             excludeSemantics: true,
             onTap: () => _tap(index),
             child: MouseRegion(
@@ -347,7 +347,7 @@ extension OwnPageEdit on OwnPageState {
                     page: this,
                     index: index,
                     tile: tile,
-                    there: there,
+                    missing: missing,
                     name: name,
                   ),
                 ),
@@ -612,20 +612,22 @@ class _Inert extends StatelessWidget {
   final OwnPageState page;
   final int index;
   final MusicianTile tile;
-  final bool there;
+
+  /// Why it is not on the live page, or null.
+  final String? missing;
   final String name;
   const _Inert({
     required this.page,
     required this.index,
     required this.tile,
-    required this.there,
+    required this.missing,
     required this.name,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    if (!there) {
+    if (missing case final missing?) {
       return Padding(
         padding: const EdgeInsets.all(AppDesign.spaceXs / 2),
         child: DecoratedBox(
@@ -645,6 +647,12 @@ class _Inert extends StatelessWidget {
                 [name],
                 leastSize: AppDesign.microText,
                 style: AppDesign.type(AppDesign.caption, color: p.mutedText),
+              ),
+              ConsoleFitText(
+                [missing],
+                leastSize: AppDesign.microText,
+                wrap: true,
+                style: AppDesign.type(AppDesign.minorText, color: p.mutedText),
               ),
             ],
           ),

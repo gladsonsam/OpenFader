@@ -8,49 +8,60 @@ import '../musician_layout.dart';
 /// Narrowest row that keeps the label beside its controls.
 const _minRowWidth = 144.0;
 
-/// Only arranged faders expose MIDI. An armed controller is always stoppable
-/// in one tap, even while a physical knob is waiting for pickup.
-class MidiSurfaceButton extends StatelessWidget {
+Future<void> showMidiControls(
+  BuildContext context,
+  MixerController controller,
+) => showModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  showDragHandle: true,
+  useSafeArea: true,
+  backgroundColor: ConsolePalette.of(context).background,
+  sheetAnimationStyle: AnimationStyle.noAnimation,
+  builder: (_) => _MidiSheet(controller),
+);
+
+/// In the top bar while MIDI moves faders, and nothing otherwise. One tap
+/// always stops it, even while a physical knob is waiting for pickup.
+class MidiStatusButton extends StatelessWidget {
   final MixerController controller;
-  const MidiSurfaceButton(this.controller, {super.key});
+  const MidiStatusButton(this.controller, {super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final midi = controller.midi;
-    final colors = ConsolePalette.of(context);
-    return ListenableBuilder(
-      listenable: midi,
-      builder: (context, _) {
-        final pickup = midi.pickup;
-        final match = midi.armed && pickup != null && !pickup.captured;
-        final label = match ? 'CC ${pickup.address.cc} → ${pickup.target}' : 'MIDI';
-        final hint = midi.armed ? 'Disarm MIDI' : midi.error ?? 'MIDI controls';
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller.midi,
+    builder: (context, _) {
+      final midi = controller.midi, colors = ConsolePalette.of(context);
+      if (!midi.armed && (midi.error == null || midi.routes.isEmpty)) {
+        return const SizedBox.shrink();
+      }
+      final pickup = midi.pickup;
+      if (midi.armed && pickup != null && !pickup.captured) {
         return Tooltip(
-          message: hint,
+          message: 'Stop MIDI',
           child: ConsoleButton(
-          label: label,
-          variant: ConsoleButtonVariant.quiet,
-          accent: match || midi.error != null
-              ? colors.amber
-              : midi.armed
-              ? colors.accent
-              : colors.mutedText,
-          icon: midi.armed ? Icons.stop_circle_outlined : Icons.piano_outlined,
-          onPressed: midi.armed
-              ? midi.disarm
-              : () => showModalBottomSheet<void>(
-                  context: context,
-                  isScrollControlled: true,
-                  showDragHandle: true,
-                  useSafeArea: true,
-                  backgroundColor: colors.background,
-                  sheetAnimationStyle: AnimationStyle.noAnimation,
-                  builder: (_) => _MidiSheet(controller),
-                ),
-        ));
-      },
-    );
-  }
+            label: 'CC ${pickup.address.cc} → ${pickup.target}',
+            size: ConsoleButtonSize.compact,
+            accent: colors.amber,
+            icon: Icons.stop_circle_outlined,
+            onPressed: midi.disarm,
+          ),
+        );
+      }
+      return ConsoleIconButton(
+        label: midi.armed ? 'Stop MIDI' : midi.error!,
+        filled: true,
+        onPressed: midi.armed
+            ? midi.disarm
+            : () => showMidiControls(context, controller),
+        child: Icon(
+          midi.armed ? Icons.stop_circle_outlined : Icons.piano_outlined,
+          size: AppDesign.iconSize,
+          color: midi.armed ? colors.accent : colors.amber,
+        ),
+      );
+    },
+  );
 }
 
 class _Draft {

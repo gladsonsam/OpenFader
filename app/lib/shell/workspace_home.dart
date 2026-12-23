@@ -13,6 +13,9 @@ class WorkspaceHome extends StatelessWidget {
   final ValueChanged<BuildContext> onPages;
   final VoidCallback? onSnapshotSteps;
 
+  /// Null where no fader can follow a MIDI control.
+  final VoidCallback? onMidi;
+
   /// What the mixer has. A tile stays while the mixer is away.
   final bool snapshotSteps, consoleControls, talkback, setups;
 
@@ -31,6 +34,7 @@ class WorkspaceHome extends StatelessWidget {
       this.onConsoleControls,
       required this.onPages,
       this.onSnapshotSteps,
+      this.onMidi,
       this.snapshotSteps = false,
       this.consoleControls = false,
       this.talkback = false,
@@ -109,6 +113,9 @@ class WorkspaceHome extends StatelessWidget {
                             ])
                               item(key),
                             if (setups) item(BarItem.setups),
+                            // Only on some pages, so no other tile moves.
+                            if (onMidi != null)
+                              tile('MIDI', Icons.piano_outlined, onMidi),
                           ]),
                       const SizedBox(height: AppDesign.spaceLg),
                       ConsoleFeedback(message: serverError),

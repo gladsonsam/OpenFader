@@ -158,6 +158,16 @@ class MixPiece extends StatelessWidget {
         );
 
         Widget content() {
+          if (handle == null && controller.loadsLevel(tile)) {
+            return DecoratedBox(
+              decoration: BoxDecoration(
+                color: p.panel,
+                borderRadius: AppDesign.radius,
+                border: Border.all(color: p.line),
+              ),
+              child: const LevelLoading(),
+            );
+          }
           if (handle == null) {
             return card(icon: Icons.lock_outline, ink: p.mutedText, surface: p.panel);
           }
@@ -207,7 +217,7 @@ class MixPiece extends StatelessWidget {
                   padding: const EdgeInsets.all(4),
                   child: Column(
                     children: [
-                      MusicianLabel(name, color: live.selected ? p.accent : p.text),
+                      MusicianName(name, color: live.selected ? p.accent : p.text),
                       MusicianLabel(mix, secondary: true),
                       Expanded(
                         child: Center(

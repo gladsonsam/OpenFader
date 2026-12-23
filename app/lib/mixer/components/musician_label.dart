@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../design.dart';
 import '../../palette.dart';
 import '../design.dart';
+import 'nameplate.dart' show StripNames;
 
 class MusicianLabel extends StatelessWidget {
   final String text;
@@ -34,6 +36,57 @@ class MusicianLabel extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    ),
+  );
+}
+
+/// The name of a channel, in the size of the other names on the page.
+class MusicianName extends StatelessWidget {
+  final String text;
+  final Color? color;
+  const MusicianName(this.text, {super.key, this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final names = StripNames.of(context);
+    if (names == null) return MusicianLabel(text, color: color);
+    final style = mixerType(
+      context,
+      AppDesign.controlLabel,
+      weight: FontWeight.w600,
+      color: color ?? ConsolePalette.of(context).text,
+    );
+    return SizedBox(
+      height: AppDesign.spaceXl,
+      child: LayoutBuilder(
+        builder: (context, box) => Center(
+          child: Text(
+            text,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: style.copyWith(
+              fontSize: names.size(context, style, box.maxWidth),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// In the place of a level that is not read yet.
+class LevelLoading extends StatelessWidget {
+  const LevelLoading({super.key});
+
+  @override
+  Widget build(BuildContext context) => const Center(
+    child: SizedBox.square(
+      dimension: AppDesign.iconSize,
+      child: CircularProgressIndicator(
+        strokeWidth: 2,
+        semanticsLabel: 'Loading level',
       ),
     ),
   );

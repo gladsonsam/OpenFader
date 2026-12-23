@@ -80,6 +80,14 @@ class MidiControls extends ChangeNotifier {
       if (tile.control == MusicianControl.level && tile.mix == _mixer.musicianMix) tile,
   ];
 
+  /// Whether the open page has a fader for a MIDI control.
+  bool get offered =>
+      supported &&
+      _mixer.musicianLayout?.tiles.any(
+            (tile) => tile.control == MusicianControl.level,
+          ) ==
+          true;
+
   bool available(MusicianTile tile) {
     final handle = _mixer.musicianHandle(tile, midi: true);
     return handle != null &&
