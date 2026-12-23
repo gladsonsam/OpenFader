@@ -10,6 +10,9 @@ typedef MonitorChoice = ({String id, String name, Object authority});
 abstract interface class PersonalMixStore {
   List<MonitorChoice> get choices;
   String? get unavailableReason;
+
+  /// Everything is read, and there is no mix to choose.
+  bool get none;
   bool get valid;
 
   /// After a reconnect, until the mixer has shown whether it has the mix.
@@ -101,22 +104,23 @@ class MixerEntry extends StatelessWidget {
           outlined: true,
           onTap: onMonitors,
         ),
-      Builder(
-        builder: (anchor) => Semantics(
-          hint: reason ?? 'Choose your monitor mix',
-          child: ConsoleNavigationTile(
-            label: 'Musician',
-            detail: reason ?? 'Choose your monitor mix',
-            leading: symbol(
-              Icons.headphones,
-              reason == null ? palette.bus : palette.mutedText,
+      if (!store.none)
+        Builder(
+          builder: (anchor) => Semantics(
+            hint: reason ?? 'Choose your monitor mix',
+            child: ConsoleNavigationTile(
+              label: 'Musician',
+              detail: reason ?? 'Choose your monitor mix',
+              leading: symbol(
+                Icons.headphones,
+                reason == null ? palette.bus : palette.mutedText,
+              ),
+              trailing: const ConsoleEndIcon(Icons.arrow_drop_down),
+              outlined: true,
+              onTap: reason == null ? () => _pick(anchor) : null,
             ),
-            trailing: const ConsoleEndIcon(Icons.arrow_drop_down),
-            outlined: true,
-            onTap: reason == null ? () => _pick(anchor) : null,
           ),
         ),
-      ),
     ];
 
     return Column(

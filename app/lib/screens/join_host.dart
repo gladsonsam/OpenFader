@@ -156,7 +156,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
                                               context,
                                               _choiceHeight,
                                             )) /
-                                        2,
+                                        _rows,
                               ),
                             ),
                           ],
@@ -238,10 +238,16 @@ class _JoinHostPageState extends State<JoinHostPage> {
       store.access?.guardsNew == true &&
       store.access?.defaultRole == RemoteRole.full;
 
-  /// Of the panel with two rows of choices that are [row] high.
+  /// Whether this computer can also be joined from a browser.
+  bool get _web => _browser || store.access == null || store.webReason == null;
+
+  /// How many rows of choices there are.
+  int get _rows => _web ? 2 : 1;
+
+  /// Of the panel with choices that are [row] high.
   double _choicesHeight(BuildContext context, double row) {
     final low = ConsoleSectionRow.heightOf(context);
-    return 2 * row + 1 + (_guards ? 2 : 1) * (low + 1);
+    return _rows * (row + 1) - 1 + (_guards ? 2 : 1) * (low + 1);
   }
 
   /// [row] is the height of a row of choices.
@@ -254,35 +260,33 @@ class _JoinHostPageState extends State<JoinHostPage> {
         if (t.source) t,
     ];
     final mixes = store.mixes;
-    Widget big(
-      String label,
-      IconData icon,
-      bool on,
-      VoidCallback? onTap, {
-      String? reason,
-    }) => Expanded(
-      child: ConsoleKey(
-        section: true,
-        label: label,
-        toggle: true,
-        on: on,
-        tone: ConsoleKeyTone.accent,
-        horizontalPadding: AppDesign.spaceSm,
-        height: row,
-        onPressed: onTap,
-        unavailableReason: reason,
-        glyph: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          spacing: AppDesign.spaceXs,
-          children: [
-            Icon(icon, size: AppDesign.iconSize),
-            ConsoleFitText([
-              label,
-            ], style: AppDesign.type(AppDesign.body, weight: FontWeight.w600)),
-          ],
-        ),
-      ),
-    );
+    Widget big(String label, IconData icon, bool on, VoidCallback onTap) =>
+        Expanded(
+          child: ConsoleKey(
+            section: true,
+            label: label,
+            toggle: true,
+            on: on,
+            tone: ConsoleKeyTone.accent,
+            horizontalPadding: AppDesign.spaceSm,
+            height: row,
+            onPressed: onTap,
+            glyph: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              spacing: AppDesign.spaceXs,
+              children: [
+                Icon(icon, size: AppDesign.iconSize),
+                ConsoleFitText(
+                  [label],
+                  style: AppDesign.type(
+                    AppDesign.body,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
     Widget note(IconData icon, String text) => ConsoleSectionRow(
       children: [
         Expanded(
@@ -314,38 +318,41 @@ class _JoinHostPageState extends State<JoinHostPage> {
     final chosen = _sources.length;
     return ConsoleSections(
       children: [
+        if (_web)
+          ConsoleSectionRow(
+            height: row,
+            children: [
+              big('App', Icons.phone_android, !_browser, () {
+                setState(() => _browser = false);
+              }),
+              big('Browser', Icons.language, _browser, () {
+                setState(() => _browser = true);
+                if (store.role == RemoteRole.full) {
+                  store.choose(RemoteRole.readOnly);
+                }
+              }),
+            ],
+          ),
         ConsoleSectionRow(
           height: row,
           children: [
-            big('App', Icons.phone_android, !_browser, () {
-              setState(() => _browser = false);
-            }),
-            big('Browser', Icons.language, _browser, () {
-              setState(() => _browser = true);
-              // Only the app can be given that.
-              if (store.role == RemoteRole.full) {
-                store.choose(RemoteRole.readOnly);
-              }
-            }),
-          ],
-        ),
-        ConsoleSectionRow(
-          height: row,
-          children: [
-            for (final (role, icon) in const [
-              (RemoteRole.readOnly, Icons.visibility_outlined),
-              (RemoteRole.musician, Icons.headphones),
-              (RemoteRole.full, Icons.tune),
-            ])
-              big(
-                role.label,
-                icon,
-                store.role == role,
-                _browser && role == RemoteRole.full
-                    ? null
-                    : () => _chooseRole(role),
-                reason: 'Only the app can have full access',
+            for (final (role, icon, offered) in [
+              (RemoteRole.readOnly, Icons.visibility_outlined, true),
+              (
+                RemoteRole.musician,
+                Icons.headphones,
+                musician || store.access == null || sources.isNotEmpty,
               ),
+              // Only the app can be given that.
+              (RemoteRole.full, Icons.tune, !_browser),
+            ])
+              if (offered)
+                big(
+                  role.label,
+                  icon,
+                  store.role == role,
+                  () => _chooseRole(role),
+                ),
           ],
         ),
         // One row for every role, so nothing moves.
@@ -356,26 +363,24 @@ class _JoinHostPageState extends State<JoinHostPage> {
         else
           ConsoleSectionRow(
             children: [
-              Expanded(
-                flex: 2,
-                child: Builder(
-                  builder: (anchor) => ConsoleKey(
-                    section: true,
-                    width: double.infinity,
-                    label: mix ?? 'Mix',
-                    semanticLabel: 'Mix, ${mix ?? 'none'}',
-                    icon: Icons.speaker_outlined,
-                    trailing: ConsoleEndIcon(
-                      Icons.expand_more,
-                      color: p.mutedText,
+              if (mixes.isNotEmpty)
+                Expanded(
+                  flex: 2,
+                  child: Builder(
+                    builder: (anchor) => ConsoleKey(
+                      section: true,
+                      width: double.infinity,
+                      label: mix ?? 'Mix',
+                      semanticLabel: 'Mix, ${mix ?? 'none'}',
+                      icon: Icons.speaker_outlined,
+                      trailing: ConsoleEndIcon(
+                        Icons.expand_more,
+                        color: p.mutedText,
+                      ),
+                      onPressed: () => _pickMix(anchor, mixes),
                     ),
-                    unavailableReason: 'No mix on this mixer',
-                    onPressed: mixes.isEmpty
-                        ? null
-                        : () => _pickMix(anchor, mixes),
                   ),
                 ),
-              ),
               Expanded(
                 child: Builder(
                   builder: (anchor) => ConsoleKey(

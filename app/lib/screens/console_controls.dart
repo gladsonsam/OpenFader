@@ -26,7 +26,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
           labels.isNotEmpty && labels.length <= 4 && labels.first != item.label;
       return named ? labels.join(', ') : 'Action';
     }
-    if (!item.valueKnown) return 'Waiting for readback';
+    if (!item.valueKnown || item.value == null) return '–';
     if (item.kind == ConsoleControlKind.bitset && item.value is int) {
       final value = item.value! as int;
       final labels = item.choices
@@ -46,7 +46,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
       for (final choice in item.choices) {
         if (choice.value == item.value) return choice.label;
       }
-      return 'Unknown value';
+      return '–';
     }
     if (item.value is bool) return item.value == true ? 'On' : 'Off';
     final value = item.value;
@@ -103,6 +103,16 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
     }
     return null;
   }
+
+  /// What the mixer names but cannot do from here. It has no state to wait
+  /// for.
+  static bool _missing(ConsoleControlItem item) =>
+      (item.kind == ConsoleControlKind.branch ||
+          item.kind == ConsoleControlKind.action) &&
+      item.unavailableReason != null &&
+      item.revision == null &&
+      !item.valueKnown &&
+      item.choices.isEmpty;
 
   Future<void> _edit(ConsoleControlItem item) async {
     if (_reason(item) != null) return;
@@ -240,6 +250,10 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
       builder: (context, _) {
         final palette = ConsolePalette.of(context);
         final store = widget.store;
+        final items = [
+          for (final item in store.items)
+            if (!_missing(item)) item,
+        ];
         return ColoredBox(
           color: palette.page,
           child: Column(
@@ -280,7 +294,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
               ),
               Expanded(
                 child:
-                    store.items.isEmpty &&
+                    items.isEmpty &&
                         !store.loading &&
                         store.unavailableReason == null
                     ? Center(
@@ -294,15 +308,23 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                       )
                     : ListView.separated(
                         padding: AppDesign.pagePadding,
-                        itemCount: store.items.length,
+                        itemCount: items.length,
                         separatorBuilder: (_, _) =>
                             Divider(color: palette.linePanel, height: 1),
                         itemBuilder: (context, index) {
-                          final item = store.items[index];
+                          final item = items[index];
                           final branch = item.kind == ConsoleControlKind.branch;
-                          final reason = branch
+                          final action = item.kind == ConsoleControlKind.action;
+                          final fixed =
+                              (branch
+                                  ? item.unavailableReason
+                                  : _reason(item)) !=
+                              null;
+                          // A value says it all. What cannot be done yet needs
+                          // to say why.
+                          final reason = branch || action
                               ? item.unavailableReason
-                              : _reason(item);
+                              : null;
                           return ListTile(
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: AppDesign.spaceSm,
@@ -317,25 +339,25 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                             subtitle: branch
                                 ? (reason == null ? null : Text(reason))
                                 : Text(
-                                    reason == null
-                                        ? _value(item)
-                                        : '${_value(item)}, $reason',
+                                    reason ?? _value(item),
                                     style: AppDesign.type(
                                       AppDesign.body,
                                       color: palette.mutedText,
                                     ),
                                   ),
-                            trailing: Icon(
-                              branch
-                                  ? Icons.chevron_right
-                                  : reason != null
-                                  ? Icons.lock_outline
-                                  : item.kind == ConsoleControlKind.action
-                                  ? Icons.play_arrow
-                                  : Icons.edit_outlined,
-                              color: palette.mutedText,
-                            ),
-                            onTap: reason != null
+                            trailing: fixed && !branch && !action
+                                ? null
+                                : Icon(
+                                    branch
+                                        ? Icons.chevron_right
+                                        : action
+                                        ? Icons.play_arrow
+                                        : Icons.edit_outlined,
+                                    color: fixed
+                                        ? palette.textSubtle
+                                        : palette.mutedText,
+                                  ),
+                            onTap: fixed
                                 ? null
                                 : branch
                                 ? () => store.open(item.path)
