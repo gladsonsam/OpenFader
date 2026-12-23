@@ -4,6 +4,19 @@ part of 'app_store.dart';
 extension _ManualSolo on _AppStoreContext {
   bool get _guardedSolo => engine.clearSoloScope == 'guarded';
 
+  /// Every solo has to wait, not only those of the same strips.
+  bool get _allSolosWait =>
+      _soloChangePending && (exclusiveSoloEnabled || !_guardedSolo);
+
+  /// The change that this strip's solo is waiting for. A tap meanwhile counts
+  /// once it is through.
+  _DestinationEdit? _soloUnderWay(int ch) {
+    if (!_soloChangePending || locked) return null;
+    final row = exclusiveSoloEnabled ? _exclusiveSoloRow(ch) : _manualSoloRow(ch);
+    if (row == null || !_accessDestinationAllowed(row)) return null;
+    return _soloEditOf(row);
+  }
+
   DestinationControlVm? _manualSoloRow(int ch) {
     if (!_guardedSolo) return null;
     final key = ch < 0
@@ -27,7 +40,7 @@ extension _ManualSolo on _AppStoreContext {
   bool _manualReady(DestinationControlVm row) =>
       _guardedSolo &&
       !exclusiveSoloEnabled &&
-      !_soloChangePending &&
+      !_soloPendingFor(row) &&
       row.guardedSolo &&
       row.authority == 'verified' &&
       (row.value == 0 || row.value == 1) &&
@@ -46,7 +59,7 @@ extension _ManualSolo on _AppStoreContext {
   }
 
   DestinationControlVm? _manualAction(int? ch) {
-    if (!_guardedSolo || exclusiveSoloEnabled || _soloChangePending) {
+    if (!_guardedSolo || exclusiveSoloEnabled) {
       return null;
     }
     if (ch == null) {
@@ -146,6 +159,7 @@ extension _ManualSolo on _AppStoreContext {
     _syncControlNotes();
     unawaited(
       result.then((error) {
+        final wanted = _soloWanted.remove(row.target);
         if (_presetDisposed ||
             owner != (_clientId, engine.session, engine.syncEpoch)) {
           return;
@@ -162,6 +176,18 @@ extension _ManualSolo on _AppStoreContext {
               _ownedManualSolos[key] = applied;
             } else {
               _ownedManualSolos.remove(key);
+            }
+          }
+          if (wanted != null && wanted != next) {
+            final now = engine.destinationControls
+                .where((r) => r.surface == row.surface && r.sameSetting(row))
+                .singleOrNull;
+            if (now != null &&
+                _manualReady(now) &&
+                (now.value == 0 || _ownsManualSolo(now))) {
+              _applyManualSolo(now);
+            } else {
+              _reportControlNotice('Solo was changed elsewhere.');
             }
           }
         }

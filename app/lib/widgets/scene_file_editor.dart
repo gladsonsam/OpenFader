@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/file_dialog.dart';
 import '../core/scene_file.dart';
 import '../core/scene_file_files.dart';
 import '../ui/console.dart';
@@ -104,6 +105,8 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
     try {
       await action();
     } on SceneFileException catch (e) {
+      if (mounted) _feedback.show(e.message);
+    } on FileDialogException catch (e) {
       if (mounted) _feedback.show(e.message);
     } catch (_) {
       if (mounted) _feedback.show(failure);

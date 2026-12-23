@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/semantics.dart' show SemanticsService;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -87,8 +89,42 @@ class ConsoleNotice {
       );
 }
 
-/// Marks the place where notices appear: over a toolbar, so they move nothing
-/// and never cover a fader. The last one shown wins.
+/// Something that lies in the place of the notices for as long as it lasts,
+/// such as the progress of a recall with its Stop. Each [ConsoleNoticeSlot]
+/// under it shows it.
+class ConsoleBarCover extends InheritedWidget {
+  final Widget cover;
+  const ConsoleBarCover({super.key, required this.cover, required super.child});
+
+  /// [child] with the cover over it.
+  static Widget over(
+    BuildContext context,
+    Widget child, {
+    BorderRadius corners = BorderRadius.zero,
+  }) {
+    final cover = context
+        .dependOnInheritedWidgetOfExactType<ConsoleBarCover>()
+        ?.cover;
+    return cover == null
+        ? child
+        : Stack(
+            fit: StackFit.passthrough,
+            children: [
+              child,
+              Positioned.fill(
+                child: ClipRRect(borderRadius: corners, child: cover),
+              ),
+            ],
+          );
+  }
+
+  @override
+  bool updateShouldNotify(ConsoleBarCover old) => old.cover != cover;
+}
+
+/// Marks the place where notices appear: over the readout or the name in a
+/// toolbar, so they move nothing and cover neither a fader nor a key that is
+/// needed meanwhile. The last one shown wins.
 class ConsoleNoticeSlot extends StatefulWidget {
   final Widget child;
 
@@ -155,7 +191,8 @@ class _ConsoleNoticeSlotState extends State<ConsoleNoticeSlot> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) =>
+      ConsoleBarCover.over(context, widget.child, corners: widget.corners);
 }
 
 final _shown = Expando<VoidCallback>();
@@ -204,6 +241,17 @@ VoidCallback showConsoleNotice(BuildContext context, ConsoleNotice notice) {
     ),
   );
   _shown[overlay] = dismiss;
+  // There a live region says nothing.
+  if (defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.macOS) {
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        notice.message,
+        Directionality.of(context),
+      ),
+    );
+  }
   overlay.insert(entry);
   timer = Timer(Duration(seconds: notice.onAction == null ? 6 : 10), dismiss);
   return dismiss;
@@ -242,6 +290,14 @@ class _NoticeView extends StatelessWidget {
     required this.corners,
     required this.dismiss,
   });
+
+  /// As many lines as [height] has room for.
+  static int _lines(BuildContext context, double height) =>
+      (height /
+              MediaQuery.textScalerOf(context)
+                  .scale(AppDesign.smallLabel * 1.2))
+          .floor()
+          .clamp(1, 9);
 
   @override
   Widget build(BuildContext context) {
@@ -296,15 +352,36 @@ class _NoticeView extends StatelessWidget {
               side: BorderSide(color: p.line),
             ),
       child: LayoutBuilder(
-        builder: (context, box) => box.maxWidth < AppDesign.touchTarget * 6
+        builder: (context, box) =>
+            box.maxWidth < AppDesign.touchTarget * 6 &&
+                box.maxHeight >= AppDesign.touchTarget * 1.8
             ? Padding(
                 padding: const EdgeInsets.all(AppDesign.spaceXs),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Row(children: [icon, const Spacer(), close]),
-                    Expanded(child: SingleChildScrollView(child: text(9))),
-                    ?action,
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (context, room) =>
+                            text(_lines(context, room.maxHeight)),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: action == null
+                                ? icon
+                                : FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: action,
+                                  ),
+                          ),
+                        ),
+                        close,
+                      ],
+                    ),
                   ],
                 ),
               )
@@ -313,16 +390,11 @@ class _NoticeView extends StatelessWidget {
                 child: Row(
                   spacing: AppDesign.spaceSm,
                   children: [
-                    icon,
+                    if (action == null ||
+                        box.maxWidth >= AppDesign.touchTarget * 6)
+                      icon,
                     Expanded(
-                      child: text(
-                        // As many lines as the place has room for.
-                        (box.maxHeight /
-                                MediaQuery.textScalerOf(context)
-                                    .scale(AppDesign.smallLabel * 1.2))
-                            .floor()
-                            .clamp(1, 3),
-                      ),
+                      child: text(_lines(context, box.maxHeight).clamp(1, 3)),
                     ),
                     ?action,
                     close,

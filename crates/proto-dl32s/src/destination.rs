@@ -58,7 +58,7 @@ impl DestinationState {
                 send_slot: Some(slot), id: "tap".into(), surface: "send".into(),
                 description: format!("Applies to every input feeding Aux {slot}. Changing this can alter that monitor mix."),
                 label: "Send source".into(), gesture: None, tap_tempo: false, switch: None,
-                choices: vec![DestinationChoice { value: 2., label: "Pre DSP".into() }, DestinationChoice { value: 1., label: "Pre Fader".into() }],
+                choices: vec![DestinationChoice { value: 2., label: "Pre processing".into() }, DestinationChoice { value: 1., label: "Pre fader".into() }],
                 range: None, current: ready.then(|| observed.and_then(|v| aux_tap_value(v.0))).flatten(),
             }
         }).collect();

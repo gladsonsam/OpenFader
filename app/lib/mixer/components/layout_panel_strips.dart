@@ -39,61 +39,11 @@ class _StripsTab extends StatelessWidget {
     };
     return _Groups([
       _Group(
-        'What to change',
-        children: [
-          Row(
-            spacing: AppDesign.spaceSm,
-            children: [
-              for (final (only, label, icon) in const [
-                (true, 'This page', Icons.crop_portrait),
-                (false, 'Every page', Icons.filter_none),
-              ])
-                Expanded(
-                  child: _Tile(
-                    label: label,
-                    caption: label,
-                    selected: edit.pageOnly == only,
-                    onTap: () => edit.target(pageOnly: only, kind: edit.kind),
-                    child: Icon(icon, size: AppDesign.iconSize),
-                  ),
-                ),
-            ],
-          ),
-          Row(
-            spacing: AppDesign.spaceSm,
-            children: [
-              for (final kind in <StripKind?>[null, ...kinds])
-                Expanded(
-                  child: _Tile(
-                    label: kind == null ? 'All strips' : kind.label,
-                    caption: kind == null ? 'All' : kind.label,
-                    height: AppDesign.touchTarget * 2.5,
-                    selected: edit.kind == kind,
-                    onTap: () => edit.target(kind: kind),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      spacing: AppDesign.spaceXs / 2,
-                      children: [
-                        for (final shown in kind == null ? kinds : [kind])
-                          SizedBox(
-                            width: kind == null
-                                ? AppDesign.spaceLg
-                                : AppDesign.spaceXl,
-                            child: StripPicture(
-                              edit.pictured(shown),
-                              color: color(shown),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
-      _Group(
-        'Show',
+        // On which strips, as that is chosen further down.
+        switch (edit.kind) {
+          null => 'Show on all strips',
+          final kind => 'Show on ${kind.label.toLowerCase()}',
+        },
         children: [
           _Tiles(
             least: AppDesign.touchTarget + AppDesign.spaceMd,
@@ -149,6 +99,60 @@ class _StripsTab extends StatelessWidget {
             ),
           ],
         ),
+      _Group(
+        'What to change',
+        children: [
+          Row(
+            spacing: AppDesign.spaceSm,
+            children: [
+              for (final (only, label, icon) in const [
+                (true, 'This page', Icons.crop_portrait),
+                (false, 'Every page', Icons.filter_none),
+              ])
+                Expanded(
+                  child: _Tile(
+                    label: label,
+                    caption: label,
+                    selected: edit.pageOnly == only,
+                    onTap: () => edit.target(pageOnly: only, kind: edit.kind),
+                    child: Icon(icon, size: AppDesign.iconSize),
+                  ),
+                ),
+            ],
+          ),
+          Row(
+            spacing: AppDesign.spaceSm,
+            children: [
+              for (final kind in <StripKind?>[null, ...kinds])
+                Expanded(
+                  child: _Tile(
+                    label: kind == null ? 'All strips' : kind.label,
+                    caption: kind == null ? 'All' : kind.label,
+                    height: AppDesign.touchTarget * 2.5,
+                    selected: edit.kind == kind,
+                    onTap: () => edit.target(kind: kind),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      spacing: AppDesign.spaceXs / 2,
+                      children: [
+                        for (final shown in kind == null ? kinds : [kind])
+                          SizedBox(
+                            width: kind == null
+                                ? AppDesign.spaceLg
+                                : AppDesign.spaceXl,
+                            child: StripPicture(
+                              edit.pictured(shown),
+                              color: color(shown),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
       _Group(
         'Start from',
         children: [

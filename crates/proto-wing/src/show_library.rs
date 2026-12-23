@@ -9,7 +9,10 @@ use std::sync::atomic::Ordering;
 #[derive(Default)]
 pub(crate) struct State {
     generation: u64,
-    observed_native_revision: u64,
+    /// Counts what was done to the open show from here. Other settings do not
+    /// change its list of scenes.
+    pub(crate) changes: u64,
+    observed_changes: u64,
     revision: u64,
     complete: bool,
     show: String,
@@ -23,7 +26,7 @@ impl WingDriver {
         let connected = self.link.read().unwrap().is_some();
         let valid = connected
             && state.generation == generation
-            && state.observed_native_revision == self.native_revision.load(Ordering::Acquire)
+            && state.observed_changes == state.changes
             && state.complete;
         let rows: Vec<Value> = if valid {
             state
@@ -64,7 +67,7 @@ impl WingDriver {
         );
         let session = self.session()?;
         let generation = self.generation.load(Ordering::Acquire);
-        let revision = self.native_revision.load(Ordering::Acquire);
+        let changes = self.show_library.lock().unwrap().changes;
         let result = async {
             let show = session
                 .query_timeout("/$ctl/lib/$actshow", QUERY_TIMEOUT)
@@ -137,8 +140,8 @@ impl WingDriver {
             ensure!(
                 check()
                     && self.generation.load(Ordering::Acquire) == generation
-                    && self.native_revision.load(Ordering::Acquire) == revision,
-                "session or native state changed during refresh"
+                    && self.show_library.lock().unwrap().changes == changes,
+                "session or open show changed during refresh"
             );
             Ok::<_, anyhow::Error>((show.clone(), scenes))
         }
@@ -146,7 +149,7 @@ impl WingDriver {
         let mut state = self.show_library.lock().unwrap();
         state.revision = state.revision.wrapping_add(1);
         state.generation = generation;
-        state.observed_native_revision = revision;
+        state.observed_changes = changes;
         match result {
             Ok((show, scenes)) => {
                 state.show = show;

@@ -36,9 +36,6 @@ class _PluginParametersState extends State<PluginParameters> {
   late final PluginParams _params = widget.store.params(widget.slot.id);
   String _query = '';
 
-  /// Fewer are found faster by looking.
-  static const _searchFrom = 12;
-
   @override
   void initState() {
     super.initState();
@@ -70,7 +67,7 @@ class _PluginParametersState extends State<PluginParameters> {
         title: widget.slot.plugin.name,
         detail: '${widget.place}, ${widget.slot.plugin.detail}',
         actions: PluginHistoryKey.both(widget.store),
-        inserts: widget.store.inserts,
+        store: widget.store,
         child: slot == null
             ? const ConsoleStatus(
                 label: 'This plugin is no longer in the chain',
@@ -91,7 +88,6 @@ class _PluginParametersState extends State<PluginParameters> {
 
   Widget _head(BuildContext context, PluginSlot slot) {
     final store = widget.store;
-    final searched = (_params.list?.length ?? 0) > _searchFrom;
     return ConsoleSections(
       children: [
         Padding(
@@ -111,15 +107,13 @@ class _PluginParametersState extends State<PluginParameters> {
                       () => store.setBypass(slot.id, !on),
                     ),
                   ),
-                  ConsoleKey(
-                    label: 'Presets',
-                    expand: true,
-                    onPressed: slot.missing
-                        ? null
-                        : () => showPluginPresets(context, store, slot),
-                    unavailableReason: 'This plugin is not installed.',
-                  ),
-                  if (slot.hasWindow && store.local)
+                  if (!slot.missing)
+                    ConsoleKey(
+                      label: 'Presets',
+                      expand: true,
+                      onPressed: () => showPluginPresets(context, store, slot),
+                    ),
+                  if (slot.mayHaveWindow && store.local)
                     ConsoleKey(
                       label: 'Window',
                       icon: Icons.open_in_new,
@@ -127,14 +121,18 @@ class _PluginParametersState extends State<PluginParameters> {
                       toggle: true,
                       outlined: true,
                       on: slot.windowOpen,
-                      onPressed: () => changePlugins(
-                        context,
-                        () => store.setWindow(slot.id, !slot.windowOpen),
-                      ),
+                      onPressed: !slot.hasWindow
+                          ? null
+                          : () => changePlugins(
+                              context,
+                              () => store.setWindow(slot.id, !slot.windowOpen),
+                            ),
+                      unavailableReason: 'This plugin is not running yet.',
                     ),
                 ],
               ),
-              if (searched)
+              // Also over a short list: the length is not known at first.
+              if (!slot.missing)
                 PluginSearch(
                   label: 'Search parameters',
                   onChanged: (query) => setState(() => _query = query),
@@ -197,7 +195,10 @@ class _PluginParametersState extends State<PluginParameters> {
     }
     return LayoutBuilder(
       builder: (context, box) {
-        final lanes = box.maxWidth < AppDesign.narrowBreakpoint ? 1 : 2;
+        // Large text needs the whole width sooner.
+        final least = MediaQuery.textScalerOf(context)
+            .scale(AppDesign.narrowBreakpoint);
+        final lanes = box.maxWidth < least ? 1 : 2;
         final groups = <String, List<PluginParam>>{};
         for (final param in shown) {
           (groups[param.group] ??= []).add(param);

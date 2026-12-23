@@ -12,6 +12,10 @@ import '../ui/console.dart';
 
 String _slotNumber(int number) => number.toString().padLeft(3, '0');
 
+/// Digits of one width, so that the names after them start at one place.
+TextStyle _numberStyle(Color color) => AppDesign.text(
+    color: color, features: const [FontFeature.tabularFigures()]);
+
 class U4ScenesPage extends StatefulWidget {
   final ScenesStore store;
   final VoidCallback? onOpenSceneFile;
@@ -30,6 +34,7 @@ class U4ScenesPage extends StatefulWidget {
 }
 
 class _U4ScenesPageState extends State<U4ScenesPage> {
+  bool _stepsShown = false;
   bool? _localTab;
 
   Future<void> _confirm({
@@ -52,7 +57,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
       widget.store.online && !widget.store.busy && !widget.store.nativeBusy;
 
   Future<String?> _name(String title, String verb,
-      {String initial = ''}) async {
+      {String initial = '', bool typeOver = false}) async {
     final store = widget.store;
     if (!_ready) return null;
     final captured = store.actionContext;
@@ -60,6 +65,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         title: title,
         fieldLabel: 'Name',
         initialValue: initial,
+        typeOver: typeOver,
         confirmLabel: verb);
     if (!mounted ||
         !identical(store, widget.store) ||
@@ -71,20 +77,33 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     return result.trim();
   }
 
-  Future<void> _capture({bool newShow = false}) async {
+  Future<void> _newShow() async {
     final store = widget.store;
-    final name = await _name(
-        newShow || store.show == null ? 'New show' : 'Capture in ${store.show}',
-        'Capture');
-    if (name == null || !mounted) return;
-    final show = newShow ? name : store.show ?? name;
-    void save() {
-      if (newShow) store.beginShow();
-      store.captureShow(name);
+    if (!_ready) return;
+    final captured = store.actionContext;
+    final made = await showConsoleDialog<({String show, String scene})>(context,
+        builder: (_) => _NewShow(store.shows));
+    if (made == null ||
+        !mounted ||
+        !identical(store, widget.store) ||
+        !store.validateActionContext(captured)) {
+      return;
     }
+    store.captureShow(made.scene, inShow: made.show);
+  }
 
-    // Check a new show's name against existing shows before changing the
-    // selection. Cancelling the dialog must not select another show.
+  Future<void> _capture() async {
+    final store = widget.store;
+    final show = store.show;
+    if (show == null) return _newShow();
+    var number = store.showScenes.length + 1;
+    while (store.showScenes.contains('Scene $number')) {
+      number++;
+    }
+    final name = await _name('Save scene in “$show”', 'Save',
+        initial: 'Scene $number', typeOver: true);
+    if (name == null || !mounted) return;
+    void save() => store.captureShow(name, inShow: show);
     if (store.captureWillOverwrite(name, inShow: show)) {
       await _confirm(
           title: 'Replace scene?',
@@ -137,10 +156,23 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
           action: () => store.deleteEmptyShow(emptyShow, captured));
     } else if (index == -1) {
       if (!canCreate || !store.validateActionContext(captured)) return;
-      await _capture(newShow: true);
+      await _newShow();
     } else if (index >= 0 && index < shows.length) {
       store.selectShow(shows[index], captured);
     }
+  }
+
+  Future<void> _recall(String name, SceneEntryVm? entry) {
+    final store = widget.store;
+    return _confirm(
+        title: recallTitle(entry == null
+            ? sceneTarget(name, store.show)
+            : snapshotTarget(entry.number, name)),
+        body: store.recallNote(entry == null ? store.show : null),
+        label: recallLabel,
+        action: () => entry == null
+            ? store.recallShow(name)
+            : store.recall(entry.number));
   }
 
   Future<void> _actions(BuildContext anchor, String name, Object captured,
@@ -177,8 +209,8 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
       return;
     }
     final target = entry == null
-        ? '“$name” in “${store.show}”'
-        : '${_slotNumber(entry.number)} · $name';
+        ? sceneTarget(name, store.show)
+        : snapshotTarget(entry.number, name);
     switch (choice) {
       case 'inputs':
         await showSelectiveRecall(
@@ -188,13 +220,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
           visible: () => mounted && identical(widget.store, store),
         );
       case 'recall':
-        await _confirm(
-            title: recallTitle(target),
-            body: recallDetail,
-            label: recallLabel,
-            action: () => entry == null
-                ? store.recallShow(name)
-                : store.recall(entry.number));
+        await _recall(name, entry);
       case 'move':
         if (entry != null || !anchor.mounted) return;
         final order = List<String>.unmodifiable(store.showScenes);
@@ -235,31 +261,139 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         action: widget.store.clearAll);
   }
 
+  /// One of the two keys through the open show, with the name of its scene.
+  Widget _step(String label, IconData icon, String end, String? name) {
+    final store = widget.store;
+    final can = name != null && _ready && store.fullRecallUnavailable == null;
+    final p = ConsolePalette.of(context);
+    Widget line(String text, double size, FontWeight weight) => ConsoleFitText(
+        [text],
+        leastSize: AppDesign.microText,
+        style: AppDesign.text(
+            size: size, weight: weight, height: AppDesign.lineHeight));
+    return ConsoleKey(
+        label: '$label ${name ?? end}',
+        height: AppDesign.touchTarget + AppDesign.spaceSm,
+        expand: true,
+        horizontalPadding: AppDesign.spaceSm,
+        foreground: can ? null : p.disabledText,
+        unavailableReason: name == null
+            ? end
+            : store.heldReason ?? store.fullRecallUnavailable,
+        onPressed: can
+            ? () => _confirm(
+                title: recallTitle(sceneTarget(name, store.show)),
+                body: store.recallNote(store.show),
+                label: recallLabel,
+                action: () => store.recallShow(name))
+            : null,
+        glyph: Row(spacing: AppDesign.spaceSm, children: [
+          Icon(icon, size: AppDesign.iconSize),
+          Expanded(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+            line(label, AppDesign.minorText, FontWeight.w500),
+            line(name ?? end, AppDesign.body, FontWeight.w600),
+          ])),
+        ]));
+  }
+
+  /// How long the levels take, where the mixer can do that.
+  List<Widget> get _fade {
+    final store = widget.store;
+    final fade = store.fadeMs;
+    return [
+      if (fade != null && store.showRecall)
+        ConsoleSelectRow<int>(
+            section: false,
+            label: 'Fade',
+            value: fade,
+            options: recallFades,
+            onChanged: _ready ? store.setFade : null),
+    ];
+  }
+
+  Future<void> _protect() async {
+    final store = widget.store;
+    final show = store.protectedShow;
+    if (show == null) return;
+    final strips = store.protectable;
+    final changes = await showConsoleDialog<Map<String, bool>>(context,
+        builder: (_) => _ProtectedStrips(strips));
+    if (changes == null ||
+        changes.isEmpty ||
+        !mounted ||
+        !identical(store, widget.store)) {
+      return;
+    }
+    store.protect(changes, show);
+  }
+
+  /// What recalls from the open show leave as it is.
+  List<Widget> get _protected {
+    final store = widget.store;
+    if (!store.showRecall) return const [];
+    final strips = store.protectable;
+    if (strips.isEmpty) return const [];
+    final count = strips.where((strip) => strip.chosen).length;
+    return [
+      ConsoleNavigationTile(
+          label: count == 0
+              ? 'Protected channels'
+              : 'Protected channels · $count',
+          leading: const Icon(Icons.shield_outlined),
+          onTap: _ready ? _protect : null),
+    ];
+  }
+
+  /// In the place of the first row of an empty list.
+  Widget _none(BuildContext context, String text) => Container(
+      height: ConsoleSectionRow.heightOf(context),
+      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+      alignment: Alignment.centerLeft,
+      child: ConsoleText(text, tone: ConsoleTextTone.muted));
+
   Widget _row(BuildContext context, String name, Object captured,
       {SceneEntryVm? entry, int? position}) {
     final palette = ConsolePalette.of(context);
-    final active = entry?.current == true;
-    return Builder(
+    final active = entry == null
+        ? widget.store.lastScene == name
+        : entry.current;
+    final store = widget.store;
+    // A tap asks to recall it. Everything else is behind the dots.
+    final recalls = store.showLibraryActions &&
+        store.canRecall &&
+        store.fullRecallUnavailable == null;
+    return Ink(
+        height: ConsoleSectionRow.heightOf(context),
+        color: active ? palette.selected : null,
+        child: Row(children: [
+          Expanded(child: Builder(
         builder: (anchor) => Semantics(
           button: _ready,
           enabled: _ready,
+          hint: recalls ? 'Recall' : null,
           child: InkWell(
-            onTap: _ready
-                ? () => _actions(anchor, name, captured, entry: entry)
-                : null,
-            child: Ink(
+            onTap: !_ready
+                ? null
+                : recalls
+                ? () {
+                    if (store.validateActionContext(captured)) {
+                      _recall(name, entry);
+                    }
+                  }
+                : () => _actions(anchor, name, captured, entry: entry),
+            child: Container(
                 height: ConsoleSectionRow.heightOf(context),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
-                color: active ? palette.selected : null,
+                padding: const EdgeInsets.only(left: AppDesign.spaceMd),
                 child: Row(children: [
                   if (entry != null)
                     Text(_slotNumber(entry.number),
-                        style: TextStyle(
-                            color: active ? palette.accent : palette.mutedText))
+                        style: _numberStyle(
+                            active ? palette.accent : palette.mutedText))
                   else if (position != null)
                     Text(position.toString().padLeft(2, '0'),
-                        style: TextStyle(color: palette.mutedText))
+                        style: _numberStyle(
+                            active ? palette.accent : palette.mutedText))
                   else
                     Icon(Icons.layers_outlined,
                         size: AppDesign.iconSize, color: palette.mutedText),
@@ -269,19 +403,30 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppDesign.text(
-                              color: palette.text,
+                              color:
+                                  _ready || !widget.store.showLibraryActions
+                                  ? palette.text
+                                  : palette.disabledText,
                               weight: FontWeight.w500)))),
                   if (active)
                     Icon(Icons.check,
                         color: palette.accent,
-                        semanticLabel: 'Current snapshot',
+                        semanticLabel: entry == null
+                            ? 'Last recalled scene'
+                            : 'Current snapshot',
                         size: AppDesign.iconSize),
-                  if (widget.store.showLibraryActions) ...[
-                    const SizedBox(width: AppDesign.spaceSm),
-                    Icon(Icons.more_horiz,
-                        color: palette.mutedText, size: AppDesign.iconSize),
-                  ],
-                ])))));
+                ])))))),
+          if (store.showLibraryActions)
+            Builder(
+                builder: (anchor) => ConsoleIconButton(
+                    label: 'More for $name',
+                    onPressed: _ready
+                        ? () => _actions(anchor, name, captured, entry: entry)
+                        : null,
+                    child: Icon(Icons.more_horiz, color: palette.mutedText)))
+          else
+            const SizedBox(width: AppDesign.spaceMd),
+        ]));
   }
 
   /// The name of the library, what is chosen in it and what it offers.
@@ -315,28 +460,35 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     final captured = store.actionContext;
     return _list(
       id: ('shows', store.show),
-      count: scenes.length,
-      item: (index) => _row(context, scenes[index], captured,
-          position: ordered ? index + 1 : null),
+      count: math.max(1, scenes.length),
+      item: (index) => scenes.isEmpty
+          ? _none(context, 'No scenes yet. Each keeps the whole mix.')
+          : _row(context, scenes[index], captured,
+                position: ordered ? index + 1 : null),
       header: _head('Shows', named: named, children: [
-        if (shows.isEmpty)
-          const ConsoleText('No shows', tone: ConsoleTextTone.muted)
-        else
-          Builder(
-              builder: (anchor) => ConsoleNavigationTile(
-                  label: store.show ?? 'Choose show',
-                  showChevron: false,
-                  trailing: choose
-                      ? const ConsoleEndIcon(Icons.arrow_drop_down)
-                      : null,
-                  onTap: choose ? () => _chooseShow(anchor) : null)),
+        Builder(
+            builder: (anchor) => ConsoleChoiceRow(
+                label: 'Show',
+                value: store.show ??
+                    (shows.isEmpty ? 'No shows' : 'Choose show'),
+                unavailableReason: shows.isEmpty ? null : store.heldReason,
+                onTap: choose ? () => _chooseShow(anchor) : null)),
+        if (store.showRecall)
+          ConsoleKeys(fill: true, columns: 2, children: [
+            _step('Previous', Icons.skip_previous, 'Start of show',
+                store.previousScene),
+            _step('Next', Icons.skip_next, 'End of show', store.nextScene),
+          ]),
+        ..._fade,
+        ..._protected,
         if (store.showLibraryActions || widget.onOpenSceneFile != null)
-          ConsoleKeys(children: [
+          ConsoleKeys(fill: true, children: [
             if (store.showLibraryActions)
               ConsoleKey(
-                  label: store.show == null ? 'New show' : 'Capture scene',
+                  label: store.show == null ? 'New show' : 'Save scene',
                   icon: Icons.add,
                   expand: true,
+                  unavailableReason: store.heldReason,
                   onPressed: _ready ? () => _capture() : null),
             if (widget.onOpenSceneFile != null)
               ConsoleKey(
@@ -344,6 +496,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                   semanticLabel: 'Open scene or preset',
                   icon: Icons.folder_open_outlined,
                   expand: true,
+                  unavailableReason: store.heldReason,
                   onPressed: store.busy ? null : widget.onOpenSceneFile),
           ]),
       ]),
@@ -361,25 +514,30 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
 
     return _list(
       id: 'snapshots',
-      count: entries.length,
-      item: (index) =>
-          _row(context, entries[index].name, captured, entry: entries[index]),
+      count: math.max(1, entries.length),
+      item: (index) => entries.isEmpty
+          ? _none(context, 'No snapshots yet')
+          : _row(context, entries[index].name, captured,
+                entry: entries[index]),
       header: _head('Local snapshots', named: named, children: [
-        if (entries.isEmpty)
-          const ConsoleText('No snapshots', tone: ConsoleTextTone.muted),
+        // Beside the shows it is there once.
+        if (!named) ..._fade,
         if (store.showLibraryActions)
-          ConsoleKeys(children: [
+          ConsoleKeys(fill: true, children: [
             ConsoleKey(
                 label: 'Save snapshot',
                 icon: Icons.add,
                 expand: true,
+                unavailableReason: store.heldReason,
                 onPressed: _ready ? save : null),
-            if (entries.isNotEmpty)
-              ConsoleKey(
-                  label: 'Delete all',
-                  icon: Icons.delete_outline,
-                  expand: true,
-                  onPressed: _ready ? _clear : null),
+            ConsoleKey(
+                label: 'Delete all',
+                icon: Icons.delete_outline,
+                expand: true,
+                unavailableReason: entries.isEmpty
+                    ? 'No snapshots yet'
+                    : store.heldReason,
+                onPressed: _ready && entries.isNotEmpty ? _clear : null),
           ]),
       ]),
     );
@@ -419,8 +577,12 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
             Expanded(child: _snapshots(context)),
           ]);
         }
-        final snapshots = _localTab ??
-            (widget.store.shows.isEmpty && widget.store.entries.isNotEmpty);
+        // Chosen once there is something in either, and not again when one of
+        // them is read later.
+        if (widget.store.shows.isNotEmpty || widget.store.entries.isNotEmpty) {
+          _localTab ??= widget.store.shows.isEmpty;
+        }
+        final snapshots = _localTab ?? false;
         Widget choice(String name, int count, bool local) => Expanded(
             child: _LibraryChoice(
                 name: name,
@@ -443,15 +605,18 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
   Widget _mixer(BuildContext context) {
     final store = widget.store;
     final passive = store.nativeSnapshots;
+    final steps = snapshotStepShortcut(context, store, widget.onSteps);
+    // Without a link it is not known, so what was there stays.
+    if (store.nativeEndpoint != null) _stepsShown = steps != null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: AppDesign.spaceMd,
       children: [
         NativeLibrarySection(
-            store: store,
-            steps: snapshotStepShortcut(context, store, widget.onSteps)),
+            store: store, steps: steps, showSteps: _stepsShown),
         if (passive.supported &&
             (passive.error != null ||
+                passive.slots.isNotEmpty ||
                 passive.status == NativeSnapshotsStatus.ready))
           _NativeSnapshotsSection(view: passive),
       ],
@@ -494,33 +659,14 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
           child: ListenableBuilder(
               listenable: widget.store,
               builder: (context, _) {
-                final store = widget.store;
-                final status = store.busy
-                    ? null
-                    : store.status?.replaceAll('\n', ' ');
                 return Center(
                   child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 1080),
                       child: Padding(
                           padding: const EdgeInsets.all(AppDesign.spaceMd),
-                          child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Expanded(
-                                      child: ConsoleMoreBelow(
-                                          surface: ConsolePalette.of(context).page,
-                                          child: _page(context))),
-                                  // Below the lists, so nothing above moves
-                                  // when an outcome comes in.
-                                  if (status != null && status.isNotEmpty) ...[
-                                    const SizedBox(height: AppDesign.spaceMd),
-                                    ConsoleSections(children: [
-                                      ConsoleStatusLine(status,
-                                          tone: ConsoleTextTone.normal,
-                                          padding: AppDesign.panelPadding),
-                                    ]),
-                                  ],
-                                ]))));
+                          child: ConsoleMoreBelow(
+                              surface: ConsolePalette.of(context).page,
+                              child: _page(context)))));
               })));
 }
 
@@ -586,10 +732,11 @@ class SceneRecallBar extends StatelessWidget {
         final text = SingleChildScrollView(
             key: ValueKey(notice.text),
             primary: false,
-            padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceSm),
+            padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceXs),
             child: Semantics(
                 liveRegion: true,
-                child: Text(notice.text, style: TextStyle(color: p.text))));
+                child: ConsoleText(notice.text,
+                    role: ConsoleTextRole.smallLabel)));
         Widget action({bool narrow = false}) => notice.pending
             ? ConsoleButton(
                 variant: ConsoleButtonVariant.quiet,
@@ -604,11 +751,8 @@ class SceneRecallBar extends StatelessWidget {
             color: notice.warning
                 ? Color.alphaBlend(p.amber.withValues(alpha: .16), p.panel)
                 : p.panel,
-            child: Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-              Flexible(child: LayoutBuilder(builder: (context, box) {
+            child: Stack(alignment: Alignment.center, children: [
+              LayoutBuilder(builder: (context, box) {
                 // In the sidebar of a phone on its side.
                 if (box.maxWidth < AppDesign.touchTarget * 5) {
                   return Column(children: [
@@ -629,10 +773,139 @@ class SceneRecallBar extends StatelessWidget {
                           child: text)),
                   action(),
                 ]);
-              })),
-              if (notice.pending) const LinearProgressIndicator(minHeight: 2),
+              }),
+              if (notice.pending)
+                const Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: LinearProgressIndicator(minHeight: 2)),
             ]));
       });
+}
+
+/// The name of a new show and of its first scene.
+class _NewShow extends StatefulWidget {
+  final List<String> taken;
+  const _NewShow(this.taken);
+
+  @override
+  State<_NewShow> createState() => _NewShowState();
+}
+
+class _NewShowState extends State<_NewShow> {
+  static const _first = 'Scene 1';
+  final _show = TextEditingController();
+  final _scene = TextEditingController(text: _first);
+  final _sceneFocus = FocusNode();
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _sceneFocus.addListener(_typeOver);
+  }
+
+  @override
+  void dispose() {
+    _show.dispose();
+    _scene.dispose();
+    _sceneFocus.dispose();
+    super.dispose();
+  }
+
+  /// The first letter replaces the name that is there.
+  void _typeOver() {
+    if (!_sceneFocus.hasFocus || _scene.text != _first) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _scene.selection = const TextSelection(
+          baseOffset: 0, extentOffset: _first.length);
+    });
+  }
+
+  void _submit() {
+    final show = _show.text.trim(), scene = _scene.text.trim();
+    final error = show.isEmpty
+        ? 'Enter a name.'
+        : widget.taken.contains(show)
+        ? 'This name is taken.'
+        : null;
+    if (error != null) return setState(() => _error = error);
+    Navigator.pop(
+        context, (show: show, scene: scene.isEmpty ? _first : scene));
+  }
+
+  @override
+  Widget build(BuildContext context) => ConsoleDialog(
+      title: 'New show',
+      content: SizedBox(
+          width: AppDesign.dialogMaxWidth,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+                controller: _show,
+                autofocus: true,
+                decoration: InputDecoration(
+                    labelText: 'Show',
+                    // Keeps the room of the error.
+                    helperText: ' ',
+                    errorText: _error),
+                onChanged: (_) {
+                  if (_error != null) setState(() => _error = null);
+                },
+                onEditingComplete: _submit),
+            TextField(
+                controller: _scene,
+                focusNode: _sceneFocus,
+                decoration: const InputDecoration(labelText: 'First scene'),
+                onEditingComplete: _submit),
+          ])),
+      actions: consoleDialogActions(context,
+          confirmLabel: 'Save', onConfirm: _submit));
+}
+
+/// Every channel and mix, to choose what recalls from a show leave alone.
+class _ProtectedStrips extends StatefulWidget {
+  final List<ProtectedStrip> strips;
+  const _ProtectedStrips(this.strips);
+
+  @override
+  State<_ProtectedStrips> createState() => _ProtectedStripsState();
+}
+
+class _ProtectedStripsState extends State<_ProtectedStrips> {
+  late final _chosen = {
+    for (final strip in widget.strips)
+      if (strip.chosen) ...strip.keys,
+  };
+
+  /// The chosen ones first. Nothing moves while it is open.
+  late final _rows = [
+    for (final chosen in const [true, false])
+      for (final strip in widget.strips)
+        if (strip.chosen == chosen) strip,
+  ];
+
+  @override
+  Widget build(BuildContext context) => ConsoleDialog(
+      title: 'Not changed by a recall',
+      content: ConsoleSections(children: [
+        for (final strip in _rows)
+          ConsoleCheckRow(
+              label: strip.label,
+              checked: _chosen.contains(strip.keys.first),
+              onTap: () => setState(() =>
+                  _chosen.contains(strip.keys.first)
+                      ? _chosen.removeAll(strip.keys)
+                      : _chosen.addAll(strip.keys))),
+      ]),
+      actions: consoleDialogActions(context,
+          confirmLabel: 'Save',
+          onConfirm: () => Navigator.pop(context, {
+                for (final strip in widget.strips)
+                  if (_chosen.contains(strip.keys.first) != strip.chosen)
+                    for (final key in strip.keys) key: !strip.chosen,
+              })));
 }
 
 class _ScenePositionPicker extends StatefulWidget {
@@ -672,7 +945,7 @@ class _ScenePositionPickerState extends State<_ScenePositionPicker> {
                 padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
                 child: Row(children: [
                   Text((index + 1).toString().padLeft(2, '0'),
-                      style: TextStyle(color: palette.mutedText)),
+                      style: _numberStyle(palette.mutedText)),
                   const SizedBox(width: AppDesign.spaceMd),
                   Expanded(
                       child: ConsoleShrink(child: Text(label,
@@ -729,11 +1002,14 @@ class _NativeSnapshotsSection extends StatelessWidget {
           ? 'Unavailable in simulator'
           : 'Snapshot reports unsupported',
       NativeSnapshotsStatus.unavailable => 'Unavailable while disconnected',
-      NativeSnapshotsStatus.loading => 'Loading mixer snapshots…',
+      NativeSnapshotsStatus.loading =>
+        view.slots.isEmpty ? 'Loading mixer snapshots…' : null,
       NativeSnapshotsStatus.ready =>
         view.complete ? null : 'Observed slots (partial)',
     };
-    final ready = view.status == NativeSnapshotsStatus.ready;
+    // The list that was read stays while it is read again.
+    final ready = view.status == NativeSnapshotsStatus.ready ||
+        view.slots.isNotEmpty;
     final current = view.current;
     Widget line(String text) => Padding(
         padding: const EdgeInsets.symmetric(

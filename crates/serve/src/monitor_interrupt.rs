@@ -6,11 +6,14 @@ use super::{Arc, Message, VecDeque, WebSocket};
 use axum::extract::ws::Utf8Bytes;
 use futures::{
     future::BoxFuture,
-    stream::{FuturesUnordered, SplitStream},
+    stream::{FuturesUnordered, SplitStream, TakeUntil},
     StreamExt,
 };
 use openfader_engine::{parse_cmd, Cmd, Engine};
 use std::{collections::HashSet, time::Instant};
+
+/// What the client sends, for as long as somebody can answer.
+pub(super) type Incoming = TakeUntil<SplitStream<WebSocket>, tokio::sync::oneshot::Receiver<()>>;
 
 const MAX_WAITING: usize = 32;
 // Moves of one control take one place, so this many never wait in practice.
@@ -29,7 +32,7 @@ pub(super) enum Gone {
 }
 
 pub(super) struct Inbox {
-    rx: SplitStream<WebSocket>,
+    rx: Incoming,
     engine: Arc<Engine>,
     writer: String,
     waiting: VecDeque<Waiting>,
@@ -120,8 +123,22 @@ fn stops(active: &Cmd, text: &str) -> bool {
     }
 }
 
+/// A mute must not wait for a recall that fades.
+fn silences(active: &Cmd, text: &str) -> bool {
+    matches!(active, Cmd::LocalLibraryRecall(_))
+        && text.contains("mute")
+        && matches!(
+            parse_cmd(text),
+            Ok(Cmd::Mute { muted: true, .. }
+                | Cmd::MainMute { muted: true }
+                | Cmd::BusMute { muted: true, .. }
+                | Cmd::SubgroupMute { muted: true, .. }
+                | Cmd::MuteGroup { muted: true, .. })
+        )
+}
+
 impl Inbox {
-    pub(super) fn new(rx: SplitStream<WebSocket>, engine: Arc<Engine>, writer: String) -> Self {
+    pub(super) fn new(rx: Incoming, engine: Arc<Engine>, writer: String) -> Self {
         Self {
             rx,
             engine,
@@ -231,6 +248,26 @@ impl Inbox {
         control
     }
 
+    /// Run a switch beside the command that is in flight. What waits for the
+    /// same control is older.
+    fn go_ahead(&mut self, text: Utf8Bytes) {
+        let Waiting {
+            text,
+            received,
+            control,
+            ..
+        } = Waiting::new(text);
+        let Some(control) = control else { return };
+        self.waiting
+            .retain(|frame| frame.control.as_ref() != Some(&control));
+        let (engine, writer) = (self.engine.clone(), self.writer.clone());
+        self.controls.insert(control.clone());
+        self.moving.push(Box::pin(async move {
+            engine.handle_json_made(&writer, &text, received).await;
+            control
+        }));
+    }
+
     /// Run a command and note when the next ones come in, so that a move
     /// does not count as new after it had to wait.
     async fn run(
@@ -280,18 +317,22 @@ impl Inbox {
         // This operation and its stop may both have queued behind a write.
         let mut stop = self.waiting.iter().position(|frame| stops(&active, &frame.text));
         let mut connected = self.open();
-        let mut remaining = MAX_WAITING.saturating_sub(self.waiting.len());
-        while connected && stop.is_none() && remaining > 0 && bytes < MAX_BYTES {
-            remaining -= 1;
+        // Moves of one control take one place, so a long recall goes on while
+        // somebody moves a fader.
+        while connected && stop.is_none() && self.waiting.len() < MAX_WAITING && bytes < MAX_BYTES {
             tokio::select! {
                 biased;
                 frame = self.rx.next() => match frame {
                     Some(Ok(Message::Text(frame))) => {
+                        if silences(&active, &frame) {
+                            self.go_ahead(frame);
+                            continue;
+                        }
                         if stops(&active, &frame) {
                             stop = Some(self.waiting.len());
                         }
-                        bytes += frame.len();
-                        self.waiting.push_back(Waiting::new(frame));
+                        self.keep(frame);
+                        bytes = self.waiting.iter().map(|frame| frame.text.len()).sum();
                     }
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
                         self.gone.send_replace(Gone::Lost);
@@ -300,6 +341,9 @@ impl Inbox {
                     }
                     Some(Ok(_)) => {}
                 },
+                Some(control) = self.moving.next(), if !self.moving.is_empty() => {
+                    self.controls.remove(&control);
+                }
                 () = &mut work => return true,
             }
         }

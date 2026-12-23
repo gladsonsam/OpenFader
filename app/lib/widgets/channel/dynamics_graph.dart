@@ -119,10 +119,10 @@ class U4DynGraph extends StatefulWidget {
 
 class _U4DynGraphState extends State<U4DynGraph> {
   final Map<int, Offset> _pointers = {};
-  double _threshold = 0;
+  double _threshold = 0, _start = 0;
 
   void _down(PointerDownEvent event) {
-    if (_pointers.isEmpty) _threshold = widget.dyn.thr;
+    if (_pointers.isEmpty) _threshold = _start = widget.dyn.thr;
     _pointers[event.pointer] = event.localPosition;
   }
 
@@ -139,6 +139,12 @@ class _U4DynGraphState extends State<U4DynGraph> {
     }
   }
 
+  void _cancel(PointerCancelEvent event) {
+    if (_pointers.isEmpty) return;
+    _pointers.clear();
+    if (_threshold != _start) widget.onThreshold(_start);
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, constraints) {
@@ -148,7 +154,7 @@ class _U4DynGraphState extends State<U4DynGraph> {
         onDown: _down,
         onMove: (event) => _move(event, size),
         onUp: (event) => _pointers.remove(event.pointer),
-        onCancel: (_) => _pointers.clear(),
+        onCancel: _cancel,
         child: ColoredBox(
           color: ConsolePalette.of(context).displayGround,
           child: CustomPaint(

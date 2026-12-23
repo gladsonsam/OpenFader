@@ -1,5 +1,7 @@
 //! Model-specific FX parameter metadata from a WING Compact 3.0.5 schema.
 //! See schema/README.md for provenance and the upstream Apache-2.0 license.
+mod words;
+
 use crate::mapping::{Mapping, WireKind};
 use openfader_core::ParamValue;
 use rosc::OscType;

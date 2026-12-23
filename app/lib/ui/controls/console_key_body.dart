@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
+import 'package:flutter/services.dart' show KeyDownEvent;
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
 import '../motion.dart';
+import 'console_focus.dart';
 import 'console_key.dart';
 
 /// The body of a rubber key that is shown many times on a page. It looks and
@@ -46,13 +47,6 @@ class ConsoleKeyBody extends StatefulWidget {
 }
 
 class _ConsoleKeyBodyState extends State<ConsoleKeyBody> {
-  static final _keys = {
-    LogicalKeyboardKey.enter,
-    LogicalKeyboardKey.numpadEnter,
-    LogicalKeyboardKey.space,
-    LogicalKeyboardKey.select,
-    LogicalKeyboardKey.gameButtonA,
-  };
   bool _pressed = false;
 
   bool get _enabled => widget.onPressed != null || widget.onLongPress != null;
@@ -79,12 +73,15 @@ class _ConsoleKeyBodyState extends State<ConsoleKeyBody> {
   }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent ||
-        !_keys.contains(event.logicalKey) ||
-        widget.onPressed == null) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (widget.onLongPress != null && ConsoleFocus.holds(event)) {
+      if (!ConsoleFocus.bringBack(node)) _hold();
+      return KeyEventResult.handled;
+    }
+    if (widget.onPressed == null || !ConsoleFocus.taps(event)) {
       return KeyEventResult.ignored;
     }
-    _tap();
+    if (!ConsoleFocus.bringBack(node)) _tap();
     return KeyEventResult.handled;
   }
 

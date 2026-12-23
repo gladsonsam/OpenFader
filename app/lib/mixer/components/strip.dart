@@ -11,8 +11,7 @@ import '../../ui/console.dart';
 import '../../state/app_store.dart' show StripParts;
 import '../controller.dart';
 import '../../screens/channel.dart' show ChannelTab;
-import '../geometry.dart';
-import '../design.dart' show MixerStripMetrics, mixerBox, mixerType;
+import '../design.dart' show mixerBox, mixerType;
 import '../strip_layout.dart';
 import 'custom_button.dart';
 import 'fader.dart';
@@ -23,20 +22,28 @@ import 'nameplate.dart';
 import 'pan.dart';
 import 'processing.dart';
 import 'strip_parts.dart';
+import 'strip_plan.dart';
 import 'toggle.dart';
 
-/// The rows that no strip of the page has anything in. They are left out on
-/// all of them, so what is left lines up.
+/// The rows that no strip of the page has anything in now, as in a mix without
+/// pan. The part beside them takes their height, so the fader and Mute stay
+/// where they are. Rows in [absent] are nowhere on this mixer and left out.
 class StripRows extends InheritedWidget {
-  final Set<StripElement> empty;
-  const StripRows({super.key, required this.empty, required super.child});
+  final Set<StripElement> empty, absent;
+  const StripRows({
+    super.key,
+    required this.empty,
+    required this.absent,
+    required super.child,
+  });
 
-  static Set<StripElement>? of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<StripRows>()?.empty;
+  static StripRows? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<StripRows>();
 
   @override
   bool updateShouldNotify(StripRows oldWidget) =>
-      !setEquals(empty, oldWidget.empty);
+      !setEquals(empty, oldWidget.empty) ||
+      !setEquals(absent, oldWidget.absent);
 }
 
 /// Stands in for a saved channel this mixer has no input for. It keeps the
@@ -119,6 +126,9 @@ class MixerStrip extends StatefulWidget {
   final VoidCallback onOpen;
   final String? Function(ChannelTab)? onOpenProcessing;
   final ValueChanged<BuildContext>? onOpenAt;
+
+  /// Leads to the names of all channels, where they can be changed.
+  final VoidCallback? onAllNames;
   final int? identityChannel;
   final ValueChanged<MixerReadoutControl>? onControlFocus;
   final bool compact;
@@ -146,6 +156,7 @@ class MixerStrip extends StatefulWidget {
     required this.onOpen,
     this.onOpenProcessing,
     this.onOpenAt,
+    this.onAllNames,
     this.identityChannel,
   });
   @override
@@ -177,23 +188,35 @@ class _MixerStripState extends State<MixerStrip> {
     final page = StripRows.of(context);
     return ValueListenableBuilder<int>(
       valueListenable: controller.store.controlReadyNote(channel.channel ?? -1),
-      builder: (context, ready, _) => _buildStrip(
-        ready,
-        page ??
-            // Until the mixer says what it has, all may be there.
-            (controller.store.engine.capsReady
-                ? controller.emptyRows(
-                    [channel],
-                    personal: widget.personalMixValid != null,
-                  )
-                : const {}),
-      ),
+      builder: (context, ready, _) {
+        // Until the mixer says what it has, all may be there.
+        final known = controller.store.engine.capsReady;
+        final personal = widget.personalMixValid != null;
+        final empty =
+            page?.empty ??
+            (known
+                ? controller.emptyRows([channel], personal: personal)
+                : const <StripElement>{});
+        return _buildStrip(
+          ready,
+          empty,
+          page?.absent ??
+              (personal
+                  ? empty
+                  : known
+                  ? controller.absentRows
+                  : const {}),
+        );
+      },
     );
   }
 
-  Widget _buildStrip(int ready, Set<StripElement> empty) => LayoutBuilder(
+  Widget _buildStrip(
+    int ready,
+    Set<StripElement> empty,
+    Set<StripElement> absent,
+  ) => LayoutBuilder(
     builder: (context, box) {
-      final g = MixerGeometry(phone: compact, height: box.maxHeight);
       final personal = widget.personalMixValid != null;
       final kind = controller.stripKind(channel);
       final saved = personal
@@ -214,396 +237,77 @@ class _MixerStripState extends State<MixerStrip> {
               showNumber: false,
             )
           : saved;
-      // On a phone on its side the height goes to the fader: no icon, and one
-      // row for Mute, with Solo in it only where that was chosen.
-      final short = box.maxHeight < AppDesign.shortHeight;
-      final layout = short
-          ? chosen
-                .copyWith(showArtwork: false)
-                .withVisibility(
-                  StripElement.solo,
-                  (chosen.soloSideways || widget.alone) &&
-                      chosen.shows(StripElement.solo),
-                )
-          : chosen;
+      StripPlan plan(StripLayout layout, StripNameSize most) => StripPlan(
+        layout,
+        box,
+        absent: absent,
+        sendsOf: controller.stripSends,
+        compact: compact,
+        alone: widget.alone,
+        editing: widget.edit != null,
+        most: most,
+      );
+      // All types of strip have the fader at the same height, also where their
+      // layouts show other rows.
+      final layouts = personal
+          ? [chosen]
+          : {
+              chosen,
+              for (final other in StripKind.values)
+                controller.stripLayout(other),
+            }.toList();
+      final plans = StripPlan.all(layouts, plan: plan);
+      final own = plans.first;
+      double most(double Function(StripPlan) of) =>
+          plans.map(of).reduce(math.max);
+      final above = most((plan) => plan.above);
+      final below = most((plan) => plan.below);
+      final StripPlan(
+        :layout,
+        :visible,
+        :heights,
+        :previews,
+        :sends,
+        :paired,
+        :muteOnly,
+        :roomy,
+        :minimumFaderHeight,
+        :identityHeight,
+        :nameHeight,
+        :nameFontSize,
+        :panHeight,
+        :panOverhang,
+        :panReach,
+        :meterLane,
+        :faces,
+        :limits,
+      ) = own;
+      const barHeight = StripPlan.barHeight;
       final ch = channel;
-      final shortSurface = box.maxHeight < 800;
-      final gap = shortSurface ? AppDesign.spaceXs : AppDesign.spaceSm;
-      final previews = {...layout.previews};
-      final chosenSends = controller.stripSends(layout);
-      var sends = chosenSends;
-      final fullRackHeight = (g.rackH * (3 / layout.faderWeight).clamp(.6, 1.5))
-          .clamp(
-            MixerProcessingRack.fullMinHeight +
-                (layout.showGainValue ? AppDesign.spaceMd : 0),
-            AppDesign.controlHeight * 5,
-          );
-      final heights = <StripElement, double>{
-        StripElement.processing:
-            previews.length == StripLayout.fullPreview.length
-            ? fullRackHeight
-            : MixerProcessingRack.minimumHeight(previews),
-        StripElement.source: AppDesign.touchTarget,
-        StripElement.automix: AppDesign.touchTarget,
-        StripElement.sends: AppDesign.touchTarget * sends.length,
-        StripElement.groups: AppDesign.touchTarget,
-        StripElement.buttons: AppDesign.touchTarget,
-        StripElement.pan: AppDesign.touchTarget,
-        StripElement.mute: AppDesign.touchTarget,
-        StripElement.solo: AppDesign.touchTarget,
-        StripElement.nameplate: AppDesign.space2xl + AppDesign.spaceXl,
-      };
-      final visible = [
-        for (final row in layout.visibleOrder)
-          if (!empty.contains(row)) row,
-      ];
-      if (sends.isEmpty) visible.remove(StripElement.sends);
-      // The cap needs room at both ends of the rail. Keep a usable well
-      // while still allowing the compact dynamics rack at short heights.
-      // Rows someone added may take more of the travel than the usual ones.
-      final added = visible.any((row) => row.optional);
-      final paired =
-          short &&
-          !widget.alone &&
-          visible.contains(StripElement.mute) &&
-          visible.contains(StripElement.solo);
-      if (paired) heights[StripElement.solo] = 0;
-      // Halves of a narrow strip are too small to hit the right one. Mute
-      // takes the row, and Solo is in the channel.
-      // Follows [visible], which loses rows below where the height is short.
-      bool joins(StripElement row) => _joinedRows(visible).contains(row);
-      double keyHeight(StripElement row, double alone) =>
-          joins(row) ? AppDesign.sectionKeyHeight : alone;
-      heights[StripElement.mute] = keyHeight(
-        StripElement.mute,
-        AppDesign.touchTarget,
-      );
-      if (!paired) {
-        heights[StripElement.solo] = keyHeight(
-          StripElement.solo,
-          AppDesign.touchTarget,
-        );
-      }
-      double half() =>
-          box.maxWidth / 2 +
-          (joins(StripElement.mute)
-              ? AppDesign.spaceXs
-              : AppDesign.spaceXs / 2);
-      final muteOnly =
-          paired && half() - 2 * AppDesign.spaceXs < AppDesign.space2xl;
-      var minimumFaderHeight = math.max(
-        200.0,
-        added
-            ? box.maxHeight * .3
-            : short
-            ? box.maxHeight * .5 + AppDesign.touchTarget + AppDesign.spaceLg
-            : box.maxHeight * .45,
-      );
-      double fixedHeight() =>
-          visible.fold<double>(0, (sum, el) => sum + (heights[el] ?? 0));
-      // Pan and the keys already have clear space inside their touch
-      // rows. Only add a gap between rows whose paint fills the box.
-      bool hasPaintInset(StripElement element) =>
-          !joins(element) &&
-          (element == StripElement.pan ||
-              element == StripElement.mute ||
-              element == StripElement.solo);
-      double gapBefore(int index) {
-        if (hasPaintInset(visible[index])) return 0;
-        if (index > 0 && joins(visible[index]) && joins(visible[index - 1])) {
-          return 0;
-        }
-        if (index == 0) return AppDesign.spaceXs;
-        return hasPaintInset(visible[index - 1]) ? 0 : gap;
-      }
-
-      // Per-channel colour bar above the first row.
-      const barHeight = AppDesign.spaceSm;
-      double rowSpacing() {
-        final last = visible.last;
-        final bottom =
-            barHeight +
-            (last == StripElement.nameplate || hasPaintInset(last)
-                ? 0.0
-                : AppDesign.spaceSm);
-        return visible.indexed.fold<double>(
-          bottom,
-          (sum, row) => sum + gapBefore(row.$1),
-        );
-      }
-
-      bool faderNeedsSpace([double reserved = 0]) =>
-          box.maxHeight - fixedHeight() - rowSpacing() - reserved <
-          minimumFaderHeight;
-      if (visible.contains(StripElement.processing)) {
-        // Remove only previews the operator actually enabled. Never
-        // substitute an unrequested EQ when a dynamics-only strip shrinks.
-        for (final part in [
-          StripPreview.gain,
-          StripPreview.gate,
-          StripPreview.comp,
-        ]) {
-          if (!faderNeedsSpace() || previews.length == 1) break;
-          if (previews.remove(part)) {
-            heights[StripElement.processing] =
-                MixerProcessingRack.minimumHeight(previews);
-          }
-        }
-        if (faderNeedsSpace()) visible.remove(StripElement.processing);
-      }
-      for (final row in [
-        StripElement.groups,
-        StripElement.source,
-        StripElement.automix,
-        StripElement.buttons,
-      ]) {
-        if (faderNeedsSpace()) visible.remove(row);
-      }
-      while (visible.contains(StripElement.sends) && faderNeedsSpace()) {
-        sends = sends.sublist(0, sends.length - 1);
-        heights[StripElement.sends] = AppDesign.touchTarget * sends.length;
-        if (sends.isEmpty) visible.remove(StripElement.sends);
-      }
-      // Pan is secondary to level control on the shortest surfaces; it is
-      // still accessible by opening the channel. Mute and Solo stay at hand.
-      if (faderNeedsSpace()) {
-        visible.remove(StripElement.pan);
-      }
-      if (widget.edit != null) {
+      final edit = widget.edit;
+      if (edit != null) {
         controller.edit.report(kind, {
-          for (final row in layout.visibleOrder)
-            if (!empty.contains(row) &&
-                (!visible.contains(row) ||
-                    muteOnly && row == StripElement.solo))
-              row,
-          if (sends.length < chosenSends.length) StripElement.sends,
+          for (final row in own.noRoom)
+            if (!empty.contains(row)) row,
+          if (sends.length < controller.stripSends(layout).length)
+            StripElement.sends,
           if (layout.shows(StripElement.processing) &&
-              !empty.contains(StripElement.processing))
+              !absent.contains(StripElement.processing))
             for (final preview in layout.previews)
               if (!visible.contains(StripElement.processing) ||
                   !previews.contains(preview))
                 preview,
         });
       }
-      if (paired) {
-        visible.remove(StripElement.solo);
-        heights.remove(StripElement.solo);
-      }
-      // On a landscape phone, keep the name and the cap in the same
-      // viewport after previews and pan have yielded their space.
-      if (faderNeedsSpace()) {
-        minimumFaderHeight = math.max(
-          AppDesign.touchTarget * 2,
-          box.maxHeight - fixedHeight() - rowSpacing(),
-        );
-      }
-      const roomyNameReserve = AppDesign.space2xl + AppDesign.spaceSm;
-      const roomyNameHeight = MixerStripMetrics.nameBandHeight;
-      const roomyIdentityHeight = AppDesign.touchTarget;
-      const largerIdentityHeight = AppDesign.controlHeight + AppDesign.spaceXs;
-      const largerNameReserve = AppDesign.controlHeight;
-      const largerNameHeight = MixerStripMetrics.nameBandHeight;
-      const extraToggleHeight = AppDesign.controlHeight - AppDesign.touchTarget;
-      final extraHeight =
-          roomyIdentityHeight -
-          AppDesign.space2xl +
-          roomyNameReserve -
-          AppDesign.spaceXl +
-          [StripElement.mute, StripElement.solo]
-                  .where((row) => visible.contains(row) && !joins(row))
-                  .length *
-              extraToggleHeight;
-      final roomy =
-          // A width may not move the rows of a short strip.
-          (short || box.maxWidth >= AppDesign.touchTarget * 2) &&
-          !faderNeedsSpace(extraHeight);
-      final largerIdentity =
-          roomy &&
-          !faderNeedsSpace(
-            extraHeight +
-                largerIdentityHeight -
-                roomyIdentityHeight +
-                largerNameReserve -
-                roomyNameReserve,
-          );
-      final (baseIdentityHeight, tapeHeight, nameFontSize) = largerIdentity
-          ? (largerIdentityHeight, largerNameHeight, AppDesign.controlLabel)
-          : roomy
-          ? (roomyIdentityHeight, roomyNameHeight, AppDesign.controlLabel)
-          : (AppDesign.space2xl, AppDesign.spaceXl, AppDesign.body);
-      var identityHeight = baseIdentityHeight;
-      var nameHeight = tapeHeight;
-      if (roomy) {
-        heights[StripElement.nameplate] = identityHeight + nameHeight;
-        for (final row in const [StripElement.mute, StripElement.solo]) {
-          heights[row] = keyHeight(row, AppDesign.controlHeight);
-        }
-      }
-      final toggleHeight = roomy
-          ? AppDesign.actionLargeHeight
-          : AppDesign.touchTarget - AppDesign.spaceSm;
-      final panIndex = visible.indexOf(StripElement.pan);
-      final meterLane = previews.contains(StripPreview.comp)
-          ? ChannelTab.comp
-          : previews.contains(StripPreview.gate)
-          ? ChannelTab.gate
-          : null;
-      // Extend Pan's drag area into the meter lane above it. A tap in
-      // that lane still opens processing. EQ and the toggles stay separate.
-      final sharesMeterLane =
-          panIndex > 0 &&
-          visible[panIndex - 1] == StripElement.processing &&
-          meterLane != null;
-      const extraPanHeight = AppDesign.space2xl - AppDesign.spaceXl;
-      final tallerPan =
-          roomy &&
-          panIndex >= 0 &&
-          !faderNeedsSpace(sharesMeterLane ? extraPanHeight : 0);
-      var panHeight = tallerPan ? AppDesign.space2xl : AppDesign.spaceXl;
-      final panOverhang = sharesMeterLane
-          ? AppDesign.touchTarget - AppDesign.spaceXl - AppDesign.spaceXs
-          : 0.0;
-      // Mute takes taps in the last of the pan row, so pan starts higher.
-      final panReach =
-          panOverhang > 0 &&
-              joins(StripElement.mute) &&
-              visible.indexOf(StripElement.mute) == panIndex + 1
-          ? panOverhang + AppDesign.spaceXs
-          : panOverhang;
-      if (panOverhang > 0) {
-        heights[StripElement.pan] =
-            AppDesign.touchTarget -
-            panOverhang +
-            (tallerPan ? extraPanHeight : 0);
-      }
-      // Rebalance the actual available height, including on strips that
-      // hide processing. Preserve every target and reserve minimum fader
-      // travel before proportionally fitting any requested growth.
-      final faces = {
-        StripElement.mute: toggleHeight,
-        StripElement.solo: toggleHeight,
-      };
-      if (!layout.showArtwork) {
-        identityHeight = layout.showNumber ? AppDesign.spaceXl : 0;
-        nameHeight = math.max(
-          tapeHeight,
-          AppDesign.touchTarget - identityHeight,
-        );
-        heights[StripElement.nameplate] = identityHeight + nameHeight;
-      }
-      final edit = widget.edit;
-      final limits =
-          <StripElement, ({double least, double automatic, double most})>{};
-      if (layout.sizes.isNotEmpty || edit != null) {
-        final minIdentity = layout.showArtwork
-            ? AppDesign.spaceXl
-            : layout.showNumber
-            ? AppDesign.spaceLg
-            : 0.0;
-        final minName = math.max(
-          AppDesign.touchTarget,
-          minIdentity + AppDesign.spaceXl,
-        );
-        final minimum = {
-          StripElement.nameplate: minName,
-          // Pan reaches into the last part, so its share comes on top.
-          StripElement.processing: math.min(
-            MixerProcessingRack.minimumHeight(previews),
-            AppDesign.touchTarget + panOverhang,
-          ),
-          StripElement.pan: AppDesign.touchTarget - panOverhang,
-          for (final row in const [StripElement.mute, StripElement.solo])
-            row: keyHeight(row, AppDesign.touchTarget),
-          StripElement.source: AppDesign.touchTarget,
-          StripElement.automix: AppDesign.touchTarget,
-          StripElement.sends: AppDesign.touchTarget * sends.length,
-          StripElement.groups: AppDesign.touchTarget,
-          StripElement.buttons: AppDesign.touchTarget,
-        };
-        final maximum = {
-          StripElement.nameplate:
-              AppDesign.controlHeight * (layout.showArtwork ? 3 : 2),
-          StripElement.processing:
-              AppDesign.controlHeight * (previews.length + 2),
-          StripElement.pan: AppDesign.settingsRowHeight - panOverhang,
-          StripElement.mute: AppDesign.settingsRowHeight,
-          StripElement.solo: AppDesign.settingsRowHeight,
-          StripElement.source: AppDesign.settingsRowHeight,
-          StripElement.automix: AppDesign.settingsRowHeight,
-          StripElement.sends: AppDesign.settingsRowHeight * sends.length,
-          StripElement.groups: AppDesign.touchTarget * 2,
-          StripElement.buttons: AppDesign.settingsRowHeight,
-        };
-        for (final MapEntry(key: el, value: height) in heights.entries) {
-          limits[el] = (
-            least: math.min(height, minimum[el]!),
-            automatic: height,
-            most: math.max(height, maximum[el]!),
-          );
-        }
-        double adjust(StripElement el, double current, double lo, double hi) {
-          final amount =
-              (layout.adjustment(el) - layout.adjustment(StripElement.fader))
-                  .clamp(-1.0, 1.0);
-          return current + ((amount < 0 ? lo : hi) - current) * amount.abs();
-        }
-
-        final growth = <StripElement, double>{};
-        for (final el in visible.where(heights.containsKey)) {
-          final base = heights[el]!;
-          final requested = adjust(el, base, minimum[el]!, maximum[el]!);
-          heights[el] = math.min(base, requested);
-          if (requested > base) growth[el] = requested - base;
-        }
-        final available = math.max(
-          0.0,
-          box.maxHeight - fixedHeight() - rowSpacing() - minimumFaderHeight,
-        );
-        final total = growth.values.fold<double>(0, (a, b) => a + b);
-        if (total > 0) {
-          final scale = math.min(1.0, available / total);
-          for (final entry in growth.entries) {
-            heights[entry.key] = heights[entry.key]! + entry.value * scale;
-          }
-        }
-        final nameRoom = heights[StripElement.nameplate]!;
-        final delta = nameRoom - nameHeight - identityHeight;
-        final iconShare = layout.showArtwork ? .6 : 0.0;
-        identityHeight = (identityHeight + delta * iconShare).clamp(
-          minIdentity,
-          nameRoom - AppDesign.spaceXl,
-        );
-        nameHeight = nameRoom - identityHeight;
-        for (final el in faces.keys.toList()) {
-          faces[el] = math.min(
-            (heights[el] ?? heights[StripElement.mute]!) - AppDesign.spaceSm,
-            adjust(
-              el,
-              toggleHeight,
-              AppDesign.actionDenseHeight,
-              AppDesign.settingsRowHeight - AppDesign.spaceSm,
-            ),
-          );
-        }
-        panHeight = math.min(
-          heights[StripElement.pan]! - AppDesign.spaceXs,
-          adjust(
-            StripElement.pan,
-            panHeight,
-            AppDesign.spaceLg,
-            AppDesign.controlHeight,
-          ),
-        );
-      }
-      final fixed = fixedHeight();
-      final spacing = rowSpacing();
-      final contentHeight = math.max(
+      final contentHeight = [
         box.maxHeight,
-        fixed + spacing + minimumFaderHeight,
-      );
+        most((plan) => plan.least),
+        barHeight + above + below + AppDesign.touchTarget * 2,
+      ].reduce(math.max);
       final joined = {
-        ..._joinedRows(visible),
-        if (paired && joins(StripElement.mute)) StripElement.solo,
+        ...joinedStripRows(visible),
+        if (paired && joinedStripRows(visible).contains(StripElement.mute))
+          StripElement.solo,
       };
       final isMaster = ch.master;
       final chIndex = ch.channel;
@@ -612,26 +316,34 @@ class _MixerStripState extends State<MixerStrip> {
       bool has(StripElement row) =>
           controller.stripHas(ch, row, personal: personal);
       final hasSolo = has(StripElement.solo);
-      // The main strip has fewer rows than the channels beside it. What it
-      // lacks above the fader makes its processing taller and what it lacks
-      // below makes its name plate taller, so Mute and the scale stay in line.
+      final half = StripPlan.half(
+        box.maxWidth,
+        joined: joined.contains(StripElement.mute),
+      );
+      // The main strip has fewer rows than the channels beside it, and a mix
+      // can be without some. What is missing above the fader makes the
+      // processing taller and what is missing below makes the name plate
+      // taller, so Mute and the scale stay in line.
       final spare = <StripElement, double>{};
       final gaps = <StripElement>{};
       final left = {
-        if (isMaster)
-          for (final row in visible)
-            if (!has(row) &&
-                !(paired && row == StripElement.mute && hasSolo))
-              row,
+        for (final row in visible)
+          if ((isMaster ? !has(row) : empty.contains(row)) &&
+              !(paired && row == StripElement.mute && hasSolo))
+            row,
       };
+      final fader = visible.indexOf(StripElement.fader);
+      final rack = visible.indexOf(StripElement.processing);
       if (left.isNotEmpty) {
-        final fader = visible.indexOf(StripElement.fader);
-        final rack = visible.indexOf(StripElement.processing);
         final plate = visible.indexOf(StripElement.nameplate);
         for (final (index, row) in visible.indexed) {
           if (!left.contains(row)) continue;
           bool open(int from, int to) =>
-              visible.sublist(from, to).every(left.contains);
+              visible
+                  .sublist(from, to)
+                  // Rows that no strip has now move the others beside them.
+                  .every((other) => left.contains(other)) ||
+              empty.contains(row);
           bool next(int to) =>
               to >= 0 &&
               (index > to ? open(to + 1, index) : open(index, to));
@@ -650,17 +362,31 @@ class _MixerStripState extends State<MixerStrip> {
           }
         }
       }
+      // Another type of strip can have more above or under the fader.
+      final start = above - own.above, end = below - own.below;
+      final stretches =
+          rack >= 0 &&
+          rack < fader &&
+          !left.contains(StripElement.processing);
+      if (stretches) {
+        spare[StripElement.processing] =
+            (spare[StripElement.processing] ?? 0) + start;
+      }
+      if (visible.last == StripElement.nameplate) {
+        spare[StripElement.nameplate] =
+            (spare[StripElement.nameplate] ?? 0) + end;
+      }
       final positions = <StripElement, Rect>{};
-      var y = barHeight;
+      var y = barHeight + (stretches ? 0 : start);
       for (final (index, element) in visible.indexed) {
-        y += gapBefore(index);
+        y += own.gaps[index];
         if (left.contains(element)) {
           if (gaps.contains(element)) y += heights[element] ?? 0;
           continue;
         }
         final height =
             (element == StripElement.fader
-                ? contentHeight - fixed - spacing
+                ? contentHeight - barHeight - above - below
                 : heights[element] ?? 0) +
             (spare[element] ?? 0);
         final row = Rect.fromLTWH(0, y, box.maxWidth, height);
@@ -669,12 +395,12 @@ class _MixerStripState extends State<MixerStrip> {
           // Each half has an inset of its own; one gap between them is enough.
           positions[element] = alone
               ? row
-              : Rect.fromLTWH(0, y, half(), height);
+              : Rect.fromLTWH(0, y, half, height);
           if (!alone) {
             positions[StripElement.solo] = Rect.fromLTWH(
-              row.width - half(),
+              row.width - half,
               y,
-              half(),
+              half,
               height,
             );
           }
@@ -771,9 +497,9 @@ class _MixerStripState extends State<MixerStrip> {
       // Centre the artwork between the painted key edge and the tape.
       // Half of the key’s unused height is below its painted face.
       final nameIndex = visible.indexOf(StripElement.nameplate);
-      final above = nameIndex > 0 ? visible[nameIndex - 1] : null;
-      final artworkLift = faces.containsKey(above) && !joined.contains(above)
-          ? ((heights[above]! - faces[above]!) / 4).clamp(
+      final over = nameIndex > 0 ? visible[nameIndex - 1] : null;
+      final artworkLift = faces.containsKey(over) && !joined.contains(over)
+          ? ((heights[over]! - faces[over]!) / 4).clamp(
               0.0,
               AppDesign.spaceXs,
             )
@@ -797,7 +523,7 @@ class _MixerStripState extends State<MixerStrip> {
             StripElement.processing,
             IgnorePointer(
               ignoring: personal,
-              child: ExcludeSemantics(
+              child: ExcludeFocus(excluding: personal, child: ExcludeSemantics(
                 excluding: personal,
                 child: MixerProcessingCell(
                   channel: ch,
@@ -808,7 +534,7 @@ class _MixerStripState extends State<MixerStrip> {
                   roomy: roomy,
                   onOpen: _openProcessing,
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -1154,6 +880,7 @@ class _MixerStripState extends State<MixerStrip> {
           onChoose: widget.alone
               ? null
               : () => controller.choice.start(channel.key),
+          onAllNames: widget.onAllNames,
           muteLock: (
             locked: () => controller.muteLocked(channel),
             toggle: () => controller.setMuteLocked(
@@ -1170,17 +897,6 @@ class _MixerStripState extends State<MixerStrip> {
       }
     };
   }
-}
-
-/// The rows that share the panel of the fader: all up to the name.
-Set<StripElement> _joinedRows(List<StripElement> rows) {
-  final fader = rows.indexOf(StripElement.fader);
-  bool key(StripElement row) => row != StripElement.nameplate;
-  return {
-    ...rows.take(fader).toList().reversed.takeWhile(key),
-    StripElement.fader,
-    ...rows.skip(fader + 1).takeWhile(key),
-  };
 }
 
 extension on Rect {

@@ -173,26 +173,33 @@ class _PopoverLayout extends SingleChildLayoutDelegate {
       size.width - insets.right - AppDesign.spaceSm,
       size.height - insets.bottom - AppDesign.spaceSm);
 
+  /// The height on the side of the control with more room.
+  double _beside(Rect area) => math.max(
+      math.min(anchor.top, area.bottom) - AppDesign.spaceSm - area.top,
+      area.bottom - math.max(anchor.bottom, area.top) - AppDesign.spaceSm)
+      .clamp(0.0, area.height);
+
+  /// Opened from a whole page and not from a control: nothing to stand beside.
+  bool _filled(Rect area) => _beside(area) < AppDesign.touchTarget;
+
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
     final area = _available(constraints.biggest);
-    final above =
-        (math.min(anchor.top, area.bottom) - AppDesign.spaceSm - area.top)
-            .clamp(0.0, area.height);
-    final below =
-        (area.bottom - math.max(anchor.bottom, area.top) - AppDesign.spaceSm)
-            .clamp(0.0, area.height);
     final popupWidth = math.min(width, area.width);
     return BoxConstraints(
         minWidth: popupWidth,
         maxWidth: popupWidth,
-        maxHeight:
-            math.max(math.max(above, below), math.min(room, area.height)));
+        maxHeight: _filled(area)
+            ? area.height
+            : math.max(_beside(area), math.min(room, area.height)));
   }
 
   @override
   Offset getPositionForChild(Size size, Size childSize) {
     final area = _available(size);
+    if (_filled(area)) {
+      return area.center - childSize.center(Offset.zero);
+    }
     // The side with more room. A control near the
     // top opens downwards instead of over the toolbar.
     final above = anchor.top - insets.top >=

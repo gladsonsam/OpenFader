@@ -15,6 +15,7 @@ use rosc::OscType;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, Weak},
+    time::Instant,
 };
 
 struct Group {
@@ -57,7 +58,12 @@ struct Known {
     /// Counts sessions, so a guard from an earlier one never matches.
     generation: u64,
     revision: u64,
-    routes: HashMap<String, (String, u64)>,
+    routes: HashMap<String, Route>,
+}
+struct Route {
+    source: String,
+    revision: u64,
+    asked: Instant,
 }
 impl Known {
     fn follow(&mut self, session: &Arc<OscSession>) {
@@ -67,18 +73,33 @@ impl Known {
             self.routes.clear();
         }
     }
-    fn learn(&mut self, id: String, source: String) -> RouteState {
-        let revision = match self.routes.get(&id) {
-            Some((known, revision)) if *known == source => *revision,
+    /// Take a source that was asked for at `begun`. What was asked for later
+    /// is newer and stays.
+    fn learn(&mut self, id: String, source: String, begun: Instant) -> RouteState {
+        let known = self.routes.get(&id);
+        if let Some(known) = known.filter(|known| known.asked > begun) {
+            return self.state(known);
+        }
+        let revision = match known {
+            Some(known) if known.source == source => known.revision,
             _ => {
                 self.revision += 1;
                 self.revision
             }
         };
-        self.routes.insert(id, (source.clone(), revision));
-        RouteState {
+        let route = Route {
             source,
             revision,
+            asked: begun,
+        };
+        let state = self.state(&route);
+        self.routes.insert(id, route);
+        state
+    }
+    fn state(&self, route: &Route) -> RouteState {
+        RouteState {
+            source: route.source.clone(),
+            revision: route.revision,
             generation: self.generation,
         }
     }
@@ -157,23 +178,18 @@ impl WingDriver {
         let session = self.session()?;
         let mut known = self.outputs.0.lock().unwrap();
         known.follow(&session);
-        let (source, revision) = known
-            .routes
-            .get(id)
-            .with_context(|| format!("WING: {id} is not read yet"))?;
-        Ok(RouteState {
-            source: source.clone(),
-            revision: *revision,
-            generation: known.generation,
-        })
+        let route = known.routes.get(id);
+        let route = route.with_context(|| format!("WING: {id} is not read yet"))?;
+        Ok(known.state(route))
     }
 
-    /// Take the sources of a whole group from its node text.
+    /// Take the sources of a whole group from its node text, asked for at `begun`.
     pub(crate) fn learn_outputs(
         &self,
         session: &Arc<OscSession>,
         part: usize,
         settings: &std::collections::BTreeMap<String, &str>,
+        begun: Instant,
     ) -> bool {
         let Some(group) = GROUPS.get(part) else {
             return false;
@@ -185,7 +201,7 @@ impl WingDriver {
         for n in 1..=count {
             let of = |leaf: &str| settings.get(&format!("{n}/{leaf}"));
             if let (Some(source), Some(index)) = (of("grp"), of("in")) {
-                known.learn(id(group, n), source_label(source, index));
+                known.learn(id(group, n), source_label(source, index), begun);
             } else {
                 all = false;
             }
@@ -224,6 +240,7 @@ impl WingDriver {
         };
         let source = leaf("grp", WireKind::Text(16));
         let index = leaf("in", WireKind::Int(1, 64));
+        let begun = Instant::now();
         let (source, index) = futures::try_join!(self.read(&source), self.read(&index))?;
         self.ensure_current(&session)?;
         let (ParamValue::Text(source), ParamValue::Float(index)) = (source, index) else {
@@ -231,7 +248,8 @@ impl WingDriver {
         };
         let mut known = self.outputs.0.lock().unwrap();
         known.follow(&session);
-        Ok(known.learn(id.into(), source_label(&source, &(index as u8).to_string())))
+        let source = source_label(&source, &(index as u8).to_string());
+        Ok(known.learn(id.into(), source, begun))
     }
 
     pub async fn set_output_route(

@@ -54,10 +54,7 @@ class LayerStepEditor extends StatelessWidget {
             width: AppDesign.touchTarget * 3,
             icon: valid ? _icon(step) : null,
             horizontalPadding: AppDesign.spaceSm,
-            trailing: const Icon(
-              Icons.arrow_drop_down,
-              size: AppDesign.iconSize,
-            ),
+            trailing: const ConsoleSelectArrow(),
             unavailableReason: 'Not available',
             onPressed: choices.isEmpty
                 ? null

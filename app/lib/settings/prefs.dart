@@ -22,6 +22,7 @@ import '../mixer/layout_setups.dart';
 import '../mixer/start_layout.dart';
 import '../mixer/mixer_layers.dart';
 import '../mixer/mixer_setup.dart';
+import 'beside.dart';
 import 'channel_icons.dart';
 import 'mixer_scopes.dart';
 
@@ -608,6 +609,44 @@ class PrefsService extends ChangeNotifier {
   Future<void> _saveSetups(String scope, List<LayoutSetup> setups) =>
       _set('${MixerScopes.setupsKey}.$scope', _setupsText(scope, setups));
 
+  /// All setups of [scope], each with the layout it has now.
+  List<LayoutSetup> fullLayoutSetups(String scope) => [
+    for (final setup in LayoutSetup.decodeAll(
+      _setupsText(scope, layoutSetups(scope)),
+    ))
+      if (setup.file != null) setup,
+  ];
+
+  /// Adds setups of a backup beside the present ones. The one in use stays,
+  /// and one that is here already is left out.
+  Future<void> addLayouts(String scope, List<LayoutSetup> added) async {
+    String content(LayoutSetup setup) => _content(setup.file!.setup);
+    final own = fullLayoutSetups(scope);
+    final names = {
+      for (final setup in layoutSetups(scope)) setup.name.toLowerCase(),
+    };
+    final next = <LayoutSetup>[];
+    for (final setup in added) {
+      final same = content(setup);
+      if ([...own, ...next].any(
+        (other) => other.name.startsWith(setup.name) && content(other) == same,
+      )) {
+        continue;
+      }
+      final name = freeName(
+        setup.name,
+        (name) => names.contains(name.toLowerCase()),
+        max: 36,
+      );
+      names.add(name.toLowerCase());
+      next.add(
+        LayoutSetup('${MixerLayer.newId()}_${next.length}', name, setup.file),
+      );
+    }
+    if (next.isEmpty) return;
+    await _saveSetups(scope, [...layoutSetups(scope), ...next]);
+  }
+
   /// A copy of the present layout, in use from now on.
   Future<void> addLayoutSetup(String scope, String name) async {
     final id = MixerLayer.newId();
@@ -869,6 +908,10 @@ class PrefsService extends ChangeNotifier {
     _applyWakeLock();
   }
 
+  /// How long the levels take on a recall, in ms.
+  int get recallFade => _prefs?.getInt('openfader.recallFade') ?? 400;
+  Future<void> setRecallFade(int ms) => _set('openfader.recallFade', ms);
+
   bool get followSelection =>
       _prefs?.getBool('openfader.followSelection') ?? false;
   Future<void> setMeterRate(int v) => _set('openfader.meterRate', v);
@@ -926,6 +969,7 @@ class PrefsService extends ChangeNotifier {
       'openfader.selectOnFaderTouch',
       'openfader.followLastSolo',
       'openfader.followSelection',
+      'openfader.recallFade',
       'openfader.nameTap',
       'openfader.nameDoubleTap',
       'openfader.nameHold',

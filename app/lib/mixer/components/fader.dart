@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
@@ -141,6 +142,7 @@ class _MixerFaderState extends State<MixerFader> {
   Offset? _origin;
   Duration? _downAt;
   Offset? _lastPosition;
+  double _start = 0;
   double _travel = 1;
   bool _moved = false;
 
@@ -225,7 +227,7 @@ class _MixerFaderState extends State<MixerFader> {
       _downAt = event.timeStamp;
       _lastPosition = event.position;
       _travel = travel;
-      _drag.value = position;
+      _drag.value = _start = position;
       _moved = false;
       _strayed = false;
     });
@@ -256,26 +258,32 @@ class _MixerFaderState extends State<MixerFader> {
   void _move(PointerMoveEvent event) {
     if (event.pointer != _pointer || _origin == null) return;
     final displacement = event.position - _origin!;
-    final delta = event.position - (_lastPosition ?? event.position);
     final fine = _fine;
+    if (fine == null && !_moved && !_strayed) {
+      // A resting finger drifts a little. That is still a tap or a hold.
+      final distance = displacement.distance;
+      final slop = event.kind == PointerDeviceKind.mouse
+          ? AppDesign.spaceXs
+          : AppDesign.spaceSm;
+      if (distance <= slop) return;
+      _fineTimer?.cancel();
+      _fineTimer = null;
+      _strayed = true;
+      // The cap follows from here on, without a leap over that drift.
+      _lastPosition = _origin! + displacement * (slop / distance);
+    }
+    final delta = event.position - (_lastPosition ?? event.position);
     if (fine != null) {
       _lastPosition = event.position;
       if (fine(-delta.dy / _travel) == null) setState(_endHold);
       return;
     }
-    // Before a hold is recognised, small drift neither moves nor cancels it.
-    if (_fineTimer != null && displacement.distance <= kTouchSlop && !_moved) {
-      return;
-    }
     _lastPosition = event.position;
-    _fineTimer?.cancel();
-    _fineTimer = null;
-    _strayed |= displacement.distance > kDoubleTapTouchSlop / 3;
     // A finger that leaves sideways was not meant for the level. It moves the
     // level only once it goes up or down further than it went aside.
     if (!_moved && displacement.dx.abs() > displacement.dy.abs()) return;
     if (!_moved && widget.nativeTrack != null) setState(() => _steps = false);
-    _moved |= displacement.distance > kDoubleTapTouchSlop / 3;
+    _moved = true;
     // Clamp each movement, so reversing at an end stop responds immediately
     // rather than requiring the finger to undo an off-track overshoot.
     final next = (_drag.value - delta.dy / _travel).clamp(0.0, 1.0);
@@ -319,6 +327,17 @@ class _MixerFaderState extends State<MixerFader> {
     if (event.pointer != _pointer) return;
     _lastTapUp = null;
     _lastTapPosition = null;
+    // Taken by the system right away, as for a swipe from the edge of the
+    // screen: the level goes back. A longer ride keeps what is heard.
+    final early =
+        _downAt != null && event.timeStamp - _downAt! < ConsoleDragArea.taken;
+    if (early && widget.nativeTrack == null) {
+      _pendingPosition = null;
+      // The lowest place stands for more than one level.
+      if ((_moved || _fine != null) && _start > 0) {
+        _positionWriter?.call(_start);
+      }
+    }
     _flushPosition();
     setState(_endHold);
     widget.onTouchEnd?.call(false);
@@ -403,7 +422,7 @@ class _MixerFaderState extends State<MixerFader> {
       // Keep both step targets off the cap, including in a short tile.
       final stackSteps = math.max(above, below) >= AppDesign.touchTarget * 2;
       final splitSteps = math.min(above, below) >= AppDesign.touchTarget;
-      final track = Semantics(
+      final track = ConsoleFocus(axis: Axis.vertical, onTap: level.isFinite && native == null ? widget.onSelect : null, onStep: !level.isFinite ? null : (up) { if (adjacent(up) == null) return; if (HardwareKeyboard.instance.isShiftPressed && fineEnabled && native == null) { _nudge(up); } else { adjust(up); } }, child: Semantics(
         label: widget.shared
             ? '${ch.name}, linked level ${ch.number}'
             : '${ch.name} ${widget.noun}',
@@ -546,6 +565,7 @@ class _MixerFaderState extends State<MixerFader> {
                             : !canUnity
                             ? '$label, unity reset requires an unmuted level within 12 dB of 0'
                             : '$label, double-tap for unity',
+                        excludeFromSemantics: true,
                         triggerMode: TooltipTriggerMode.manual,
                         child: RawGestureDetector(
                           gestures: {
@@ -666,7 +686,7 @@ class _MixerFaderState extends State<MixerFader> {
             ),
           ),
         ),
-      );
+      ),);
       if (native == null) return track;
       return TapRegion(
         enabled: _steps,
@@ -726,7 +746,7 @@ class MixerFaderCell extends StatelessWidget {
           children: [
             ExcludeSemantics(
               excluding: !enabled,
-              child: IgnorePointer(
+              child: ExcludeFocus(excluding: !enabled, child: IgnorePointer(
                 ignoring: !enabled,
                 child: Opacity(
                   opacity: enabled
@@ -805,7 +825,7 @@ class MixerFaderCell extends StatelessWidget {
                     ),
                   ),
                 ),
-              ),
+              )),
             ),
             if (!enabled)
               GestureDetector(

@@ -493,6 +493,90 @@ fn enum_choices(values: &'static [&'static str]) -> Vec<ParamChoice> {
         .collect()
 }
 
+/// The same choices with the name of each in full words.
+fn enum_words(values: &'static [&'static str]) -> Vec<ParamChoice> {
+    values
+        .iter()
+        .enumerate()
+        .map(|(i, label)| ParamChoice {
+            value: i as f32,
+            label: position_words(label),
+        })
+        .collect()
+}
+
+/// Full words for a short name in the protocol.
+pub(crate) fn position_words(label: &'static str) -> &'static str {
+    match label {
+        "EXP2" => "Expander 2:1",
+        "EXP3" => "Expander 3:1",
+        "EXP4" => "Expander 4:1",
+        "GATE" => "Gate",
+        "DUCK" => "Ducker",
+        "LC6" => "Low cut 6 dB/oct",
+        "LC12" => "Low cut 12 dB/oct",
+        "HC6" => "High cut 6 dB/oct",
+        "HC12" => "High cut 12 dB/oct",
+        "1.0" => "Band 1.0",
+        "2.0" => "Band 2.0",
+        "3.0" => "Band 3.0",
+        "5.0" => "Band 5.0",
+        "10.0" => "Band 10.0",
+        "LCut" => "Low cut",
+        "LShv" => "Low shelf",
+        "PEQ" => "Bell",
+        "VEQ" => "Vintage bell",
+        "HShv" => "High shelf",
+        "HCut" => "High cut",
+        "BU6" => "Butterworth 6 dB/oct",
+        "BU12" => "Butterworth 12 dB/oct",
+        "BS12" => "Bessel 12 dB/oct",
+        "LR12" => "Linkwitz-Riley 12 dB/oct",
+        "BU18" => "Butterworth 18 dB/oct",
+        "BU24" => "Butterworth 24 dB/oct",
+        "BS24" => "Bessel 24 dB/oct",
+        "LR24" => "Linkwitz-Riley 24 dB/oct",
+        "IN/LC" => "Input",
+        "IN/LC+M" => "Input + mute",
+        "<-EQ" => "Pre EQ",
+        "<-EQ+M" => "Pre EQ + mute",
+        "EQ->" => "Post EQ",
+        "EQ->+M" => "Post EQ + mute",
+        "PRE" => "Pre fader",
+        "PRE+M" => "Pre fader + mute",
+        "POST" => "Post fader",
+        "GRP" => "Subgroup",
+        other => other,
+    }
+}
+
+/// A source of the key signal in full words.
+fn key_source_words(index: i32) -> anyhow::Result<String> {
+    Ok(match index {
+        0 => "Off".to_string(),
+        1..=32 => format!("Input {index}"),
+        41..=48 => {
+            let side = if index % 2 == 1 { "L" } else { "R" };
+            format!("FX {} {side}", (index - 41) / 2 + 1)
+        }
+        49..=64 => format!("Bus {}", index - 48),
+        _ => addrs::keysrc_label(index)?,
+    })
+}
+
+/// An insert in full words.
+fn insert_words(index: i32) -> anyhow::Result<String> {
+    Ok(match index {
+        0 => "Off".to_string(),
+        1..=16 => {
+            let side = if index % 2 == 1 { "L" } else { "R" };
+            format!("FX {} {side}", (index - 1) / 2 + 1)
+        }
+        17..=22 => format!("Aux {}", index - 16),
+        _ => addrs::insert_label(index)?,
+    })
+}
+
 pub fn presentations() -> &'static [ParamPresentation] {
     static ROWS: OnceLock<Vec<ParamPresentation>> = OnceLock::new();
     ROWS.get_or_init(|| {
@@ -512,16 +596,7 @@ pub fn presentations() -> &'static [ParamPresentation] {
         static KNEE: OnceLock<Vec<ParamChoice>> = OnceLock::new();
         let mut rows = vec![
             ParamPresentation {
-                choices: GATE.get_or_init(|| {
-                    addrs::GATE_MODES
-                        .iter()
-                        .enumerate()
-                        .map(|(i, label)| ParamChoice {
-                            value: i as f32,
-                            label,
-                        })
-                        .collect()
-                }),
+                choices: GATE.get_or_init(|| enum_words(addrs::GATE_MODES)),
                 ..row("gate_mode")
             },
             ParamPresentation {
@@ -550,15 +625,15 @@ pub fn presentations() -> &'static [ParamPresentation] {
                 ..row("comp_ratio")
             },
             ParamPresentation {
-                choices: KEYFILT.get_or_init(|| enum_choices(addrs::KEY_FILTER_TYPES)),
+                choices: KEYFILT.get_or_init(|| enum_words(addrs::KEY_FILTER_TYPES)),
                 ..row("gate_filter_type")
             },
             ParamPresentation {
-                choices: KEYFILT.get_or_init(|| enum_choices(addrs::KEY_FILTER_TYPES)),
+                choices: KEYFILT.get_or_init(|| enum_words(addrs::KEY_FILTER_TYPES)),
                 ..row("comp_filter_type")
             },
             ParamPresentation {
-                choices: SENDTAP.get_or_init(|| enum_choices(addrs::SEND_TYPES)),
+                choices: SENDTAP.get_or_init(|| enum_words(addrs::SEND_TYPES)),
                 ..row("send1_tap")
             },
             ParamPresentation {
@@ -571,7 +646,7 @@ pub fn presentations() -> &'static [ParamPresentation] {
             },
             ParamPresentation {
                 choices: AMIX.get_or_init(|| {
-                    ["OFF", "X", "Y"]
+                    ["Off", "X", "Y"]
                         .iter()
                         .enumerate()
                         .map(|(i, label)| ParamChoice {
@@ -583,7 +658,7 @@ pub fn presentations() -> &'static [ParamPresentation] {
                 ..row("automix_group")
             },
             ParamPresentation {
-                choices: INSPOS.get_or_init(|| enum_choices(&["PRE", "POST"])),
+                choices: INSPOS.get_or_init(|| enum_words(&["PRE", "POST"])),
                 ..row("x32:insert_pos")
             },
         ];
@@ -602,7 +677,7 @@ pub fn presentations() -> &'static [ParamPresentation] {
                         .map(|index| ParamChoice {
                             value: index as f32,
                             label: Box::leak(
-                                addrs::keysrc_label(index)
+                                key_source_words(index)
                                     .expect("documented key-source index")
                                     .into_boxed_str(),
                             ),
@@ -618,7 +693,7 @@ pub fn presentations() -> &'static [ParamPresentation] {
                     .map(|index| ParamChoice {
                         value: index as f32,
                         label: Box::leak(
-                            addrs::insert_label(index)
+                            insert_words(index)
                                 .expect("documented insert index")
                                 .into_boxed_str(),
                         ),
@@ -638,7 +713,7 @@ pub fn presentations() -> &'static [ParamPresentation] {
                     id: "x32:eq_type_count",
                     value: 6.,
                 }),
-                choices: EQ4.get_or_init(|| enum_choices(addrs::EQ_TYPES_4BAND)),
+                choices: EQ4.get_or_init(|| enum_words(addrs::EQ_TYPES_4BAND)),
                 ..row(id)
             });
             rows.push(ParamPresentation {
@@ -646,7 +721,7 @@ pub fn presentations() -> &'static [ParamPresentation] {
                     id: "x32:eq_type_count",
                     value: 14.,
                 }),
-                choices: EQ6.get_or_init(|| enum_choices(addrs::EQ_TYPES_6BAND)),
+                choices: EQ6.get_or_init(|| enum_words(addrs::EQ_TYPES_6BAND)),
                 ..row(id)
             });
         }
@@ -663,13 +738,13 @@ pub fn presentations() -> &'static [ParamPresentation] {
             "send15_tap",
         ] {
             rows.push(ParamPresentation {
-                choices: SENDTAP.get_or_init(|| enum_choices(addrs::SEND_TYPES)),
+                choices: SENDTAP.get_or_init(|| enum_words(addrs::SEND_TYPES)),
                 ..row(id)
             });
         }
         for id in ["send17_tap", "send19_tap", "send21_tap"] {
             rows.push(ParamPresentation {
-                choices: MTXTAP.get_or_init(|| enum_choices(addrs::MATRIX_SEND_TYPES)),
+                choices: MTXTAP.get_or_init(|| enum_words(addrs::MATRIX_SEND_TYPES)),
                 ..row(id)
             });
         }

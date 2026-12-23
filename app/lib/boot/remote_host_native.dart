@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier;
 
 import '../core/remote_access.dart' show remoteClientCode;
+import '../core/wifi_net.dart';
 import '../engine_protocol.dart';
 import 'host_transport.dart';
 
@@ -49,10 +50,25 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   String name = '';
   String? _token;
   WebSocket? _socket;
+
+  /// What [_socket] runs over. Only this one can be ended at once.
+  SecureSocket? _wire;
   Future<void>? _connecting;
   bool _disposed = false;
 
-  static HttpClient _client(Uri endpoint, String fingerprint) {
+  /// The host is in this network, also when the phone prefers mobile data
+  /// because that network has no Internet.
+  static Future<void> _route(Uri endpoint) async {
+    if (InternetAddress.tryParse(endpoint.host) != null) {
+      await WifiNet.prepareConnection(endpoint.host);
+    }
+  }
+
+  static HttpClient _client(
+    Uri endpoint,
+    String fingerprint, [
+    void Function(SecureSocket socket)? secured,
+  ]) {
     final context = SecurityContext(withTrustedRoots: false);
     final client = HttpClient();
     client.findProxy = (_) => 'DIRECT';
@@ -79,6 +95,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
           socket.destroy();
           throw const HandshakeException('Remote certificate pin mismatch');
         }
+        secured?.call(socket);
         return socket;
       });
       return ConnectionTask.fromSocket<Socket>(future, () {
@@ -132,6 +149,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   static Future<RemoteServer> inspect(String address,
       {String? trustedFingerprint}) async {
     final endpoint = parseAddress(address);
+    await _route(endpoint);
     // This socket only learns the server identity; it sends no application data.
     final socket = await SecureSocket.connect(endpoint.host, endpoint.port,
         context: SecurityContext(withTrustedRoots: false),
@@ -183,6 +201,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     Object? failure;
     for (final endpoint in endpoints) {
       try {
+        await _route(endpoint);
         final result = await _request(
           endpoint,
           fingerprint,
@@ -315,11 +334,17 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   }
 
   Future<void> _connect() =>
-      _connecting ??= _open().whenComplete(() => _connecting = null);
+      _connecting ??= openPaced(_open).whenComplete(() => _connecting = null);
   Future<void> _open() async {
     final token = _credential;
     if (_socket != null) return;
-    final client = _client(endpoint, _fingerprint);
+    await _route(endpoint);
+    SecureSocket? wire;
+    final client = _client(
+      endpoint,
+      _fingerprint,
+      (socket) => wire = socket,
+    );
     try {
       final socket = await WebSocket.connect(
               endpoint.replace(scheme: 'ws', path: '/ws').toString(),
@@ -332,6 +357,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       }
       resetMailbox();
       _socket = socket;
+      _wire = wire;
       socket.listen((data) {
         if (identical(_socket, socket)) receiveHostData(data, socket.add);
       }, onDone: () {
@@ -357,6 +383,34 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     }
   }
 
+  /// Ends a dead connection without a last word. What still waits in it is
+  /// thrown away, so that no edit from before arrives when the network is back.
+  void _drop() {
+    final wire = _wire;
+    _socket = null;
+    _wire = null;
+    if (wire == null) return;
+    try {
+      final linux = Platform.isAndroid || Platform.isLinux;
+      if (linux || Platform.isIOS || Platform.isMacOS) {
+        // SO_LINGER, on, for no time.
+        wire.setRawOption(
+          RawSocketOption(
+            RawSocketOption.levelSocket,
+            linux ? 13 : 0x80,
+            Uint8List.sublistView(Int32List.fromList([1, 0])),
+          ),
+        );
+      }
+    } catch (_) {
+      // It ends the usual way.
+    }
+    wire.destroy();
+  }
+
+  /// The app shows again, or the network is another one.
+  void wake() => askHost(_socket?.add);
+
   @override
   Future<String> boot() async {
     await _connect();
@@ -375,6 +429,8 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
 
   @override
   Future<List<Object>> poll(String clientId, int cap) async {
+    if (_socket case final socket? when hostGone(socket.add)) _drop();
+    tellHostLoss(open: _socket != null);
     await _connect();
     return drainHostFrames(cap);
   }

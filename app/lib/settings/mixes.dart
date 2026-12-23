@@ -12,6 +12,9 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../core/file_dialog.dart';
+import 'beside.dart';
+
 /// Dismissing the platform share sheet is not a successful export.
 class MixExportCancelled implements Exception {}
 
@@ -113,8 +116,8 @@ class LocalMixStore extends ChangeNotifier {
 
   Future<String?> importMix() async {
     _requireLocalFiles();
-    final picked = await FilePicker.pickFiles(
-        type: FileType.custom, allowedExtensions: ['json']);
+    final picked = await openDialog(() => FilePicker.pickFiles(
+        type: FileType.custom, allowedExtensions: ['json']));
     final file = picked.firstOrNull;
     if (file == null) return 'cancelled';
     final bytes = await file.readAsBytes();
@@ -153,10 +156,28 @@ class LocalMixStore extends ChangeNotifier {
     if (!await file.exists()) {
       throw FileSystemException('The mix file is missing.', file.path);
     }
-    await _shareFile(file, '${mix.name}.json');
+    await exportFile('Save mix', '${sanitize(mix.name)}.json',
+        await file.readAsBytes());
   }
 
-  Future<void> _shareFile(File file, String subject) async {
+  /// A phone hands the file to its share sheet, a computer asks where to save
+  /// it. Throws [MixExportCancelled] when the person closed that.
+  static Future<void> exportFile(
+      String title, String name, Uint8List bytes) async {
+    if (Platform.isAndroid || Platform.isIOS) {
+      final file = File('${Directory.systemTemp.path}/$name');
+      await file.writeAsBytes(bytes);
+      return shareFile(file, name);
+    }
+    final path = await saveDialog(() => FilePicker.saveFile(
+        dialogTitle: title,
+        fileName: name,
+        mimeType: 'application/json',
+        bytes: bytes));
+    if (path == null) throw MixExportCancelled();
+  }
+
+  static Future<void> shareFile(File file, String subject) async {
     // iPad requires a nonempty popover anchor in the presenting window.
     final view = PlatformDispatcher.instance.views.first;
     final size = view.physicalSize / view.devicePixelRatio;
@@ -223,59 +244,44 @@ class LocalMixStore extends ChangeNotifier {
     await file.writeAsString(jsonEncode(await _backupPayload()));
   }
 
-  Future<String?> exportBackup() async {
-    final payload = await _backupPayload();
-    final tmp = Directory.systemTemp;
-    final file = File('${tmp.path}/open-fader-backup.json');
-    await file.writeAsString(jsonEncode(payload));
-    await _shareFile(file, 'open-fader-backup.json');
-    return null;
-  }
+  /// The mixes as a backup holds them.
+  Future<List<Map<String, dynamic>>> backupMixes() async =>
+      (await _backupPayload())['mixes'] as List<Map<String, dynamic>>;
 
-  /// Returns the imported count as a string, or an error string.
-  Future<String> importBackup() async {
-    _requireLocalFiles();
-    final picked = await FilePicker.pickFiles(
-        type: FileType.custom, allowedExtensions: ['json']);
-    final file = picked.firstOrNull;
-    if (file == null) return 'cancelled';
-    final bytes = await file.readAsBytes();
-    if (bytes.lengthInBytes > 5 * 1024 * 1024) {
-      return 'File is larger than 5 MB.';
-    }
-    dynamic decoded;
-    try {
-      decoded = jsonDecode(utf8.decode(bytes));
-    } catch (_) {
-      return 'Not valid JSON.';
-    }
-    if (decoded is! Map<String, dynamic> ||
-        decoded['mixes'] is! List ||
-        (decoded['mixes'] as List).length > 500) {
-      return 'Choose a backup JSON file with mixes.';
-    }
-    final incoming = decoded['mixes'] as List;
-    if (incoming.any((m) => validateMix(m).mix == null)) {
-      return 'Choose a backup with a valid mixes list.';
-    }
-    var count = 0;
+  /// Adds mixes of a backup beside the present ones. One that is here already
+  /// is left out.
+  Future<void> addMixes(List<Map<String, dynamic>> added) async {
+    String content(Map<String, dynamic> mix) => jsonEncode({
+          ...mix,
+          'name': null,
+          'createdAt': null,
+        });
+    String nameOf(Map<String, dynamic> mix) => '${mix['name']}'.trim();
+    final own = await backupMixes();
     final dir = await _dir();
-    for (final m in incoming) {
-      final name = sanitize('${(m as Map)['name']}');
+    for (final mix in added) {
+      if (own.any((other) =>
+          nameOf(other).startsWith(nameOf(mix)) &&
+          content(other) == content(mix))) {
+        continue;
+      }
+      final names = {for (final other in own) nameOf(other).toLowerCase()};
+      final next = {
+        ...mix,
+        'name': freeName(
+            nameOf(mix), (name) => names.contains(name.toLowerCase()),
+            max: 160),
+        'createdAt': DateTime.now().toIso8601String(),
+      };
+      final name = sanitize('${next['name']}');
       var target = File('${dir.path}/$name.json');
-      var n = 1;
-      while (await target.exists()) {
-        n++;
+      for (var n = 2; await target.exists(); n++) {
         target = File('${dir.path}/$name $n.json');
       }
-      await target.writeAsString(jsonEncode({
-        ...m as Map<String, dynamic>,
-        'createdAt': DateTime.now().toIso8601String(),
-      }));
-      count++;
+      await target.writeAsString(jsonEncode(next));
+      own.add(next);
     }
     await refresh();
-    return '$count';
   }
 
   /// Bytes used by mixes plus backup, counted from real files.

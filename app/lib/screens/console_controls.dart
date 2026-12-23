@@ -19,10 +19,17 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
     widget.store.open('/');
   }
 
+  bool _sent(ConsoleControlItem item) =>
+      widget.store.sent.containsKey(item.path);
+
+  /// As it was chosen, while the mixer has not answered.
+  Object? _shown(ConsoleControlItem item) =>
+      _sent(item) ? widget.store.sent[item.path] : item.value;
+
   String _value(ConsoleControlItem item) {
-    if (!item.valueKnown || item.value == null) return '–';
-    if (item.kind == ConsoleControlKind.bitset && item.value is int) {
-      final value = item.value! as int;
+    final value = _shown(item);
+    if (!item.valueKnown || value == null) return '–';
+    if (item.kind == ConsoleControlKind.bitset && value is int) {
       final labels = item.choices
           .where(
             (choice) =>
@@ -38,12 +45,11 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
     }
     if (item.kind == ConsoleControlKind.enumeration) {
       for (final choice in item.choices) {
-        if (choice.value == item.value) return choice.label;
+        if (choice.value == value) return choice.label;
       }
       return '–';
     }
-    if (item.value is bool) return item.value == true ? 'On' : 'Off';
-    final value = item.value;
+    if (value is bool) return value ? 'On' : 'Off';
     var display = '$value';
     if (value is num && value.isFinite) {
       display = value == value.roundToDouble()
@@ -109,7 +115,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
       item.choices.isEmpty;
 
   Future<void> _edit(BuildContext anchor, ConsoleControlItem item) async {
-    if (_reason(item) != null) return;
+    if (_reason(item) != null || _sent(item)) return;
     Object? next;
     var selectedNullAction = false;
     if (item.kind == ConsoleControlKind.bitset) {
@@ -220,6 +226,18 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
     }
   }
 
+  /// What each store has told already, so that opening the page again does not
+  /// repeat it.
+  static final _told = Expando<String>();
+  String? _telling;
+
+  String? _news(String? reason) {
+    if (reason != null && _told[widget.store] != reason) {
+      _told[widget.store] = _telling = reason;
+    }
+    return reason == _telling ? reason : null;
+  }
+
   static final _groups = <(String, bool Function(ConsoleControlKind))>[
     ('Pages', (kind) => kind == ConsoleControlKind.branch),
     ('Actions', (kind) => kind == ConsoleControlKind.action),
@@ -233,7 +251,12 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
 
   /// One surface with as many columns as leave room for a name and its value.
   /// Rows are built as they come into view, for there can be hundreds.
-  Widget _group(String title, List<ConsoleControlItem> items, double width) {
+  Widget _group(
+    String title,
+    List<ConsoleControlItem> items,
+    double width, {
+    Widget? end,
+  }) {
     final keys =
         items.first.kind == ConsoleControlKind.branch ||
         items.first.kind == ConsoleControlKind.action;
@@ -244,6 +267,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
       padding: AppDesign.panelPadding.copyWith(bottom: 0),
       sliver: ConsoleGroupSliver(
         title: title,
+        end: end,
         sliver: SliverList.separated(
           itemCount: (items.length / columns).ceil(),
           separatorBuilder: (_, _) => const SizedBox(height: AppDesign.spaceSm),
@@ -295,7 +319,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
       if (item.kind == ConsoleControlKind.boolean) {
         return ConsoleSwitchRow(
           label: item.label,
-          value: item.value == true,
+          value: _shown(item) == true,
           onChanged: (_) => _edit(context, item),
         );
       }
@@ -337,71 +361,93 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
           for (final item in store.items)
             if (!_missing(item)) item,
         ];
+        final status = ConsoleStatusLine(
+          store.receipt ?? store.unavailableReason,
+          tone: ConsoleTextTone.muted,
+          padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+        );
+        // The first page has no way back.
+        final first = store.breadcrumbs.length < 2;
+        final refresh = ConsoleIconButton(
+          label: 'Refresh controls',
+          filled: true,
+          onPressed: store.loading ? null : store.refresh,
+          child: const Icon(Icons.refresh),
+        );
+        final groups = [
+          for (final (title, kinds) in _groups)
+            if ([
+                  for (final item in items)
+                    if (kinds(item.kind)) item,
+                ]
+                case final shown when shown.isNotEmpty)
+              (title, shown),
+        ];
         return ColoredBox(
           color: palette.page,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: AppDesign.panelPadding.copyWith(
-                  bottom: AppDesign.spaceXs,
+              if (!first)
+                Padding(
+                  padding: AppDesign.panelPadding.copyWith(
+                    bottom: AppDesign.spaceXs,
+                  ),
+                  child: Wrap(
+                    spacing: AppDesign.spaceXs,
+                    children: [
+                      for (final crumb in store.breadcrumbs)
+                        ConsoleButton(
+                          variant: ConsoleButtonVariant.quiet,
+                          onPressed: () => store.open(crumb.path),
+                          label: crumb.label,
+                        ),
+                    ],
+                  ),
                 ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Wrap(
-                        spacing: AppDesign.spaceXs,
-                        children: [
-                          for (final crumb in store.breadcrumbs)
-                            ConsoleButton(
-                              variant: ConsoleButtonVariant.quiet,
-                              onPressed: () => store.open(crumb.path),
-                              label: crumb.label,
-                            ),
-                        ],
-                      ),
-                    ),
-                    ConsoleIconButton(
-                      label: 'Refresh controls',
-                      filled: true,
-                      onPressed: store.loading ? null : store.refresh,
-                      child: const Icon(Icons.refresh),
-                    ),
-                  ],
-                ),
-              ),
               ConsoleBusyBar(busy: store.loading),
-              ConsoleStatusLine(
-                store.receipt ?? store.unavailableReason,
-                tone: ConsoleTextTone.muted,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceMd,
-                ),
-              ),
+              // The first page has no line for them, so the list never moves.
+              if (first)
+                ConsoleFeedback(
+                  message:
+                      store.receipt ??
+                      (items.isEmpty ? null : _news(store.unavailableReason)),
+                )
+              else
+                status,
               Expanded(
-                child:
-                    items.isEmpty &&
-                        !store.loading &&
-                        store.unavailableReason == null
+                child: items.isEmpty && !store.loading
                     ? Center(
-                        child: Text(
-                          'No controls are available here.',
-                          style: AppDesign.type(
-                            AppDesign.body,
-                            color: palette.mutedText,
-                          ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: AppDesign.spaceMd,
+                          children: [
+                            // Otherwise the line above says why.
+                            if (first || store.unavailableReason == null)
+                              Text(
+                                store.unavailableReason ??
+                                    'No controls are available here.',
+                                textAlign: TextAlign.center,
+                                style: AppDesign.type(
+                                  AppDesign.body,
+                                  color: palette.mutedText,
+                                ),
+                              ),
+                            refresh,
+                          ],
                         ),
                       )
                     : LayoutBuilder(
                         builder: (context, box) => CustomScrollView(
                           slivers: [
-                            for (final (title, kinds) in _groups)
-                              if ([
-                                    for (final item in items)
-                                      if (kinds(item.kind)) item,
-                                  ]
-                                  case final shown when shown.isNotEmpty)
-                                _group(title, shown, box.maxWidth),
+                            for (final (index, (title, shown))
+                                in groups.indexed)
+                              _group(
+                                title,
+                                shown,
+                                box.maxWidth,
+                                end: index == 0 ? refresh : null,
+                              ),
                             const SliverToBoxAdapter(
                               child: SizedBox(height: AppDesign.spaceMd),
                             ),

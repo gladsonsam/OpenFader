@@ -75,37 +75,28 @@ class _PluginsViewState extends State<PluginsView> {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.all(AppDesign.spaceMd),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // The shell has the bar over this page.
-        LiveInsertNote(inserts: store.inserts),
-        Expanded(
-          child: PluginScopeGate(
-            store: store,
-            target: widget.target,
-            builder: (_) => LayoutBuilder(
-              builder: (context, box) {
-                // Who may only look has nothing to open.
-                final wide =
-                    store.mayChange &&
-                    box.maxWidth >= AppDesign.settingsSidebarBreakpoint;
-                return ListenableBuilder(
-                  listenable: Listenable.merge([store, store.inserts]),
-                  builder: (context, _) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _head(),
-                      const SizedBox(height: AppDesign.spaceMd),
-                      Expanded(child: wide ? _both() : _channels(wide: false)),
-                    ],
-                  ),
-                );
-              },
+    child: PluginScopeGate(
+      store: store,
+      target: widget.target,
+      builder: (_) => LayoutBuilder(
+        builder: (context, box) {
+          // Who may only look has nothing to open.
+          final wide =
+              store.mayChange &&
+              box.maxWidth >= AppDesign.settingsSidebarBreakpoint;
+          return ListenableBuilder(
+            listenable: Listenable.merge([store, store.inserts]),
+            builder: (context, _) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _head(),
+                const SizedBox(height: AppDesign.spaceMd),
+                Expanded(child: wide ? _both() : _channels(wide: false)),
+              ],
             ),
-          ),
-        ),
-      ],
+          );
+        },
+      ),
     ),
   );
 
@@ -132,18 +123,43 @@ class _PluginsViewState extends State<PluginsView> {
       builder: (context, box) {
         final beside =
             keys.isNotEmpty && box.maxWidth >= AppDesign.phoneBreakpoint;
-        return ConsoleGroup(
-          title: widget.target.title,
-          note: note,
-          end: beside
-              ? SizedBox(
-                  width: box.maxWidth / 2,
-                  child: ConsoleKeys(columns: keys.length, children: keys),
-                )
-              : null,
+        return ConsoleSections(
+          clip: false,
           children: [
-            if (keys.isNotEmpty && !beside)
-              ConsoleKeys(columns: keys.length, children: keys),
+            Padding(
+              padding: AppDesign.panelPadding.copyWith(
+                top: AppDesign.spaceXs,
+                bottom: beside ? AppDesign.spaceXs : null,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: AppDesign.spaceXs,
+                children: [
+                  PluginHead(
+                    title: widget.target.title,
+                    detail: note,
+                    warning: pluginTrouble(store),
+                    keys: [
+                      if (beside)
+                        SizedBox(
+                          width: box.maxWidth / 2,
+                          child: ConsoleKeys(
+                            fill: true,
+                            columns: keys.length,
+                            children: keys,
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (keys.isNotEmpty && !beside)
+                    ConsoleKeys(
+                      fill: true,
+                      columns: keys.length,
+                      children: keys,
+                    ),
+                ],
+              ),
+            ),
           ],
         );
       },
@@ -201,7 +217,7 @@ class _PluginsViewState extends State<PluginsView> {
     }
     final shown = wide ? _shown : null;
     return PluginSurface(
-      title: 'Channels',
+      top: const ConsoleGroupTitle('Channels'),
       child: PluginList(
         count: rows.length,
         row: (context, index) {
@@ -240,6 +256,8 @@ class _ChannelRow extends StatelessWidget {
   final int channel;
   final PluginChain? chain;
   final LiveInsertState? inserts;
+  static const _numberWidth = AppDesign.touchTarget;
+  static const _loadWidth = AppDesign.touchTarget * 2;
   final bool selected;
   final VoidCallback? onTap;
   const _ChannelRow({
@@ -300,7 +318,8 @@ class _ChannelRow extends StatelessWidget {
           spacing: AppDesign.spaceMd,
           children: [
             SizedBox(
-              width: AppDesign.touchTarget,
+              // Room for a pair such as 31+32.
+              width: MediaQuery.textScalerOf(context).scale(_numberWidth),
               child: ConsoleText(
                 number,
                 role: ConsoleTextRole.compactParameterValue,
@@ -317,25 +336,28 @@ class _ChannelRow extends StatelessWidget {
                 tone: tone,
               ),
             ),
-            if (mark != null)
-              Icon(
-                Icons.warning_amber_outlined,
-                size: AppDesign.iconSize,
-                color: consoleTextColor(context, tone),
-              ),
             if (delay != null && load != null)
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  ConsoleText(delay, maxLines: 1),
-                  ConsoleText(
-                    load,
-                    role: ConsoleTextRole.caption,
-                    tone: ConsoleTextTone.muted,
-                    maxLines: 1,
-                  ),
-                ],
+              // Of one width, or the names would move with every number.
+              SizedBox(
+                width: MediaQuery.textScalerOf(context).scale(_loadWidth),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    ConsoleText(
+                      delay,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    ConsoleText(
+                      load,
+                      role: ConsoleTextRole.caption,
+                      tone: ConsoleTextTone.muted,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
               ),
           ],
         ),

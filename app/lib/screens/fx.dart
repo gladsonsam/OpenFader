@@ -30,6 +30,9 @@ const _widestValueColumn = 300.0;
 class FxKnobVm {
   final String id;
   final String label;
+
+  /// What the mixer calls it on its own screen, where that is not [label].
+  final String? nativeLabel;
   final String? entryTitle;
   final double min;
   final double max;
@@ -53,6 +56,7 @@ class FxKnobVm {
   const FxKnobVm({
     required this.id,
     required this.label,
+    this.nativeLabel,
     this.entryTitle,
     required this.min,
     required this.max,
@@ -73,6 +77,25 @@ class FxKnobVm {
   });
 }
 
+/// What takes an effect out of the sound and brings it back.
+class FxEffectSwitch {
+  /// Null while the mixer has not told it.
+  final bool? on;
+
+  /// The strips whose insert it switches. Null for the switch in the effect.
+  final String? inserts;
+
+  /// Why it cannot be used now.
+  final String? reason;
+  final Future<String?> Function(bool on) set;
+  const FxEffectSwitch({
+    required this.on,
+    this.inserts,
+    this.reason,
+    required this.set,
+  });
+}
+
 class FxSlotVm {
   final int slot;
   final String name; // `FX 1`..
@@ -83,6 +106,9 @@ class FxSlotVm {
   final ValueListenable<OutputMeterVm>? meter;
   final Map<FxMeterTap, ValueListenable<OutputMeterVm>> processorMeters;
   final DestinationControlVm? mode;
+
+  /// Null where the mixer has no such switch for this effect.
+  final FxEffectSwitch? effect;
   final Object? revision;
   final String? presetTarget; // null when the slot takes no presets
 
@@ -96,6 +122,7 @@ class FxSlotVm {
     this.meter,
     this.processorMeters = const {},
     this.mode,
+    this.effect,
     this.revision,
     this.presetTarget,
   });
@@ -596,7 +623,9 @@ class _FxCard extends StatelessWidget {
         : store.typeLabel(slot.type);
     final status = slot != null
         ? !store.stateControlsSupported
-              ? slot.mode?.valueLabel ?? ''
+              ? slot.effect?.on == false
+                    ? 'Bypassed'
+                    : slot.mode?.valueLabel ?? ''
               : slot.bypass
               ? 'Bypassed'
               : slot.on
@@ -715,8 +744,13 @@ class _CardSurface extends StatelessWidget {
         animationDuration: Duration.zero,
         color: selected ? p.selected : p.well,
         borderRadius: ConsoleSections.corners,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(onTap: onTap, child: SizedBox.expand(child: child)),
+        // The card has room around its text and its meter, so only the ink
+        // needs the corners.
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: ConsoleSections.corners,
+          child: SizedBox.expand(child: child),
+        ),
       ),
     );
   }
@@ -783,7 +817,7 @@ class _FxMeter extends StatelessWidget {
       child: Text('–', style: style),
     );
     if (source == null) return const SizedBox.shrink();
-    return ValueListenableBuilder<OutputMeterVm>(
+    return RepaintBoundary(child: ValueListenableBuilder<OutputMeterVm>(
       valueListenable: source,
       builder: (context, sample, _) {
         if (!sample.available) return unavailable();
@@ -824,7 +858,7 @@ class _FxMeter extends StatelessWidget {
           ),
         );
       },
-    );
+    ));
   }
 
   static double _meterFraction(double level) {
@@ -1025,6 +1059,7 @@ class _NativeFxDetail extends StatelessWidget {
                 ),
               if (presets || tapControls.isNotEmpty)
                 ConsoleKeys(
+                  fill: true,
                   children: [
                     if (presets)
                       FxPresetActions(store: store, target: selector.target),
@@ -1252,12 +1287,13 @@ class _LegacyFxDetail extends StatelessWidget {
         ),
     ];
     final mode = slot.mode;
-    final owners = mode?.description ?? '';
+    final owners = mode?.description ?? slot.effect?.inserts ?? '';
     return _FxGroups(
       children: [
         if (store.typeOptions.isNotEmpty ||
             keys.isNotEmpty ||
             mode != null ||
+            slot.effect != null ||
             store.stateControlsSupported ||
             slot.processorMeters.isNotEmpty)
           ConsoleGroup(
@@ -1286,6 +1322,17 @@ class _LegacyFxDetail extends StatelessWidget {
                       ? (_) => _changeMode(context, mode)
                       : null,
                 ),
+              if (slot.effect case final effect?)
+                ConsoleChoicesRow<bool>(
+                  label: 'State',
+                  semanticLabel: '${slot.name} state',
+                  options: const [(true, 'On'), (false, 'Bypassed')],
+                  selected: effect.on,
+                  unavailableReason: effect.reason,
+                  onSelected: effect.reason == null && effect.on != null
+                      ? (on) => _reportFxEdit(context, () => effect.set(on))
+                      : null,
+                ),
               if (store.stateControlsSupported) ...[
                 ConsoleSwitchRow(
                   label: 'On',
@@ -1300,7 +1347,7 @@ class _LegacyFxDetail extends StatelessWidget {
                   onChanged: store.setBypass,
                 ),
               ],
-              if (keys.isNotEmpty) ConsoleKeys(children: keys),
+              if (keys.isNotEmpty) ConsoleKeys(fill: true, children: keys),
             ],
           ),
         if (knobs.isNotEmpty || store.banks.isNotEmpty)
@@ -1329,7 +1376,9 @@ class _LegacyFxDetail extends StatelessWidget {
                     for (final knob in knobs)
                       (
                         knob.label,
-                        knob.choices.isNotEmpty
+                        _MixerName(
+                          name: knob.nativeLabel,
+                          child: knob.choices.isNotEmpty
                             ? _FxPick(
                                 label: knob.label,
                                 text: knob.text,
@@ -1341,6 +1390,7 @@ class _LegacyFxDetail extends StatelessWidget {
                                     : null,
                               )
                             : _parameter(context, knob),
+                        ),
                       ),
                   ],
                 ),
@@ -1396,6 +1446,29 @@ class _FxGroups extends StatelessWidget {
   );
 }
 
+/// Tells the mixer's own name of a value, which its manual uses. A long press
+/// does not show it, as that is how a drag may begin.
+class _MixerName extends StatelessWidget {
+  final String? name;
+  final Widget child;
+  const _MixerName({required this.name, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final name = this.name;
+    if (name == null) return child;
+    return Semantics(
+      hint: 'On the mixer: $name',
+      child: Tooltip(
+        message: 'On the mixer: $name',
+        excludeFromSemantics: true,
+        triggerMode: TooltipTriggerMode.manual,
+        child: child,
+      ),
+    );
+  }
+}
+
 /// Value rows in as many columns as leave each its whole name.
 class _FxValues extends StatelessWidget {
   final List<(String name, Widget row)> children;
@@ -1422,12 +1495,20 @@ class _FxValues extends StatelessWidget {
         widest = math.max(widest, painter.width);
       }
       painter.dispose();
-      final least = math.max(
-        _valueColumnWidth,
-        // Beside the name stands a value like "1.25 kHz".
-        widest + AppDesign.spaceSm + scaler.scale(AppDesign.touchTarget * 1.5),
+      int fitting(double name) {
+        final least = math.max(
+          _valueColumnWidth,
+          // Beside the name stands a value like "1.25 kHz".
+          name + AppDesign.spaceSm + scaler.scale(AppDesign.touchTarget * 1.5),
+        );
+        return ((box.maxWidth + gap) / (least + gap)).floor();
+      }
+
+      // Two columns are worth a long name that is a little smaller.
+      final fit = math.max(
+        fitting(widest),
+        math.min(2, fitting(widest * ConsoleShrink.least)),
       );
-      final fit = ((box.maxWidth + gap) / (least + gap)).floor();
       final calm = (box.maxWidth / _widestValueColumn).round();
       final columns = math.max(1, math.min(fit, math.max(2, calm)));
       final height = ConsoleSlider.rowHeight(context);
@@ -1468,25 +1549,34 @@ class _FxPick extends StatelessWidget {
     label: text,
     semanticLabel: '$label, $text',
     horizontalPadding: AppDesign.spaceSm,
-    glyph: Row(
-      spacing: AppDesign.spaceSm,
-      children: [
-        Expanded(
-          child: ConsoleText(
-            label,
-            role: ConsoleTextRole.body,
-            tone: ConsoleTextTone.muted,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+    glyph: LayoutBuilder(
+      builder: (context, box) => Row(
+        spacing: AppDesign.spaceSm,
+        children: [
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: ConsoleShrink(
+                child: ConsoleText(
+                  label,
+                  role: ConsoleTextRole.body,
+                  tone: ConsoleTextTone.muted,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
           ),
-        ),
-        Flexible(
-          child: ConsoleShrink(
-            child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
+          // A short value leaves its room to the name.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: box.maxWidth / 2),
+            child: ConsoleShrink(
+              child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
           ),
-        ),
-        const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
-      ],
+          const ConsoleSelectArrow(),
+        ],
+      ),
     ),
     onPressed: onTap,
   );

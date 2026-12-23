@@ -198,6 +198,13 @@ impl<R: RoutingProvider, P: PlaybackTransport> Coordinator<R, P> {
             .await
             .map_err(anyhow::Error::msg)
     }
+    /// Which tracks are heard. Routing is not involved.
+    pub async fn set_audible(&mut self, tracks: &[bool]) -> anyhow::Result<Value> {
+        self.session()?
+            .set_audible(self.generation, tracks)
+            .await
+            .map_err(anyhow::Error::msg)
+    }
     pub fn has_playback(&self) -> bool {
         self.playback.is_some()
     }
@@ -302,6 +309,9 @@ mod tests {
             Ok(Value::Null)
         }
         async fn set_loop(&self, _: u64, _: u64, _: u64, _: bool) -> Result<Value, String> {
+            Ok(Value::Null)
+        }
+        async fn set_audible(&self, _: u64, _: &[bool]) -> Result<Value, String> {
             Ok(Value::Null)
         }
         async fn status(&self) -> Result<Value, String> {

@@ -214,6 +214,13 @@ abstract class ChannelStore extends ChangeNotifier
 
   /// Counts those moves for one band; 0 is the high-pass filter.
   int eqBandRevision(int band);
+
+  /// Fires when a gate, compressor or preamp value of this channel moves while
+  /// a page shows it. The store itself follows once the value rests.
+  Listenable get valueChanges;
+
+  /// The same for one parameter.
+  Listenable valueChangesOf(String leaf);
   ChannelDynVm get gate;
   ChannelDynVm get comp;
   List<ChannelSendVm> get sends;
@@ -1038,9 +1045,11 @@ class _MenuRow extends StatelessWidget {
         color: palette.mutedText,
       ),
     );
-    final picture = Opacity(
-      opacity: off ? palette.dimmed(.35) : 1,
-      child: _NavPreview(store: store, tab: tab),
+    final picture = RepaintBoundary(
+      child: Opacity(
+        opacity: off ? palette.dimmed(.35) : 1,
+        child: _NavPreview(store: store, tab: tab),
+      ),
     );
     return Semantics(
       button: true,
@@ -1049,7 +1058,7 @@ class _MenuRow extends StatelessWidget {
       label: '${_tabLabels[tab]} processing',
       value: status == null ? null : status ? 'On' : 'Off',
       onTap: onTap,
-      child: GestureDetector(
+      child: ConsoleFocus(onTap: onTap, child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
@@ -1095,7 +1104,7 @@ class _MenuRow extends StatelessWidget {
                   ],
                 ),
         ),
-      ),
+      ),),
     );
   }
 }
@@ -1131,7 +1140,14 @@ class _NavPreview extends StatelessWidget {
   const _NavPreview({required this.store, required this.tab});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => tab == ChannelTab.eq
+      ? _preview(context)
+      : ListenableBuilder(
+          listenable: store.valueChanges,
+          builder: (context, _) => _preview(context),
+        );
+
+  Widget _preview(BuildContext context) {
     final palette = ConsolePalette.of(context);
     switch (tab) {
       case ChannelTab.input:
@@ -1307,7 +1323,7 @@ class _BottomCell extends StatelessWidget {
       label: '${_tabLabels[tab]} processing',
       value: status == null ? null : status ? 'On' : 'Off',
       onTap: onTap,
-      child: GestureDetector(
+      child: ConsoleFocus(onTap: onTap, child: GestureDetector(
         onTap: onTap,
         child: Container(
           color: active ? palette.navigationSelected : palette.navigationTile,
@@ -1323,7 +1339,7 @@ class _BottomCell extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(
+              ConsoleShrink(child: Text(
                 _tabLabels[tab]!,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -1333,22 +1349,24 @@ class _BottomCell extends StatelessWidget {
                   weight: FontWeight.w600,
                   color: active ? palette.accent : palette.mutedText,
                 ),
-              ),
+              )),
               const SizedBox(height: AppDesign.spaceXs),
               Expanded(
-                child: Opacity(
-                  opacity: off ? palette.dimmed(.35) : 1,
-                  child: _PhoneNavPreview(
-                    store: store,
-                    tab: tab,
-                    active: active,
+                child: RepaintBoundary(
+                  child: Opacity(
+                    opacity: off ? palette.dimmed(.35) : 1,
+                    child: _PhoneNavPreview(
+                      store: store,
+                      tab: tab,
+                      active: active,
+                    ),
                   ),
                 ),
               ),
             ],
           ),
         ),
-      ),
+      ),),
     );
   }
 }

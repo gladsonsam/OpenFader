@@ -100,7 +100,7 @@ class MixerEntry extends StatelessWidget {
       if (freshLayout)
         ConsoleNavigationTile(
           label: 'Monitors',
-          detail: 'Levels and mixes first',
+          detail: 'Mix what the band hears',
           leading: symbol(Icons.speaker, palette.amber),
           outlined: true,
           onTap: onMonitors,
@@ -108,15 +108,15 @@ class MixerEntry extends StatelessWidget {
       if (!store.none)
         Builder(
           builder: (anchor) => Semantics(
-            hint: reason ?? 'Choose your monitor mix',
+            hint: reason ?? 'Change only your own mix',
             child: ConsoleNavigationTile(
               label: 'Musician',
-              detail: reason ?? 'Choose your monitor mix',
+              detail: reason ?? 'Change only your own mix',
               leading: symbol(
                 Icons.headphones,
                 reason == null ? palette.bus : palette.mutedText,
               ),
-              trailing: const ConsoleEndIcon(Icons.arrow_drop_down),
+              trailing: const ConsoleSelectArrow(),
               outlined: true,
               onTap: reason == null ? () => _pick(anchor) : null,
             ),
@@ -169,18 +169,18 @@ class MixerEntry extends StatelessWidget {
                         spacing: AppDesign.spaceMd,
                         children: roles,
                       ),
-                    const SizedBox(height: AppDesign.spaceSm),
+                    const SizedBox(height: AppDesign.spaceMd),
                     Row(
+                      spacing: AppDesign.spaceMd,
                       children: [
                         for (final (label, action) in [
                           ('Back', onBack),
                           if (freshLayout) ('Skip', onSkip),
                         ])
                           Expanded(
-                            child: ConsoleButton(
+                            child: ConsoleKey(
                               label: label,
-                              variant: ConsoleButtonVariant.quiet,
-                              size: ConsoleButtonSize.regular,
+                              expand: true,
                               onPressed: action,
                             ),
                           ),
@@ -222,12 +222,7 @@ class AssignedMixEntry extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final choices = store.choices;
-    final back = ConsoleButton(
-      label: 'Back',
-      variant: ConsoleButtonVariant.quiet,
-      size: ConsoleButtonSize.regular,
-      onPressed: onBack,
-    );
+    final back = ConsoleKey(label: 'Back', onPressed: onBack);
     if (ready && store.halfMix && choices.isEmpty) {
       return ConsoleStatus(
         label: _halfMix,
@@ -251,6 +246,14 @@ class AssignedMixEntry extends StatelessWidget {
         ],
       );
     }
+    // More than a few stand in two columns, where they fit.
+    final size = MediaQuery.sizeOf(context);
+    final columns =
+        choices.length > 3 &&
+            (size.width >= AppDesign.twoColumnBreakpoint ||
+                AppDesign.landscapePhone(size))
+        ? 2
+        : 1;
     return Column(
       children: [
         Align(
@@ -265,8 +268,8 @@ class AssignedMixEntry extends StatelessWidget {
             child: SingleChildScrollView(
               padding: AppDesign.pagePadding,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: AppDesign.dialogMaxWidth,
+                constraints: BoxConstraints(
+                  maxWidth: AppDesign.dialogMaxWidth * columns,
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -278,30 +281,35 @@ class AssignedMixEntry extends StatelessWidget {
                       role: ConsoleTextRole.pageTitle,
                       textAlign: TextAlign.center,
                     ),
-                    for (final choice in choices)
-                      ConsoleNavigationTile(
-                        label: choice.name,
-                        leading: Icon(
-                          Icons.headphones,
-                          color: ConsolePalette.of(context).bus,
-                        ),
-                        outlined: true,
-                        onTap: () {
-                          if (!onMonitor(choice)) {
-                            showConsoleFeedback(
-                              context,
-                              'The mixer changed. Choose your mix again.',
-                            );
-                          }
-                        },
-                      ),
+                    ConsoleKeys(
+                      columns: columns,
+                      children: [
+                        for (final choice in choices)
+                          ConsoleNavigationTile(
+                            label: choice.name,
+                            leading: Icon(
+                              Icons.headphones,
+                              color: ConsolePalette.of(context).bus,
+                            ),
+                            outlined: true,
+                            onTap: () {
+                              if (!onMonitor(choice)) {
+                                showConsoleFeedback(
+                                  context,
+                                  'The mixer changed. Choose your mix again.',
+                                );
+                              }
+                            },
+                          ),
+                      ],
+                    ),
                     if (store.halfMix)
                       const ConsoleText(
                         '$_halfMix. $_halfMixHelp',
                         tone: ConsoleTextTone.muted,
                         textAlign: TextAlign.center,
                       ),
-                    back,
+                    ConsoleKey(label: 'Back', expand: true, onPressed: onBack),
                   ],
                 ),
               ),
@@ -320,6 +328,8 @@ class PersonalMixPage extends StatelessWidget {
     required this.onSettings,
     required this.onLeave,
     required this.readout,
+    this.away = false,
+    this.cover,
     this.tools = const [],
     required this.child,
   });
@@ -329,20 +339,26 @@ class PersonalMixPage extends StatelessWidget {
   final VoidCallback onLeave;
   final Widget readout;
 
+  /// The mixer is away. [child] shows the mix as it was, or says so.
+  final bool away;
+
+  /// Over the readout. The keys of the bar stay free.
+  final Widget? cover;
+
   /// Keys before the one for Settings.
   final List<Widget> tools;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    if (store.waiting) {
+    if (!away && store.waiting) {
       return ConsoleStatus(
         label: 'Reading your mix',
         loading: true,
         action: ConsoleButton(label: 'Choose mix', onPressed: onLeave),
       );
     }
-    if (!store.valid && store.halfMix) {
+    if (!away && !store.valid && store.halfMix) {
       return ConsoleStatus(
         label: _halfMix,
         detail: _halfMixHelp,
@@ -350,7 +366,7 @@ class PersonalMixPage extends StatelessWidget {
         action: ConsoleButton(label: 'Leave mix', onPressed: onLeave),
       );
     }
-    if (!store.valid) {
+    if (!away && !store.valid) {
       return ConsoleStatus(
         label: 'This mix is no longer available. Choose your mix again.',
         icon: Icons.headset_off,
@@ -359,17 +375,24 @@ class PersonalMixPage extends StatelessWidget {
     }
     return Column(
       children: [
-        MixerBarFrame(
-          compact:
-              MediaQuery.sizeOf(context).width <
-              AppDesign.compactToolbarBreakpoint,
-          onHome: onLeave,
-          homeLabel: 'Leave mix',
-          readout: readout,
-          actions: [
-            ...tools,
-            MixerSettingsButton(onPressed: onSettings),
-          ],
+        ConsoleBarCover(
+          cover: cover ?? const SizedBox.shrink(),
+          child: ConsoleFocusArea(
+            place: ConsoleAreaPlace.bar,
+            child: MixerBarFrame(
+              compact:
+                  MediaQuery.sizeOf(context).width <
+                  AppDesign.compactToolbarBreakpoint,
+              onHome: onLeave,
+              homeLabel: 'Leave mix',
+              homeStays: true,
+              readout: readout,
+              actions: [
+                ...tools,
+                MixerSettingsButton(onPressed: onSettings),
+              ],
+            ),
+          ),
         ),
         Expanded(child: child),
       ],

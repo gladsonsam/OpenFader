@@ -9,10 +9,10 @@ A computer running OpenFader can let other devices control its mixer. They join 
 
 ## Add a device
 
-1. On the computer, open **Settings**, then **Connections**, and tap **Add a device**.
-2. Choose how the device joins: **App** if it has OpenFader, or **Browser** if it does not.
+1. On the computer, open **Connections** and tap **Add device** under **Other devices**. During a show, **Connections** is in **Settings**.
+2. Under **Opens in**, choose **App** if the device has OpenFader, or **Browser** if it does not.
 3. If you see **Allow other devices** or **Start web access**, tap it.
-4. Choose what the device can do:
+4. Under **Access**, choose what the device can do:
    - **Read only** sees the mix and changes nothing.
    - **Musician** controls its own monitor mix.
    - **Full access** controls the whole mixer. This is for the app only.
@@ -21,7 +21,7 @@ A computer running OpenFader can let other devices control its mixer. They join 
 
 Both devices must be on the same network. Each code works once and for two minutes. The computer then shows a new one, so you can add the next person right away.
 
-If the camera cannot open the code, tap the copy button and send the link. In the app, open **Connections**, tap **Add manually** and paste the link as the address.
+If the camera cannot open the code, tap the copy button and send the link. In the app, open **Connections** and paste the link as the **Address** under **Connect by address**. On the screen the app starts with, tap **Add mixer** first.
 
 > Give a full access code only to someone you trust. They can change the whole mixer, scenes and recordings.
 

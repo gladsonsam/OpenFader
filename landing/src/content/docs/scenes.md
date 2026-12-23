@@ -11,23 +11,41 @@ Open **Tools**, then **Scenes**. There are up to three lists:
 - **Local snapshots:** numbered saves of the whole mix, stored on this device.
 - **Mixer snapshots:** the scenes stored on the mixer itself, if OpenFader can read them.
 
+On a phone, tap **Shows** or **Local snapshots** at the top to change the list.
+
 ![The Scenes screen](/screenshots/ipad-2026-11-07/scenes-framed.png)
 
 ## Shows
 
 Use a show for one service or one band, for example.
 
-1. Tap **New show**. Type a name and tap **Capture**. The current mix is saved as its first scene.
-2. Tap **Capture scene** to capture more scenes in the same show.
+1. Tap **New show**. Type a name for the show, and one for its first scene if you do not want **Scene 1**. Tap **Save**. The current mix is saved as that scene.
+2. Change the mix, then tap **Save scene** to add it to the same show.
 3. To start another show, tap the name of the show and choose **New show**.
 
-Tap a scene for **Recall scene**, **Selective recall…**, **Move…** and **Delete**. Capturing with a name that already exists asks before replacing it.
+Tap a scene to recall it. The dots beside it have **Selective recall…**, **Move…** and **Delete**. Saving with a name that already exists asks before replacing it.
+
+**Previous** and **Next** recall the scene before or after the last one you recalled, after asking. Each key has the name of its scene, and a check mark shows where you are. To do this from the mixer or from a MIDI control, add **Previous scene** or **Next scene** as a button. A button or MIDI control that recalls asks first. Turn off **Ask first** for that button, or for that control in the MIDI settings, to recall at once.
+
+### Channels a recall leaves alone
+
+Tap **Protected channels** under **Fade** and choose channels and mixes, such as the pastor's microphone or the stream. Recalls from this show then leave everything on them as it is: level, mute, processing, sends and assignments. The number of protected channels is in the question before the recall.
+
+- A linked pair is protected together.
+- What other channels send to a protected mix stays too.
+- If a protected channel shares its input with another channel, that input's gain and phantom power stay.
+- A DCA or mute group that the recall changes can still change what you hear from a protected channel.
+- **Selective recall…** and local snapshots do not use this list.
 
 ## Local snapshots
 
-Tap **Save snapshot** to save the mix in the next free number, from 001 to 999. Tap a snapshot for **Recall snapshot**, **Selective recall…**, **Rename** and **Delete**. **Delete all** removes every local snapshot, after asking.
+Tap **Save snapshot** to save the mix in the next free number, from 001 to 999. Tap a snapshot to recall it. The dots beside it have **Selective recall…**, **Rename** and **Delete**. **Delete all** removes every local snapshot, after asking.
 
 **Selective recall…** lets you choose what comes back.
+
+## Fade
+
+**Fade** sets how long the faders take to reach their new places when you recall a whole scene or snapshot, from **At once** to **10 s**. It applies to shows and local snapshots recalled from this device, and is shown only where the mixer supports it. Mutes, sends and everything else change at once. A fader that somebody moves meanwhile, in OpenFader or on the mixer, leaves the fade and stays where it was put. **Stop recall** ends it where it is.
 
 ## Mixer snapshots
 
@@ -43,9 +61,9 @@ What you can do here depends on the mixer. Tap **Show snapshots** to read the li
 
 ## Before the gig
 
-- A recall can change live levels, routing and locked strips.
-- OpenFader sends a recall but does not check every value afterwards. If it says **Partial recall · Check levels and routing.**, check the mixer.
-- Recall safes on the mixer are not checked for shows and local snapshots.
-- Shows and local snapshots stay on this device. Backups in Settings do not include them.
+- A recall changes live levels and routing, also on locked strips. Protected channels stay as they are.
+- After a recall, OpenFader reads the levels and mutes back and names the strips that are not where the scene has them. It does not check every other value. If it says **Partial recall · Check levels and routing.**, check the mixer.
+- Recall safes on the mixer are separate from **Protected channels**. OpenFader does not read them.
+- Shows and local snapshots stay on this device. To keep a copy or move them to another device, use **Export backup** in **Settings**, **Backup**.
 - Scenes cannot be used while an access limit is on, because a recall could change controls you locked.
 - **Not saved after the app closes.** means the device could not store the library.

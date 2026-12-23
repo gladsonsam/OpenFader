@@ -103,7 +103,7 @@ ChannelFocus _parameterFocus(ChannelStore store, String leaf, String title,
       matchesTarget: target == null ? null : () => sourceContext() == target,
       valueListenable: leaf.startsWith('eq')
           ? Listenable.merge([store, store.eqChanges])
-          : store,
+          : Listenable.merge([store, store.valueChangesOf(leaf)]),
       text: () => current() ? text() : '—',
       editIdentity: () => (
         store.inputStageContext(leaf),
@@ -145,12 +145,12 @@ ChannelFocus eqFreqFocus(ChannelStore store, int band) {
   return _parameterFocus(
       store,
       b == 0 ? 'eq_hpf_f' : 'eq${b}_f',
-      b == 0 ? 'EQ HPF' : 'Band $b',
+      b == 0 ? 'EQ low cut' : 'Band $b',
       'Frequency',
       () => _eqFreqText(store, b),
       (v) => store.setEqParam(b, 'f', v),
-      fullLabel: b == 0 ? 'HPF frequency' : 'Band $b frequency',
-      compactLabel: b == 0 ? 'HPF freq' : 'Band $b freq');
+      fullLabel: b == 0 ? 'Low cut frequency' : 'Band $b frequency',
+      compactLabel: b == 0 ? 'Low cut' : 'Band $b freq');
 }
 
 ChannelFocus _eqGainFocus(ChannelStore store, int band) =>

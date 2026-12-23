@@ -1769,6 +1769,7 @@ dependencies = [
  "hyper-util",
  "libc",
  "openfader-audio",
+ "openfader-core",
  "openfader-engine",
  "openfader-plugins",
  "openfader-sim",

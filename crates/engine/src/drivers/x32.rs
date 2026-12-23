@@ -23,6 +23,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         Self::connect_read_only(self, addr).await
     }
     fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
+    fn renew_reports(&self) { Self::renew_reports(self); }
     fn rest_meters(&self, rest: bool) { Self::rest_meters(self, rest); }
     fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }
     async fn reported_sample_rate(&self) -> Option<u32> { self.observed_sample_rate().await.ok() }
@@ -363,6 +364,13 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn output_route(&self, id: &str) -> anyhow::Result<openfader_core::routing::RouteState> {
         self.output_route_sync(id)
     }
+    async fn read_output_route(&self, id: &str) -> anyhow::Result<openfader_core::routing::RouteState> {
+        // On a poor network the regular reading may come too late.
+        match self.output_route_sync(id) {
+            Ok(route) => Ok(route),
+            Err(_) => self.output_route_state(id).await,
+        }
+    }
     async fn set_output_route(&self, id: &str, source: &str, expected: &openfader_core::routing::RouteState, context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<()> {
         self.set_output_route_guarded(id, source, expected, context).await
     }
@@ -502,10 +510,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                     else {
                         continue;
                     };
-                    let choices = info
-                        .options
-                        .unwrap_or(&[])
-                        .iter()
+                    let label = xfx::words::param_words(name, par)
+                        .unwrap_or_else(|| info.label.clone());
+                    let choices = xfx::words::choice_words(info.options.unwrap_or(&[]))
+                        .into_iter()
                         .enumerate()
                         .map(|(i, label)| crate::protocol::FxChoiceCaps {
                             value: if info.options.unwrap_or(&[]).len() > 1 {
@@ -513,7 +521,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                             } else {
                                 0.0
                             },
-                            label: (*label).to_string(),
+                            label,
                         })
                         .collect();
                     let is_enum = info.kind == xfx::catalogue::FxParamKind::Enum;
@@ -522,7 +530,8 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                         choices,
                         position: None,
                         id: format!("par{par:02}"),
-                        label: info.label,
+                        native_label: openfader_core::fx::words::native(&info.label, &label),
+                        label,
                         unit: info.unit.into(),
                         min: info.min,
                         max: info.max,
@@ -541,6 +550,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                     // An effect that is in both tables has the number of the first.
                     number: Some(position as u32 + if slot == 1 { 0 } else { 100 }),
                     tap_target: None,
+                    switches: effect.map_or_else(Vec::new, |e| {
+                        let switches = xfx::catalogue::switches(e.code).into_iter();
+                        switches.map(|par| format!("par{par:02}")).collect()
+                    }),
                     slots: ((slot)..(slot + 4)).collect(),
                     id: (*name).to_string(),
                     label: effect.map_or((*name).to_string(), |e| e.full.to_string()),
@@ -586,6 +599,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         target.is_empty() || x32_routing::feeds_channels(target)
     }
     fn scene_reads_first(&self) -> bool { true }
+    fn fades_scene_levels(&self) -> bool { true }
     fn scene_shared_preamp(&self, params: &std::collections::HashMap<String, serde_json::Value>) -> Option<i64> {
         crate::engine::providers::x32_scene_fit::saved_headamp(params)
     }

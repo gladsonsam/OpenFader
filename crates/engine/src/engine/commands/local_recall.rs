@@ -4,7 +4,23 @@
 use super::*;
 use crate::protocol::{LayerScene, LocalRecallCommand, LocalRecallStatus};
 use anyhow::{anyhow, ensure, Context, Result};
-use scene_recall::{RecallProgress, Recalled, SceneRecallAccess};
+use scene_recall::{Glide, Protected, RecallProgress, Recalled, SceneRecallAccess};
+
+const NO_ROUTING: &str =
+    "This scene has routing that this mixer does not have. Capture a new one here";
+const BUSY: &str = "The mixer is busy with another change. Try again in a moment";
+
+/// The end of a recall whose levels are still on their way.
+struct Glided {
+    engine: Arc<Engine>,
+    glide: Arc<Glide>,
+    req: LocalRecallCommand,
+    writer: String,
+    policy_revision: u64,
+    fade_ms: u64,
+    revision: u64,
+    done: Recalled,
+}
 
 impl Engine {
     /// The caller retains lib_lock through publication of the current slot.
@@ -16,11 +32,11 @@ impl Engine {
         self.ensure_library_writable(false)?;
         ensure!(
             target.revision == self.lib_revision.load(Ordering::Acquire),
-            "Scene library changed. Review again."
+            "The scenes changed. Choose the scene again"
         );
         ensure!(
             clean_name(&target.name, "scene")? == target.name,
-            "Invalid scene name"
+            "This scene was not found. Choose it again"
         );
         let saved = match (target.number, target.show.as_deref()) {
             (Some(number), None) => self
@@ -30,11 +46,11 @@ impl Engine {
                 .get(&validate_scene_n(number)?)
                 .filter(|s| s.number == number && s.name == target.name)
                 .cloned()
-                .ok_or_else(|| anyhow!("Snapshot changed. Review again."))?,
-            (None, Some(show)) if clean_name(show, "show")? == show => {
-                self.named_recall_scene(show, &target.name)?
-            }
-            _ => anyhow::bail!("Choose one snapshot or named scene"),
+                .ok_or_else(|| anyhow!("This snapshot changed. Choose it again"))?,
+            (None, Some(show)) if clean_name(show, "show")? == show => self
+                .named_recall_scene(show, &target.name)
+                .map_err(|_| anyhow!("This scene is no longer in the show"))?,
+            _ => anyhow::bail!("This scene was not found. Choose it again"),
         };
 
         // Full recall must not silently omit provider-owned blocks or
@@ -50,42 +66,44 @@ impl Engine {
         ];
         ensure!(
             providers.into_iter().flatten().all(|p| p == driver),
-            "Scene belongs to a different mixer profile"
+            "This scene was saved on another kind of mixer. Recall it there, or capture a new one here"
         );
         let topology = self.driver_topology(driver);
         let count = self.driver_strips(driver);
-        let resolve = |key: Option<&str>, position: u16| -> Result<usize> {
+        let resolve = |key: Option<&str>, position: u16| -> Option<usize> {
             let index = match key {
-                Some(key) => openfader_core::strip_index_for_key(&topology, key)
-                    .ok_or_else(|| anyhow!("Saved strip unavailable"))?,
+                Some(key) => openfader_core::strip_index_for_key(&topology, key)?,
                 None => usize::from(position),
             };
-            ensure!(index < count, "Saved strip out of range");
-            Ok(index)
+            (index < count).then_some(index)
         };
         let mut seen = HashSet::new();
+        let mut missing = 0;
         for strip in &saved.strips {
-            ensure!(
-                seen.insert(resolve(strip.key.as_deref(), strip.strip)?),
-                "Duplicate scene strip"
-            );
+            match resolve(strip.key.as_deref(), strip.strip) {
+                Some(index) => ensure!(
+                    seen.insert(index),
+                    "This scene is damaged. It has one channel twice"
+                ),
+                None => missing += 1,
+            }
         }
-        let planes = self.drv(driver).routing_planes();
         ensure!(
-            saved.routing.is_empty() || !planes.is_empty(),
-            "Scene routing unavailable"
+            missing == 0,
+            "This scene was saved on another mixer. This one does not have {missing} of its {} \
+             channels and mixes. Recall it there, or capture a new one here",
+            saved.strips.len()
         );
+        let planes = self.drv(driver).routing_planes();
+        ensure!(saved.routing.is_empty() || !planes.is_empty(), NO_ROUTING);
         for row in &saved.routing {
             if !planes
                 .iter()
                 .flat_map(|p| &p.destinations)
                 .any(|d| d.output && d.id == row.target)
             {
-                ensure!(
-                    !row.target.starts_with("output/"),
-                    "Saved output unavailable"
-                );
-                resolve(row.key.as_deref(), row.strip)?;
+                ensure!(!row.target.starts_with("output/"), NO_ROUTING);
+                ensure!(resolve(row.key.as_deref(), row.strip).is_some(), NO_ROUTING);
             }
         }
         if saved.main_fader.is_some() {
@@ -160,13 +178,120 @@ impl Engine {
         self.repair_dirty.store(true, Ordering::Release);
     }
 
+    /// Why a recall stopped before its first change, in plain words.
+    fn plain_refusal(&self, access: &SceneRecallAccess<'_>, error: anyhow::Error) -> anyhow::Error {
+        openfader_core::diagnostic!("recall refused: {error}");
+        anyhow!(if self.check_scene_recall(access).is_err() {
+            "The mixer or your access changed. Nothing was changed. Try again"
+        } else if is_timeout_error(&error) {
+            "The mixer did not answer. Nothing was changed. Try again"
+        } else {
+            "This scene does not fit the mixer as it is set up now. Nothing was changed"
+        })
+    }
+
+    fn recall_result(
+        req: LocalRecallCommand,
+        revision: u64,
+        result: (LocalRecallStatus, Recalled, Option<String>),
+        kept: Option<u16>,
+    ) -> Event {
+        let (status, done, message) = result;
+        Event::LocalLibraryRecallResult {
+            request_id: req.request_id,
+            driver: req.driver,
+            epoch: req.epoch,
+            scene: req.scene,
+            revision,
+            status,
+            overrode_locks: done.locks,
+            skipped: done.skipped,
+            kept_levels: kept,
+            missed: done.missed,
+            unchecked: done.unchecked,
+            message,
+        }
+    }
+
+    /// Follow the levels of a recall to their places and report the result.
+    /// Nothing waits for this: it holds no lock and is not a command.
+    async fn follow_glide(job: Glided) {
+        let Glided {
+            engine,
+            glide,
+            req,
+            writer,
+            policy_revision,
+            fade_ms,
+            revision,
+            done,
+        } = job;
+        let access = SceneRecallAccess {
+            writer: &writer,
+            policy_revision,
+            generation: req.epoch,
+            driver: req.driver.clone(),
+        };
+        let check = || {
+            ensure!(!glide.replaced(), "Another recall started");
+            engine.check_scene_recall(&access)?;
+            ensure!(
+                engine.native_access(&writer, &req.driver, req.epoch, &req.request_id, false),
+                "Recall stopped"
+            );
+            Ok::<_, anyhow::Error>(())
+        };
+        let result = engine.run_glide(&glide, fade_ms, &req.driver, &check).await;
+        {
+            let mut running = engine.glide.lock().unwrap();
+            if running.as_ref().is_some_and(|now| Arc::ptr_eq(now, &glide)) {
+                *running = None;
+            }
+        }
+        let kept = Some(glide.kept()).filter(|kept| *kept > 0);
+        let mut done = done;
+        let (status, message) = match result {
+            Ok(()) => {
+                engine.publish_glide(&glide, &writer).await;
+                let moved: Vec<_> = std::mem::take(&mut done.levels)
+                    .into_iter()
+                    .filter(|row| glide.arrived(row.0))
+                    // Who muted one meanwhile wanted that.
+                    .map(|(strip, level, _)| (strip, Some(level), None))
+                    .collect();
+                let (missed, unchecked) = engine.missed_levels(&req.driver, &moved).await;
+                done.missed.extend(missed);
+                done.unchecked |= unchecked;
+                engine.touch_holder_locks(&writer);
+                (LocalRecallStatus::Success, None)
+            }
+            Err(error) => {
+                if !glide.replaced() && req.epoch == engine.connection_gen.load(Ordering::Acquire) {
+                    if req.scene.number.is_some() {
+                        *engine.scenes_current.write().unwrap() = None;
+                        engine.broadcast(engine.scenes_message());
+                    }
+                    engine.repair_interrupted_fade(&req, &glide.strips(), &mut Vec::new());
+                }
+                (LocalRecallStatus::Partial, Some(error.to_string()))
+            }
+        };
+        let done = match status {
+            LocalRecallStatus::Success => done,
+            _ => Recalled::default(),
+        };
+        let event = Self::recall_result(req, revision, (status, done, message), kept);
+        engine.unicast(&writer, event);
+    }
+
+    /// `None` when the levels are still on their way. The result follows.
     pub(super) async fn apply_local_recall(
         &self,
         req: LocalRecallCommand,
         writer: &str,
         policy_revision: u64,
         out: &mut Vec<Event>,
-    ) -> Event {
+    ) -> Option<Event> {
         let access = SceneRecallAccess {
             writer,
             policy_revision,
@@ -179,48 +304,54 @@ impl Engine {
             dispatch: AtomicBool::new(false),
         };
         let mut revision = self.lib_revision.load(Ordering::Acquire);
+        let mut glide = None;
         let result: Result<Recalled> = async {
             self.policy_of(writer).allow_recall()?;
+            let fade_ms = req.fade_ms.unwrap_or(DEFAULT_FADE_MS);
+            ensure!(fade_ms <= 60_000, "The fade can take 60 seconds at most");
             self.check_scene_recall(&access)
-                .context("Mixer or access changed. Review again.")?;
+                .context("The mixer or your access changed. Try again")?;
             ensure!(
                 self.reserve_native_request(writer, req.epoch, &req.request_id),
-                "Duplicate or unavailable recall request. Check the mixer."
+                "This recall was already sent. Check the mixer"
             );
             ensure!(active(), "Recall stopped");
             // Same non-queuing order as selective recall. Decline while a
             // copy, soundcheck or library mutation owns a required lane.
-            let _native = self
-                .native_lane
-                .try_lock()
-                .map_err(|_| anyhow!("Mixer busy"))?;
+            let _native = self.native_lane.try_lock().map_err(|_| anyhow!(BUSY))?;
             let _routing = self
                 .routing_mutation
                 .try_lock()
-                .map_err(|_| anyhow!("Routing busy"))?;
-            let _library = self
-                .lib_lock
-                .try_lock()
-                .map_err(|_| anyhow!("Scene library busy"))?;
+                .map_err(|_| anyhow!(BUSY))?;
+            let _library = self.lib_lock.try_lock().map_err(|_| anyhow!(BUSY))?;
             revision = self.lib_revision.load(Ordering::Acquire);
             let (scene, strips) = self.reviewed_scene(&req.scene, &req.driver)?;
+            let protected = match &req.scene.show {
+                Some(show) => self
+                    .protected_by_show(show, &req.driver)
+                    .await
+                    .map_err(|error| self.plain_refusal(&access, error))?,
+                None => Protected::default(),
+            };
             let applied: Result<Recalled> = async {
-                let locks = self
-                    .recall_transaction(
-                        &scene,
-                        DEFAULT_FADE_MS,
-                        None,
-                        &access,
-                        out,
-                        Some(&progress),
-                    )
+                let mut done = self
+                    .recall_transaction(&scene, fade_ms, &protected, &access, out, Some(&progress))
                     .await?;
                 self.check_scene_recall(&access)?;
                 ensure!(active(), "Recall stopped");
                 self.push_state_with_by(writer, out).await;
                 self.check_scene_recall(&access)?;
                 ensure!(active(), "Recall stopped");
-                Ok(locks)
+                let there: Vec<_> = done
+                    .levels
+                    .iter()
+                    .map(|&(strip, level, muted)| {
+                        let there = !done.glides.contains_key(&strip);
+                        (strip, there.then_some(level), Some(muted))
+                    })
+                    .collect();
+                (done.missed, done.unchecked) = self.missed_levels(&req.driver, &there).await;
+                Ok(done)
             }
             .await;
             if progress.dispatch.load(Ordering::Acquire)
@@ -248,12 +379,42 @@ impl Engine {
                     }
                 }
             }
-            let locks = applied?;
+            let mut done = applied.map_err(|error| {
+                if progress.dispatch.load(Ordering::Acquire) || !active() {
+                    return error;
+                }
+                self.plain_refusal(&access, error)
+            })?;
             self.touch_holder_locks(writer);
-            Ok(locks)
+            let glides = std::mem::take(&mut done.glides);
+            if !glides.is_empty() {
+                // Known before the lanes open for the next command.
+                let started = Glide::new(glides);
+                *self.glide.lock().unwrap() = Some(started.clone());
+                glide = Some(started);
+            }
+            Ok(done)
         }
         .await;
-        let (status, done, message) = match result {
+        let result = match (result, glide) {
+            (Ok(done), Some(glide)) => {
+                let engine = self.me.get().and_then(Weak::upgrade)?;
+                let writer = writer.to_owned();
+                tokio::spawn(Self::follow_glide(Glided {
+                    engine,
+                    glide,
+                    fade_ms: req.fade_ms.unwrap_or(DEFAULT_FADE_MS),
+                    req,
+                    writer,
+                    policy_revision,
+                    revision,
+                    done,
+                }));
+                return None;
+            }
+            (result, _) => result,
+        };
+        let result = match result {
             Ok(done) => (LocalRecallStatus::Success, done, None),
             Err(error) => {
                 let status = if progress.dispatch.load(Ordering::Acquire) {
@@ -264,16 +425,6 @@ impl Engine {
                 (status, Recalled::default(), Some(error.to_string()))
             }
         };
-        Event::LocalLibraryRecallResult {
-            request_id: req.request_id,
-            driver: req.driver,
-            epoch: req.epoch,
-            scene: req.scene,
-            revision,
-            status,
-            overrode_locks: done.locks,
-            skipped: done.skipped,
-            message,
-        }
+        Some(Self::recall_result(req, revision, result, None))
     }
 }

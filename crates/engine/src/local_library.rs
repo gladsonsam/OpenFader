@@ -58,7 +58,8 @@ use super::engine::{
 /// Combined library file name under the engine data dir.
 pub const LIBRARY_FILE_NAME: &str = "scenes.json";
 /// Current combined document version.
-pub const LIBRARY_VERSION: u64 = 11;
+pub const LIBRARY_VERSION: u64 = 12;
+const LIBRARY_VERSION_V11: u64 = 11;
 const LIBRARY_VERSION_V10: u64 = 10;
 const LIBRARY_VERSION_V9: u64 = 9;
 const LIBRARY_VERSION_V8: u64 = 8;
@@ -239,9 +240,8 @@ pub fn load_library(data_dir: Option<&Path>) -> LoadOutcome {
     };
     if raw.len() > MAX_FILE_BYTES {
         return fail(format!(
-            "local library {} too large ({} bytes > {MAX_FILE_BYTES})",
-            path.display(),
-            raw.len()
+            "The file with shows and snapshots is too large, the limit is {} MB",
+            MAX_FILE_BYTES >> 20
         ));
     }
     let doc: Value = match serde_json::from_slice(&raw) {
@@ -436,6 +436,8 @@ struct ShowDoc {
     name: String,
     #[serde(default)]
     scenes: Vec<NamedSceneDoc>,
+    #[serde(default)]
+    protected: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -538,7 +540,7 @@ fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, StoredS
         {
             return Err(format!("scenes[{i}]: FX insert requires library version 3"));
         }
-        if version < LIBRARY_VERSION && has("native_processors") {
+        if version < LIBRARY_VERSION_V11 && has("native_processors") {
             return Err(format!(
                 "scenes[{i}]: native processors require library version 11"
             ));
@@ -845,6 +847,11 @@ fn parse_shows(named: &[Value], version: u64) -> Result<Vec<Show>, String> {
         if !seen_shows.insert(name.clone()) {
             return Err(format!("shows[{i}]: duplicate show name {name:?}"));
         }
+        if version < LIBRARY_VERSION && doc.protected.is_some() {
+            return Err(format!("shows[{i}]: protected requires version 12"));
+        }
+        let protected = doc.protected.unwrap_or_default();
+        check_protected(&protected, &format!("shows[{i}].protected"))?;
         if doc.scenes.len() > MAX_SCENES_PER_SHOW {
             return Err(format!(
                 "shows[{i}]: too many scenes ({} > {MAX_SCENES_PER_SHOW})",
@@ -926,7 +933,11 @@ fn parse_shows(named: &[Value], version: u64) -> Result<Vec<Show>, String> {
                 .into(),
             );
         }
-        out.push(Show { name, scenes });
+        out.push(Show {
+            name,
+            scenes,
+            protected,
+        });
     }
     Ok(out)
 }
@@ -962,6 +973,23 @@ fn check_key(key: Option<&str>, what: &str) -> Result<(), String> {
                 "{what} too long ({} > {MAX_PARAM_ID_LEN})",
                 k.len()
             ));
+        }
+    }
+    Ok(())
+}
+
+fn check_protected(keys: &[String], what: &str) -> Result<(), String> {
+    if keys.len() > MAX_STRIPS_PER_SCENE {
+        return Err(format!(
+            "{what}: too many strips ({} > {MAX_STRIPS_PER_SCENE})",
+            keys.len()
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for key in keys {
+        check_key(Some(key), what)?;
+        if !seen.insert(key) {
+            return Err(format!("{what}: duplicate strip {key:?}"));
         }
     }
     Ok(())
@@ -1306,6 +1334,7 @@ pub fn validate_candidate(
         if show.scenes.len() > MAX_SCENES_PER_SHOW {
             return Err(format!("show {:?}: too many scenes", show.name));
         }
+        check_protected(&show.protected, &format!("show {:?} protected", show.name))?;
         let mut seen_scenes = std::collections::HashSet::new();
         for scene in &show.scenes {
             let cname = check_name(&scene.name, "scene name")?;
@@ -1390,7 +1419,7 @@ pub(crate) fn param_value_json(pv: &ParamValue) -> Value {
     }
 }
 
-/// Render v10 for full named snapshots, v9 for link settings, v8 for output EQ, v7 for RTA settings, v6 for monitor settings, v5 for output taps, v4 for automix, v3 for FX insert or mute-group state, otherwise retain v2.
+/// Render v12 for protected strips, v11 for native processors, v10 for full named snapshots, v9 for link settings, v8 for output EQ, v7 for RTA settings, v6 for monitor settings, v5 for output taps, v4 for automix, v3 for FX insert or mute-group state, otherwise retain v2.
 /// Numbered slots and parameter keys are sorted for stable bytes.
 pub fn build_library_doc(numbered: &HashMap<u16, StoredScene>, shows: &[Show]) -> Value {
     let mut slots: Vec<&StoredScene> = numbered.values().collect();
@@ -1401,8 +1430,10 @@ pub fn build_library_doc(numbered: &HashMap<u16, StoredScene>, shows: &[Show]) -
                 .iter()
                 .any(|s| s.full().is_some_and(|f| f.native_processors.is_some()))
         });
-    let version = if has_native {
+    let version = if shows.iter().any(|show| !show.protected.is_empty()) {
         LIBRARY_VERSION
+    } else if has_native {
+        LIBRARY_VERSION_V11
     } else if shows
         .iter()
         .any(|show| show.scenes.iter().any(|s| s.full().is_some()))
@@ -1429,31 +1460,121 @@ pub fn build_library_doc(numbered: &HashMap<u16, StoredScene>, shows: &[Show]) -
         LIBRARY_VERSION_V2
     };
     let scenes: Vec<Value> = slots.iter().map(|s| render_numbered(s)).collect();
-    let show_docs: Vec<Value> = shows
-        .iter()
-        .map(|show| {
-            serde_json::json!({
-                "name": show.name,
-                "scenes": show.scenes.iter().map(|scene| {
-                    if let Some(full) = scene.full() {
-                        let mut snapshot = render_numbered(full);
-                        let obj = snapshot.as_object_mut().unwrap();
-                        obj.remove("number"); obj.remove("name");
-                        return serde_json::json!({"name": scene.name, "snapshot": snapshot});
-                    }
-                    serde_json::json!({
-                    "name": scene.name,
-                    "main_fader": scene.main_fader,
-                    "strips": scene.strips.iter().map(|st| {
-                        let mut params = BTreeMap::new();
-                        for (id, pv) in &st.params { params.insert(id.clone(), param_value_json(pv)); }
-                        serde_json::json!({"strip": st.strip.0, "name": st.name, "fader": st.fader, "mute": st.mute, "params": params})
-                    }).collect::<Vec<_>>(),
-                    "notes": scene.notes,
-                }) }).collect::<Vec<_>>(),
-            })
-        }).collect();
+    let show_docs: Vec<Value> = shows.iter().map(render_show).collect();
     serde_json::json!({ "version": version, "scenes": scenes, "shows": show_docs })
+}
+
+fn render_show(show: &Show) -> Value {
+    let mut doc = serde_json::json!({
+        "name": show.name,
+        "scenes": show.scenes.iter().map(|scene| {
+            if let Some(full) = scene.full() {
+                let mut snapshot = render_numbered(full);
+                let obj = snapshot.as_object_mut().unwrap();
+                obj.remove("number"); obj.remove("name");
+                return serde_json::json!({"name": scene.name, "snapshot": snapshot});
+            }
+            serde_json::json!({
+            "name": scene.name,
+            "main_fader": scene.main_fader,
+            "strips": scene.strips.iter().map(|st| {
+                let mut params = BTreeMap::new();
+                for (id, pv) in &st.params { params.insert(id.clone(), param_value_json(pv)); }
+                serde_json::json!({"strip": st.strip.0, "name": st.name, "fader": st.fader, "mute": st.mute, "params": params})
+            }).collect::<Vec<_>>(),
+            "notes": scene.notes,
+        }) }).collect::<Vec<_>>(),
+    });
+    if !show.protected.is_empty() {
+        doc["protected"] = serde_json::json!(show.protected);
+    }
+    doc
+}
+
+/// Add what `document` holds. Nothing is replaced: a show whose name is taken
+/// gets a number behind it, and a snapshot whose place is taken gets the next
+/// free one. What is already there unchanged is left out, so that merging the
+/// same document twice adds nothing. On an error both libraries may be partly
+/// filled, so callers pass a copy.
+pub(crate) fn merge_library_doc(
+    document: &Value,
+    numbered: &mut HashMap<u16, StoredScene>,
+    shows: &mut Vec<Show>,
+) -> Result<(), String> {
+    if document
+        .get("version")
+        .and_then(Value::as_u64)
+        .is_some_and(|version| version > LIBRARY_VERSION)
+    {
+        return Err("These shows are from a newer OpenFader".to_string());
+    }
+    let (new_numbered, new_shows) = parse_library_doc(document).map_err(|error| {
+        openfader_core::diagnostic!("engine: library document refused: {error}");
+        "The shows or snapshots in this file are damaged".to_string()
+    })?;
+
+    let content = |scene: &StoredScene| {
+        let mut content = render_numbered(scene);
+        content.as_object_mut().unwrap().remove("number");
+        content
+    };
+    let mut new_numbered: Vec<StoredScene> = new_numbered.into_values().collect();
+    new_numbered.sort_by_key(|scene| scene.number);
+    for mut scene in new_numbered {
+        let same = content(&scene);
+        if numbered
+            .values()
+            .any(|own| own.name == scene.name && content(own) == same)
+        {
+            continue;
+        }
+        if numbered.contains_key(&scene.number) {
+            scene.number = (scene.number..=SCENE_MAX)
+                .chain(SCENE_MIN..=SCENE_MAX)
+                .find(|n| !numbered.contains_key(n))
+                .ok_or("There is no free snapshot number left")?;
+        }
+        numbered.insert(scene.number, scene);
+    }
+
+    let scenes = |show: &Show| render_show(show)["scenes"].take();
+    for mut show in new_shows {
+        let same = scenes(&show);
+        if let Some(own) = shows
+            .iter_mut()
+            .find(|own| own.name.starts_with(&show.name) && scenes(own) == same)
+        {
+            if own.protected.is_empty() {
+                own.protected = show.protected;
+            }
+            continue;
+        }
+        if shows.len() >= MAX_SHOWS {
+            return Err(format!("There is only room for {MAX_SHOWS} shows"));
+        }
+        show.name = free_show_name(&show.name, shows);
+        shows.push(show);
+    }
+    Ok(())
+}
+
+/// `name`, or with the first number behind it that makes it a new one.
+fn free_show_name(name: &str, shows: &[Show]) -> String {
+    let taken = |name: &str| shows.iter().any(|show| show.name == name);
+    if !taken(name) {
+        return name.to_string();
+    }
+    (2u32..)
+        .map(|n| {
+            let end = format!(" {n}");
+            let mut cut = name.len().min(MAX_NAME_LEN - end.len());
+            while !name.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            format!("{}{end}", name[..cut].trim_end())
+        })
+        .find(|name| !taken(name))
+        .expect("a free number exists")
 }
 
 fn render_numbered(s: &StoredScene) -> Value {
@@ -1555,8 +1676,8 @@ pub fn commit_file(
         serde_json::to_vec_pretty(&doc).map_err(|e| format!("library serialize failed: {e}"))?;
     if bytes.len() > MAX_FILE_BYTES {
         return Err(format!(
-            "library candidate too large ({} bytes > {MAX_FILE_BYTES})",
-            bytes.len()
+            "Shows and snapshots together are too large to keep, the limit is {} MB",
+            MAX_FILE_BYTES >> 20
         ));
     }
     if let Err(e) = std::fs::create_dir_all(data_dir) {

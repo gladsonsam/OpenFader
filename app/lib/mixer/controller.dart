@@ -701,6 +701,39 @@ class MixerController extends ChangeNotifier {
     };
   }
 
+  /// The rows that no strip of this mixer has for this client in any mix, with
+  /// what they were read from.
+  (Object, Set<StripElement>)? _absent;
+  Set<StripElement> get absentRows {
+    final from = (contentRevision, activeLayer, setup);
+    if (_absent case (final read, final rows)? when read == from) return rows;
+    bool ever(MixerChannel ch, StripElement row) =>
+        stripHas(ch, row) ||
+        const {
+              StripElement.mute,
+              StripElement.solo,
+              StripElement.pan,
+            }.contains(row) &&
+            edit.hasRow(ch, row) &&
+            !store.controlLocked(ch.master ? -1 : ch.channel!, row.name);
+    bool shows(StripKind kind, StripElement row) =>
+        stripLayout(kind).shows(row);
+    final rows = {
+      for (final row in emptyRows(const []))
+        if (!(shows(StripKind.main, row) && ever(master, row)) &&
+            !store.engine.strips.any(
+              (strip) =>
+                  strip.key != 'main' &&
+                  strip.key != store.masterProcessingTarget &&
+                  shows(_kindOf(strip.ch), row) &&
+                  ever(_channel(strip), row),
+            ))
+          row,
+    };
+    _absent = (from, rows);
+    return rows;
+  }
+
   /// The rows in which none of [strips] has anything.
   Set<StripElement> emptyRows(
     Iterable<MixerChannel> strips, {
@@ -1405,6 +1438,10 @@ class MixerController extends ChangeNotifier {
   /// them. A mixer does not have every value that its model could have.
   static const _previewPatience = Duration(milliseconds: 400);
 
+  /// The same for a fader or name that the mixer left unanswered. It shows as
+  /// not read then.
+  static const _answerPatience = Duration(milliseconds: 1500);
+
   /// Whether the open page has everything it shows, and how much of that it
   /// has. [onScreen] are the strips in sight, whose previews count as well.
   ({bool read, double part}) pageLoad({
@@ -1473,7 +1510,9 @@ class MixerController extends ChangeNotifier {
           needed &&
           (read == of ||
               engine.loadProgress?.finished == true ||
-              _pageStill.elapsed > _previewPatience),
+              _pageStill.elapsed > _previewPatience) ||
+          engine.loadProgress?.namesReady == true &&
+              _pageStill.elapsed > _answerPatience,
       part: of == 0 ? 1 : read / of,
     );
   }
@@ -1942,13 +1981,13 @@ class MixerController extends ChangeNotifier {
     final engine = store.engine;
     final session = engine.session;
     final destination = store.mixerFaderDestination;
-    final access = store.controlAccessEpoch;
+    final access = store.levelAccessEpoch;
     final relationships = engine.outputRelationships;
     final pair = ch.channel == null ? null : _linkedPair(ch.channel!);
     return (position) {
       if (store.engine.session != session ||
           store.mixerFaderDestination != destination ||
-          store.controlAccessEpoch != access ||
+          store.levelAccessEpoch != access ||
           (!ch.master &&
               !store.engine.strips.any(
                 (s) => s.ch == ch.channel && s.key == ch.key,

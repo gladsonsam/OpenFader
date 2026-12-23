@@ -4,60 +4,48 @@ part of '../settings.dart';
 class _Section extends StatelessWidget {
   final String title;
   final String? note;
+  final Widget? end;
   final List<Widget> children;
-  const _Section({required this.title, this.note, required this.children});
+  const _Section({
+    required this.title,
+    this.note,
+    this.end,
+    this.children = const [],
+  });
 
   @override
   Widget build(BuildContext context) => _Findable(
     label: title,
-    child: ConsoleGroup(title: title, note: note, children: children),
+    child: ConsoleGroup(
+      title: title,
+      note: note,
+      end: end,
+      children: children,
+    ),
   );
 }
 
-/// The subjects of a page.
+/// The subjects of a page, beside each other where there is room.
 class _Sections extends StatelessWidget {
   final List<Widget> children;
   const _Sections({required this.children});
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: AppDesign.spaceMd,
-    children: children,
-  );
+  Widget build(BuildContext context) =>
+      ConsoleGroupColumns(children: children);
 }
 
-/// The keys of a subject: under each other, or two in a row beside the
-/// sidebar. Those in a row are equally tall.
+/// The keys of a subject, under each other.
 class _Keys extends StatelessWidget {
   final List<Widget> children;
   const _Keys({required this.children});
 
   @override
-  Widget build(BuildContext context) {
-    final columns = _hasSidebar(MediaQuery.sizeOf(context)) ? 2 : 1;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: AppDesign.spaceSm,
-      children: [
-        for (var from = 0; from < children.length; from += columns)
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: AppDesign.spaceSm,
-              children: [
-                for (var i = from; i < from + columns; i++)
-                  Expanded(
-                    child: i < children.length
-                        ? children[i]
-                        : const SizedBox.shrink(),
-                  ),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: AppDesign.spaceSm,
+    children: children,
+  );
 }
 
 /// What opens a section, alone or in a list of them.
@@ -205,8 +193,12 @@ class _ActionRow extends StatelessWidget {
   final bool danger;
   final IconData icon;
   final FutureOr<void> Function() onTap;
+
+  /// Why it cannot be used now. The key stays, dimmed, and tells it on a tap.
+  final String? unavailableReason;
   const _ActionRow({
     required this.label,
+    this.unavailableReason,
     this.desc,
     this.danger = false,
     this.icon = Icons.chevron_right,
@@ -216,14 +208,25 @@ class _ActionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
+    final reason = unavailableReason;
     return _Findable(
       label: label,
-      child: _KeyBody(
-        label: label,
-        desc: desc,
-        foreground: danger ? p.readable(p.mute) : null,
-        end: _EndIcon(icon),
-        onTap: () => _runSettingsAction(context, onTap),
+      child: ConsoleReasonTap(
+        reason: reason,
+        child: _KeyBody(
+          label: label,
+          desc: desc,
+          foreground: reason != null
+              ? p.mutedText
+              : danger
+              ? p.readable(p.mute)
+              : null,
+          end: _EndIcon(icon),
+          hint: reason,
+          onTap: reason != null
+              ? null
+              : () => _runSettingsAction(context, onTap),
+        ),
       ),
     );
   }
@@ -240,7 +243,11 @@ class _KeyBody extends StatelessWidget {
   /// Empty space [end] has at its own right end.
   final double endAir;
   final VoidCallback? onTap;
+
+  /// Read out with the name, where it cannot be used.
+  final String? hint;
   const _KeyBody({
+    this.hint,
     required this.label,
     this.desc,
     this.foreground,
@@ -255,6 +262,8 @@ class _KeyBody extends StatelessWidget {
     final p = ConsolePalette.of(context);
     return Semantics(
       button: true,
+      enabled: onTap != null,
+      hint: hint,
       selected: selected,
       child: Material(
         color: p.keyFill,

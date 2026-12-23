@@ -143,11 +143,11 @@ extension _InputPresetPairs on _AppStorePresets {
     final cue = coupled.isEmpty
         ? null
         : coupled.every((f) => f.startsWith('hpf_'))
-        ? 'HPF + $peerLabel'
+        ? 'Low cut + $peerLabel'
         : !processing && kind == ProcessorPresetKind.eq &&
               fields.contains('hpf_freq') &&
               !shared.contains('hpf_freq')
-        ? 'EQ + $peerLabel · HPF $selectedLabel'
+        ? 'EQ + $peerLabel · Low cut $selectedLabel'
         : '$selectedLabel + $peerLabel';
     final context = jsonEncode([
       engine.syncEpoch,

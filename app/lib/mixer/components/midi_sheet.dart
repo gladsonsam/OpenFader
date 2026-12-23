@@ -133,7 +133,7 @@ class _MidiSheetState extends State<_MidiSheet> {
     );
   }
 
-  Widget _key(MidiTarget target, String name) {
+  Widget _key(MidiTarget target, String name, double size) {
     final p = ConsolePalette.of(context);
     final address = midi.addressOf(target);
     final learning = midi.learning == target;
@@ -163,7 +163,7 @@ class _MidiSheetState extends State<_MidiSheet> {
             [name],
             leastSize: AppDesign.microText,
             style: AppDesign.text(
-              size: AppDesign.body,
+              size: size,
               weight: FontWeight.w600,
             ),
           ),
@@ -181,10 +181,27 @@ class _MidiSheetState extends State<_MidiSheet> {
   }
 
   Widget _grid(List<(MidiTarget, String)> targets) => LayoutBuilder(
-    builder: (context, box) => ConsoleKeys(
-      columns: (box.maxWidth ~/ (AppDesign.touchTarget * 2)).clamp(1, 8),
-      children: [for (final (target, name) in targets) _key(target, name)],
-    ),
+    builder: (context, box) {
+      const gap = AppDesign.spaceSm;
+      final columns = (box.maxWidth ~/ (AppDesign.touchTarget * 2)).clamp(1, 8);
+      // All names at one size.
+      final size = ConsoleSharedFit({
+        for (final (_, name) in targets) name,
+      }, leastSize: AppDesign.minorText).size(
+        context,
+        DefaultTextStyle.of(context).style.merge(
+          AppDesign.text(size: AppDesign.body, weight: FontWeight.w600),
+        ),
+        // A hair less, for the outline of a key.
+        (box.maxWidth - (columns - 1) * gap) / columns - 2 * gap - 2,
+      );
+      return ConsoleKeys(
+        columns: columns,
+        children: [
+          for (final (target, name) in targets) _key(target, name, size),
+        ],
+      );
+    },
   );
 
   Widget _port(
@@ -208,7 +225,7 @@ class _MidiSheetState extends State<_MidiSheet> {
     end: end,
   );
 
-  /// Always as high, so nothing below it moves.
+  /// What the next tap or move does. Always as high, so nothing below it moves.
   Widget _status() {
     final learning = midi.learning;
     return SizedBox(
@@ -216,19 +233,16 @@ class _MidiSheetState extends State<_MidiSheet> {
       child: Row(
         spacing: AppDesign.spaceSm,
         children: [
-          // In line with the names in the panels.
-          const SizedBox(width: AppDesign.spaceXs),
           Expanded(
             child: ConsoleText(
               learning != null
                   ? learning.part == MidiPart.level
                         ? 'Move a fader or knob'
                         : 'Press a key'
-                  : midi.problem ??
-                        (midi.status == MidiStatus.off
-                            ? 'Choose a control surface'
-                            : 'Tap what to control'),
-              tone: learning != null || midi.problem != null
+                  : midi.status == MidiStatus.off
+                  ? 'MIDI is off'
+                  : 'Tap what to control',
+              tone: learning != null
                   ? ConsoleTextTone.warning
                   : ConsoleTextTone.muted,
               maxLines: 2,
@@ -236,6 +250,14 @@ class _MidiSheetState extends State<_MidiSheet> {
             ),
           ),
           if (learning != null) ...[
+            if (midi.learningAsks case final ask?)
+              ConsoleKey(
+                label: 'Ask first',
+                toggle: true,
+                on: ask,
+                horizontalPadding: AppDesign.spaceSm,
+                onPressed: () => midi.setLearningAsks(!ask),
+              ),
             if (midi.addressOf(learning) != null)
               ConsoleButton(
                 label: 'Clear',
@@ -330,6 +352,13 @@ class _MidiSheetState extends State<_MidiSheet> {
                       ),
                     ),
                   ),
+                  if (midi.problem case final problem?)
+                    ConsoleText(
+                      problem,
+                      tone: ConsoleTextTone.warning,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   if (input != null)
                     _port(
                       'Lights',
@@ -358,15 +387,15 @@ class _MidiSheetState extends State<_MidiSheet> {
                           expand: true,
                           toggle: true,
                           on: tab == _tab,
-                          tone: ConsoleKeyTone.accent,
+                          outlined: true,
                           horizontalPadding: AppDesign.spaceXs,
                           onPressed: () => setState(() => _tab = tab),
                         ),
                     ],
                   ),
+                  if (input != null) _status(),
                 ],
               ),
-              _status(),
               if (_tab == _Tab.buttons)
                 ..._buttons()
               else ...[
@@ -383,7 +412,7 @@ class _MidiSheetState extends State<_MidiSheet> {
                               expand: true,
                               toggle: true,
                               on: part == _part,
-                              tone: ConsoleKeyTone.accent,
+                              outlined: true,
                               horizontalPadding: AppDesign.spaceXs,
                               onPressed: () => setState(() => _part = part),
                             ),

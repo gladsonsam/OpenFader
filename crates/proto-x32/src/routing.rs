@@ -32,8 +32,9 @@ pub(crate) use cache::{
     retire_console_proof, with_proof,
 };
 use cache::{
-    cached_output_control_value, cached_route_raws, cached_route_state, invalidate_route,
-    remember_output_controls, remember_route, shown_route_state, OUTPUT_CTL_CACHE, ROUTE_CACHE,
+    cached_output_control_value, cached_route_raws, invalidate_route,
+    remember_output_controls, remember_route, shown_route_raws, shown_route_state,
+    OUTPUT_CTL_CACHE, ROUTE_CACHE,
 };
 use refresh::{read_output_invert, read_route_int, refresh_output_controls_on, refresh_route_on};
 pub(crate) use refresh::{route_maintenance_task, RouteRefresh};
@@ -79,7 +80,7 @@ fn output_control_row(
     control: &str,
     label: &str,
     description: &str,
-    choices: &[&str],
+    choices: &[&'static str],
     range: Option<openfader_core::destinations::DestinationRange>,
     value: f32,
 ) -> anyhow::Result<DestinationControl> {
@@ -104,9 +105,9 @@ fn output_control_row(
         choices: choices
             .iter()
             .enumerate()
-            .map(|(i, label)| DestinationChoice {
+            .map(|(i, &label)| DestinationChoice {
                 value: i as f32,
-                label: (*label).into(),
+                label: crate::presentation::position_words(label).into(),
             })
             .collect(),
         range,
@@ -1163,9 +1164,7 @@ impl X32Driver {
         let before = before.ok_or_else(|| anyhow::anyhow!("x32: {control} unavailable at {id}"))?;
         // The engine passes the whole `routing`-surface block for this
         // target (tap + invert + delay rows); the caller's block must
-        // still contain exactly this verified row. A desk-side move (even
-        // an A -> B -> A repaint, which carries a new revision) fails
-        // closed here.
+        // still contain exactly this verified row.
         anyhow::ensure!(
             snapshot.contains(&before),
             "x32: output {control} changed; reopen the control"
@@ -1187,9 +1186,12 @@ impl X32Driver {
             before.generation == Some(generation),
             "x32: output session changed"
         );
+        if !self.route_proven(id) {
+            let _ = refresh_route_on(&session, generation, id).await;
+        }
         // Source companion: the extra leaf binds to its socket; a
         // desk-side repatch across this write fails closed.
-        let route = cached_route_state(Some(generation), id)?;
+        let route = shown_route_state(Some(generation), id)?;
         anyhow::ensure!(
             route.generation == generation,
             "x32: output session changed"
@@ -1220,12 +1222,11 @@ impl X32Driver {
         );
         anyhow::ensure!(check(), "x32: output engine session or policy changed");
         // Exact agreement with the triple the descriptor was built from,
-        // plus the sibling extra leaves: any desk-side move (including an
-        // A -> B -> A repaint, which carries a new revision) fails closed
-        // here. Delay writes never validate against the tap guard value —
+        // plus the sibling extra leaves: any other value on the mixer fails
+        // closed here. Delay writes never validate against the tap guard value —
         // each control validates against its own cached leaf — but a moved
         // tap/invert companion still fails the write.
-        let (exp_src, exp_tap, exp_inv) = cached_route_raws(Some(generation), id)?;
+        let (exp_src, exp_tap, exp_inv) = shown_route_raws(Some(generation), id)?;
         let (src2, tap2, invert2) = self.read_route_triple(&session, &addr).await?;
         anyhow::ensure!(
             (src2, tap2, invert2) == (exp_src, exp_tap, exp_inv)
@@ -1392,7 +1393,7 @@ impl X32Driver {
             before.generation == Some(generation),
             "x32: output session changed"
         );
-        let route = cached_route_state(Some(generation), id)?;
+        let route = shown_route_state(Some(generation), id)?;
         anyhow::ensure!(
             Some(route.revision) == before.revision && route.generation == generation,
             "x32: output source or tap changed; reopen the control"
@@ -1407,7 +1408,7 @@ impl X32Driver {
             }
             None => route.source.clone(),
         };
-        let (expected_raw, tap_raw, invert_raw) = cached_route_raws(Some(generation), id)?;
+        let (expected_raw, tap_raw, invert_raw) = shown_route_raws(Some(generation), id)?;
         let _lane = self.writes.write().await;
         self.ensure_current(&session)?;
         anyhow::ensure!(
@@ -1416,8 +1417,7 @@ impl X32Driver {
         );
         anyhow::ensure!(check(), "x32: output engine session or policy changed");
         // Exact integer agreement with the triple the descriptor was built
-        // from: any desk-side move (including an A -> B -> A repaint,
-        // which carries a new revision) fails closed here.
+        // from: any other value on the mixer fails closed here.
         let addr = route_addr(id)?;
         let (src2, tap2, invert2) = self.read_route_triple(&session, &addr).await?;
         anyhow::ensure!(

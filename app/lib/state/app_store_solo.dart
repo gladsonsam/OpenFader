@@ -28,7 +28,7 @@ extension _SoloControls on _AppStoreContext {
       final pair = engine.stereoPairs.where((p) => p.contains(strip.ch));
       if (pair.length > 1 ||
           pair.any((p) => p.any((ch) =>
-              !engine.valueKnown(ch, 'link') ||
+              !engine.valueCurrent(ch, 'link') ||
               engine.params[ch]?['link'] != false ||
               ps.isPending(_maps, ch, 'link')))) {
         return false;
@@ -58,6 +58,7 @@ extension _SoloControls on _AppStoreContext {
     final result = setDestinationControlWithReceipt(row, next);
     _syncControlNotes();
     unawaited(result.then((receipt) {
+      final wanted = _soloWanted.remove(row.target);
       if (_presetDisposed ||
           owner != (_clientId, engine.session, engine.syncEpoch)) {
         return;
@@ -66,6 +67,7 @@ extension _SoloControls on _AppStoreContext {
         _reportControlNotice(receipt.error!);
       } else {
         _ownedSolo = next == 1 ? receipt.applied : null;
+        if (wanted != null && wanted != next) _toggleExclusiveSolo(ch);
       }
       _soloStateChanged();
     }));
@@ -186,7 +188,9 @@ extension _SoloControls on _AppStoreContext {
     if (row == null || !_targetSoloReady(ch)) return;
     // Guarded immediate command, never coalesced or replayed after reconnect.
     unawaited(
-      setDestinationControl(row, row.value == 1 ? 0 : 1).then((error) {
+      setDestinationControl(row, _destinationAwaited(row) == 1 ? 0 : 1).then((
+        error,
+      ) {
         if (error != null) _noteTransportError(StateError(error));
       }),
     );

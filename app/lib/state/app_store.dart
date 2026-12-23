@@ -54,6 +54,7 @@ import '../core/gain_compensation.dart';
 import '../core/channel_name.dart';
 import '../core/channel_clipboard.dart';
 import '../core/channel_preset_store.dart';
+import '../settings/backup.dart';
 import '../settings/channel_presets.dart';
 import '../core/coalescer.dart';
 import '../core/processor_presets.dart';
@@ -95,6 +96,7 @@ part 'app_store_setup_action.dart';
 part 'app_store_appearance.dart';
 part 'app_store_assignments.dart';
 part 'app_store_shared_settings.dart';
+part 'app_store_undo.dart';
 part 'app_store_presets.dart';
 part 'app_store_preset_pairs.dart';
 part 'app_store_input_clipboard.dart';
@@ -169,6 +171,7 @@ abstract class _AppStoreContext extends ChangeNotifier
         _AppStoreAppearanceContract,
         _AppStoreAssignmentsContract,
         _AppStoreSharedSettingsContract,
+        _AppStoreUndoContract,
         _AppStorePresetsContract,
         _AppStoreSessionContract,
         _AppStorePollContract,
@@ -231,6 +234,7 @@ class AppStore extends _AppStoreContext
         _AppStoreAppearance,
         _AppStoreAssignments,
         _AppStoreSharedSettings,
+        _AppStoreUndo,
         _AppStorePresets,
         _AppStoreChannelPresets,
         _AppStoreSession,
@@ -291,6 +295,11 @@ class AppStore extends _AppStoreContext
   /// Every control frame, before it is applied.
   @override
   void Function(Map<String, dynamic> frame)? onFrame;
+
+  /// The connection is lost, but the values of before are still there. They
+  /// are gone once this is done.
+  @override
+  Future<void> Function()? beforeLoss;
   @override
   String _clientId;
   @override
@@ -391,6 +400,8 @@ class AppStore extends _AppStoreContext
     _invalidatePresetOperations('The connection was closed.');
     _interruptAssignmentEdit('The connection was closed.');
     _interruptSetting('The connection was closed.');
+    _clearUndo();
+    _undoName.dispose();
     _failNameEdits('The connection was closed.');
     _coalescer.clear();
     for (final note in <ChangeNotifier>[
@@ -405,6 +416,7 @@ class AppStore extends _AppStoreContext
       ..._soloNotes.values,
       ..._sendParamNotes.values,
       ..._eqNotes.values,
+      ..._valueNotes.values,
       ..._mixerFaderNotes.values,
       _masterFaderNote,
       _masterMutedNote,

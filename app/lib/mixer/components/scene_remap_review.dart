@@ -75,7 +75,7 @@ Widget _routeLabels(
             : _inputLabel(context, to, color: p.accent),
       ),
       if (value != null)
-        Icon(Icons.expand_more, size: 18, color: enabled ? p.mutedText : p.disabledText),
+        ConsoleSelectArrow(color: enabled ? p.text : p.disabledText),
     ],
   );
 }

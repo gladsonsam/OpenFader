@@ -67,7 +67,7 @@ fn specs() -> &'static [(u32, DestinationControl)] {
                 active_when: None,
                 read_only: false,
                 members: Vec::new(), revision: Some(0), generation: Some(0), preset: false,
-                target: "rta".into(), target_label: "Shared RTA".into(), target_name: None,
+                target: "rta".into(), target_label: "Shared analyzer".into(), target_name: None,
                 send_slot: None, surface: "output_rta".into(), id: id.into(), label: label.into(),
                 gesture: None, tap_tempo: false, switch: None,
                 description: "Shared analyzer. Changes also affect other connected controllers. Unknown source families remain unavailable.".into(),

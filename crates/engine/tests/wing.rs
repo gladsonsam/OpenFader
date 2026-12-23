@@ -66,7 +66,7 @@ async fn wing_registry_exposes_topology_fx_choices_and_read_only_metadata() {
     assert!(hall
         .params
         .iter()
-        .any(|p| p.label == "DECAY" && p.scale == "log"));
+        .any(|p| p.label == "Decay" && p.scale == "log"));
     let enhancer = types.iter().find(|t| t.id == "ENHANCE").unwrap();
     assert!(enhancer.slots.contains(&16));
     assert!(types

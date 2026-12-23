@@ -128,9 +128,11 @@ impl ScopedSceneFade<'_> {
     }
 
     pub(super) fn skip_level_write(&self, strip: StripId) -> bool {
-        self.positions
-            .get(&strip.0)
-            .is_some_and(|p| p.start == p.level)
+        self.glides.contains_key(&strip.0)
+            || self
+                .positions
+                .get(&strip.0)
+                .is_some_and(|p| p.start == p.level)
             || self
                 .shared_peer(strip, Control::Fader)
                 .is_some_and(|peer| peer.0 < strip.0 && self.positions.contains_key(&peer.0))
@@ -243,6 +245,9 @@ impl ScopedSceneFade<'_> {
                 },
             );
         }
+        if self.glide && want_fader {
+            self.glide_positions()?;
+        }
         for (&index, row) in &self.positions {
             for control in [Control::Fader, Control::Mute] {
                 if let Some(member) = self.shared_peer(StripId(index), control) {
@@ -272,6 +277,49 @@ impl ScopedSceneFade<'_> {
             }
         }
         self.verify_inputs().await
+    }
+
+    /// Leave the levels that move later where they are now.
+    fn glide_positions(&mut self) -> Result<()> {
+        let chosen = {
+            let rows: BTreeMap<u16, glide::Candidate<'_>> = self
+                .positions
+                .iter()
+                .map(|(&index, row)| {
+                    let row = glide::Candidate {
+                        start: row.start,
+                        target: row.level,
+                        muted: row.muted,
+                        target_mute: row.target_mute,
+                        members: &row.faders,
+                    };
+                    (index, row)
+                })
+                .collect();
+            glide::choose(&rows)
+        };
+        for index in chosen {
+            let strip = StripId(index);
+            let follows = self
+                .shared_peer(strip, Control::Fader)
+                .is_some_and(|peer| peer.0 < index);
+            let row = &self.positions[&index];
+            let moves = glide::Row::new(
+                index,
+                (row.start, row.level),
+                &row.faders,
+                true,
+                row.contexts.get("fader").cloned(),
+                follows,
+            );
+            self.glides.insert(index, moves);
+        }
+        for index in self.glides.keys() {
+            if let Some(row) = self.positions.get_mut(index) {
+                row.level = row.start;
+            }
+        }
+        Ok(())
     }
 
     /// Read the level and mute of several strips at the same time.

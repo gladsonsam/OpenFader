@@ -11,6 +11,7 @@ import '../core/plain_error.dart';
 import '../core/channel_clipboard.dart';
 import '../core/channel_name.dart';
 import '../core/channel_preset_store.dart' show ChannelPresetStore;
+import '../core/file_dialog.dart';
 import '../core/processor_presets.dart';
 import '../ui/console.dart';
 import 'channel_preset_library.dart';
@@ -79,6 +80,7 @@ Future<void> showChannelNameEditor(
     bool colors = false,
     VoidCallback? onOpen,
     VoidCallback? onChoose,
+    VoidCallback? onAllNames,
     MuteLock? muteLock}) {
   final processing = store is ChannelClipboardStore
       ? (store as ChannelClipboardStore).captureChannelProcessingTarget(target)
@@ -104,7 +106,8 @@ Future<void> showChannelNameEditor(
     (_) => _NameEditor(
         store: store, target: target, presets: presets, processing: processing, icons: icons,
         colors: colors,
-        onOpen: onOpen, onChoose: onChoose, muteLock: muteLock),
+        onOpen: onOpen, onChoose: onChoose, onAllNames: onAllNames,
+        muteLock: muteLock),
     anchorBounds: anchorBounds,
   );
 }
@@ -135,6 +138,9 @@ class _NameEditor extends StatefulWidget {
 
   /// Starts to choose several channels with this one.
   final VoidCallback? onChoose;
+
+  /// Leads to the names of all channels.
+  final VoidCallback? onAllNames;
   final ChannelNameTarget target;
   final List<ProcessorPresetTarget> presets;
   final ChannelProcessingTarget? processing;
@@ -143,6 +149,7 @@ class _NameEditor extends StatefulWidget {
     required this.store,
     this.onOpen,
     this.onChoose,
+    this.onAllNames,
     this.muteLock,
     required this.icons,
     required this.colors,
@@ -354,7 +361,7 @@ class _NameEditorState extends State<_NameEditor> {
       (widget.store.nameByteLimit == null ||
           utf8.encode(_text.text).length <= widget.store.nameByteLimit!);
 
-  Future<void> _rename() => _run(() async {
+  Future<void> _rename({VoidCallback? then}) => _run(() async {
         final unavailable = _nameUnavailable;
         if (unavailable != null) {
           setState(() => _nameError = unavailable);
@@ -369,6 +376,7 @@ class _NameEditorState extends State<_NameEditor> {
             showSourceNameEnded(context, widget.store, widget.target);
           }
           Navigator.pop(context);
+          then?.call();
         } else {
           setState(() => _nameError = error);
         }
@@ -438,9 +446,9 @@ class _NameEditorState extends State<_NameEditor> {
   });
 
   Future<void> _importIcon() => _run(() async {
-        final file = await FilePicker.pickFile(
+        final file = await openDialog(() => FilePicker.pickFile(
             type: FileType.custom,
-            allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp']);
+            allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp']));
         if (file == null || !mounted) return;
         const limit = 8 * 1024 * 1024;
         if ((await file.length() ?? 0) > limit) {
@@ -558,7 +566,7 @@ class _NameEditorState extends State<_NameEditor> {
       await _run(() async {
         final error =
             await _clipboardStore.copyChannelProcessing(widget.processing!);
-        _report(error, 'Channel DSP copied.');
+        _report(error, 'Channel settings copied.');
       });
     } finally {
       if (mounted) setState(() => _clipboardActive = false);
@@ -849,6 +857,13 @@ class _NameEditorState extends State<_NameEditor> {
           Navigator.pop(context);
           choose();
         }, navigates: false),
+      if (widget.onAllNames case final all?)
+        _option('All channel names', Icons.label_outline, () {
+          // A name that is typed here is kept.
+          if (_canRename) return unawaited(_rename(then: all));
+          Navigator.pop(context);
+          all();
+        }, navigates: false),
       if (_moreRows().isNotEmpty)
         _option('More', Icons.more_horiz, () => _go(_ChannelPage.more)),
     ];
@@ -1027,9 +1042,10 @@ class _NameEditorState extends State<_NameEditor> {
             ? AppDesign.controlHeight : AppDesign.touchTarget;
         final columns = ((box.maxWidth + gap) / (min + gap)).floor().clamp(1, openFaderIcons.length);
         final size = (box.maxWidth + gap) / columns - gap;
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (error != null || missing)
-            Text(error ?? resolved.reason ?? 'Icon unavailable',
+        return ConsoleReasonTap(reason: error, child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (missing)
+            Text(resolved.reason ?? 'Icon unavailable',
                 style: AppDesign.type(AppDesign.body, color: p.readable(p.mute))),
           if (matches.isEmpty && imported.isEmpty)
             const Center(child: Text('No matching icons')),
@@ -1051,7 +1067,7 @@ class _NameEditorState extends State<_NameEditor> {
                 ]),
             ]),
           ],
-        ]);
+        ]));
       });
   }
 
@@ -1269,9 +1285,8 @@ class _NameEditorState extends State<_NameEditor> {
       ConsoleKeys(columns: 2, children: [
       _option('Save', Icons.add, () => _editPresetName(),
           reason: error, navigates: false, section: false),
-      if (error == null)
-        _option('Reload', Icons.refresh, () => _run(_reloadLibrary),
-            navigates: false, section: false),
+      _option('Reload', Icons.refresh, () => _run(_reloadLibrary),
+          reason: error, navigates: false, section: false),
       _option('Copy', Icons.copy_outlined, _copyProcessor,
           reason: error, navigates: false, section: false),
       if (_presetStore.inputProcessorCopied(target))

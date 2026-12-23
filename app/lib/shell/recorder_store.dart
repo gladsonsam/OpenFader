@@ -16,9 +16,13 @@ class ShellRecorderStore extends RecorderStore {
     required this.host,
     required this.names,
     required this.controlAllowed,
+    required this.shareAllowed,
     required this.automaticContext,
   });
   final bool Function() controlAllowed;
+
+  /// Whether the limits of this device let its user choose who joins.
+  final bool Function() shareAllowed;
   final Object? Function() automaticContext;
   @override
   Object? get automaticOwner =>
@@ -141,6 +145,8 @@ class ShellRecorderStore extends RecorderStore {
   @override
   bool get canAdminRemote => !kIsWeb && host is DesktopHost;
   @override
+  bool get canShareMixer => canAdminRemote && shareAllowed();
+  @override
   Map<String, dynamic> get remoteStatus => _remoteStatus;
   @override
   List<String> get remoteClients => _remoteClients;
@@ -215,7 +221,7 @@ class ShellRecorderStore extends RecorderStore {
 
   @override
   Future<void> setRemoteAccess(RemoteAccessEdit edit) async {
-    if (_disposed || !canAdminRemote || _remotePending) return;
+    if (_disposed || !canShareMixer || _remotePending) return;
     if (!edit.current(_remoteAccess)) {
       _remoteError = 'Device access changed. Reopen the editor.';
       _notify();
@@ -253,6 +259,7 @@ class ShellRecorderStore extends RecorderStore {
     if (_disposed || !canAdminRemote || _remotePending || action == 'access') {
       return;
     }
+    if (action != 'allowRecording' && !canShareMixer) return;
     _remoteMutation++;
     _remotePending = true;
     _remoteError = null;
@@ -683,7 +690,7 @@ class ShellRecorderStore extends RecorderStore {
       'buckets': buckets
     });
     if (result['error'] != null) throw StateError('${result['error']}');
-    if (_waveformCache.length >= 24) {
+    if (_waveformCache.length >= 8) {
       _waveformCache.remove(_waveformCache.keys.first);
     }
     // A live interval can gain more published PCM bins on the next shell poll.

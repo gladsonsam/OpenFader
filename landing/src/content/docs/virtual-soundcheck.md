@@ -28,7 +28,7 @@ Otherwise the **Manual playback** window opens and shows the reason. Manual play
 
 OpenFader saves your live input patching, switches the inputs to the playback channels and starts the take. Your faders, mutes and processing work as normal.
 
-To finish, tap **Tools**, then **Return to live**, or tap the lit **Soundcheck** key. OpenFader puts your input patching back. Your mix changes stay.
+To finish, tap **Return to live**. On a phone on its side this is the lit **Soundcheck** key. OpenFader puts your input patching back. Your mix changes stay.
 
 **Stop** only stops playback. The mixer stays on the playback channels until you return to live.
 
@@ -41,14 +41,14 @@ To finish, tap **Tools**, then **Return to live**, or tap the lit **Soundcheck**
 
 OpenFader never changes the mixer in manual mode.
 
-To finish, tap **Tools**, then **Return to live**. Playback stops. Switch the mixer back to its live inputs, then tap **Live inputs restored**. Until you do, OpenFader does not start a new recording or soundcheck.
+To finish, tap **Return to live**. Playback stops. Switch the mixer back to its live inputs, then tap **Live inputs restored**. Until you do, OpenFader does not start a new recording or soundcheck.
 
 ## If something goes wrong
 
 If the mixer disconnects, or someone changes the patching at the desk during an automatic soundcheck, OpenFader does not guess. It shows **Routing recovery required**:
 
 - **Rebind recovery:** use this when the same mixer is connected again. Tap **Confirm mixer and rebind**, then return to live to put the patching back.
-- **Accept current routing and archive:** use this if you already put the mixer back by hand.
+- **Keep current routing:** use this if you already put the mixer back by hand.
 
 Recording stays blocked until one of these is done.
 

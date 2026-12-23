@@ -11,14 +11,23 @@ enum ButtonKind {
   tap('Tap tempo'),
   page('Page'),
   mix('Mix'),
-  scene('Scene'),
-  snapshot('Snapshot');
+  scene('Scene', recalls: true),
+
+  /// To the scene after or before the last one of the open show.
+  sceneStep('Show', recalls: true),
+  snapshot('Snapshot', recalls: true),
+
+  /// Takes back the last change that was made on this device.
+  undo('Undo');
 
   final String label;
 
   /// Has an on and an off, so it can also act only while it is held.
   final bool switches;
-  const ButtonKind(this.label, {this.switches = false});
+
+  /// Changes the whole mix.
+  final bool recalls;
+  const ButtonKind(this.label, {this.switches = false, this.recalls = false});
 }
 
 /// One thing a button does. [target] is the key the mixer, or the layout for a
@@ -28,14 +37,26 @@ class ButtonAction {
   final ButtonKind kind;
   final String target, name;
 
-  /// What it switches to. Null switches to the other side each time, which only
-  /// a button with one step can do.
+  /// What it always switches to, where someone chose that. Null goes along with
+  /// its button, see [CustomButton.switches].
   final bool? to;
-  const ButtonAction(this.kind, this.target, this.name, {this.to});
+
+  /// A recall asks before it starts.
+  final bool ask;
+  const ButtonAction(
+    this.kind,
+    this.target,
+    this.name, {
+    this.to,
+    this.ask = true,
+  });
 
   /// The same as one of several steps.
   ButtonAction get asStep => kind.switches && to == null ? withTo(true) : this;
-  ButtonAction withTo(bool? to) => ButtonAction(kind, target, name, to: to);
+  ButtonAction withTo(bool? to) =>
+      ButtonAction(kind, target, name, to: to, ask: ask);
+  ButtonAction withAsk(bool ask) =>
+      ButtonAction(kind, target, name, to: to, ask: ask);
 
   static ButtonAction? decode(Object? data) {
     if (data is! Map) return null;
@@ -50,6 +71,7 @@ class ButtonAction {
       target,
       name is String ? name : target,
       to: kind.switches && to is bool ? to : null,
+      ask: !kind.recalls || data['ask'] != false,
     );
   }
 
@@ -58,6 +80,7 @@ class ButtonAction {
     'on': target,
     'name': name,
     'to': ?to,
+    if (!ask) 'ask': false,
   };
 
   @override
@@ -66,16 +89,17 @@ class ButtonAction {
       kind == other.kind &&
       target == other.target &&
       name == other.name &&
-      to == other.to;
+      to == other.to &&
+      ask == other.ask;
 
   @override
-  int get hashCode => Object.hash(kind, target, name, to);
+  int get hashCode => Object.hash(kind, target, name, to, ask);
 }
 
 class CustomButton {
   final String id;
 
-  /// Never empty. Several are done one after the other.
+  /// Never empty.
   final List<ButtonAction> actions;
 
   /// Null shows what it does.
@@ -90,6 +114,29 @@ class CustomButton {
 
   ButtonAction get action => actions.first;
 
+  /// Whether it goes to and fro: all on, or else all off. One step of another
+  /// kind, or one that always goes to the same side, makes it a list that is
+  /// done in order.
+  bool get switches => _switches(actions);
+  static bool _switches(List<ButtonAction> actions) => actions.every(
+    (action) =>
+        action.kind.switches && (actions.length == 1 || action.to == null),
+  );
+
+  /// What a tap does. In a list a step without a choice switches on.
+  List<ButtonAction> get steps => switches || !many
+      ? actions
+      : [for (final action in actions) action.asStep];
+
+  /// The same for every step, or null to switch to and fro.
+  CustomButton always(bool? to, {bool hold = false}) => copyWith(
+    actions: [
+      for (final action in actions)
+        action.kind.switches ? action.withTo(to) : action,
+    ],
+    hold: hold,
+  );
+
   static String newId() => 'button_${DateTime.now().microsecondsSinceEpoch}';
 
   /// What it is called, or the names of what it acts on.
@@ -103,13 +150,15 @@ class CustomButton {
   }) => CustomButton(
     id,
     actions ?? this.actions,
-    hold: hold ?? this.hold,
+    hold: (hold ?? this.hold) && _switches(actions ?? this.actions),
     name: name ?? this.name,
   );
 
   Map<String, Object> toJson() => {
     'id': id,
     'actions': [for (final action in actions) action.toJson()],
+    // Without this an "on" comes from before there was a choice.
+    if (many && actions.any((action) => action.to != null)) 'chosen': true,
     if (hold) 'hold': true,
     'name': ?name,
   };
@@ -125,14 +174,17 @@ class CustomButton {
                 case final actions when actions.isNotEmpty && seen.add(id))
               CustomButton(
                 id,
-                // Several steps never switch to and fro.
                 actions.length == 1
                     ? [actions.single.withTo(null)]
                     : [
                         for (final action in actions.take(mostSteps))
-                          action.asStep,
+                          entry['chosen'] != true && action.to == true
+                              ? action.withTo(null)
+                              : action,
                       ],
-                hold: entry['hold'] == true && actions.length == 1,
+                hold:
+                    entry['hold'] == true &&
+                    (actions.length == 1 || _switches(actions)),
                 name: switch (entry['name']) {
                   final String name when name.trim().isNotEmpty => name,
                   _ => null,
@@ -151,6 +203,7 @@ class CustomButton {
                 moved[action.target]!,
                 action.name,
                 to: action.to,
+                ask: action.ask,
               )
             : action,
     ],
@@ -225,6 +278,9 @@ class ButtonTarget {
     this.act,
   });
 }
+
+/// The two targets of [ButtonKind.sceneStep].
+const stepNext = 'next', stepPrevious = 'previous';
 
 /// The effects, scenes and snapshots of the mixer that is connected.
 abstract interface class ButtonTargets {

@@ -89,6 +89,16 @@ class RecorderTitle extends StatelessWidget {
   final String title;
   final String? detail;
 
+  /// Of a row with the two lines and keys beside them.
+  static double heightOf(BuildContext context) => math.max(
+    AppDesign.touchTarget,
+    (MediaQuery.textScalerOf(context).scale(
+              ConsoleTextRole.sectionTitle.size + ConsoleTextRole.caption.size,
+            ) *
+            1.25)
+        .ceilToDouble(),
+  );
+
   @override
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
@@ -121,6 +131,7 @@ class RecorderKey extends StatelessWidget {
     this.semanticLabel,
     this.selected,
     this.icon,
+    this.iconOnly = false,
     this.expand = false,
     this.width,
     required this.onPressed,
@@ -132,6 +143,9 @@ class RecorderKey extends StatelessWidget {
   /// Null for a key that only does something.
   final bool? selected;
   final IconData? icon;
+
+  /// Where large text leaves no room for the word.
+  final bool iconOnly;
   final bool expand;
   final double? width;
   final VoidCallback? onPressed;
@@ -143,7 +157,8 @@ class RecorderKey extends StatelessWidget {
     final key = ConsoleKey(
       label: label,
       semanticLabel: semanticLabel,
-      icon: icon,
+      icon: iconOnly ? null : icon,
+      glyph: iconOnly ? Icon(icon, size: AppDesign.iconSize) : null,
       height: AppDesign.touchTarget,
       horizontalPadding: AppDesign.spaceSm,
       expand: expand,
@@ -175,17 +190,20 @@ class RecorderHeader extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(
-      AppDesign.spaceMd,
-      AppDesign.spaceMd,
-      AppDesign.spaceMd,
-      0,
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: AppDesign.spaceMd,
-      children: children,
+  Widget build(BuildContext context) => ConsoleFocusArea(
+    place: ConsoleAreaPlace.bar,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppDesign.spaceMd,
+        AppDesign.spaceMd,
+        AppDesign.spaceMd,
+        0,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: AppDesign.spaceMd,
+        children: children,
+      ),
     ),
   );
 }
@@ -197,6 +215,7 @@ class RecorderSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ConsoleSections(
+    clip: false,
     children: [Padding(padding: AppDesign.panelPadding, child: child)],
   );
 }
@@ -276,16 +295,24 @@ class _MonitorBar extends StatelessWidget {
           tone: ConsoleTextTone.muted,
         ),
         const SizedBox(width: AppDesign.spaceXs),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(2),
+        RepaintBoundary(
           child: Container(
             width: 64,
             height: 6,
-            color: p.groove(p.panel),
+            decoration: BoxDecoration(
+              color: p.groove(p.panel),
+              borderRadius: BorderRadius.circular(2),
+            ),
             alignment: Alignment.centerLeft,
             child: FractionallySizedBox(
               widthFactor: fraction,
-              child: ColoredBox(color: color),
+              heightFactor: 1,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
             ),
           ),
         ),
@@ -368,11 +395,14 @@ class RecorderInterface extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const ConsoleText(
-                  'Audio interface',
-                  role: ConsoleTextRole.sectionTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                ConsoleFitText(
+                  const ['Audio interface', 'Interface'],
+                  textAlign: TextAlign.start,
+                  leastSize: AppDesign.controlLabel,
+                  style: consoleTextStyle(
+                    context,
+                    ConsoleTextRole.sectionTitle,
+                  ),
                 ),
                 Tooltip(
                   message: text,

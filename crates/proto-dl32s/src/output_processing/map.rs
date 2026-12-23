@@ -240,7 +240,7 @@ pub(super) fn specs() -> &'static [Spec] {
             add(
                 geq + 2,
                 "geq_master_gain".into(),
-                "GEQ master gain".into(),
+                "Master gain".into(),
                 "output_geq",
                 -12.,
                 12.,
@@ -270,7 +270,10 @@ pub(super) fn specs() -> &'static [Spec] {
                 add(
                     geq + 3 + index as u32,
                     format!("geq{}_gain", index + 1),
-                    format!("{label} Hz"),
+                    match label.strip_suffix('k') {
+                        Some(kilo) => format!("{kilo} kHz"),
+                        None => format!("{label} Hz"),
+                    },
                     "output_geq",
                     -12.,
                     12.,

@@ -233,7 +233,7 @@ extension _SendContext on _AppStoreContext {
           final v = _maps.confirmed[member]?[id];
           if (!_stripParamApplies(member, id) ||
               !engine.valueKnown(member, id) ||
-              _presetVerifiedFields[member]?.contains(id) != true ||
+              !_verifiedForGuard(member, id) ||
               _presetEditingBlocked(member, id) ||
               ps.isPending(_maps, member, id) ||
               !(v is bool || v is num && v.isFinite)) {

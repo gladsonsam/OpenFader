@@ -1,0 +1,651 @@
+//! The levels of a recall that takes its time. Everything else is recalled
+//! first, in the usual time. Then the levels move on their own, without any
+//! lock, so that nobody has to wait for them. A fader that somebody takes
+//! leaves the fade and stays where the hand puts it.
+use super::*;
+use std::collections::BTreeSet;
+
+const STEP: Duration = Duration::from_millis(50);
+/// How often clients see a level on its way.
+const SHOWN: Duration = Duration::from_millis(90);
+/// How long a report of an own step can take. The hand needs less than this
+/// to leave the way again.
+const REMEMBERED: Duration = Duration::from_secs(2);
+/// How long the report of the last step can still come after a hand.
+const CROSSED: Duration = Duration::from_millis(300);
+/// A mixer rounds a level to its own steps.
+const SAME: f32 = 0.002;
+/// The coarsest step it may round to.
+const ROUNDED: f32 = 0.01;
+/// Mixer writes at the same time.
+const AT_ONCE: usize = 8;
+/// After its last report, a hand rests.
+const RESTS: Duration = Duration::from_millis(200);
+
+fn same(a: f32, b: f32) -> bool {
+    (a - b).abs() <= SAME
+}
+
+/// One level on its way.
+pub(in crate::engine) struct Row {
+    strip: u16,
+    start: f32,
+    target: f32,
+    /// The strips this fader moves, with its own.
+    members: Vec<u16>,
+    /// Checked by the mixer driver before each write.
+    guarded: bool,
+    context: Option<String>,
+    /// A linked partner writes this level.
+    follows: bool,
+    state: std::sync::Mutex<State>,
+    /// Held while a step is on its way to the mixer.
+    writing: Mutex<()>,
+}
+
+#[derive(Default)]
+struct State {
+    sent: VecDeque<(Instant, f32)>,
+    shown: Option<Instant>,
+    taken: Option<Taken>,
+}
+
+struct Taken {
+    /// Where the mixer last reported the fader.
+    seen: Option<f32>,
+    at: Instant,
+    settled: bool,
+}
+
+impl Row {
+    pub(super) fn new(
+        strip: u16,
+        (start, target): (f32, f32),
+        members: &[StripId],
+        guarded: bool,
+        context: Option<String>,
+        follows: bool,
+    ) -> Self {
+        let mut members: Vec<u16> = members.iter().map(|member| member.0).collect();
+        if !members.contains(&strip) {
+            members.push(strip);
+        }
+        let state = State {
+            sent: [(Instant::now(), start)].into(),
+            ..Default::default()
+        };
+        Self {
+            strip,
+            start,
+            target,
+            members,
+            guarded,
+            context,
+            follows,
+            state: std::sync::Mutex::new(state),
+            writing: Mutex::new(()),
+        }
+    }
+
+    fn taken(&self) -> bool {
+        self.state.lock().unwrap().taken.is_some()
+    }
+
+    fn take(&self, seen: Option<f32>) {
+        let mut state = self.state.lock().unwrap();
+        if state.taken.is_none() {
+            state.taken = Some(Taken {
+                seen,
+                at: Instant::now(),
+                settled: seen.is_none(),
+            });
+        }
+    }
+
+    /// Note a step that goes out now, unless the fader was taken.
+    fn sends(&self, value: f32) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.taken.is_some() {
+            return false;
+        }
+        let now = Instant::now();
+        while state.sent.len() > 1 && now.duration_since(state.sent[0].0) > REMEMBERED {
+            state.sent.pop_front();
+        }
+        state.sent.push_back((now, value));
+        true
+    }
+
+    /// Whether a report of this level is that of an own step.
+    fn sent(&self, value: f32) -> bool {
+        let state = self.state.lock().unwrap();
+        let taken = state.taken.is_some();
+        state
+            .sent
+            .iter()
+            .any(|(at, step)| same(*step, value) && (!taken || at.elapsed() < CROSSED))
+    }
+
+    /// A hand moved the fader here.
+    fn moved(&self, value: f32) {
+        let mut state = self.state.lock().unwrap();
+        // Nothing crossed a hand that this engine moves the fader for.
+        if state
+            .taken
+            .as_ref()
+            .is_some_and(|taken| taken.seen.is_none())
+        {
+            return;
+        }
+        state.taken = Some(Taken {
+            seen: Some(value),
+            at: Instant::now(),
+            settled: false,
+        });
+    }
+
+    /// Where a hand left the fader a moment ago, once.
+    fn rests(&self) -> Option<f32> {
+        let mut state = self.state.lock().unwrap();
+        let taken = state.taken.as_mut()?;
+        if taken.settled || taken.at.elapsed() < RESTS {
+            return None;
+        }
+        taken.settled = true;
+        taken.seen
+    }
+
+    fn last_sent(&self) -> Option<f32> {
+        self.state
+            .lock()
+            .unwrap()
+            .sent
+            .back()
+            .map(|(_, step)| *step)
+    }
+
+    fn due_to_show(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        let now = Instant::now();
+        if state.shown.is_some_and(|at| now.duration_since(at) < SHOWN) {
+            return false;
+        }
+        state.shown = Some(now);
+        true
+    }
+}
+
+/// The levels of one recall on their way.
+pub(in crate::engine) struct Glide {
+    rows: BTreeMap<u16, Row>,
+    began: Instant,
+    /// Another recall started.
+    replaced: AtomicBool,
+}
+
+impl Glide {
+    pub(in crate::engine) fn new(rows: BTreeMap<u16, Row>) -> Arc<Self> {
+        Arc::new(Self {
+            rows,
+            began: Instant::now(),
+            replaced: AtomicBool::new(false),
+        })
+    }
+
+    pub(in crate::engine) fn replaced(&self) -> bool {
+        self.replaced.load(Ordering::Acquire)
+    }
+
+    pub(in crate::engine) fn strips(&self) -> HashSet<usize> {
+        self.rows.keys().map(|strip| usize::from(*strip)).collect()
+    }
+
+    /// The levels that somebody took over. A linked pair counts once.
+    pub(in crate::engine) fn kept(&self) -> u16 {
+        let first = |row: &Row| {
+            !row.members
+                .iter()
+                .any(|member| *member < row.strip && self.rows.contains_key(member))
+        };
+        self.rows
+            .values()
+            .filter(|row| !row.follows && row.taken() && first(row))
+            .count() as u16
+    }
+
+    /// Levels that arrived without a hand on them.
+    pub(in crate::engine) fn arrived(&self, strip: u16) -> bool {
+        self.rows.contains_key(&strip)
+            && !self
+                .rows
+                .values()
+                .any(|row| row.taken() && row.members.contains(&strip))
+    }
+
+    fn moving(&self) -> Vec<&Row> {
+        self.rows
+            .values()
+            .filter(|row| !row.follows && !row.taken())
+            .collect()
+    }
+
+    /// The mixer reports this level of a strip.
+    fn reported(&self, strip: u16, value: f32) {
+        let rows: Vec<&Row> = self
+            .rows
+            .values()
+            .filter(|row| !row.follows && row.members.contains(&strip))
+            .collect();
+        if rows.iter().any(|row| row.sent(value)) {
+            return;
+        }
+        for row in rows {
+            row.moved(value);
+        }
+    }
+}
+
+/// Which levels can go their way after the rest of the recall: those of strips
+/// that are open in the end. A muted one that would open louder than it was
+/// saved goes to its level first. Linked strips move together or not at all.
+pub(super) fn choose(rows: &BTreeMap<u16, Candidate<'_>>) -> BTreeSet<u16> {
+    let mut chosen: BTreeSet<u16> = rows
+        .iter()
+        .filter(|(_, row)| {
+            row.start != row.target && !row.target_mute && (!row.muted || row.start <= row.target)
+        })
+        .map(|(strip, _)| *strip)
+        .collect();
+    loop {
+        let apart: Vec<u16> = chosen
+            .iter()
+            .copied()
+            .filter(|strip| {
+                let row = &rows[strip];
+                row.members.iter().any(|member| {
+                    rows.get(&member.0).is_some_and(|peer| {
+                        !chosen.contains(&member.0)
+                            || peer.start != row.start
+                            || peer.target != row.target
+                    })
+                })
+            })
+            .collect();
+        if apart.is_empty() {
+            return chosen;
+        }
+        for strip in apart {
+            chosen.remove(&strip);
+        }
+    }
+}
+
+pub(super) struct Candidate<'a> {
+    pub(super) start: f32,
+    pub(super) target: f32,
+    pub(super) muted: bool,
+    pub(super) target_mute: bool,
+    pub(super) members: &'a [StripId],
+}
+
+impl ScopedSceneFade<'_> {
+    /// Choose the levels that move later, on a mixer whose strips are not
+    /// checked one by one before the recall.
+    pub(super) async fn choose_glides(
+        &mut self,
+        strips: &[(&StoredStrip, u16)],
+        want_mute: bool,
+    ) -> anyhow::Result<()> {
+        (self.check)()?;
+        let now = self.read_before(strips).await?;
+        let groups = strips
+            .iter()
+            .map(|(_, strip)| self.driver.control_members(StripId(*strip), "fader"));
+        let groups = futures::future::join_all(groups).await;
+        (self.check)()?;
+        // A strip whose links are not known takes the usual time.
+        let members: BTreeMap<u16, Option<Vec<StripId>>> = strips
+            .iter()
+            .zip(groups)
+            .map(|((_, strip), group)| (*strip, group.ok()))
+            .collect();
+        let rows: BTreeMap<u16, Candidate<'_>> = strips
+            .iter()
+            .map(|(saved, strip)| {
+                let (start, muted) = now[strip];
+                let group = members[strip].as_deref();
+                let row = Candidate {
+                    start,
+                    target: if group.is_some() { saved.fader } else { start },
+                    muted,
+                    target_mute: if want_mute { saved.mute } else { muted },
+                    members: group.unwrap_or_default(),
+                };
+                (*strip, row)
+            })
+            .collect();
+        for strip in choose(&rows) {
+            let row = &rows[&strip];
+            let guarded = self.checked_buses.contains(&strip);
+            let context = self
+                .driver
+                .interactive_send_context(StripId(strip), "fader")?;
+            self.glides.insert(
+                strip,
+                Row::new(
+                    strip,
+                    (row.start, row.target),
+                    row.members,
+                    guarded,
+                    context,
+                    false,
+                ),
+            );
+        }
+        Ok(())
+    }
+}
+
+impl Engine {
+    /// The strip whose fader this value is.
+    fn fader_strip(&self, ch: u16, param: &str) -> Option<u16> {
+        let family = match param {
+            "fader" => return Some(ch),
+            "_bus_fader" => "bus",
+            "_subgroup_fader" => "subgroup",
+            "_main_fader" => {
+                let topology = self.driver_topology(&self.active_driver());
+                let main = topology
+                    .iter()
+                    .find(|family| family.kind == openfader_core::StripKind::Main)?;
+                return u16::try_from(main.first).ok();
+            }
+            _ => return None,
+        };
+        let topology = self.driver_topology(&self.active_driver());
+        let key = openfader_core::strip_key(family, ch + 1);
+        openfader_core::strip_index_for_key(&topology, &key)
+            .and_then(|strip| u16::try_from(strip).ok())
+    }
+
+    /// The mixer reported a value. `asked` is the time of the question.
+    pub(in crate::engine) fn note_level_report(
+        &self,
+        ch: u16,
+        param: &str,
+        value: &ParamValue,
+        asked: Option<Instant>,
+    ) {
+        if !param.ends_with("fader") {
+            return;
+        }
+        let ParamValue::Float(value) = value else {
+            return;
+        };
+        let Some(glide) = self.glide.lock().unwrap().clone() else {
+            return;
+        };
+        if asked.is_some_and(|at| at < glide.began) {
+            return;
+        }
+        let Some(strip) = self.fader_strip(ch, param) else {
+            return;
+        };
+        glide.reported(strip, *value);
+    }
+
+    /// Somebody moves these faders now. The fade lets them go, and no step of
+    /// it reaches the mixer after this.
+    pub(in crate::engine) async fn take_levels(&self, strips: &[StripId]) {
+        let Some(glide) = self.glide.lock().unwrap().clone() else {
+            return;
+        };
+        for row in glide.rows.values() {
+            if strips.iter().any(|strip| row.members.contains(&strip.0)) {
+                row.take(None);
+                drop(row.writing.lock().await);
+            }
+        }
+    }
+
+    /// The same for a master that has its own command.
+    pub(in crate::engine) async fn take_master(&self, ch: u16, param: &str) {
+        if let Some(strip) = self.fader_strip(ch, param) {
+            self.take_levels(&[StripId(strip)]).await;
+        }
+    }
+
+    /// Another recall starts. The levels on their way stop where they are.
+    pub(in crate::engine) async fn end_glide(&self) {
+        let Some(glide) = self.glide.lock().unwrap().take() else {
+            return;
+        };
+        glide.replaced.store(true, Ordering::Release);
+        for row in glide.rows.values() {
+            drop(row.writing.lock().await);
+        }
+    }
+
+    /// Move the levels to the places the scene has for them.
+    pub(in crate::engine) async fn run_glide(
+        &self,
+        glide: &Glide,
+        fade_ms: u64,
+        driver: &str,
+        check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let drv = self.drv(driver);
+        let fade = Duration::from_millis(fade_ms);
+        let began = Instant::now();
+        loop {
+            check()?;
+            let way = (began.elapsed().as_secs_f32() / fade.as_secs_f32()).min(1.0);
+            self.glide_step(glide, way, drv.as_ref(), check).await?;
+            self.leave_to_hands(glide, drv.as_ref(), check).await?;
+            if way >= 1.0 {
+                break;
+            }
+            tokio::time::sleep(STEP.min(fade.saturating_sub(began.elapsed()))).await;
+        }
+        self.confirm_glide(glide, drv.as_ref(), check).await?;
+        // The last hand may have come just now.
+        tokio::time::sleep(RESTS).await;
+        self.leave_to_hands(glide, drv.as_ref(), check).await
+    }
+
+    async fn glide_step(
+        &self,
+        glide: &Glide,
+        way: f32,
+        drv: &dyn DynDriver,
+        check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        for rows in glide.moving().chunks(AT_ONCE) {
+            let mut writes = Vec::new();
+            for &row in rows {
+                let value = if way >= 1.0 {
+                    row.target
+                } else {
+                    openfader_core::clamp_fader(row.start + (row.target - row.start) * way)
+                };
+                writes.push(self.glide_write(row, value, drv, check));
+            }
+            futures::future::try_join_all(writes).await?;
+        }
+        Ok(())
+    }
+
+    /// One step of one level. A lost answer is no failure: the next step is
+    /// absolute, and the last one is read back.
+    async fn glide_write(
+        &self,
+        row: &Row,
+        value: f32,
+        drv: &dyn DynDriver,
+        check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let _writing = row.writing.lock().await;
+        check()?;
+        if !row.sends(value) {
+            return Ok(());
+        }
+        let strip = StripId(row.strip);
+        let written = if row.guarded {
+            drv.set_param_guarded_checked(
+                strip,
+                "fader",
+                ParamValue::Float(value),
+                &BTreeMap::new(),
+                &|members| {
+                    check()?;
+                    anyhow::ensure!(!row.taken(), "Fader taken");
+                    anyhow::ensure!(
+                        row.context == drv.interactive_send_context(strip, "fader")?,
+                        "Scene send mode or effect changed"
+                    );
+                    anyhow::ensure!(
+                        members.iter().all(|member| row.members.contains(&member.0)),
+                        "Scene control links changed"
+                    );
+                    Ok(())
+                },
+            )
+            .await
+        } else {
+            drv.set_fader(strip, value).await
+        };
+        if row.taken() {
+            return Ok(());
+        }
+        match written {
+            Err(error) if !is_timeout_error(&error) => return Err(error),
+            Err(_) => return Ok(()),
+            Ok(()) => {}
+        }
+        if row.due_to_show() {
+            for &strip in &row.members {
+                self.broadcast(Event::Param {
+                    ch: strip,
+                    field: "fader".to_string(),
+                    value: json!(value),
+                    by: None,
+                    key: self.active_strip_key(strip),
+                    authority: Some("accepted".to_string()),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// A step that crossed the hand on its way to the mixer may have moved the
+    /// fader once more. Put it back where the hand left it.
+    async fn leave_to_hands(
+        &self,
+        glide: &Glide,
+        drv: &dyn DynDriver,
+        check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        for row in glide.rows.values() {
+            let Some(seen) = row.rests() else { continue };
+            let strip = StripId(row.strip);
+            let Ok(now) = drv.get_fader(strip).await else {
+                continue;
+            };
+            if same(now, seen) || row.last_sent().is_none_or(|step| !same(step, now)) {
+                continue;
+            }
+            check()?;
+            let put_back = if row.guarded {
+                drv.set_param_guarded_checked(
+                    strip,
+                    "fader",
+                    ParamValue::Float(seen),
+                    &BTreeMap::new(),
+                    &|_| check(),
+                )
+                .await
+            } else {
+                drv.set_fader(strip, seen).await
+            };
+            if let Err(error) = put_back {
+                openfader_core::diagnostic!("level of strip {} not put back: {error}", row.strip);
+            }
+        }
+        Ok(())
+    }
+
+    /// Read the levels at the end and send the lost ones again. A fader that is
+    /// not on its way was moved by someone else and stays there.
+    async fn confirm_glide(
+        &self,
+        glide: &Glide,
+        drv: &dyn DynDriver,
+        check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let mut open: BTreeSet<u16> = glide.moving().iter().map(|row| row.strip).collect();
+        for round in 0..=5 {
+            tokio::time::sleep(Duration::from_millis(if round == 0 { 20 } else { 100 })).await;
+            check()?;
+            let rows: Vec<&Row> = open
+                .iter()
+                .filter_map(|strip| glide.rows.get(strip))
+                .filter(|row| !row.taken())
+                .collect();
+            let reads = rows.iter().map(|row| drv.get_fader(StripId(row.strip)));
+            let levels = futures::future::join_all(reads).await;
+            let near = if round == 5 { ROUNDED } else { SAME };
+            let mut short = Vec::new();
+            for (row, level) in rows.into_iter().zip(levels) {
+                match level {
+                    Ok(now) if (now - row.target).abs() <= near => {}
+                    Ok(now) => {
+                        let way = row.start.min(row.target)..=row.start.max(row.target);
+                        if way.contains(&now) || same(now, row.start) {
+                            short.push(row);
+                        } else {
+                            row.take(None);
+                        }
+                    }
+                    Err(error) if is_timeout_error(&error) => short.push(row),
+                    Err(error) => return Err(error),
+                }
+            }
+            let Some(first) = short.first() else {
+                return Ok(());
+            };
+            anyhow::ensure!(
+                round < 5,
+                "The level of strip {} did not reach the mixer ({} strips)",
+                usize::from(first.strip) + 1,
+                short.len()
+            );
+            open = short.iter().map(|row| row.strip).collect();
+            // The first look can be too early for a mixer that is still busy.
+            if round > 0 {
+                for row in short {
+                    self.glide_write(row, row.target, drv, check).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Every client gets the places that were reached.
+    pub(in crate::engine) async fn publish_glide(&self, glide: &Glide, writer: &str) {
+        let proven = !self.active_drv().is_hardware();
+        for row in glide.moving() {
+            for &strip in &row.members {
+                self.reconcile_scene_write(StripId(strip), "fader", &json!(row.target))
+                    .await;
+                self.broadcast(Event::Param {
+                    ch: strip,
+                    field: "fader".to_string(),
+                    value: json!(row.target),
+                    by: Some(writer.to_string()),
+                    key: self.active_strip_key(strip),
+                    authority: Some(if proven { "verified" } else { "accepted" }.to_string()),
+                });
+            }
+        }
+    }
+}

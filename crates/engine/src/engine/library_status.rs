@@ -56,6 +56,26 @@ impl Engine {
             move_named: true,
             delete_empty_show: true,
             guarded_recall: true,
+            document: true,
+            protect: true,
+        }
+    }
+
+    /// Shows and snapshots of one moment. A library that could not be read
+    /// says so, instead of looking empty in a backup.
+    pub(super) async fn local_library_document(&self, request_id: String) -> Event {
+        let _guard = self.lib_lock.lock().await;
+        let document = self.ensure_library_writable(false).map(|()| {
+            local_library::build_library_doc(
+                &self.scenes_lib.read().unwrap(),
+                &self.shows.read().unwrap(),
+            )
+        });
+        let error = document.as_ref().err().map(|error| format!("{error:#}"));
+        Event::LocalLibraryDocument {
+            request_id,
+            document: document.ok(),
+            error,
         }
     }
 
@@ -246,6 +266,7 @@ pub(super) fn show_frame(show: &Show) -> ShowFrame {
     ShowFrame {
         name: show.name.clone(),
         scenes: show.scenes.iter().map(scene_frame).collect(),
+        protected: show.protected.clone(),
     }
 }
 

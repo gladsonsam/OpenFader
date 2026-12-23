@@ -24,6 +24,19 @@ class LiveInsertPanel extends StatefulWidget {
     required this.inputs,
   });
 
+  /// The same whether they are on, off or muted, so that nothing below moves.
+  static double heightOf(BuildContext context, int inputs) =>
+      AppDesign.touchTarget +
+      AppDesign.spaceLg +
+      2 +
+      inputs * _slotOf(context) +
+      (inputs - 1) * AppDesign.spaceSm;
+
+  /// Of one input: its level with a line under it.
+  static double _slotOf(BuildContext context) =>
+      ConsoleSlider.rowHeight(context) +
+      ConsoleStatusLine.heightOf(context, ConsoleTextRole.smallLabel);
+
   @override
   State<LiveInsertPanel> createState() => _LiveInsertPanelState();
 }
@@ -57,7 +70,7 @@ class _LiveInsertPanelState extends State<LiveInsertPanel> {
     final setup = await showConsoleDialog<_Setup>(
       context,
       builder: (_) => _InsertSetup(
-        inserts: inserts,
+        store: widget.store,
         device: device,
         target: widget.target,
         inputs: inputs,
@@ -84,6 +97,8 @@ class _LiveInsertPanelState extends State<LiveInsertPanel> {
     if (!sure || !mounted) return;
     await changePlugins(context, () => inserts.turnOn(device, outputs, level));
   }
+
+  static const _turningOn = 'Turning on. This can take half a minute.';
 
   Future<void> _turnOff(List<int> inputs) async {
     for (final input in inputs) {
@@ -116,89 +131,155 @@ class _LiveInsertPanelState extends State<LiveInsertPanel> {
           ? 'Select an audio interface first.'
           : null;
       final may = widget.store.mayChange;
+      final ended = known.length > on.length;
+      final slot = LiveInsertPanel._slotOf(context);
       return Padding(
         padding: const EdgeInsets.only(bottom: AppDesign.spaceMd),
         child: ConsoleGroup(
           title: 'Live insert',
-          end: !may || on.isEmpty && known.isNotEmpty
-              ? null
-              : Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: AppDesign.spaceSm,
-                  children: [
-                    if (on.isNotEmpty)
-                      ConsoleKey(
-                        label: 'Turn off',
-                        semanticLabel: 'Turn off the live insert',
-                        onPressed: () =>
-                            _turnOff([for (final insert in on) insert.input]),
-                      ),
-                    if (off.isNotEmpty && known.length == on.length)
-                      ConsoleKey(
-                        label: 'Turn on',
-                        semanticLabel: 'Turn on the live insert',
-                        onPressed: reason == null ? () => _turnOn(off) : null,
-                        unavailableReason: reason,
-                      ),
-                  ],
-                ),
-          children: [
-            Semantics(
-              liveRegion: true,
-              child: ConsoleText(
-                starting
-                    ? 'Turning on. This can take half a minute.'
-                    : on.isNotEmpty
-                    ? off.isEmpty
-                          ? 'On'
-                          : 'Only one of the two is on'
-                    : reason ??
-                          'Off. Sends the input through its plugins to an '
-                              'output.',
-                role: ConsoleTextRole.smallLabel,
-                tone: ConsoleTextTone.muted,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-              ),
+          end: SizedBox(
+            height: AppDesign.touchTarget,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: AppDesign.spaceSm,
+              children: [
+                if (may && on.isNotEmpty)
+                  ConsoleKey(
+                    label: 'Turn off',
+                    semanticLabel: 'Turn off the live insert',
+                    onPressed: () =>
+                        _turnOff([for (final insert in on) insert.input]),
+                  ),
+                if (may && off.isNotEmpty)
+                  ConsoleKey(
+                    label: ended ? 'Turn on again' : 'Turn on',
+                    semanticLabel: 'Turn on the live insert',
+                    onPressed: reason == null ? () => _turnOn(off) : null,
+                    unavailableReason: reason,
+                  ),
+              ],
             ),
-            for (final insert in on)
-              _InsertLevel(
-                key: ValueKey(insert.input),
-                inserts: inserts,
-                insert: insert,
-                name: widget.target.nameOf(insert.input),
-                delay: state.delayOf(insert),
-                enabled: may,
-              ),
-            for (final insert in known)
-              if (!insert.on)
-                PluginWarning(
-                  title: '${widget.target.nameOf(insert.input)} is off',
-                  text: insert.muted ?? 'Its live insert ended.',
-                  action: !may
-                      ? null
-                      : Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ConsoleKey(
-                              label: 'Turn on again',
-                              onPressed: reason == null
-                                  ? () => _turnOn(off)
-                                  : null,
-                              unavailableReason: reason,
-                            ),
-                            ConsoleIconButton(
-                              label: 'Remove this note',
-                              onPressed: () => _turnOff([insert.input]),
-                              child: const Icon(Icons.close),
-                            ),
-                          ],
-                        ),
+          ),
+          children: [
+            if (known.isEmpty)
+              SizedBox(
+                height:
+                    slot * widget.inputs.length +
+                    AppDesign.spaceSm * (widget.inputs.length - 1),
+                child: _FilledText(
+                  starting
+                      ? _turningOn
+                      : reason ??
+                            'Off. Sends the input through its plugins to an '
+                                'output.',
+                ),
+              )
+            else
+              for (final input in widget.inputs)
+                SizedBox(
+                  height: slot,
+                  child: switch (state.on(input)) {
+                    final insert
+                        when insert?.on != true && inserts.isStarting(input) =>
+                      const _FilledText(_turningOn),
+                    null => _FilledText(
+                      '${widget.target.nameOf(input)} is off',
+                    ),
+                    final insert when insert.on => _InsertLevel(
+                      inserts: inserts,
+                      insert: insert,
+                      name: widget.target.nameOf(input),
+                      delay: state.delayOf(insert),
+                      enabled: may,
+                    ),
+                    final insert => _InsertEnded(
+                      name: widget.target.nameOf(input),
+                      reason: insert.muted ?? 'Its live insert ended.',
+                      onRemove: may ? () => _turnOff([input]) : null,
+                    ),
+                  },
                 ),
           ],
         ),
       );
     },
+  );
+}
+
+/// Text in a place of a given height, on as many lines as that has. A tap
+/// shows all of it.
+class _FilledText extends StatelessWidget {
+  final String text;
+  const _FilledText(this.text);
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => showConsoleFeedback(context, text),
+      child: LayoutBuilder(
+        builder: (context, box) => ConsoleText(
+          text,
+          role: ConsoleTextRole.smallLabel,
+          tone: ConsoleTextTone.muted,
+          maxLines:
+              (box.maxHeight /
+                      (MediaQuery.textScalerOf(context)
+                              .scale(ConsoleTextRole.smallLabel.size) *
+                          AppDesign.fullHeight))
+                  .floor()
+                  .clamp(2, 9),
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+    ),
+  );
+}
+
+/// One input whose live insert ended by itself, and why.
+class _InsertEnded extends StatelessWidget {
+  final String name, reason;
+  final VoidCallback? onRemove;
+  const _InsertEnded({
+    required this.name,
+    required this.reason,
+    required this.onRemove,
+  });
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    spacing: AppDesign.spaceSm,
+    children: [
+      Icon(
+        Icons.warning_amber_outlined,
+        size: AppDesign.iconSize,
+        color: consoleTextColor(context, ConsoleTextTone.warning),
+      ),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ConsoleText(
+              '$name is off',
+              role: ConsoleTextRole.controlLabel,
+              tone: ConsoleTextTone.warning,
+              weight: FontWeight.w600,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Expanded(child: _FilledText(reason)),
+          ],
+        ),
+      ),
+      if (onRemove case final remove?)
+        ConsoleIconButton(
+          label: 'Remove this note',
+          onPressed: remove,
+          child: const Icon(Icons.close),
+        ),
+    ],
   );
 }
 
@@ -210,7 +291,6 @@ class _InsertLevel extends StatelessWidget {
   final double? delay;
   final bool enabled;
   const _InsertLevel({
-    super.key,
     required this.inserts,
     required this.insert,
     required this.name,
@@ -244,7 +324,7 @@ class _InsertLevel extends StatelessWidget {
         ),
         child: _Peak(peak: inserts.peakOf(insert.input)),
       ),
-      ConsoleText(
+      ConsoleStatusLine(
         [
           name,
           switch (insert.plugins) {
@@ -259,8 +339,6 @@ class _InsertLevel extends StatelessWidget {
         tone: insert.plugins == InsertPlugins.waiting
             ? ConsoleTextTone.warning
             : ConsoleTextTone.muted,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
       ),
     ],
   );
@@ -326,12 +404,12 @@ class _Peak extends StatelessWidget {
 typedef _Setup = (Map<int, int>, double);
 
 class _InsertSetup extends StatefulWidget {
-  final LiveInserts inserts;
+  final PluginStore store;
   final InsertInterface device;
   final PluginTarget target;
   final List<int> inputs;
   const _InsertSetup({
-    required this.inserts,
+    required this.store,
     required this.device,
     required this.target,
     required this.inputs,
@@ -342,10 +420,12 @@ class _InsertSetup extends StatefulWidget {
 }
 
 class _InsertSetupState extends State<_InsertSetup> {
+  LiveInserts get _inserts => widget.store.inserts;
+
   /// Filled in only for one that ended a moment ago.
   late final _outputs = <int, int>{
     for (final input in widget.inputs)
-      if (widget.inserts.state?.on(input) case final insert?
+      if (_inserts.state?.on(input) case final insert?
           when insert.output < widget.device.outputs)
         input: insert.output,
   };
@@ -354,8 +434,7 @@ class _InsertSetupState extends State<_InsertSetup> {
   /// The outputs that [input] can have.
   List<int> _free(int input) {
     final used = {
-      for (final insert
-          in widget.inserts.state?.inserts ?? const <LiveInsert>[])
+      for (final insert in _inserts.state?.inserts ?? const <LiveInsert>[])
         if (insert.on) insert.output,
       for (final MapEntry(key: other, value: output) in _outputs.entries)
         if (other != input) output,
@@ -377,13 +456,18 @@ class _InsertSetupState extends State<_InsertSetup> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.inserts,
+    listenable: _inserts,
     builder: (context, _) {
       final ready = widget.inputs.every(
         (input) => _free(input).contains(_outputs[input]),
       );
       return ConsoleToolPanel(
         title: 'Choose an output',
+        header: PluginDialogHead(
+          store: widget.store,
+          title: 'Choose an output',
+          detail: 'Nothing is turned on yet',
+        ),
         keys: [
           ConsoleKey(
             label: 'Cancel',
@@ -412,7 +496,6 @@ class _InsertSetupState extends State<_InsertSetup> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  LiveInsertBar(inserts: widget.inserts),
                   ConsoleGroup(
                     title: widget.device.name.isEmpty
                         ? 'Audio interface'
@@ -446,29 +529,14 @@ class _InsertSetupState extends State<_InsertSetup> {
     final output = _outputs[input];
     final chosen = output != null && free.contains(output);
     final name = widget.target.nameOf(input);
-    return Row(
-      spacing: AppDesign.spaceMd,
-      children: [
-        Expanded(
-          child: ConsoleText(
-            name,
-            role: ConsoleTextRole.controlLabel,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-        Builder(
-          builder: (anchor) => ConsoleKey(
-            label: chosen ? 'Output ${output + 1}' : 'Choose output',
-            semanticLabel: chosen
-                ? 'Output for $name, output ${output + 1}'
-                : 'Choose an output for $name',
-            trailing: const Icon(Icons.expand_more, size: AppDesign.iconSize),
-            onPressed: free.isEmpty ? null : () => _choose(anchor, input),
-            unavailableReason: 'All outputs are in use.',
-          ),
-        ),
-      ],
+    return Builder(
+      builder: (anchor) => ConsoleChoiceRow(
+        label: name,
+        value: chosen ? 'Output ${output + 1}' : 'Choose output',
+        semanticLabel: 'Output for $name',
+        onTap: free.isEmpty ? null : () => _choose(anchor, input),
+        unavailableReason: 'All outputs are in use.',
+      ),
     );
   }
 }

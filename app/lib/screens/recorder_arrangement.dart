@@ -1,6 +1,9 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' show PointMode;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show listEquals, setEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 
@@ -15,7 +18,6 @@ class RecorderArrangement extends StatefulWidget {
     required this.store,
     required this.previewTakeId,
     required this.onLoopSelection,
-    this.takeName,
     this.inputChannels = 0,
     this.inputNames = const {},
     this.inputSampleRate,
@@ -27,7 +29,6 @@ class RecorderArrangement extends StatefulWidget {
     this.loopEndFrame,
   });
   final void Function(int start, int end, int total) onLoopSelection;
-  final String? takeName;
   // Actual selected audio-interface layout before the first take exists.
   final int inputChannels;
   final Map<int, String> inputNames;
@@ -50,6 +51,203 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   double? _loopStart;
   double? _loopEnd;
 
+  /// Taps on Mute and Solo that the recorder has not answered yet, in order.
+  /// They show at once and are sent one by one.
+  final List<({String take, int? track, bool solo, bool on})> _mixTaps = [];
+  bool _sendingMix = false;
+  final _mixShown = ValueNotifier(0);
+
+  void _changeMix(VoidCallback change) {
+    setState(change);
+    _mixShown.value++;
+  }
+
+  /// The host switches single tracks of a take on and off.
+  bool get _canMix {
+    final caps = widget.store.state['capabilities'];
+    return caps is Map &&
+        caps['track_mix'] == true &&
+        widget.store.canOperate &&
+        widget.previewTakeId != null &&
+        widget.store.state['transport'] != 'recording';
+  }
+
+  Set<int> _mixed(bool solo) {
+    final take = widget.previewTakeId;
+    final all = widget.store.state['track_mix'];
+    final mix = all is Map ? all[take] : null;
+    final value = mix is Map ? mix[solo ? 'solo' : 'muted'] : null;
+    final out = {
+      if (value is List)
+        for (final track in value)
+          if (track is int) track,
+    };
+    for (final tap in _mixTaps) {
+      if (tap.take != take || tap.solo != solo) continue;
+      switch (tap.track) {
+        case null:
+          out.clear();
+        case final track:
+          tap.on ? out.add(track) : out.remove(track);
+      }
+    }
+    return out;
+  }
+
+  void _mixTrack(int track, {required bool solo}) {
+    if (!mounted) return;
+    final take = widget.previewTakeId;
+    if (take == null || !_canMix || !widget.store.connected) return;
+    _changeMix(
+      () => _mixTaps.add((
+        take: take,
+        track: track,
+        solo: solo,
+        on: !_mixed(solo).contains(track),
+      )),
+    );
+    _sendMix();
+  }
+
+  void _hearAll() {
+    if (!mounted) return;
+    final take = widget.previewTakeId;
+    if (take == null || !_canMix || !widget.store.connected) return;
+    _changeMix(() {
+      for (final solo in const [false, true]) {
+        if (_mixed(solo).isNotEmpty) {
+          _mixTaps.add((take: take, track: null, solo: solo, on: false));
+        }
+      }
+    });
+    _sendMix();
+  }
+
+  /// Also called when the recorder is done with something else.
+  Future<void> _sendMix() async {
+    // A tap from before the connection was lost does nothing after it.
+    if (_mixTaps.isNotEmpty && !widget.store.connected) {
+      _changeMix(_mixTaps.clear);
+    }
+    if (_sendingMix) return;
+    _sendingMix = true;
+    try {
+      while (mounted && _mixTaps.isNotEmpty && !widget.store.pending) {
+        final store = widget.store;
+        if (!store.connected || !_canMix) {
+          _changeMix(_mixTaps.clear);
+          return;
+        }
+        final tap = _mixTaps.first;
+        await store.command('set_track_mix', {
+          'take_id': tap.take,
+          'track': ?tap.track,
+          tap.solo ? 'solo' : 'muted': tap.on,
+        });
+        if (!mounted) return;
+        // The page tells what went wrong.
+        _changeMix(
+          () => store.error == null ? _mixTaps.remove(tap) : _mixTaps.clear(),
+        );
+      }
+    } finally {
+      _sendingMix = false;
+    }
+  }
+
+  /// Where the keys want the take to play, until the recorder is there.
+  double? _seekTo;
+  Object? _seekTake;
+  bool _seeking = false;
+
+  /// Keys come faster than the recorder answers: only the last place counts.
+  Future<void> _sendSeek() async {
+    final state = widget.store.state;
+    if (_seekTo != null &&
+        (!widget.store.connected ||
+            state['selected_take_id'] != _seekTake ||
+            // Playback was left before the recorder had time for it.
+            !'${state['input_mode']}'.toLowerCase().contains('soundcheck'))) {
+      setState(() => _seekTo = null);
+    }
+    if (_seeking || _seekTo == null) return;
+    _seeking = true;
+    try {
+      while (mounted && !widget.store.pending) {
+        final to = _seekTo;
+        if (to == null) return;
+        final store = widget.store;
+        await store.command('seek', {'position_frames': to.round()});
+        if (!mounted) return;
+        if (_seekTo == to || store.error != null || !store.connected) {
+          setState(() => _seekTo = null);
+        }
+      }
+    } finally {
+      _seeking = false;
+    }
+  }
+
+  /// [at] and [frames] are frames of the take.
+  void _seekByKey(double at, double frames) {
+    if (!widget.store.connected) return;
+    final to = at.clamp(0.0, frames);
+    setState(() {
+      _seekTo = to;
+      _seekTake = widget.store.state['selected_take_id'];
+    });
+    _scrollAfterLayout((position) {
+      final x =
+          to / frames * (position.maxScrollExtent + position.viewportDimension);
+      final inside =
+          x >= position.pixels &&
+          x <= position.pixels + position.viewportDimension;
+      return inside ? position.pixels : x - position.viewportDimension / 2;
+    });
+    _sendSeek();
+  }
+
+  static String _clock(double seconds) {
+    final whole = seconds.floor();
+    return '${whole ~/ 60}:${(whole % 60).toString().padLeft(2, '0')}';
+  }
+
+  void _openMix(BuildContext lane, int track, String title) {
+    final take = widget.previewTakeId;
+    showAnchoredPopover<void>(
+      lane,
+      width: AppDesign.touchTarget * 6,
+      (_) => ListenableBuilder(
+        listenable: Listenable.merge([widget.store, _mixShown]),
+        builder: (context, _) {
+          // It belongs to this track of this take, and closes with them.
+          if (!mounted || widget.previewTakeId != take) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (context.mounted &&
+                  ModalRoute.of(context)?.isCurrent == true) {
+                Navigator.pop(context);
+              }
+            });
+            return const SizedBox.shrink();
+          }
+          return _TrackMixPanel(
+            title: title,
+            muted: _mixed(false).contains(track),
+            solo: _mixed(true).contains(track),
+            onMute: () => _mixTrack(track, solo: false),
+            onSolo: () => _mixTrack(track, solo: true),
+            onAll: _mixed(false).isEmpty && _mixed(true).isEmpty
+                ? null
+                : _hearAll,
+          );
+        },
+      ),
+    );
+  }
+
+  /// Beside the lanes from this width, names have room for keys after them.
+  static const _wideLabel = 200.0;
+
   /// Lane height follows the allocated box between these bounds; large
   /// targets keep every lane header at the 44 pt target.
   static const laneMax = 62.0;
@@ -62,6 +260,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   String? _desiredKey;
   bool _loadingPeaks = false;
   List<Map<String, dynamic>> _peaks = [];
+  String? _peaksTake;
   List<Map<String, dynamic>> _overviewPeaks = [];
   String? _overviewKey;
   String? _peakError;
@@ -130,11 +329,24 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   void initState() {
     super.initState();
     _horizontal.addListener(_onScroll);
+    widget.store
+      ..addListener(_sendMix)
+      ..addListener(_sendSeek);
   }
 
   @override
   void didUpdateWidget(covariant RecorderArrangement oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.store, widget.store)) {
+      oldWidget.store
+        ..removeListener(_sendMix)
+        ..removeListener(_sendSeek);
+      widget.store
+        ..addListener(_sendMix)
+        ..addListener(_sendSeek);
+      _seekTo = null;
+      _mixTaps.clear();
+    }
     if (oldWidget.fitRequest != widget.fitRequest) {
       _setZoom(1);
     }
@@ -155,6 +367,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       _peakError = null;
       _requestKey = null;
       _desiredKey = null;
+      _seekTo = null;
       _loopStart = null;
       _loopEnd = null;
       _followRecording = true;
@@ -269,6 +482,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
 
   @override
   void dispose() {
+    widget.store
+      ..removeListener(_sendMix)
+      ..removeListener(_sendSeek);
+    _mixShown.dispose();
     _horizontal.dispose();
     _vertical.dispose();
     super.dispose();
@@ -280,6 +497,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     double width,
     double viewport,
     int takeFrames, {
+    required double rate,
     bool live = false,
     int refreshFrames = 1,
   }) {
@@ -298,72 +516,107 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     );
     if (end <= start) return;
     final key = '$id:$start:$end:${viewport.round()}';
-    if (_desiredKey != key && !live) {
+    // What is drawn stays in its place until the new part is there.
+    if (_peaksTake != id) {
+      _peaksTake = id;
       _peaks = [];
-      _peakError = null;
     }
+    if (_desiredKey != key && !live) _peakError = null;
     _desiredKey = key;
     if (key == _requestKey || _loadingPeaks) return;
     _requestKey = key;
     _loadingPeaks = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      try {
-        final chunks = <Map<String, dynamic>>[];
-        for (var from = start; from < end; from += 1000000) {
-          final to = math.min(end, from + 1000000);
-          final buckets = math.min(
-            to - from,
-            math.max(1, ((to - from) / frames * width).ceil()),
-          );
-          chunks.add(
-            await widget.store.waveform(id, from, to, buckets.clamp(1, 2048)),
-          );
-        }
-        if (mounted &&
-            (_desiredKey == key || live && widget.previewTakeId == id)) {
-          setState(() {
-            _peaks = chunks;
-            _peakError = null;
-          });
-        }
-      } catch (_) {
-        if (mounted && _desiredKey == key) {
-          setState(() {
-            _peaks = [];
-            _peakError = live
-                ? 'Live waveforms are unavailable; recording continues.'
-                : 'Waveform peaks are unavailable for this take.';
-          });
-        }
-      } finally {
-        _loadingPeaks = false;
-        if (mounted && _desiredKey != key) setState(() {});
-      }
-    });
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _loadPeaks(key, id, start, end, frames / width, rate, live: live),
+    );
   }
 
-  void _requestOverview(String? id, int frames) {
+  /// The peaks between two frames. The host reads a narrow range from the
+  /// audio itself, so that one is asked for in parts.
+  Future<List<Map<String, dynamic>>> _fetch(
+    String id,
+    int start,
+    int end,
+    double framesPerBucket,
+    double rate,
+  ) async {
+    final most = framesPerBucket < rate / 40
+        ? 1000000
+        : math.max(1000000, (2048 * framesPerBucket).floor());
+    final chunks = <Map<String, dynamic>>[];
+    for (var from = start; from < end; from += most) {
+      final to = math.min(end, from + most);
+      final buckets = math.min(
+        to - from,
+        ((to - from) / framesPerBucket).ceil(),
+      );
+      chunks.add(
+        await widget.store.waveform(id, from, to, buckets.clamp(1, 2048)),
+      );
+    }
+    return chunks;
+  }
+
+  static bool _unfinished(List<Map<String, dynamic>> chunks) =>
+      chunks.any((chunk) => chunk['complete'] == false);
+
+  /// Until more of the peaks of an older take may be ready.
+  static const _peaksPause = Duration(milliseconds: 700);
+
+  Future<void> _loadPeaks(
+    String key,
+    String id,
+    int start,
+    int end,
+    double framesPerPixel,
+    double rate, {
+    required bool live,
+  }) async {
+    _loadingPeaks = true;
+    var again = false;
+    try {
+      final chunks = await _fetch(id, start, end, framesPerPixel, rate);
+      if (mounted &&
+          (_desiredKey == key || live && widget.previewTakeId == id)) {
+        again = !live && _unfinished(chunks);
+        setState(() {
+          _peaks = chunks;
+          _peakError = null;
+        });
+      }
+    } catch (_) {
+      if (mounted && _desiredKey == key) {
+        setState(() {
+          _peaks = [];
+          _peakError = live
+              ? 'Live waveforms are unavailable; recording continues.'
+              : 'Waveform peaks are unavailable for this take.';
+        });
+      }
+    } finally {
+      _loadingPeaks = false;
+      if (mounted && _desiredKey != key) setState(() {});
+    }
+    if (!again) return;
+    await Future<void>.delayed(_peaksPause);
+    if (mounted && _requestKey == key && _desiredKey == key && !_loadingPeaks) {
+      await _loadPeaks(key, id, start, end, framesPerPixel, rate, live: live);
+    }
+  }
+
+  void _requestOverview(String? id, int frames, double rate) {
     final key = '$id:$frames';
     if (id == null || frames <= 0 || key == _overviewKey) return;
     _overviewKey = key;
     _overviewPeaks = [];
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
-        final chunks = <Map<String, dynamic>>[];
-        for (var from = 0; from < frames; from += 1000000) {
+        while (mounted && _overviewKey == key) {
+          final chunks = await _fetch(id, 0, frames, frames / 512, rate);
           if (!mounted || _overviewKey != key) return;
-          final to = math.min(frames, from + 1000000);
-          chunks.add(
-            await widget.store.waveform(
-              id,
-              from,
-              to,
-              math.max(1, ((to - from) / frames * 512).ceil()),
-            ),
-          );
-        }
-        if (mounted && _overviewKey == key) {
           setState(() => _overviewPeaks = chunks);
+          if (!_unfinished(chunks)) return;
+          await Future<void>.delayed(_peaksPause);
         }
       } catch (_) {
         // An unavailable overview stays empty; the main waveform has its own
@@ -379,6 +632,66 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     _requestKey = null;
     _peakError = null;
   });
+
+  Widget? _headers;
+  (ConsolePalette, double, int?, bool, bool)? _headersOf;
+  List<String?> _headerNames = const [];
+  Set<int> _headerMuted = const {}, _headerSolo = const {};
+
+  /// The names beside the lanes. The same widget again while nothing in them
+  /// changed, because the position moves many times a second.
+  Widget _laneHeaders(
+    ConsolePalette p,
+    double height,
+    List<String?> names, {
+    required Set<int> muted,
+    required Set<int> solo,
+    required bool keys,
+  }) {
+    final canMix = _canMix;
+    final of = (p, height, _selectedLane, canMix, keys);
+    final known = _headers;
+    if (known != null &&
+        _headersOf == of &&
+        listEquals(_headerNames, names) &&
+        setEquals(_headerMuted, muted) &&
+        setEquals(_headerSolo, solo)) {
+      return known;
+    }
+    _headersOf = of;
+    _headerNames = names;
+    _headerMuted = muted;
+    _headerSolo = solo;
+    return _headers = RepaintBoundary(
+      child: Column(
+        children: [
+          const SizedBox(height: rulerHeight),
+          for (final (i, name) in names.indexed)
+            _LaneHeader(
+              palette: p,
+              height: height,
+              index: i,
+              name: name,
+              color: _channelColor(p, i),
+              selected: _selectedLane == i,
+              muted: muted.contains(i),
+              solo: solo.contains(i),
+              silent: _silent(i, muted, solo),
+              onMute: canMix && keys ? () => _mixTrack(i, solo: false) : null,
+              onSolo: canMix && keys ? () => _mixTrack(i, solo: true) : null,
+              onSelect: canMix && !keys
+                  ? (lane, title) => _openMix(lane, i, title)
+                  : (_, _) => setState(
+                      () => _selectedLane = _selectedLane == i ? null : i,
+                    ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  static bool _silent(int track, Set<int> muted, Set<int> solo) =>
+      muted.contains(track) || solo.isNotEmpty && !solo.contains(track);
 
   Color _channelColor(ConsolePalette p, int i) {
     final colors = [
@@ -462,13 +775,15 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                 ? s['recorded_frames']
                 : s['position_frames'])
             as num?;
-    final current = (active ? (position?.toDouble() ?? 0) : 0.0).clamp(
-      0.0,
-      frames,
-    );
+    final current = (active ? (_seekTo ?? position?.toDouble() ?? 0) : 0.0)
+        .clamp(0.0, frames);
     final enabled = widget.store.connected && !widget.store.pending;
     final canSeek = enabled && prepared && caps['seek'] == true;
     final canLoop = enabled && prepared && caps['loop'] == true;
+    // Kept while the recorder is busy, or a key would lose its place.
+    final keysSeek = prepared && caps['seek'] == true && !recording;
+    void step(double seconds) =>
+        _seekByKey((_seekTo ?? current) + seconds * rate, frames);
     return LayoutBuilder(
       builder: (context, arrangementConstraints) {
         // Never narrower than a short name or the two keys above the names.
@@ -557,8 +872,13 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                         recording
                             ? recordedFrames
                             : (take?['duration_frames'] as num?)?.toInt() ?? 0,
+                        rate: rate,
                         live: recording,
-                        refreshFrames: math.max(1, (rate / 4).round()),
+                        // Four times a second, or once for each new pixel.
+                        refreshFrames: math.max(
+                          1,
+                          math.max(rate / 4, frames / width).round(),
+                        ),
                       );
                       if (recording && _followRecording) {
                         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -577,9 +897,19 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                           }
                         });
                       }
+                      final muted = _canMix ? _mixed(false) : const <int>{};
+                      final solo = _canMix ? _mixed(true) : const <int>{};
+                      final colors = [
+                        for (var i = 0; i < laneCount; i++)
+                          _silent(i, muted, solo)
+                              ? p.disabledText
+                              : _channelColor(p, i),
+                      ];
+                      final mixed = muted.isNotEmpty || solo.isNotEmpty;
                       _requestOverview(
                         recording ? null : take?['id'] as String?,
                         (take?['duration_frames'] as num?)?.toInt() ?? 0,
+                        rate,
                       );
                       return Stack(
                         children: [
@@ -592,23 +922,19 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                               children: [
                                 SizedBox(
                                   width: labelWidth,
-                                  child: Column(
-                                    children: [
-                                      const SizedBox(height: rulerHeight),
+                                  child: _laneHeaders(
+                                    p,
+                                    laneHeight,
+                                    [
                                       for (var i = 0; i < laneCount; i++)
-                                        _LaneHeader(
-                                          palette: p,
-                                          height: laneHeight,
-                                          index: i,
-                                          name: names[i],
-                                          color: _channelColor(p, i),
-                                          selected: _selectedLane == i,
-                                          onSelect: () => setState(
-                                            () => _selectedLane =
-                                                _selectedLane == i ? null : i,
-                                          ),
-                                        ),
+                                        names[i],
                                     ],
+                                    muted: muted,
+                                    solo: solo,
+                                    // Both keys and a name beside them.
+                                    keys:
+                                        labelWidth >= _wideLabel &&
+                                        laneHeight >= AppDesign.touchTarget,
                                   ),
                                 ),
                                 Expanded(
@@ -736,62 +1062,81 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                   }
                                                 : null,
                                             child: _wheelSurface(
-                                              CustomPaint(
-                                                painter: _TimelinePainter(
-                                                  palette: p,
-                                                  waveformGain: _waveformGain,
-                                                  laneHeight: laneHeight,
-                                                  frames: frames,
-                                                  rate: rate,
-                                                  position: current,
-                                                  visibleStart:
-                                                      scrollOffset / width,
-                                                  visibleEnd:
-                                                      (scrollOffset +
-                                                          viewport) /
-                                                      width,
-                                                  clipFrames: recording
-                                                      ? recordedFrames
-                                                            .toDouble()
-                                                      : take == null
-                                                      ? 0
-                                                      : frames,
-                                                  peaks: _peaks,
-                                                  names: names,
-                                                  takeName:
-                                                      widget.takeName ??
-                                                      (recording
-                                                          ? 'Recording'
-                                                          : take == null
-                                                          ? null
-                                                          : ((take['name']
-                                                                            is String &&
-                                                                        (take['name']
-                                                                                as String)
-                                                                            .trim()
-                                                                            .isNotEmpty)
-                                                                    ? take['name']
-                                                                    : 'Take ${widget.store.takes.indexOf(take) + 1}')
-                                                                .toString()),
-                                                  colors: List.generate(
-                                                    laneCount,
-                                                    (i) => _channelColor(p, i),
+                                              // Each in a layer of its own:
+                                              // the waveforms cost most and
+                                              // change least.
+                                              Stack(
+                                                fit: StackFit.expand,
+                                                children: [
+                                                  RepaintBoundary(
+                                                    child: CustomPaint(
+                                                      painter: _LanesPainter(
+                                                        palette: p,
+                                                        laneHeight: laneHeight,
+                                                        colors: colors,
+                                                        clip: recording
+                                                            ? recordedFrames /
+                                                                  frames
+                                                            : take == null
+                                                            ? 0
+                                                            : 1,
+                                                      ),
+                                                    ),
                                                   ),
-                                                  loopStart:
-                                                      _loopStart ??
-                                                      (widget.loopStartFrame ==
-                                                              null
-                                                          ? null
-                                                          : widget.loopStartFrame! /
-                                                                frames),
-                                                  loopEnd:
-                                                      _loopEnd ??
-                                                      (widget.loopEndFrame ==
-                                                              null
-                                                          ? null
-                                                          : widget.loopEndFrame! /
-                                                                frames),
-                                                ),
+                                                  RepaintBoundary(
+                                                    child: CustomPaint(
+                                                      painter: _TimelinePainter(
+                                                        palette: p,
+                                                        laneHeight: laneHeight,
+                                                        frames: frames,
+                                                        rate: rate,
+                                                        visibleStart:
+                                                            scrollOffset /
+                                                            width,
+                                                        visibleEnd:
+                                                            (scrollOffset +
+                                                                viewport) /
+                                                            width,
+                                                        laneCount: laneCount,
+                                                        loopStart:
+                                                            _loopStart ??
+                                                            (widget.loopStartFrame ==
+                                                                    null
+                                                                ? null
+                                                                : widget.loopStartFrame! /
+                                                                      frames),
+                                                        loopEnd:
+                                                            _loopEnd ??
+                                                            (widget.loopEndFrame ==
+                                                                    null
+                                                                ? null
+                                                                : widget.loopEndFrame! /
+                                                                      frames),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  RepaintBoundary(
+                                                    child: CustomPaint(
+                                                      painter: _WavesPainter(
+                                                        palette: p,
+                                                        waveformGain:
+                                                            _waveformGain,
+                                                        laneHeight: laneHeight,
+                                                        frames: frames,
+                                                        peaks: _peaks,
+                                                        colors: colors,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  RepaintBoundary(
+                                                    child: CustomPaint(
+                                                      painter: _PositionPainter(
+                                                        p,
+                                                        current / frames,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
                                               ),
                                             ),
                                           ),
@@ -826,8 +1171,17 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                               child: Row(
                                 children: [
                                   Expanded(
-                                    child: labelWidth >= 200
-                                        ? Padding(
+                                    child: labelWidth < _wideLabel
+                                        ? const SizedBox.shrink()
+                                        : mixed
+                                        ? ConsoleKey(
+                                            label: 'All on',
+                                            semanticLabel: 'Hear all tracks',
+                                            horizontalPadding:
+                                                AppDesign.spaceSm,
+                                            onPressed: _hearAll,
+                                          )
+                                        : Padding(
                                             padding: const EdgeInsets.only(
                                               left: AppDesign.spaceMd,
                                             ),
@@ -838,8 +1192,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                             ),
-                                          )
-                                        : const SizedBox.shrink(),
+                                          ),
                                   ),
                                   ConsoleIconButton(
                                     label: 'Zoom out',
@@ -864,16 +1217,53 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                             top: 0,
                             right: 0,
                             height: rulerHeight,
-                            child: IgnorePointer(
-                              child: ClipRect(
-                                child: CustomPaint(
-                                  painter: _StickyRulerPainter(
-                                    p,
-                                    frames,
-                                    rate,
-                                    current,
-                                    width,
-                                    scrollOffset,
+                            child: Semantics(
+                              slider: keysSeek,
+                              label: keysSeek ? 'Position' : null,
+                              value: keysSeek
+                                  ? '${_clock(current / rate)} of ${_clock(frames / rate)}'
+                                  : null,
+                              increasedValue: keysSeek
+                                  ? _clock(
+                                      math.min(frames, current + rate * 5) /
+                                          rate,
+                                    )
+                                  : null,
+                              decreasedValue: keysSeek
+                                  ? _clock(
+                                      math.max(0, current - rate * 5) / rate,
+                                    )
+                                  : null,
+                              onIncrease: keysSeek ? () => step(5) : null,
+                              onDecrease: keysSeek ? () => step(-5) : null,
+                              child: ConsoleFocus(
+                                onStep: !keysSeek
+                                    ? null
+                                    : (on) {
+                                        final by =
+                                            HardwareKeyboard
+                                                .instance
+                                                .isShiftPressed
+                                            ? 1.0
+                                            : 5.0;
+                                        step(on ? by : -by);
+                                      },
+                                onEnd: !keysSeek
+                                    ? null
+                                    : (last) =>
+                                          _seekByKey(last ? frames : 0, frames),
+                                child: IgnorePointer(
+                                  child: ClipRect(
+                                    child: CustomPaint(
+                                      painter: _StickyRulerPainter(
+                                        p,
+                                        frames,
+                                        rate,
+                                        current,
+                                        width,
+                                        scrollOffset,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -884,7 +1274,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                     },
                   ),
                 ),
-              if (laneCount > 0)
+              // The tracks need the room more. The zoom keys stay.
+              if (laneCount > 0 && !short)
                 SizedBox(
                   height: ConsoleDensity.of(context).largeTargets ? 72 : 64,
                   child: LayoutBuilder(
@@ -918,6 +1309,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                 _peakError!,
                                 role: ConsoleTextRole.caption,
                                 tone: ConsoleTextTone.warning,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ),
                             ConsoleButton(
@@ -932,8 +1325,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                       return Padding(
                         padding: AppDesign.panelPadding,
                         child: LayoutBuilder(
-                          builder: (context, overviewBox) => Semantics(
-                            label: 'Take overview',
+                          builder: (context, overviewBox) => ExcludeSemantics(
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
                               onTapDown: (d) => move(
@@ -944,18 +1336,31 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                 d.localPosition.dx,
                                 overviewBox.maxWidth,
                               ),
-                              child: CustomPaint(
-                                size: Size.infinite,
-                                painter: _OverviewPainter(
-                                  p,
-                                  _overviewPeaks,
-                                  frames,
-                                  offset / total,
-                                  (view / total).clamp(0, 1),
-                                  current / frames,
-                                  laneCount,
-                                  _waveformGain,
-                                ),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  RepaintBoundary(
+                                    child: CustomPaint(
+                                      painter: _OverviewPainter(
+                                        p,
+                                        _overviewPeaks,
+                                        frames,
+                                        laneCount,
+                                        _waveformGain,
+                                      ),
+                                    ),
+                                  ),
+                                  RepaintBoundary(
+                                    child: CustomPaint(
+                                      painter: _OverviewViewPainter(
+                                        p,
+                                        offset / total,
+                                        (view / total).clamp(0, 1).toDouble(),
+                                        current / frames,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -987,20 +1392,18 @@ class _StickyRulerPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.translate(-offset, 0);
+    final ruler = Size(timelineWidth, _RecorderArrangementState.rulerHeight);
+    canvas.drawRect(Offset.zero & ruler, Paint()..color = palette.well);
     _TimelinePainter(
       palette: palette,
       laneHeight: 0,
       frames: frames,
       rate: rate,
-      position: position,
-      clipFrames: frames,
       visibleStart: offset / timelineWidth,
       visibleEnd: (offset + size.width) / timelineWidth,
-      peaks: const [],
-      names: const {},
-      takeName: null,
-      colors: const [],
-    ).paint(canvas, Size(timelineWidth, _RecorderArrangementState.rulerHeight));
+      laneCount: 0,
+    ).paint(canvas, ruler);
+    _PositionPainter(palette, position / frames).paint(canvas, ruler);
     canvas.restore();
   }
 
@@ -1014,37 +1417,24 @@ class _StickyRulerPainter extends CustomPainter {
       offset != oldDelegate.offset;
 }
 
-class _TimelinePainter extends CustomPainter {
-  const _TimelinePainter({
+/// The lanes and the length of the take on them.
+class _LanesPainter extends CustomPainter {
+  const _LanesPainter({
     required this.palette,
     required this.laneHeight,
-    required this.frames,
-    required this.rate,
-    required this.position,
-    required this.clipFrames,
-    required this.visibleStart,
-    required this.visibleEnd,
-    required this.peaks,
-    required this.names,
-    required this.takeName,
     required this.colors,
-    this.loopStart,
-    this.loopEnd,
-    this.waveformGain = 1,
+    required this.clip,
   });
   final ConsolePalette palette;
   final double laneHeight;
-  final Map<int, String> names;
-  final String? takeName;
   final List<Color> colors;
-  final double frames, rate, position, clipFrames, visibleStart, visibleEnd;
-  final double? loopStart, loopEnd;
-  final double waveformGain;
-  final List<Map<String, dynamic>> peaks;
+
+  /// Part of the width that is recorded.
+  final double clip;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final background = Paint()..color = palette.well;
-    canvas.drawRect(Offset.zero & size, background);
+    canvas.drawRect(Offset.zero & size, Paint()..color = palette.well);
     for (var i = 0; i < colors.length; i++) {
       final y = _RecorderArrangementState.rulerHeight + i * laneHeight;
       canvas.drawRect(
@@ -1054,11 +1444,8 @@ class _TimelinePainter extends CustomPainter {
               ? palette.arrangementLane
               : palette.arrangementLaneAlt,
       );
-      if (takeName != null && clipFrames > 0) {
-        final clipWidth = (clipFrames / frames * size.width).clamp(
-          0.0,
-          size.width,
-        );
+      if (clip > 0) {
+        final clipWidth = (clip * size.width).clamp(0.0, size.width);
         final rect = RRect.fromRectAndRadius(
           Rect.fromLTWH(2, y + 3, math.max(0, clipWidth - 4), laneHeight - 6),
           const Radius.circular(AppDesign.spaceXs),
@@ -1075,6 +1462,65 @@ class _TimelinePainter extends CustomPainter {
         );
       }
     }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LanesPainter old) =>
+      old.palette != palette ||
+      old.laneHeight != laneHeight ||
+      old.clip != clip ||
+      !listEquals(old.colors, colors);
+}
+
+/// Where the take plays or records, from 0 to 1.
+class _PositionPainter extends CustomPainter {
+  const _PositionPainter(this.palette, this.position);
+  final ConsolePalette palette;
+  final double position;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final x = position * size.width;
+    final triangle = Path()
+      ..moveTo(x - 7, 0)
+      ..lineTo(x + 7, 0)
+      ..lineTo(x, 10)
+      ..close();
+    canvas.drawPath(triangle, Paint()..color = palette.accent);
+    canvas.drawLine(
+      Offset(x, 0),
+      Offset(x, size.height),
+      Paint()
+        ..color = palette.accent
+        ..strokeWidth = 2,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _PositionPainter old) =>
+      old.palette != palette || old.position != position;
+}
+
+/// The times and the loop.
+class _TimelinePainter extends CustomPainter {
+  const _TimelinePainter({
+    required this.palette,
+    required this.laneHeight,
+    required this.frames,
+    required this.rate,
+    required this.visibleStart,
+    required this.visibleEnd,
+    required this.laneCount,
+    this.loopStart,
+    this.loopEnd,
+  });
+  final ConsolePalette palette;
+  final double laneHeight;
+  final int laneCount;
+  final double frames, rate, visibleStart, visibleEnd;
+  final double? loopStart, loopEnd;
+  @override
+  void paint(Canvas canvas, Size size) {
     if (loopStart != null && loopEnd != null) {
       canvas.drawRect(
         Rect.fromLTRB(
@@ -1098,7 +1544,7 @@ class _TimelinePainter extends CustomPainter {
     final grid = Paint()
       ..color = palette.line
       ..strokeWidth = 1;
-    for (var i = 0; i <= colors.length; i++) {
+    for (var i = 0; i <= laneCount; i++) {
       final y = _RecorderArrangementState.rulerHeight + i * laneHeight;
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
@@ -1136,9 +1582,42 @@ class _TimelinePainter extends CustomPainter {
       )..layout();
       text.paint(canvas, Offset(x + 4, 9));
     }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TimelinePainter old) =>
+      old.laneHeight != laneHeight ||
+      old.laneCount != laneCount ||
+      old.palette != palette ||
+      old.frames != frames ||
+      old.rate != rate ||
+      old.visibleStart != visibleStart ||
+      old.visibleEnd != visibleEnd ||
+      old.loopStart != loopStart ||
+      old.loopEnd != loopEnd;
+}
+
+/// The waveforms, in a layer that a scroll does not paint again.
+class _WavesPainter extends CustomPainter {
+  const _WavesPainter({
+    required this.palette,
+    required this.laneHeight,
+    required this.frames,
+    required this.peaks,
+    required this.colors,
+    required this.waveformGain,
+  });
+  final ConsolePalette palette;
+  final double laneHeight, frames, waveformGain;
+  final List<Color> colors;
+  final List<Map<String, dynamic>> peaks;
+
+  @override
+  void paint(Canvas canvas, Size size) {
     final wave = Paint()
       ..color = palette.meter
       ..strokeWidth = 1;
+    final amp = laneHeight / 2 - AppDesign.spaceSm;
     for (final chunk in peaks) {
       final channels = chunk['channels'];
       final start = chunk['start_frame'];
@@ -1154,6 +1633,13 @@ class _TimelinePainter extends CustomPainter {
         wave.color = colors[channel];
         final values = channels[channel];
         if (values is! List || values.isEmpty) continue;
+        final y =
+            _RecorderArrangementState.rulerHeight +
+            channel * laneHeight +
+            laneHeight / 2;
+        // One line from top to bottom for each pair.
+        final lines = Float32List(values.length * 4);
+        var at = 0;
         for (var i = 0; i < values.length; i++) {
           final pair = values[i];
           if (pair is! List ||
@@ -1164,58 +1650,35 @@ class _TimelinePainter extends CustomPainter {
           }
           final frame = start + (end - start) * (i + .5) / values.length;
           final x = frame / frames * size.width;
-          final y =
-              _RecorderArrangementState.rulerHeight +
-              channel * laneHeight +
-              laneHeight / 2;
-          final amp = laneHeight / 2 - AppDesign.spaceSm;
           final top =
               y -
               ((pair[1] as num).toDouble() * waveformGain).clamp(-1, 1) * amp;
           final bottom =
               y -
               ((pair[0] as num).toDouble() * waveformGain).clamp(-1, 1) * amp;
+          lines[at++] = x;
+          lines[at++] = top;
+          lines[at++] = x;
           // A silent or very quiet bucket still needs a visible center line.
-          canvas.drawLine(
-            Offset(x, top),
-            Offset(x, math.max(bottom, top + 1)),
-            wave,
-          );
+          lines[at++] = math.max(bottom, top + 1);
         }
+        canvas.drawRawPoints(
+          PointMode.lines,
+          Float32List.sublistView(lines, 0, at),
+          wave,
+        );
       }
     }
-    final x = position / frames * size.width;
-    final triangle = Path()
-      ..moveTo(x - 7, 0)
-      ..lineTo(x + 7, 0)
-      ..lineTo(x, 10)
-      ..close();
-    canvas.drawPath(triangle, Paint()..color = palette.accent);
-    canvas.drawLine(
-      Offset(x, 0),
-      Offset(x, size.height),
-      Paint()
-        ..color = palette.accent
-        ..strokeWidth = 2,
-    );
   }
 
   @override
-  bool shouldRepaint(covariant _TimelinePainter old) =>
-      old.names != names ||
+  bool shouldRepaint(covariant _WavesPainter old) =>
       old.laneHeight != laneHeight ||
-      old.takeName != takeName ||
+      !listEquals(old.colors, colors) ||
       old.peaks != peaks ||
       old.waveformGain != waveformGain ||
       old.palette != palette ||
-      old.frames != frames ||
-      old.rate != rate ||
-      old.position != position ||
-      old.clipFrames != clipFrames ||
-      old.visibleStart != visibleStart ||
-      old.visibleEnd != visibleEnd ||
-      old.loopStart != loopStart ||
-      old.loopEnd != loopEnd;
+      old.frames != frames;
 }
 
 class _OverviewPainter extends CustomPainter {
@@ -1223,15 +1686,12 @@ class _OverviewPainter extends CustomPainter {
     this.p,
     this.peaks,
     this.frames,
-    this.offset,
-    this.viewport,
-    this.position,
     this.laneCount,
     this.waveformGain,
   );
   final ConsolePalette p;
   final List<Map<String, dynamic>> peaks;
-  final double frames, offset, viewport, position;
+  final double frames;
   final int laneCount;
   final double waveformGain;
   @override
@@ -1290,6 +1750,25 @@ class _OverviewPainter extends CustomPainter {
         }
       }
     }
+  }
+
+  @override
+  bool shouldRepaint(covariant _OverviewPainter old) =>
+      old.p != p ||
+      old.peaks != peaks ||
+      old.frames != frames ||
+      old.laneCount != laneCount ||
+      old.waveformGain != waveformGain;
+}
+
+/// The part of the take in view, and the position.
+class _OverviewViewPainter extends CustomPainter {
+  const _OverviewViewPainter(this.p, this.offset, this.viewport, this.position);
+  final ConsolePalette p;
+  final double offset, viewport, position;
+
+  @override
+  void paint(Canvas c, Size size) {
     final rect = Rect.fromLTWH(
       offset * size.width,
       0,
@@ -1314,7 +1793,11 @@ class _OverviewPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _OverviewPainter old) => true;
+  bool shouldRepaint(covariant _OverviewViewPainter old) =>
+      old.p != p ||
+      old.offset != offset ||
+      old.viewport != viewport ||
+      old.position != position;
 }
 
 /// Track header: colour stripe, number and name. The recorder has no mute or
@@ -1327,15 +1810,26 @@ class _LaneHeader extends StatelessWidget {
     required this.name,
     required this.color,
     required this.selected,
+    required this.muted,
+    required this.solo,
+    required this.silent,
+    required this.onMute,
+    required this.onSolo,
     required this.onSelect,
   });
+
+  /// Not heard, by its own mute or by the solo of another track.
+  final bool muted, solo, silent;
+
+  /// Null where the keys have no room or the recorder has no such choice.
+  final VoidCallback? onMute, onSolo;
   final ConsolePalette palette;
   final double height;
   final int index;
   final String? name;
   final Color color;
   final bool selected;
-  final VoidCallback onSelect;
+  final void Function(BuildContext lane, String title) onSelect;
 
   /// The number alone says it all when the name is only the number.
   String? get _ownName =>
@@ -1346,61 +1840,183 @@ class _LaneHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette;
-    return Semantics(
+    final title = ['Track ${index + 1}', ?_ownName].join(', ');
+    final tone = silent ? ConsoleTextTone.subtle : ConsoleTextTone.normal;
+    void select() => onSelect(context, title);
+    Widget state(String letter, Color color) => Padding(
+      padding: const EdgeInsets.only(left: AppDesign.spaceXs),
+      child: Text(
+        letter,
+        style: AppDesign.text(color: color, weight: FontWeight.w700),
+      ),
+    );
+    Widget key(
+      String letter,
+      String name,
+      ConsoleKeyTone tone,
+      bool on,
+      VoidCallback press,
+    ) => ConsoleKey(
+      label: letter,
+      semanticLabel: '$name, $title',
+      toggle: true,
+      on: on,
+      tone: tone,
+      width: AppDesign.touchTarget,
+      horizontalPadding: 0,
+      onPressed: press,
+    );
+    final header = Semantics(
       button: true,
       selected: selected,
-      label: ['Track ${index + 1}', ?_ownName].join(', '),
+      label: title,
+      value: [
+        if (muted) 'muted',
+        if (solo) 'solo',
+        if (silent && !muted) 'not heard',
+      ].join(', '),
       excludeSemantics: true,
-      onTap: onSelect,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onSelect,
-        child: Container(
-          height: height,
-          decoration: BoxDecoration(
-            color: selected ? p.selected : p.arrangementLane,
-            border: Border(top: BorderSide(color: p.line)),
-          ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: _stripe,
-                child: ColoredBox(color: color),
-              ),
-              // The number starts where the text of the rows below starts.
-              const SizedBox(width: AppDesign.spaceMd - _stripe),
-              if (_ownName case final name?) ...[
+      onTap: select,
+      child: ConsoleFocus(
+        onTap: select,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: select,
+          child: Container(
+            height: height,
+            decoration: BoxDecoration(
+              color: selected ? p.selected : p.arrangementLane,
+              border: Border(top: BorderSide(color: p.line)),
+            ),
+            child: Row(
+              children: [
                 SizedBox(
-                  width: AppDesign.spaceXl - AppDesign.spaceXs,
-                  child: ConsoleText(
-                    '${index + 1}',
-                    role: ConsoleTextRole.minor,
-                    tone: ConsoleTextTone.subtle,
-                  ),
+                  width: _stripe,
+                  child: ColoredBox(color: color),
                 ),
-                Expanded(
-                  child: ConsoleText(
-                    name,
-                    role: ConsoleTextRole.body,
-                    weight: FontWeight.w600,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                // The number starts where the text of the rows below starts.
+                const SizedBox(width: AppDesign.spaceMd - _stripe),
+                if (_ownName case final name?) ...[
+                  SizedBox(
+                    width: AppDesign.spaceXl - AppDesign.spaceXs,
+                    child: ConsoleText(
+                      '${index + 1}',
+                      role: ConsoleTextRole.minor,
+                      tone: ConsoleTextTone.subtle,
+                    ),
                   ),
-                ),
-              ] else
-                Expanded(
-                  child: ConsoleText(
-                    '${index + 1}',
-                    role: ConsoleTextRole.body,
-                    weight: FontWeight.w600,
-                    maxLines: 1,
+                  Expanded(
+                    child: ConsoleText(
+                      name,
+                      role: ConsoleTextRole.body,
+                      tone: tone,
+                      weight: FontWeight.w600,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
-              const SizedBox(width: AppDesign.spaceXs),
-            ],
+                ] else
+                  Expanded(
+                    child: ConsoleText(
+                      '${index + 1}',
+                      role: ConsoleTextRole.body,
+                      tone: tone,
+                      weight: FontWeight.w600,
+                      maxLines: 1,
+                    ),
+                  ),
+                if (onMute != null)
+                  const SizedBox(
+                    width: AppDesign.touchTarget * 2 + AppDesign.spaceXs,
+                  ),
+                if (onMute == null && muted) state('M', p.readable(p.mute)),
+                if (onSolo == null && solo) state('S', p.soloMark),
+                const SizedBox(width: AppDesign.spaceXs),
+              ],
+            ),
           ),
         ),
       ),
     );
+    final mute = onMute, solos = onSolo;
+    if (mute == null || solos == null) return header;
+    return Stack(
+      alignment: Alignment.centerRight,
+      children: [
+        header,
+        Padding(
+          padding: const EdgeInsets.only(right: AppDesign.spaceXs),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: AppDesign.spaceXs,
+            children: [
+              key('M', 'Mute', ConsoleKeyTone.mute, muted, mute),
+              key('S', 'Solo', ConsoleKeyTone.solo, solo, solos),
+            ],
+          ),
+        ),
+      ],
+    );
   }
+}
+
+/// Mute and Solo of one track, where its lane has no room for the keys.
+class _TrackMixPanel extends StatelessWidget {
+  const _TrackMixPanel({
+    required this.title,
+    required this.muted,
+    required this.solo,
+    required this.onMute,
+    required this.onSolo,
+    required this.onAll,
+  });
+  final String title;
+  final bool muted, solo;
+  final VoidCallback onMute, onSolo;
+
+  /// Null while every track is heard.
+  final VoidCallback? onAll;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: AppDesign.panelPadding,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppDesign.spaceSm,
+      children: [
+        ConsoleGroupTitle(title),
+        ConsoleKeys(
+          fill: true,
+          columns: 2,
+          children: [
+            ConsoleKey(
+              label: 'Mute',
+              toggle: true,
+              on: muted,
+              tone: ConsoleKeyTone.mute,
+              expand: true,
+              onPressed: onMute,
+            ),
+            ConsoleKey(
+              label: 'Solo',
+              toggle: true,
+              on: solo,
+              tone: ConsoleKeyTone.solo,
+              expand: true,
+              onPressed: onSolo,
+            ),
+          ],
+        ),
+        // Keeps its place, so that the keys above stay under the finger.
+        ConsoleKey(
+          label: 'All on',
+          semanticLabel: 'Hear all tracks',
+          expand: true,
+          unavailableReason: 'All tracks are heard',
+          onPressed: onAll,
+        ),
+      ],
+    ),
+  );
 }

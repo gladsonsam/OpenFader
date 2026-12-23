@@ -89,16 +89,18 @@ class _AboutDetail extends StatelessWidget {
                   children: [
                     _HelpAccordion(
                       title: 'My mixer does not appear',
-                      body: 'Connect this device and the mixer or server to the same network. Tap Search on Connections. Enable app or browser access on the hosting computer for server discovery.\n\nYou can also add a mixer or app server manually with its address.',
+                      body: 'Connect this device and the mixer or server to the same network. Tap Search on Connections.\n\nIf it is not found, connect by address. The mixer shows its address in its network settings.\n\nTo join a computer that runs OpenFader, tap Add device on that computer and scan the code.',
                     ),
                     _HelpAccordion(
                       title: 'A mixer will not reconnect',
-                      body: 'Check the mixer is powered on and its network address has not changed. Try a fresh connection from the Connections screen.',
+                      body: 'Check that the mixer is on and that its address has not changed. Then open Connections and connect again.',
                     ),
                   ],
                 ),
               ],
             ),
+            if (_KeyboardKeys.useful)
+              const _Section(title: 'Keyboard', children: [_KeyboardKeys()]),
             _Section(
               title: 'Project',
               children: [
@@ -157,18 +159,24 @@ class _AboutDetail extends StatelessWidget {
                                 ),
                               ],
                               const SizedBox(height: AppDesign.spaceLg),
-                              GestureDetector(
+                              ConsoleFocus(
                                 onTap: () => _runSettingsAction(
                                   context,
                                   () => _open(_repo),
                                 ),
-                                child: Text(
-                                  'Open project repository',
-                                  style: AppDesign.text(
-                                    family: AppDesign.font,
-                                    size: AppDesign.rowLabel,
-                                    weight: FontWeight.w600,
-                                    color: ConsolePalette.of(context).accent,
+                                child: GestureDetector(
+                                  onTap: () => _runSettingsAction(
+                                    context,
+                                    () => _open(_repo),
+                                  ),
+                                  child: Text(
+                                    'Open project repository',
+                                    style: AppDesign.text(
+                                      family: AppDesign.font,
+                                      size: AppDesign.rowLabel,
+                                      weight: FontWeight.w600,
+                                      color: ConsolePalette.of(context).accent,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -205,6 +213,65 @@ class _AboutDetail extends StatelessWidget {
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// The same lines as in the guide on the website.
+class _KeyboardKeys extends StatelessWidget {
+  const _KeyboardKeys();
+
+  /// On a computer, in a browser too.
+  static bool get useful => switch (defaultTargetPlatform) {
+    TargetPlatform.linux ||
+    TargetPlatform.macOS ||
+    TargetPlatform.windows => true,
+    _ => false,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final undo = defaultTargetPlatform == TargetPlatform.macOS
+        ? 'Cmd+Z'
+        : 'Ctrl+Z';
+    return ConsoleSectionColumn(
+      children: [
+        for (final (keys, does) in [
+          ('Up / Down', 'Nudge the fader. Hold Shift for fine steps'),
+          ('Left / Right', 'Select the next or previous channel'),
+          ('M', 'Mute'),
+          ('S', 'Solo'),
+          (undo, 'Undo'),
+          (
+            'F6 / Shift+F6',
+            'Go to the next or previous area: strips, main strip, sidebar, '
+                'top bar',
+          ),
+          (
+            'Page Down / Page Up',
+            'Go to the same control of the next or previous channel',
+          ),
+          ('Tab', 'Go to the next control. A line shows where you are'),
+          ('Enter or Space', 'Press it'),
+          ('Arrows', 'Change its value, or go to another control'),
+          ('Shift+F10', 'Same as holding it'),
+          ('Escape', 'Back to the strips, or close the open page'),
+        ])
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceSm),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: AppDesign.spaceMd,
+              children: [
+                Expanded(flex: 2, child: ConsoleText(keys)),
+                Expanded(
+                  flex: 3,
+                  child: ConsoleText(does, tone: ConsoleTextTone.muted),
+                ),
+              ],
+            ),
+          ),
       ],
     );
   }

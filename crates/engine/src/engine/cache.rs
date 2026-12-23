@@ -50,6 +50,30 @@ impl Engine {
         self.routing_dirty.store(true, Ordering::Release);
         self.fx_tick.store(0, Ordering::Release);
         self.fx_refill_requested.store(true, Ordering::Release);
+        // Last, so whoever sees it also sees that the reads are still to come.
+        self.reread.store(generation, Ordering::Release);
+    }
+
+    /// Tell the clients once everything was read again. They show the values of
+    /// before until then.
+    pub(super) fn finish_reread(&self, driver: &str) {
+        if self.reread.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let _sync = self.sync_state.lock().unwrap();
+        let effects_wait = self.active_drv().fx_flavor() == FxFlavor::Numbered
+            && (self.fx_refill_requested.load(Ordering::Acquire)
+                || self.fx_refilling.load(Ordering::Acquire));
+        if effects_wait
+            || self.repair_dirty.load(Ordering::Acquire)
+            || self.focus_queue.read().unwrap().iter().any(|(d, ..)| d == driver)
+        {
+            return;
+        }
+        let epoch = self.reread.swap(0, Ordering::AcqRel);
+        if epoch == self.connection_gen.load(Ordering::Acquire) {
+            self.broadcast(Event::NativeControlsRead { epoch });
+        }
     }
 
     fn invalidate_preamp(&self, ch: u16, received: Instant, source: bool, keep_source: bool) {
@@ -214,7 +238,7 @@ impl Engine {
         self.apply_received_inner(ch, param, pv, received, Some(query_started), &mut |_, _| {});
     }
 
-    fn apply_received_inner(
+    pub(super) fn apply_received_inner(
         &self,
         ch: u16,
         param: &str,
@@ -316,6 +340,7 @@ impl Engine {
         }) {
             return;
         }
+        self.note_level_report(ch, param, pv, query_started);
         let mut master = None;
         if let Some(masters) = &mut sync.master_recovery {
             match masters.observe(ch, param, pv, received, query_started) {
@@ -381,7 +406,14 @@ impl Engine {
             && self.param_cache.read().unwrap().get(&ch)
                 .and_then(|values| values.get("source"))
                 .is_some_and(|old| *old != v);
-        let changed = cache_store(&mut self.param_cache.write().unwrap(), ch, param, v);
+        let (changed, known) = {
+            let mut cache = self.param_cache.write().unwrap();
+            let known = cache.get(&ch).is_some_and(|values| values.contains_key(param));
+            (cache_store(&mut cache, ch, param, v), known)
+        };
+        if changed && known && self.active_drv().change_parts() > 0 {
+            sync.moved.insert((ch, param.to_string()), Instant::now());
+        }
         if changed && self.active_drv().routing_param_ids().contains(&param) {
             self.routing_dirty.store(true, Ordering::Release);
         }

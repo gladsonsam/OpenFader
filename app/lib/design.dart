@@ -36,10 +36,9 @@ abstract final class AppDesign {
   static const pageFlingVelocity = 450.0;
 
   /// Draggable graph node (EQ band, gate/compressor handle). One size for every
-  /// graph; held is the base radius times [graphNodeHeldScale].
+  /// graph, held or not.
   static const graphNodeRadius = 22.0;
   static const graphNodeRadiusCompact = 15.0;
-  static const graphNodeHeldScale = 1.25;
   static const graphNodeFocusGap = 8.0;
   static const graphNodeFocusStroke = 2.0;
   static const graphNodeRingStroke = 2.0;
@@ -131,6 +130,9 @@ abstract final class AppDesign {
   static bool landscapePhone(Size size) =>
       size.height < shortHeight && size.width >= narrowBreakpoint;
   static const settingsSidebarBreakpoint = 900.0;
+
+  /// From here two columns stand beside each other, also on an upright tablet.
+  static const twoColumnBreakpoint = 744.0;
   static const menuConstraints = BoxConstraints(
     minWidth: 224,
     maxWidth: 320,

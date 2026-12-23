@@ -40,8 +40,8 @@ class ConsolePreferenceRow extends StatelessWidget {
         Expanded(
             child:
                 Column(
-                    // A key can be taller than its text.
-                    mainAxisAlignment: MainAxisAlignment.center,
+                    // Level with what stands at the end, also in a taller row.
+                    mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
           Text(label,

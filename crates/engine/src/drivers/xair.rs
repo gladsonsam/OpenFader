@@ -35,6 +35,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         Self::connect_read_only(self, addr).await
     }
     fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
+    fn renew_reports(&self) { Self::renew_reports(self); }
     fn rest_meters(&self, rest: bool) { Self::rest_meters(self, rest); }
     fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }
     fn mixer_name_changes(&self) -> Option<tokio::sync::watch::Receiver<openfader_core::mixer_name::Change>> {
@@ -190,6 +191,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         Ok(Box::new(self.review_main_level(strips, check).await?))
     }
     fn guarded_bus_writes(&self) -> bool { true }
+    fn fades_scene_levels(&self) -> bool { true }
 
     // ---- Stereo links ----
     fn input_link_preview(&self) -> bool { self.supports_input_link_review() }
@@ -795,12 +797,14 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                     continue;
                 };
                 let position = xfx::fx_position_def(index, par);
-                let label = xfx::fx_param_label(index, par).expect("definition checked above");
+                let label = xfx::fx_param_words(index, par).expect("definition checked above");
+                let native_label = xfx::fx_param_label(index, par)
+                    .and_then(|name| openfader_core::fx::words::native(&name, &label));
                 let options = def.options.unwrap_or(&[]);
-                let choices: Vec<_> = options.iter().enumerate()
+                let choices: Vec<_> = xfx::fx_choice_words(options).into_iter().enumerate()
                     .map(|(i, label)| crate::protocol::FxChoiceCaps {
                         value: if options.len() > 1 { i as f32 / (options.len() - 1) as f32 } else { 0.0 },
-                        label: (*label).to_string(),
+                        label,
                     }).collect();
                 params.push(crate::protocol::FxParamCaps {
                     bank: xfx::fx_editor_bank(index, par).map(str::to_owned),
@@ -813,6 +817,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                     }),
                     id: format!("par{par:02}"),
                     label,
+                    native_label,
                     unit: position.and_then(|p| p.unit).unwrap_or(def.unit).to_string(),
                     min: position.map_or(0.0, |h| h.min),
                     max: position.map_or(1.0, |h| h.max),
@@ -832,6 +837,10 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
             out.push(crate::protocol::FxTypeCaps {
                 number: self.known_model().then_some(u32::from(index)),
                 tap_target,
+                switches: xfx::fx_switches(index).into_iter()
+                    .map(|par| format!("par{par:02}"))
+                    .filter(|id| params.iter().any(|p| p.id == *id))
+                    .collect(),
                     slots: Vec::new(),
                 id: code.to_string(),
                 label: label.to_string(),

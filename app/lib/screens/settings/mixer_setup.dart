@@ -27,6 +27,7 @@ class _MixerSetupDetail extends StatelessWidget {
     final lanBlock = store.storedLan.lanUnavailable;
     final groups = <(String, String), List<DestinationControlVm>>{};
     for (final control in controls) {
+      if (_shownOnly(control) && control.valueLabel == null) continue;
       final key = (
         control.surface,
         control.surface == 'global' ? control.target : '',
@@ -51,18 +52,12 @@ class _MixerSetupDetail extends StatelessWidget {
               _Keys(
                 children: [
                   for (final action in group)
-                    if (store.setup.setupUnavailable case final reason?)
-                      _PrefRow(
-                        label: action.label,
-                        desc: reason,
-                        trailing: const SizedBox.shrink(),
-                      )
-                    else
-                      _ActionRow(
-                        label: action.label,
-                        onTap: () =>
-                            showSetupAction(context, store.setup, action),
-                      ),
+                    _ActionRow(
+                      label: action.label,
+                      unavailableReason: store.setup.setupUnavailable,
+                      onTap: () =>
+                          showSetupAction(context, store.setup, action),
+                    ),
                 ],
               ),
             ],
@@ -73,7 +68,7 @@ class _MixerSetupDetail extends StatelessWidget {
             children: [
               _ActionRow(
                 label: 'Stored LAN settings',
-                desc: lanBlock,
+                unavailableReason: lanBlock,
                 onTap: () => showStoredLan(context, store.storedLan),
               ),
             ],
@@ -85,6 +80,17 @@ class _MixerSetupDetail extends StatelessWidget {
   Widget _section(BuildContext context, List<DestinationControlVm> group) {
     final head = group.first;
     final title = _mixerSetupGroup(head);
+    // A setting with the name of its group needs no second one.
+    if (group.length == 1 &&
+        _name(head, title).toLowerCase() == title.toLowerCase()) {
+      return _Section(
+        title: title,
+        end: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: AppDesign.selectMaxWidth),
+          child: _control(context, head, title),
+        ),
+      );
+    }
     return _Section(
       title: title,
       note: head.surface == 'clock_rate'
@@ -92,6 +98,23 @@ class _MixerSetupDetail extends StatelessWidget {
           : null,
       children: [for (final control in group) _row(context, control, title)],
     );
+  }
+
+  /// Has a value to read and nothing to set.
+  static bool _shownOnly(DestinationControlVm control) =>
+      control.readOnly ||
+      control.surface == 'bus_link_state' ||
+      control.surface == 'link_policy_state';
+
+  /// The name of a setting under [title], without the words both have.
+  static String _name(DestinationControlVm control, String title) {
+    final raw = control.surface == 'output_link'
+        ? control.targetLabel
+        : control.label;
+    final label = raw.toLowerCase().startsWith('${title.toLowerCase()} ')
+        ? raw.substring(title.length + 1)
+        : raw;
+    return label.isEmpty ? raw : label[0].toUpperCase() + label.substring(1);
   }
 
   // Use the supplied choices. Some controls encode On as zero.
@@ -121,19 +144,30 @@ class _MixerSetupDetail extends StatelessWidget {
     BuildContext context,
     DestinationControlVm control,
     String title,
+  ) => LayoutBuilder(
+    builder: (context, box) => _PrefRow(
+      label: _name(control, title),
+      trailing: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth:
+              (box.maxWidth -
+                      AppDesign.inlineLabelWidth -
+                      AppDesign.spaceLg * 2)
+                  .clamp(AppDesign.touchTarget, AppDesign.selectMaxWidth),
+        ),
+        child: _control(context, control, title),
+      ),
+    ),
+  );
+
+  Widget _control(
+    BuildContext context,
+    DestinationControlVm control,
+    String title,
   ) {
-    final raw = control.surface == 'output_link'
-        ? control.targetLabel
-        : control.label;
-    final label = raw.toLowerCase().startsWith('${title.toLowerCase()} ')
-        ? raw.substring(title.length + 1)
-        : raw;
+    final label = _name(control, title);
     final value = control.valueLabel ?? '–';
-    if (control.readOnly ||
-        control.surface == 'bus_link_state' ||
-        control.surface == 'link_policy_state') {
-      return _PrefRow(label: label, trailing: _ValueText(value));
-    }
+    if (_shownOnly(control)) return _ValueText(value);
     final enabled = store.mixerSetupControlIsCurrent(control);
     final binary = _binary(control);
     final review = control.surface == 'bus_link'
@@ -145,74 +179,52 @@ class _MixerSetupDetail extends StatelessWidget {
       final reason = enabled
           ? null
           : store.setup.setupUnavailable ?? 'Not ready yet.';
-      return _PrefRow(
-        label: label.isEmpty
-            ? raw
-            : label[0].toUpperCase() + label.substring(1),
-        trailing: Semantics(
-          hint: reason,
-          child: ConsoleReasonTap(
-            reason: reason,
-            child: ConsoleSwitch(
-              label: '$title, $label',
-              value: binary ? value == 'On' : control.value == 1,
-              onChanged: !enabled
-                  ? null
-                  : review != null
-                  ? (_) => showSetupAction(
-                      context,
-                      store.setup,
-                      review,
-                      values: {
-                        'pair': control.id,
-                        'linked': '${control.value != 1}',
-                      },
-                    )
-                  : (on) => _switch(context, control, '$title, $label', on),
-            ),
+      return Semantics(
+        hint: reason,
+        child: ConsoleReasonTap(
+          reason: reason,
+          child: ConsoleSwitch(
+            label: '$title, $label',
+            value: binary ? value == 'On' : control.value == 1,
+            onChanged: !enabled
+                ? null
+                : review != null
+                ? (_) => showSetupAction(
+                    context,
+                    store.setup,
+                    review,
+                    values: {
+                      'pair': control.id,
+                      'linked': '${control.value != 1}',
+                    },
+                  )
+                : (on) => _switch(context, control, '$title, $label', on),
           ),
         ),
       );
     }
     final menu =
         control.surface == 'global' && !binary && control.choices.isNotEmpty;
-    return LayoutBuilder(
-      builder: (context, box) => _PrefRow(
-        label: label.isEmpty
-            ? raw
-            : label[0].toUpperCase() + label.substring(1),
-        trailing: Builder(
-          builder: (anchor) => ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth:
-                  (box.maxWidth -
-                          AppDesign.inlineLabelWidth -
-                          AppDesign.spaceLg * 2)
-                      .clamp(AppDesign.touchTarget, AppDesign.selectMaxWidth),
-            ),
-            child: ConsoleKey(
-              label: value,
-              semanticLabel: '$title, $label, $value',
-              trailing: menu ? const Icon(Icons.expand_more) : null,
-              unavailableReason:
-                  store.setup.setupUnavailable ?? 'Not ready yet.',
-              onPressed: !enabled
-                  ? null
-                  : menu
-                  ? () => _choose(anchor, control)
-                  : () => showConsoleDialog<void>(
-                      context,
-                      builder: (_) => DestinationControlEditor(
-                        changes: store,
-                        accessEpoch: () => store.controlAccessEpoch,
-                        isCurrent: store.mixerSetupControlIsCurrent,
-                        apply: store.setMixerSetupControl,
-                        control: control,
-                      ),
-                    ),
-            ),
-          ),
-        ),
+    return Builder(
+      builder: (anchor) => ConsoleKey(
+        label: value,
+        semanticLabel: '$title, $label, $value',
+        trailing: menu ? const ConsoleSelectArrow() : null,
+        unavailableReason: store.setup.setupUnavailable ?? 'Not ready yet.',
+        onPressed: !enabled
+            ? null
+            : menu
+            ? () => _choose(anchor, control)
+            : () => showConsoleDialog<void>(
+                context,
+                builder: (_) => DestinationControlEditor(
+                  changes: store,
+                  accessEpoch: () => store.controlAccessEpoch,
+                  isCurrent: store.mixerSetupControlIsCurrent,
+                  apply: store.setMixerSetupControl,
+                  control: control,
+                ),
+              ),
       ),
     );
   }

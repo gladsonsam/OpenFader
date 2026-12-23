@@ -134,7 +134,20 @@ impl MixerDriver for WingDriver {
     fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
         let mut rows = self.key_listen_controls();
         rows.extend(self.shared.controls());
+        rows.extend(self.inserts.controls());
         rows
+    }
+    async fn set_fx_control_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
+        self.write_effect_insert(target, control, value, expected, snapshot, context)
+            .await
     }
     async fn set_destination_control_guarded(
         &self,

@@ -14,6 +14,7 @@ import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
 import '../page_layout.dart';
 import '../surface_layout.dart';
+import 'button_face.dart';
 import 'channel_choice.dart';
 import 'custom_button.dart';
 import 'fader.dart';
@@ -192,6 +193,22 @@ class OwnPageState extends State<OwnPage> {
     position.jumpTo(to);
   }
 
+  Duration _wheeled = Duration.zero;
+
+  /// One step of a wheel turns one page.
+  void _wheel(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || event.scrollDelta.dy == 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      if (controller.faderTouchActive.value ||
+          gestures.dragging ||
+          event.timeStamp - _wheeled < const Duration(milliseconds: 150)) {
+        return;
+      }
+      _wheeled = event.timeStamp;
+      _goTo(math.max(0, _at.round() + event.scrollDelta.dy.sign.toInt()));
+    });
+  }
+
   /// Brings [screen] into view after the next layout, if it is not.
   void _reveal(int screen) => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!mounted || _position == null) return;
@@ -312,6 +329,7 @@ class OwnPageState extends State<OwnPage> {
 
   Widget _screens(int count) {
     final editing = this.editing;
+    _fitButtons();
     // The same for every finger on a fader, so that builds no piece again.
     final screens = SliverChildBuilderDelegate(
       (context, screen) => LayoutBuilder(
@@ -342,15 +360,18 @@ class OwnPageState extends State<OwnPage> {
         },
         child: ValueListenableBuilder<bool>(
           valueListenable: controller.faderTouchActive,
-          builder: (context, touched, _) => PageView.custom(
-            key: ObjectKey(_pages),
-            controller: _pages,
-            padEnds: false,
-            // A finger on a fader never turns the page.
-            physics: touched && !editing
-                ? const NeverScrollableScrollPhysics()
-                : null,
-            childrenDelegate: screens,
+          builder: (context, touched, _) => Listener(
+            onPointerSignal: _wheel,
+            child: PageView.custom(
+              key: ObjectKey(_pages),
+              controller: _pages,
+              padEnds: false,
+              // A finger on a fader never turns the page.
+              physics: touched && !editing
+                  ? const NeverScrollableScrollPhysics()
+                  : null,
+              childrenDelegate: screens,
+            ),
           ),
         ),
       ),
@@ -481,6 +502,56 @@ class OwnPageState extends State<OwnPage> {
         ? now
         : _names = _PageNames(rooms);
   }
+
+  /// For the buttons of all screens that are larger than a new one, by size.
+  var _buttonFits = <(int, int), ButtonFit>{};
+
+  static bool _large(PagePiece tile) {
+    final (width, height) = tile.control.normal;
+    return tile.control.isButton &&
+        (tile.width > width || tile.height > height);
+  }
+
+  ButtonWords _wordsOf(PagePiece tile) => tile.button != null
+      ? buttonWords(controller, tile.button!)
+      : mixPieceWords(controller, tile);
+
+  /// What each of them said when it was last there.
+  var _buttonWords = <PagePiece, ButtonWords>{};
+
+  /// Those that the open mix or a limit hides count too, or the others would
+  /// change their text with every mix.
+  void _fitButtons() {
+    final words = <(int, int), List<ButtonWords>>{};
+    final said = <PagePiece, ButtonWords>{};
+    for (final tile in layout.tiles) {
+      if (!_large(tile)) continue;
+      final button = tile.button;
+      final hidden =
+          _missing(tile) != null ||
+          button != null && isButtonGone(controller, button);
+      final now = hidden
+          ? _buttonWords[tile] ?? _wordsOf(tile)
+          : _wordsOf(tile);
+      said[tile] = now;
+      (words[(tile.width, tile.height)] ??= []).add(now);
+    }
+    _buttonWords = said;
+    final last = _buttonFits;
+    _buttonFits = {
+      for (final MapEntry(key: size, value: words) in words.entries)
+        size: switch (last[size]) {
+          final fit? when listEquals(fit.words, words) => fit,
+          _ => ButtonFit(words),
+        },
+    };
+  }
+
+  /// Null for a button of the usual size.
+  ButtonFit? fitOf(PagePiece tile) => !_large(tile)
+      ? null
+      // One that is being sized is not on the page yet.
+      : _buttonFits[(tile.width, tile.height)] ?? ButtonFit([_wordsOf(tile)]);
 
   /// Pieces of the last build by place, with everything they were built from.
   final _built = <int, (Object, Widget)>{};

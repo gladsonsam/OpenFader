@@ -95,8 +95,14 @@ class _PluginCatalogState extends State<_PluginCatalog> {
       final failed = _showFailed && scan.failed.isNotEmpty;
       return PluginDialog(
         title: widget.channel == null ? 'Installed plugins' : 'Add plugin',
-        detail: widget.place,
-        inserts: widget.store.inserts,
+        // Progress takes the place of the channel, so the list stays put.
+        detail: !scan.running
+            ? widget.place
+            : scan.total > 0
+            ? 'Checking file ${scan.done} of ${scan.total}'
+            : 'Looking for plugins',
+        busy: scan.running,
+        store: widget.store,
         actions: [
           if (widget.store.local)
             ConsoleKey(
@@ -110,54 +116,28 @@ class _PluginCatalogState extends State<_PluginCatalog> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (scan.running) ...[
-              ConsoleSections(
-                children: [
-                  Padding(
-                    padding: AppDesign.panelPadding,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: AppDesign.spaceXs,
-                      children: [
-                        ConsoleText(
-                          scan.total > 0
-                              ? 'Checking file ${scan.done} of ${scan.total}'
-                              : 'Looking for plugins',
-                          tone: ConsoleTextTone.muted,
-                        ),
-                        ConsoleProgressBar(
-                          value: scan.total > 0
-                              ? (scan.done / scan.total).clamp(0.0, 1.0)
-                              : null,
-                          label: 'Looking for plugins',
-                        ),
-                      ],
-                    ),
+            ConsoleKeys(
+              fill: true,
+              columns: 2,
+              children: [
+                for (final (value, name) in [
+                  (false, 'Plugins'),
+                  (true, 'Failed ${scan.failed.length}'),
+                ])
+                  ConsoleKey(
+                    label: name,
+                    expand: true,
+                    toggle: true,
+                    outlined: true,
+                    on: value == failed,
+                    onPressed: value && scan.failed.isEmpty
+                        ? null
+                        : () => setState(() => _showFailed = value),
+                    unavailableReason: 'No file has failed.',
                   ),
-                ],
-              ),
-              const SizedBox(height: AppDesign.spaceMd),
-            ],
-            if (scan.failed.isNotEmpty) ...[
-              ConsoleKeys(
-                columns: 2,
-                children: [
-                  for (final (value, name) in [
-                    (false, 'Plugins'),
-                    (true, 'Failed ${scan.failed.length}'),
-                  ])
-                    ConsoleKey(
-                      label: name,
-                      expand: true,
-                      toggle: true,
-                      outlined: true,
-                      on: value == failed,
-                      onPressed: () => setState(() => _showFailed = value),
-                    ),
-                ],
-              ),
-              const SizedBox(height: AppDesign.spaceMd),
-            ],
+              ],
+            ),
+            const SizedBox(height: AppDesign.spaceMd),
             Expanded(child: failed ? _failed(scan.failed) : _found(scan)),
           ],
         ),

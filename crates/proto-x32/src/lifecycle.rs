@@ -15,6 +15,9 @@ use std::{
 };
 use tokio::sync::broadcast;
 
+/// The first screen comes before what is read for the effects.
+const INSERTS_AFTER: Duration = Duration::from_secs(4);
+
 pub(crate) struct Link {
     pub(crate) session: Arc<OscSession>,
     pub(crate) info: MixerInfo,
@@ -116,24 +119,13 @@ impl X32Driver {
         session.forward_received_addresses(crate::telemetry::received_meter_addresses())?;
         // Authoritative ping: UDP "connect" always succeeds, so a silent
         // host must fail fast instead of linking phantom.
-        let mut verified: Option<Vec<String>> = None;
-        for _ in 0..2 {
-            if let Ok(reply) = session
-                .query_timeout(
-                    addrs::INFO,
-                    openfader_transport::session::CONNECT_BURST_TIMEOUT,
-                )
-                .await
-            {
-                verified = Some(osc::string_args(&reply));
-                break;
-            }
-        }
-        let Some(strings) = verified else {
-            anyhow::bail!(
+        let timeout = openfader_transport::session::CONNECT_TIMEOUT;
+        let reply = session.query_timeout(addrs::INFO, timeout).await.map_err(|_| {
+            anyhow::anyhow!(
                 "no reply from {peer} - check the desk is powered, on this network, and the IP is correct"
-            );
-        };
+            )
+        })?;
+        let strings = osc::string_args(&reply);
         let (model, firmware) = addrs::info_model_firmware(&strings);
         let facts = models::facts(&model)
             .with_context(|| openfader_core::unsupported_model(models::FAMILY, &model))?;
@@ -170,9 +162,13 @@ impl X32Driver {
             tokio::sync::mpsc::unbounded_channel::<crate::solo::SoloRefresh>();
         let solo_push_tx = solo_dirty_tx.clone();
         self.shared.begin(route_generation, &info.addr);
+        self.inserts
+            .begin(route_generation, crate::effect_inserts::points());
         let (scene_tx, scene_rx) = tokio::sync::mpsc::unbounded_channel();
         self.scene_names.lock().unwrap().begin(&session, scene_tx.clone());
         let note_shared = self.note_shared();
+        let note_inserts = self.note_inserts();
+        let mut reported_fx = crate::fx::ReportedFx::default();
         let updates = tokio::spawn(async move {
             // After lost messages no route and no solo is known any more.
             let read_all_again = || {
@@ -187,10 +183,12 @@ impl X32Driver {
                         Ok((at, msg)) => {
                             reported_links.note(at, &msg);
                             note_shared(at, &msg);
+                            note_inserts(at, &msg);
                             (at, msg, false)
                         }
                         Err(broadcast::error::RecvError::Lagged(_)) => {
                             reported_links.clear();
+                            reported_fx.clear();
                             read_all_again();
                             continue;
                         }
@@ -248,6 +246,16 @@ impl X32Driver {
                     // Other unsolicited leaves already entered `received`.
                     continue;
                 }
+                if let Some((slot, param, value)) = reported_fx.note(&msg) {
+                    *last_control.lock().unwrap() = Some(at);
+                    let _ = tx.send(ParamUpdate {
+                        received_at: at,
+                        strip: StripId(slot.into()),
+                        param,
+                        value: ParamValue::Float(value),
+                    });
+                    continue;
+                }
                 for (strip, param, value) in inbound::parse_inbound(&msg) {
                     *last_control.lock().unwrap() = Some(at);
                     let _ = tx.send(ParamUpdate {
@@ -283,6 +291,9 @@ impl X32Driver {
             let desk = crate::console_controls::shared::SharedDesk(session.clone());
             let shared = self.shared.clone();
             tasks.push(tokio::spawn(shared.follow(desk, route_generation)));
+            let rack = crate::effect_inserts::InsertRack(session.clone());
+            let inserts = self.inserts.clone();
+            tasks.push(tokio::spawn(inserts.follow(rack, route_generation, INSERTS_AFTER)));
             tasks.push(tokio::spawn(crate::native::follow_scene_names(
                 session.clone(),
                 self.scene_names.clone(),
@@ -313,6 +324,7 @@ impl X32Driver {
         self.rta.stop().await;
         self.stop_signals().await;
         self.shared.end();
+        self.inserts.end();
         self.link.write().unwrap().take();
         *self.last_control.lock().unwrap() = None;
         // New epoch + cleared caches: late in-flight blobs cannot
@@ -356,6 +368,12 @@ impl X32Driver {
     pub fn load_window(&self) -> usize {
         let link = self.link.read().unwrap();
         link.as_ref().map_or(1, |link| link.session.load_window())
+    }
+
+    pub fn renew_reports(&self) {
+        if let Some(link) = self.link.read().unwrap().as_ref() {
+            link.session.renew_reports();
+        }
     }
 
     pub fn hold_writes(&self, hold: bool) {

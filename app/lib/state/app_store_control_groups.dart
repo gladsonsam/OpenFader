@@ -139,7 +139,12 @@ extension _MuteGroupControls on _AppStoreContext {
 
     final scope = detail();
     void apply() {
-      if (_presetDisposed || _destinationHasPending(target)) return;
+      // This group is switching already.
+      if (_presetDisposed ||
+          _destinationHasPending(target) ||
+          row != null && _destinationAwaited(row) != row.value) {
+        return;
+      }
       if (session !=
               (
                 _clientId,
@@ -172,10 +177,10 @@ extension _MuteGroupControls on _AppStoreContext {
       if (row == null) return;
       DestinationControlVm? receipt;
       unawaited(
-        _sendDestinationControl(
+        _sendInTurn(
           row,
           muted ? 0 : 1,
-          guard: [row],
+          wide: true,
           onApplied: (r) => receipt = r,
         ).then((error) {
           if (_presetDisposed ||

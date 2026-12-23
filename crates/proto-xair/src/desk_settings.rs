@@ -69,11 +69,11 @@ pub(super) static RTA: SettingsSpec = SettingsSpec {
     steps: |i| (i == 1).then(decay_choices),
     unit: "",
     capture_key: |spec, i| spec.addrs[i],
-    noun: "RTA",
+    noun: "Analyzer",
     target: "rta",
-    target_label: "RTA",
+    target_label: "Analyzer",
     surface: "output_rta",
-    description: "Changes the shared mixer RTA settings.",
+    description: "Changes the shared analyzer of the mixer.",
     capture_poll: Duration::from_millis(2),
 };
 
@@ -206,7 +206,7 @@ impl XAirDriver {
                 let _ = refresh.query_timeout(address, TIMEOUT).await;
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
         let task = tokio::spawn(async move {
             loop {
                 let (at, msg) = match updates.recv().await {
@@ -239,7 +239,7 @@ impl XAirDriver {
                 }
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
     }
     pub(super) fn setting_controls(&self, spec: &SettingsSpec) -> Vec<DestinationControl> {
         let generation = self.connection_generation.load(Ordering::Acquire);

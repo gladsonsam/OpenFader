@@ -5,13 +5,11 @@ library;
 
 import 'dart:async';
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
-
 import '../core/layout_file_store.dart';
 import '../core/plain_error.dart';
 import '../widgets/inline_feedback.dart';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -32,6 +30,7 @@ import 'connection.dart' show MixerType;
 import '../mixer/components/layout_pictures.dart' show PagePicture;
 import '../mixer/layout_setups.dart';
 import '../mixer/start_layout.dart';
+import '../settings/backup.dart';
 import '../settings/mixes.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
@@ -54,7 +53,8 @@ enum SettingsSection {
   connections('Startup & saved mixers', Icons.history),
   layout('Edit mixer', Icons.dashboard_customize_outlined),
   mixer('Mixer setup', Icons.tune),
-  mixes('Mixes & backups', Icons.library_music_outlined),
+  mixes('Mixes & layouts', Icons.library_music_outlined),
+  backup('Backup', Icons.save_alt),
   access('Access limits', Icons.lock_outline),
   data('App data', Icons.storage_outlined),
   appearance('Appearance & controls', Icons.palette_outlined),
@@ -128,8 +128,19 @@ abstract class SettingsStore extends ChangeNotifier {
   Future<String?> importMix();
   Future<void> exportMix(LocalMix mix);
   Future<void> deleteMix(LocalMix mix);
-  Future<String> importBackup();
+
+  /// The parts that can go to a backup and come back from one now.
+  Set<BackupPart> get backupParts;
+
+  /// Why [part] of a backup cannot come back now.
+  String? backupPartClosed(BackupPart part);
   Future<void> exportBackup();
+
+  /// Null when nothing was chosen. Changes nothing.
+  Future<BackupFile?> pickBackup();
+
+  /// Adds [parts] beside what is here.
+  Future<void> addBackup(BackupFile file, Set<BackupPart> parts);
   Future<void> clearCache();
   Future<void> forgetMixers();
   Future<void> resetPrefs();
@@ -183,7 +194,7 @@ class U4SettingsPage extends StatefulWidget {
 
 /// The sections stand beside the open one.
 bool _hasSidebar(Size size) =>
-    size.width > AppDesign.settingsSidebarBreakpoint ||
+    size.width >= AppDesign.twoColumnBreakpoint ||
     AppDesign.landscapePhone(size);
 
 class _U4SettingsPageState extends State<U4SettingsPage> {
@@ -218,6 +229,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       widget.store.mixes.unavailableReason == null ||
           widget.store.layouts.unavailable == null ||
           widget.store.layouts.hasPrevious,
+    SettingsSection.backup => widget.store.mixes.unavailableReason == null,
     _ => true,
   };
 
@@ -642,6 +654,10 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             toast: _showFeedback,
             confirm: _confirm,
             onOpenMixer: widget.onOpenMixer,
+          ),
+          SettingsSection.backup => _BackupDetail(
+            store: widget.store,
+            toast: _showFeedback,
           ),
           SettingsSection.access => AccessLimitsDetail(
             store: widget.store.accessLimits,

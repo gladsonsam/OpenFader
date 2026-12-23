@@ -348,6 +348,7 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
                         label: choice.label,
                         semanticsLabel: 'Automix ${choice.label}',
                         active: selected == index,
+                        choice: true,
                         enabled: enabled,
                         onTap: !enabled
                             ? null
@@ -364,6 +365,7 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
                         semanticLabel: 'Automix settings',
                         toggle: true,
                         on: _expanded,
+                        outlined: true,
                         onPressed: () =>
                             setState(() => _expanded = !_expanded))),
             ]),
@@ -709,6 +711,23 @@ class _ProcessingSendState extends State<_ProcessingSend> {
             final range = _sendLevelRange(store, send.slot);
             // The normalized slider retains the shared fader law. Entry uses
             // native engineering dB, including values below the visual floor.
+            if (db == null &&
+                send.inactiveMode == null &&
+                store.supports(levelField)) {
+              // The level is on its way. The row is as tall as with it.
+              return ConsoleSlider(
+                  label: send.destName,
+                  semanticLabel: 'Send to ${send.destName}',
+                  headed: true,
+                  oneLine: true,
+                  enabled: false,
+                  value: 0,
+                  min: 0,
+                  max: 1,
+                  text: '–',
+                  onChanged: (_) {},
+                  trailing: ends(inlineSelectors));
+            }
             if (db == null || range == null) {
               final disabled =
                   consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: ConsolePalette.of(context).mutedText);
@@ -1043,7 +1062,7 @@ class _AutomixGainMeter extends StatelessWidget {
           resolveRange: () => null,
           apply: (_) {},
         ));
-    return ValueListenableBuilder<double?>(
+    return RepaintBoundary(child: ValueListenableBuilder<double?>(
       valueListenable: store.automixGain,
       builder: (context, value, _) {
         final text = readout();
@@ -1082,6 +1101,6 @@ class _AutomixGainMeter extends StatelessWidget {
                                   : palette.text)),
                     ]))));
       },
-    );
+    ));
   }
 }

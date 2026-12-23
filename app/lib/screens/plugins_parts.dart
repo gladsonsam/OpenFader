@@ -42,22 +42,89 @@ String? pluginMark(PluginChain chain) {
   return null;
 }
 
+/// What is wrong with all plugins or live inserts, in one line. Null when all
+/// is well.
+String? pluginTrouble(PluginStore store) {
+  final ended = store.inserts.live.value ? null : store.inserts.state?.error;
+  if (ended != null) return 'Live inserts ended. $ended';
+  return store.problem ?? store.rack.problem;
+}
+
+/// A name with one line under it, and keys at the right. It has the same
+/// height with and without them, so nothing below it moves.
+class PluginHead extends StatelessWidget {
+  final String title;
+  final String? detail;
+
+  /// Takes the place of [detail]. A tap shows all of a long one.
+  final String? warning;
+  final List<Widget> keys;
+  const PluginHead({
+    super.key,
+    required this.title,
+    this.detail,
+    this.warning,
+    this.keys = const [],
+  });
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
+    child: Row(
+      spacing: AppDesign.spaceSm,
+      children: [
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ConsoleText(
+                title,
+                role: ConsoleTextRole.sectionTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (warning != null)
+                ConsoleStatusLine(warning, role: ConsoleTextRole.smallLabel)
+              else if (detail case final detail?)
+                SizedBox(
+                  height: ConsoleStatusLine.heightOf(
+                    context,
+                    ConsoleTextRole.smallLabel,
+                  ),
+                  child: ConsoleText(
+                    detail,
+                    role: ConsoleTextRole.smallLabel,
+                    tone: ConsoleTextTone.muted,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        ...keys,
+      ],
+    ),
+  );
+}
+
 /// The frame of every plugin window: a list that scrolls, between its title
 /// and its [actions]. Always of one size, so searching moves nothing.
 class PluginDialog extends StatelessWidget {
+  final PluginStore store;
   final String title;
   final String? detail;
+  final bool busy;
   final Widget child;
   final List<Widget> actions;
-
-  /// What is on stays in sight above everything else.
-  final LiveInserts inserts;
   const PluginDialog({
     super.key,
+    required this.store,
     required this.title,
     required this.child,
-    required this.inserts,
     this.detail,
+    this.busy = false,
     this.actions = const [],
   });
 
@@ -66,22 +133,53 @@ class PluginDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ConsoleToolPanel(
     title: title,
-    header: PluginTitle(title: title, detail: detail),
+    header: PluginDialogHead(store: store, title: title, detail: detail),
+    busy: busy,
     maxWidth: _width,
     height: _height,
     leastHeight: AppDesign.touchTarget * 8,
     keys: actions,
-    children: [
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            LiveInsertBar(inserts: inserts),
-            Expanded(child: child),
-          ],
-        ),
-      ),
-    ],
+    children: [Expanded(child: child)],
+  );
+}
+
+/// The title of a plugin window. While a live insert is on, the key to turn
+/// all off stands beside it.
+class PluginDialogHead extends StatelessWidget {
+  final PluginStore store;
+  final String title;
+  final String? detail;
+  const PluginDialogHead({
+    super.key,
+    required this.store,
+    required this.title,
+    this.detail,
+  });
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([store, store.inserts]),
+    builder: (context, _) => PluginHead(
+      title: title,
+      // Keeps the place of a warning.
+      detail: detail ?? '',
+      warning: pluginTrouble(store),
+      keys: [if (store.inserts.live.value) _AllOffKey(inserts: store.inserts)],
+    ),
+  );
+}
+
+class _AllOffKey extends StatelessWidget {
+  final LiveInserts inserts;
+  const _AllOffKey({required this.inserts});
+
+  @override
+  Widget build(BuildContext context) => ConsoleKey(
+    label: 'All off',
+    semanticLabel: '${_liveInserts(inserts)}. Turn all off',
+    tone: ConsoleKeyTone.danger,
+    on: true,
+    onPressed: () => changePlugins(context, inserts.allOff),
   );
 }
 
@@ -98,7 +196,7 @@ String _liveInserts(LiveInserts inserts) {
 }
 
 /// Turns every live insert off, for as long as one is on, starting or muted.
-/// Nothing disables it. After that it says why they ended.
+/// Nothing disables it.
 class LiveInsertBar extends StatelessWidget {
   final LiveInserts inserts;
   const LiveInsertBar({super.key, required this.inserts});
@@ -107,7 +205,7 @@ class LiveInsertBar extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: inserts,
     builder: (context, _) {
-      if (!inserts.live.value) return LiveInsertNote(inserts: inserts);
+      if (!inserts.live.value) return const SizedBox.shrink();
       return Padding(
         padding: const EdgeInsets.only(bottom: AppDesign.spaceMd),
         child: ConsoleSections(
@@ -131,36 +229,13 @@ class LiveInsertBar extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  ConsoleKey(
-                    label: 'All off',
-                    semanticLabel: 'Turn all live inserts off',
-                    tone: ConsoleKeyTone.danger,
-                    on: true,
-                    onPressed: () => changePlugins(context, inserts.allOff),
-                  ),
+                  _AllOffKey(inserts: inserts),
                 ],
               ),
             ),
           ],
         ),
       );
-    },
-  );
-}
-
-/// Why the live inserts ended when nobody turned them off.
-class LiveInsertNote extends StatelessWidget {
-  final LiveInserts inserts;
-  const LiveInsertNote({super.key, required this.inserts});
-
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: inserts,
-    builder: (context, _) {
-      final error = inserts.live.value ? null : inserts.state?.error;
-      return error == null
-          ? const SizedBox.shrink()
-          : PluginNote(title: 'Live inserts ended', text: error);
     },
   );
 }
@@ -195,7 +270,8 @@ class LiveInsertKey extends StatelessWidget {
   );
 }
 
-/// A name with a line of facts under it, each cut off where it is too long.
+/// A name with a line of facts under it. Large text takes a second line before
+/// it is cut off.
 class PluginTitle extends StatelessWidget {
   final String title;
   final String? detail;
@@ -210,111 +286,36 @@ class PluginTitle extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      ConsoleText(
-        title,
-        role: role,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      if (detail case final detail?)
+  Widget build(BuildContext context) {
+    final lines = consoleLargeText(context) ? 2 : 1;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
         ConsoleText(
-          detail,
-          role: ConsoleTextRole.smallLabel,
-          tone: tone,
-          maxLines: 1,
+          title,
+          role: role,
+          maxLines: lines,
           overflow: TextOverflow.ellipsis,
         ),
-    ],
-  );
-}
-
-/// Something that is wrong, with the next step, on a surface of its own.
-class PluginNote extends StatelessWidget {
-  final String title;
-  final String text;
-  final Widget? action;
-  const PluginNote({
-    super.key,
-    required this.title,
-    required this.text,
-    this.action,
-  });
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: AppDesign.spaceMd),
-    child: ConsoleSections(
-      children: [
-        Padding(
-          padding: AppDesign.panelPadding,
-          child: PluginWarning(title: title, text: text, action: action),
-        ),
-      ],
-    ),
-  );
-}
-
-/// What a [PluginNote] says, inside a group.
-class PluginWarning extends StatelessWidget {
-  final String title;
-  final String text;
-  final Widget? action;
-  const PluginWarning({
-    super.key,
-    required this.title,
-    required this.text,
-    this.action,
-  });
-
-  @override
-  Widget build(BuildContext context) => Row(
-    spacing: AppDesign.spaceMd,
-    children: [
-      Icon(
-        Icons.warning_amber_outlined,
-        size: AppDesign.iconSize,
-        color: consoleTextColor(context, ConsoleTextTone.warning),
-      ),
-      Expanded(
-        child: Semantics(
-          liveRegion: true,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ConsoleText(
-                title,
-                role: ConsoleTextRole.controlLabel,
-                tone: ConsoleTextTone.warning,
-                weight: FontWeight.w600,
-              ),
-              ConsoleText(
-                text,
-                role: ConsoleTextRole.body,
-                maxLines: 4,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
+        if (detail case final detail?)
+          ConsoleText(
+            detail,
+            role: ConsoleTextRole.smallLabel,
+            tone: tone,
+            maxLines: lines,
+            overflow: TextOverflow.ellipsis,
           ),
-        ),
-      ),
-      ?action,
-    ],
-  );
+      ],
+    );
+  }
 }
 
 /// One surface that fills its place: a name, a list or what stands for it,
 /// and the keys for it.
 class PluginSurface extends StatelessWidget {
-  final String? title;
-  final String? note;
-
-  /// A switch at the right of the name.
-  final Widget? end;
+  /// The name of what is listed, as high as a key.
+  final Widget? top;
 
   /// Between the name and the list, such as a search.
   final Widget? head;
@@ -322,9 +323,7 @@ class PluginSurface extends StatelessWidget {
   final Widget child;
   const PluginSurface({
     super.key,
-    this.title,
-    this.note,
-    this.end,
+    this.top,
     this.head,
     this.foot,
     required this.child,
@@ -333,15 +332,20 @@ class PluginSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ConsoleSections(
     children: [
-      if (title case final title?)
+      if (top case final top?)
         Padding(
-          padding: end == null
-              ? AppDesign.panelPadding
-              : AppDesign.panelPadding.copyWith(
-                  top: AppDesign.spaceXs,
-                  bottom: AppDesign.spaceXs,
-                ),
-          child: ConsoleGroupTitle(title, note: note, end: end),
+          padding: AppDesign.panelPadding.copyWith(
+            top: AppDesign.spaceXs,
+            bottom: AppDesign.spaceXs,
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              heightFactor: 1,
+              child: top,
+            ),
+          ),
         ),
       if (head case final head?)
         Padding(padding: AppDesign.panelPadding, child: head),
@@ -600,13 +604,10 @@ class _PluginScopeGateState extends State<PluginScopeGate> {
               : ConsoleKey(label: 'Load plugins', onPressed: _load),
         );
       }
-      final problem = store.problem ?? store.rack.problem;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ConsoleBusyBar(busy: store.busy),
-          if (problem != null)
-            PluginNote(title: 'Check the plugins', text: problem),
           Expanded(child: Builder(builder: widget.builder)),
         ],
       );

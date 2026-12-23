@@ -6,7 +6,16 @@ part of 'app_store.dart';
 abstract interface class _AppStoreDestinationsContract {
   void _interruptDestinationEdits(String error);
   bool _destinationHasPending(String target);
+  double? _destinationAwaited(DestinationControlVm control);
   bool get _soloChangePending;
+  bool _soloPendingFor(DestinationControlVm row);
+  _DestinationEdit? _soloEditOf(DestinationControlVm row);
+  Future<String?> _sendInTurn(
+    DestinationControlVm control,
+    double value, {
+    bool wide = false,
+    void Function(DestinationControlVm)? onApplied,
+  });
   Future<String?> _sendDestinationControl(
     DestinationControlVm control,
     double value, {
@@ -20,6 +29,10 @@ abstract interface class _AppStoreDestinationsContract {
 mixin _AppStoreDestinations on _AppStoreContext {
   int _destinationRequestSequence = 0;
   final Map<String, _DestinationEdit> _destinationEdits = {};
+
+  /// The newest value a control still has to get, while an earlier change of
+  /// its target is on its way.
+  final Map<(String, String, String), _DestinationTurn> _destinationTurns = {};
 
   @override
   DestinationControlVm? keyListenFor(String target, {required bool gate}) =>
@@ -57,6 +70,7 @@ mixin _AppStoreDestinations on _AppStoreContext {
       control.activeIn(engine.destinationControls) == true &&
       ((control.surface != 'global' &&
               control.surface != 'fx' &&
+              control.surface != 'fx_insert' &&
               control.surface != 'usb_interface' &&
               control.surface != 'safe_levels' &&
               control.surface != 'clock_rate' &&
@@ -89,37 +103,106 @@ mixin _AppStoreDestinations on _AppStoreContext {
     // Shared global configuration uses an exact provider block guard too.
     // It is never preset material; the guard prevents peer/ABA changes while
     // an editor is open and waits for independently verified readback.
+    final guarded =
+        control.surface == 'global' ||
+        control.surface == 'fx' ||
+        control.surface == 'fx_insert' ||
+        control.surface == 'routing' ||
+        control.surface == 'input_insert' ||
+        (control.surface == 'send' && control.id == 'tap') ||
+        control.surface == 'automix_settings' ||
+        control.surface == 'bus_link' ||
+        control.surface == 'output_link' ||
+        control.surface == 'link_policy' ||
+        control.surface == 'usb_interface' ||
+        control.surface == 'safe_levels' ||
+        control.surface == 'clock_rate' ||
+        control.surface == 'midi_setup' ||
+        control.surface == 'mute_behavior' ||
+        control.surface.startsWith('output_') ||
+        control.targetSolo ||
+        control.talkbackGesture;
+    return guarded
+        ? _sendInTurn(control, value)
+        : _sendDestinationControl(control, value);
+  }
+
+  /// The change that this one has to wait for. With [wide] any change of the
+  /// same kind, because the mixer handles them as one bank.
+  _DestinationEdit? _editBefore(DestinationControlVm control, bool wide) =>
+      _destinationEdits.values
+          .where(
+            (edit) =>
+                (wide || edit.target.target == control.target) &&
+                edit.target.surface == control.surface,
+          )
+          .firstOrNull;
+
+  /// A change is checked against everything its target shows. So a quick second
+  /// one waits for the first and starts from what that one left. Of several
+  /// values for one control only the newest is sent.
+  @override
+  Future<String?> _sendInTurn(
+    DestinationControlVm control,
+    double value, {
+    bool wide = false,
+    void Function(DestinationControlVm)? onApplied,
+  }) async {
+    const changed = 'Connection or setting changed. Reopen this control.';
+    final key = (control.target, control.surface, control.id);
+    final turn = _destinationTurns[key] = _DestinationTurn(value);
+    var current = control;
+    var before = _editBefore(control, wide);
+    if (before != null) {
+      final seen = {control.value};
+      while (before != null) {
+        final error = await before.done.future;
+        if (_presetDisposed || !identical(_destinationTurns[key], turn)) {
+          return null;
+        }
+        if (error == null && before.target.id == control.id) {
+          seen.add(before.recalledValue);
+        }
+        before = _editBefore(control, wide);
+      }
+      final now = engine.destinationControls
+          .where((row) => row.sameSetting(control))
+          .singleOrNull;
+      if (now == null ||
+          !seen.contains(now.value) ||
+          !listEquals(now.members, control.members) ||
+          !destinationControlIsCurrent(now)) {
+        _destinationTurns.remove(key);
+        return changed;
+      }
+      current = now;
+    }
+    _destinationTurns.remove(key);
     return _sendDestinationControl(
-      control,
+      current,
       value,
-      guard:
-          control.surface == 'global' ||
-              control.surface == 'fx' ||
-              control.surface == 'routing' ||
-              control.surface == 'input_insert' ||
-              (control.surface == 'send' && control.id == 'tap') ||
-              control.surface == 'automix_settings' ||
-              control.surface == 'bus_link' ||
-              control.surface == 'output_link' ||
-              control.surface == 'link_policy' ||
-              control.surface == 'usb_interface' ||
-              control.surface == 'safe_levels' ||
-              control.surface == 'clock_rate' ||
-              control.surface == 'midi_setup' ||
-              control.surface == 'mute_behavior' ||
-              control.surface.startsWith('output_') ||
-              control.targetSolo ||
-              control.talkbackGesture
-          ? engine.destinationControls
-                .where(
-                  (row) =>
-                      row.target == control.target &&
-                      row.surface == control.surface,
-                )
-                .toList(growable: false)
-          : null,
+      guard: engine.destinationControls
+          .where(
+            (row) =>
+                row.target == control.target && row.surface == control.surface,
+          )
+          .toList(growable: false),
+      onApplied: onApplied,
     );
   }
+
+  /// What a control will have once the changes on their way are through.
+  @override
+  double? _destinationAwaited(DestinationControlVm control) =>
+      _destinationTurns[(control.target, control.surface, control.id)]?.value ??
+      _destinationEdits.values
+          .where(
+            (edit) =>
+                edit.target.sameSetting(control) && edit.recalledValue != null,
+          )
+          .lastOrNull
+          ?.recalledValue ??
+      control.value;
 
   @override
   Future<DestinationEditResult> setDestinationControlWithReceipt(
@@ -159,6 +242,34 @@ mixin _AppStoreDestinations on _AppStoreContext {
   bool get _soloChangePending =>
       _destinationEdits.values.any(
           (edit) => edit.target.exclusiveSolo || edit.target.guardedSolo);
+
+  /// Whether a solo on its way concerns the strips of [row]. Solos of other
+  /// strips can follow each other.
+  @override
+  bool _soloPendingFor(DestinationControlVm row) =>
+      _destinationEdits.values.any(
+        (edit) =>
+            edit.target.exclusiveSolo ||
+            edit.target.guardedSolo &&
+                (edit.target.surface == 'solo_clear' ||
+                    row.surface == 'solo_clear' ||
+                    edit.target.members.any(row.members.contains)),
+      );
+
+  /// The change of this very switch, or of the other side of its pair.
+  @override
+  _DestinationEdit? _soloEditOf(DestinationControlVm row) =>
+      _destinationEdits.values
+          .where(
+            (edit) =>
+                edit.recalledValue != null &&
+                edit.target.surface == row.surface &&
+                (edit.target.target == row.target ||
+                    edit.target.guardedSolo &&
+                        edit.target.members.length == 2 &&
+                        edit.target.members.contains(row.target)),
+          )
+          .firstOrNull;
 
   @override
   Future<String?> _sendDestinationControl(
@@ -379,6 +490,11 @@ mixin _AppStoreDestinations on _AppStoreContext {
           : 'The mixer rejected this change.',
     );
   }
+}
+
+class _DestinationTurn {
+  _DestinationTurn(this.value);
+  final double value;
 }
 
 class _DestinationEdit {

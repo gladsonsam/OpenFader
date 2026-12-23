@@ -173,7 +173,7 @@ class OpenfaderApp extends StatelessWidget {
                     ): () =>
                         desktop!.requestQuit(),
                 },
-                child: Listener(
+                child: ConsoleFocusRing(child: Listener(
                   onPointerDown: desktop?.pointerDown,
                   onPointerUp: desktop?.pointerEnded,
                   onPointerCancel: desktop?.pointerEnded,
@@ -181,7 +181,7 @@ class OpenfaderApp extends StatelessWidget {
                     visible: !DesktopIntegration.supported,
                     child: child!,
                   ),
-                ),
+                )),
               ),
             ),
           ),

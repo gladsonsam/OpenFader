@@ -5,6 +5,7 @@ import 'layout_panel.dart';
 import '../../core/selected_control_readout.dart';
 import '../../core/channel_views.dart' show ParameterStepValues;
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../controller.dart';
@@ -139,6 +140,12 @@ class MixerToolbar extends StatelessWidget {
           if (controller.choice.active && _items(context).length < 2)
             pair(const _NoKey(), const _NoKey()),
           ?alert,
+          // Notices lie here, so that every key stays free.
+          ConsoleNoticeSlot(corners: ConsoleSections.corners, child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceXs,
+            children: [
           // The open page opens the others, the value in use can be typed.
           if (page != null) ConsoleSections(children: [still(page)]),
           ConsoleSections(
@@ -189,6 +196,8 @@ class MixerToolbar extends StatelessWidget {
               ),
             ],
           ),
+            ],
+          )),
         ],
       ),
     );
@@ -331,7 +340,7 @@ class MixerToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (status case final status?) {
-      if (side) return ConsoleNoticeSlot(child: _sideStatus(context, status));
+      if (side) return _sideStatus(context, status);
       return MixerStatusBar(
         source: status,
         compact: compact,
@@ -358,8 +367,8 @@ class MixerToolbar extends StatelessWidget {
         ? LayoutEditBar(controller: controller, compact: compact, side: side)
         : null;
     if (instead != null) {
-      // Beside its open panel the edit bar has no sidebar under it.
-      if (!side || controller.edit.active && controller.edit.tab != null) {
+      // The parts of the edit take the place of the sidebar under it.
+      if (!side || controller.edit.active && !controller.edit.pointing) {
         return instead;
       }
       // As tall as the keys it lies over, so nothing under them moves.
@@ -510,7 +519,7 @@ class MixerToolbar extends StatelessWidget {
                   ));
       },
     );
-    if (side) return ConsoleNoticeSlot(child: _side(context));
+    if (side) return _side(context);
     final leave = _leaveGain();
     return MixerBarFrame(
       compact: compact,
@@ -878,8 +887,12 @@ class MixerBarFrame extends StatelessWidget {
     required this.actions,
     this.startsWithKey = false,
     this.endKey,
+    this.homeStays = false,
   });
   final bool compact;
+
+  /// A notice leaves [onHome] free too. It is the only way out of the page.
+  final bool homeStays;
 
   /// The readout begins with a key, which has its own space around the icon.
   final bool startsWithKey;
@@ -897,8 +910,8 @@ class MixerBarFrame extends StatelessWidget {
     final gap = SizedBox(
       width: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
     );
-    return ConsoleNoticeSlot(
-      child: ConsoleControlBar(
+    final home = [_BrandButton(onHome: onHome, label: homeLabel), gap];
+    return ConsoleControlBar(
         verticalPadding: AppDesign.toolbarVerticalPadding,
         minHeight: compact
             ? AppDesign.toolbarCompactHeight
@@ -911,8 +924,14 @@ class MixerBarFrame extends StatelessWidget {
         ),
         child: Row(
           children: [
-            _BrandButton(onHome: onHome, label: homeLabel),
-            gap,
+            if (homeStays) ...home,
+            // A notice leaves the keys free, as Tools leads to other pages.
+            Expanded(
+              child: ConsoleNoticeSlot(
+                corners: AppDesign.radius,
+                child: Row(
+                  children: [
+            if (!homeStays) ...home,
             Expanded(
               child: Container(
                 padding: EdgeInsets.only(
@@ -936,10 +955,13 @@ class MixerBarFrame extends StatelessWidget {
                       ),
               ),
             ),
+                  ],
+                ),
+              ),
+            ),
             for (final action in actions) ...[gap, action],
           ],
         ),
-      ),
     );
   }
 }
@@ -1367,7 +1389,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
           minWidth: AppDesign.touchTarget,
           minHeight: AppDesign.touchTarget,
         ),
-        child: TextField(
+        child: CallbackShortcuts(bindings: {const SingleActivator(LogicalKeyboardKey.escape): _cancel}, child: TextField(
           controller: _text,
           focusNode: _focus,
           autofocus: true,
@@ -1393,7 +1415,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
           },
           onSubmitted: (_) => _submit(),
           onTapOutside: (_) => _cancel(),
-        ),
+        ),),
       );
     }
     final style = _valueStyle(context, compact);
@@ -1407,7 +1429,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
           : '${_targetLabel(ch)} ${_controlLabel(control, sendMix: ch.master ? null : controller.sendsOnFadersBusName)}, $text',
       hint: onEdit == null ? null : 'Activate to type a value',
       onTap: onEdit,
-      child: GestureDetector(
+      child: ConsoleFocus(onTap: onEdit, child: GestureDetector(
         onTap: onEdit,
         behavior: HitTestBehavior.opaque,
         child: ConstrainedBox(
@@ -1426,7 +1448,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
                 )
               : _lanes(context, text, style, beside: false),
         ),
-      ),
+      ),),
     );
   }
 

@@ -83,6 +83,10 @@ class WriteCoalescer {
 
   void flushAll() => _queued.keys.toList().forEach(flush);
 
+  /// Send what waits in these lanes now.
+  void flushWhere(bool Function(String key) lane) =>
+      _queued.keys.where(lane).toList().forEach(flush);
+
   void cancel(String key) => _cancelLocked(key);
 
   void clear() {

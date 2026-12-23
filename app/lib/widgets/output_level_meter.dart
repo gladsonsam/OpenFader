@@ -1,86 +1,96 @@
-import '../design.dart';
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/output_meters.dart';
+import '../design.dart';
 import '../palette.dart';
+import '../ui/controls/console_rows.dart';
+import '../ui/text/console_text.dart';
 
-/// Read-only level telemetry. No timer or dependency on the application store.
+/// The level of an output by name, with a bar for each side and the value of
+/// the louder one. It only tells, and has no timer or store of its own.
 class OutputLevelMeter extends StatelessWidget {
   final ValueListenable<OutputMeterVm> meter;
   final bool showCompressorGr;
-  final bool compact;
-  final String label;
   const OutputLevelMeter({
     super.key,
     required this.meter,
     this.showCompressorGr = false,
-    this.compact = false,
-    this.label = 'Output level',
   });
 
+  static String _db(double level) => level > 0
+      ? '${(20 * math.log(level) / math.ln10).toStringAsFixed(1)} dB'
+      : '−∞ dB';
+
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<OutputMeterVm>(
-        valueListenable: meter,
-        builder: (context, value, _) {
-          final palette = ConsolePalette.of(context);
-          return Padding(
-            padding: const EdgeInsets.symmetric(
-                vertical: AppDesign.spaceXs),
-            child: Tooltip(
-              message: 'Output level',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (!compact) Text(label),
-                  if (showCompressorGr && value.compressorGr?.reductionDb != null)
-                    Tooltip(
-                      message: 'Compressor gain reduction',
-                      child: Text(
-                        'Compressor GR: ${[
-                                for (var i = 0;
-                                    i < value.compressorGr!.reductionDb!.length;
-                                    i++)
-                                  '${value.compressorGr!.reductionDb!.length == 2 ? (i == 0 ? "L " : "R ") : ""}${value.compressorGr!.reductionDb![i].toStringAsFixed(1)} dB',
-                              ].join(', ')}',
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: ValueListenableBuilder<OutputMeterVm>(
+    valueListenable: meter,
+    builder: (context, value, _) {
+      final palette = ConsolePalette.of(context);
+      final reduction = showCompressorGr
+          ? value.compressorGr?.reductionDb
+          : null;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (value.available)
+            Semantics(
+              label: 'Level, ${_db(value.peak)}',
+              excludeSemantics: true,
+              child: SizedBox(
+                height: AppDesign.touchTarget,
+                child: Row(
+                  spacing: AppDesign.spaceSm,
+                  children: [
+                    const SizedBox(
+                      width: AppDesign.inlineLabelWidth,
+                      child: ConsoleText(
+                        'Level',
+                        role: ConsoleTextRole.body,
+                        tone: ConsoleTextTone.muted,
+                        maxLines: 1,
                       ),
                     ),
-                  for (var i = 0; i < value.levels.length; i++)
-                    Row(
-                      children: [
-                        if (!compact && value.levels.length == 2)
-                          SizedBox(width: 20, child: Text(i == 0 ? 'L' : 'R')),
-                        Expanded(
-                          child: LinearProgressIndicator(
-                            semanticsLabel: value.levels.length == 2
-                                ? '$label ${i == 0 ? "L" : "R"}'
-                                : label,
-                            value: value.levels[i],
-                            color: palette.meter,
-                            backgroundColor: palette.groove(palette.panel),
-                          ),
-                        ),
-                        if (!compact)
-                          SizedBox(
-                            width: 76,
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerRight,
-                              child: Text(
-                                value.levels[i] > 0
-                                    ? '${(20 * math.log(value.levels[i]) / math.ln10).toStringAsFixed(1)} dB'
-                                    : '−∞ dB',
-                              ),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        spacing: AppDesign.spaceXs,
+                        children: [
+                          for (final level in value.levels)
+                            LinearProgressIndicator(
+                              value: level,
+                              color: palette.meter,
+                              backgroundColor: palette.linePanel,
                             ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
-                ],
+                    SizedBox(
+                      width: AppDesign.touchTarget * 1.5,
+                      child: ConsoleText(
+                        _db(value.peak),
+                        role: ConsoleTextRole.controlLabel,
+                        weight: FontWeight.w600,
+                        textAlign: TextAlign.end,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          );
-        },
+          if (reduction != null)
+            ConsoleReadoutRow(
+              label: 'Reduction',
+              value: '${reduction.fold(0.0, math.max).toStringAsFixed(1)} dB',
+            ),
+        ],
       );
+    },
+  ),
+  );
 }

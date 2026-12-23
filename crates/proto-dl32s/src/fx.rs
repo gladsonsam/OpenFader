@@ -133,7 +133,7 @@ impl FxState {
                 {
                     debug_assert_eq!(legacy.algorithm_address, bank[0]);
                     row.target_name = Some(legacy.algorithm_name.to_string());
-                    row.label = legacy.label.to_string();
+                    row.label = dl32s::full_name(legacy.label);
                     row.range = Some(legacy.range());
                 }
                 row.preset = true;
@@ -169,7 +169,7 @@ impl FxState {
                 matches!(spec.id, "mute" | "send_mute").then_some(DestinationSwitch::Mute);
             if spec.is_binary() {
                 let (off, on) = match spec.id {
-                    "send_source" => ("Post Fader", "Pre Fader"),
+                    "send_source" => ("Post fader", "Pre fader"),
                     "mute" => ("Unmuted", "Muted"),
                     _ => ("Off", "On"),
                 };

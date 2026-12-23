@@ -251,6 +251,25 @@ impl CoordinatorBackend {
         operation: Option<(CancellationHandle, Arc<AtomicBool>)>,
     ) -> anyhow::Result<()> {
         let marker = self.config.root.join("manual-routing-pending");
+        // Tracks that are not heard. Left out when all of them are.
+        let audible: Option<Vec<bool>> = args
+            .get("audible")
+            .filter(|value| !value.is_null())
+            .map(|value| serde_json::from_value(value.clone()))
+            .transpose()?;
+        if action == "set_track_mix" {
+            let tracks = audible.ok_or_else(|| anyhow::anyhow!("audible required"))?;
+            // Without a helper there is nothing to tell. The next one gets it
+            // before it plays.
+            if let Some(c) = &self.manual {
+                c.set_audible(self.generation, &tracks)
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+            } else if let Some(c) = self.coordinator.as_mut().filter(|c| c.has_playback()) {
+                c.set_audible(&tracks).await?;
+            }
+            return Ok(());
+        }
         if action == "prepare_soundcheck" {
             anyhow::ensure!(
                 self.coordinator.is_none()
@@ -380,13 +399,13 @@ impl CoordinatorBackend {
             .ready()
             .await
             .map_err(anyhow::Error::msg)?;
-            self.manual = Some(c);
-            self.manual
-                .as_ref()
-                .unwrap()
-                .play(generation)
-                .await
-                .map_err(anyhow::Error::msg)?;
+            let c = self.manual.insert(c);
+            if let Some(tracks) = &audible {
+                c.set_audible(generation, tracks)
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+            }
+            c.play(generation).await.map_err(anyhow::Error::msg)?;
             self.manual_transport = "playing".into();
             return Ok(());
         }
@@ -657,7 +676,7 @@ impl CoordinatorBackend {
                     deadline,
                     move |take| async move {
                         started.store(true, Ordering::Release);
-                        PlaybackClient::prepare_mapped(
+                        let client = PlaybackClient::prepare_mapped(
                             helper,
                             device,
                             root,
@@ -671,7 +690,14 @@ impl CoordinatorBackend {
                         )
                         .ready()
                         .await
-                        .map_err(anyhow::Error::msg)
+                        .map_err(anyhow::Error::msg)?;
+                        if let Some(tracks) = &audible {
+                            client
+                                .set_audible(generation, tracks)
+                                .await
+                                .map_err(anyhow::Error::msg)?;
+                        }
+                        Ok(client)
                     },
                 )
                 .await;

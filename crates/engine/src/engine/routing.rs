@@ -431,7 +431,10 @@ impl Engine {
         }
         for (dest, label) in destinations.into_iter().zip(labels) {
             let label = if dest.output {
-                Some(drv.output_route(&dest.id)?.source)
+                Some(match drv.output_route(&dest.id) {
+                    Ok(route) => route.source,
+                    Err(_) => drv.read_output_route(&dest.id).await?.source,
+                })
             } else {
                 label
             };

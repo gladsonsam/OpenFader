@@ -765,7 +765,7 @@ async fn fx_caps_state_and_commands() {
         .collect();
     assert_eq!(
         plabels,
-        vec!["Decay", "Pre-delay", "Size", "Hi Damp", "Mix"]
+        vec!["Decay", "Pre-delay", "Size", "High damping", "Mix"]
     );
     for key in ["id", "label", "unit", "min", "max", "default", "scale"] {
         assert!(params[0].get(key).is_some(), "fx param row carries {key}");
@@ -1846,7 +1846,7 @@ async fn connect_silent_desk_fails_without_planting_addr() {
     // not plant the unreachable address: a later scan stays honest-empty
     // instead of unicast-probing a dead host on every scan.
     // 127.0.0.1 is the silent local UDP fixture: the datagrams go out, nothing
-    // ever answers, sweep (2x400ms) + verify (2x800ms) bound the wait.
+    // ever answers, the connect timeout bounds the wait.
     let engine = new_engine_with(FakeScanner::empty()).await;
     let mut client = engine.attach(None).await;
     drain_snapshot(&mut client).await;

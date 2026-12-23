@@ -227,10 +227,13 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
       final count = monitor.inputCount;
       final hasDevice = state['selected_device_id'] != null;
       if (!hasDevice || count == 0) {
-        return ConsoleStatus(
-          icon: Icons.usb_off,
-          label: hasDevice ? 'No inputs' : 'No interface selected',
-          framed: false,
+        return SingleChildScrollView(
+          padding: AppDesign.panelPadding,
+          child: ConsoleStatus(
+            icon: Icons.usb_off,
+            label: hasDevice ? 'No inputs' : 'No interface selected',
+            framed: false,
+          ),
         );
       }
       final monitorReason = monitor.editReason;
@@ -248,6 +251,7 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
                 '$monitored of $count inputs',
             children: [
               ConsoleKeys(
+                fill: true,
                 children: [
                   ConsoleKey(
                     label: 'All',
@@ -293,7 +297,7 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
           ],
         ),
       ];
-      return Column(
+      final top = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: AppDesign.spaceMd,
         children: [
@@ -324,65 +328,94 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
                     ],
                   ),
           ),
-          ConsoleGroup(
-            title: count == 1 ? '1 input' : '$count inputs',
-            note: monitorReason == null
-                ? 'Tap to monitor, drag over several, hold to edit'
-                : 'Tap to edit',
-            end: ConsoleKey(
-              label: _finding ? 'Close' : 'Find',
-              semanticLabel: _finding ? 'Close find' : 'Find input',
-              icon: _finding ? Icons.close : Icons.search,
-              width: AppDesign.inlineLabelWidth,
-              horizontalPadding: AppDesign.spaceSm,
-              onPressed: () => setState(() {
-                _finding = !_finding;
-                _find.clear();
-              }),
-            ),
-            children: [
-              if (_finding)
-                CallbackShortcuts(
-                  // Escape ends the search instead of closing the panel.
-                  bindings: {
-                    const SingleActivator(LogicalKeyboardKey.escape): () =>
-                        setState(() {
-                          _finding = false;
-                          _find.clear();
-                        }),
-                  },
-                  child: Semantics(
-                    label: 'Find input',
-                    child: TextField(
-                      controller: _find,
-                      autofocus: true,
-                      style: consoleTextStyle(
-                        context,
-                        ConsoleTextRole.controlLabel,
+        ],
+      );
+      return CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: AppDesign.panelPadding,
+            sliver: SliverMainAxisGroup(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.only(bottom: AppDesign.spaceMd),
+                  sliver: SliverToBoxAdapter(child: top),
+                ),
+                ConsoleGroupSliver(
+                  title: count == 1 ? '1 input' : '$count inputs',
+                  note: monitorReason == null
+                      ? 'Tap to monitor, drag over several, hold to edit'
+                      : 'Tap to edit',
+                  end: ConsoleKey(
+                    label: _finding ? 'Close' : 'Find',
+                    semanticLabel: _finding ? 'Close find' : 'Find input',
+                    icon: _finding ? Icons.close : Icons.search,
+                    width: AppDesign.inlineLabelWidth,
+                    horizontalPadding: AppDesign.spaceSm,
+                    onPressed: () => setState(() {
+                      _finding = !_finding;
+                      _find.clear();
+                    }),
+                  ),
+                  sliver: SliverMainAxisGroup(
+                    slivers: [
+                      if (_finding)
+                        SliverPadding(
+                          padding: const EdgeInsets.only(
+                            bottom: AppDesign.spaceSm,
+                          ),
+                          sliver: SliverToBoxAdapter(
+                            child: _findField(context),
+                          ),
+                        ),
+                      _InputGrid(
+                        key: const ValueKey('inputs'),
+                        monitor: monitor,
+                        query: _finding ? _find.text.trim().toLowerCase() : '',
+                        namesBusy: _busy,
                       ),
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        hintText: 'Number or name',
-                      ),
-                      onChanged: (_) => setState(() {}),
-                    ),
+                    ],
                   ),
                 ),
-              _InputGrid(
-                monitor: monitor,
-                query: _finding ? _find.text.trim().toLowerCase() : '',
-                namesBusy: _busy,
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       );
     },
   );
+
+  Widget _findField(BuildContext context) => CallbackShortcuts(
+    // Escape ends the search instead of closing the panel.
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.escape): () =>
+          setState(() {
+            _finding = false;
+            _find.clear();
+          }),
+    },
+    child: Semantics(
+      label: 'Find input',
+      child: TextField(
+        controller: _find,
+        autofocus: true,
+        style: consoleTextStyle(
+          context,
+          ConsoleTextRole.controlLabel,
+        ),
+        decoration: const InputDecoration(
+          isDense: true,
+          hintText: 'Number or name',
+        ),
+        onChanged: (_) => setState(() {}),
+      ),
+    ),
+  );
 }
 
+/// The tiles, as a sliver that builds the rows in view.
 class _InputGrid extends StatefulWidget {
   const _InputGrid({
+    super.key,
     required this.monitor,
     required this.query,
     required this.namesBusy,
@@ -398,6 +431,14 @@ class _InputGrid extends StatefulWidget {
 
 class _InputGridState extends State<_InputGrid> {
   static const _gap = AppDesign.spaceSm;
+
+  /// As tall as all rows, so a point on it tells the input also where the row
+  /// is not built.
+  final _surface = GlobalKey();
+
+  // The rows built for the last place of the page.
+  Widget? _built;
+  (int, int, double)? _builtFor;
 
   double _tileWidth = _tileMinWidth;
   double _tileHeight = _tileNameHeight;
@@ -489,8 +530,10 @@ class _InputGridState extends State<_InputGrid> {
   void _openEditor(int index) {
     final device = _selectedDevice(store);
     if (device == null || index >= monitor.inputCount) return;
+    final surface = _surface.currentContext;
+    if (surface == null) return;
     showAnchoredPopover<void>(
-      context,
+      surface,
       (_) => _InputEditor(monitor: monitor, index: index, device: device),
       anchorBounds: _rect(index),
       width: _editorWidth,
@@ -516,30 +559,56 @@ class _InputGridState extends State<_InputGrid> {
         ).any((source) => source != null)
         ? _tileSourceHeight
         : _tileNameHeight;
-    return LayoutBuilder(
+    _tileHeight *= math.max(
+      1,
+      MediaQuery.textScalerOf(context).scale(AppDesign.body) / AppDesign.body,
+    );
+    _built = null;
+    return SliverLayoutBuilder(
       builder: (context, box) {
+        final width = box.crossAxisExtent;
         _columns = math.max(
           1,
-          ((box.maxWidth + _gap) / (_tileMinWidth + _gap)).floor(),
+          ((width + _gap) / (_tileMinWidth + _gap)).floor(),
         );
-        _tileWidth = (box.maxWidth - _gap * (_columns - 1)) / _columns;
+        _tileWidth = (width - _gap * (_columns - 1)) / _columns;
         final rows = (count / _columns).ceil();
-        final grid = Column(
-          spacing: _gap,
-          children: [
-            for (var r = 0; r < rows; r++)
-              Row(
-                spacing: _gap,
-                children: [
-                  for (
-                    var c = 0;
-                    c < _columns && r * _columns + c < count;
-                    c++
-                  )
-                    _tile(context, r * _columns + c, count, canEdit),
-                ],
-              ),
-          ],
+        final step = _tileHeight + _gap;
+        final from = box.scrollOffset + box.cacheOrigin;
+        final first = (from / step).floor().clamp(0, rows);
+        final end = ((from + box.remainingCacheExtent) / step).ceil().clamp(
+          first,
+          rows,
+        );
+        final wanted = (first, end, width);
+        if (_built case final built? when _builtFor == wanted) return built;
+        _builtFor = wanted;
+        final grid = SizedBox(
+          key: _surface,
+          height: math.max(0, rows * step - _gap),
+          child: Stack(
+            children: [
+              for (var r = first; r < end; r++)
+                Positioned(
+                  key: ValueKey(r),
+                  top: r * step,
+                  left: 0,
+                  right: 0,
+                  height: _tileHeight,
+                  child: Row(
+                    spacing: _gap,
+                    children: [
+                      for (
+                        var c = 0;
+                        c < _columns && r * _columns + c < count;
+                        c++
+                      )
+                        _tile(context, r * _columns + c, count, canEdit),
+                    ],
+                  ),
+                ),
+            ],
+          ),
         );
         void paintDrag(DragGestureRecognizer r) => r
           ..dragStartBehavior = DragStartBehavior.down
@@ -547,7 +616,7 @@ class _InputGridState extends State<_InputGrid> {
           ..onUpdate = ((d) => _paintUpdate(d.localPosition))
           ..onEnd = ((_) => _paintEnd())
           ..onCancel = _paintEnd;
-        return MouseRegion(
+        return _built = SliverToBoxAdapter(child: MouseRegion(
           cursor: canEdit ? SystemMouseCursors.click : MouseCursor.defer,
           child: RawGestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -597,7 +666,7 @@ class _InputGridState extends State<_InputGrid> {
             },
             child: grid,
           ),
-        );
+        ));
       },
     );
   }
@@ -621,9 +690,7 @@ class _InputGridState extends State<_InputGrid> {
     return SizedBox(
       width: _tileWidth,
       height: _tileHeight,
-      child: ClipRRect(
-        borderRadius: AppDesign.actionCorners,
-        child: Opacity(
+      child: Opacity(
           opacity: matches ? 1 : _dimmedOpacity,
           child: Semantics(
             container: true,
@@ -656,7 +723,6 @@ class _InputGridState extends State<_InputGrid> {
             ),
           ),
         ),
-      ),
     );
   }
 }
@@ -691,7 +757,10 @@ class _InputTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     return Container(
-      color: p.keyFill,
+      decoration: BoxDecoration(
+        color: p.keyFill,
+        borderRadius: AppDesign.actionCorners,
+      ),
       foregroundDecoration: BoxDecoration(
         borderRadius: AppDesign.actionCorners,
         border: Border.all(
@@ -756,18 +825,15 @@ class _InputTile extends StatelessWidget {
             right: 0,
             bottom: 0,
             height: AppDesign.valueBarHeight,
-            child: ColoredBox(
-              color: p.groove(p.arrangementGrid),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: ListenableBuilder(
-                  listenable: store.live,
-                  builder: (context, bar) => FractionallySizedBox(
-                    widthFactor: _level,
-                    heightFactor: 1,
-                    child: bar,
+            child: RepaintBoundary(
+              child: ListenableBuilder(
+                listenable: store.live,
+                builder: (context, _) => CustomPaint(
+                  painter: _TileLevelPainter(
+                    level: _level,
+                    groove: p.groove(p.arrangementGrid),
+                    color: p.meter,
                   ),
-                  child: ColoredBox(color: p.meter),
                 ),
               ),
             ),
@@ -776,6 +842,39 @@ class _InputTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The level along the bottom of a tile, in the shape of its corners.
+class _TileLevelPainter extends CustomPainter {
+  const _TileLevelPainter({
+    required this.level,
+    required this.groove,
+    required this.color,
+  });
+  final double level;
+  final Color groove, color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // The tile reaches further up than this strip shows.
+    final tile = AppDesign.actionCorners.toRRect(
+      Rect.fromLTRB(0, -AppDesign.touchTarget, size.width, size.height),
+    );
+    canvas
+      ..save()
+      ..clipRect(Offset.zero & size)
+      ..drawRRect(tile, Paint()..color = groove);
+    if (level > 0) {
+      canvas
+        ..clipRect(Rect.fromLTWH(0, 0, size.width * level, size.height))
+        ..drawRRect(tile, Paint()..color = color);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _TileLevelPainter old) =>
+      old.level != level || old.groove != groove || old.color != color;
 }
 
 /// Anchored editor for one input: track name, mixer name, monitor, gain, pan.
@@ -913,6 +1012,7 @@ class _InputEditorState extends State<_InputEditor> {
                   ),
                 ),
                 ConsoleKeys(
+                  fill: true,
                   children: [
                     if (hasMixerNames)
                       Builder(
@@ -935,22 +1035,24 @@ class _InputEditorState extends State<_InputEditor> {
                     ),
                   ],
                 ),
-                if (namesReason != null) _reason(namesReason),
               ],
             ),
             ConsoleFeedback(message: _error),
             if (monitor.supported)
               ConsoleGroup(
                 title: 'Monitor',
-                end: ConsoleSwitch(
-                  label: 'Monitor input ${index + 1}',
-                  value: monitored,
-                  onChanged: monitorReason == null
-                      ? (value) {
-                          monitor.setMonitored([index], value);
-                          monitor.apply();
-                        }
-                      : null,
+                end: ConsoleReasonTap(
+                  reason: monitorReason,
+                  child: ConsoleSwitch(
+                    label: 'Monitor input ${index + 1}',
+                    value: monitored,
+                    onChanged: monitorReason == null
+                        ? (value) {
+                            monitor.setMonitored([index], value);
+                            monitor.apply();
+                          }
+                        : null,
+                  ),
                 ),
                 children: [
                   if (monitored) ...[
@@ -968,19 +1070,11 @@ class _InputEditorState extends State<_InputEditor> {
                       onChangeEnd: (_) => monitor.apply(),
                     ),
                   ],
-                  if (monitorReason != null && monitorReason != namesReason)
-                    _reason(monitorReason),
                 ],
               ),
           ],
         ),
       );
     },
-  );
-
-  Widget _reason(String reason) => ConsoleText(
-    reason,
-    role: ConsoleTextRole.caption,
-    tone: ConsoleTextTone.muted,
   );
 }

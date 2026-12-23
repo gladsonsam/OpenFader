@@ -9,7 +9,9 @@ Routing is where you choose which source feeds each channel and output. Open it 
 
 ![The routing grid with channels patched one to one](/screenshots/ipad-2026-11-07/routing-framed.png)
 
-Keys along the top split the routing into areas, such as inputs, outputs and USB sends. Which keys you get depends on your mixer. In each area, destinations run down the left and sources across the top. The lit cell with a tick is the current patch.
+The bar at the top chooses what you patch, such as inputs, outputs or USB sends. Where there is little room, it is one **Patch** key that opens the list. What you can choose depends on your mixer.
+
+On a tablet or computer, destinations run down the left and sources across the top. The lit cell with a tick is the current patch. On a phone, each row shows a destination and its source.
 
 ## Change a patch
 
@@ -19,7 +21,7 @@ Keys along the top split the routing into areas, such as inputs, outputs and USB
 
 ## Patch many at once
 
-Hold and drag across a run of cells. A window lists every change. Tap **Apply** to send them.
+On a tablet or computer, hold and drag across a run of cells. A window lists every change. Tap **Apply** to send them.
 
 **Patch all** fills in a whole run for you:
 
@@ -31,7 +33,7 @@ The changes are sent one by one, and **Stop** ends the run. The ones already sen
 
 ## Remove a patch
 
-Select the destination, tap **Unpatch**, then confirm. **Unpatch** only appears where the mixer allows a destination to have no source.
+Tap the destination, then **Unpatch**, and confirm. **Unpatch** only appears where the mixer allows a destination to have no source.
 
 ## Output settings
 
@@ -42,7 +44,7 @@ Some outputs have extra settings under the destination, such as **Tap position**
 | You see | It means |
 | --- | --- |
 | **Routing controls are unavailable for this driver.** | Your mixer has no routing OpenFader can control. |
-| **This destination is unavailable or protected.** | The destination is locked, limited by an access limit, or not confirmed by the mixer yet. |
+| **Not now. Check locks and access limits.** | The destination is locked, limited by an access limit, or not confirmed by the mixer yet. |
 | **Routing changed. Select again.** | Someone changed the patch while the window was open. |
 | **Mixer disconnected** | Reconnect, then try again. |
 

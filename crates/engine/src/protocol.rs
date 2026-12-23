@@ -271,6 +271,9 @@ pub struct LocalRecallCommand {
     pub driver: String,
     pub epoch: u64,
     pub scene: LayerScene,
+    /// How long the levels take. The usual time without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade_ms: Option<u64>,
 }
 
 /// Success means the engine finished its plan. A hardware write may carry
@@ -587,6 +590,11 @@ pub enum Cmd {
     /// (`mode` memory|device, `status` ready|error|uncertain, monotonic
     /// `revision`, `error`, `bytes`). Works in memory mode too.
     LocalLibraryStatus,
+    /// All shows and numbered snapshots as one document, for a backup. The
+    /// `import` action of [`Cmd::LocalLibraryMutate`] takes it back.
+    LocalLibraryDocument {
+        request_id: String,
+    },
     LocalLibraryRecall(LocalRecallCommand),
     /// Offline document operation. Does not select or access a mixer.
     SceneFile {
@@ -936,6 +944,7 @@ impl Cmd {
             "scene_delete",
             "scene_clear",
             "local_library_status",
+            "local_library_document",
             "local_library_recall",
             "local_library_mutate",
             "scene_file",
@@ -988,7 +997,8 @@ impl Cmd {
 /// One durable local-library mutation action (the `action` payload of
 /// [`Cmd::LocalLibraryMutate`]). Internally tagged on `"op"`: exactly one
 /// of `save` / `rename` / `delete` / `clear_numbered` / `capture` /
-/// `delete_named` / `delete_empty_show` / `move_named` / `reset`.
+/// `delete_named` / `delete_empty_show` / `move_named` / `protect` / `import` /
+/// `reset`.
 /// `save`/`rename`/`delete`/`clear_numbered` target the numbered slots
 /// `001..=999`. Named operations target the local show library.
 /// `reset` durably empties BOTH libraries plus the current-slot marker
@@ -997,14 +1007,37 @@ impl Cmd {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum LibraryAction {
-    Save { n: u16, name: String },
-    Rename { n: u16, name: String },
-    Delete { n: u16 },
+    Save {
+        n: u16,
+        name: String,
+    },
+    Rename {
+        n: u16,
+        name: String,
+    },
+    Delete {
+        n: u16,
+    },
     ClearNumbered,
-    Capture { show: String, name: String },
-    DeleteNamed { show: String, name: String },
+    Capture {
+        show: String,
+        name: String,
+    },
+    DeleteNamed {
+        show: String,
+        name: String,
+    },
     DeleteEmptyShow(EmptyShow),
     MoveNamed(NamedSceneMove),
+    /// Keys of all strips that a recall from this show leaves as they are.
+    Protect {
+        show: String,
+        strips: Vec<String>,
+    },
+    /// Adds the shows and snapshots of a document beside the present ones.
+    Import {
+        document: Value,
+    },
     Reset,
 }
 
@@ -1040,6 +1073,8 @@ impl LibraryAction {
             LibraryAction::DeleteNamed { .. } => "delete_named",
             LibraryAction::DeleteEmptyShow(_) => "delete_empty_show",
             LibraryAction::MoveNamed(_) => "move_named",
+            LibraryAction::Protect { .. } => "protect",
+            LibraryAction::Import { .. } => "import",
             LibraryAction::Reset => "reset",
         }
     }
@@ -1088,6 +1123,9 @@ pub struct Scene {
 pub struct Show {
     pub name: String,
     pub scenes: Vec<Scene>,
+    /// Keys of the strips that a recall from this show leaves as they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub protected: Vec<String>,
 }
 
 /// One `caps` catalogue entry (canonical catalogue row). `scope` is the
@@ -1178,6 +1216,9 @@ pub struct FxParamCaps {
     pub choices: Vec<FxChoiceCaps>,
     pub id: String,
     pub label: String,
+    /// What the mixer itself calls it, where that is not the label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_label: Option<String>,
     pub unit: String,
     pub min: f32,
     pub max: f32,
@@ -1202,6 +1243,10 @@ pub struct FxTypeCaps {
     pub params: Vec<FxParamCaps>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tap_target: Option<String>,
+    /// Parameters that turn the whole effect on and off, one per side where
+    /// the sides have their own. Empty where the mixer has no such switch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub switches: Vec<String>,
 }
 
 /// `caps.fx` (R2): FX slot family of the active driver (`slots` = slot
@@ -1654,6 +1699,11 @@ pub enum Event {
     NativeControlsInvalidated {
         epoch: u64,
     },
+    /// Everything was read again after [`Event::NativeControlsInvalidated`]. A
+    /// value that was not sent since then does not exist any more.
+    NativeControlsRead {
+        epoch: u64,
+    },
     /// Provider-described controls shared by all sends to a destination.
     DestinationControls {
         #[serde(default)]
@@ -2001,6 +2051,20 @@ pub enum Event {
         /// Reviewed full recall with a correlated terminal outcome.
         #[serde(default, skip_serializing_if = "is_false")]
         guarded_recall: bool,
+        /// The library can be read out and merged as one document.
+        #[serde(default, skip_serializing_if = "is_false")]
+        document: bool,
+        /// This engine understands protect.
+        #[serde(default, skip_serializing_if = "is_false")]
+        protect: bool,
+    },
+    /// Unicast answer to `local_library_document`.
+    LocalLibraryDocument {
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        document: Option<Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
     },
     /// Unicast, tied to one reviewed library target and mixer session.
     LocalLibraryRecallResult {
@@ -2014,13 +2078,22 @@ pub enum Event {
         /// Saved settings this mixer has no hardware for.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         skipped: Vec<String>,
+        /// Levels that somebody moved on their way. They stay there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept_levels: Option<u16>,
+        /// Strips whose level or mute is not the saved one after the recall.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        missed: Vec<u16>,
+        /// The mixer did not answer when the levels were read back.
+        #[serde(default, skip_serializing_if = "is_false")]
+        unchecked: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },
     /// R2 durable-mutation result (unicast, always correlated by
     /// `request_id`): `operation` names the mutation (`save`, `rename`,
     /// `delete`, `clear_numbered`, `capture`, `delete_named`, `delete_empty_show`,
-    /// `move_named`, `reset`).
+    /// `move_named`, `protect`, `import`, `reset`).
     /// `status` is `committed`, `rejected` or `uncertain`; `revision` is
     /// the current revision (bumped on committed/uncertain, unchanged on
     /// rejected). Rejections and uncertain outcomes also arrive as a
@@ -2361,6 +2434,7 @@ impl Event {
             Event::SyncEpoch { .. } => "sync_epoch",
             Event::LoadProgress { .. } => "load_progress",
             Event::NativeControlsInvalidated { .. } => "native_controls_invalidated",
+            Event::NativeControlsRead { .. } => "native_controls_read",
             Event::DestinationControls { .. } => "destination_controls",
             Event::DestinationChanges { .. } => "destination_changes",
             Event::InputProcessorResult { .. } => "input_processor_result",
@@ -2396,6 +2470,7 @@ impl Event {
             Event::MixerNameResult { .. } => "mixer_name_result",
             Event::Scenes { .. } => "scenes",
             Event::LocalLibraryStatus { .. } => "local_library_status",
+            Event::LocalLibraryDocument { .. } => "local_library_document",
             Event::LocalLibraryRecallResult { .. } => "local_library_recall_result",
             Event::LocalLibraryResult { .. } => "local_library_result",
             Event::Fx { .. } => "fx",

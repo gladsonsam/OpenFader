@@ -133,8 +133,9 @@ impl Engine {
                 self.policy_of(writer).allow_shared_change()?;
                 self.check_scene_recall(&access)?;
                 let stored = self.named_recall_scene(&show, &name)?;
+                let protected = self.protected_by_show(&show, &access.driver).await?;
                 let result = self
-                    .recall_authorized(&stored, fade_ms, None, &access, out)
+                    .recall_protected(&stored, fade_ms, &protected, &access, out)
                     .await;
                 self.check_scene_recall(&access)?;
                 let done = result?;
@@ -207,6 +208,9 @@ impl Engine {
                     .await
             }
             Cmd::LocalLibraryStatus => Ok(Some(self.local_library_status_message())),
+            Cmd::LocalLibraryDocument { request_id } => {
+                Ok(Some(self.local_library_document(request_id).await))
+            }
             Cmd::LocalLibraryMutate {
                 request_id,
                 expected_revision,

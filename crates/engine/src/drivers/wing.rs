@@ -63,6 +63,9 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn param_write_context(&self, param: &str) -> &'static [&'static str] {
         if matches!(param, "gain" | "phantom") { &["source_a", "source_b", "source_select"] } else { &[] }
     }
+    fn input_params(&self) -> &'static [&'static str] {
+        &["gain", "phantom", "wing:source_mode", "wing:source_name", "wing:source_color", "wing:source_mute"]
+    }
     fn param_readback_equivalent(&self, param: &str, read: &ParamValue, written: &ParamValue) -> Option<bool> {
         if param == "wing:source_mode" {
             return Some(match (read,written) {
@@ -205,20 +208,23 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     }
     fn fx_type_name(&self, index: u8) -> Option<&'static str> { openfader_proto_wing::fx::MODELS.get(index as usize).map(|m| m.id) }
     fn fx_type_param_count(&self, index: u8) -> Option<usize> { openfader_proto_wing::fx::MODELS.get(index as usize).map(|m| m.params.len()) }
-    fn fx_type_index_of(&self, name: &str) -> Option<u8> { openfader_proto_wing::fx::MODELS.iter().position(|m| m.id == name || m.label == name).map(|i| i as u8) }
+    fn fx_type_index_of(&self, name: &str) -> Option<u8> { openfader_proto_wing::fx::MODELS.iter().position(|m| m.id == name || m.label == name || m.title() == name).map(|i| i as u8) }
     fn fx_type_caps(&self) -> Vec<crate::protocol::FxTypeCaps> {
         // Stored presets hold the number, so the order of the models must stay.
         openfader_proto_wing::fx::MODELS.iter().enumerate().map(|(number, model)| crate::protocol::FxTypeCaps {
             number: Some(number as u32),
             tap_target: None,
-            id: model.id.into(), label: model.label.into(), slots: (1..=if model.premium { 8 } else { 16 }).collect(),
+            // Its effects only have switches for their sections.
+            switches: Vec::new(),
+            id: model.id.into(), label: model.title(), slots: (1..=if model.premium { 8 } else { 16 }).collect(),
             params: model.params.iter().enumerate().map(|(index, p)| crate::protocol::FxParamCaps {
                 bank: None,
                             position: None,
-                id: format!("par{:02}", index+1), label: p.label.into(), unit: p.unit_symbol().into(), min: p.min, max: p.max,
+                id: format!("par{:02}", index+1), label: p.words(), unit: p.unit_symbol().into(), min: p.min, max: p.max,
+                native_label: openfader_core::fx::words::native(p.label, &p.words()),
                 default: 0., scale: p.scale().into(), whole: p.is_whole(),
-                choices: p.choice_labels().iter().enumerate().map(|(i, label)| crate::protocol::FxChoiceCaps {
-                    value: if i == 0 { 0. } else { i as f32 / (p.choice_labels().len() - 1) as f32 }, label: (*label).into(),
+                choices: p.choice_words().into_iter().enumerate().map(|(i, label)| crate::protocol::FxChoiceCaps {
+                    value: if i == 0 { 0. } else { i as f32 / (p.choice_labels().len() - 1) as f32 }, label,
                 }).collect(),
             }).collect(),
         }).collect()
@@ -234,6 +240,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         crate::engine::providers::wing_scene_fit::fit(self, scene, scope, topo).await
     }
     fn scene_reads_first(&self) -> bool { true }
+    fn fades_scene_levels(&self) -> bool { true }
     fn reports_changes(&self) -> bool { false }
     fn scene_strips_at_once(&self) -> usize { self.blocks_at_once() }
     async fn scene_link_state(&self) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {

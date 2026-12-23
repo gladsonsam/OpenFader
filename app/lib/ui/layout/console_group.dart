@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
@@ -26,6 +28,8 @@ class ConsoleGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ConsoleSections(
+    // Everything stays inside the padding, away from the corners.
+    clip: false,
     children: [
       Padding(
         // A switch or key is taller than the name and brings room of its own,
@@ -53,10 +57,16 @@ class ConsoleGroup extends StatelessWidget {
 /// A [ConsoleGroup] in a page that builds a long list as it scrolls.
 class ConsoleGroupSliver extends StatelessWidget {
   final String title;
+
+  /// As in [ConsoleGroup].
+  final String? note;
+  final Widget? end;
   final Widget sliver;
   const ConsoleGroupSliver({
     super.key,
     required this.title,
+    this.note,
+    this.end,
     required this.sliver,
   });
 
@@ -70,12 +80,18 @@ class ConsoleGroupSliver extends StatelessWidget {
         border: Border.all(color: p.panelLine),
       ),
       sliver: SliverPadding(
-        padding: AppDesign.panelPadding,
+        padding: end == null
+            ? AppDesign.panelPadding
+            : AppDesign.panelPadding.copyWith(top: AppDesign.spaceXs),
         sliver: SliverMainAxisGroup(
           slivers: [
             SliverPadding(
-              padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-              sliver: SliverToBoxAdapter(child: ConsoleGroupTitle(title)),
+              padding: EdgeInsets.only(
+                bottom: end == null ? AppDesign.spaceSm : 0,
+              ),
+              sliver: SliverToBoxAdapter(
+                child: ConsoleGroupTitle(title, note: note, end: end),
+              ),
             ),
             sliver,
           ],
@@ -135,12 +151,16 @@ class ConsoleKeys extends StatelessWidget {
 
   /// In one row, where [columns] is null.
   final int most;
+
+  /// As wide as the surface, however wide that is.
+  final bool fill;
   final List<Widget> children;
   const ConsoleKeys({
     super.key,
     this.leastWidth = AppDesign.touchTarget * 3,
     this.columns,
     this.most = 4,
+    this.fill = false,
     required this.children,
   });
 
@@ -161,7 +181,24 @@ class ConsoleKeys extends StatelessWidget {
     ),
   };
 
-  Widget _rows(int columns) => Column(
+  /// A key grows with its surface up to this.
+  static const _widest = AppDesign.touchTarget * 8;
+
+  Widget _rows(int columns) => fill
+      ? _grid(columns)
+      : Align(
+          alignment: Alignment.centerLeft,
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              // One key alone still fills a dialog.
+              maxWidth: math.max(AppDesign.dialogMaxWidth, columns * _widest),
+            ),
+            child: _grid(columns),
+          ),
+        );
+
+  Widget _grid(int columns) => Column(
     mainAxisSize: MainAxisSize.min,
     spacing: AppDesign.spaceSm,
     children: [

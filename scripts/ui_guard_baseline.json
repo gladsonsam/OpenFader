@@ -2,9 +2,6 @@
  "app/lib/mixer/components/nameplate.dart": {
   "color-literal": 1
  },
- "app/lib/shell/bank_rail.dart": {
-  "color-literal": 4
- },
  "app/lib/widgets/channel_name_editor.dart": {
   "color-literal": 1
  }

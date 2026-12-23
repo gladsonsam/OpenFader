@@ -9,14 +9,17 @@ const ATTEMPTS: usize = 6;
 const PATIENCE: Duration = Duration::from_secs(8);
 const PAUSE: Duration = Duration::from_millis(250);
 
-#[derive(Default)]
 pub(super) struct Attempt<'a> {
     pub(super) progress: Option<&'a RecallProgress<'a>>,
+    /// Strips that this recall leaves as they are.
+    pub(super) protected: &'a Protected,
     /// Set before the first source opens. The recall must not start again
     /// after that.
     pub(super) released: AtomicBool,
     /// The driver confirms links and lost writes for this recall.
     pub(super) repeatable: bool,
+    /// Leave the levels to a fade that follows this recall.
+    pub(super) glide: bool,
 }
 
 struct Level {
@@ -37,22 +40,34 @@ impl Engine {
         &self,
         scene: &StoredScene,
         fade_ms: u64,
-        scope: Option<&RecallScope>,
+        protected: &Protected,
         access: &SceneRecallAccess<'_>,
         out: &mut Vec<Event>,
         progress: Option<&RecallProgress<'_>>,
     ) -> anyhow::Result<Recalled> {
+        let scope = protected.scope();
         let check = || {
             self.check_scene_recall(access)?;
             anyhow::ensure!(progress.is_none_or(|p| (p.active)()), "Recall stopped");
             Ok::<_, anyhow::Error>(())
         };
         check()?;
+        self.end_glide().await;
+        let drv = self.drv(&access.driver);
+        // A long fade needs somebody to follow it, and a mixer that tells when
+        // a hand takes a fader.
+        let glide = fade_ms > DEFAULT_FADE_MS && progress.is_some() && drv.follows_hands();
+        let fade_ms = match progress {
+            Some(_) => fade_ms.min(DEFAULT_FADE_MS),
+            None => fade_ms,
+        };
         let mut state = Attempt {
             progress,
-            ..Default::default()
+            protected,
+            released: AtomicBool::new(false),
+            repeatable: false,
+            glide,
         };
-        let drv = self.drv(&access.driver);
         let Some(links) = patiently(&check, || drv.scene_link_state()).await? else {
             return Box::pin(self.recall_pass(scene, fade_ms, scope, access, out, &state)).await;
         };

@@ -19,10 +19,10 @@ Future<void> showPluginChain(
 ) => showConsoleDialog<void>(
   context,
   builder: (_) => PluginDialog(
+    store: store,
     title: 'Plugins',
     detail: target.title,
     actions: PluginHistoryKey.both(store),
-    inserts: store.inserts,
     child: PluginScopeGate(
       store: store,
       target: target,
@@ -144,19 +144,9 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
               target: widget.target,
               inputs: inputs,
             ),
-          if (chain != null) ?_trouble(chain),
           Expanded(
             child: PluginSurface(
-              title: _place,
-              note: _note(chain),
-              end: chain == null
-                  ? null
-                  : ConsoleSwitch(
-                      label: 'Use all plugins on $_place',
-                      value: chain.on,
-                      onChanged: (on) =>
-                          _change(() => store.setChainOn(chain.id, on)),
-                    ),
+              top: _head(chain),
               foot: _keys(chain),
               child: slots.isEmpty
                   ? const ConsoleStatus(
@@ -176,9 +166,12 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
         ],
       );
       // Where all of it does not fit, the page scrolls as a whole.
-      final shown = inputs.where((input) => live?.on(input) != null).length;
-      final notes = chain == null || _trouble(chain) == null ? 0 : 1;
-      final least = AppDesign.touchTarget * (9 + 3 * (shown + notes));
+      final least =
+          AppDesign.touchTarget * 7 +
+          (live == null
+              ? 0
+              : LiveInsertPanel.heightOf(context, inputs.length) +
+                    AppDesign.spaceMd);
       return LayoutBuilder(
         builder: (context, box) => box.maxHeight >= least
             ? page
@@ -202,24 +195,35 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
     ].join(', ');
   }
 
-  Widget? _trouble(PluginChain chain) {
-    final stopped = chain.state == PluginChainState.replaced;
-    if (!stopped && chain.error == null) return null;
-    final slot = chain.slots.where((slot) => !slot.missing).firstOrNull;
-    return PluginNote(
-      title: stopped ? 'Plugins stopped' : 'Plugins have a problem',
-      text: [
-        ?chain.error,
-        if (stopped)
-          'This channel plays without its plugins, at the last level.',
-      ].join(' '),
-      action: slot == null
-          ? null
-          : ConsoleKey(
-              label: 'Restart',
-              semanticLabel: 'Restart the plugins on $_place',
-              onPressed: () => _change(() => store.restart(slot.id)),
-            ),
+  /// What is wrong, and the way to try again, take the place of the numbers.
+  Widget _head(PluginChain? chain) {
+    final stopped = chain?.state == PluginChainState.replaced;
+    final slot = chain?.slots.where((slot) => !slot.missing).firstOrNull;
+    final warning = stopped
+        ? [
+            'Plugins stopped. This channel plays without them, at the last '
+                'level.',
+            ?chain?.error,
+          ].join(' ')
+        : chain?.error;
+    return PluginHead(
+      title: _place,
+      detail: _note(chain),
+      warning: warning,
+      keys: [
+        if (warning != null && slot != null)
+          ConsoleKey(
+            label: 'Restart',
+            semanticLabel: 'Restart the plugins on $_place',
+            onPressed: () => _change(() => store.restart(slot.id)),
+          ),
+        if (chain != null)
+          ConsoleSwitch(
+            label: 'Use all plugins on $_place',
+            value: chain.on,
+            onChanged: (on) => _change(() => store.setChainOn(chain.id, on)),
+          ),
+      ],
     );
   }
 
@@ -287,7 +291,7 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
                 ),
               ),
             ),
-            if (roomy && slot.hasWindow && store.local) ...[
+            if (roomy && slot.mayHaveWindow && store.local) ...[
               const SizedBox(width: AppDesign.spaceSm),
               ConsoleKey(
                 label: 'Window',
@@ -297,8 +301,12 @@ class _PluginChainEditorState extends State<PluginChainEditor> {
                 outlined: true,
                 horizontalPadding: AppDesign.spaceSm,
                 on: slot.windowOpen,
-                onPressed: () =>
-                    _change(() => store.setWindow(slot.id, !slot.windowOpen)),
+                onPressed: !slot.hasWindow
+                    ? null
+                    : () => _change(
+                        () => store.setWindow(slot.id, !slot.windowOpen),
+                      ),
+                unavailableReason: 'This plugin is not running yet.',
               ),
             ],
             const SizedBox(width: AppDesign.spaceSm),

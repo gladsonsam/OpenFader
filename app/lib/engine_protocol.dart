@@ -269,14 +269,18 @@ class Cmds {
   static String unlock(int ch) => '{"cmd":"unlock","ch":$ch}';
   static String listShows() => '{"cmd":"list_shows"}';
   static String localLibraryStatus() => '{"cmd":"local_library_status"}';
+  static String localLibraryDocument(String requestId) =>
+      jsonEncode({'cmd': 'local_library_document', 'request_id': requestId});
   static String localLibraryRecall(
-          String requestId, String driver, int epoch, LocalRecallTarget target) =>
+          String requestId, String driver, int epoch, LocalRecallTarget target,
+          {int? fadeMs}) =>
       jsonEncode({
         'cmd': 'local_library_recall',
         'request_id': requestId,
         'driver': driver,
         'epoch': epoch,
         'scene': target.toJson(),
+        'fade_ms': ?fadeMs,
       });
   static String localLibraryMutate(
     String requestId,

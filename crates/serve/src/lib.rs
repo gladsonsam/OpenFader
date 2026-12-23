@@ -70,6 +70,22 @@ pub use openfader_engine::{LOCK_TTL, PARAM_POLL_INTERVAL};
 
 /// How often a client that holds a signal is asked for an answer.
 const PROBE: Duration = Duration::from_secs(1);
+/// How long a client may take nothing before it counts as gone. Until then
+/// what it has to be told waits in memory.
+const STALLED: Duration = Duration::from_secs(60);
+
+/// Where the desktop app keeps shows and snapshots: beside its recordings. The
+/// host lock leaves one writer. `None` when nothing can be stored there and
+/// nothing is there yet, so that the app says that shows will not be saved.
+pub fn desktop_library_dir() -> Option<PathBuf> {
+    let root = recorder::data_dir()?;
+    let probe = root.join(format!(".library-{}.tmp", std::process::id()));
+    let writable = std::fs::create_dir_all(&root).is_ok()
+        && std::fs::write(&probe, b"\n").is_ok()
+        && std::fs::remove_file(&probe).is_ok();
+    let present = std::fs::symlink_metadata(root.join("scenes.json")).is_ok();
+    (writable || present).then_some(root)
+}
 
 #[derive(Clone, Debug)]
 pub struct ServeOptions {
@@ -96,6 +112,8 @@ pub struct ServeOptions {
     /// R2 scene library directory (`--data-dir`; persisted `scenes.json`,
     /// reloaded on restart). `None` = in-memory scenes only.
     pub data_dir: Option<PathBuf>,
+    /// Also keep the addresses of found mixers in `data_dir`.
+    pub keep_addresses: bool,
 }
 
 impl Default for ServeOptions {
@@ -114,6 +132,7 @@ impl Default for ServeOptions {
             app_bind: std::net::Ipv4Addr::UNSPECIFIED.into(),
             poll_inflight: None,
             data_dir: None,
+            keep_addresses: true,
         }
     }
 }
@@ -514,6 +533,15 @@ enum SenderJob {
     Stats,
 }
 
+/// A write that fails when the client takes nothing for [`STALLED`].
+async fn within_stall(
+    write: impl std::future::Future<Output = Result<(), axum::Error>>,
+) -> Result<(), axum::Error> {
+    tokio::time::timeout(STALLED, write)
+        .await
+        .unwrap_or_else(|_| Err(axum::Error::new("the client takes nothing")))
+}
+
 /// One socket: inbound text lines → engine, engine events → socket.
 ///
 /// Three tasks, one concern each: `inbound` forwards commands (and answers
@@ -548,6 +576,10 @@ async fn handle_socket(
     let outbox = Arc::new(Mutex::new(Outbox::default()));
     let notify = Arc::new(Notify::new());
     let (job_tx, job_rx) = mpsc::channel::<SenderJob>(8);
+    // Nothing more is read once the sender is gone. A connection that broke
+    // without a word would otherwise be waited for without end.
+    let (sending, sender_gone) = tokio::sync::oneshot::channel::<()>();
+    let ws_rx = ws_rx.take_until(sender_gone);
 
     // Inbound: socket -> engine. Owns no handle: commands go through
     // `Engine::handle_json`; the binary/taps preferences are re-read from
@@ -626,6 +658,7 @@ async fn handle_socket(
         let id = id.clone();
         let mut job_rx = job_rx;
         tokio::spawn(async move {
+            let _sending = sending;
             let mut tx = ws_tx;
             let mut probed: Option<Instant> = None;
             // Runs until the socket fails or everything is drained.
@@ -633,7 +666,7 @@ async fn handle_socket(
                 loop {
                     while job_rx.try_recv().is_ok() {
                         let text = stats_json(&outbox.lock().await.snapshot());
-                        tx.send(Message::Text(text.into())).await?;
+                        within_stall(tx.send(Message::Text(text.into()))).await?;
                     }
                     let (next, held) = {
                         let mut outbox = outbox.lock().await;
@@ -644,11 +677,11 @@ async fn handle_socket(
                         // Frames that wait go out together. Over TLS each
                         // write is a record of its own, which costs a phone
                         // more time than what is in it.
-                        tx.feed(msg).await?;
+                        within_stall(tx.feed(msg)).await?;
                         outbox.lock().await.mark_sent(kind);
                         continue;
                     }
-                    tx.flush().await?;
+                    within_stall(tx.flush()).await?;
                     let drained = {
                         let o = outbox.lock().await;
                         o.pump_closed && o.is_empty() && job_rx.is_closed()
@@ -671,7 +704,7 @@ async fn handle_socket(
                     let holds = engine.probe_signal(&id);
                     if holds && probed.is_none_or(|at| at.elapsed() >= PROBE) {
                         probed = Some(Instant::now());
-                        tx.send(Message::Ping(Default::default())).await?;
+                        within_stall(tx.send(Message::Ping(Default::default()))).await?;
                     }
                     let probe = async {
                         match probed.filter(|_| holds) {
@@ -696,7 +729,7 @@ async fn handle_socket(
                     };
                     if job.is_some() {
                         let text = stats_json(&outbox.lock().await.snapshot());
-                        tx.send(Message::Text(text.into())).await?;
+                        within_stall(tx.send(Message::Text(text.into()))).await?;
                     }
                 }
             }
@@ -1748,6 +1781,7 @@ pub async fn run_with_full(
         hydrate_on_connect: opts.hydrate_on_connect,
         preset,
         data_dir: data_dir.or(opts.data_dir),
+        keep_addresses: opts.keep_addresses,
         poll_inflight: poll_inflight.or(opts.poll_inflight),
         scanner: None,
     });

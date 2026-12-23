@@ -61,7 +61,7 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
           children: [
         if (widget.store.serverAccessSummary case final summary?)
           Text(summary, style: detailStyle.copyWith(color: palette.text)),
-        ConsoleGroup(
+        ConsoleGroupColumns(most: 2, children: [ConsoleGroup(
           title: locked ? 'Limits locked' : 'Limits unlocked',
           end: ConsoleKey(
             label: locked ? 'Unlock' : 'Lock',
@@ -80,7 +80,7 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
           ),
           children: [
             if (!locked && widget.store.accessHasPasscode)
-              ConsoleKeys(children: [
+              ConsoleKeys(fill: true, children: [
                 key('Change passcode',
                     () => _passcode(AccessPasscodeAction.change)),
                 key('Remove passcode',
@@ -90,7 +90,7 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
         ),
         ConsoleGroup(title: 'Restrict controls', children: [
           if (_error != null) ConsoleFeedback(message: _error),
-          ConsoleKeys(children: [
+          ConsoleKeys(fill: true, children: [
             key(
                 'Restrict all',
                 locked
@@ -140,7 +140,7 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
                 style: detailStyle),
           ],
         )]),
-      ]),
+      ])]),
     );
   }
 }

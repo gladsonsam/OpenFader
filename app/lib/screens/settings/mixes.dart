@@ -82,11 +82,11 @@ class _MixesDetail extends StatelessWidget {
         ],
       ),
       _Section(
-        title: 'Backups',
+        title: 'Automatic backup',
         children: [
           _PrefRow(
             label: 'Back up changes automatically',
-            desc: 'Copies on this device',
+            desc: 'Local mixes, on this device',
             trailing: _Toggle(
               label: 'Back up changes automatically',
               value: store.prefs.autoBackup,
@@ -109,38 +109,140 @@ class _MixesDetail extends StatelessWidget {
                   : 'Saved on this device',
             ),
           ),
-          _Keys(
-            children: [
-              _ActionRow(
-                label: 'Export backup',
-                desc: 'Local mixes only',
-                icon: Icons.download_outlined,
-                onTap: () async {
-                  await store.exportBackup();
-                  toast('Backup exported');
-                },
-              ),
-              _ActionRow(
-                label: 'Import backup',
-                icon: Icons.upload_outlined,
-                onTap: () async {
-                  final res = await store.importBackup();
-                  if (res == 'cancelled') return;
-                  final n = int.tryParse(res);
-                  if (n == null) {
-                    toast(res);
-                  } else if (n == 0) {
-                    toast('Nothing valid to import');
-                  } else {
-                    toast('$n mix${n == 1 ? '' : 'es'} imported');
-                  }
-                },
-              ),
-            ],
-          ),
         ],
       ),
     ];
+  }
+}
+
+/// Everything of this device in one file, to keep or to take elsewhere.
+class _BackupDetail extends StatelessWidget {
+  final SettingsStore store;
+  final void Function(String) toast;
+  const _BackupDetail({required this.store, required this.toast});
+
+  @override
+  Widget build(BuildContext context) => _Sections(
+    children: [
+      _Keys(
+        children: [
+          _ActionRow(
+            label: 'Export backup',
+            desc: _listed(store.backupParts),
+            icon: Icons.download_outlined,
+            onTap: () async {
+              await store.exportBackup();
+              toast('Backup exported');
+            },
+          ),
+          _ActionRow(
+            label: 'Import backup',
+            icon: Icons.upload_outlined,
+            onTap: () async {
+              final file = await store.pickBackup();
+              if (file == null || !context.mounted) return;
+              if (file.parts.isEmpty) return toast('This backup is empty');
+              final parts = await showConsoleDialog<Set<BackupPart>>(
+                context,
+                builder: (_) => _BackupParts(store: store, file: file),
+              );
+              if (parts == null) return;
+              await store.addBackup(file, parts);
+              toast('${_listed(parts)} added');
+            },
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// The names of [parts] as one line.
+String _listed(Set<BackupPart> parts) {
+  final names = [
+    for (final part in BackupPart.values)
+      if (parts.contains(part)) part.label.toLowerCase(),
+  ];
+  final last = names.removeLast();
+  final line = names.isEmpty ? last : '${names.join(', ')} and $last';
+  return '${line[0].toUpperCase()}${line.substring(1)}';
+}
+
+/// What is in a backup, to choose what comes back.
+class _BackupParts extends StatefulWidget {
+  final SettingsStore store;
+  final BackupFile file;
+  const _BackupParts({required this.store, required this.file});
+
+  @override
+  State<_BackupParts> createState() => _BackupPartsState();
+}
+
+class _BackupPartsState extends State<_BackupParts> {
+  late final _chosen = {
+    for (final part in widget.file.parts)
+      if (widget.store.backupPartClosed(part) == null) part,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final made = widget.file.createdAt;
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        Widget row(BackupPart part) {
+          final closed = widget.store.backupPartClosed(part);
+          final on = closed == null && _chosen.contains(part);
+          return ConsoleCheckRow(
+            label: part.label,
+            checked: on,
+            onTap: closed != null
+                ? null
+                : () => setState(
+                    () => on ? _chosen.remove(part) : _chosen.add(part),
+                  ),
+            marks: [
+              ConsoleText(
+                closed ?? '${widget.file.count(part)}',
+                role: ConsoleTextRole.caption,
+                tone: ConsoleTextTone.muted,
+              ),
+            ],
+          );
+        }
+
+        final parts = {
+          for (final part in _chosen)
+            if (widget.store.backupPartClosed(part) == null) part,
+        };
+        return ConsoleDialog(
+          title: made == null
+              ? 'Add from backup'
+              : 'Backup of ${MaterialLocalizations.of(context).formatMediumDate(made)}',
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceMd,
+            children: [
+              ConsoleSections(
+                children: [for (final part in widget.file.parts) row(part)],
+              ),
+              const ConsoleText(
+                'Added beside what is here. Nothing is replaced.',
+                tone: ConsoleTextTone.muted,
+              ),
+            ],
+          ),
+          actions: consoleDialogActions(
+            context,
+            confirmLabel: 'Add',
+            onConfirm: parts.isEmpty
+                ? null
+                : () => Navigator.pop(context, parts),
+          ),
+        );
+      },
+    );
   }
 }
 

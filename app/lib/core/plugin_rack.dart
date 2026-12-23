@@ -84,6 +84,10 @@ class PluginSlot {
   final String id;
   final PluginRef plugin;
   final bool bypassed, missing, loaded, hasWindow, windowOpen;
+
+  /// Whether to keep a place for the key of its window. Known only once it is
+  /// loaded.
+  bool get mayHaveWindow => hasWindow || !loaded && !missing;
   final String? error;
 
   /// In samples.

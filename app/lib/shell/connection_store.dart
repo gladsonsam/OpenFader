@@ -71,19 +71,53 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   void _forgetView() {
     _view = null;
+    _viewFromHost = false;
     _viewUnavailable = false;
     _fillWait
       ..stop()
       ..reset();
   }
 
+  /// What was open over the last connection to a host.
+  ({_ConnectionView view, int host})? _seen;
+
+  /// A new connection to the host starts with the first bank and the main mix.
+  /// The ones that were open come back.
+  void _followHost() {
+    final host = app.hostConnection;
+    if (host == null) return;
+    if (_seen case final seen? when seen.host != host) {
+      _seen = null;
+      _view ??= seen.view;
+      _viewFromHost = _view == seen.view;
+    }
+    if (_view != null ||
+        !engine.connected ||
+        !engine.capsReady ||
+        engine.driver == 'sim' ||
+        engine.linkName.isEmpty ||
+        engine.model.isEmpty) {
+      return;
+    }
+    _seen = (
+      view: _viewOf(app, (driver: engine.driver, host: engine.linkIp)),
+      host: host,
+    );
+  }
+
+  /// [_view] waits for the host. What this device may do does not matter then,
+  /// and another mixer there starts with its own first page.
+  bool _viewFromHost = false;
+
   void _restoreView() {
     final view = _view;
     if (view == null) return;
     // The new connection to the same mixer is still on its way.
     if (_probing) return;
-    if (!_maySwitch || engine.linkState == 'offline' ||
-        engine.linkState == 'disconnected') {
+    if (!_viewFromHost && !_maySwitch ||
+        engine.linkState == 'offline' ||
+        engine.linkState == 'disconnected' ||
+        _viewFromHost && engine.driver == 'sim') {
       _forgetView();
       notifyListeners();
       return;
@@ -101,6 +135,12 @@ class ShellConnectionStore extends ShellStoreAdapter
         view.target.host == engine.linkIp &&
         engine.linkName == view.name &&
         engine.model == view.model;
+    if (_viewFromHost && !sameDesk && engine.capsReady &&
+        engine.linkName.isNotEmpty && engine.model.isNotEmpty) {
+      _forgetView();
+      notifyListeners();
+      return;
+    }
     final ready = sameDesk &&
         engine.capsReady &&
         engine.strips.isNotEmpty &&
@@ -155,6 +195,23 @@ class ShellConnectionStore extends ShellStoreAdapter
     }
   }
 
+  /// The attempts of [_recovery] are used up. The shell looks for the mixer from
+  /// then on and calls [checkConnection] when it is back.
+  bool get recoveryStopped => _recovery.exhausted;
+
+  /// Finds out now whether the mixer still answers: the app shows again, or the
+  /// network is another one. If it does not, a new connection starts at once.
+  void checkConnection() {
+    if (engine.driver == 'sim' || !_maySwitch) return;
+    _recovery.hurry();
+    if (engine.connected || engine.linkState == 'reconnecting') requestInfo();
+  }
+
+  /// Coming back to the app asks for the connection, whatever the preference is.
+  bool get _mayRecover =>
+      _maySwitch &&
+      (PrefsService.instance.reconnectLast || _recovery.hurried);
+
   void _recoveryChanged() {
     if (!isDisposed) notifyListeners();
   }
@@ -182,11 +239,12 @@ class ShellConnectionStore extends ShellStoreAdapter
       _searchWhenReady = null;
       search?.call();
     }
+    _followHost();
     _restoreView();
     _watchRefill();
     _watchProgress();
     _recovery.tick(
-      enabled: _maySwitch && PrefsService.instance.reconnectLast,
+      enabled: _mayRecover,
       busy: _probing,
       connected: engine.connected,
       state: engine.linkState,
@@ -199,9 +257,8 @@ class ShellConnectionStore extends ShellStoreAdapter
     final run = _connectionRun;
     final ready = await WifiNet.prepareConnection(target.host);
     if (isDisposed ||
-        !_maySwitch ||
+        !_mayRecover ||
         run != _connectionRun ||
-        !PrefsService.instance.reconnectLast ||
         _probing ||
         engine.driver != target.driver ||
         engine.linkIp.isNotEmpty && engine.linkIp != target.host) {
@@ -304,6 +361,15 @@ class ShellConnectionStore extends ShellStoreAdapter
   @override
   String get progressHint => _progressHint;
 
+  @override
+  String get progressStep => !probing
+      ? ''
+      : switch (engine.loadProgress?.stage) {
+          null || '' || 'finding' => 'Looking for the mixer',
+          'opening' => 'Opening the connection',
+          _ => 'Reading the mixer',
+        };
+
   /// Runs on the shell's loop, so waiting needs no timer of its own.
   void _watchProgress() {
     final at = engine.loadProgress;
@@ -316,7 +382,9 @@ class ShellConnectionStore extends ShellStoreAdapter
     }
     final seen = (at?.stage ?? '', at?.done ?? 0);
     if (seen != _stepSeen) {
+      final next = seen.$1 != _stepSeen?.$1;
       _stepSeen = seen;
+      if (next) notifyListeners();
       _stepWait
         ..reset()
         ..start();
@@ -376,8 +444,35 @@ class ShellConnectionStore extends ShellStoreAdapter
     super.dispose();
   }
 
+  (String, String, String)? _reported;
+
+  /// A mixer that was added by its address gets the name that it reports.
+  void _saveReported() {
+    if (!reached || engine.linkState != 'connected') return;
+    final host = canonicalHost(engine.linkIp);
+    if (host.isEmpty) return;
+    final saved = RecentMixers.instance.items
+        .where((row) => canonicalHost(row.addr) == host)
+        .firstOrNull;
+    if (saved == null) {
+      _reported = null;
+      return;
+    }
+    final model = engine.model.trim(), name = engine.linkName.trim();
+    // Before its name is read, the link has the model in its place.
+    final report = (saved.addr, name == model ? '' : name, model);
+    if (model.isEmpty || report == _reported) return;
+    _reported = report;
+    unawaited(
+      RecentMixers.instance
+          .report(saved.addr, name: report.$2, model: model)
+          .catchError((Object _) {}),
+    );
+  }
+
   void _settle() {
     _watchRefill();
+    _saveReported();
     if (!_maySwitch && (_scanning || _probing)) {
       _cancelConnection();
       if (_scanning) {
@@ -472,7 +567,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   String? get scanError {
-    if (_operationError != null) return _operationError;
+    if (_operationError case final error?) return _withNextStep(plainError(error));
     if (engine.serverDiscoveryError?.isNotEmpty == true) {
       return engine.serverDiscoveryError;
     }
@@ -503,6 +598,7 @@ class ShellConnectionStore extends ShellStoreAdapter
         id: d.id,
         name: d.name,
         mixerType: MixerType.automatic,
+        model: d.model,
         sub: [d.model, d.ip, d.firmware].where((s) => s.isNotEmpty).join(', '),
         state: d.state == 'connected' && !engine.connected
             ? 'available'
@@ -578,6 +674,9 @@ class ShellConnectionStore extends ShellStoreAdapter
     ScanAccess.locationBlocked => 'Allow Location under Permissions to find mixers.',
     _ => null,
   };
+
+  @override
+  bool get searchRefused => _scanAccess == ScanAccess.denied;
 
   @override
   Future<void> openDiscoverySettings() async {
@@ -678,7 +777,7 @@ class ShellConnectionStore extends ShellStoreAdapter
         _deviceRequest = null;
         _scanAccess = result;
         if (result == ScanAccess.unavailable) {
-          _operationError = 'Could not check discovery access. Try again.';
+          _operationError = 'The search did not start. Try again.';
         }
         notifyListeners();
         return;
@@ -687,7 +786,7 @@ class ShellConnectionStore extends ShellStoreAdapter
       if (!prepared && !isDisposed && _deviceRequest == request) {
         _scanning = false;
         _deviceRequest = null;
-        _operationError = 'Could not prepare local network discovery. Check Wi-Fi and try again.';
+        _operationError = 'The search did not start. Turn on Wi-Fi and try again.';
         notifyListeners();
         return;
       }
@@ -707,7 +806,7 @@ class ShellConnectionStore extends ShellStoreAdapter
         if (_scanning && _deviceRequest == request) {
           _scanning = false;
           _deviceRequest = null;
-          _operationError = 'The mixer check did not complete. Try again.';
+          _operationError = 'The search took too long. Try again.';
           WifiNet.scanStop();
           notifyListeners();
         }
@@ -786,14 +885,14 @@ class ShellConnectionStore extends ShellStoreAdapter
           addr = target;
         } catch (_) {
           _operationError =
-              'This name was not found on the network. Check it, or use the IP address of the mixer.';
+              'This name was not found on the network. Check it, or use the address in numbers, such as 192.168.1.20.';
           return;
         }
       }
       if (cancelled()) return;
       if (!await WifiNet.prepareConnection(addr)) {
         _operationError =
-            'This device could not reach the mixer network. Check Wi-Fi or VPN.';
+            'This device could not reach the mixer. Turn on Wi-Fi and join the network of the mixer.';
         return;
       }
       if (cancelled()) return;
@@ -973,14 +1072,35 @@ class ShellConnectionStore extends ShellStoreAdapter
   @override
   String? get connectError => probing ? null : _connectError;
 
-  String _connectFailure() {
-    return _operationError ?? _plainFailure;
-  }
+  String _connectFailure() => switch (_operationError) {
+    final error? => _withNextStep(plainError(error)),
+    null => _plainFailure,
+  };
 
-  String get _plainFailure => plainError(
-    app.visibleError,
-    fallback: 'The mixer refused the connection.',
+  String get _plainFailure => _withNextStep(
+    plainError(
+      app.visibleError,
+      // A mixer has places for a few apps, and does not say that it is full.
+      fallback:
+          'The connection did not work. Close other apps that control the '
+          'mixer, then try again.',
+    ),
   );
+
+  /// What to do about a failure that only says what it is.
+  static String _withNextStep(String failure) => switch (failure) {
+    'This device is not on a network.' ||
+    'The connection was lost.' ||
+    'There was no answer in time.' =>
+      '$failure Turn on Wi-Fi and join the network of the mixer.',
+    'Nothing answered at that address.' =>
+      '$failure Check the address, and that the mixer is on.',
+    'That address was not found on this network.' =>
+      '$failure Check it, and the Wi-Fi.',
+    'This device did not allow it.' =>
+      '$failure Allow OpenFader to use the network in the device settings.',
+    _ => failure,
+  };
 
   @override
   void dismissConnectError() {

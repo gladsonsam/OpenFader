@@ -105,7 +105,7 @@ class _FeedbackDialog extends StatelessWidget {
     }) => ConsoleButton(
       label: label,
       variant: primary ? ConsoleButtonVariant.primary : ConsoleButtonVariant.secondary,
-      onPressed: () => store.feedbackAction(view, action),
+      onPressed: working ? null : () => store.feedbackAction(view, action),
     );
     return ConsoleDialog(
       title: title,
@@ -114,8 +114,7 @@ class _FeedbackDialog extends StatelessWidget {
           Expanded(
             child: ConsoleText(title, role: ConsoleTextRole.sectionTitle),
           ),
-          if (view.pending || working)
-            ConsoleIconButton(
+          ConsoleIconButton(
               label: 'Close review',
               onPressed: close,
               child: const Icon(Icons.close, size: 20),
@@ -166,13 +165,12 @@ class _FeedbackDialog extends StatelessWidget {
           ),
         ],
       ),
-      actions: working
-          ? const []
-          : [
+      // They keep their place while the mixer answers.
+      actions: [
               if (!view.pending)
                 ConsoleButton(
                   label: preview ? 'Cancel' : 'Done',
-                  onPressed: close,
+                  onPressed: working ? null : close,
                 ),
               if (preview && cut != null)
                 action(
@@ -183,7 +181,9 @@ class _FeedbackDialog extends StatelessWidget {
               if (view.phase == FeedbackEqPhase.refused && selectBand != null)
                 ConsoleButton(
                   label: 'Select band $selectBand',
-                  onPressed: () => Navigator.pop(context, true),
+                  onPressed: working
+                      ? null
+                      : () => Navigator.pop(context, true),
                 ),
               if (applied) ...[
                 action('Keep', FeedbackEqAction.keep),

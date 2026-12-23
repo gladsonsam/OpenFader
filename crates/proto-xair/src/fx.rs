@@ -16,11 +16,12 @@ mod enhancement;
 mod reverb;
 mod tap;
 mod wire;
+mod words;
 
 pub(crate) use catalogue::fx_link_offset;
 pub use catalogue::{
     fx_editor_bank, fx_effect_full_name, fx_effect_index, fx_effect_name, fx_param_count,
-    fx_param_def,
+    fx_param_def, fx_switches,
 };
 pub use defaults::fx_default_value;
 use definitions::*;
@@ -32,6 +33,7 @@ use enhancement::*;
 use reverb::*;
 pub use tap::*;
 pub use wire::*;
+pub use words::{fx_choice_words, fx_param_words};
 
 #[cfg(test)]
 mod tests;

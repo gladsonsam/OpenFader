@@ -67,6 +67,7 @@ impl Hidden {
             | Event::SyncEpoch { .. }
             | Event::LoadProgress { .. }
             | Event::NativeControlsInvalidated { .. }
+            | Event::NativeControlsRead { .. }
             | Event::Devices { .. }
             | Event::Servers { .. }
             | Event::DeviceOperationComplete { .. }
@@ -149,6 +150,7 @@ impl Hidden {
             | Event::MixerCheck { .. }
             | Event::LocalLibraryRecallResult { .. }
             | Event::LocalLibraryResult { .. }
+            | Event::LocalLibraryDocument { .. }
             | Event::RouteStepResult { .. }
             | Event::OfflineDiff { .. }
             | Event::File { .. }

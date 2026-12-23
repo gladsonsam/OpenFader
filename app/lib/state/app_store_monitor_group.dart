@@ -90,7 +90,7 @@ mixin _AppStoreMonitorGroups
       if (!pair.every(
         (ch) =>
             byChannel.containsKey(ch) &&
-            engine.valueKnown(ch, 'link') &&
+            engine.valueCurrent(ch, 'link') &&
             engine.params[ch]?['link'] == true &&
             !ps.isPending(_maps, ch, 'link'),
       )) {
@@ -151,7 +151,7 @@ mixin _AppStoreMonitorGroups
       if (pair != null &&
           pair.any(
             (ch) =>
-                !engine.valueKnown(ch, 'link') ||
+                !engine.valueCurrent(ch, 'link') ||
                 engine.params[ch]?['link'] != linked ||
                 ps.isPending(_maps, ch, 'link'),
           )) {

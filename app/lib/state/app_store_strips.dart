@@ -17,6 +17,7 @@ abstract interface class _AppStoreStripsContract {
   bool get exclusiveSoloEnabled;
   void _soloStateChanged();
   Map<String, DestinationControlVm> get _ownedManualSolos;
+  Map<String, double> get _soloWanted;
   DestinationControlVm? get _ownedSolo;
   set _ownedSolo(DestinationControlVm? row);
   Map<int, double> get _confirmedFader;
@@ -35,6 +36,7 @@ abstract interface class _AppStoreStripsContract {
   Object? _directFaderIdentity(int ch);
   void setFader(int ch, double v);
   bool? _nativeInputReady(int ch, String field);
+  int? _outputIndex(String target, String family);
   bool _writeNativeInput(int ch, String field, Object value);
   void _syncSendParamNotes();
   void _noteEq(int ch, String field);
@@ -150,6 +152,10 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   final Map<String, DestinationControlVm> _ownedManualSolos = {};
+
+  /// What the last tap asked for while the mixer still switched that solo.
+  @override
+  final Map<String, double> _soloWanted = {};
   @override
   DestinationControlVm? _ownedSolo;
   bool _lastSoloMode = false;
@@ -191,7 +197,8 @@ mixin _AppStoreStrips on _AppStoreContext {
     }
     if (field == 'fader' && !_hasFaderLaw) return false;
     if (field == 'solo') {
-      if (_soloChangePending) return false;
+      if (_soloUnderWay(ch) != null) return true;
+      if (_allSolosWait) return false;
       if (exclusiveSoloEnabled) {
         final row = _exclusiveSoloRow(ch);
         return row != null && _exclusiveSoloReady(row);
@@ -911,7 +918,10 @@ mixin _AppStoreStrips on _AppStoreContext {
     if (guard?.call() == false || !_scopeReady(scope, field)) return true;
     final session = engine.session;
     final epoch = engine.syncEpoch;
-    final access = controlAccessEpoch;
+    int accessNow() => field == 'fader' || _MixSend.levelPattern.hasMatch(field)
+        ? levelAccessEpoch
+        : controlAccessEpoch;
+    final access = accessNow();
     final layer = _mixLayerRevision;
     final now = _nowMs();
     final offered = <String, ps.PendingEdit>{};
@@ -952,7 +962,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     _coalescer.offer(lane, () {
       if (engine.session != session) return;
       final current = _inputScope(ch, field);
-      if (epoch != engine.syncEpoch || access != controlAccessEpoch ||
+      if (epoch != engine.syncEpoch || access != accessNow() ||
           current == null || !current.native ||
           !listEquals(current.members, scope.members) ||
           !listEquals(current.fields, scope.fields) ||
@@ -1049,6 +1059,7 @@ mixin _AppStoreStrips on _AppStoreContext {
       ? null
       : _canonicalOutput(_processingTargetForAccessBus(_busId), 'master');
 
+  @override
   int? _outputIndex(String target, String family) =>
       target.startsWith('$family/')
       ? (int.tryParse(target.substring(family.length + 1)) ?? 0) - 1
@@ -1273,7 +1284,9 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   bool get _masterSoloReady {
-    if (exclusiveSoloEnabled || _soloChangePending) return false;
+    if (exclusiveSoloEnabled) return false;
+    if (_guardedSolo && _soloUnderWay(-1) != null) return true;
+    if (_allSolosWait) return false;
     if (_guardedSolo) return _manualAction(-1) != null;
     final ch = _masterSoloChannel;
     return ch == null ? _targetSoloReady(-1) : canEditControl(ch, 'solo');
@@ -1390,7 +1403,10 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   String soloUnavailableReason(int ch) {
     if (controlLocked(ch, 'solo')) return 'Solo is not open to you';
-    if (_soloChangePending) return 'Solo change pending';
+    final guarded = _manualSoloRow(ch);
+    if (_allSolosWait || guarded != null && _soloPendingFor(guarded)) {
+      return 'Solo change pending';
+    }
     if (!exclusiveSoloEnabled) {
       if (_guardedSolo &&
           engine.destinationControls.any((r) => r.keyListen && r.value == 1)) {
@@ -2008,7 +2024,13 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   void toggleSolo(int ch) {
-    if (_soloChangePending) return;
+    final underWay = _soloUnderWay(ch);
+    if (underWay != null) {
+      final key = underWay.target.target;
+      _soloWanted[key] = 1 - (_soloWanted[key] ?? underWay.recalledValue!);
+      return;
+    }
+    if (_allSolosWait) return;
     if (exclusiveSoloEnabled) {
       _toggleExclusiveSolo(ch);
       return;
@@ -2060,7 +2082,7 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   bool get canClearSolos {
-    if (_soloChangePending) return false;
+    if (_allSolosWait) return false;
     if (exclusiveSoloEnabled) {
       final held = _ownedSolo;
       return held != null && _exclusiveSoloReady(held);
@@ -2183,6 +2205,7 @@ mixin _AppStoreStrips on _AppStoreContext {
       engine.mainFader = protocolValue;
       command = Cmds.mainFader(protocolValue);
     }
+    _noteUndoMaster(context.target, 'fader', previous);
     _masterFaderNote.value = nv;
     _coalescer.offer('master_fader:${context.target}', () {
       if (guard?.call() == false) {
@@ -2224,6 +2247,15 @@ mixin _AppStoreStrips on _AppStoreContext {
     final group = _outputIndex(context.target, 'subgroup');
     final bus = _outputIndex(context.target, 'bus');
     final String command;
+    _noteUndoMaster(
+      context.target,
+      'mute',
+      group != null
+          ? engine.subgroupMuted[group]
+          : bus != null
+          ? engine.busMuted[bus]
+          : engine.mainMuted,
+    );
     if (group != null) {
       engine.subgroupMuted[group] = muted;
       command = Cmds.subgroupMute(

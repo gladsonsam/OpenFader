@@ -10,6 +10,7 @@ import '../layout/console_more_below.dart';
 import '../layout/console_sections.dart';
 import '../layout/console_status_line.dart';
 import '../motion.dart';
+import '../text/console_fit_text.dart';
 import '../text/console_text.dart';
 
 /// Standard console dialog: panel surface, title, body and action bar.
@@ -60,7 +61,15 @@ class ConsoleDialog extends StatelessWidget {
       shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
       insetPadding:
           insetPadding ??
-          const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+          EdgeInsets.symmetric(
+            // Large text needs the width of a phone.
+            horizontal:
+                consoleLargeText(context) &&
+                    MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint
+                ? AppDesign.spaceMd
+                : 40,
+            vertical: 24,
+          ),
       // The title scrolls with the rest, to leave room beside a keyboard.
       title: scrollable ? null : heading,
       content: !scrollable
@@ -622,8 +631,10 @@ Future<String?> showConsoleNameDialog(
   String? fieldLabel,
   int? maxLength,
   Iterable<String> taken = const [],
+  bool typeOver = false,
 }) => showConsoleTextInput(
   context,
+  typeOver: typeOver,
   title: title,
   confirmLabel: confirmLabel,
   initialValue: initialValue,
@@ -639,7 +650,8 @@ Future<String?> showConsoleNameDialog(
 );
 
 /// Returns the raw entered text; callers parse and apply it. A non-null
-/// [validate] result is shown inline and keeps the dialog open.
+/// [validate] result is shown inline and keeps the dialog open. With
+/// [typeOver] the first letter replaces [initialValue].
 Future<String?> showConsoleTextInput(
   BuildContext context, {
   required String title,
@@ -650,6 +662,7 @@ Future<String?> showConsoleTextInput(
   TextInputType? keyboardType,
   int? maxLength,
   String? Function(String value)? validate,
+  bool typeOver = false,
 }) => showConsoleDialog<String>(
   context,
   builder: (context) => _TextInputDialog(
@@ -661,6 +674,7 @@ Future<String?> showConsoleTextInput(
     keyboardType: keyboardType,
     maxLength: maxLength,
     validate: validate,
+    typeOver: typeOver,
   ),
 );
 
@@ -670,6 +684,7 @@ class _TextInputDialog extends StatefulWidget {
   final TextInputType? keyboardType;
   final int? maxLength;
   final String? Function(String value)? validate;
+  final bool typeOver;
   const _TextInputDialog({
     required this.title,
     required this.confirmLabel,
@@ -679,6 +694,7 @@ class _TextInputDialog extends StatefulWidget {
     this.keyboardType,
     this.maxLength,
     this.validate,
+    required this.typeOver,
   });
 
   @override
@@ -688,6 +704,17 @@ class _TextInputDialog extends StatefulWidget {
 class _TextInputDialogState extends State<_TextInputDialog> {
   late final controller = TextEditingController(text: widget.initialValue);
   String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.typeOver) {
+      controller.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: controller.text.length,
+      );
+    }
+  }
 
   @override
   void dispose() {

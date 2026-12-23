@@ -450,6 +450,7 @@ class MixKey extends StatelessWidget {
     final palette = ConsolePalette.of(context);
     final name = ConsoleFitText([row.remembered ?? row.name],
         leastSize: AppDesign.smallLabel,
+        wrap: true,
         textAlign: TextAlign.center,
         style:
             AppDesign.type(AppDesign.controlLabel, weight: FontWeight.w600));
@@ -688,8 +689,8 @@ class _GroupMembershipState extends State<_GroupMembership> {
                               _member(store, name, target, id),
                         ]))),
                       ],
-                      if (status case final status?)
-                        ConsoleText(status, tone: ConsoleTextTone.warning),
+                      const SizedBox(height: AppDesign.spaceSm),
+                      ConsoleStatusLine(status),
                     ])),
                 actions: [
                   ConsoleButton(

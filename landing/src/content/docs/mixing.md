@@ -2,7 +2,7 @@
 title: Mixing
 group: Mixer
 order: 4
-description: Faders, mutes, pages, banks and monitor mixes.
+description: Faders, mutes, pages and monitor mixes.
 ---
 
 The mixer screen is a row of channel strips with the master strip fixed on the right. On a tablet or computer there is also a sidebar with pages, mute groups and outputs.
@@ -25,7 +25,7 @@ A fader showing `-` is still waiting for the mixer.
 ### Faders
 
 - **Drag the fader cap** up or down. Only the cap moves the fader, so you can still scroll the strips sideways without bumping a level.
-- **Tap the cap** to select the channel. Its level shows in the bar at the top of the screen.
+- **Tap the cap** to select the channel. Its level shows in the top bar.
 - **Hold the cap, then drag** to move it in fine steps.
 - **Double-tap the cap** to set it to unity (0 dB). This works when the level is already within 12 dB of it.
 - **Tap the level in the top bar** to type an exact value, from -60 to +10 dB.
@@ -35,12 +35,12 @@ The meter is green below -12 dB and amber from -12 dB to 0 dB, with a clip light
 ### Mute, solo and pan
 
 - Tap **Mute**. It turns red when the channel is muted.
-- Tap **Solo**. **Clear solos** turns every solo off. It is in the sidebar. Without a sidebar it comes into the top bar while a channel is soloed.
+- Tap **Solo**. **Clear solos** turns every solo off. It is in the sidebar, or in the top bar while a channel is soloed.
 - Drag the pan bar left or right. It snaps to centre, and a double-tap centres it.
 
 ### Keyboard
 
-On a computer, select a channel and use:
+On a computer, select a channel and use these keys. They work on the selected channel until you go to a control with Tab.
 
 | Key | Does |
 | --- | --- |
@@ -48,24 +48,37 @@ On a computer, select a channel and use:
 | Left / Right | Select the next or previous channel |
 | M | Mute |
 | S | Solo |
+| Ctrl+Z, or Cmd+Z on a Mac | Undo |
+| Tab | Go to the next control. A line shows where you are |
+| Enter or Space | Press it |
+| Arrows | Change its value, or go to another control |
+| F6 / Shift+F6 | Go to the next or previous area: strips, main strip, sidebar, top bar |
+| Page Down / Page Up | Go to the same control of the next or previous channel |
+| Shift+F10 or the menu key | Same as holding it |
+| Escape | Back to the strips, or close the open page |
 
-## Banks
+## Undo
 
-Banks are groups of channels, such as inputs 1 to 16 or the effects returns. The banks you see come from the mixer you are connected to, so their names and number change from mixer to mixer. The **All** bank shows every input and return.
+Tap **Tools**, then **Undo** to take back your last change. The tile shows what it takes back, for example **Lead Vocal fader**. Tap again for the change before it, up to 50. The tile is there only while there is something to take back.
 
-To switch bank, tap the page button in the top bar, or swipe the strips sideways.
+- It works for faders, mutes, pan, sends, EQ, gate and compressor. One drag is one change.
+- It takes back only what you changed on this device. If something was changed again since, for example on another device, it stays as it is and a notice says so.
+- Gain, phantom power, routing and scenes are not taken back.
+- The list is empty after a recall and when the mixer disconnects.
+
+To have it at hand, add a button for it in **Edit mixer**, **Buttons**, or give it a key on a [MIDI control surface](/docs/midi).
 
 ## Pages
 
-A page is your own set of channels in your own order, for example just the vocal mics. The main strip stays where it is on every page.
+Your mixer brings its own pages, such as inputs 1 to 16 or the effects returns. You can add pages with your own channels in your own order, for example just the vocal mics. The main strip stays where it is on every page.
 
 To open a page, tap the page button in the top bar. On a tablet or computer the pages are also in the sidebar.
 
-To make one:
+To make a page:
 
 1. Tap **Tools**, then **Edit mixer**. You can also hold an empty place on the mixer.
 2. Open **Pages** and tap **New page**.
-3. Choose **Row of strips**, **Copy this page**, or a template: **Vocals**, **Drums**, **Band** or **Stream**. Templates pick channels by name. **Build your own** is for a page you put together piece by piece. See [Your own pages](/docs/own-pages).
+3. Choose **Row of strips**, **Copy**, or a page by channel name: **Vocals**, **Drums**, **Band** or **Stream**. **Your own** is for a page you put together piece by piece. See [Your own pages](/docs/own-pages).
 4. Open **Channels**. Tap a channel to show or hide it, or drag it to its place.
 5. Tap **Done**.
 
@@ -81,31 +94,35 @@ If a page has a channel the connected mixer does not have, that channel is left 
 
 - **Strips:** choose what a strip shows. **This page** or **Every page** sets where it counts. **Start from** has ready-made strips: **Full**, **Essential**, **Monitor** and **Phone**.
 - **Channels:** choose the channels of the page and their order. **Add a space** puts a gap between strips.
-- **Pages:** make, order, hide and delete pages. **Channel names**, **Several channels** and **Group members** are here too.
+- **Pages:** make, order, color, hide and delete pages. **Channel names**, **Several channels** and **Group members** are here too.
 - **Bars:** choose which keys go in the **Toolbar**, in the **Sidebar** or **Not on a bar**. You can also pin channels to every page and add a bar with the meters of all channels.
-- **Buttons:** add a button to the page, to the sidebar or to a strip.
+- **Buttons:** add a button to the page, to the sidebar or to a strip. See [Your own buttons](/docs/own-pages#your-own-buttons).
 
-To keep a layout under a name, use **Saved layouts** in **Bars**. To save it to a file or go back to an earlier one, use **Settings**, **Mixes & backups**.
+To keep a layout under a name, use **Saved layouts** in **Bars**. To save it to a file or go back to an earlier one, use **Settings**, **Mixes & layouts**.
 
 ## Monitor mixes
 
 Pick a bus and the faders turn into sends to that bus, so you can mix someone's monitors with the same faders.
 
-1. Pick a bus under **Outputs** in the sidebar, or tap **Mix** on the main strip.
+1. Tap the name of the main strip and pick a mix. On a tablet or computer the mixes are also in the sidebar.
 2. The top bar now reads **Send to** and the name of the bus. The main strip becomes the master of that bus.
 3. To go back to the main mix, pick the main output again.
 
-**Tools**, **Mix tools** has actions for the open mix, such as **Copy mix** and **Presets**. Which ones you get depends on the mixer.
+**Mix tools**, under the list of mixes, has actions for the open mix, such as **Copy mix**, **Presets** and **Groups**. Which ones you get depends on the mixer.
 
 Musicians can control their own mix from a phone. See [Joining with a code](/docs/joining).
 
 Picking a subgroup does not turn the faders into sends.
 
+## Gain on the faders
+
+To set the gain of several channels, tap the name of the main strip, then **Gain**. The faders now set the gain and the meters show the input level. Tap the name of the main strip again, or **X** in the top bar, to go back. **Gain** is there only when your mixer allows it.
+
 ## Monitor, talkback and oscillator
 
 **Tools**, **Monitor** has the monitor output of the mixer, with its talkback and oscillator. It shows only what the connected mixer has.
 
-- **Hold to talk** is on while you hold it. **Talk key** sets whether a tap keeps it on. It goes off when you leave the page or the app.
+- The talk key is on while you hold it. **Talk key** sets whether it works by **Hold**, **Tap** or **Both**. It goes off when you leave the page or the app.
 - While an oscillator runs, a key in the top bar stops it from any page.
 
 ## Mute groups and DCAs
@@ -118,7 +135,7 @@ DCAs show up as their own strips when the mixer has them.
 
 ## Channel names
 
-Tap a channel name to open its settings. Hold it to change the icon. You can choose what tap, double tap and hold do in **Settings**, **Appearance & controls**, under **Touching a channel name**.
+Tap a channel name on the mixer to open its settings. Hold it to change the icon. To name many channels, choose **All channel names** there. The same list is **Channel names** in **Edit mixer**, **Pages**. You can choose what tap, double tap and hold do in **Settings**, **Appearance & controls**, under **Touching a channel name**.
 
 ## Stereo pairs
 
@@ -126,7 +143,7 @@ Open the channel settings, tap **More**, then tap the key that links the channel
 
 ## Phone layout
 
-On a phone there is no sidebar. Pages are in the top bar, the other screens are under **Tools**, and the rest is in **Settings**.
+On a phone there is no sidebar. Pages are in the top bar, mixes open from the name of the main strip, and the other screens are under **Tools**.
 
 ![The mixer on a phone](/screenshots/ipad-2026-11-07/mixer-phone-detail.png)
 

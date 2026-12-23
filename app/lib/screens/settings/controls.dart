@@ -53,10 +53,7 @@ class _Select extends StatelessWidget {
       label: label,
       value: value,
       options: options,
-      maxWidth:
-          MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint
-              ? AppDesign.selectMaxWidth
-              : AppDesign.compactSelectMaxWidth,
+      maxWidth: AppDesign.compactSelectMaxWidth,
       onChanged: (value) =>
           _runSettingsAction(context, () => onChanged(value)));
 }
@@ -87,13 +84,21 @@ Future<void> _runSettingsAction(
   BuildContext context,
   FutureOr<void> Function() action,
 ) async {
+  // The page can be left before it is done.
+  final screen = ModalRoute.of(context)?.subtreeContext;
   try {
     await action();
   } on MixExportCancelled {
     return;
   } catch (error) {
-    if (!context.mounted) return;
-    InlineFeedbackScope.show(context, plainError(error));
+    if (context.mounted) {
+      InlineFeedbackScope.show(context, plainError(error));
+    } else if (screen != null && screen.mounted) {
+      showConsoleNotice(
+        screen,
+        ConsoleNotice(plainError(error), icon: Icons.block, problem: true),
+      );
+    }
   }
 }
 

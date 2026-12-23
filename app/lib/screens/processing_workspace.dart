@@ -4,6 +4,9 @@ class _ProcessingButton extends StatelessWidget {
   final String label;
   final String? detail, semanticsLabel;
   final bool active;
+
+  /// One of several, so [active] outlines it. Otherwise it is switched on.
+  final bool choice;
   final bool? enabled;
 
   /// Paints the key as wide as its place, so that keys in a row end in line.
@@ -15,6 +18,7 @@ class _ProcessingButton extends StatelessWidget {
       this.detail,
       this.semanticsLabel,
       this.active = false,
+      this.choice = false,
       this.enabled,
       this.fill = false,
       this.fontSize = AppDesign.body,
@@ -29,7 +33,7 @@ class _ProcessingButton extends StatelessWidget {
           semanticLabel: semanticsLabel,
           toggle: active,
           on: active,
-          tone: ConsoleKeyTone.accent,
+          outlined: choice,
           expand: fill,
           onPressed: usable ? onTap : null);
     }
@@ -109,13 +113,8 @@ class _ValueKey extends StatelessWidget {
       expand: true,
       label: value,
       semanticLabel: '$label, $value',
-      horizontalPadding: AppDesign.spaceSm,
-      glyph: Row(mainAxisSize: MainAxisSize.min, children: [
-        Flexible(
-            child: ConsoleShrink(child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis))),
-        if (linked) const _LinkedEditIcon(),
-        const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
-      ]),
+      glyph: ConsoleSelectFace(value,
+          mark: linked ? const _LinkedEditIcon() : null),
       onPressed: onTap);
 }
 
@@ -191,6 +190,7 @@ class _ProcessorFrame extends StatelessWidget {
                       title,
                       role: ConsoleTextRole.sectionTitle,
                       maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ],
@@ -226,9 +226,12 @@ class _ProcessorFrame extends StatelessWidget {
           _head(context),
           SizedBox(
             height: height,
-            child: Opacity(
-              opacity: on ? 1 : ConsolePalette.of(context).dimmed(.55),
-              child: graph,
+            // The signal moves in it many times a second.
+            child: RepaintBoundary(
+              child: Opacity(
+                opacity: on ? 1 : ConsolePalette.of(context).dimmed(.55),
+                child: graph,
+              ),
             ),
           ),
         ],

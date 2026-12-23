@@ -1,3 +1,4 @@
+import '../../ui/controls/console_focus.dart';
 import '../../palette.dart';
 import '../../ui/controls/console_drag_area.dart';
 
@@ -170,7 +171,7 @@ class MixerProcessingRack extends StatefulWidget {
 }
 
 class _MixerProcessingRackState extends State<MixerProcessingRack> {
-  double? _gainDrag;
+  double? _gainDrag, _gainStart;
 
   /// How far a held finger has moved, or null without one.
   double? _held;
@@ -268,11 +269,12 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
           label: '${channel.name} $name',
           child: Tooltip(
             message: name,
-            child: GestureDetector(
+            excludeFromSemantics: true,
+            child: ConsoleFocus(onTap: () => widget.onOpen(tab), child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => widget.onOpen(tab),
               child: const SizedBox.expand(),
-            ),
+            ),),
           ),
         );
       }
@@ -297,7 +299,8 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
           onTap: _openCompact,
           child: Tooltip(
             message: 'Open ${channel.name} processing',
-            child: GestureDetector(
+            excludeFromSemantics: true,
+            child: ConsoleFocus(onTap: _openCompact, child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: _openCompact,
               child: Container(
@@ -336,7 +339,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                   ],
                 ),
               ),
-            ),
+            ),),
           ),
         );
       }
@@ -474,7 +477,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
   ) {
     final waiting = widget.waiting;
     final moves = range != null && gain != null && !waiting;
-    void begin() => _gainDrag = gain?.toDouble();
+    void begin() => _gainDrag = _gainStart = gain?.toDouble();
     void move(double dx) {
       final current = _gainDrag;
       if (current == null || range == null) return;
@@ -496,17 +499,31 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
       if (widget.releaseGain && gain != null) widget.onGain(gain);
     }
 
-    void cancel() => setState(() => _gainDrag = null);
+    void cancel() {
+      final start = _gainStart;
+      final moved = _gainDrag != start;
+      setState(() => _gainDrag = null);
+      if (!widget.releaseGain && moved && start != null) widget.onGain(start);
+    }
+
+    double stepped(double by) =>
+        (gain!.toDouble() + by).clamp(range!.first, range.last).toDouble();
     return Semantics(
       label: '${widget.channel.name} input',
+      increasedValue: moves ? '${stepped(1).toStringAsFixed(1)} dB' : null,
+      decreasedValue: moves ? '${stepped(-1).toStringAsFixed(1)} dB' : null,
+      onIncrease: moves ? () => widget.onGain(stepped(1)) : null,
+      onDecrease: moves ? () => widget.onGain(stepped(-1)) : null,
       value: waiting
           ? 'Reading the preamp'
           : range != null
-          ? '$gain dB'
+          ? gain == null
+                ? 'not reported'
+                : '${gain.toStringAsFixed(1)} dB'
           : null,
       slider: range != null,
       enabled: range != null ? !waiting : null,
-      child: GestureDetector(
+      child: ConsoleFocus(onTap: () => widget.onOpen(ChannelTab.input), onStep: moves ? (up) => widget.onGain(stepped(up ? 1 : -1)) : null, child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTapUp: (tap) => widget.onOpen(
           tap.localPosition.dy > edge ? ChannelTab.eq : ChannelTab.input,
@@ -556,7 +573,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
             ),
           ),
         ),
-      ),
+      ),),
     );
   }
 }
@@ -586,6 +603,7 @@ class MixerEqPreview extends StatelessWidget {
     label: '${channel.name} EQ',
     child: Tooltip(
       message: 'Open ${channel.name} EQ',
+      excludeFromSemantics: true,
       child: ClipRect(
         child: Stack(
           fit: StackFit.expand,

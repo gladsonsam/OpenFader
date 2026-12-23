@@ -6,15 +6,43 @@ part of 'app_store.dart';
 abstract interface class _AppStorePollContract {
   Future<void> pollMeters();
   void Function(Map<String, dynamic> frame)? get onFrame;
+  Future<void> Function()? get beforeLoss;
+  Future<void> _loseHost();
 }
 
 mixin _AppStorePoll on _AppStoreContext {
-  /// Engine wall-clock (ms) of the last poll batch carrying any engine
-  /// frames (control or meters). Meters stream at ~20 Hz on a live link,
-  /// so staleness here is a reliable dead-link signal for resume verdicts.
   int? _hostSession;
-  double _lastTrafficMs = 0;
-  double get lastTrafficMs => _lastTrafficMs;
+
+  /// Counts the connections to a host. Null without a host.
+  int? get hostConnection => _hostSession;
+
+  /// The host does not answer, so nothing that is changed here arrives. The
+  /// values are the last ones.
+  bool get hostLost => _hostLost;
+  bool _hostLost = false, _losingHost = false;
+
+  /// Also for the moment before it, in which the open page is kept.
+  bool get losingHost => _hostLost || _losingHost;
+
+  @override
+  Future<void> _loseHost() async {
+    if (_hostLost ||
+        _losingHost ||
+        _api is! SessionEngineApi ||
+        !engine.connected ||
+        engine.driver == 'sim') {
+      return;
+    }
+    _losingHost = true;
+    try {
+      _emptyMeters();
+      await beforeLoss?.call();
+    } finally {
+      _losingHost = false;
+      _hostLost = true;
+      notifyListeners();
+    }
+  }
 
   // ------------------------------------------------------------------
   // Single shared 80 ms ticker target (driven ONLY by the AppShell loop).
@@ -30,6 +58,18 @@ mixin _AppStorePoll on _AppStoreContext {
       rethrow;
     } finally {
       _polling = false;
+    }
+  }
+
+  /// The mixer went away by itself.
+  static bool _losesLink(Object frame) {
+    if (frame is! String || !frame.contains('"link"')) return false;
+    try {
+      final e = jsonDecode(frame);
+      return e is Map && e['type'] == 'link' &&
+          const {'reconnecting', 'disconnected'}.contains(e['state']);
+    } on FormatException {
+      return false;
     }
   }
 
@@ -130,6 +170,7 @@ mixin _AppStorePoll on _AppStoreContext {
     _pollDestinationEdits(now);
     _pollAssignmentEdit(now);
     _pollSettings(now);
+    _pollUndo(now);
     for (final key in _nameEdits.keys.toList()) {
       if (now >= (_nameEditDeadlines[key] ?? double.negativeInfinity)) {
         _finishNameEdit(key,
@@ -197,7 +238,7 @@ mixin _AppStorePoll on _AppStoreContext {
           }
         }
       }
-      if (refused && engine.connected) {
+      if (refused && engine.connected && !losingHost) {
         _reportControlNotice(
           engine.mixerSilent
               ? 'There was no answer in time.'
@@ -235,7 +276,9 @@ mixin _AppStorePoll on _AppStoreContext {
           'Connection lost. The assignment result is uncertain.');
       _failNameEdits(
           'Connection lost while waiting for the name confirmation. ${plainError(e)}');
+      final lost = _loseHost();
       _noteTransportError(e);
+      await lost;
       // Binary telemetry may already have arrived before the control drain
       // failed. Publish it once even on this early-return path.
       _syncMeters(now);
@@ -246,7 +289,18 @@ mixin _AppStorePoll on _AppStoreContext {
     // channel, so repeated echoes in this drain need just one refresh each.
     final touchedStrips = <int>{};
     final touchedEq = <(int, String)>{};
+    final touchedValues = <(int, String)>{};
     final transport = _api;
+    if (beforeLoss case final before?
+        when engine.connected &&
+            engine.driver != 'sim' &&
+            (transport is SessionEngineApi &&
+                    _hostSession != null &&
+                    transport.polledSession != _hostSession ||
+                frames.any(_losesLink))) {
+      _emptyMeters();
+      await before();
+    }
     if (transport is SessionEngineApi &&
         transport.polledSession != _hostSession) {
       final replacement = _hostSession != null;
@@ -262,7 +316,6 @@ mixin _AppStorePoll on _AppStoreContext {
       dirty = true;
     }
     var controlsTouched = false, allTouched = false, channelRead = false;
-    if (frames.isNotEmpty) _lastTrafficMs = _nowMs();
     for (final f in frames) {
       try {
         if (f is BinaryFrame) {
@@ -322,6 +375,10 @@ mixin _AppStorePoll on _AppStoreContext {
           _receiveMonitorGroup(e);
           continue;
         }
+        if (e['type'] == 'local_library_document') {
+          _receiveLibraryDocument(e);
+          continue;
+        }
         if (e['type'] == 'scene_file_result') {
           _receiveSceneFile(e);
           continue;
@@ -374,7 +431,17 @@ mixin _AppStorePoll on _AppStoreContext {
         if (controlOnly && _isFirstReading(e)) channelRead = true;
         final previousMixerName = engine.linkName;
         final previousPolicy = engine.clientPolicy;
+        if (e['type'] == 'native_controls_invalidated' &&
+            e['epoch'] == engine.syncEpoch) {
+          _beforeReread();
+        }
         var frameDirty = engine.applyFrame(e);
+        for (final (ch, field) in engine.takeGone()) {
+          _maps.confirmed[ch]?.remove(field);
+          _presetVerifiedFields[ch]?.remove(field);
+          if (field == 'fader') _confirmedFader.remove(ch);
+          if (field == 'mute') _confirmedMute.remove(ch);
+        }
         if (engine.destinationsWanted) {
           engine.destinationsWanted = false;
           _send(Cmds.wholeDestinations());
@@ -382,17 +449,14 @@ mixin _AppStorePoll on _AppStoreContext {
         if (e['type'] == 'native_controls_invalidated' && frameDirty) {
           const reason = 'Console settings changed. Reopen this control.';
           _invalidatePresetOperations(reason);
-          _interruptDestinationEdits(reason);
           _interruptAssignmentEdit(reason);
           _failNameEdits(reason);
           _coalescer.clear();
-          _maps.confirmed.clear();
-          _maps.pending.clear();
+          // A fader under a finger stays there. Its level was sent above.
+          _maps.pending.removeWhere((key, _) => !_levelEdit.hasMatch(key));
           _forgetSent();
           _presetVerifiedFields.clear();
           _forgetReviewed();
-          _confirmedFader.clear();
-          _confirmedMute.clear();
         }
         if (transport is SessionEngineApi &&
             e['type'] == 'hello' && frameDirty) {
@@ -426,6 +490,7 @@ mixin _AppStorePoll on _AppStoreContext {
         }
         if (e['type'] == 'local_library_recall_result') {
           _receiveLibraryRecall(e);
+          _clearUndo();
           frameDirty = true;
         } else if (e['type'] == 'local_library_result') {
           _receiveLibraryResult(e);
@@ -497,6 +562,11 @@ mixin _AppStorePoll on _AppStoreContext {
               if (ch is num && field is String && _eqHotField.hasMatch(field)) {
                 touchedEq.add((ch.toInt(), field));
               }
+              if (ch is num &&
+                  field is String &&
+                  _movesAlone(ch.toInt(), field)) {
+                touchedValues.add((ch.toInt(), field));
+              }
             }
           }
         } else if (frameDirty) {
@@ -530,7 +600,12 @@ mixin _AppStorePoll on _AppStoreContext {
       _transportError = '';
       dirty = true;
     }
+    if (_hostLost && frames.isNotEmpty) {
+      _hostLost = false;
+      dirty = true;
+    }
     _pollGainFaders();
+    if (_pollValues(_nowMs())) dirty = true;
     if (_online && engine.strips.isNotEmpty) {
       _demo = engine.driver == 'sim';
     }
@@ -556,6 +631,9 @@ mixin _AppStorePoll on _AppStoreContext {
       for (final (ch, field) in touchedEq) {
         _noteEq(ch, field);
       }
+      for (final (ch, field) in touchedValues) {
+        _noteValue(ch, field);
+      }
     }
   }
 
@@ -563,7 +641,6 @@ mixin _AppStorePoll on _AppStoreContext {
   void applyBinaryFrame(Uint8List bytes, {bool synchronize = true}) {
     final f = parseBinary(bytes);
     if (f == null) return;
-    _lastTrafficMs = _nowMs();
     engine.applyBinary(f);
     // Meter/GR/tap frames do not change topology or derived control lists.
     // During a drain, publish only the final batch snapshot so every frame
@@ -603,22 +680,25 @@ mixin _AppStorePoll on _AppStoreContext {
   }
 
   bool _controlOnlyFrame(Map<String, dynamic> e) {
+    final ch = e['ch'];
+    bool isHot(String field) =>
+        _isHotControlField(field) ||
+        _isMeterField(field) ||
+        ch is num && _movesAlone(ch.toInt(), field);
     switch (e['type']) {
       case 'group_mutes':
         return true;
       case 'param':
         final field = e['field'] as String?;
         if (field == 'mute' || field == 'muted') _busRowsCache = null;
-        return field != null &&
-            (_isHotControlField(field) || _isMeterField(field));
+        return field != null && isHot(field);
       case 'params':
         final values = e['values'];
         if (values is! Map || values.isEmpty) return false;
         if (values.containsKey('mute') || values.containsKey('muted')) {
           _busRowsCache = null;
         }
-        return values.keys.every((k) =>
-            k is String && (_isHotControlField(k) || _isMeterField(k)));
+        return values.keys.every((k) => k is String && isHot(k));
       case 'master':
       case 'main':
       case 'bus':
@@ -631,6 +711,25 @@ mixin _AppStorePoll on _AppStoreContext {
     }
   }
 
+  static final _levelLane = RegExp(
+    r'^(?:(?:master_)?(?:fader|mute):|param:\d+:send[1-9]\d*_level$)',
+  );
+  static final _levelEdit = RegExp(r'^\d+:(?:fader|mute|send[1-9]\d*_level)$');
+
+  /// A console setting changed, and all values are read again. The levels and
+  /// mutes that were set until now still go out: each is one value that does
+  /// not build on another one.
+  void _beforeReread() {
+    _coalescer.flushWhere(_levelLane.hasMatch);
+    _verifiedBefore = {
+      for (final MapEntry(key: ch, value: known) in engine.knownValues.entries)
+        ch: {
+          for (final field in known)
+            if (_verifiedForGuard(ch, field)) field,
+        },
+    };
+  }
+
   void _confirmEcho(Map<String, dynamic> e) {
     switch (e['type']) {
       case 'param_invalidated':
@@ -638,6 +737,7 @@ mixin _AppStorePoll on _AppStoreContext {
         final fields = e['fields'];
         if (ch == null || fields is! List) return;
         for (final field in fields.whereType<String>()) {
+          if (engine.valueKept(ch, field)) continue;
           _maps.confirmed[ch]?.remove(field);
           _maps.pending.remove(ps.pendingKey(ch, field));
           _presetVerifiedFields[ch]?.remove(field);

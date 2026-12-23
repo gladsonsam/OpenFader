@@ -337,7 +337,7 @@ class _Send extends StatefulWidget {
 
 class _SendState extends State<_Send> {
   bool Function(double)? _drag;
-  double _at = 0;
+  double _at = 0, _start = 0;
 
   AppStore get _store => widget.store;
   int get _ch => widget.channel.channel!;
@@ -345,7 +345,7 @@ class _SendState extends State<_Send> {
   void _begin(double level) {
     widget.onTouch?.call();
     _drag = _store.beginStripSend(_ch, widget.send.key);
-    _at = dbToPos(level);
+    _at = _start = dbToPos(level);
   }
 
   void _move(double by) {
@@ -387,7 +387,7 @@ class _SendState extends State<_Send> {
             decreasedValue: editable ? after(-.02) : null,
             onIncrease: editable ? () => _nudge(level, .02) : null,
             onDecrease: editable ? () => _nudge(level, -.02) : null,
-            child: GestureDetector(
+            child: ConsoleFocus(onTap: widget.onTap, onStep: editable ? (up) => _nudge(level, up ? .02 : -.02) : null, child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: widget.onTap,
               child: ConsoleDragArea(
@@ -396,7 +396,10 @@ class _SendState extends State<_Send> {
                     ? (drag) => _move(drag.delta.dx / box.maxWidth)
                     : null,
                 onEnd: (_) => _drag = null,
-                onCancel: () => _drag = null,
+                onCancel: () {
+                  _drag?.call(_start);
+                  _drag = null;
+                },
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppDesign.spaceXs,
@@ -438,7 +441,7 @@ class _SendState extends State<_Send> {
                   ),
                 ),
               ),
-            ),
+            ),),
           );
         },
       ),

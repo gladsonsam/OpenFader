@@ -2,6 +2,7 @@ part of 'app_store.dart';
 
 abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
   String _processingTargetForAccessBus(String id);
+  int get levelAccessEpoch;
   bool accessFamilyAllowed(AccessFamily family);
   bool accessTargetAllowed(String target);
   bool _mixViewAllowed(String id);
@@ -31,9 +32,13 @@ mixin _AppStoreAccess on _AppStoreContext {
   int _controlAccessEpoch = 0;
   @override
   int get controlAccessEpoch =>
-      _controlAccessEpoch +
-      engine.nativeProofRevision +
-      _outputRelationshipRevision;
+      levelAccessEpoch + engine.nativeProofRevision;
+
+  /// For a level that is being moved. It goes on after a console setting
+  /// changed, as long as it still is the same control.
+  @override
+  int get levelAccessEpoch =>
+      _controlAccessEpoch + _outputRelationshipRevision;
 
   // A recovered driver can retain the same epoch and identical descriptors.
   // Editors opened before loss of control must stay stale after recovery.
@@ -735,6 +740,19 @@ mixin _AppStoreAccess on _AppStoreContext {
                 free(strip.ch);
           });
     }
+    // The key of an effect only switches the inserts of the strips that hold it.
+    if (control.surface == 'fx_insert') {
+      return accessFamilyAllowed(AccessFamily.fx) &&
+          (lasting || control.authority == 'verified') &&
+          control.members.isNotEmpty &&
+          control.members.every((key) {
+            final strip = engine.strips.where((s) => s.key == key).singleOrNull;
+            return strip != null &&
+                _directEditAllowed(strip.ch) &&
+                accessTargetAllowed(key) &&
+                free(strip.ch);
+          });
+    }
     // Provider descriptor identifies main_return separately from FX globals.
     if (control.surface == 'fx' && control.id == 'main_return') {
       return accessTargetAllowed('main');
@@ -765,7 +783,8 @@ mixin _AppStoreAccess on _AppStoreContext {
         if (d['output'] == true && d['key'] is String && d['label'] is String)
           d['key'] as String: d['label'] as String,
       for (final control in engine.destinationControls)
-        _targetKey(control.target): control.targetLabel,
+        if (control.surface != 'fx_insert')
+          _targetKey(control.target): control.targetLabel,
       if (engine.mainFader != null || engine.mainMuted != null)
         'main': 'Main LR',
       for (final bus in {...engine.busFaders.keys, ...engine.busMuted.keys})
@@ -997,6 +1016,8 @@ mixin _AppStoreAccess on _AppStoreContext {
   }
 
   @override
+  int get accessRevision => PrefsService.instance.accessRevision;
+  @override
   bool get accessLocked => PrefsService.instance.accessPolicy.locked;
   @override
   bool get accessHasPasscode => PrefsService.instance.accessPolicy.hasPasscode;
@@ -1119,6 +1140,7 @@ mixin _AppStoreAccess on _AppStoreContext {
             'capture_scene', 'recall_scene', 'delete_scene', 'scene_save',
             'scene_recall', 'scene_rename', 'scene_delete', 'scene_clear',
             'local_library_mutate', 'local_library_recall',
+            'local_library_document',
           }.contains(cmd)) {
         return false;
       }
@@ -1411,7 +1433,10 @@ mixin _AppStoreAccess on _AppStoreContext {
         'Output relationship changed or this control is unavailable.',
       );
     }
-    if (decoded is Map) _noteSettingWrite(decoded);
+    if (decoded is Map) {
+      _noteSettingWrite(decoded);
+      _noteUndoWrite(decoded);
+    }
     // A queued send can outlive an output link, tap, insert mode or lock
     // change even when no local limits are configured.
     if (_blockedAccess.isEmpty && engine.clientPolicy == null &&

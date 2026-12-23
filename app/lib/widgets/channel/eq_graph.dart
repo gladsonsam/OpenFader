@@ -390,6 +390,10 @@ class EqCurvePainter extends CustomPainter {
       canvas.drawLine(position.anchor, position.handle, leader);
       canvas.drawCircle(position.anchor, 2, leader);
     }
+    if (positions[held.value] case final at?) {
+      paintGraphNodeGuides(canvas, at.anchor, Offset.zero & size,
+          palette.bandColor(held.value!));
+    }
     void node(int band, bool on) {
       final point = positions[band]!.handle;
       final color = palette.bandColor(band);
@@ -682,6 +686,7 @@ class _EqGraphGestureState extends State<_EqGraphGesture> {
   double _f = 20;
   double _g = 0;
   double _q = 1;
+  (double, double, double) _start = (20, 0, 1);
   double? _span;
   Duration? _lastTapTime;
   int? _lastTapBand;
@@ -721,6 +726,7 @@ class _EqGraphGestureState extends State<_EqGraphGesture> {
     _f = band == 0 ? widget.eq.hpfF : (_band?.f ?? 20);
     _g = band == 0 ? 0 : (_band?.g ?? 0);
     _q = _band?.q ?? 1;
+    _start = (_f, _g, _q);
     widget.onSelectBand(band);
     final current = _band;
     _motion = current == null ? null : widget.beginEqGesture?.call(current);
@@ -839,7 +845,28 @@ class _EqGraphGestureState extends State<_EqGraphGesture> {
     }
   }
 
+  /// The system took the touch away: the band goes back to where it was.
+  void _putBack() {
+    final band = _dragBand;
+    final (f, g, q) = _start;
+    if (band == null || (_f, _g, _q) == _start) return;
+    final motion = _motion;
+    if (motion != null) {
+      final held = _band;
+      motion.move(
+          f: held?.fRange == null ? null : f,
+          g: held?.gRange == null ? null : g,
+          q: held?.qRange == null ? null : q);
+      motion.finish();
+    } else if (band != 0 || widget.hpfContext == null) {
+      if (f != _f || g != _g) widget.onNode(band, f, g);
+      if (q != _q) widget.onQ(band, q);
+    }
+  }
+
   void _cancel(PointerCancelEvent event) {
+    if (_pointers.isEmpty) return;
+    _putBack();
     _motion?.finish(cancel: true);
     if (_preview != null) setState(() => _preview = null);
     if (_hpfPreview != null) setState(() => _hpfPreview = null);

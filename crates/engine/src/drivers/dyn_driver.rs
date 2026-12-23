@@ -65,6 +65,9 @@ pub trait DynDriver: Send + Sync {
     }
     /// Refuse every write of this session until the mixer is confirmed.
     fn hold_writes(&self, _hold: bool) {}
+    /// This device slept, so the mixer may have stopped to report changes. Ask
+    /// for them again now, where that is needed.
+    fn renew_reports(&self) {}
     /// Nobody looks at the meters now, or somebody does again. A provider that
     /// has to renew its meter streams lets them end meanwhile, unless they are
     /// how it notices that the mixer is gone. Called again and again.
@@ -419,6 +422,11 @@ pub trait DynDriver: Send + Sync {
         _written: &ParamValue,
     ) -> Option<bool> {
         None
+    }
+    /// Settings of a strip that belong to the input it plays, so that every
+    /// strip on that input shares them.
+    fn input_params(&self) -> &'static [&'static str] {
+        &["gain", "phantom"]
     }
     fn param_dependents(&self, _param: &str) -> &'static [&'static str] {
         &[]
@@ -1771,6 +1779,16 @@ pub trait DynDriver: Send + Sync {
     /// when the engine has to read to notice.
     fn reports_changes(&self) -> bool {
         true
+    }
+    /// Levels can be read and then moved in small steps, so a recall can take
+    /// a chosen time.
+    fn fades_scene_levels(&self) -> bool {
+        false
+    }
+    /// A recall can take longer than usual, because a fader that somebody moves
+    /// meanwhile can be told from a step of the fade.
+    fn follows_hands(&self) -> bool {
+        self.fades_scene_levels() && self.reports_changes()
     }
     /// Read every saved setting before the recall and write only those that
     /// differ. For a driver that confirms each write with a read of its own.

@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
-import '../text/console_shrink.dart';
 import '../text/console_text.dart';
 import 'console_key.dart';
+import 'console_select.dart';
 import 'console_switch.dart';
 
 /// The name of a control at the left of its row in a group.
@@ -30,6 +30,9 @@ class ConsoleChoiceRow extends StatelessWidget {
 
   /// What a screen reader calls it, where [label] needs its surroundings.
   final String? semanticLabel;
+
+  /// Told on a tap while nothing can be chosen.
+  final String? unavailableReason;
   final VoidCallback? onTap;
   const ConsoleChoiceRow({
     super.key,
@@ -37,6 +40,7 @@ class ConsoleChoiceRow extends StatelessWidget {
     required this.value,
     required this.onTap,
     this.semanticLabel,
+    this.unavailableReason,
   });
 
   @override
@@ -49,22 +53,8 @@ class ConsoleChoiceRow extends StatelessWidget {
           expand: true,
           label: value,
           semanticLabel: '${semanticLabel ?? label}, $value',
-          horizontalPadding: AppDesign.spaceSm,
-          glyph: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: ConsoleShrink(
-                  child: Text(
-                    value,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ),
-              const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
-            ],
-          ),
+          unavailableReason: unavailableReason,
+          glyph: ConsoleSelectFace(value),
           onPressed: onTap,
         ),
       ),

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../boot/boot_controller.dart';
 import '../boot/launch_screen.dart';
+import '../core/held_pointers.dart';
 import '../desktop/page_windows.dart';
 import '../mixer/components/bar_keys.dart';
 import '../mixer/components/meter.dart';
@@ -24,8 +25,10 @@ import 'button_targets.dart';
 import 'closed_keys.dart';
 import 'control_notices.dart';
 import 'fx_store.dart';
+import 'held_page.dart';
 import 'scenes_store.dart';
 import 'shell.dart';
+import 'undo_keys.dart';
 
 /// Joins the engine of the main window, then shows the page.
 class PageWindowGate extends StatefulWidget {
@@ -83,6 +86,12 @@ class _PageWindowShellState extends State<PageWindowShell>
   late final ShellScenesStore _scenes;
   late final MixerController _mixer;
   late final SharedSelection _sharedSelection;
+  late final UndoKeys _undoKeys;
+  final _pointers = HeldPointers();
+
+  /// The page as it was, while the mixer is away.
+  final _hold = PageHold();
+  static const _place = 'mixer';
   Timer? _loop;
   String _title = '';
 
@@ -100,6 +109,16 @@ class _PageWindowShellState extends State<PageWindowShell>
       buttonTargets: ShellButtonTargets(_fx, _scenes),
     )..addListener(_showTitle);
     _sharedSelection = SharedSelection(store, _mixer, away: () => false);
+    store.fingersDown = () => _pointers.any;
+    store.beforeLoss = _holdPage;
+    _undoKeys = UndoKeys(
+      store,
+      allowed: () =>
+          mounted &&
+          !_mixer.edit.active &&
+          !_pointers.any &&
+          ModalRoute.of(context)?.isCurrent != false,
+    );
     WidgetsBinding.instance.addObserver(this);
     _foreground(WidgetsBinding.instance.lifecycleState);
     PrefsService.instance.addListener(_onPrefs);
@@ -112,6 +131,11 @@ class _PageWindowShellState extends State<PageWindowShell>
     _loop?.cancel();
     PrefsService.instance.removeListener(_onPrefs);
     WidgetsBinding.instance.removeObserver(this);
+    widget.store.fingersDown = null;
+    widget.store.beforeLoss = null;
+    _hold.dispose();
+    _undoKeys.dispose();
+    _pointers.dispose();
     _sharedSelection.dispose();
     _mixer
       ..removeListener(_showTitle)
@@ -185,10 +209,37 @@ class _PageWindowShellState extends State<PageWindowShell>
     try {
       unawaited(_tellQuiet());
       await widget.store.pollMeters();
-      if (mounted) _fx.syncMeters();
+      if (!mounted) return;
+      _fx.syncMeters();
+      if (_hold.follow(
+        widget.store.engine,
+        live: (_) => !_away,
+        gone: widget.store.engine.linkState == 'offline',
+        hostLost: widget.store.hostLost,
+        changed: () {
+          if (mounted) setState(() {});
+        },
+      )) {
+        setState(() {});
+      }
     } catch (_) {
       // The next one tries again.
     }
+  }
+
+  /// There is no mixer, or it is back and its page would be half empty.
+  bool get _away {
+    final engine = widget.store.engine;
+    return engine.strips.isEmpty ||
+        widget.store.hostLost ||
+        !engine.connected && engine.driver != 'sim' ||
+        _hold.waits(engine, _place);
+  }
+
+  Future<void> _holdPage() async {
+    await _hold.take(_away ? null : _place, widget.store.engine);
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _pointers.release());
   }
 
   void _showTitle() {
@@ -245,9 +296,19 @@ class _PageWindowShellState extends State<PageWindowShell>
     );
   }
 
-  Widget _toolbar({bool side = false}) => Stack(
-    children: [
-      ListenableBuilder(
+  Widget _toolbar({bool side = false}) => ConsoleBarCover(
+    cover: _away
+        ? LinkLostBar(
+            stopped: const {
+              'offline',
+              'disconnected',
+            }.contains(widget.store.engine.linkState),
+            onConnections: () => _ask('connect'),
+          )
+        : SceneRecallBar(store: _scenes, showSuccess: false),
+    child: ConsoleFocusArea(
+      place: ConsoleAreaPlace.bar,
+      child: ListenableBuilder(
         listenable: Listenable.merge([_mixer, _fx]),
         builder: (context, _) => MixerToolbar(
           controller: _mixer,
@@ -260,10 +321,7 @@ class _PageWindowShellState extends State<PageWindowShell>
           homeLabel: 'Main window',
         ),
       ),
-      Positioned.fill(
-        child: SceneRecallBar(store: _scenes, showSuccess: false),
-      ),
-    ],
+    ),
   );
 
   @override
@@ -271,12 +329,16 @@ class _PageWindowShellState extends State<PageWindowShell>
     store: widget.store,
     mixerName: _mixer.connectionDisplayName,
     onReconnect: () => _ask('connect'),
+    barTells: () {
+      final store = widget.store;
+      return store.engine.driver != 'sim' &&
+          (store.losingHost || !store.engine.connected);
+    },
     child: ListenableBuilder(
       listenable: widget.store,
       builder: (context, _) {
-        final engine = widget.store.engine;
-        if (engine.strips.isEmpty ||
-            !engine.connected && engine.driver != 'sim') {
+        final away = _away;
+        if (away && !_hold.has(context, _place)) {
           return const U4Shell(
             header: SizedBox.shrink(),
             child: Center(
@@ -291,13 +353,19 @@ class _PageWindowShellState extends State<PageWindowShell>
         return U4Shell(
           header: side ? const SizedBox.shrink() : _toolbar(),
           bottomSafeArea: false,
-          child: MixerPage(
-            controller: _mixer,
-            embedded: true,
-            sideToolbar: side ? _toolbar(side: true) : null,
-            onHome: () => _ask(null),
-            onNavigate: _navigate,
-            bar: _actions(context),
+          child: _hold.over(
+            context,
+            _place,
+            name: 'Mixer',
+            waiting: away,
+            child: () => MixerPage(
+              controller: _mixer,
+              embedded: true,
+              sideToolbar: side ? _toolbar(side: true) : null,
+              onHome: () => _ask(null),
+              onNavigate: _navigate,
+              bar: _actions(context),
+            ),
           ),
         );
       },

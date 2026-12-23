@@ -140,16 +140,18 @@ impl WingDriver {
     /// Read the sources of one output group. False when some are missing.
     pub(crate) async fn read_output_group(&self, group: usize) -> anyhow::Result<bool> {
         let session = self.session()?;
+        let begun = std::time::Instant::now();
         let text = node_text(&session, &Part::Outputs(group).path()?).await?;
         self.ensure_current(&session)?;
         let settings = settings(&text).context("WING: unreadable outputs")?;
-        Ok(self.learn_outputs(&session, group, &settings))
+        Ok(self.learn_outputs(&session, group, &settings, begun))
     }
 
     /// Look at one part and tell what differs from the last look at it.
     pub async fn changed_settings(&self, part: usize) -> anyhow::Result<Vec<Change>> {
         let looked = Part::at(part).context("WING: no such part")?;
         let session = self.session()?;
+        let begun = std::time::Instant::now();
         let text = node_text(&session, &looked.path()?).await?;
         self.ensure_current(&session)?;
         let before = {
@@ -162,7 +164,12 @@ impl WingDriver {
             }
             texts.last.insert(part, text.clone())
         };
-        if before.as_ref() == Some(&text) {
+        if let (Part::Strip(strip), Some(settings)) = (&looked, settings(&text)) {
+            self.learn_inserts(*strip, &settings, begun);
+        }
+        // A write from here is known without a look. When the console takes it
+        // back before the next one, the text is the same as before.
+        if before.as_ref() == Some(&text) && !matches!(looked, Part::Outputs(_)) {
             return Ok(Vec::new());
         }
         Ok(match looked {
@@ -180,7 +187,7 @@ impl WingDriver {
             // The text says it all, so nothing has to be read again.
             Part::Outputs(group) => {
                 if let Some(settings) = settings(&text) {
-                    self.learn_outputs(&session, group, &settings);
+                    self.learn_outputs(&session, group, &settings, begun);
                 }
                 Vec::new()
             }

@@ -5,11 +5,11 @@ order: 13
 description: App settings and access limits.
 ---
 
-Open Settings with the gear button in the top bar, or **Tools**, then **Settings**. On a tablet or computer the sections are listed down the left. On a phone, tap a section to open it. **Search settings** finds a setting by name.
+Tap **Tools**, then **Settings**. On a tablet or computer the gear in the top bar opens it too, and the sections are listed down the left. On a phone, tap a section to open it. **Search settings** finds a setting by name.
 
-![Settings, Connections section](/screenshots/ipad-2026-11-07/settings-framed.png)
+![Settings on a tablet](/screenshots/ipad-2026-11-07/settings-framed.png)
 
-**Connections**, **Edit mixer**, **MIDI** and **Diagnostics** open from here too.
+**Connections**, **Edit mixer** and **Diagnostics** open from here too, and **MIDI** where the device supports it.
 
 ## Startup & saved mixers
 
@@ -21,7 +21,7 @@ Open Settings with the gear button in the top bar, or **Tools**, then **Settings
 
 ## Layouts
 
-The layouts are in **Mixes & backups**. The keys there save and bring back whole layouts.
+The layouts are in **Mixes & layouts**. The keys there save and bring back whole layouts.
 
 - **Setups:** keep several layouts by name, for example one per person or venue.
 - **Save to a file**, **Share** and **Open a file:** take a layout to another device.
@@ -36,13 +36,17 @@ Settings that live on the connected mixer, such as clock rate, USB audio channel
 
 Changes here affect the mixer itself. Mute the main output before you change the sample rate.
 
-## Mixes & backups
+## Mixes & layouts
 
 Local mixes are mix files stored on this device. Add one with **Import mix**, and use the export button on a mix to share it. Nothing in this section sends anything to the mixer.
 
-**Export backup** saves all local mixes to one file, and **Import backup** brings them back. Turn on **Back up changes automatically** to keep a backup on this device as you work.
+Turn on **Back up changes automatically** to keep a copy of your local mixes on this device as you work.
 
-> Backups contain local mixes only. Scenes, shows and processing presets are not included.
+## Backup
+
+**Export backup** saves local mixes, shows, local snapshots, layouts and presets to one file. Open the mixer first to include its layouts. The file has no passcodes, join codes or network addresses in it.
+
+**Import backup** shows what is in the file. Choose what to add. Nothing is replaced: if a name is already in use, the added one gets a number. Layouts are added under **Setups**.
 
 ## Access limits
 
@@ -78,7 +82,7 @@ None of these change anything on the mixer.
 
 - **Appearance:** Dark or Light. Dark is the default. **High contrast** makes text and lines stronger in both.
 - **Accent color:** **Lime**, **Ocean**, **Violet** or **Your own color**.
-- **Interface size:** Comfortable, Compact or Large.
+- **Interface size:** Comfortable, Compact, Large, Larger or Largest.
 - **Keep screen awake:** stop the device sleeping while OpenFader is open. On by default.
 - **Meters:** **Refresh rate**, **Peak hold** and **Hold clip indicators**.
 - **Touching a channel name:** what tap, double tap and hold do.
@@ -86,7 +90,7 @@ None of these change anything on the mixer.
 - **Select on fader touch**, **Follow last solo** and **Same channel on devices:** choose what selects a channel.
 - **Exclusive solo:** a new solo turns the last one off.
 
-On a computer, **Close to tray** keeps OpenFader running when you close the window.
+On a computer, **Close to tray** keeps OpenFader running when you close the window, and **Start at sign-in in the tray** starts it with the computer.
 
 ## About & Support
 

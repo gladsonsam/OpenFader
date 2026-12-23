@@ -162,6 +162,7 @@ pub struct XAirDriver {
     automix_settings_write: tokio::sync::Mutex<()>,
     output_misc: std::sync::Arc<std::sync::Mutex<output_misc::Cache>>,
     output_misc_write: tokio::sync::Mutex<()>,
+    effect_key_write: tokio::sync::Mutex<()>,
     fx_insert: std::sync::Arc<std::sync::Mutex<fx_insert::Cache>>,
     fx_slot_write: tokio::sync::Mutex<()>,
     fx_route_write: tokio::sync::Mutex<()>,
@@ -214,6 +215,14 @@ impl Default for XAirDriver {
 }
 
 impl XAirDriver {
+    /// Keep a task until the connection ends. Those that are done go: reads
+    /// that repeat would otherwise add up over a long show.
+    pub(crate) fn keep_task(&self, task: tokio::task::JoinHandle<()>) {
+        let mut tasks = self.tasks.lock().unwrap();
+        tasks.retain(|task| !task.is_finished());
+        tasks.push(task);
+    }
+
     pub fn new() -> Self {
         let (update_tx, _) = broadcast::channel(256);
         Self {
@@ -279,6 +288,7 @@ impl XAirDriver {
             automix_settings_write: tokio::sync::Mutex::new(()),
             output_misc: Default::default(),
             output_misc_write: tokio::sync::Mutex::new(()),
+            effect_key_write: tokio::sync::Mutex::new(()),
             fx_insert: Default::default(),
             fx_slot_write: Default::default(),
             fx_route_write: Default::default(),
@@ -456,6 +466,7 @@ impl MixerDriver for XAirDriver {
         controls.extend(self.monitor_setting_controls());
         controls.extend(self.misc_controls());
         controls.extend(self.fx_insert_controls());
+        controls.extend(self.effect_key_controls());
         controls.extend(self.bus_link_controls());
         controls.extend(self.link_policy_controls());
         if self.usb_audio() {
@@ -482,6 +493,11 @@ impl MixerDriver for XAirDriver {
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
+        if control == openfader_core::effect_inserts::CONTROL {
+            return self
+                .set_effect_key_checked(target, value, expected, snapshot, context)
+                .await;
+        }
         self.set_fx_insert_checked(target, control, value, expected, snapshot, context)
             .await
     }

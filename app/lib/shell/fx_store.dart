@@ -68,6 +68,23 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
               if (now != null) _setOn(now, !now.on);
               return null;
             },
+          )
+        else if (_effectSwitch(s) case final effect?)
+          ButtonTarget(
+            ButtonKind.effect,
+            '${s.slot}',
+            _buttonName(s),
+            place: 'FX ${s.slot}',
+            on: effect.on,
+            reason: effect.reason,
+            act: () async {
+              final now = _raw.where((o) => o.slot == s.slot).firstOrNull;
+              final effect = now == null ? null : _effectSwitch(now);
+              final on = effect?.on;
+              return effect == null || on == null
+                  ? limited(true)
+                  : effect.reason ?? await effect.set(!on);
+            },
           ),
       for (final s in _raw)
         if (_tapTargetOf(s) != null)
@@ -86,6 +103,128 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
             },
           ),
     ];
+  }
+
+  /// By slot: the switches that were on when an effect was taken out. A side
+  /// that was off before stays off when it comes back. With [partly] the mixer
+  /// has not confirmed all of them yet, so the ones it did belong to it too.
+  final Map<int, ({int session, String type, Set<String> ids, bool partly})>
+  _takenOut = {};
+
+  /// The inserts that hold the effect come first, because they leave the
+  /// strips as they are. Else it is the switch in the effect itself.
+  FxEffectSwitch? _effectSwitch(FxSlot slot) {
+    if (engine.fxStateControls) return null;
+    String? reason(bool ready, bool allowed) => ready
+        ? null
+        : allowed
+        ? 'Not possible now'
+        : 'Limited for you';
+    final insert = _insertOf(slot);
+    if (insert != null) {
+      return FxEffectSwitch(
+        on: insert.valueLabel == null ? null : insert.value == 1,
+        inserts: insert.description,
+        reason: reason(
+          destinationControlIsCurrent(insert),
+          app.accessFamilyAllowed(AccessFamily.fx) &&
+              insert.members.every(app.accessTargetAllowed),
+        ),
+        set: (on) {
+          final now = _insertOf(slot);
+          return now == null || !now.sameSetting(insert)
+              ? Future.value('FX slot changed. Reopen this control.')
+              : setDestinationControl(now, on ? 1 : 0);
+        },
+      );
+    }
+    final ids = _ownSwitches(slot);
+    if (ids.isEmpty) return null;
+    return FxEffectSwitch(
+      on: ids.any((id) => slot.params[id]! >= 0.5),
+      reason: reason(_ownSwitchesReady(slot, ids), _allowed(slot)),
+      set: (on) => _setOwnSwitches(slot, ids, on),
+    );
+  }
+
+  DestinationControlVm? _insertOf(FxSlot slot) => engine.destinationControls
+      .where((row) => row.surface == 'fx_insert' && row.target == slot.target)
+      .firstOrNull;
+
+  /// The parameters that switch the whole effect, once all are known.
+  List<String> _ownSwitches(FxSlot slot) {
+    final ids = _typeMetadata(slot.type)?['switches'];
+    if (ids is! List || !ids.every(slot.params.containsKey)) return const [];
+    return ids.whereType<String>().toList();
+  }
+
+  bool _ownSwitchesReady(FxSlot slot, List<String> ids) =>
+      engine.connected &&
+      !slot.kept &&
+      _allowed(slot) &&
+      !app.fxPresetBusy(slot.target) &&
+      (!slot.guarded ||
+          app.fxSlotEditable(slot) &&
+              ids.every((id) => slot.parameter(id) != null));
+
+  Future<String?> _setOwnSwitches(
+    FxSlot shown,
+    List<String> ids,
+    bool on,
+  ) async {
+    const changed = 'FX control changed or locked.';
+    final session = engine.session;
+    FxSlot? current() {
+      final slot = _raw.where((s) => s.slot == shown.slot).firstOrNull;
+      return !isDisposed &&
+              engine.session == session &&
+              slot != null &&
+              slot.type == shown.type &&
+              listEquals(_ownSwitches(slot), ids) &&
+              _ownSwitchesReady(slot, ids)
+          ? slot
+          : null;
+    }
+
+    final before = current();
+    if (before == null) return changed;
+    final wereOn = {
+      for (final id in ids)
+        if (before.params[id]! >= 0.5) id,
+    };
+    final last = _takenOut[shown.slot];
+    final taken = last?.session == session && last?.type == shown.type
+        ? last!
+        : null;
+    final back = on && wereOn.isEmpty && taken != null
+        ? taken.ids
+        : ids.toSet();
+    final whole = on ? back : {...wereOn, if (taken?.partly == true) ...taken!.ids};
+    void keep({required bool partly}) => _takenOut[shown.slot] = (
+      session: session,
+      type: shown.type,
+      ids: whole,
+      partly: partly,
+    );
+    if (whole.isNotEmpty) keep(partly: true);
+    for (final id in ids) {
+      final slot = current();
+      if (slot == null) return changed;
+      if (!back.contains(id) || (slot.params[id]! >= 0.5) == on) continue;
+      final value = on ? 1.0 : 0.0;
+      if (!slot.guarded) {
+        send(Cmds.fxParam(slot.slot, id, value));
+        continue;
+      }
+      final result = await app.writeFxParameter(slot.parameter(id)!, value);
+      if (result.error != null) return result.error;
+    }
+    if (on) {
+      _takenOut.remove(shown.slot);
+    } else if (whole.isNotEmpty) {
+      keep(partly: false);
+    }
+    return null;
   }
 
   String _buttonName(FxSlot slot) {
@@ -289,6 +428,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
                 tap: app.outputMeterFor(target),
           },
           mode: modes[s.controlTarget],
+          effect: _effectSwitch(s),
           presetTarget: _typeMetadata(s.type)?['number'] is int
               ? s.target
               : null,
@@ -525,11 +665,15 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
     final unknownIds =
         c.params.keys.where((id) => !definitions.containsKey(id)).toList()
           ..sort();
+    // One switch for the whole effect is above the settings already.
+    final own = _insertOf(c) == null ? _ownSwitches(c) : const <String>[];
+    final shownAbove = own.length == 1 ? own.single : null;
     final selectedBank = bank;
     final editable = !c.guarded || app.fxSlotEditable(c);
     final ids = [
       for (final id in definitions.keys)
         if (c.params.containsKey(id) &&
+            id != shownAbove &&
             (selectedBank == null ||
                 definitions[id]?['bank'] == null ||
                 definitions[id]?['bank'] == selectedBank))
@@ -588,6 +732,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
         enabled: !c.guarded || edit != null,
         edit: edit,
         label: definitions[id]?['label'] as String? ?? id,
+        nativeLabel: definitions[id]?['native_label'] as String?,
         entryTitle: hall != null && hall.unit.isNotEmpty
             ? '${definitions[id]?['label'] as String? ?? id} (${hall.unit})'
             : choices.isEmpty && valid && '${meta?['unit'] ?? ''}'.isNotEmpty
@@ -769,6 +914,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
     final c = _cur;
     if (c == null ||
         c.guarded ||
+        c.kept ||
         app.fxPresetBusy(c.target) ||
         !_globalAccessAllowed ||
         !engine.connected ||

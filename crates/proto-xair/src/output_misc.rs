@@ -45,6 +45,8 @@ pub(super) struct Cache {
     serial: u64,
     blocks: BTreeMap<String, Block>,
     matrix: Option<assignment::Matrix>,
+    /// The connection, and what the effect keys switched off on it.
+    taken: assignment::Taken,
 }
 type Shared = Arc<StdMutex<Cache>>;
 struct PendingGuard {
@@ -204,6 +206,7 @@ impl XAirDriver {
             serial: 0,
             blocks: BTreeMap::new(),
             matrix: guarded.then(assignment::Matrix::default),
+            taken: Default::default(),
         };
         let mut rx = session.subscribe_received_updates();
         let active = self.connection_generation.clone();
@@ -244,7 +247,7 @@ impl XAirDriver {
                 }
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
         self.refresh_output_misc(session, generation);
     }
 
@@ -263,7 +266,7 @@ impl XAirDriver {
         let active = self.connection_generation.clone();
         let guarded = self.known_model();
         let task = tokio::spawn(async move { hydrate(session, active, generation, guarded).await });
-        self.tasks.lock().unwrap().push(task);
+        self.keep_task(task);
     }
     pub(super) fn misc_controls(&self) -> Vec<DestinationControl> {
         let generation = self.connection_generation.load(Ordering::Acquire);

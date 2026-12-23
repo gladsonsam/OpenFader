@@ -11,10 +11,10 @@ enum AccessFamily {
   ),
   micPreamps('Mic preamps', 'Advertised routed input gain and 48V controls'),
   inputDsp(
-    'Input DSP',
+    'Input processing',
     'Input EQ, filters, gate and compressor edits and recalls',
   ),
-  masterDsp('Master DSP', 'Output processor controls and recalls'),
+  masterDsp('Output processing', 'Output processor controls and recalls'),
   channelMute(
     'Channel mute',
     'Input/return strip mute controls (send and master mutes remain independent)',
@@ -23,7 +23,7 @@ enum AccessFamily {
   pan('Pan', 'Strip pan and send pan'),
   channelId('Channel ID', 'Channel names, colors and icons'),
   fx(
-    'FX globals',
+    'Effects',
     'FX sends and global parameters; returns remain independent',
   );
 
@@ -53,6 +53,9 @@ abstract interface class AccessLimitsStore {
   bool get accessLocked;
   bool get accessHasPasscode;
   int get controlAccessEpoch;
+
+  /// Changes with the limits and their passcode only, not with the mixer.
+  int get accessRevision;
   Future<void> setAllAccessBlocked(bool blocked);
   Future<void> setAccessPasscode(String passcode, String confirmation);
   Future<void> lockAccess();

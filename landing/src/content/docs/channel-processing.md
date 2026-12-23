@@ -15,9 +15,9 @@ A page only appears if your mixer has that processing for this kind of channel. 
 
 - Tap a page name to switch to it.
 - Swipe left or right to go to the next or previous channel.
-- Swipe up or down from the top or bottom edge to go to the next or previous page.
+- Swipe up at the end of a page to go to the next page, or down at its start to go to the previous one.
 - Tap the value in the top bar to type an exact number for the control you last touched.
-- Tap **Mixer** in the top-left corner to go back.
+- Tap the OpenFader logo in the top-left corner to go back to the mixer.
 
 ## Input
 
@@ -29,11 +29,11 @@ A page only appears if your mixer has that processing for this kind of channel. 
 - **Keep level** changes the gain and moves the levels after it the other way, so the mixes stay as loud as they were. It asks you to check first.
 - **Delay** and **Insert** appear when your mixer has them.
 
-**Source** shows which input feeds the channel. Tap it to choose another one where the mixer allows it, or use [Routing](/docs/routing).
+**Source** shows which input feeds the channel. Tap **Input** to choose another one where the mixer allows it, or use [Routing](/docs/routing).
 
 ### Sends
 
-The right-hand column lists this channel's sends, one row per bus, matrix or effect, using the names from your mixer. Each row has a level slider and an **M** button to mute that send. Depending on the mixer, you can also set where the send is taken from, either **Pre-fader** / **Post-fader** or a list of tap points.
+**Sends** lists this channel's sends, one row per bus, matrix or effect, using the names from your mixer. Each row has a level slider and an **M** button to mute that send. Depending on the mixer, you can also set where the send is taken from, either **Pre-fader** / **Post-fader** or a list of tap points.
 
 ### Groups
 
@@ -45,7 +45,7 @@ On mixers with automix, **Automix** has a group of its own here.
 
 ![The Gate page](/screenshots/ipad-2026-11-07/channel-gate-framed.png)
 
-Tap the **Gate** header to turn the gate on. Set it with **Threshold**, **Range**, **Attack**, **Hold** and **Release**, or drag the handle on the graph. The **IN**, **GR** and **OUT** meters show what the gate is doing.
+Turn the gate on with the switch beside its name. Set it with **Threshold**, **Range**, **Attack**, **Hold** and **Release**, or drag the handle on the graph. The **IN**, **GR** and **OUT** meters show what the gate is doing.
 
 **Advanced** holds the key source and key filter, if your mixer has them.
 
@@ -53,24 +53,24 @@ Tap the **Gate** header to turn the gate on. Set it with **Threshold**, **Range*
 
 ![The Compressor page](/screenshots/ipad-2026-11-07/channel-compressor-framed.png)
 
-Tap the **Compressor** header to turn it on. Set it with **Threshold**, **Ratio**, **Attack**, **Gain** (make-up gain) and **Release**, or drag the handles on the graph. **Soft Knee** and **Hard Knee** set the knee. Some mixers offer a **Knee** list instead.
+Turn it on with the switch beside its name. Set it with **Threshold**, **Ratio**, **Attack**, **Gain** (make-up gain) and **Release**, or drag the handles on the graph. **Knee** sets how gradually it starts to work, if your mixer offers it.
 
 ## EQ
 
 ![The EQ page](/screenshots/ipad-2026-11-07/channel-processing-framed.png)
 
-Tap the **EQ** header to turn the EQ on.
+Turn the EQ on with the switch beside its name.
 
-- Drag a numbered point on the graph to change that band's frequency and gain, or use each band's **G** (gain), **F** (frequency) and **Q** (width) sliders.
-- **Shelf** and **Bell** set the band's shape. Some mixers offer more shapes in a **Shape** list.
-- **HPF** turns on the high-pass filter. **HPF frequency** sets where it cuts, and **Low cut slope** sets how steeply, if your mixer offers it.
-- **RTA** opens the **Analyzer** settings: **Range**, **Peak hold**, **Source**, and **Spectrum** or **Spectrograph** behind the curve.
+- Drag a numbered point on the graph to change that band's frequency and gain, or use the **Frequency**, **Gain** and **Width** sliders of the band.
+- The key beside the name of a band sets its shape, for example **Bell** or **Low shelf**. The shapes come from your mixer.
+- **Low cut** takes out the lowest sounds. **Frequency** sets where it cuts, and **Low cut slope** sets how steeply, if your mixer offers it.
+- The analyzer key at the top shows **Spectrum** or **Spectrograph** behind the curve, or turns it **Off**. It also has **Source** and **Settings**, where your mixer offers them.
 
 The number of bands comes from your mixer. Most input channels have four.
 
 ## Presets
 
-Every page has a **Presets** button. Presets are saved on this device, not on the mixer.
+**Gate**, **Comp** and **EQ** have a key with a folder at the top for presets. Presets are saved on this device, not on the mixer.
 
 - **Save current** saves the page's current settings.
 - **Recall** loads a preset. It does not change whether the processor is on or off.
@@ -78,12 +78,13 @@ Every page has a **Presets** button. Presets are saved on this device, not on th
 
 ## Name, color and icon
 
-Tap the channel name in the top bar, or tap the name on a mixer strip.
+Tap the name on a mixer strip.
 
-- Type a new name and tap **Rename**.
-- **Color** and **Icon** offer what your mixer supports. Pick one and tap **Apply**.
+- Type a new name and tap the check mark.
+- **Color** and **Icon** change as soon as you pick one. The colors come from your mixer.
+- **Quick Assign** puts the channel in groups, where your mixer has them.
 - **Lock mute** keeps the **Mute** key from being tapped by accident.
-- **More** holds the stereo link, **Presets** for the whole channel, and **Copy processing** and **Paste processing**.
+- **More** has the stereo link, **Presets**, **Copy processing** and **Paste processing**.
 
 If the mixer refuses a change, the reason appears in the dialog.
 
@@ -95,14 +96,13 @@ The pages move to tabs along the bottom, and the channel's fader stays on the ri
 
 ## Output processing
 
-Tap the processing preview on the main strip to open **Output processing**. Pick an output from the **Output** list, then choose **PEQ**, **Graphic EQ**, **Comp**, **Delay** or **Output**. Only the ones your mixer has for that output are shown.
+Tap the processing preview on the main strip to open **Output processing**. Pick an output from the **Output** list, then choose **EQ**, **Parametric**, **Graphic EQ**, **Comp**, **Delay** or **Output**. Only the ones your mixer has for that output are shown. Where an output has more than one kind of EQ, **EQ type** chooses it. On some mixers the main strip opens the same pages as a channel.
 
-On a **Graphic EQ**, **Draw** lets you sketch a curve and **Flat draft** sets every band of the sketch to zero. The mixer changes when you tap **Apply**.
+On a **Graphic EQ**, **Draw** opens a sketch of the curve. **Flat draft** sets every band of the sketch to zero. The mixer changes when you tap **Apply**.
 
 ## What the messages mean
 
 | You see | It means |
 | --- | --- |
-| **Gain unavailable for this source** | The mixer has no gain range for the current input. |
 | **Not available now** | The mixer has not sent this value yet, or an access limit is on. See [Settings](/docs/settings#access-limits). |
 | **(unconfirmed)** | The mixer did not report the change back. |

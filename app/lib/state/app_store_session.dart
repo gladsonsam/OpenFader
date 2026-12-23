@@ -49,6 +49,7 @@ mixin _AppStoreSession on _AppStoreContext {
     _interruptGain();
     _ownedSolo = null;
     _ownedManualSolos.clear();
+    _soloWanted.clear();
     _interruptScopedSends();
     _interruptRouteStep();
     _interruptInputLink();
@@ -85,7 +86,10 @@ mixin _AppStoreSession on _AppStoreContext {
   void setOnline(bool v) {
     if (!v) _stopPresetRecalls('Connection changed or lost. Reopen presets.');
     if (_online == v) return;
-    if (!v) _interruptMixDraft();
+    if (!v) {
+      _interruptMixDraft();
+      _clearUndo();
+    }
     _online = v;
 
     _invalidateDerived(); // groups renders an offline placeholder
@@ -146,6 +150,7 @@ mixin _AppStoreSession on _AppStoreContext {
   @override
   void _send(String json) {
     unawaited(_command(_clientId, json).then((_) {}, onError: (e) {
+      unawaited(_loseHost());
       _noteTransportError(e);
     }));
   }
@@ -163,6 +168,10 @@ mixin _AppStoreSession on _AppStoreContext {
     }
   }
 
+  /// Sends what still waits for its turn. A timer that sleeps with the device
+  /// would send it when the app shows again, over what was set meanwhile.
+  void sendWaitingEdits() => _coalescer.flushAll();
+
   // Raw Cmd JSON write for commands with no dedicated store method.
 
   void sendRaw(String json) {
@@ -179,6 +188,7 @@ mixin _AppStoreSession on _AppStoreContext {
     _interruptGain();
     _ownedSolo = null;
     _ownedManualSolos.clear();
+    _soloWanted.clear();
     _interruptScopedSends();
     _interruptRouteStep();
     _interruptInputLink();
@@ -198,6 +208,7 @@ mixin _AppStoreSession on _AppStoreContext {
     _invalidatePresetOperations('Connection changed or lost. Reopen presets.');
     _interruptAssignmentEdit('Connection changed or lost. Reopen Quick Assign.');
     _interruptSetting('The mixer changed');
+    _clearUndo();
     _failNameEdits('Connection changed or lost. Reopen the name editor.');
     _coalescer.clear();
     _maps.confirmed.clear();

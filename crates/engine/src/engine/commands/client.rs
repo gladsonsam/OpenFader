@@ -297,6 +297,7 @@ impl Engine {
                     // It missed what is only sent when it changes.
                     if !v && before == Some(true) {
                         self.meters_wanted.fetch_add(1, Ordering::Relaxed);
+                        self.notice_sleep();
                     }
                 }
                 if let Some(v) = binary_outputs {
