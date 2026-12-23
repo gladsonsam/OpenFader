@@ -355,7 +355,7 @@ impl Engine {
                 | Cmd::ConsoleControls { .. }
                 | Cmd::SceneFile { .. }
         ))
-        .then(|| WriteGuard::new(&self.writes_in_flight));
+        .then(|| WriteGuard::new(&self.writes_in_flight, &self.writes_begun));
         // Opportunistic expiry: release stale holds before any check so a
         // just-expired strip reads as unlocked, and broadcast when the
         // sweep actually removed something.
@@ -458,7 +458,7 @@ impl Engine {
             Cmd::MixDraft(request) => {
                 if matches!(request.operation.as_str(), "apply" | "cancel") {
                     let _guard = (request.operation == "apply")
-                        .then(|| WriteGuard::new(&self.writes_in_flight));
+                        .then(|| WriteGuard::new(&self.writes_in_flight, &self.writes_begun));
                     self.apply_mix_draft(request, writer, policy_revision).await;
                     return Ok(None);
                 }

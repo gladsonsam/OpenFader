@@ -62,7 +62,9 @@ impl Engine {
                 None => break,
             }
         }
-        if batch.len() < n {
+        // Everything that was not asked for is read again elsewhere.
+        let rechecked = self.drv(&driver).reports_can_get_lost();
+        if batch.len() < n && !rechecked {
             // Lanes with guaranteed background progress: the background
             // keeps one slot every max(2, n) ticks; the visible one-shot
             // boost takes the next share, the perpetual essentials lane the
@@ -81,7 +83,7 @@ impl Engine {
             batch.extend(vis);
             batch.extend(self.pop_core_batch(&driver, rest));
         }
-        if batch.len() < n {
+        if batch.len() < n && !rechecked {
             let list = self.static_poll_list(&driver);
             if !list.is_empty() {
                 let dropped = self.param_dropped.read().unwrap();
@@ -99,6 +101,9 @@ impl Engine {
             }
         }
         if batch.is_empty() {
+            if rechecked {
+                self.poll_fx().await;
+            }
             return;
         }
         let t0 = Instant::now();
@@ -115,6 +120,10 @@ impl Engine {
             (prev * 3 + dt_us) / 4
         };
         self.rtt_ema_us.store(ema, Ordering::Relaxed);
+        self.poll_fx().await;
+    }
+
+    async fn poll_fx(&self) {
         if self
             .fx_tick
             .fetch_add(1, Ordering::Relaxed)

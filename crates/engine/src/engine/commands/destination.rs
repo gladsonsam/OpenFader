@@ -168,7 +168,7 @@ impl Engine {
         let Some(row) = self.active_drv().owned_key_listen(writer, epoch).await else {
             return;
         };
-        let _write = WriteGuard::new(&self.writes_in_flight);
+        let _write = WriteGuard::new(&self.writes_in_flight, &self.writes_begun);
         if let Err(error) = self
             .write_key_listen(&row, 0.0, writer, epoch, policy_revision)
             .await
