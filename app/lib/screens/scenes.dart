@@ -889,16 +889,18 @@ class _ProtectedStripsState extends State<_ProtectedStrips> {
   @override
   Widget build(BuildContext context) => ConsoleDialog(
       title: 'Not changed by a recall',
-      content: ConsoleSections(children: [
-        for (final strip in _rows)
-          ConsoleCheckRow(
-              label: strip.label,
-              checked: _chosen.contains(strip.keys.first),
-              onTap: () => setState(() =>
-                  _chosen.contains(strip.keys.first)
-                      ? _chosen.removeAll(strip.keys)
-                      : _chosen.addAll(strip.keys))),
-      ]),
+      content: SizedBox(
+          width: AppDesign.dialogMaxWidth,
+          child: ConsoleSections(children: [
+            for (final strip in _rows)
+              ConsoleCheckRow(
+                  label: strip.label,
+                  checked: _chosen.contains(strip.keys.first),
+                  onTap: () => setState(() =>
+                      _chosen.contains(strip.keys.first)
+                          ? _chosen.removeAll(strip.keys)
+                          : _chosen.addAll(strip.keys))),
+          ])),
       actions: consoleDialogActions(context,
           confirmLabel: 'Save',
           onConfirm: () => Navigator.pop(context, {
