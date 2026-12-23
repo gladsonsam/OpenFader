@@ -222,26 +222,19 @@ class _LayoutFileSection extends StatelessWidget {
             () => _startFrom(context, anchor),
           ),
         ),
-        layout(
-          'Go back to previous layout',
-          layouts.hasPrevious ? null : 'No earlier layout yet',
-          () async {
+        if (layouts.hasPrevious)
+          layout('Go back to previous layout', null, () async {
             await layouts.goBack();
             toast('Previous layout is back');
-          },
-        ),
-        Builder(
-          builder: (anchor) => layout(
-            'Earlier layouts',
-            blocked ??
-                (backups.isNotEmpty
-                    ? null
-                    : store.prefs.autoBackup
-                    ? 'Kept before each change. None yet'
-                    : 'Automatic backups are off'),
-            () => _earlier(context, anchor, backups),
+          }),
+        if (backups.isNotEmpty)
+          Builder(
+            builder: (anchor) => layout(
+              'Earlier layouts',
+              blocked,
+              () => _earlier(context, anchor, backups),
+            ),
           ),
-        ),
       ],
     );
   }

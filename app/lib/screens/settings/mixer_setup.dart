@@ -227,6 +227,37 @@ class _MixerSetupDetail extends StatelessWidget {
               .where((a) => a.id == 'bus_link' && a.unavailable == null)
               .firstOrNull
         : null;
+    if (control.value != null && (binary || review != null)) {
+      final reason = enabled ? null : 'Check mixer access and connection.';
+      return _PrefRow(
+        label: label.isEmpty
+            ? raw
+            : label[0].toUpperCase() + label.substring(1),
+        trailing: Semantics(
+          hint: reason,
+          child: ConsoleReasonTap(
+            reason: reason,
+            child: ConsoleSwitch(
+              label: '$title, $label',
+              value: binary ? value == 'On' : control.value == 1,
+              onChanged: !enabled
+                  ? null
+                  : review != null
+                  ? (_) => showSetupAction(
+                      context,
+                      store.setup,
+                      review,
+                      values: {
+                        'pair': control.id,
+                        'linked': '${control.value != 1}',
+                      },
+                    )
+                  : (on) => _switch(context, control, '$title, $label', on),
+            ),
+          ),
+        ),
+      );
+    }
     final menu =
         control.surface == 'global' && !binary && control.choices.isNotEmpty;
     return LayoutBuilder(
@@ -246,23 +277,12 @@ class _MixerSetupDetail extends StatelessWidget {
             child: ConsoleKey(
               label: value,
               semanticLabel: '$title, $label, $value',
-              on: binary && value == 'On',
               trailing: menu ? const Icon(Icons.expand_more) : null,
               unavailableReason: 'Check mixer access and connection.',
               onPressed: !enabled
                   ? null
                   : menu
                   ? () => _choose(anchor, control)
-                  : review != null
-                  ? () => showSetupAction(
-                      context,
-                      store.setup,
-                      review,
-                      values: {
-                        'pair': control.id,
-                        'linked': '${control.value != 1}',
-                      },
-                    )
                   : () => showConsoleDialog<void>(
                       context,
                       builder: (_) => DestinationControlEditor(
@@ -278,6 +298,29 @@ class _MixerSetupDetail extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// These change the whole mixer, so they ask first. The switch moves when
+  /// the mixer has the new value.
+  Future<void> _switch(
+    BuildContext context,
+    DestinationControlVm control,
+    String name,
+    bool on,
+  ) async {
+    final epoch = store.controlAccessEpoch;
+    final target = control.choices.firstWhere(
+      (choice) => choice.label == (on ? 'On' : 'Off'),
+    );
+    final confirmed = await showConsoleConfirmation(
+      context,
+      title: name,
+      message: control.description,
+      confirmLabel: on ? 'Turn on' : 'Turn off',
+    );
+    if (confirmed && context.mounted) {
+      await _apply(context, control, target.value, epoch);
+    }
   }
 
   Future<void> _choose(
