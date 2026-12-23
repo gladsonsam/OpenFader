@@ -588,6 +588,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
         enabled: !c.guarded || edit != null,
         edit: edit,
         label: definitions[id]?['label'] as String? ?? id,
+        nativeLabel: definitions[id]?['native_label'] as String?,
         entryTitle: hall != null && hall.unit.isNotEmpty
             ? '${definitions[id]?['label'] as String? ?? id} (${hall.unit})'
             : choices.isEmpty && valid && '${meta?['unit'] ?? ''}'.isNotEmpty

@@ -765,7 +765,7 @@ async fn fx_caps_state_and_commands() {
         .collect();
     assert_eq!(
         plabels,
-        vec!["Decay", "Pre-delay", "Size", "Hi Damp", "Mix"]
+        vec!["Decay", "Pre-delay", "Size", "High damping", "Mix"]
     );
     for key in ["id", "label", "unit", "min", "max", "default", "scale"] {
         assert!(params[0].get(key).is_some(), "fx param row carries {key}");

@@ -7,6 +7,7 @@
 pub mod catalogue;
 mod units;
 pub mod wire;
+pub mod words;
 
 use crate::X32Driver;
 use anyhow::ensure;

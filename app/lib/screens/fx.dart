@@ -30,6 +30,9 @@ const _widestValueColumn = 300.0;
 class FxKnobVm {
   final String id;
   final String label;
+
+  /// What the mixer calls it on its own screen, where that is not [label].
+  final String? nativeLabel;
   final String? entryTitle;
   final double min;
   final double max;
@@ -53,6 +56,7 @@ class FxKnobVm {
   const FxKnobVm({
     required this.id,
     required this.label,
+    this.nativeLabel,
     this.entryTitle,
     required this.min,
     required this.max,
@@ -1329,7 +1333,9 @@ class _LegacyFxDetail extends StatelessWidget {
                     for (final knob in knobs)
                       (
                         knob.label,
-                        knob.choices.isNotEmpty
+                        _MixerName(
+                          name: knob.nativeLabel,
+                          child: knob.choices.isNotEmpty
                             ? _FxPick(
                                 label: knob.label,
                                 text: knob.text,
@@ -1341,6 +1347,7 @@ class _LegacyFxDetail extends StatelessWidget {
                                     : null,
                               )
                             : _parameter(context, knob),
+                        ),
                       ),
                   ],
                 ),
@@ -1396,6 +1403,29 @@ class _FxGroups extends StatelessWidget {
   );
 }
 
+/// Tells the mixer's own name of a value, which its manual uses. A long press
+/// does not show it, as that is how a drag may begin.
+class _MixerName extends StatelessWidget {
+  final String? name;
+  final Widget child;
+  const _MixerName({required this.name, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final name = this.name;
+    if (name == null) return child;
+    return Semantics(
+      hint: 'On the mixer: $name',
+      child: Tooltip(
+        message: 'On the mixer: $name',
+        excludeFromSemantics: true,
+        triggerMode: TooltipTriggerMode.manual,
+        child: child,
+      ),
+    );
+  }
+}
+
 /// Value rows in as many columns as leave each its whole name.
 class _FxValues extends StatelessWidget {
   final List<(String name, Widget row)> children;
@@ -1422,12 +1452,20 @@ class _FxValues extends StatelessWidget {
         widest = math.max(widest, painter.width);
       }
       painter.dispose();
-      final least = math.max(
-        _valueColumnWidth,
-        // Beside the name stands a value like "1.25 kHz".
-        widest + AppDesign.spaceSm + scaler.scale(AppDesign.touchTarget * 1.5),
+      int fitting(double name) {
+        final least = math.max(
+          _valueColumnWidth,
+          // Beside the name stands a value like "1.25 kHz".
+          name + AppDesign.spaceSm + scaler.scale(AppDesign.touchTarget * 1.5),
+        );
+        return ((box.maxWidth + gap) / (least + gap)).floor();
+      }
+
+      // Two columns are worth a long name that is a little smaller.
+      final fit = math.max(
+        fitting(widest),
+        math.min(2, fitting(widest * ConsoleShrink.least)),
       );
-      final fit = ((box.maxWidth + gap) / (least + gap)).floor();
       final calm = (box.maxWidth / _widestValueColumn).round();
       final columns = math.max(1, math.min(fit, math.max(2, calm)));
       final height = ConsoleSlider.rowHeight(context);
@@ -1468,25 +1506,34 @@ class _FxPick extends StatelessWidget {
     label: text,
     semanticLabel: '$label, $text',
     horizontalPadding: AppDesign.spaceSm,
-    glyph: Row(
-      spacing: AppDesign.spaceSm,
-      children: [
-        Expanded(
-          child: ConsoleText(
-            label,
-            role: ConsoleTextRole.body,
-            tone: ConsoleTextTone.muted,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+    glyph: LayoutBuilder(
+      builder: (context, box) => Row(
+        spacing: AppDesign.spaceSm,
+        children: [
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: ConsoleShrink(
+                child: ConsoleText(
+                  label,
+                  role: ConsoleTextRole.body,
+                  tone: ConsoleTextTone.muted,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
           ),
-        ),
-        Flexible(
-          child: ConsoleShrink(
-            child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
+          // A short value leaves its room to the name.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: box.maxWidth / 2),
+            child: ConsoleShrink(
+              child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
           ),
-        ),
-        const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
-      ],
+          const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
+        ],
+      ),
     ),
     onPressed: onTap,
   );

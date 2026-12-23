@@ -16,6 +16,7 @@ mod enhancement;
 mod reverb;
 mod tap;
 mod wire;
+mod words;
 
 pub(crate) use catalogue::fx_link_offset;
 pub use catalogue::{
@@ -32,6 +33,7 @@ use enhancement::*;
 use reverb::*;
 pub use tap::*;
 pub use wire::*;
+pub use words::{fx_choice_words, fx_param_words};
 
 #[cfg(test)]
 mod tests;

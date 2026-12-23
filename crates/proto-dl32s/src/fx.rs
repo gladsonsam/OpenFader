@@ -133,7 +133,7 @@ impl FxState {
                 {
                     debug_assert_eq!(legacy.algorithm_address, bank[0]);
                     row.target_name = Some(legacy.algorithm_name.to_string());
-                    row.label = legacy.label.to_string();
+                    row.label = dl32s::full_name(legacy.label);
                     row.range = Some(legacy.range());
                 }
                 row.preset = true;
