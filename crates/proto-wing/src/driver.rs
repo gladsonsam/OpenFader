@@ -120,6 +120,15 @@ impl MixerDriver for WingDriver {
     fn strip_count(&self) -> usize {
         STRIPS
     }
+    fn poll_spectrum(&self) -> Vec<openfader_core::AudioSpectrum> {
+        self.rta_frames()
+    }
+    async fn set_spectrum_target(&self, owner: &str, strip: Option<StripId>) -> anyhow::Result<()> {
+        let follow = openfader_core::rta::SpectrumAction::Follow;
+        self.select_spectrum(owner, strip, follow, Box::new(|| true))
+            .await
+            .map(drop)
+    }
     fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
         let mut rows = self.key_listen_controls();
         rows.extend(self.shared.controls());

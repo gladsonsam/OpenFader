@@ -429,6 +429,8 @@ class Dl32sProviderPolicy extends MixerProviderPolicy {
 class WingProviderPolicy extends MixerProviderPolicy {
   const WingProviderPolicy();
   @override
+  bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => true;
+  @override
   String? get emptyFxType => 'NONE';
   @override
   bool get masterChannelProcessing => true;

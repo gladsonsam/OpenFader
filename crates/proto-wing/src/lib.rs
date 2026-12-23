@@ -24,6 +24,7 @@ pub mod outputs;
 mod presentation;
 mod processors;
 mod routing;
+mod rta;
 mod section_read;
 pub mod sends;
 mod shared;
@@ -59,6 +60,8 @@ pub struct WingDriver {
     key_listen: key_listen::KeyListen,
     shared: Arc<openfader_core::shared_controls::SharedControls>,
     shared_defs: shared::Definitions,
+    rta: Mutex<Option<rta::RtaStream>>,
+    rta_loan: rta::SharedLoan,
     /// Held alone by a change that other strips depend on, and shared by the
     /// plain settings, which only exclude others on the same strip.
     writes: tokio::sync::RwLock<()>,
@@ -85,6 +88,8 @@ impl WingDriver {
             key_listen: Default::default(),
             shared: Default::default(),
             shared_defs: Default::default(),
+            rta: Mutex::new(None),
+            rta_loan: Default::default(),
             writes: tokio::sync::RwLock::new(()),
             strip_writes: (0..mapping::STRIPS).map(|_| Default::default()).collect(),
             updates: broadcast::channel(2048).0,
