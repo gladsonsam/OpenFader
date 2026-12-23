@@ -160,7 +160,8 @@ impl X32Driver {
         let mut source_updates = session.subscribe_updates();
         let tx = self.updates.clone();
         let last_control = self.last_control.clone();
-        let pair_links = Arc::new(crate::link::ReportedLinks::default());
+        let (link_renew_tx, link_renew_rx) = tokio::sync::mpsc::unbounded_channel();
+        let pair_links = Arc::new(crate::link::ReportedLinks::new(link_renew_tx));
         let reported_links = pair_links.clone();
         // Session-scoped route hydration: pin one session Arc and its
         // route generation across every read. The maintenance worker owns
@@ -216,6 +217,10 @@ impl X32Driver {
                     },
                 };
                 if unsolicited {
+                    // The console loaded a scene, snippet or cue.
+                    if msg.addr.starts_with("/-show/") || msg.addr.starts_with("/-action/") {
+                        reported_links.unsettle();
+                    }
                     let _ = crate::input_processors::observe(route_generation, &msg);
                     let source_changed = msg.addr.starts_with("/-ha/")
                         || msg.addr.ends_with("/config/source")
@@ -265,12 +270,17 @@ impl X32Driver {
             session: session.clone(),
             info,
             facts,
-            pair_links,
+            pair_links: pair_links.clone(),
             updates,
             route_refresh: route_dirty_tx,
             solo_refresh: solo_dirty_tx,
             meter_tasks: Vec::new(),
             route_tasks: vec![
+                tokio::spawn(crate::link::renew_links(
+                    session.clone(),
+                    pair_links,
+                    link_renew_rx,
+                )),
                 tokio::spawn(crate::routing::route_maintenance_task(
                     session.clone(),
                     route_generation,

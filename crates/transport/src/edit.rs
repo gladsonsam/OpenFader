@@ -63,6 +63,14 @@ impl Silence {
         waiting.map_or(Duration::ZERO, |at| at.elapsed())
     }
 
+    /// Whether the mixer was heard all the time since then, so that nothing it
+    /// reported can have been missed in a gap.
+    pub fn unbroken_since(&self, at: Instant) -> bool {
+        let gaps = self.0.lock().unwrap();
+        gaps.heard.is_some_and(|heard| heard.elapsed() < PAUSE)
+            && gaps.pause.is_none_or(|(from, _)| from < at)
+    }
+
     /// Ends when no packet came for the limit after a request.
     pub(crate) async fn lasted(&self, limit: Duration) {
         loop {
