@@ -45,6 +45,9 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
   String? _error;
   bool _details = false;
 
+  /// Whether a try has failed. The details can tell why.
+  bool _failed = false;
+
   @override
   void dispose() {
     _name.dispose();
@@ -67,6 +70,7 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
       if (!mounted) return;
       setState(() {
         _joining = false;
+        _failed = true;
         _refused = error is StateError;
         _error = error is StateError
             ? error.message
@@ -153,28 +157,29 @@ class _JoinDialogState<T extends Object> extends State<_JoinDialog<T>> {
                     tone: p.onErrorContainer,
                   ),
                 ),
-              ConsoleSections(
-                children: [
-                  ConsoleKey(
-                    label: 'Technical details',
-                    semanticLabel: _details
-                        ? 'Hide technical details'
-                        : 'Show technical details',
-                    icon: Icons.info_outline,
-                    section: true,
-                    width: double.infinity,
-                    trailing: ConsoleEndIcon(
-                      _details ? Icons.expand_less : Icons.expand_more,
+              if (_failed)
+                ConsoleSections(
+                  children: [
+                    ConsoleKey(
+                      label: 'Technical details',
+                      semanticLabel: _details
+                          ? 'Hide technical details'
+                          : 'Show technical details',
+                      icon: Icons.info_outline,
+                      section: true,
+                      width: double.infinity,
+                      trailing: ConsoleEndIcon(
+                        _details ? Icons.expand_less : Icons.expand_more,
+                      ),
+                      onPressed: () => setState(() => _details = !_details),
                     ),
-                    onPressed: () => setState(() => _details = !_details),
-                  ),
-                  if (_details)
-                    Padding(
-                      padding: AppDesign.controlPadding,
-                      child: line(Icons.lan_outlined, link.hosts.join(', ')),
-                    ),
-                ],
-              ),
+                    if (_details)
+                      Padding(
+                        padding: AppDesign.controlPadding,
+                        child: line(Icons.lan_outlined, link.hosts.join(', ')),
+                      ),
+                  ],
+                ),
             ],
           ),
         ),
