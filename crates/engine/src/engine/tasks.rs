@@ -243,6 +243,7 @@ impl Engine {
                         last_gr_sample = None;
                         continue;
                     }
+                    drv.rest_meters(engine.all_quiet());
                     let stamps = drv.telemetry_timestamps();
                     let level_updated =
                         stamps.is_none_or(|(at, _)| at.is_some() && at != last_level_sample);

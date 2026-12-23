@@ -52,6 +52,10 @@ pub trait DynDriver: Send + Sync {
     }
     /// Refuse every write of this session until the mixer is confirmed.
     fn hold_writes(&self, _hold: bool) {}
+    /// Nobody looks at the meters now, or somebody does again. A provider that
+    /// has to renew its meter streams lets them end meanwhile, unless they are
+    /// how it notices that the mixer is gone. Called again and again.
+    fn rest_meters(&self, _rest: bool) {}
     /// How long the mixer has left a request without any answer. Zero while
     /// packets come in, or when the provider cannot tell.
     fn silent_for(&self) -> std::time::Duration {

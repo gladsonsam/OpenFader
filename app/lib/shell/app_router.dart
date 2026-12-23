@@ -1016,9 +1016,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   /// Nobody sees the meters then, so none are sent and the loop only keeps up
   /// with the mixer. Pages are right when they show again, without a reload.
-  /// A window on a computer goes on: its controllers and recorder need it.
+  /// A window on a computer goes on: its controllers and recorder need it. So
+  /// does a recorder that is open or in use.
   void _rest(bool resting) {
     if (_resting == resting ||
+        resting && _recorderUsed ||
         widget.desktop != null ||
         defaultTargetPlatform != TargetPlatform.android &&
             defaultTargetPlatform != TargetPlatform.iOS) {
@@ -1030,6 +1032,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _restartLoop();
     if (!resting) unawaited(_tick());
   }
+
+  bool get _recorderUsed =>
+      !_showStart && _tab == AppTab.recorder ||
+      const {'recording', 'playing'}.contains(_recorder.state['transport']);
 
   bool _toldQuiet = false;
 
