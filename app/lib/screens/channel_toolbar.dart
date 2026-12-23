@@ -65,6 +65,15 @@ class ChannelToolbar extends StatelessWidget {
         final palette = ConsolePalette.of(context);
         final labelStyle =
             AppDesign.type(compact ? 12 : 14, color: palette.mutedText);
+        // On a phone a small line over a name, as in the bar of the mixer.
+        final (overStyle, captionStyle) = compact
+            ? (
+                AppDesign.type(AppDesign.minorText, color: palette.mutedText)
+                    .copyWith(height: 1),
+                AppDesign.type(AppDesign.body,
+                    color: palette.text, weight: palette.weight(FontWeight.w600)),
+              )
+            : (labelStyle, labelStyle);
         final target = store.captureNameTarget();
         final identity = store.stripKey == 'main'
             ? 'Main LR'
@@ -131,17 +140,18 @@ class ChannelToolbar extends StatelessWidget {
                                               MainAxisAlignment.center,
                                           crossAxisAlignment:
                                               CrossAxisAlignment.start,
+                                          spacing: compact ? AppDesign.spaceXs / 2 : 0,
                                           children: [
                                             Text(
                                                 heading,
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
-                                                style: labelStyle),
+                                                style: overStyle),
                                             Text(
                                                 caption,
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
-                                                style: labelStyle),
+                                                style: captionStyle),
                                           ]))))))),
               Align(
                   alignment: compact ? Alignment.centerRight : Alignment.center,
@@ -361,7 +371,7 @@ class _FocusedValueState extends State<_FocusedValue> {
         keyboardType:
             const TextInputType.numberWithOptions(signed: true, decimal: true),
         textInputAction: TextInputAction.done,
-        textAlign: TextAlign.center,
+        textAlign: widget.compact ? TextAlign.end : TextAlign.center,
         style: style,
         decoration: InputDecoration(
           isDense: true,
@@ -392,11 +402,15 @@ class _FocusedValueState extends State<_FocusedValue> {
         onTap: enabled ? _start : null,
         child: SizedBox(
             height: AppDesign.touchTarget,
-            child: Center(
-                child: Text(text,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: style))),
+            child: Align(
+                alignment: widget.compact
+                    ? Alignment.centerRight
+                    : Alignment.center,
+                // Smaller rather than cut.
+                child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(text,
+                        maxLines: 1, style: style.copyWith(height: 1))))),
       ),
     );
   }
