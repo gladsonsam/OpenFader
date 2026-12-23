@@ -31,6 +31,8 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn prio_always_armed(&self) -> bool { true }
     fn mutation_state_from_observations(&self) -> bool { true }
     fn poll_bg_share(&self, _inflight: usize, _tick: u64, remaining: usize) -> usize { remaining.min(1) }
+    fn change_parts(&self) -> usize { Self::change_parts(self) }
+    async fn changed_settings(&self, part: usize) -> anyhow::Result<Vec<(StripId, Option<&'static str>)>> { Self::changed_settings(self, part).await }
     fn essentials_extra_ids(&self, _kind: StripKind) -> &'static [&'static str] { &["solo"] }
     fn static_extra_rows(&self, _topo: &[StripFamily]) -> Vec<(u16, &'static str)> { (0..8).map(|n| (n, "_mute_group")).collect() }
 

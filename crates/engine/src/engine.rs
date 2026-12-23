@@ -37,6 +37,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 mod broadcast;
 mod cache;
 mod capabilities;
+mod changes;
 mod clients;
 mod conditional_controls;
 mod commands;

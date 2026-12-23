@@ -576,6 +576,15 @@ impl Engine {
                 if !self.replay_initial_params(generation, start) {
                     return false;
                 }
+                // Later looks compare with these. A change during the load
+                // shows then, because its first look came before the values.
+                running.push(
+                    async {
+                        self.look_at_everything(drv.as_ref()).await;
+                        LoadStep::Masters
+                    }
+                    .boxed(),
+                );
                 let driver = driver.as_str();
                 let deadline = now + MASTERS_LIMIT;
                 running.push(

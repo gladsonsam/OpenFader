@@ -134,18 +134,21 @@ impl Engine {
             let (driver, read) = (driver.clone(), state.all[at].clone());
             state
                 .running
-                .spawn(async move { engine.recheck(&driver, generation, read).await });
+                .spawn(async move {
+                    engine.recheck(&driver, generation, read).await;
+                });
         }
     }
 
-    async fn recheck(&self, driver: &str, generation: u64, read: LoadRead) {
+    /// Read again and take over what differs. False when no reply came.
+    pub(super) async fn recheck(&self, driver: &str, generation: u64, read: LoadRead) -> bool {
         let begun = self.writes_begun.load(Ordering::SeqCst);
         let writing = self.writes_in_flight.load(Ordering::SeqCst) != 0;
         let LoadStep::Read(read, started, result) = self.load_read(driver, read).await else {
-            return;
+            return true;
         };
         if self.connection_gen.load(Ordering::Acquire) != generation {
-            return;
+            return true;
         }
         let values = match result {
             Ok(values) => values,
@@ -153,7 +156,7 @@ impl Engine {
                 if let [(ch, id)] = *read.leaves {
                     self.note_read_error(driver, ch, id, &error);
                 }
-                return;
+                return !is_timeout_error(&error);
             }
         };
         let written = writing || self.writes_begun.load(Ordering::SeqCst) != begun;
@@ -170,6 +173,7 @@ impl Engine {
             }
             self.apply_received(ch, id, &value, Instant::now(), Some(started));
         }
+        true
     }
 
     fn shows(&self, ch: u16, id: &str, value: &ParamValue) -> bool {

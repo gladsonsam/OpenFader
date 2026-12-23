@@ -191,6 +191,17 @@ pub trait DynDriver: Send + Sync {
     fn reports_can_get_lost(&self) -> bool {
         false
     }
+    /// Parts of the mixer that [`changed_settings`](Self::changed_settings)
+    /// can look at, for a mixer that is polled. Zero when it has no such read.
+    fn change_parts(&self) -> usize {
+        0
+    }
+    /// Look at one part with a single read and name what changed since the
+    /// last look, for the engine to read again. `None` means every setting of
+    /// that strip.
+    async fn changed_settings(&self, part: usize) -> anyhow::Result<Vec<(StripId, Option<&'static str>)>> {
+        anyhow::bail!("part {part} has no change report")
+    }
     /// Max concurrent poller queries for one tick.
     fn poll_inflight(&self) -> usize {
         // Rig-measured 2026-10-19 (XR18, routed LAN): 48 sequential
