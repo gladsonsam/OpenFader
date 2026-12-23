@@ -1016,6 +1016,8 @@ mixin _AppStoreAccess on _AppStoreContext {
   }
 
   @override
+  int get accessRevision => PrefsService.instance.accessRevision;
+  @override
   bool get accessLocked => PrefsService.instance.accessPolicy.locked;
   @override
   bool get accessHasPasscode => PrefsService.instance.accessPolicy.hasPasscode;
