@@ -112,7 +112,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   static Uri parseAddress(String address) {
     var input = address.trim();
     if (input.isEmpty || RegExp(r'\s').hasMatch(input)) {
-      throw const FormatException('Enter a server IP address or hostname.');
+      throw const FormatException('Enter an IP address or hostname.');
     }
     final numeric = InternetAddress.tryParse(input);
     if (numeric?.type == InternetAddressType.IPv6) input = '[$input]';
@@ -166,13 +166,13 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
     final cert = socket.peerCertificate;
     socket.destroy();
     if (cert == null) {
-      throw const HandshakeException('Server has no TLS certificate');
+      throw const HandshakeException('The computer has no TLS certificate');
     }
     final fingerprint = sha256.convert(cert.der).toString();
     final challenge = await _request(endpoint, fingerprint, '/connect');
     if (challenge['password_required'] is! bool ||
         challenge['fingerprint'] != fingerprint) {
-      throw const FormatException('Invalid server connection response');
+      throw const FormatException('Invalid connection response');
     }
     return RemoteServer(endpoint, fingerprint, trustedFingerprint,
         challenge['password_required'] as bool);
@@ -185,7 +185,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       String? kept,
       bool trustIdentityChange = false}) async {
     if (server.identityChanged && !trustIdentityChange) {
-      throw const HandshakeException('Server identity changed');
+      throw const HandshakeException('The identity of the computer changed');
     }
     final result = await _request(
         server.endpoint, server.fingerprint, '/connect',
@@ -194,7 +194,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
         (result['client_id'] as String).isEmpty ||
         result['token'] is! String ||
         (result['token'] as String).isEmpty) {
-      throw const FormatException('Invalid server authentication response');
+      throw const FormatException('Invalid authentication response');
     }
     return RemoteHost._(server.endpoint, server.fingerprint,
         result['client_id'] as String, result['token'] as String);
@@ -230,7 +230,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
           return RemoteHost._(endpoint, fingerprint, id, token)
             .._joined = true;
         }
-        throw const FormatException('Invalid server authentication response');
+        throw const FormatException('Invalid authentication response');
       } on TlsException {
         other = true;
       } on StateError {
@@ -262,7 +262,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       if (result case {'client_id': final String id} when id.isNotEmpty) {
         return RemoteHost._(endpoint, fingerprint, id, token).._joined = true;
       }
-      throw const FormatException('Invalid server authentication response');
+      throw const FormatException('Invalid authentication response');
     } on FormatException catch (error) {
       if (identical(error, removed)) return null;
       rethrow;
@@ -299,7 +299,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       final text = await utf8.decoder.bind(response).join().timeout(ioTimeout);
       if (response.statusCode == 401 || response.statusCode == 403) {
         throw refused ?? StateError(
-            'Server password incorrect, or access denied (HTTP ${response.statusCode})');
+            'Password incorrect, or access denied (HTTP ${response.statusCode})');
       }
       if (response.statusCode == 429) {
         throw StateError(
@@ -307,10 +307,10 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
       }
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException(
-            'Remote host returned HTTP ${response.statusCode}: $text');
+            'The computer returned HTTP ${response.statusCode}: $text');
       }
       final value = jsonDecode(text);
-      if (value is! Map) throw const FormatException('Invalid host response');
+      if (value is! Map) throw const FormatException('Invalid response');
       return Map<String, dynamic>.from(value);
     } finally {
       client.close(force: true);
@@ -318,12 +318,12 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   }
 
   String get _credential =>
-      _token ?? (throw StateError('Remote host disconnected'));
+      _token ?? (throw StateError('Computer disconnected'));
   @override
   bool get supportsAdministration => false;
   @override
   Future<void> quitHost() async =>
-      throw UnsupportedError('Remote host administration unavailable');
+      throw UnsupportedError('Only possible on the computer itself');
   @override
   Future<Map<String, dynamic>> recorderRequest(String path,
       {Map<String, dynamic>? body,
@@ -365,7 +365,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
           .timeout(const Duration(seconds: 3));
       if (_disposed) {
         await socket.close();
-        throw StateError('Remote host disconnected');
+        throw StateError('Computer disconnected');
       }
       resetMailbox();
       _socket = socket;
@@ -433,7 +433,7 @@ class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   Future<void> cmd(String clientId, String json) async {
     final socket = _socket;
     if (_disposed || socket == null || socket.readyState != WebSocket.open) {
-      throw StateError('Host disconnected. No command sent.');
+      throw StateError('Computer disconnected. No command sent.');
     }
     checkHostCommand(json);
     socket.add(json);

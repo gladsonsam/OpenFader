@@ -76,10 +76,10 @@ mixin HostMailbox implements SessionEngineApi {
   /// not touched meanwhile. A lost connection is told once.
   void tellHostLoss({required bool open}) {
     if (open) {
-      if (_late) throw StateError('Host does not answer.');
+      if (_late) throw StateError('The computer does not answer.');
     } else if (!_lossTold) {
       _lossTold = true;
-      throw StateError('Host disconnected.');
+      throw StateError('Computer disconnected.');
     }
   }
 
@@ -181,8 +181,8 @@ mixin HostMailbox implements SessionEngineApi {
     }
     throw StateError(
       late
-          ? 'Host does not answer. No command sent.'
-          : 'Waiting for server permissions. No command sent.',
+          ? 'The computer does not answer. No command sent.'
+          : 'Loading access. No command sent.',
     );
   }
 }

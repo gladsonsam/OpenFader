@@ -157,10 +157,10 @@ class ClientPolicy {
       !waiting && allowedStrips?.isEmpty == true && !allowMain && !allowRecall;
 
   String get summary {
-    if (waiting) return 'Waiting for server permissions';
-    if (viewOnly) return 'Server · View only';
+    if (waiting) return 'Loading access';
+    if (viewOnly) return 'View only';
     return [
-      'Server · ${role[0].toUpperCase()}${role.substring(1)}',
+      role[0].toUpperCase() + role.substring(1),
       if (allowedStrips case final strips?)
         '${strips.length} ${strips.length == 1 ? 'strip' : 'strips'}',
       if (!allowMainFaders)

@@ -141,7 +141,7 @@ class RecorderMonitorController extends ChangeNotifier {
   String? get editReason {
     if (!store.connected) return 'Reconnect the recorder computer first.';
     if (_outputs.isEmpty) {
-      return _outputsError ?? 'No monitor outputs are available on this host.';
+      return _outputsError ?? 'No monitor outputs are available on this computer.';
     }
     if (_config.outputDeviceId.isEmpty) return 'Choose a monitor output first.';
     return null;
@@ -251,7 +251,7 @@ class RecorderMonitorPanel extends StatelessWidget {
           : config.channels.isEmpty
           ? 'Choose an audio interface with inputs.'
           : outputs.isEmpty
-          ? outputsError ?? 'No monitor outputs are available on this host.'
+          ? outputsError ?? 'No monitor outputs are available on this computer.'
           : endpoint == null
           ? 'Choose a monitor output.'
           : enabled == 0

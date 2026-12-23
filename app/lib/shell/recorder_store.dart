@@ -138,7 +138,7 @@ class ShellRecorderStore extends RecorderStore {
       {Map<String, dynamic>? body,
       Duration timeout = const Duration(seconds: 4)}) async {
     final currentHost = host;
-    if (currentHost == null) throw StateError('Desktop host unavailable');
+    if (currentHost == null) throw StateError('Recorder unavailable');
     return currentHost.recorderRequest(path, body: body, timeout: timeout);
   }
 
@@ -506,9 +506,9 @@ class ShellRecorderStore extends RecorderStore {
       }
       final failures =
           results.map((result) => result.$2).whereType<String>().toList();
-      if (_error == null || _error!.startsWith('Recorder host:')) {
+      if (_error == null || _error!.startsWith('Recorder:')) {
         _error =
-            failures.isEmpty ? null : 'Recorder host: ${failures.first}';
+            failures.isEmpty ? null : 'Recorder: ${failures.first}';
       }
       return failures.isEmpty &&
           state?['available'] == true &&
@@ -563,7 +563,7 @@ class ShellRecorderStore extends RecorderStore {
         // Includes Stop and callbacks returning from a previously opened
         // dialog. Recorder commands use HTTP rather than the mixer socket.
         if (!canOperate) {
-          throw StateError('Recorder control is restricted by the host.');
+          throw StateError('This device may not control the recorder.');
         }
         if (automatic &&
             (owner == null || owner != automaticOwner || epoch != _playbackEpoch)) {
@@ -748,7 +748,7 @@ class ShellRecorderStore extends RecorderStore {
       await host!.quitHost();
       return true;
     } catch (e) {
-      _error = 'Could not quit host. ${plainError(e)}';
+      _error = 'Could not quit OpenFader. ${plainError(e)}';
       return false;
     } finally {
       _pending = false;

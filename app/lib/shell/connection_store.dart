@@ -612,7 +612,7 @@ class ShellConnectionStore extends ShellStoreAdapter
         name: server.name,
         mixerType: MixerType.server,
         opensBrowser: server.opensBrowser,
-        sub: 'OpenFader server, ${server.url}',
+        sub: 'OpenFader computer, ${server.url}',
         state: 'available',
       ),
   ];

@@ -14,7 +14,7 @@ enum MixerType {
   x32('Behringer X32', 'x32'),
   dl32s('Mackie DL32S', 'dl32s'),
   wing('Behringer WING', 'wing'),
-  server('OpenFader server', 'openfader-server');
+  server('OpenFader computer', 'openfader-server');
 
   const MixerType(this.label, this.driver);
   final String label;
@@ -716,7 +716,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
           ? 'Connecting…'
           : device.opensBrowser
           ? 'No browser is available.'
-          : 'Disconnect the server in Settings first.',
+          : 'Disconnect the computer in Settings first.',
     );
   }
 

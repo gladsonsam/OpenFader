@@ -102,7 +102,7 @@ class _SettingsQuit extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Tooltip(
-    message: 'Stop recording and close the local recorder host',
+    message: 'Stop recording and close OpenFader',
     child: ConsoleSections(
       children: [
         _SectionRow(

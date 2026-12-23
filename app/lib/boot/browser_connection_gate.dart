@@ -183,8 +183,8 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
                                         )
                                       else
                                         Text(_server?.passwordRequired == true
-                                            ? 'Enter the server password to connect.'
-                                            : 'The OpenFader server does not answer.'),
+                                            ? 'Enter the password of this computer.'
+                                            : 'The computer does not answer.'),
                                       if (!joining &&
                                           _server?.passwordRequired ==
                                               true) ...[
@@ -198,7 +198,7 @@ class _BrowserConnectionGateState extends State<BrowserConnectionGate> {
                                             enableSuggestions: false,
                                             textInputAction: TextInputAction.go,
                                             decoration: const InputDecoration(
-                                                labelText: 'Server password'),
+                                                labelText: 'Password'),
                                             onSubmitted: (_) {
                                               if (!_pending) _connect();
                                             }),

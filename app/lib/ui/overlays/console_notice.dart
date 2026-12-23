@@ -73,7 +73,7 @@ class ConsoleNotice {
 
   ConsoleNotice.noAccess(String control)
     : this._problem(
-        '$control is not open to you. Ask the engineer for access.',
+        '$control is not open to you. Access is given on the computer.',
         Icons.lock_outline,
       );
 

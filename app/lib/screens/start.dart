@@ -172,7 +172,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
               _store.checkStatusOf(r.addr) == 'available' ||
               (_store.checkStatusOf(r.addr) == null && d != null),
           unavailableReason: isServer && widget.onConnectServer == null
-              ? 'Disconnect the server in Settings first.'
+              ? 'Disconnect the computer in Settings first.'
               : null,
         ),
       );
@@ -196,7 +196,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
               !d.opensBrowser &&
                   d.mixerType == MixerType.server &&
                   widget.onConnectServer == null
-              ? 'Disconnect the server in Settings first.'
+              ? 'Disconnect the computer in Settings first.'
               : null,
         ),
       );

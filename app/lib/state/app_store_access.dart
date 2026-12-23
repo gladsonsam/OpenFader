@@ -81,7 +81,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     final role = engine.clientPolicy?.summary;
     if (api is! RemoteClientEngine) return role;
     return [
-      'Client ${api.publicSessionCode}',
+      'Device ${api.publicSessionCode}',
       ?role,
     ].join(' · ');
   }

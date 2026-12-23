@@ -951,7 +951,7 @@ class _RecorderPageState extends State<RecorderPage> {
       final hostRoot = store.state['transfer_directory'];
       if (hostRoot is! String || !path.isAbsolute(hostRoot)) {
         throw StateError(
-          'The recorder has no transfer folder. Restart the recorder host.',
+          'The recorder has no transfer folder. Restart OpenFader on the recorder computer.',
         );
       }
       final root = hostRoot;
@@ -1004,7 +1004,7 @@ class _RecorderPageState extends State<RecorderPage> {
         throw StateError(
           store.connected
               ? 'Stop the recorder, then try again.'
-              : 'The recorder host disconnected. Reconnect, then try again.',
+              : 'Recorder computer disconnected. Reconnect, then try again.',
         );
       }
       safeToClean = false;
@@ -1196,7 +1196,7 @@ class _RecorderPageState extends State<RecorderPage> {
     final caps = store.state['capabilities'];
     if (caps is Map && caps['prepare_playback'] == true) return null;
     return caps is Map && caps['prepare_playback'] == false
-        ? 'Playback is unavailable on this recorder host.'
+        ? 'Playback is unavailable on this recorder computer.'
         : 'Quit OpenFader on the recorder computer, then reopen the updated app to enable playback.';
   }
 
@@ -2014,7 +2014,7 @@ class _RecorderPageState extends State<RecorderPage> {
           : !store.canOperate
           ? 'Recording requires full access.'
           : s['available'] != true
-          ? '${s['unavailable_reason'] ?? 'Recording is unavailable on this host.'}'
+          ? '${s['unavailable_reason'] ?? 'Recording is unavailable on this computer.'}'
           : recovery
           ? 'Restore live routing before recording.'
           : soundcheck
@@ -2623,7 +2623,7 @@ class _RecorderPageState extends State<RecorderPage> {
         action: canRecover ? 'Recover' : null,
         onAction: canRecover ? _openFailedTake : null,
         message: !store.connected
-            ? 'Recorder host unavailable. Check the recorder computer.'
+            ? 'Recorder computer unavailable. Check that it is on.'
             : store.error ??
                   (s['control_error'] != null
                       ? 'Recorder control unavailable. Audio may still be running: ${s['control_error']}'
@@ -2632,7 +2632,7 @@ class _RecorderPageState extends State<RecorderPage> {
                       : s['playback_error'] != null
                       ? 'Playback problem: ${s['playback_error']}'
                       : s['error'] != null
-                      ? 'Recorder host error: ${s['error']}'
+                      ? 'Recorder error: ${s['error']}'
                       : null),
       );
 
@@ -2753,7 +2753,7 @@ class _RecorderPageState extends State<RecorderPage> {
       context,
       title: 'Keep current routing?',
       message:
-          'Use after restoring the mixer yourself. The host checks '
+          'Use after restoring the mixer yourself. The recorder checks '
           'routing matches the original, then archives the journal. '
           'Nothing is changed.',
       confirmLabel: 'Keep routing and archive',
