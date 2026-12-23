@@ -1426,6 +1426,35 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _go(AppTab.settings);
   }
 
+  /// The host gave this device mixes, so there is no other role to choose.
+  bool get _assignedMix =>
+      widget.api is RemoteHost &&
+      _personalMix.assigned &&
+      (!_personalMix.allRead || _personalMix.choices.isNotEmpty);
+
+  bool _enterMix(MonitorChoice choice) {
+    if (!_personalMix.enter(choice)) return false;
+    _rememberRole(choice.id);
+    setState(() {});
+    return true;
+  }
+
+  bool _openingMix = false;
+  void _openOnlyMix() {
+    bool only() =>
+        !_personalMix.active &&
+        _choosingRole &&
+        _assignedMix &&
+        _personalMix.allRead &&
+        _personalMix.choices.length == 1;
+    if (_openingMix || !only()) return;
+    _openingMix = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _openingMix = false;
+      if (mounted && only()) _enterMix(_personalMix.choices.single);
+    });
+  }
+
   bool get _choosingRole =>
       _tab == AppTab.mixer && _frontOfHouseRun != _conn.connectionRun;
 
@@ -1526,6 +1555,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           // Choose a role once per opening, not on every return from a
           // processor or tool. A personal mix never mounts the FOH toolbar.
           if (_personalMix.active || _choosingRole) {
+            _openOnlyMix();
             Timings.markFrame('role-shown');
             return U4Shell(
               header: const SizedBox.shrink(),
@@ -1536,6 +1566,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       onSettings: _openDisplaySettings,
                       onLeave: () {
                         _rememberRole('');
+                        // There is nothing else to choose with one mix.
+                        if (_assignedMix &&
+                            _personalMix.valid &&
+                            _personalMix.choices.length == 1) {
+                          return _leaveRoleChoice();
+                        }
                         setState(_personalMix.leave);
                       },
                       readout: _monitorReadout(),
@@ -1547,6 +1583,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         personalMixValid: () => _personalMix.valid,
                         onNavigate: (_) {},
                       ),
+                    )
+                  : _assignedMix
+                  ? AssignedMixEntry(
+                      store: _personalMix,
+                      ready: _personalMix.allRead,
+                      onSettings: _openDisplaySettings,
+                      onMonitor: _enterMix,
+                      onBack: _leaveRoleChoice,
                     )
                   : MixerEntry(
                       store: _personalMix,
@@ -1562,12 +1606,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         _mixer.focusSelected();
                         setState(() => _frontOfHouseRun = _conn.connectionRun);
                       },
-                      onMonitor: (choice) {
-                        if (!_personalMix.enter(choice)) return false;
-                        _rememberRole(choice.id);
-                        setState(() {});
-                        return true;
-                      },
+                      onMonitor: _enterMix,
                       onBack: _leaveRoleChoice,
                     ),
             );

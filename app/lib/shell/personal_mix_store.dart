@@ -30,6 +30,16 @@ class ShellPersonalMixStore implements PersonalMixStore {
         (id: row.id, name: row.name, authority: authority),
   ];
 
+  /// Whether the host gave this device a mix instead of the whole mixer.
+  bool get assigned =>
+      _app.engine.clientPolicy?.role == 'musician' &&
+      _app.engine.clientPolicy?.allowedStrips?.isNotEmpty == true;
+
+  /// Whether [choices] has every mix the host gave.
+  bool get allRead =>
+      _app.engine.capsReady &&
+      (_app.engine.loadProgress?.finished == true || _app.ownMixesRead);
+
   @override
   String? get unavailableReason {
     if (!_app.engine.connected || _app.transportError.isNotEmpty) {
