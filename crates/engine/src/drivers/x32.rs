@@ -370,6 +370,18 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
     fn fx_flavor(&self) -> FxFlavor { FxFlavor::Numbered }
     fn fx_slot_count(&self) -> usize { 8 }
+    fn fx_control_target(&self, slot: u8) -> Option<String> {
+        openfader_proto_x32::fx_target(slot)
+    }
+    fn fx_return_meters(&self) -> BTreeMap<u8, FxReturnMeter> {
+        self.fx_return_levels()
+            .into_iter()
+            .filter_map(|(slot, level)| {
+                let key = format!("{}/output", self.fx_control_target(slot)?);
+                Some((slot, FxReturnMeter { key, label: format!("FX {slot} out"), level }))
+            })
+            .collect()
+    }
     fn fx_insert_supported(&self) -> bool { false }
     async fn fx_set_type(&self, slot: u8, fx_type: &str) -> anyhow::Result<()> {
         let index = openfader_proto_x32::fx::fx_type_index(slot, fx_type)

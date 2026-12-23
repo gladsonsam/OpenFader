@@ -33,6 +33,7 @@ const SUBSCRIBED: &[&str] = &[
     "/meters/1",
     "/meters/2",
     "/meters/4",
+    "/meters/9",
     "/meters/16",
 ];
 /// `/meters/5` stream id plus its documented params (doc p. 18):
@@ -91,6 +92,8 @@ struct State {
     inout: Option<Sample>,
     /// `/meters/5`: 27 floats (DCA 1..8 in slots 16..23 under grp 0).
     page5: Option<Sample>,
+    /// `/meters/9`: 32 floats (two sends and two returns of each effect).
+    effects: Option<Sample>,
     /// `/meters/16`: automix dB for ch 1..8.
     automix: Option<(Instant, [f32; 8])>,
 }
@@ -138,6 +141,7 @@ impl Telemetry {
             "/meters/2" => level(&state.mixbus),
             "/meters/4" => level(&state.inout),
             "/meters/5" => level(&state.page5),
+            "/meters/9" => level(&state.effects),
             "/meters/16" => state.automix.as_ref().map(|(at, _)| *at),
             _ => return false,
         };
@@ -167,9 +171,20 @@ impl Telemetry {
             state.mixbus = None;
             state.inout = None;
             state.page5 = None;
+            state.effects = None;
             state.automix = None;
         }
     }
+}
+
+/// Effect slots, each with a stereo input and a stereo output meter.
+const FX_SLOTS: u8 = 8;
+
+/// The name of an effect, which its meters start with.
+pub fn fx_target(slot: u8) -> Option<String> {
+    (1..=FX_SLOTS)
+        .contains(&slot)
+        .then(|| format!("fx/{slot:02}"))
 }
 
 /// Stable provider output identities behind `poll_output_meters`.
@@ -177,7 +192,7 @@ impl Telemetry {
 /// (documented strip order, direct mapping) then the physical outputs
 /// from `/meters/4` (structural order, correlation pending → inferred).
 pub(crate) fn output_targets(model: &crate::models::ModelFacts) -> Vec<String> {
-    let mut out = Vec::with_capacity(60);
+    let mut out = Vec::with_capacity(76);
     for n in 1..=16 {
         out.push(format!("bus/{n:02}"));
     }
@@ -199,6 +214,10 @@ pub(crate) fn output_targets(model: &crate::models::ModelFacts) -> Vec<String> {
     }
     for n in 1..=2 {
         out.push(format!("monitor/{n:02}"));
+    }
+    for key in (1..=FX_SLOTS).filter_map(fx_target) {
+        out.push(format!("{key}/input"));
+        out.push(format!("{key}/output"));
     }
     out
 }
@@ -497,7 +516,8 @@ impl X32Driver {
     /// empty frames mean supported-but-unavailable, never fake levels.
     /// Bus/mtx/main frames carry `/meters/2` levels plus output GR;
     /// physical-out/P16/AES/monitor frames carry `/meters/4` levels
-    /// (structural order, correlation pending → inferred, no GR).
+    /// (structural order, correlation pending → inferred, no GR). The effects
+    /// have `/meters/9`: what goes in and what comes back, left and right.
     pub(crate) fn telemetry_output_snapshot(&self) -> OutputMeterSnapshot {
         let model = self.model_facts();
         let gen = self.telemetry.current();
@@ -589,7 +609,38 @@ impl X32Driver {
                 push(&mut snap, format!("monitor/{:02}", i + 1), v[80 + i]);
             }
         }
+        if let Some(v) = fresh_sample(&state.effects, 32, now) {
+            if let Some(s) = &state.effects {
+                snap.age_ms = snap.age_ms.max(now.duration_since(s.at).as_millis() as u64);
+            }
+            for (slot, levels) in (1..=FX_SLOTS).zip(v.as_chunks::<4>().0) {
+                let Some(key) = fx_target(slot) else { continue };
+                for (tap, pair) in [("input", &levels[..2]), ("output", &levels[2..])] {
+                    snap.frames.push(OutputMeterFrame {
+                        target: format!("{key}/{tap}"),
+                        levels: pair.to_vec(),
+                        inferred: false,
+                        compressor_gr: None,
+                    });
+                }
+            }
+        }
         snap
+    }
+
+    /// The louder side of what each effect sends back, by slot. `None` while the
+    /// mixer sends no level for it.
+    pub fn fx_return_levels(&self) -> Vec<(u8, Option<f32>)> {
+        let state = self.telemetry.state.lock().unwrap();
+        let sample = (state.generation == self.telemetry.current())
+            .then(|| fresh_sample(&state.effects, 32, Instant::now()))
+            .flatten();
+        (1..=FX_SLOTS)
+            .map(|slot| {
+                let at = usize::from(slot - 1) * 4;
+                (slot, sample.map(|v| v[at + 2].max(v[at + 3])))
+            })
+            .collect()
     }
 }
 
@@ -621,6 +672,7 @@ fn ingest_meter_message(
         2 => state.mixbus = decode_level_blob(blob, 49).map(|v| Sample { at, values: v }),
         4 => state.inout = decode_level_blob(blob, 82).map(|v| Sample { at, values: v }),
         5 => state.page5 = decode_level_blob(blob, 27).map(|v| Sample { at, values: v }),
+        9 => state.effects = decode_level_blob(blob, 32).map(|v| Sample { at, values: v }),
         16 => {
             state.automix = decode_m16_automix(blob).map(|db| (at, db));
         }
