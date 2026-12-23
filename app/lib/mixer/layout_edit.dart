@@ -116,7 +116,7 @@ class LayoutEdit {
     if (_active || _mixer._disposed) return;
     _mixer.endSpill();
     _mixer.choice.stop();
-    _mixer.midi.disarm();
+    _mixer.midi.release();
     final prefs = PrefsService.instance;
     final scope = _mixer.mixerScope;
     if (_states.isEmpty ||

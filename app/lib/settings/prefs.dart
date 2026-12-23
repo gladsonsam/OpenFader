@@ -287,6 +287,18 @@ class PrefsService extends ChangeNotifier {
   Future<void> setMuteLocks(String scope, Set<String> keys) =>
       _set('${MixerScopes.muteLocksKey}.$scope', keys.join('\n'));
 
+  // --- control surface (this device) -----------------------------------------
+  static const _midiKey = 'openfader.midi.v1';
+
+  /// Null before the settings are read, and empty without a control surface.
+  String? get midiSetup =>
+      _prefs == null ? null : _prefs!.getString(_midiKey) ?? '{}';
+
+  Future<void> setMidiSetup(String setup) async {
+    final prefs = await _store();
+    await prefs.setString(_midiKey, setup);
+  }
+
   // --- group faders (per mixer) ----------------------------------------------
   static const _groupFadersKey = 'openfader.groupFaders';
 

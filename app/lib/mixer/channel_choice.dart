@@ -50,7 +50,7 @@ class ChannelChoice extends ChangeNotifier {
   void start([String? key]) {
     if (_active || _mixer.edit.active || !_mixer.connected) return;
     _mixer.endSpill();
-    _mixer.midi.disarm();
+    _mixer.midi.release();
     _active = true;
     _session = _sessionNow;
     if (key != null) _keys.add(key);

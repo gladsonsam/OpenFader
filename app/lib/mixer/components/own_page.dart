@@ -197,6 +197,30 @@ class OwnPageState extends State<OwnPage> {
     if (!mounted || _position == null) return;
     final first = _at.round();
     controller.pageScreens[controller.activeLayer.id] = first;
+    final places =
+        layout.tiles
+            .where(
+              (tile) =>
+                  tile.screen >= first &&
+                  (tile.control == MusicianControl.strip ||
+                      tile.control == MusicianControl.fader ||
+                      tile.control == MusicianControl.group),
+            )
+            .toList()
+          ..sort(
+            (a, b) => a.screen != b.screen
+                ? a.screen - b.screen
+                : a.y != b.y
+                ? a.y - b.y
+                : a.x - b.x,
+          );
+    controller.midi.places = [
+      for (final tile in places)
+        (
+          strip: tile.strip,
+          group: tile.control == MusicianControl.group ? tile : null,
+        ),
+    ];
     controller.store.showStrips({
       for (final tile in layout.tiles)
         if (tile.screen >= first && tile.screen < first + _shown)

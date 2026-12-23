@@ -126,7 +126,14 @@ class _MixerPageState extends State<MixerPage> {
   int _pinRoom = 0;
   EdgeDraggingAutoScroller? _edgeScroll;
 
-  ({List<int> pinned, List<int?> list, double width})? _onScreen;
+  ({
+    List<int> pinned,
+    List<int?> list,
+    List<String> pinnedKeys,
+    List<String> keys,
+    double width,
+  })?
+  _onScreen;
 
   void _reportShown() {
     final shown = _onScreen;
@@ -148,6 +155,16 @@ class _MixerPageState extends State<MixerPage> {
       ...shown.pinned,
       ...shown.list.sublist(first, last).nonNulls,
     ]);
+    if (widget.personalMix) return;
+    // An empty place counts too, so nothing moves to another control.
+    final from = (view.pixels / shown.width).round().clamp(
+      0,
+      shown.keys.length,
+    );
+    widget.controller.midi.places = [
+      for (final key in shown.pinnedKeys.followedBy(shown.keys.skip(from)))
+        (strip: key, group: null),
+    ];
   }
 
   @override
@@ -936,6 +953,8 @@ class _MixerPageState extends State<MixerPage> {
                   : (
                       pinned: [for (final ch in pinned) ?ch.channel],
                       list: [for (final ch in channels) ch.channel],
+                      pinnedKeys: [for (final ch in pinned) ch.key],
+                      keys: [for (final ch in channels) ch.key],
                       width: stripWidth,
                     );
               WidgetsBinding.instance.addPostFrameCallback(

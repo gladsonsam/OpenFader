@@ -1,7 +1,8 @@
 part of 'controller.dart';
 
-/// Where a channel is without its group, and where the group put it.
-typedef _GroupMember = ({double start, double set});
+/// Where a channel is without its group, and where the group put it. Until the
+/// mixer answers it can still be at [set] and not where it was asked to go.
+typedef _GroupMember = ({double start, double set, double asked});
 
 /// One fader for several channels that keeps what is between them, as a DCA
 /// does. It moves the levels of one mix, so it trims sends while the faders
@@ -41,7 +42,8 @@ class GroupFader {
   static double get _top => posToDb(1);
 
   /// The mixer rounds a level to its own steps.
-  static bool _near(double a, double b) => (a - b).abs() <= .004;
+  static bool _stays(_GroupMember member, double now) =>
+      (member.set - now).abs() <= .004 || (member.asked - now).abs() <= .01;
 
   /// Starts to move, from where the channels are now. The result takes levels
   /// of the group in dB until the mixer or the open mix changes.
@@ -62,11 +64,12 @@ class GroupFader {
       if (!now.isFinite) continue;
       final known = _members[channel.key];
       // Someone moved it by itself. That is its place in the group now.
-      if (known != null && _near(known.set, now)) continue;
+      if (known != null && _stays(known, now)) continue;
       final level = faderDb(now);
       _members[channel.key] = (
         start: _total.isFinite ? level - _total : level,
         set: now,
+        asked: now,
       );
     }
     return (db) {
@@ -86,6 +89,7 @@ class GroupFader {
         _members[channel.key] = (
           start: member.start,
           set: store.mixerFaderOf(channel.channel!).value,
+          asked: dbToPos(to),
         );
       }
       _level.value = dbToPos(db);
@@ -123,6 +127,9 @@ class GroupFader {
     _save();
   }
 
+  /// Keeps where it is now, after moves that are not a drag.
+  void settle() => _save();
+
   void held(int pointer, bool down) {
     _mixer.setFaderHeld(pointer, down);
     if (down) {
@@ -148,7 +155,7 @@ class GroupFader {
       final member = _members[channel.key];
       final now = _store.mixerFaderOf(channel.channel!).value;
       if (member == null || !member.start.isFinite || !now.isFinite) continue;
-      if (_near(member.set, now)) return;
+      if (_stays(member, now)) return;
       moved = true;
     }
     if (!moved) return;
@@ -209,8 +216,12 @@ class GroupFader {
     _total = _db(saved['total']);
     if (saved['members'] case final Map members) {
       for (final MapEntry(:key, :value) in members.entries) {
-        if (value case [final start, final num set]) {
-          _members['$key'] = (start: _db(start), set: set.toDouble());
+        if (value case [final start, final num set, final num asked]) {
+          _members['$key'] = (
+            start: _db(start),
+            set: set.toDouble(),
+            asked: asked.toDouble(),
+          );
         }
       }
     }
@@ -230,7 +241,7 @@ class GroupFader {
         'total': _write(_total),
         'members': {
           for (final MapEntry(:key, :value) in _members.entries)
-            key: [_write(value.start), value.set],
+            key: [_write(value.start), value.set, value.asked],
         },
         'muted': [..._muted],
       };
@@ -252,9 +263,11 @@ extension GroupFaders on MixerController {
 
   /// The group fader of a piece in the mix that is open. The same channels are
   /// the same group on every page.
-  GroupFader groupFader(MusicianTile tile) {
+  GroupFader groupFader(MusicianTile tile) => groupFaderOf(tile.members);
+
+  GroupFader groupFaderOf(List<String> members) {
     final scope = mixerScope, mix = store.mixerFaderDestination;
-    final keys = [...tile.members]..sort();
+    final keys = [...members]..sort();
     final id = jsonEncode([mix, ...keys]);
     return _groupFaders[(scope, id)] ??= GroupFader._(
       this,

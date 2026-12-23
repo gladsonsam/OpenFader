@@ -30,6 +30,8 @@ import '../mixer/geometry.dart';
 
 import '../engine.dart';
 import '../ffi_engine.dart';
+import '../mixer/components/custom_button.dart'
+    show buttonActionOn, runButtonAction;
 import '../mixer/components/midi_sheet.dart';
 import '../mixer/components/talkback_key.dart';
 import '../mixer/components/meter.dart';
@@ -327,6 +329,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       widget.store,
       buttonTargets: ShellButtonTargets(_fx, _scenes),
     );
+    _mixer.midi
+      ..actionState = ((action) => buttonActionOn(_mixer, action))
+      ..onAction = (action) {
+        if (mounted && ModalRoute.of(context)?.isCurrent != false) {
+          unawaited(runButtonAction(context, _mixer, action));
+        }
+      };
     _sharedSelection = SharedSelection(
       widget.store,
       _mixer,
@@ -380,7 +389,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<bool> _prepareDesktopQuit() async {
-    _mixer.midi.disarm();
+    _mixer.midi.end();
     try {
       final api = widget.api;
       if (api is HostTransport && api.supportsAdministration) {
@@ -926,7 +935,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     widget.store.gainVisibilityChanged(state == AppLifecycleState.resumed);
     if (state != AppLifecycleState.resumed) {
       _settings.cancelTalkback();
-      _mixer.midi.disarm();
+      _mixer.midi.release();
       _scenes.suspendRecall();
     }
     if (state == AppLifecycleState.resumed) _conn.resumeDiscovery();
@@ -1021,7 +1030,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       await widget.store.pollMeters();
       _settings.pollTalkback();
       _fx.syncMeters();
-      if (mounted && !_showStart && _tab == AppTab.mixer) {
+      if (mounted && !_showStart) {
         unawaited(_mixer.midi.tick());
       }
       _conn.tickRecovery();
@@ -1521,7 +1530,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _leaveTab() {
     _settings.cancelTalkback();
-    _mixer.midi.disarm();
+    _mixer.midi.release();
     _channelFocus.value = null;
     _fxReadout.value = null;
     _fxReadoutSession = null;
@@ -2138,7 +2147,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           : _tab.label,
       onOpenTools: () => _go(AppTab.home),
       onSnapshotSteps: _tab == AppTab.mixer && !waiting
-          ? snapshotStepShortcut(context, _scenes, _mixer.midi.disarm)
+          ? snapshotStepShortcut(context, _scenes, _mixer.midi.release)
           : null,
       onRecorder: () => _go(AppTab.recorder),
       onEditLayout: _editLayout,
@@ -2254,9 +2263,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onSnapshotSteps: snapshotStepShortcut(
           context,
           _scenes,
-          _mixer.midi.disarm,
+          _mixer.midi.release,
         ),
-        onMidi: !_mixer.midi.offered
+        onMidi: !_mixer.midi.supported
             ? null
             : () {
                 _go(AppTab.mixer);

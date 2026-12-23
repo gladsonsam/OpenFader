@@ -7,9 +7,8 @@ class MusicianHandle implements LayerActionHandle {
   final String _layer;
   final MusicianTile tile;
   final MusicianBinding _binding;
-  final bool _midi;
 
-  const MusicianHandle._(this._controller, this._layer, this.tile, this._binding, this._midi);
+  const MusicianHandle._(this._controller, this._layer, this.tile, this._binding);
 
   // A duplicated layer can share its immutable tiles with the original.
   Object get revision => (_layer, tile, _binding);
@@ -17,7 +16,7 @@ class MusicianHandle implements LayerActionHandle {
   bool get _current =>
       !_controller._disposed &&
       _controller.activeLayer.id == _layer &&
-      _controller._layoutBinding(tile, midi: _midi) == _binding;
+      _controller._layoutBinding(tile) == _binding;
 
   MixerChannel? get channel {
     if (_binding.channel == null) return null;
@@ -91,7 +90,7 @@ class MusicianHandle implements LayerActionHandle {
       );
       return;
     }
-    _controller.midi.disarm();
+    _controller.midi.release();
     bool current() => visible() && _current;
     await _controller.store.reviewLayerActions(this, tile.actions, current, (
       review,
@@ -198,7 +197,7 @@ extension MusicianControls on MixerController {
     return activeLayer.arrangementFor(store.musicianEndpoint);
   }
 
-  MusicianBinding? _layoutBinding(MusicianTile tile, {bool midi = false}) {
+  MusicianBinding? _layoutBinding(MusicianTile tile) {
     if (musicianLayout?.tiles.contains(tile) != true ||
         tile.actions.any(
           (step) => !activeLayer.channelKeys.contains(step.strip),
@@ -206,14 +205,14 @@ extension MusicianControls on MixerController {
         (tile.strip != null && !activeLayer.channelKeys.contains(tile.strip))) {
       return null;
     }
-    return store.musicianBinding(tile, midi: midi);
+    return store.musicianBinding(tile);
   }
 
-  MusicianHandle? musicianHandle(MusicianTile tile, {bool midi = false}) {
-    final binding = _layoutBinding(tile, midi: midi);
+  MusicianHandle? musicianHandle(MusicianTile tile) {
+    final binding = _layoutBinding(tile);
     return binding == null
         ? null
-        : MusicianHandle._(this, activeLayer.id, tile, binding, midi);
+        : MusicianHandle._(this, activeLayer.id, tile, binding);
   }
 
   Object? get musicianTargetsContext =>
@@ -259,7 +258,6 @@ extension MusicianControls on MixerController {
         activeLayer.channelKeys.contains(tile.strip);
     if (!current()) return null;
     final move = store.beginMusicianTarget(tile, current);
-    if (move != null) midi._pauseForTarget(tile);
     return move;
   }
 

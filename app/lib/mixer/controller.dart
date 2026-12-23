@@ -18,6 +18,7 @@ import '../settings/prefs.dart';
 import '../state/app_store.dart';
 import '../u4law.dart';
 import '../core/control_reset.dart';
+import '../core/haptics.dart';
 import 'custom_buttons.dart';
 import 'design.dart';
 import 'mixer_layers.dart';

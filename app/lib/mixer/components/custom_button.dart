@@ -962,6 +962,30 @@ bool hasButtonTarget(MixerController controller, CustomButton button) =>
       },
     );
 
+/// Whether what a button does is on now. Null has no on and off.
+bool? buttonActionOn(MixerController controller, ButtonAction action) =>
+    _ButtonNow.of(controller, action).on;
+
+/// Does what a button does, for a key that is not on the screen.
+Future<void> runButtonAction(
+  BuildContext context,
+  MixerController controller,
+  ButtonAction action,
+) async {
+  void say(String message) => showConsoleNotice(
+    context,
+    ConsoleNotice(message, icon: Icons.block, problem: true),
+  );
+  final now = _ButtonNow.of(controller, action);
+  if (now.reason case final reason?) return say('${now.name}: $reason');
+  if (now.review case final review?) {
+    await reviewMixerAction(context, review);
+    return;
+  }
+  final error = await now.act?.call();
+  if (error != null && context.mounted) say(error);
+}
+
 /// Everything a button can do that is not a strip, by kind. A kind that this
 /// mixer does not have is left out.
 List<(String, List<ButtonAction>)> buttonChoices(MixerController controller) {
