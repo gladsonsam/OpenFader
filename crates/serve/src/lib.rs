@@ -699,6 +699,10 @@ async fn recorder_request(
     if !recorder_authorized(&app, &headers) {
         return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
+    let part = sees_part(&app, &headers);
+    if part && request["op"] != "state" {
+        return part_reply();
+    }
     let automatic_permit = if app.remote_audience && request["op"] == "command" {
         let Some(permit) =
             remote_token(&app, &headers).and_then(|value| app.remote.access.recorder_permit(value))
@@ -773,7 +777,29 @@ async fn recorder_request(
             }
         }
     }
+    if part {
+        // Whether it records, without the channels it records.
+        if let Some(fields) = value.as_object_mut() {
+            fields.retain(|name, _| {
+                matches!(
+                    name.as_str(),
+                    "ok" | "error" | "transport" | "input_mode" | "soundcheck_pending"
+                )
+            });
+        }
+    }
     (StatusCode::OK, Json(value))
+}
+/// See [`remote_access::RemoteAccess::sees_part`].
+fn sees_part(app: &AppState, headers: &axum::http::HeaderMap) -> bool {
+    app.remote_audience
+        && remote_token(app, headers).is_some_and(|token| app.remote.access.sees_part(token))
+}
+fn part_reply() -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({"ok":false,"error":"Not available for a musician"})),
+    )
 }
 async fn desktop_host(
     AxumState(app): AxumState<AppState>,
@@ -857,6 +883,9 @@ async fn recorder_waveform(
     if !recorder_authorized(&app, &headers) {
         return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
+    if sees_part(&app, &headers) {
+        return part_reply();
+    }
     let Some(root) = recorder::data_dir() else {
         return error_reply(StatusCode::SERVICE_UNAVAILABLE, "recorder unavailable");
     };
@@ -922,6 +951,9 @@ async fn recorder_inspect(
 ) -> (StatusCode, Json<serde_json::Value>) {
     if !recorder_authorized(&app, &headers) {
         return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
+    }
+    if sees_part(&app, &headers) {
+        return part_reply();
     }
     let (Some(root), Some(id)) = (recorder::data_dir(), request["take_id"].as_str()) else {
         return error_reply(StatusCode::BAD_REQUEST, "invalid inspection request");

@@ -36,7 +36,13 @@ impl Hidden {
             | Event::AutomixGainBatch { .. }
             | Event::GroupMutes { .. }
             | Event::Locks { .. }
-            | Event::DestinationControls { .. } => (*frame.event).clone(),
+            | Event::DestinationControls { .. }
+            | Event::Caps { .. }
+            | Event::Routing { .. }
+            | Event::Scenes { .. }
+            | Event::Shows { .. }
+            | Event::NativeSnapshots { .. } => (*frame.event).clone(),
+            Event::OfflineDiff { .. } => return None,
             _ => return Some(frame),
         };
         let shown = |ch: &u16| !self.strips.contains(ch);
@@ -75,9 +81,86 @@ impl Hidden {
                 holds.retain(|ch, _| ch.parse::<u16>().map_or(true, |ch| shown(&ch)));
             }
             Event::DestinationControls { controls, .. } => controls.retain(targets),
+            // What only the whole mixer has a use for. Its names and rows can
+            // be about any channel.
+            Event::Caps { setup_actions, .. } => setup_actions.clear(),
+            Event::Routing {
+                destinations,
+                patches,
+            } => {
+                destinations.clear();
+                patches.retain(|row| {
+                    row.key
+                        .as_ref()
+                        .is_some_and(|key| shown(&row.strip) && !self.keys.contains(key))
+                });
+            }
+            Event::Scenes { scenes } => scenes.clear(),
+            Event::Shows { shows } => shows.clear(),
+            Event::NativeSnapshots { slots, .. } => slots.clear(),
             _ => {}
         }
         Some(SharedEvent::new(event))
+    }
+
+    /// Whether a request is about a hidden strip, wherever it says so.
+    fn named_in(&self, value: &Value) -> bool {
+        match value {
+            Value::String(text) => self.keys.contains(text),
+            Value::Array(rows) => rows.iter().any(|row| self.named_in(row)),
+            Value::Object(fields) => fields.iter().any(|(name, value)| {
+                self.keys.contains(name)
+                    || matches!(name.as_str(), "ch" | "strip")
+                        && value
+                            .as_u64()
+                            .and_then(|ch| u16::try_from(ch).ok())
+                            .is_some_and(|ch| self.strips.contains(&ch))
+                    || self.named_in(value)
+            }),
+            _ => false,
+        }
+    }
+
+    /// Why a client that sees a part of the mixer cannot ask for this. What is
+    /// not listed answers about the whole mixer, so a new command has to be
+    /// added here on purpose.
+    fn refuses(&self, cmd: &Cmd) -> Option<&'static str> {
+        const WHOLE: &str = "Not available for a musician";
+        match cmd {
+            Cmd::OfflinePush { .. } | Cmd::OfflineDiscard => Some(WHOLE),
+            // The strip of each edit is checked by the policy.
+            edit if edit.live_edit() => None,
+            // A page may still name a channel that was just taken away. The
+            // answer is filtered.
+            Cmd::Hello { .. }
+            | Cmd::Focus { .. }
+            | Cmd::Shown { .. }
+            | Cmd::ReadFirst { .. }
+            | Cmd::Unlock { .. }
+            | Cmd::Info
+            | Cmd::ListShows
+            | Cmd::LocalLibraryStatus => None,
+            // Which mixer it is, with a gate of their own.
+            Cmd::Connect { .. }
+            | Cmd::ConnectDevice { .. }
+            | Cmd::Probe { .. }
+            | Cmd::Disconnect
+            | Cmd::Scan
+            | Cmd::RefreshDevices { .. }
+            | Cmd::DiscoverDevices { .. }
+            | Cmd::ForgetSavedMixers { .. } => None,
+            Cmd::Lock { .. }
+            | Cmd::SelectStrip { .. }
+            | Cmd::SpectrumTarget { .. }
+            | Cmd::InputProcessor { .. }
+            | Cmd::DestinationParam { .. }
+            | Cmd::ProcessorGroup(_)
+            | Cmd::LocalGroup(_)
+            | Cmd::MonitorGroup(_) => serde_json::to_value(cmd)
+                .map_or(true, |cmd| self.named_in(&cmd))
+                .then_some("This channel is not shown to you"),
+            _ => Some(WHOLE),
+        }
     }
 }
 
@@ -112,6 +195,16 @@ impl ClientEntry {
 }
 
 impl Engine {
+    /// See [`Hidden::refuses`]. `None` for a client that sees everything.
+    pub(super) fn out_of_sight(&self, id: &str, cmd: &Cmd) -> Option<&'static str> {
+        let hidden = {
+            let clients = self.clients.read().unwrap();
+            let slots = clients.get(id)?.rt.lock().unwrap();
+            slots.hidden.clone()
+        };
+        hidden?.refuses(cmd)
+    }
+
     /// What a grant leaves out. The strips are found by their keys in the
     /// layout of now, also while the mixer is not confirmed. On another kind
     /// of mixer nothing was chosen, so nothing is shown.

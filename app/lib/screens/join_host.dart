@@ -313,7 +313,7 @@ class _JoinHostPageState extends State<JoinHostPage> {
                 role.label,
                 icon,
                 store.role == role,
-                () => store.choose(role),
+                () => _chooseRole(role),
                 visible: !_browser || role != RemoteRole.full,
               ),
           ],
@@ -389,6 +389,21 @@ class _JoinHostPageState extends State<JoinHostPage> {
         ),
       ],
     );
+  }
+
+  Future<void> _chooseRole(RemoteRole role) async {
+    if (role == store.role) return;
+    if (role == RemoteRole.full) {
+      final confirmed = await showConsoleConfirmation(
+        context,
+        title: 'Make a full access code?',
+        message: 'Whoever scans it can change the whole mixer, scenes and recordings.',
+        confirmLabel: 'Allow full access',
+        danger: true,
+      );
+      if (!confirmed || !mounted) return;
+    }
+    store.choose(role);
   }
 
   Future<void> _pickMix(
