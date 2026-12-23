@@ -1577,8 +1577,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         _rememberRole('');
                         // There is nothing else to choose with one mix.
                         if (_assignedMix &&
-                            _personalMix.valid &&
-                            _personalMix.choices.length == 1) {
+                            (_personalMix.valid &&
+                                    _personalMix.choices.length == 1 ||
+                                _personalMix.halfMix &&
+                                    _personalMix.choices.isEmpty)) {
                           return _leaveRoleChoice();
                         }
                         setState(_personalMix.leave);
