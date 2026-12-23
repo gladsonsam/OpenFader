@@ -718,7 +718,7 @@ class _DraftViewState extends State<_DraftView> {
                 children: [
                   Expanded(
                     child: Text(
-                      '${title(row.key)} · ${row.field == MixDraftField.fader ? 'Level' : 'Mute'}',
+                      '${title(row.key)} · ${row.field == MixDraftField.fader ? 'Fader' : 'Mute'}',
                       style: mixerType(context, 15),
                     ),
                   ),

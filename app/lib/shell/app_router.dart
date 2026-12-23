@@ -2401,6 +2401,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 : ChannelFocus(
                     title: 'Pan',
                     label: 'L/R',
+                    fullLabel: 'Pan',
+                    compactLabel: 'Pan',
                     text: () =>
                         store.controlReadyNote(ch.channel!).value & 4 != 0
                         ? panText(pan.value)

@@ -186,7 +186,7 @@ class ChoiceBar extends StatelessWidget {
             (groups.isEmpty ? 'No group that all of them can be in' : null),
       ),
       key(
-        'Level',
+        'Fader',
         Icons.height,
         (anchor) => showAnchoredPopover<void>(
           anchor,

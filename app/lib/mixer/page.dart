@@ -1145,6 +1145,7 @@ class _MixerPageState extends State<MixerPage> {
                             (!pointing || controller.edit.pointsAtStrip),
                         onPick: pointing ? controller.edit.choose : null,
                         toolbar: widget.sideToolbar,
+                        left: layout.railLeft,
                       ),
               );
               Widget buttonStrip(Axis axis) => IgnorePointer(

@@ -243,7 +243,10 @@ abstract class ChannelStore extends ChangeNotifier
 class ChannelFocus {
   final String title;
   final String label;
-  final String? compactLabel;
+
+  /// What the bar calls the control, and the same for a narrow place. Without
+  /// them it is the title with the label, or the label alone.
+  final String? fullLabel, compactLabel;
   /// False when the control no longer describes the selected signal path.
   final bool Function()? matchesTarget;
   final String Function() text;
@@ -271,6 +274,7 @@ class ChannelFocus {
   ChannelFocus get forTyping => ChannelFocus(
     title: title,
     label: label,
+    fullLabel: fullLabel,
     compactLabel: compactLabel,
     matchesTarget: matchesTarget,
     text: text,
@@ -290,6 +294,7 @@ class ChannelFocus {
     this.typing = false,
     required this.title,
     required this.label,
+    this.fullLabel,
     this.compactLabel,
     this.matchesTarget,
     required this.text,

@@ -78,11 +78,13 @@ class ChannelToolbar extends StatelessWidget {
             : shortId == null
                 ? store.displayName
                 : '$shortId, ${store.displayName}';
-        final caption = focus == null
-            ? 'Fader'
-            : compact
-                ? focus.compactLabel ?? focus.label
-                : '${focus.title}, ${focus.label}';
+        // The whole name where there is room for it.
+        final (caption, shortCaption) = focus == null
+            ? ('Fader', 'Fader')
+            : (
+                focus.fullLabel ?? '${focus.title}, ${focus.label}',
+                focus.compactLabel ?? focus.label,
+              );
         void rename() {
           final current = store.captureNameTarget();
           if (current != null &&
@@ -137,11 +139,19 @@ class ChannelToolbar extends StatelessWidget {
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: labelStyle),
-                                            Text(
-                                                caption,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: labelStyle),
+                                            LayoutBuilder(
+                                                builder: (context, room) => Text(
+                                                    consoleTextFits(
+                                                            context,
+                                                            caption,
+                                                            labelStyle,
+                                                            room.maxWidth)
+                                                        ? caption
+                                                        : shortCaption,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: labelStyle)),
                                           ]))))))),
               Align(
                   alignment: compact ? Alignment.centerRight : Alignment.center,

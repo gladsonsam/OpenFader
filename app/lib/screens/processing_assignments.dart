@@ -712,6 +712,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
             void focusSend() => onFocus(ChannelFocus(
                 title: 'Sends',
                 label: send.destName,
+                fullLabel: 'Send to ${send.destName}',
                 matchesTarget: current,
                 valueListenable: Listenable.merge([store, note]),
                 editIdentity: () => entryContext(levelField),
@@ -795,6 +796,8 @@ class _ProcessingSendState extends State<_ProcessingSend> {
               void focusPan() => onFocus(ChannelFocus(
                   title: 'Sends',
                   label: '${send.destName} pan (−100 L / +100 R)',
+                  fullLabel: 'Pan to ${send.destName}',
+                  compactLabel: 'Pan',
                   matchesTarget: current,
                   valueListenable: Listenable.merge([store, note]),
                   editIdentity: () => entryContext(panField),

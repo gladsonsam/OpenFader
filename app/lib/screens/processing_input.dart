@@ -1105,6 +1105,8 @@ class _InputDelayControl extends StatelessWidget {
         ChannelFocus(
           title: 'Delay',
           label: snapshot.unitLabel,
+          fullLabel: 'Delay',
+          compactLabel: 'Delay',
           valueListenable: store,
           text: () =>
               current() ? readout(store.delay!) : 'Reopen delay control',

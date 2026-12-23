@@ -57,6 +57,7 @@ ChannelFocus _parameterFocus(ChannelStore store, String leaf, String title,
     String label, String Function() text, ValueChanged<double> update,
     {List<ParameterChoice> steps = const [],
     ParameterStep? increment,
+    String? fullLabel,
     String? compactLabel}) {
   final sameStrip = _sameStrip(store);
   Object sourceContext({bool editing = false}) =>
@@ -97,6 +98,7 @@ ChannelFocus _parameterFocus(ChannelStore store, String leaf, String title,
   return ChannelFocus(
       title: title,
       label: label,
+      fullLabel: fullLabel,
       compactLabel: compactLabel,
       matchesTarget: target == null ? null : () => sourceContext() == target,
       valueListenable: leaf.startsWith('eq')
@@ -147,7 +149,8 @@ ChannelFocus eqFreqFocus(ChannelStore store, int band) {
       'Frequency',
       () => _eqFreqText(store, b),
       (v) => store.setEqParam(b, 'f', v),
-      compactLabel: b == 0 ? 'HPF · Freq' : '$b · Freq');
+      fullLabel: b == 0 ? 'HPF frequency' : 'Band $b frequency',
+      compactLabel: b == 0 ? 'HPF freq' : 'Band $b freq');
 }
 
 ChannelFocus _eqGainFocus(ChannelStore store, int band) =>
@@ -156,7 +159,7 @@ ChannelFocus _eqGainFocus(ChannelStore store, int band) =>
       if (value == null) return '–';
       final db = value.abs() < .005 ? 0.0 : value;
       return '${db.toStringAsFixed((db * 10 - (db * 10).round()).abs() < .0001 ? 1 : 2)} dB';
-    }, (v) => store.setEqParam(band, 'g', v), compactLabel: '$band · Gain');
+    }, (v) => store.setEqParam(band, 'g', v), fullLabel: 'Band $band gain', compactLabel: 'Band $band gain');
 
 ChannelFocus _eqQFocus(ChannelStore store, int band) => _parameterFocus(
     store,
@@ -171,7 +174,8 @@ ChannelFocus _eqQFocus(ChannelStore store, int band) => _parameterFocus(
             .toStringAsFixed(2) ??
         '–',
     (v) => store.setEqParam(band, 'q', v),
-    compactLabel: '$band · Q');
+    fullLabel: 'Band $band Q',
+    compactLabel: 'Band $band Q');
 
 // Sub-millisecond holds include distinct native steps at 0.020 and 0.022.
 String _timeAmount(double ms) {

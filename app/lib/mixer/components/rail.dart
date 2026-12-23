@@ -26,6 +26,9 @@ class MixerRail extends StatefulWidget {
   /// the toolbar has the pages.
   final Widget? toolbar;
 
+  /// At the left end of the window. The keys end in line with the bar there.
+  final bool left;
+
   /// Shown without taking input, as during an edit.
   final bool locked;
   final BarActions actions;
@@ -37,6 +40,7 @@ class MixerRail extends StatefulWidget {
     required this.controller,
     required this.actions,
     this.toolbar,
+    this.left = false,
     this.locked = false,
     this.onPick,
   });
@@ -57,9 +61,16 @@ class _MixerRailState extends State<MixerRail> {
     // The height of a key in a section.
     final rowHeight = AppDesign.touchTarget + (large ? AppDesign.spaceXs : 0);
     const headingHeight = AppDesign.space2xl - AppDesign.spaceXs;
+    // Without the bar above it there is nothing to end in line with.
+    final outer = widget.toolbar == null
+        ? AppDesign.spaceMd - AppDesign.spaceXs
+        : 0.0;
     return Material(
         color: palette.processingPanel,
-        child: LayoutBuilder(builder: (context, box) {
+        child: Padding(padding: EdgeInsets.only(
+            left: widget.left ? outer : 0,
+            right: widget.left ? 0 : outer),
+            child: LayoutBuilder(builder: (context, box) {
           final layout = controller.surface;
           final groups = layout.groups ? controller.muteGroupCount : 0;
           final pages = controller.shownPages;
@@ -175,7 +186,12 @@ class _MixerRailState extends State<MixerRail> {
                       tone: tone,
                       onColor: onColor,
                       section: true,
-                      horizontalPadding: AppDesign.spaceXs));
+                      horizontalPadding: AppDesign.spaceXs,
+                      // Smaller before it is cut.
+                      glyph: ConsoleFitText([label],
+                          leastSize: AppDesign.smallLabel,
+                          style: AppDesign.type(AppDesign.controlLabel,
+                              weight: FontWeight.w600))));
 
           Widget button(PlacedButton placed) => SizedBox(
               height: rowHeight,
@@ -376,7 +392,7 @@ class _MixerRailState extends State<MixerRail> {
                                         actions: widget.actions, badge: true),
                               ])))),
               ]));
-        }));
+        })));
   }
 
   Future<void> _moreButtons(BuildContext anchor, List<PlacedButton> buttons) =>

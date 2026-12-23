@@ -754,7 +754,7 @@ String _targetLabel(MixerChannel channel) =>
 String _controlLabel(MixerReadoutControl control, {String? sendMix}) =>
     switch (control) {
       MixerReadoutControl.volume =>
-        sendMix == null ? 'Volume' : 'Send to $sendMix',
+        sendMix == null ? 'Fader' : 'Send to $sendMix',
       MixerReadoutControl.pan => sendMix == null ? 'Pan' : 'Pan to $sendMix',
       MixerReadoutControl.gain => 'Gain',
     };
