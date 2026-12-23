@@ -160,10 +160,14 @@ class _EqTabState extends State<_EqTab> {
     final label = !_showRta
         ? 'RTA off'
         : !active
-            ? 'RTA idle'
+            ? resume != null
+                ? 'RTA paused'
+                : 'RTA idle'
             : frame?.isShared == true || store.spectrumNotice != null
-                ? 'Shared'
-                : selection?.position ?? 'RTA';
+                ? 'RTA shared'
+                : selection == null
+                    ? 'RTA'
+                    : 'RTA ${selection.position.replaceFirst(' EQ', '')}';
     return PopupMenuButton<Object>(
         key: ValueKey((epoch, access, key)),
         popUpAnimationStyle: AnimationStyle.noAnimation,
@@ -258,7 +262,8 @@ class _EqTabState extends State<_EqTab> {
                   CheckedPopupMenuItem(
                       checked: position == selection.position,
                       value: (receipt: selection, position: position),
-                      child: Text(position)),
+                      child: Text(
+                          '${position[0].toUpperCase()}${position.substring(1)}')),
               ] else if (_showRta && !active && store.spectrumNotice != null)
                 PopupMenuItem(
                     enabled: false, child: Text(store.spectrumNotice!)),
@@ -270,7 +275,7 @@ class _EqTabState extends State<_EqTab> {
             ],
         // One width for every state, so its neighbours stay in place.
         child: Container(
-            width: AppDesign.touchTarget * 2.5,
+            width: AppDesign.touchTarget * 3,
             padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
             child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               Icon(
@@ -281,9 +286,7 @@ class _EqTabState extends State<_EqTab> {
                   size: 19),
               const SizedBox(width: AppDesign.spaceXs),
               Flexible(
-                  child: Text(label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                  child: ConsoleFitText([label],
                       style: consoleTextStyle(
                           context, ConsoleTextRole.smallLabel))),
               Icon(Icons.arrow_drop_down, color: palette.mutedText, size: 18),
