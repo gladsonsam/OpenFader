@@ -210,6 +210,11 @@ impl MixerDriver for WingDriver {
     fn metered_strips(&self, family: &StripFamily) -> usize {
         crate::meters::metered_strips(family)
     }
+    /// The first two words of a channel are its input, see `WingLevel::input`.
+    fn input_level(&self, family: &StripFamily) -> bool {
+        use openfader_core::StripKind;
+        matches!(family.kind, StripKind::In | StripKind::Ret)
+    }
     fn poll_meters(&self) -> MeterFrame {
         self.meter_sample()
             .map(|s| MeterFrame {

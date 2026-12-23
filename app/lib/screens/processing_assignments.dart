@@ -454,7 +454,7 @@ class _AutomixWeight extends StatelessWidget {
     }
 
     String text() {
-      final value = store.paramNum(leaf);
+      final value = store.sentParam(leaf)?.value ?? store.paramNum(leaf);
       if (!current() || value == null) return '—';
       return format(shown(value));
     }
@@ -506,7 +506,8 @@ class _AutomixWeight extends StatelessWidget {
           key: ValueKey(captured),
           label: 'Weight',
           headed: true,
-          value: shown(live),
+          value: shown(store.sentParam(leaf)?.value ?? live),
+          sent: store.sentParam(leaf) != null,
           min: low,
           max: high,
           text: text(),

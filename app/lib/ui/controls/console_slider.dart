@@ -44,6 +44,10 @@ class ConsoleSlider extends StatefulWidget {
 
   /// Reads the value under the finger before it is sent.
   final String Function(double value)? format;
+
+  /// The value is on its way to the mixer. It shows as it was left and cannot
+  /// be moved until the mixer answers.
+  final bool sent;
   const ConsoleSlider({
     super.key,
     required this.label,
@@ -69,6 +73,7 @@ class ConsoleSlider extends StatefulWidget {
     this.scale,
     this.level,
     this.format,
+    this.sent = false,
     this.color,
   });
   @override
@@ -92,6 +97,8 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
 
   @override
   Widget build(BuildContext context) {
+    final usable = widget.enabled && !widget.sent;
+    final lit = widget.enabled || widget.sent;
     final color = widget.color ?? ConsolePalette.of(context).accentFill;
     final v = _drag ?? widget.value;
     final candidate =
@@ -121,23 +128,23 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
           child: LayoutBuilder(
             builder: (context, box) => Semantics(
               slider: true,
-              enabled: widget.enabled,
+              enabled: usable,
               label: widget.label,
               value: widget.text,
-              hint: widget.enabled && reset != null
+              hint: usable && reset != null
                   ? 'Double-tap to reset to $reset'
                   : null,
-              increasedValue: widget.enabled
+              increasedValue: usable
                   ? (v + (widget.max - widget.min) / 100)
                         .clamp(widget.min, widget.max)
                         .toStringAsFixed(2)
                   : null,
-              decreasedValue: widget.enabled
+              decreasedValue: usable
                   ? (v - (widget.max - widget.min) / 100)
                         .clamp(widget.min, widget.max)
                         .toStringAsFixed(2)
                   : null,
-              onIncrease: widget.enabled
+              onIncrease: usable
                   ? () {
                       widget.onFocus?.call();
                       _commit(
@@ -147,7 +154,7 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
                       );
                     }
                   : null,
-              onDecrease: widget.enabled
+              onDecrease: usable
                   ? () {
                       widget.onFocus?.call();
                       _commit(
@@ -159,21 +166,21 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
                   : null,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: widget.enabled ? _focusControl : null,
-                onDoubleTap: widget.enabled && reset != null
+                onTap: usable ? _focusControl : null,
+                onDoubleTap: usable && reset != null
                     ? () {
                         _focusControl();
                         _commit(reset);
                       }
                     : null,
                 child: ConsoleDragArea(
-                  onStart: widget.enabled
+                  onStart: usable
                       ? (_) {
                           widget.onFocus?.call();
                           setState(() => _drag = widget.value);
                         }
                       : null,
-                  onUpdate: widget.enabled
+                  onUpdate: usable
                       ? (d) {
                           final next =
                               ((_drag ?? widget.value) +
@@ -189,10 +196,10 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
                           widget.onChanged(next);
                         }
                       : null,
-                  onEnd: widget.enabled ? (_) => _endDrag() : null,
-                  onCancel: widget.enabled ? _endDrag : null,
+                  onEnd: usable ? (_) => _endDrag() : null,
+                  onCancel: usable ? _endDrag : null,
                   child: Opacity(
-                    opacity: widget.enabled ? 1 : .45,
+                    opacity: lit ? 1 : .45,
                     child: CustomPaint(
                       size: Size(box.maxWidth, 44),
                       painter: _ConsoleSliderPainter(
@@ -216,7 +223,7 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
         ),
       ],
     );
-    final type = widget.enabled && widget.onFocus != null
+    final type = usable && widget.onFocus != null
         ? ValueEntry.of(context)
         : null;
     Widget text(
@@ -239,17 +246,17 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
         ? null
         : text(
             shown,
-            widget.enabled ? palette.text : palette.mutedText,
+            lit ? palette.text : palette.mutedText,
             FontWeight.w600,
           );
     Widget entry(Widget child) => Semantics(
       button: type != null,
-      enabled: widget.enabled,
+      enabled: usable,
       label: '${widget.label}, $shown',
       hint: type == null ? null : 'Activate to type a value',
       excludeSemantics: true,
       child: InkWell(
-        onTap: !widget.enabled
+        onTap: !usable
             ? null
             : () {
                 _focusControl();

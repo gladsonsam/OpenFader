@@ -308,6 +308,7 @@ pub trait DynDriver: Send + Sync {
     fn topology(&self) -> Vec<StripFamily>;
     fn connected_inputs(&self) -> Option<usize>;
     fn metered_strips(&self, family: &StripFamily) -> usize;
+    fn input_level(&self, family: &StripFamily) -> bool;
     fn stereo_pairs(&self) -> Vec<[u16; 2]> {
         Vec::new()
     }
@@ -1969,6 +1970,7 @@ macro_rules! impl_dyn_driver {
             topology() -> Vec<StripFamily>;
             connected_inputs() -> Option<usize>;
             metered_strips(family: &StripFamily) -> usize;
+            input_level(family: &StripFamily) -> bool;
             stereo_pairs() -> Vec<[u16; 2]>;
             capabilities() -> &'static [&'static str];
             param_defs() -> &'static [ParamDef];

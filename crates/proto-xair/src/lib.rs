@@ -737,6 +737,12 @@ impl MixerDriver for XAirDriver {
         &["post", "gr_gate", "gr_comp"]
     }
 
+    /// The channel lanes of `/meters/1` are before the fader, see
+    /// `driver_poll_meters`. The tap name `post` is that of the main mix.
+    fn input_level(&self, family: &openfader_core::StripFamily) -> bool {
+        self.known_model() && family.kind == openfader_core::StripKind::In
+    }
+
     fn name(&self) -> &'static str {
         "xair"
     }

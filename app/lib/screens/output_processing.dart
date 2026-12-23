@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import '../widgets/inline_feedback.dart';
 import '../core/control_reset.dart';
 import '../ui/console.dart';
@@ -6,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/destination_controls.dart';
 import '../core/output_processing.dart';
+import '../core/store.dart' show confirmTimeoutMs;
 import '../core/output_geq.dart';
 import '../widgets/destination_control_editor.dart';
 import '../widgets/output_processor_presets.dart';
@@ -524,6 +526,7 @@ class _ControlTileState extends State<_ControlTile> {
   int? _dragAccessEpoch;
   double? _draft;
   bool _pending = false;
+  Future<String?>? _answer;
 
   @override
   void didUpdateWidget(covariant _ControlTile oldWidget) {
@@ -547,15 +550,30 @@ class _ControlTileState extends State<_ControlTile> {
       widget.onComplete(control);
       return;
     }
+    // The cap stays where it was left until the mixer answers.
     setState(() {
       _pending = true;
-      _draft = null;
+      _draft = control.numeric ? value : null;
       _dragControl = null;
     });
     widget.onFocus(control, null, true);
-    final error = await widget.store.setDestinationControl(control, value);
+    final answer = widget.store.setDestinationControl(control, value);
+    unawaited(Future<void>.delayed(
+      const Duration(milliseconds: confirmTimeoutMs),
+      () {
+        // No answer in time, so the known value shows again.
+        if (mounted && _pending && identical(answer, _answer)) {
+          setState(() => _draft = null);
+        }
+      },
+    ));
+    _answer = answer;
+    final error = await answer;
     if (!mounted) return;
-    setState(() => _pending = false);
+    setState(() {
+      _pending = false;
+      _draft = null;
+    });
     widget.onComplete(control);
     if (error != null) {
       InlineFeedbackScope.show(context, error);

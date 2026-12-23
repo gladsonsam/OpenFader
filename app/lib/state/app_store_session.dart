@@ -203,6 +203,7 @@ mixin _AppStoreSession on _AppStoreContext {
     _maps.confirmed.clear();
     _interruptGainFaders(reset: true);
     _maps.pending.clear();
+    _forgetSent();
     _confirmedFader.clear();
     _confirmedMute.clear();
     // During a health check the driver still owns the same topology. Drop

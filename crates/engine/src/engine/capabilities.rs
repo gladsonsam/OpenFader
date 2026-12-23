@@ -209,6 +209,7 @@ impl Engine {
                 connected: connected
                     .filter(|n| f.kind == openfader_core::StripKind::In && *n < f.count),
                 metered: Some(self.drv(&driver).metered_strips(f)).filter(|n| *n < f.count),
+                input_level: self.drv(&driver).input_level(f),
             })
             .collect();
         Event::Caps {

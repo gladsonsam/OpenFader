@@ -1135,6 +1135,10 @@ pub struct TopologyFamily {
     /// all of them have one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metered: Option<usize>,
+    /// The level of these strips is read after the preamp and before the
+    /// fader. Absent when it is not or the mixer does not say.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub input_level: bool,
 }
 
 /// One `caps.fx` param row (R2): a design FX type's param table entry.

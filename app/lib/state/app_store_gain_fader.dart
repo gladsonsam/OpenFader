@@ -21,11 +21,17 @@ typedef _GainTarget = ({
 class _GainWrite {
   final _GainTarget target;
   final double desired, deadline;
+  final double sentAt;
   bool delivered = false;
+
+  /// No answer in time, so the cap shows the known gain again. The write can
+  /// still be confirmed.
+  bool late = false;
   bool verified = false;
   bool refreshing = false;
   bool sawDesired = false;
-  _GainWrite(this.target, this.desired, this.deadline);
+  _GainWrite(this.target, this.desired, this.sentAt)
+      : deadline = sentAt + 10000;
 }
 
 mixin _AppStoreGainFaders
@@ -179,11 +185,17 @@ mixin _AppStoreGainFaders
 
   GainFaderState _gainState(int ch) {
     final read = _readGain(ch);
+    final write = _gainWrites[ch];
+    final late = write?.late == true;
     return (
-      db: read.target?.db,
+      db: read.target?.db ?? (late ? write!.target.db : null),
       step: read.target?.step,
-      reason: _gainUnconfirmed.contains(ch) ? 'Unconfirmed' : read.reason,
-      pending: _gainWrites.containsKey(ch),
+      reason: _gainUnconfirmed.contains(ch)
+          ? 'Unconfirmed'
+          : late
+          ? 'Not ready'
+          : read.reason,
+      pending: write != null && !late,
     );
   }
 
@@ -250,7 +262,7 @@ mixin _AppStoreGainFaders
         if (SendReceipt.number(db) == SendReceipt.number(target.db)) {
           return true;
         }
-        final write = _GainWrite(target, db, _nowMs() + 10000);
+        final write = _GainWrite(target, db, _nowMs());
         _gainWrites[ch] = write;
         // Dispatch before notifying any listeners that could change context.
         unawaited(_dispatchGain(ch, write));
@@ -473,6 +485,9 @@ mixin _AppStoreGainFaders
           if (write.refreshing) continue;
           if (!write.sawDesired) _failGain(ch);
           _gainWrites.remove(ch);
+          _gainDirty.add(ch);
+        } else if (!write.late && now >= write.sentAt + ps.confirmTimeoutMs) {
+          write.late = true;
           _gainDirty.add(ch);
         }
       }
