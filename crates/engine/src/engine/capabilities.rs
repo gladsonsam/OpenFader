@@ -280,7 +280,20 @@ impl Engine {
 
     /// True while any connected client negotiated meter taps.
     pub(super) fn any_taps_client(&self) -> bool {
-        self.clients.read().unwrap().values().any(|e| e.taps)
+        let clients = self.clients.read().unwrap();
+        clients.values().any(|e| e.taps && !e.quiet)
+    }
+
+    /// Changes when a client joins or wants meters again. It needs every
+    /// current value then, not only the next change.
+    pub(super) fn meter_audience(&self) -> u64 {
+        self.next_client.load(Ordering::Relaxed) + self.meters_wanted.load(Ordering::Relaxed)
+    }
+
+    /// Whether there are clients and nobody looks at any of them.
+    pub(super) fn all_quiet(&self) -> bool {
+        let clients = self.clients.read().unwrap();
+        !clients.is_empty() && clients.values().all(|e| e.quiet)
     }
 
     /// Max concurrent poller queries for one tick (config override or

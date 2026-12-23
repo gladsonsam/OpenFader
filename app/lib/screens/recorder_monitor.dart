@@ -3,8 +3,16 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/control_reset.dart';
 import '../ui/console.dart';
 import 'recorder.dart';
+
+/// Whether the recorder host can play its inputs at all. A host that does not
+/// say so gives its reason in the Monitor tab.
+bool recorderMonitorSupported(Map<String, dynamic> state) {
+  final capabilities = state['capabilities'];
+  return capabilities is! Map || capabilities['monitor'] != false;
+}
 
 /// Owns the monitor config being edited and its coalescing save. The Monitor
 /// tab and the Inputs grid share one instance so both edit the same config.
@@ -116,6 +124,9 @@ class RecorderMonitorController extends ChangeNotifier {
 
   /// True while the monitor output is running.
   bool get active => _monitor['active'] == true;
+
+  /// False when the system of the host has no input monitoring.
+  bool get supported => recorderMonitorSupported(store.state);
 
   /// Why monitoring cannot exist on this host at all, or null.
   String? get unavailableReason =>
@@ -286,21 +297,20 @@ class RecorderMonitorPanel extends StatelessWidget {
         : ', ${endpoint['channels'] is num ? endpoint['channels'] : '?'} '
               'channels, ${endpoint['sample_rate'] is num ? endpoint['sample_rate'] : '?'} Hz';
     final showSave = controller._dirty && config.outputDeviceId.isNotEmpty;
-    final save = ConsoleButton(
+    final save = ConsoleKey(
       label: controller._saving ? 'Saving' : 'Save settings',
-      size: ConsoleButtonSize.dense,
+      section: true,
       onPressed: busy ? null : controller.apply,
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return ConsoleSections(
       children: [
-        Row(
-          spacing: AppDesign.spaceXs,
+        ConsoleSectionRow(
           children: [
             Expanded(
               child: ConsoleSelect<String>(
                 label: 'Monitor output$detail',
                 value: config.outputDeviceId,
+                section: true,
                 expand: true,
                 maxWidth: double.infinity,
                 options: [
@@ -319,7 +329,6 @@ class RecorderMonitorPanel extends StatelessWidget {
               label: active
                   ? 'Stop monitoring'
                   : startReason ?? 'Start monitoring',
-              filled: true,
               selected: active,
               onPressed: busy
                   ? null
@@ -332,7 +341,6 @@ class RecorderMonitorPanel extends StatelessWidget {
             ),
             ConsoleIconButton(
               label: 'Mute output',
-              filled: true,
               selected: config.muted,
               onPressed: busy
                   ? null
@@ -343,7 +351,6 @@ class RecorderMonitorPanel extends StatelessWidget {
             ),
             ConsoleIconButton(
               label: 'Start automatically',
-              filled: true,
               selected: config.autoStart,
               onPressed: busy
                   ? null
@@ -355,7 +362,6 @@ class RecorderMonitorPanel extends StatelessWidget {
             Builder(
               builder: (anchor) => ConsoleIconButton(
                 label: 'Diagnostics',
-                filled: true,
                 onPressed: () => showAnchoredPopover<void>(
                   anchor,
                   (_) => _DiagnosticsPopover(store: controller.store),
@@ -366,22 +372,14 @@ class RecorderMonitorPanel extends StatelessWidget {
             ),
           ],
         ),
-        if (notice != null) ...[
-          const SizedBox(height: AppDesign.spaceSm),
-          Row(
-            spacing: AppDesign.spaceSm,
-            children: [
-              Expanded(child: RecorderNotice(notice)),
-              if (showSave) save,
-            ],
+        if (notice != null)
+          Padding(
+            padding: AppDesign.panelPadding,
+            child: RecorderNotice(notice),
           ),
-        ] else if (showSave) ...[
-          const SizedBox(height: AppDesign.spaceSm),
-          Align(alignment: Alignment.centerLeft, child: save),
-        ],
-        const SizedBox(height: AppDesign.spaceMd),
-        ConsolePanel(
-          color: ConsolePalette.of(context).chip,
+        if (showSave) save,
+        Padding(
+          padding: AppDesign.panelPadding,
           child: MonitorDbSlider(
             label: 'Master gain',
             value: config.masterGainDb,
@@ -391,24 +389,25 @@ class RecorderMonitorPanel extends StatelessWidget {
             onChangeEnd: (_) => controller.apply(),
           ),
         ),
-        const SizedBox(height: AppDesign.spaceSm),
-        ConsolePanel(
-          color: ConsolePalette.of(context).chip,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: AppDesign.spaceXs,
-            children: [
-              _PeakMeter(
-                label: 'L',
-                peak: _number(monitor['peak_left']),
-                muted: config.muted,
-              ),
-              _PeakMeter(
-                label: 'R',
-                peak: _number(monitor['peak_right']),
-                muted: config.muted,
-              ),
-            ],
+        Padding(
+          padding: AppDesign.panelPadding,
+          child: ListenableBuilder(
+            listenable: controller.store.live,
+            builder: (context, _) => Column(
+              spacing: AppDesign.spaceXs,
+              children: [
+                _PeakMeter(
+                  label: 'L',
+                  peak: _number(controller._monitor['peak_left']),
+                  muted: config.muted,
+                ),
+                _PeakMeter(
+                  label: 'R',
+                  peak: _number(controller._monitor['peak_right']),
+                  muted: config.muted,
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -422,7 +421,7 @@ class _DiagnosticsPopover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: store,
+    listenable: Listenable.merge([store, store.live]),
     builder: (context, _) {
       final monitor = store.state['monitor'] is Map
           ? store.state['monitor'] as Map
@@ -506,6 +505,12 @@ class MonitorDbSlider extends StatelessWidget {
       text: text,
       inline: true,
       fillFromStart: true,
+      resetEnabled: canResetLevelToUnity(
+        clamped,
+        muted: false,
+        min: _min,
+        max: _max,
+      ),
       resetValue: 0,
       enabled: enabled,
       onChanged: onChanged,
@@ -608,7 +613,7 @@ class _PeakMeter extends StatelessWidget {
             borderRadius: BorderRadius.circular(2),
             child: Container(
               height: 10,
-              color: p.groove(p.well),
+              color: p.groove(p.chip),
               alignment: Alignment.centerLeft,
               child: FractionallySizedBox(
                 widthFactor: fraction.clamp(0.0, 1.0).toDouble(),
@@ -626,6 +631,8 @@ class _PeakMeter extends StatelessWidget {
                 : db <= -60
                 ? '−∞ dB'
                 : '${db.toStringAsFixed(1)} dB',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             role: ConsoleTextRole.caption,
             tone: ConsoleTextTone.muted,
             textAlign: TextAlign.right,

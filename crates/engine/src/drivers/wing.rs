@@ -177,6 +177,8 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
 
     // ---- FX ----
     async fn get_fx_param_with_type(&self, slot: u8, param: u8, effect: Option<u8>) -> anyhow::Result<f32> { self.read_fx(slot, param, effect).await }
+    fn reads_fx_together(&self) -> bool { true }
+    async fn read_fx_slot(&self, slot: u8, effect: u8) -> anyhow::Result<Vec<(u8, f32)>> { Self::read_fx_slot(self, slot, effect).await }
     fn fx_flavor(&self) -> FxFlavor { FxFlavor::Numbered }
     fn fx_slot_count(&self) -> usize { 16 }
     async fn fx_set_type(&self, slot: u8, model: &str) -> anyhow::Result<()> { self.set_fx_model(slot, model).await }

@@ -142,11 +142,12 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
                     tabs: [
                       (RecorderSetupTab.interface, Icons.usb, 'Interface'),
                       (RecorderSetupTab.inputs, Icons.grid_view, 'Inputs'),
-                      (
-                        RecorderSetupTab.monitor,
-                        _monitor.active ? Icons.headphones : Icons.headset,
-                        'Monitor',
-                      ),
+                      if (_monitor.supported)
+                        (
+                          RecorderSetupTab.monitor,
+                          _monitor.active ? Icons.headphones : Icons.headset,
+                          'Monitor',
+                        ),
                     ],
                     selected: _tab,
                     onSelected: (tab) => setState(() => _tab = tab),
@@ -202,7 +203,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
         // Title lines up with the tab strip; the close glyph with its edge.
         padding: const EdgeInsets.only(
           left: AppDesign.spaceMd,
-          right: AppDesign.spaceXs,
+          right: AppDesign.spaceMd - AppDesign.keyAir,
         ),
         child: Row(
           children: [
@@ -326,9 +327,11 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
     return Semantics(
       liveRegion: true,
       container: true,
-      child: SizedBox(
-        height: AppDesign.touchTarget,
-        child: Padding(
+      button: fix != null,
+      child: InkWell(
+        onTap: fix,
+        child: Container(
+          height: AppDesign.touchTarget,
           padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
           child: Row(
             spacing: AppDesign.spaceSm,
@@ -342,13 +345,10 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
                 ),
               ),
               ?trailing,
-              if (fixLabel != null)
-                ConsoleButton(
-                  size: ConsoleButtonSize.dense,
-                  variant: ConsoleButtonVariant.quiet,
-                  label: fixLabel,
-                  onPressed: fix,
-                ),
+              if (fix != null) ...[
+                ConsoleText(fixLabel!, weight: FontWeight.w600, maxLines: 1),
+                ConsoleEndIcon(Icons.chevron_right, color: p.mutedText),
+              ],
             ],
           ),
         ),
@@ -388,7 +388,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
       child: Tooltip(
         message: reason == null ? name : '$name\n$reason',
         child: Material(
-          color: selected ? p.recorderOlive : p.chip,
+          color: selected ? p.recorderOlive : p.well,
           child: InkWell(
             onTap: onTap,
             child: ConstrainedBox(
@@ -416,7 +416,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
                             name,
                             weight: FontWeight.w600,
                             tone: tone,
-                            maxLines: 1,
+                            maxLines: 3,
                             overflow: TextOverflow.ellipsis,
                           ),
                           Row(
@@ -444,7 +444,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
     );
   }
 
-  /// Raised summary tile: bold value over a muted detail line.
+  /// Bold value over a muted detail line.
   Widget _tile(
     BuildContext context, {
     required IconData icon,
@@ -458,11 +458,6 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
         minHeight: AppDesign.toolbarCompactHeight,
       ),
       padding: AppDesign.controlPadding,
-      decoration: BoxDecoration(
-        color: p.chip,
-        borderRadius: BorderRadius.circular(AppDesign.panelRadius),
-        border: Border.all(color: p.recorderBorder),
-      ),
       child: Row(
         spacing: AppDesign.spaceMd,
         children: [
@@ -496,7 +491,6 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
   }
 
   Widget _interfaceTab(BuildContext context) {
-    final p = ConsolePalette.of(context);
     final s = store.state;
     final device = _selectedDevice;
     final gain = widget.takeGain;
@@ -516,77 +510,48 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: AppDesign.spaceMd,
       children: [
-        Row(
+        ConsoleSections(
           children: [
-            const Expanded(
-              child: ConsoleText(
-                'CAPTURE DEVICE',
-                role: ConsoleTextRole.caption,
-                tone: ConsoleTextTone.muted,
-                weight: FontWeight.w700,
-                maxLines: 1,
-              ),
-            ),
-            ConsoleIconButton(
+            ConsoleKey(
               label: 'Refresh interfaces',
-              filled: true,
+              icon: Icons.refresh,
+              section: true,
               onPressed:
                   store.pending ||
                       !store.connected ||
                       s['device_scan_pending'] == true
                   ? null
                   : store.refreshDevices,
-              child: const Icon(Icons.refresh),
+              unavailableReason: !store.connected
+                  ? 'Reconnect the recorder computer first.'
+                  : 'Wait for the current operation.',
             ),
+            for (final device in devices) _deviceRow(context, device),
           ],
         ),
-        if (devices.isNotEmpty)
-          DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppDesign.panelRadius),
-              border: Border.all(color: p.recorderBorder),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(AppDesign.panelRadius),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (var i = 0; i < devices.length; i++) ...[
-                    if (i > 0) Divider(height: 1, color: p.line),
-                    _deviceRow(context, devices[i]),
-                  ],
-                ],
-              ),
-            ),
-          ),
         if (store.error != null) ConsoleFeedback(message: store.error),
         if (s['device_scan_error'] != null)
           RecorderNotice('${s['device_scan_error']}'),
-        Row(
-          spacing: AppDesign.spaceSm,
+        ConsoleSections(
           children: [
-            Expanded(
-              child: _tile(
-                context,
-                icon: Icons.storage_outlined,
-                value: free == null
-                    ? 'Disk space unknown'
-                    : '${_freeLabel(free)} free',
-                detail: remaining == null ? null : '$remaining at $inputs ch',
-              ),
+            _tile(
+              context,
+              icon: Icons.storage_outlined,
+              value: free == null
+                  ? 'Disk space unknown'
+                  : '${_freeLabel(free)} free',
+              detail: remaining == null ? null : '$remaining at $inputs ch',
             ),
             if (currentGainDb != null)
-              Expanded(
-                child: _tile(
-                  context,
-                  icon: Icons.tune,
-                  value: 'Take gain',
-                  detail: 'Open take',
-                  trailing: ConsoleButton(
-                    size: ConsoleButtonSize.dense,
-                    label: '$currentGainDb dB',
-                    onPressed: _canSelect ? gain?.onAdjust : null,
-                  ),
+              _tile(
+                context,
+                icon: Icons.tune,
+                value: 'Take gain',
+                detail: 'Open take',
+                trailing: ConsoleButton(
+                  size: ConsoleButtonSize.dense,
+                  label: '$currentGainDb dB',
+                  onPressed: _canSelect ? gain?.onAdjust : null,
                 ),
               ),
           ],

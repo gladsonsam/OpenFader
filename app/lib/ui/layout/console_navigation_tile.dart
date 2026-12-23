@@ -4,6 +4,7 @@ import '../../design.dart';
 import '../../palette.dart';
 import '../motion.dart';
 import '../text/console_text.dart';
+import 'console_edges.dart';
 
 /// Full-width tappable row that opens a page or action. Disabled when
 /// [onTap] is null.
@@ -39,9 +40,8 @@ class ConsoleNavigationTile extends StatelessWidget {
         trailing ??
         (!showChevron
             ? null
-            : Icon(
+            : ConsoleEndIcon(
                 Icons.chevron_right,
-                size: AppDesign.iconSize,
                 color: consoleTextColor(context, tone),
               ));
     return Semantics(

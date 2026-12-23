@@ -24,23 +24,16 @@ class _MixesDetail extends StatelessWidget {
   );
 
   Widget _mixes(BuildContext context) {
-    final wide =
-        MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
     final unavailable = store.mixes.unavailableReason;
     if (unavailable != null) {
-      return _Section(title: 'Local mixes', children: [
-        Padding(padding: const EdgeInsets.all(16), child: Text(unavailable)),
-      ]);
+      return _Section(
+        title: 'Local mixes',
+        children: [
+          Padding(padding: AppDesign.panelPadding, child: Text(unavailable)),
+        ],
+      );
     }
     final mixes = store.mixes.mixes;
-    Widget actions(List<Widget> children) => Padding(
-          padding: EdgeInsets.only(top: wide ? 20 : 16),
-          child: ConsoleActionGroup(
-            spacing: wide ? 14 : 10,
-            runSpacing: wide ? 14 : 10,
-            children: children,
-          ),
-        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -48,26 +41,9 @@ class _MixesDetail extends StatelessWidget {
           title: 'Local mixes',
           children: [
             if (mixes.isEmpty)
-              Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: wide ? 32 : 22,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'No mixes saved yet',
-                      style: AppDesign.text(
-                        family: AppDesign.font,
-                        size: AppDesign.rowLabel,
-                        height: wide ? 1.25 : 24 / 18,
-                        weight: FontWeight.w500,
-                        color: ConsolePalette.of(context).text,
-                      ),
-                    ),
-                  ],
-                ),
+              const _PrefRow(
+                label: 'No mixes saved yet',
+                trailing: SizedBox.shrink(),
               )
             else
               for (final m in mixes)
@@ -79,8 +55,7 @@ class _MixesDetail extends StatelessWidget {
                   },
                   onDelete: () => confirm(
                     title: 'Delete ${m.name}?',
-                    body:
-                        'This local mix will be removed from this device. Your connected mixer will not change.',
+                    body: 'This local mix will be removed from this device. Your connected mixer will not change.',
                     action: 'Delete mix',
                     onConfirm: () async {
                       await store.deleteMix(m);
@@ -88,27 +63,25 @@ class _MixesDetail extends StatelessWidget {
                     },
                   ),
                 ),
+            _ActionRow(
+              label: 'Import mix',
+              icon: Icons.upload_outlined,
+              onTap: () async {
+                try {
+                  final err = await store.importMix();
+                  if (err == null) {
+                    toast('Mix imported');
+                  } else if (err != 'cancelled') {
+                    toast(err);
+                  }
+                } catch (error) {
+                  toast(plainError(error));
+                }
+              },
+            ),
+            _ActionRow(label: 'Open offline mixer', onTap: onOpenMixer),
           ],
         ),
-        actions([
-          _PrimaryButton(
-            label: 'Import mix',
-            icon: Icons.upload_outlined,
-            onTap: () async {
-              try {
-                final err = await store.importMix();
-                if (err == null) {
-                  toast('Mix imported');
-                } else if (err != 'cancelled') {
-                  toast(err);
-                }
-              } catch (error) {
-                toast(plainError(error));
-              }
-            },
-          ),
-          _PlainButton(label: 'Open offline mixer', onTap: onOpenMixer),
-        ]),
         _Section(
           title: 'Backups',
           children: [
@@ -137,36 +110,32 @@ class _MixesDetail extends StatelessWidget {
                     : 'Saved on this device',
               ),
             ),
+            _ActionRow(
+              label: 'Export backup',
+              desc: 'Local mixes only',
+              icon: Icons.download_outlined,
+              onTap: () async {
+                await store.exportBackup();
+                toast('Backup exported');
+              },
+            ),
+            _ActionRow(
+              label: 'Import backup',
+              icon: Icons.upload_outlined,
+              onTap: () async {
+                final res = await store.importBackup();
+                if (res == 'cancelled') return;
+                final n = int.tryParse(res);
+                if (n == null) {
+                  toast(res);
+                } else if (n == 0) {
+                  toast('Nothing valid to import');
+                } else {
+                  toast('$n mix${n == 1 ? '' : 'es'} imported');
+                }
+              },
+            ),
           ],
-        ),
-        actions([
-          _PlainButton(
-            label: 'Export backup',
-            icon: Icons.download_outlined,
-            onTap: () async {
-              await store.exportBackup();
-              toast('Backup exported');
-            },
-          ),
-          _PlainButton(
-            label: 'Import backup',
-            icon: Icons.upload_outlined,
-            onTap: () async {
-              final res = await store.importBackup();
-              if (res == 'cancelled') return;
-              final n = int.tryParse(res);
-              if (n == null) {
-                toast(res);
-              } else if (n == 0) {
-                toast('Nothing valid to import');
-              } else {
-                toast('$n mix${n == 1 ? '' : 'es'} imported');
-              }
-            },
-          ),
-        ]),
-        const _Note(
-          'An exported backup holds local mixes only.',
         ),
       ],
     );
@@ -185,51 +154,19 @@ class _MixRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    final wide =
-        MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
-    return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: 16,
-        vertical: wide ? 22 : 16,
-      ),
-      child: Row(
+    return ConsolePreferenceRow(
+      label: mix.name,
+      description: mix.mixerModel,
+      endAir: AppDesign.keyAir,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  mix.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppDesign.text(
-                    family: AppDesign.font,
-                    size: AppDesign.rowLabel,
-                    weight: FontWeight.w500,
-                    color: palette.text,
-                  ),
-                ),
-                SizedBox(height: wide ? 7 : 4),
-                Text(
-                  mix.mixerModel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppDesign.text(
-                    family: AppDesign.font,
-                    size: AppDesign.body,
-                    color: palette.mutedText,
-                  ),
-                ),
-              ],
-            ),
-          ),
           _IconBtnInline(
             tooltip: 'Export ${mix.name}',
             onTap: onExport,
             icon: Icons.download_outlined,
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: AppDesign.spaceXs),
           _IconBtnInline(tooltip: 'Delete ${mix.name}', onTap: onDelete),
         ],
       ),
@@ -286,26 +223,19 @@ class _LayoutFileSection extends StatelessWidget {
             () => _startFrom(context, anchor),
           ),
         ),
-        layout(
-          'Go back to previous layout',
-          layouts.hasPrevious ? null : 'No earlier layout yet',
-          () async {
+        if (layouts.hasPrevious)
+          layout('Go back to previous layout', null, () async {
             await layouts.goBack();
             toast('Previous layout is back');
-          },
-        ),
-        Builder(
-          builder: (anchor) => layout(
-            'Earlier layouts',
-            blocked ??
-                (backups.isNotEmpty
-                    ? null
-                    : store.prefs.autoBackup
-                    ? 'Kept before each change. None yet'
-                    : 'Automatic backups are off'),
-            () => _earlier(context, anchor, backups),
+          }),
+        if (backups.isNotEmpty)
+          Builder(
+            builder: (anchor) => layout(
+              'Earlier layouts',
+              blocked,
+              () => _earlier(context, anchor, backups),
+            ),
           ),
-        ),
       ],
     );
   }
@@ -463,6 +393,7 @@ class _LayoutSetupSection extends StatelessWidget {
           onTap: used ? null : () => _runSettingsAction(context, use),
           child: ConsolePreferenceRow(
             label: setup.name,
+            endAir: AppDesign.keyAir,
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -473,7 +404,6 @@ class _LayoutSetupSection extends StatelessWidget {
                     color: p.accent,
                     semanticLabel: 'In use',
                   ),
-                const SizedBox(width: AppDesign.spaceSm),
                 Builder(
                   builder: (anchor) => _IconBtnInline(
                     tooltip: 'Rename or delete ${setup.name}',
@@ -503,11 +433,7 @@ class _LayoutSetupSection extends StatelessWidget {
           child: ConsolePreferenceRow(
             label: 'New setup',
             description: 'A copy of the present layout',
-            trailing: _SettingsIcon(
-              Icons.add,
-              size: AppDesign.iconSize,
-              color: p.mutedText,
-            ),
+            trailing: const _EndIcon(Icons.add),
           ),
         ),
       ],

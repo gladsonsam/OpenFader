@@ -111,7 +111,7 @@ class MixerEntry extends StatelessWidget {
               Icons.headphones,
               reason == null ? palette.bus : palette.mutedText,
             ),
-            trailing: const Icon(Icons.arrow_drop_down),
+            trailing: const ConsoleEndIcon(Icons.arrow_drop_down),
             outlined: true,
             onTap: reason == null ? () => _pick(anchor) : null,
           ),

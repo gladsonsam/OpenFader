@@ -168,6 +168,12 @@ impl XAirDriver {
         Ok(session.subscribe_meters())
     }
 
+    /// Nobody looks at the meters now, or somebody does again.
+    pub fn rest_meters(&self, rest: bool) {
+        self.meters_rest
+            .send_if_modified(|now| std::mem::replace(now, rest) != rest);
+    }
+
     /// Spawn the meter renewal loop: re-send `/xremote` and all `/meters`
     /// subscribes every `interval` so the desk keeps streaming. Fire-and-forget detached task over a
     /// cloned [`std::sync::Arc`] socket — no driver/session lock held, so
@@ -275,6 +281,7 @@ impl XAirDriver {
             .transpose()?;
         let midi_query = osc::query_message("/-prefs/midiconfig")?;
         let known_model = self.known_model();
+        let mut resting = self.meters_rest.subscribe();
         let task = tokio::spawn(async move {
             let mut ticker = openfader_transport::session::keepalive_ticker(
                 interval.min(std::time::Duration::from_secs(1)),
@@ -300,10 +307,30 @@ impl XAirDriver {
             // `keepalive_ticker` fires immediately; consume it so the first
             // renewal lands one full `interval` after the initial subscribe.
             ticker.tick().await;
+            let meters = [
+                &sub_levels,
+                &sub_dyn,
+                &sub_dca,
+                &sub_outputs,
+                &sub_inputs,
+                &sub_automix,
+            ];
             loop {
-                ticker.tick().await;
+                let turned = tokio::select! {
+                    _ = ticker.tick() => false,
+                    Ok(()) = resting.changed() => true,
+                };
                 if generation.load(std::sync::atomic::Ordering::Acquire) != connection {
                     break;
+                }
+                let rest = *resting.borrow();
+                let streams = if rest { 0 } else { usize::MAX };
+                if turned {
+                    // Somebody looks again, and the meters come back at once.
+                    for bytes in meters.into_iter().chain(sub_fx.iter()).take(streams) {
+                        let _ = sock.send(bytes).await;
+                    }
+                    continue;
                 }
                 // Rotate complete output pairs across successive ticks so
                 // every bank is refreshed within two seconds without a burst.
@@ -398,22 +425,13 @@ impl XAirDriver {
                     .is_none_or(|(at, _)| at.elapsed() > std::time::Duration::from_millis(500));
                 // A timer tick can land just before the interval is over.
                 let due = renewed.elapsed() + std::time::Duration::from_millis(200) >= interval;
-                if !due && !stale_levels && !stale_dyn {
+                if !due && (rest || !stale_levels && !stale_dyn) {
                     continue;
                 }
                 renewed = std::time::Instant::now();
-                for bytes in [
-                    &sub_levels,
-                    &sub_dyn,
-                    &sub_dca,
-                    &sub_outputs,
-                    &sub_inputs,
-                    &sub_automix,
-                ]
-                .into_iter()
-                .chain(sub_fx.iter())
-                .chain(xremote.iter())
-                {
+                // The changes made on the mixer still arrive while the meters rest.
+                let streams = meters.into_iter().chain(sub_fx.iter()).take(streams);
+                for bytes in xremote.iter().chain(streams) {
                     if let Err(error) = sock.send(bytes).await {
                         openfader_core::diagnostic!("xair: subscription renewal failed: {error}");
                     }

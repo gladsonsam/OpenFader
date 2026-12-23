@@ -131,7 +131,7 @@ impl Engine {
                 self.broadcast_except(Event::StripSelected { key }, writer);
                 Ok(None)
             }
-            Cmd::Focus { ch, chs } => {
+            Cmd::Focus { ch, chs, fx } => {
                 // Poll-priority hint: either `{"cmd":"focus","ch":N}` or
                 // `{"cmd":"focus","chs":[...]}`. Entries may be indices or
                 // stable strip keys (`ch/01`, …, `main`; `mix/..` accepted).
@@ -163,7 +163,14 @@ impl Engine {
                 if valid.is_empty() {
                     anyhow::bail!("focus channel(s) out of range 0..{nch}");
                 }
-                self.request_focus(writer, &valid);
+                if let Some(slot) = fx {
+                    self.open_fx.store(slot, Ordering::Release);
+                }
+                // An effect opened. The channel behind it is the same, so its
+                // settings are not read again.
+                if fx.is_none() || self.visible.read().unwrap().first() != valid.first() {
+                    self.request_focus(writer, &valid);
+                }
                 if ignored.is_empty() {
                     Ok(None)
                 } else {
@@ -247,6 +254,7 @@ impl Engine {
                 destination_changes,
                 binary_outputs,
                 joined_params,
+                quiet,
             } => {
                 if let Some(v) = binary_meters {
                     if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
@@ -276,6 +284,18 @@ impl Engine {
                 if let Some(v) = joined_params {
                     if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
                         entry.joined_params = v;
+                    }
+                }
+                if let Some(v) = quiet {
+                    let before = self
+                        .clients
+                        .write()
+                        .unwrap()
+                        .get_mut(writer)
+                        .map(|entry| std::mem::replace(&mut entry.quiet, v));
+                    // It missed what is only sent when it changes.
+                    if !v && before == Some(true) {
+                        self.meters_wanted.fetch_add(1, Ordering::Relaxed);
                     }
                 }
                 if let Some(v) = binary_outputs {

@@ -557,6 +557,15 @@ mixin _AppStoreChannel on _AppStoreContext {
   @override
   void cmdFocus() {
     _focusCh = _channel;
+    _sendFocus();
+  }
+
+  /// Read this effect before the others. Null when none is open.
+  void focusEffect(int? slot) {
+    if (_api is! LastKnownEngine) _sendFocus(fx: slot ?? 0);
+  }
+
+  void _sendFocus({int? fx}) {
     // Processing readiness requires independent link readback for both
     // members, even while unlinked. Use provider identities (Return pairs
     // need not start at an even strip ID), and keep the open channel first.
@@ -565,7 +574,9 @@ mixin _AppStoreChannel on _AppStoreContext {
     _send(Cmds.focus([
       _channel,
       if (pair != null) ...pair.where((ch) => ch != _channel),
-    ]));
+      for (final ch in _settingChannels)
+        if (ch != _channel && pair?.contains(ch) != true) ch,
+    ], fx: fx));
   }
 
   @override

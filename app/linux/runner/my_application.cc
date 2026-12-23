@@ -14,6 +14,8 @@ struct _MyApplication {
   gboolean first_frame_received;
   gboolean present_after_first_frame;
   FlMethodChannel* desktop_channel;
+  // A second window with one page of the mixer, in a process of its own.
+  gboolean page_window;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -26,6 +28,16 @@ static void quit_activated(GSimpleAction*, GVariant*, gpointer user_data) {
     fl_method_channel_invoke_method(self->desktop_channel, "requestQuit", nullptr,
                                    nullptr, nullptr, nullptr);
   }
+}
+
+// Dart sends its last change before it ends the process, and Flutter does not
+// lose its view while it still runs.
+static gboolean page_window_closing(GtkWidget*, GdkEvent*, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (self->desktop_channel == nullptr) return FALSE;
+  fl_method_channel_invoke_method(self->desktop_channel, "requestClose", nullptr,
+                                 nullptr, nullptr, nullptr);
+  return TRUE;
 }
 
 // Called when first Flutter frame received.
@@ -101,7 +113,13 @@ static void my_application_activate(GApplication* application) {
   if (use_header_bar) {
     GtkHeaderBar* header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
     gtk_widget_show(GTK_WIDGET(header_bar));
-    gtk_header_bar_set_title(header_bar, "OpenFader");
+    if (self->page_window) {
+      // Without a title of its own the bar shows that of the window, which
+      // names the page.
+      gtk_window_set_title(window, "OpenFader");
+    } else {
+      gtk_header_bar_set_title(header_bar, "OpenFader");
+    }
     gtk_header_bar_set_show_close_button(header_bar, TRUE);
     gtk_window_set_titlebar(window, GTK_WIDGET(header_bar));
   } else {
@@ -138,6 +156,10 @@ static void my_application_activate(GApplication* application) {
   self->desktop_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
       "openfader/desktop", FL_METHOD_CODEC(codec));
+  if (self->page_window) {
+    g_signal_connect(window, "delete-event", G_CALLBACK(page_window_closing),
+                     self);
+  }
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -149,6 +171,16 @@ static gboolean my_application_local_command_line(GApplication* application,
   MyApplication* self = MY_APPLICATION(application);
   // Strip out the first argument as it is the binary name.
   self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
+  self->page_window = g_strv_contains(
+      const_cast<const gchar* const*>(self->dart_entrypoint_arguments),
+      "--page-window");
+  if (self->page_window) {
+    // Do not hand over to the main window, which is the one that asked.
+    g_application_set_flags(
+        application, static_cast<GApplicationFlags>(
+                         g_application_get_flags(application) |
+                         G_APPLICATION_NON_UNIQUE));
+  }
 
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {

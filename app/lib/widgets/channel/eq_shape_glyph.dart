@@ -21,7 +21,7 @@ enum EqGlyph {
 /// an unqualified "Shelf". Null means the key shows the label text instead.
 EqGlyph? eqGlyphFor(String label, {required bool first, required bool last}) {
   final text = label.toLowerCase();
-  if (text.contains('shelf')) {
+  if (text.contains('shelf') || text.endsWith('shv')) {
     if (text.contains('low') || text.startsWith('l')) {
       return EqGlyph.lowShelf;
     }
@@ -38,8 +38,8 @@ EqGlyph? eqGlyphFor(String label, {required bool first, required bool last}) {
   }
   // A vintage EQ band is a broader bell.
   if (text == 'veq') return EqGlyph.wideBell;
-  if (text.contains('low cut') || text.contains('hpf')) return EqGlyph.lowCut;
-  if (text.contains('high cut') || text.contains('lpf')) return EqGlyph.highCut;
+  if (text.contains('low cut') || text == 'lcut' || text.contains('hpf')) return EqGlyph.lowCut;
+  if (text.contains('high cut') || text == 'hcut' || text.contains('lpf')) return EqGlyph.highCut;
   return null;
 }
 

@@ -150,6 +150,19 @@ mixin _AppStoreSession on _AppStoreContext {
     }));
   }
 
+  /// Meters are only sent while this device is looked at. A connection that is
+  /// gone needs no word: the next one starts with meters.
+  /// False when it could not be sent.
+  Future<bool> setQuiet(bool on) async {
+    if (_api is LastKnownEngine) return true;
+    try {
+      await _command(_clientId, Cmds.quiet(on));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // Raw Cmd JSON write for commands with no dedicated store method.
 
   void sendRaw(String json) {
@@ -184,6 +197,7 @@ mixin _AppStoreSession on _AppStoreContext {
     _presetVerifiedFields.clear();
     _invalidatePresetOperations('Connection changed or lost. Reopen presets.');
     _interruptAssignmentEdit('Connection changed or lost. Reopen Quick Assign.');
+    _interruptSetting('The mixer changed');
     _failNameEdits('Connection changed or lost. Reopen the name editor.');
     _coalescer.clear();
     _maps.confirmed.clear();

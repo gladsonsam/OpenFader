@@ -45,6 +45,9 @@ enum MixerBusRole { main, aux, other }
 class MixerBusRow {
   final String id;
   final String name;
+
+  /// What this output was called last time, until the mixer sends its name.
+  final String? remembered;
   final String sub;
   final bool muted;
   final bool active;
@@ -58,6 +61,7 @@ class MixerBusRow {
   const MixerBusRow({
     required this.id,
     required this.name,
+    this.remembered,
     required this.sub,
     required this.muted,
     required this.active,
@@ -115,6 +119,11 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   bool get masterMuted;
   bool get showMasterSolo;
   String get masterName;
+
+  /// The name of a strip and of the chosen output from the last connection,
+  /// until the mixer sends its own. Show them dimmed.
+  String? rememberedName(Strip strip);
+  String? get rememberedMasterName;
   List<MixerBank> get banks;
   String get bank;
 

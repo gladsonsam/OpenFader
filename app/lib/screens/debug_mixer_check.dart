@@ -23,38 +23,73 @@ class DebugMixerCheck extends StatelessWidget {
   Widget build(BuildContext context) {
     final check = this.check;
     final running = check?.running ?? false;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final result = check != null && !running;
+    return ConsoleSections(
       children: [
-        ConsolePreferenceRow(
-          label: 'Check this mixer',
-          description: switch (check) {
-            null => 'Compares the mixer with what OpenFader expects. Changes nothing on it.',
-            MixerCheck(running: true, total: 0) => 'Connecting',
-            MixerCheck(running: true, :final done, :final total) => '$done of $total settings',
-            MixerCheck(:final summary) => summary,
-          },
-          trailing: ConsoleButton(
-            label: running ? 'Stop' : 'Check',
-            onPressed: running ? onStop : onStart,
-          ),
-        ),
-        if (running)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
-            child: ConsoleProgressBar(
-              value: check?.progress,
-              label: 'Checking the mixer',
+        Stack(
+          children: [
+            Padding(
+              padding: AppDesign.panelPadding,
+              child: Row(
+                spacing: AppDesign.spaceMd,
+                children: [
+                  if (result)
+                    Icon(
+                      check.passed
+                          ? Icons.check_circle_outline
+                          : Icons.warning_amber_rounded,
+                      size: AppDesign.iconSize,
+                      color: consoleTextColor(
+                        context,
+                        check.passed
+                            ? ConsoleTextTone.success
+                            : ConsoleTextTone.warning,
+                      ),
+                    ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const ConsoleText(
+                          'Check this mixer',
+                          role: ConsoleTextRole.controlLabel,
+                          weight: FontWeight.w600,
+                        ),
+                        Semantics(
+                          liveRegion: result,
+                          child: ConsoleText(
+                            switch (check) {
+                              null => 'Only reads. Nothing on it changes.',
+                              MixerCheck(running: true, total: 0) =>
+                                'Connecting',
+                              MixerCheck(
+                                running: true,
+                                :final done,
+                                :final total,
+                              ) =>
+                                '$done of $total settings',
+                              MixerCheck(:final summary) => summary,
+                            },
+                            tone: ConsoleTextTone.muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: ConsoleBusyBar(busy: running, value: check?.progress),
+            ),
+          ],
+        ),
         if (check != null && check.affected.isNotEmpty)
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppDesign.spaceLg,
-              0,
-              AppDesign.spaceLg,
-              AppDesign.spaceSm,
-            ),
+            padding: AppDesign.panelPadding,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -68,32 +103,47 @@ class DebugMixerCheck extends StatelessWidget {
               ],
             ),
           ),
-        if (check?.report != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: ConsoleButton(
-                label: 'Save result',
-                icon: Icons.download_outlined,
-                onPressed: () => _save(context),
+        ConsoleSectionRow(
+          children: [
+            Expanded(
+              child: ConsoleKey(
+                label: running
+                    ? 'Stop'
+                    : result
+                    ? 'Check again'
+                    : 'Check',
+                section: true,
+                onPressed: running ? onStop : onStart,
               ),
             ),
-          ),
+            if (check?.report != null)
+              Expanded(
+                child: ConsoleKey(
+                  label: 'Save result',
+                  icon: Icons.download_outlined,
+                  section: true,
+                  onPressed: () => _save(context),
+                ),
+              ),
+          ],
+        ),
       ],
     );
   }
 
   Future<void> _save(BuildContext context) async {
-    var text = 'The result could not be saved';
+    var saved = false;
     try {
       if (!await onSave()) return;
-      text = 'Result saved';
+      saved = true;
     } catch (_) {
-      // The message above tells it.
+      // Told below.
     }
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
-    }
+    if (!context.mounted) return;
+    showConsoleFeedback(
+      context,
+      saved ? 'Result saved' : 'The result could not be saved',
+      problem: !saved,
+    );
   }
 }

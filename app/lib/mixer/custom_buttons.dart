@@ -37,7 +37,7 @@ class ButtonAction {
   ButtonAction get asStep => kind.switches && to == null ? withTo(true) : this;
   ButtonAction withTo(bool? to) => ButtonAction(kind, target, name, to: to);
 
-  static ButtonAction? _decode(Object? data) {
+  static ButtonAction? decode(Object? data) {
     if (data is! Map) return null;
     final kind = ButtonKind.values
         .where((kind) => kind.name == data['do'])
@@ -121,7 +121,7 @@ class CustomButton {
       if (data is List)
         for (final entry in data.whereType<Map>())
           if (entry case {'id': final String id, 'actions': final List list})
-            if ([for (final action in list) ?ButtonAction._decode(action)]
+            if ([for (final action in list) ?ButtonAction.decode(action)]
                 case final actions when actions.isNotEmpty && seen.add(id))
               CustomButton(
                 id,

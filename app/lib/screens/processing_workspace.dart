@@ -5,6 +5,9 @@ class _ProcessingButton extends StatelessWidget {
   final String? detail, semanticsLabel;
   final bool active;
   final bool? enabled;
+
+  /// Paints the key as wide as its place, so that keys in a row end in line.
+  final bool fill;
   final double fontSize;
   final VoidCallback? onTap;
   const _ProcessingButton(
@@ -13,6 +16,7 @@ class _ProcessingButton extends StatelessWidget {
       this.semanticsLabel,
       this.active = false,
       this.enabled,
+      this.fill = false,
       this.fontSize = AppDesign.body,
       this.onTap});
   @override
@@ -26,6 +30,7 @@ class _ProcessingButton extends StatelessWidget {
           toggle: active,
           on: active,
           tone: ConsoleKeyTone.accent,
+          expand: fill,
           onPressed: usable ? onTap : null);
     }
     final skin = active
@@ -67,144 +72,225 @@ class _ProcessingButton extends StatelessWidget {
   }
 }
 
+/// A name and its control on one line, in the columns of the sliders.
+class _ValueRow extends StatelessWidget {
+  final String label;
+  final Widget child;
+  const _ValueRow({required this.label, required this.child});
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        SizedBox(
+            width: AppDesign.inlineLabelWidth,
+            child: ExcludeSemantics(
+                child: ConsoleText(label,
+                    role: ConsoleTextRole.body,
+                    tone: ConsoleTextTone.muted,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis))),
+        const SizedBox(width: AppDesign.spaceSm),
+        Expanded(child: child),
+      ]);
+}
+
+/// The value of a choice. A tap opens the others.
+class _ValueKey extends StatelessWidget {
+  final String label, value;
+  final bool linked;
+  final String? unavailableReason;
+  final VoidCallback? onTap;
+  const _ValueKey(
+      {required this.label,
+      required this.value,
+      required this.onTap,
+      this.linked = false,
+      this.unavailableReason});
+
+  @override
+  Widget build(BuildContext context) => ConsoleKey(
+      expand: true,
+      label: value,
+      semanticLabel: '$label, $value',
+      unavailableReason: unavailableReason,
+      horizontalPadding: AppDesign.spaceSm,
+      glyph: Row(mainAxisSize: MainAxisSize.min, children: [
+        Flexible(
+            child: ConsoleShrink(child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis))),
+        if (linked) const _LinkedEditIcon(),
+        const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
+      ]),
+      onPressed: onTap);
+}
+
 // Focus-aware sliders hand typed entry to the page's topbar.
 
 /// EQ, Gate and Compressor share this frame, so switching between them moves
 /// nothing. The graph is sized from the page alone, never from what is below.
 class _ProcessorFrame extends StatelessWidget {
-  final Widget graph, controls;
+  final Widget graph;
 
-  /// The on key, and a key at the far end of the row under the graph.
+  /// The on key, and a control at the far end of the row under the graph.
   final Widget power;
   final Widget? end;
   final ProcessorPresetKind presets;
   final ChannelStore store;
 
+  /// Further sections of the panel, and what stands on its own below it.
+  final List<Widget> sections;
+  final Widget? below;
+
   /// What the graph cannot show, below everything else.
   final String? note;
   final bool dimmed;
+
+  /// On a phone on its side: [sections] beside the graph, or [rows] high below
+  /// it, and more keys next to the on key.
+  final bool beside;
+  final double rows;
+  final List<Widget> keys;
   const _ProcessorFrame({
+    this.beside = false,
+    this.rows = 0,
+    this.keys = const [],
     required this.store,
     required this.graph,
     required this.power,
     this.end,
     required this.presets,
-    required this.controls,
+    this.sections = const [],
+    this.below,
     this.note,
     this.dimmed = false,
   });
 
-  static const footerHeight = AppDesign.touchTarget + AppDesign.spaceSm + 1;
-
   /// Just over half of the page, so the controls below stay in reach.
-  static double cardHeight(double page) =>
-      math.max(AppDesign.touchTarget * 4 + footerHeight, page * .54);
+  static double graphHeight(double page) => math.max(
+    AppDesign.touchTarget * 4,
+    page * .54 - AppDesign.controlBarMinHeight,
+  );
+
+  Widget? _note() => switch (note) {
+    final note? => ConsoleText(
+      note,
+      role: ConsoleTextRole.caption,
+      tone: ConsoleTextTone.muted,
+    ),
+    null => null,
+  };
+
+  Widget _presetsKey(BuildContext context, {required bool short}) => SizedBox(
+    width: AppDesign.touchTarget * (short ? 1.25 : 3),
+    child: ConsoleKey(
+      section: true,
+      label: 'Presets',
+      horizontalPadding: AppDesign.spaceXs,
+      glyph: short
+          ? const Icon(Icons.folder_outlined, size: AppDesign.iconSize)
+          : const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: ConsoleShrink(child: Text(
+                    'Presets',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  )),
+                ),
+                Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
+              ],
+            ),
+      onPressed: () => showProcessorPresetLibrary(
+        context,
+        store,
+        presets,
+        store.capturePresetTarget(presets),
+      ),
+    ),
+  );
+
+  /// A phone on its side: all of it in sight, with the height for the graph.
+  Widget _sideways(BuildContext context, double page) {
+    final p = ConsolePalette.of(context);
+    final row = ConsoleSectionRow.heightOf(context) + 1;
+    final panel = ConsoleSections(
+      children: [
+        SizedBox(
+          height: math.max(
+            AppDesign.touchTarget * 3,
+            page - row - (beside ? 0 : rows),
+          ),
+          child: Opacity(opacity: dimmed ? p.dimmed(.55) : 1, child: graph),
+        ),
+        if (!beside) ...sections,
+        ConsoleSectionRow(
+          children: [
+            Expanded(child: power),
+            for (final key in keys) Expanded(child: key),
+            _presetsKey(context, short: true),
+            ?end,
+          ],
+        ),
+      ],
+    );
+    return !beside
+        ? panel
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: AppDesign.spaceSm,
+            children: [
+              Expanded(child: panel),
+              Expanded(
+                // Both panels end in line.
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: page),
+                  child: ConsoleSections(children: sections),
+                ),
+              ),
+            ],
+          );
+  }
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
+      if (AppDesign.landscapePhone(MediaQuery.sizeOf(context))) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: AppDesign.spaceSm,
+          children: [_sideways(context, bounds.minHeight), ?below, ?_note()],
+        );
+      }
       final p = ConsolePalette.of(context);
-      final size = ConsoleDensity.of(context).largeTargets
-          ? ConsoleKeySize.regular
-          : ConsoleKeySize.compact;
-      const keyWidth = AppDesign.touchTarget * 2;
-      final short =
-          bounds.maxWidth < keyWidth * 4 + AppDesign.spaceMd * 2;
+      final short = bounds.maxWidth < AppDesign.touchTarget * 9;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: AppDesign.spaceSm,
         children: [
-          SizedBox(
-            height: cardHeight(bounds.minHeight),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: p.panel,
-                borderRadius: AppDesign.radius,
-                border: Border.all(color: p.linePanel),
-              ),
-              child: ClipRRect(
-                borderRadius: AppDesign.radius,
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: Opacity(
-                        opacity: dimmed ? p.dimmed(.55) : 1,
-                        child: graph,
-                      ),
-                    ),
-                    Container(
-                      height: footerHeight,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppDesign.spaceMd,
-                      ),
-                      decoration: BoxDecoration(
-                        border: Border(top: BorderSide(color: p.linePanel)),
-                      ),
-                      child: Row(
-                        spacing: AppDesign.spaceSm,
-                        children: [
-                          SizedBox(width: keyWidth, child: power),
-                          SizedBox(
-                            width: short
-                                ? AppDesign.touchTarget
-                                : AppDesign.touchTarget * 3,
-                            child: ConsoleKey(
-                              expand: true,
-                              label: 'Presets',
-                              size: size,
-                              glyph: short
-                                  ? const Icon(
-                                      Icons.folder_outlined,
-                                      size: AppDesign.iconSize,
-                                    )
-                                  : const Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            'Presets',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                        Icon(
-                                          Icons.arrow_drop_down,
-                                          size: AppDesign.iconSize,
-                                        ),
-                                      ],
-                                    ),
-                              onPressed: () => showProcessorPresetLibrary(
-                                context,
-                                store,
-                                presets,
-                                store.capturePresetTarget(presets),
-                              ),
-                            ),
-                          ),
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: end,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+          ConsoleSections(
+            children: [
+              SizedBox(
+                height: graphHeight(bounds.minHeight),
+                child: Opacity(
+                  opacity: dimmed ? p.dimmed(.55) : 1,
+                  child: graph,
                 ),
               ),
-            ),
-          ),
-          const SizedBox(height: AppDesign.spaceSm),
-          controls,
-          if (note case final note?)
-            Padding(
-              padding: const EdgeInsets.only(top: AppDesign.spaceSm),
-              child: ConsoleText(
-                note,
-                role: ConsoleTextRole.caption,
-                tone: ConsoleTextTone.muted,
+              ConsoleSectionRow(
+                children: [
+                  if (short)
+                    Expanded(child: power)
+                  else
+                    SizedBox(width: AppDesign.touchTarget * 4, child: power),
+                  _presetsKey(context, short: short),
+                  if (!short) const Spacer(),
+                  ?end,
+                ],
               ),
-            ),
+              ...sections,
+            ],
+          ),
+          ?below,
+          ?_note(),
         ],
       );
     },

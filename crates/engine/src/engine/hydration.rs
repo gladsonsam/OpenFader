@@ -29,6 +29,7 @@ pub(super) struct LoadRead {
 }
 
 pub(super) enum LoadStep {
+    /// The levels of the outputs, or the open effect. Both are stored already.
     Masters,
     Read(LoadRead, Instant, anyhow::Result<Vec<(u16, &'static str, ParamValue)>>),
 }
@@ -175,7 +176,7 @@ impl Engine {
                 self.hydrating
                     .compare_exchange(generation, 0, Ordering::AcqRel, Ordering::Acquire);
         }
-        tokio::join!(self.fill_rest(generation), self.load_later(generation));
+        self.fill_rest(generation).await;
     }
 
     /// What follows the values of the strips.
@@ -194,16 +195,19 @@ impl Engine {
         // the initial fill already streamed bus/subgroup/main master levels.
         self.refresh_fx_cache().await;
         self.broadcast(self.fx_message().await);
-        self.broadcast(self.routing_message().await);
-        let sampled = Instant::now();
-        let masters = self.masters_snapshot().await;
-        if self.connection_gen.load(Ordering::Acquire) != generation {
-            return;
-        }
-        let sync = self.sync_state.lock().unwrap();
-        for frame in masters {
-            self.broadcast_reconciled(frame, &sync, sampled);
-        }
+        let masters = async {
+            self.broadcast(self.routing_message().await);
+            let sampled = Instant::now();
+            let masters = self.masters_snapshot().await;
+            if self.connection_gen.load(Ordering::Acquire) != generation {
+                return;
+            }
+            let sync = self.sync_state.lock().unwrap();
+            for frame in masters {
+                self.broadcast_reconciled(frame, &sync, sampled);
+            }
+        };
+        tokio::join!(masters, self.load_later(generation));
     }
 
     /// Read what the load left out, now that the mixer is ready. The poller
@@ -608,10 +612,13 @@ impl Engine {
         let mut running = FuturesUnordered::<BoxFuture<'_, LoadStep>>::new();
         let mut levels = waiting.iter().filter(|read| read.phase == 0).count();
         let mut masters_asked = false;
+        let mut fx_asked = None;
         let mut answered = start;
         // The last moment without a sign of the mixer.
         let mut silent: Option<Instant> = None;
         let mut reads = 0usize;
+        // Not there now, such as the settings of a model that is not loaded.
+        let mut refused = HashSet::<Leaf>::new();
         // What the waiting reads were sorted for, and how many were left.
         let mut ordered: Option<(Vec<u16>, Vec<String>, usize)> = None;
         loop {
@@ -656,6 +663,21 @@ impl Engine {
                     }
                     .boxed(),
                 );
+            }
+            // An open effect does not wait for the settings of every strip.
+            if masters_asked && quiet < LOAD_SILENCE {
+                let open = self.open_numbered_fx(drv.as_ref());
+                if let Some(slot) = open.filter(|_| open != fx_asked) {
+                    fx_asked = open;
+                    let drv = drv.as_ref();
+                    running.push(
+                        async move {
+                            self.read_open_fx(drv, generation, slot).await;
+                            LoadStep::Masters
+                        }
+                        .boxed(),
+                    );
+                }
             }
             // A write in progress goes first. Reads already sent still finish.
             let yields = Self::poller_yields(self.writes_in_flight.load(Ordering::Relaxed));
@@ -770,6 +792,7 @@ impl Engine {
                     Err(e) => {
                         if let [(ch, id)] = *left {
                             progress.settled(stage(id));
+                            refused.insert((ch, id));
                             self.note_read_error(&driver, ch, id, &e);
                             continue;
                         }
@@ -797,6 +820,8 @@ impl Engine {
         // Do not strand unfilled EQ behind a strip-major background sweep.
         // Preserve explicit focus ahead of this continuation and deduplicate
         // against it. The regular poll budget/fairness/write priority applies.
+        // A value whose reply got lost goes before those the mixer refused.
+        list.sort_by_key(|leaf| refused.contains(leaf));
         let sync = self.sync_state.lock().unwrap();
         if self.connection_gen.load(Ordering::Acquire) != generation
             || self.reads_suspended.load(Ordering::Acquire)

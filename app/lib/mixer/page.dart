@@ -13,10 +13,11 @@ import 'components/custom_button.dart';
 import 'controller.dart';
 import 'custom_buttons.dart';
 import 'strip_layout.dart';
-import 'design.dart';
 import 'geometry.dart';
 import 'mixer_layers.dart';
+import 'page_layout.dart';
 import 'surface_layout.dart';
+import '../screens/channel.dart' show ChannelTab;
 import '../settings/prefs.dart';
 import 'components/banks.dart';
 import 'components/bar_keys.dart';
@@ -25,9 +26,8 @@ import 'components/layout_gestures.dart';
 import 'components/layout_panel.dart';
 import 'components/meter_bar.dart';
 import 'components/rail.dart';
-import 'components/midi_sheet.dart';
-import 'components/musician_surface.dart';
 import 'components/nameplate.dart' show StripNames;
+import 'components/own_page.dart';
 import 'components/space_strip.dart';
 import 'components/strip.dart';
 import 'components/toggle.dart' show showMuteLocked;
@@ -81,6 +81,16 @@ class _MixerPageState extends State<MixerPage> {
   late final LayoutGestures _gestures;
   final _body = GlobalKey(), _strips = GlobalKey(), _panel = GlobalKey();
 
+  /// The page built from pieces that is open, by the ID of its page.
+  (String, GlobalKey<OwnPageState>)? _own;
+  GlobalKey<OwnPageState> _ownKey(String page) {
+    final own = _own;
+    if (own != null && own.$1 == page) return own.$2;
+    final key = GlobalKey<OwnPageState>();
+    _own = (page, key);
+    return key;
+  }
+
   /// Strips of the last build by key, with everything they were built from.
   final _built = <String, (Object, Widget)>{};
   Object? _builtFrom;
@@ -116,7 +126,14 @@ class _MixerPageState extends State<MixerPage> {
   int _pinRoom = 0;
   EdgeDraggingAutoScroller? _edgeScroll;
 
-  ({List<int> pinned, List<int?> list, double width})? _onScreen;
+  ({
+    List<int> pinned,
+    List<int?> list,
+    List<String> pinnedKeys,
+    List<String> keys,
+    double width,
+  })?
+  _onScreen;
 
   void _reportShown() {
     final shown = _onScreen;
@@ -138,6 +155,16 @@ class _MixerPageState extends State<MixerPage> {
       ...shown.pinned,
       ...shown.list.sublist(first, last).nonNulls,
     ]);
+    if (widget.personalMix) return;
+    // An empty place counts too, so nothing moves to another control.
+    final from = (view.pixels / shown.width).round().clamp(
+      0,
+      shown.keys.length,
+    );
+    widget.controller.midi.places = [
+      for (final key in shown.pinnedKeys.followedBy(shown.keys.skip(from)))
+        (strip: key, group: null),
+    ];
   }
 
   @override
@@ -713,6 +740,12 @@ class _MixerPageState extends State<MixerPage> {
     return KeyEventResult.handled;
   }
 
+  void _open(MixerChannel ch, ChannelTab? tab) {
+    widget.controller.select(ch);
+    if (tab != null) widget.controller.store.setTab(tab);
+    widget.onNavigate(MixerDestination.channel);
+  }
+
   BarActions get _bar =>
       widget.bar ??
       BarActions(onNavigate: widget.onNavigate, onOpenTools: widget.onHome);
@@ -747,7 +780,9 @@ class _MixerPageState extends State<MixerPage> {
               }
               final spillId = controller.spill?.group.id;
               final shownPage = controller.selectionKey;
-              final layoutChanged = _shownPage != shownPage;
+              // A musician has the same channels on every page.
+              final layoutChanged =
+                  !widget.personalMix && _shownPage != shownPage;
               if (layoutChanged || _spillId != spillId) {
                 if (_spillId == null && spillId != null) {
                   _beforeSpillOffset = _scroll.hasClients ? _scroll.offset : 0;
@@ -772,7 +807,7 @@ class _MixerPageState extends State<MixerPage> {
               final layer = controller.stripLayer;
               final arrangement = widget.personalMix
                   ? null
-                  : controller.musicianLayout;
+                  : controller.pageLayout;
               final editing = !widget.personalMix && controller.edit.active;
               final pageChannels = widget.personalMix
                   ? controller.personalChannels
@@ -871,11 +906,19 @@ class _MixerPageState extends State<MixerPage> {
                 );
               }
               final pinCount = _pinRoom;
-              final pinned = pinCount == 0 || layout.pins.isEmpty
+              // A page can be without the main strip, and then has only its
+              // pieces.
+              final bare = arrangement?.main == false;
+              final hasMain =
+                  !bare && (!widget.personalMix || controller.personalMaster);
+              final pinned =
+                  pinCount == 0 ||
+                      layout.pins.isEmpty && !widget.personalMix ||
+                      bare
                   ? const <MixerChannel>[]
                   : widget.personalMix
                   ? [
-                      for (final key in layout.pins)
+                      for (final key in {?controller.monitorMe, ...layout.pins})
                         for (final channel in pageChannels)
                           if (channel.key == key) channel,
                     ].take(pinCount).toList()
@@ -891,6 +934,12 @@ class _MixerPageState extends State<MixerPage> {
                   _followRevision != controller.followRevision) {
                 final revision = _followRevision = controller.followRevision;
                 controller.revealPending = false;
+                if (arrangement != null) {
+                  final key = controller.selected?.key;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (key != null) _own?.$2.currentState?.revealStrip(key);
+                  });
+                }
                 final index = channels.indexWhere((ch) => ch.selected);
                 if (index >= 0) {
                   final key = channels[index].key;
@@ -905,11 +954,16 @@ class _MixerPageState extends State<MixerPage> {
                   });
                 }
               }
-              _onScreen = (
-                pinned: [for (final ch in pinned) ?ch.channel],
-                list: [for (final ch in channels) ch.channel],
-                width: stripWidth,
-              );
+              // The pieces tell this by themselves.
+              _onScreen = arrangement != null
+                  ? null
+                  : (
+                      pinned: [for (final ch in pinned) ?ch.channel],
+                      list: [for (final ch in channels) ch.channel],
+                      pinnedKeys: [for (final ch in pinned) ch.key],
+                      keys: [for (final ch in channels) ch.key],
+                      width: stripWidth,
+                    );
               WidgetsBinding.instance.addPostFrameCallback(
                 (_) => _reportShown(),
               );
@@ -927,7 +981,7 @@ class _MixerPageState extends State<MixerPage> {
                               (pinned.length + 2),
                         ),
                   pins: [for (final ch in pinned) ch.key],
-                  order: order,
+                  order: arrangement == null ? order : const [],
                   mainLeft: layout.masterLeft,
                 );
               }
@@ -939,7 +993,11 @@ class _MixerPageState extends State<MixerPage> {
                       builder: (context, ghost, strip) =>
                           ghost?.slot == slot ? const EmptySlot() : strip!,
                     );
-              Widget newStrip(MixerChannel ch, {int? index}) => ch.spacer
+              Widget newStrip(
+                MixerChannel ch, {
+                int? index,
+                bool plain = false,
+              }) => ch.spacer
                   ? SpaceStrip(
                       key: ValueKey(ch.key),
                       overlay: !editing || pointing
@@ -964,7 +1022,7 @@ class _MixerPageState extends State<MixerPage> {
                       key: ValueKey(ch.key),
                       channel: ch,
                       controller: controller,
-                      edit: !editing
+                      edit: !editing || plain
                           ? null
                           : StripEdit(
                               gestures: _gestures,
@@ -1062,7 +1120,8 @@ class _MixerPageState extends State<MixerPage> {
                 child: editing || widget.personalMix || ch.spacer
                     ? newStrip(ch, index: index)
                     : controller.choice.active &&
-                          controller.choice.canChoose(ch)
+                          (controller.choice.asked ||
+                              controller.choice.canChoose(ch))
                     ? ChoiceOverlay(
                         controller: controller,
                         channel: ch,
@@ -1107,9 +1166,9 @@ class _MixerPageState extends State<MixerPage> {
               );
               // The whole page, so that a scroll does not change the size.
               final names = {
-                output.name,
+                output.shownName,
                 for (final ch in pinned.followedBy(channels))
-                  if (!ch.spacer && ch.unavailable == null) ch.name,
+                  if (!ch.spacer && ch.unavailable == null) ch.shownName,
               };
               if (!setEquals(names, _names.names)) {
                 _names = ConsoleSharedFit(names);
@@ -1118,6 +1177,11 @@ class _MixerPageState extends State<MixerPage> {
                 key: const ValueKey('fixed-master'),
                 width: stripWidth,
                 child: held(_mainSlot, strip(output)),
+              );
+              final pieces = (
+                carry: (PagePiece piece, Offset at) =>
+                    _own?.$2.currentState?.carry(piece, at),
+                add: (PagePiece piece) => _own?.$2.currentState?.add(piece),
               );
               LayoutDrag? carry(MixerChannel channel, Offset at) =>
                   arrangement != null
@@ -1132,6 +1196,7 @@ class _MixerPageState extends State<MixerPage> {
                         controller: controller,
                         gestures: _gestures,
                         onCarry: carry,
+                        pieces: pieces,
                         unavailable: _bar.unavailable,
                         absent: _bar.absent,
                         toolbar: widget.sideToolbar,
@@ -1146,6 +1211,7 @@ class _MixerPageState extends State<MixerPage> {
                             (!pointing || controller.edit.pointsAtStrip),
                         onPick: pointing ? controller.edit.choose : null,
                         toolbar: widget.sideToolbar,
+                        left: layout.railLeft,
                       ),
               );
               Widget buttonStrip(Axis axis) => IgnorePointer(
@@ -1158,7 +1224,6 @@ class _MixerPageState extends State<MixerPage> {
               );
               final showColumn = column && !sidePanel;
               final showSide = sidePanel || sideRail;
-              final besideArranged = sidePanel || widget.sideToolbar != null;
 
               Widget list() => ScrollConfiguration(
                 behavior: const MaterialScrollBehavior().copyWith(
@@ -1264,6 +1329,7 @@ class _MixerPageState extends State<MixerPage> {
                             controller: controller,
                             gestures: _gestures,
                             onCarry: carry,
+                            pieces: pieces,
                             unavailable: _bar.unavailable,
                             absent: _bar.absent,
                             overlay: true,
@@ -1309,41 +1375,11 @@ class _MixerPageState extends State<MixerPage> {
                         if (meters == MeterBarPlace.top)
                           MeterBar(controller: controller),
                         if (buttonRow > 0) buttonStrip(Axis.horizontal),
-                        if (arrangement != null && !editing)
-                          _ArrangementBar(controller: controller),
                         Expanded(
                           child: withPanel(
-                            arrangement != null
-                                ? Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      if (besideArranged && layout.railLeft)
-                                        rail(),
-                                      if (showColumn && layout.railLeft)
-                                        buttonStrip(Axis.vertical),
-                                      Expanded(
-                                        child: IgnorePointer(
-                                          ignoring: editing,
-                                          child: Opacity(
-                                            opacity: editing ? .6 : 1,
-                                            child: MusicianSurfaceView(
-                                              key: ObjectKey(arrangement),
-                                              controller: controller,
-                                              layout: arrangement,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      if (showColumn && !layout.railLeft)
-                                        buttonStrip(Axis.vertical),
-                                      if (besideArranged && !layout.railLeft)
-                                        rail(),
-                                    ],
-                                  )
-                                : !widget.personalMix &&
-                                      controller.store.engine.strips.isEmpty &&
-                                      !editing
+                            !widget.personalMix &&
+                                    controller.store.engine.strips.isEmpty &&
+                                    !editing
                                 ? Row(
                                     children: [
                                       Expanded(child: emptyState()),
@@ -1384,7 +1420,8 @@ class _MixerPageState extends State<MixerPage> {
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.stretch,
                                             children: [
-                                              if (layout.masterLeft) master(),
+                                              if (layout.masterLeft && hasMain)
+                                                master(),
                                               for (final ch in pinned)
                                                 SizedBox(
                                                   key: ValueKey(
@@ -1397,17 +1434,42 @@ class _MixerPageState extends State<MixerPage> {
                                                   ),
                                                 ),
                                               Expanded(
-                                                child:
-                                                    (editing
-                                                                ? pageChannels
-                                                                : channels)
-                                                            .isEmpty &&
-                                                        (editing ||
-                                                            pinned.isEmpty)
+                                                child: arrangement != null
+                                                    ? StripNames(
+                                                        fit: _names,
+                                                        child: OwnPage(
+                                                          key: _ownKey(page.id),
+                                                          controller:
+                                                              controller,
+                                                          gestures: _gestures,
+                                                          layout: arrangement,
+                                                          body: _body,
+                                                          panel: _panel,
+                                                          strip:
+                                                              (
+                                                                ch, {
+                                                                required plain,
+                                                              }) => plain
+                                                              ? newStrip(
+                                                                  ch,
+                                                                  plain: true,
+                                                                )
+                                                              : strip(ch),
+                                                          open: (ch, tab) =>
+                                                              _open(ch, tab),
+                                                        ),
+                                                      )
+                                                    : (editing
+                                                                  ? pageChannels
+                                                                  : channels)
+                                                              .isEmpty &&
+                                                          (editing ||
+                                                              pinned.isEmpty)
                                                     ? emptyState()
                                                     : list(),
                                               ),
-                                              if (!layout.masterLeft) master(),
+                                              if (!layout.masterLeft && hasMain)
+                                                master(),
                                             ],
                                           ),
                                         ),
@@ -1464,59 +1526,4 @@ class _StripGrid {
   /// Places before the list.
   int get before => pins.length + (mainLeft ? 1 : 0);
   int get count => pins.length + order.length + 1;
-}
-
-/// Active arranged layer: names the layer and its mix, with MIDI mapping.
-class _ArrangementBar extends StatelessWidget {
-  final MixerController controller;
-  const _ArrangementBar({required this.controller});
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    return Material(
-      color: palette.panel,
-      child: Container(
-        height: AppDesign.touchTarget + AppDesign.spaceSm,
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppDesign.spaceLg,
-          vertical: AppDesign.spaceXs,
-        ),
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: palette.line)),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              Icons.layers_outlined,
-              size: AppDesign.iconSize,
-              color: palette.mutedText,
-            ),
-            const SizedBox(width: AppDesign.spaceSm),
-            Expanded(
-              child: ConsoleText(
-                controller.activeLayer.name,
-                weight: FontWeight.w600,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            Flexible(
-              child: Text(
-                controller.store.masterName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: mixerType(
-                  context,
-                  AppDesign.caption,
-                  color: palette.bus,
-                ),
-              ),
-            ),
-            MidiSurfaceButton(controller),
-          ],
-        ),
-      ),
-    );
-  }
 }

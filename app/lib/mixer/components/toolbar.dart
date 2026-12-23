@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../design.dart';
 import 'channel_choice.dart';
 import 'layout_panel.dart';
@@ -29,9 +31,14 @@ class MixerToolbar extends StatelessWidget {
 
   /// Stacked for the sidebar in place of a bar over the strips.
   final bool side;
+
+  /// What stands under it in the sidebar and has to stay in sight. The keys
+  /// without a place are in Tools.
+  final double below;
   const MixerToolbar({
     super.key,
     this.side = false,
+    this.below = 0,
     required this.controller,
     required this.actions,
     this.onHome,
@@ -58,7 +65,7 @@ class MixerToolbar extends StatelessWidget {
       actions.shown(
         controller.surface.bar(rail: BarMetrics.hasSidebar(size)),
       ),
-      BarMetrics.room(size),
+      BarMetrics.room(size, below: below),
     );
   }
 
@@ -67,19 +74,13 @@ class MixerToolbar extends StatelessWidget {
       MediaQuery.sizeOf(context).width < AppDesign.mixerRailBreakpoint;
 
   Widget _side(BuildContext context) {
-    final palette = ConsolePalette.of(context);
     Widget pair(Widget a, Widget b) =>
         Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [a, b]);
-    Widget box(Widget child, {double inset = AppDesign.spaceSm}) => Container(
-      height: AppDesign.touchTarget,
-      padding: EdgeInsets.symmetric(horizontal: inset),
-      decoration: BoxDecoration(
-        color: palette.panel,
-        borderRadius: AppDesign.radius,
-        border: Border.all(color: palette.line),
-      ),
-      child: child,
-    );
+    final away = pageTitle != null || readoutContent != null;
+    final page = switch (away ? null : _page(named: true)) {
+      final page? => SizedBox(height: AppDesign.touchTarget, child: page),
+      null => null,
+    };
     return Padding(
       padding: const EdgeInsets.all(AppDesign.spaceXs),
       child: Column(
@@ -95,25 +96,53 @@ class MixerToolbar extends StatelessWidget {
           // The keys while channels are chosen need two rows here.
           if (controller.choice.active && _items(context).length < 2)
             pair(const _NoKey(), const _NoKey()),
-          if (_page(named: true) case final page?) box(page, inset: 0),
-          box(
-            Stack(
-              fit: StackFit.expand,
-              children: [
-                ValueListenableBuilder<MixerReadoutFocus>(
-                  valueListenable: controller.readoutFocus,
-                  builder: (context, focus, _) => _level(context, focus),
+          // The open page and the value in use, in one panel.
+          ConsoleSections(
+            children: [
+              ?page,
+              Container(
+                // As tall with one page as with many, so that the keys of an
+                // edit fit over it and nothing below has two places.
+                height: page == null
+                    ? AppDesign.touchTarget * 2 + 1
+                    : AppDesign.touchTarget,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceSm,
                 ),
-                if (_silent)
-                  MixerSilentLane(
-                    wide: true,
-                    compact: true,
-                    onTap: () => onNavigate(MixerDestination.connect),
-                  ),
-                if (pendingAction case final action?)
-                  Align(alignment: Alignment.centerRight, child: action),
-              ],
-            ),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (readoutContent case final content?)
+                      content
+                    else if (pageTitle case final title?)
+                      Center(
+                        child: ConsoleFitText(
+                          [title],
+                          wrap: true,
+                          style: mixerType(
+                            context,
+                            AppDesign.controlLabel,
+                            weight: FontWeight.w600,
+                          ),
+                        ),
+                      )
+                    else
+                      ValueListenableBuilder<MixerReadoutFocus>(
+                        valueListenable: controller.readoutFocus,
+                        builder: (context, focus, _) => _level(context, focus),
+                      ),
+                    if (_silent)
+                      MixerSilentLane(
+                        wide: true,
+                        compact: true,
+                        onTap: () => onNavigate(MixerDestination.connect),
+                      ),
+                    if (pendingAction case final action?)
+                      Align(alignment: Alignment.centerRight, child: action),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -201,7 +230,17 @@ class MixerToolbar extends StatelessWidget {
     final instead = pageTitle != null || readoutContent != null
         ? null
         : controller.choice.active
-        ? ChoiceBar(controller: controller, compact: compact, side: side)
+        ? ChoiceBar(
+            controller: controller,
+            compact: compact,
+            side: side,
+            onSettings: !actions.sharedSettings
+                ? null
+                : () {
+                    controller.choice.openSettings();
+                    onNavigate(MixerDestination.channel);
+                  },
+          )
         : controller.edit.active
         ? LayoutEditBar(controller: controller, compact: compact, side: side)
         : null;
@@ -230,7 +269,7 @@ class MixerToolbar extends StatelessWidget {
                 Container(
                   width: 1,
                   height: AppDesign.space2xl,
-                  margin: const EdgeInsets.only(right: AppDesign.spaceXs),
+                  margin: const EdgeInsets.only(right: AppDesign.spaceMd),
                   color: ConsolePalette.of(context).line,
                 ),
               ],
@@ -245,7 +284,7 @@ class MixerToolbar extends StatelessWidget {
                       Expanded(
                         child: Align(
                           alignment: Alignment.centerLeft,
-                          child: Text(
+                          child: ConsoleShrink(child: Text(
                             pageTitle!,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -256,7 +295,7 @@ class MixerToolbar extends StatelessWidget {
                                   : AppDesign.parameterValue,
                               weight: FontWeight.w600,
                             ),
-                          ),
+                          )),
                         ),
                       ),
                       if (!compact && !controller.demo)
@@ -363,6 +402,11 @@ class MixerToolbar extends StatelessWidget {
       compact: compact,
       onHome: onHome,
       homeLabel: homeLabel,
+      startsWithKey:
+          readoutContent == null &&
+          pageTitle == null &&
+          _paged(context) &&
+          _page() != null,
       readout: Stack(
         fit: StackFit.expand,
         children: [
@@ -600,8 +644,12 @@ class MixerBarFrame extends StatelessWidget {
     required this.homeLabel,
     required this.readout,
     required this.actions,
+    this.startsWithKey = false,
   });
   final bool compact;
+
+  /// The readout begins with a key, which has its own space around the icon.
+  final bool startsWithKey;
   final VoidCallback? onHome;
   final String homeLabel;
   final Widget readout;
@@ -619,7 +667,8 @@ class MixerBarFrame extends StatelessWidget {
         minHeight: compact
             ? AppDesign.toolbarCompactHeight
             : AppDesign.toolbarHeight,
-        horizontalPadding: AppDesign.spaceSm,
+        // The logo has space in its picture and around it.
+        startAir: AppDesign.spaceSm,
         decoration: BoxDecoration(
           color: palette.background,
           border: Border(bottom: BorderSide(color: palette.line)),
@@ -630,8 +679,9 @@ class MixerBarFrame extends StatelessWidget {
             gap,
             Expanded(
               child: Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
+                padding: EdgeInsets.only(
+                  left: startsWithKey ? 0 : AppDesign.spaceMd,
+                  right: AppDesign.spaceMd,
                 ),
                 height: AppDesign.touchTarget,
                 decoration: BoxDecoration(
@@ -715,8 +765,9 @@ Widget _readoutLabels(
   BuildContext context,
   String target,
   String control,
-  bool compact,
-) {
+  bool compact, {
+  bool centered = false,
+}) {
   final style = mixerType(
     context,
     compact ? 12 : 14,
@@ -724,10 +775,12 @@ Widget _readoutLabels(
   );
   return Column(
     mainAxisAlignment: MainAxisAlignment.center,
-    crossAxisAlignment: CrossAxisAlignment.start,
+    crossAxisAlignment: centered
+        ? CrossAxisAlignment.center
+        : CrossAxisAlignment.start,
     children: [
-      Text(target, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
-      Text(control, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+      ConsoleShrink(child: Text(target, maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+      ConsoleShrink(child: Text(control, maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
     ],
   );
 }
@@ -748,7 +801,7 @@ String _targetLabel(MixerChannel channel) =>
 String _controlLabel(MixerReadoutControl control, {String? sendMix}) =>
     switch (control) {
       MixerReadoutControl.volume =>
-        sendMix == null ? 'Volume' : 'Send to $sendMix',
+        sendMix == null ? 'Fader' : 'Send to $sendMix',
       MixerReadoutControl.pan => sendMix == null ? 'Pan' : 'Pan to $sendMix',
       MixerReadoutControl.gain => 'Gain',
     };
@@ -1130,40 +1183,51 @@ class _SelectedLevelState extends State<_SelectedLevel> {
         AppDesign.minorText,
         color: p.mutedText,
       ).copyWith(height: 1);
-      // The small line keeps its place while it is empty.
+      // Alone it stands in the middle of the bar.
       Widget lane(String? over, Widget child, CrossAxisAlignment side) =>
-          Column(
-            crossAxisAlignment: side,
-            children: [
-              Expanded(
-                child: Align(
-                  alignment: Alignment.bottomLeft,
-                  widthFactor: 1,
-                  child: Text(
-                    over ?? '',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: small,
+          over == null
+          ? Align(
+              alignment: side == CrossAxisAlignment.end
+                  ? Alignment.centerRight
+                  : Alignment.centerLeft,
+              widthFactor: 1,
+              child: child,
+            )
+          : Column(
+              crossAxisAlignment: side,
+              children: [
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.bottomLeft,
+                    widthFactor: 1,
+                    child: ConsoleShrink(child: Text(
+                      over,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: small,
+                    )),
                   ),
                 ),
-              ),
-              SizedBox(
-                height: AppDesign.spaceLg + AppDesign.spaceXs,
-                child: Align(
-                  alignment: side == CrossAxisAlignment.end
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
-                  widthFactor: 1,
-                  child: child,
+                SizedBox(
+                  height: math.max(
+                    AppDesign.spaceLg + AppDesign.spaceXs,
+                    MediaQuery.textScalerOf(context).scale(AppDesign.body) *
+                        1.25,
+                  ),
+                  child: Align(
+                    alignment: side == CrossAxisAlignment.end
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
+                    widthFactor: 1,
+                    child: child,
+                  ),
                 ),
-              ),
-              const SizedBox(height: AppDesign.spaceSm),
-            ],
-          );
+                const SizedBox(height: AppDesign.spaceSm),
+              ],
+            );
       final channel = widget.channel;
       return Row(
         children: [
-          const SizedBox(width: AppDesign.spaceXs),
           Expanded(
             child: lane(
               widget.page,
@@ -1187,7 +1251,6 @@ class _SelectedLevelState extends State<_SelectedLevel> {
             value,
             CrossAxisAlignment.end,
           ),
-          const SizedBox(width: AppDesign.spaceXs),
         ],
       );
     }
@@ -1298,8 +1361,12 @@ class SelectedControlReadout extends StatelessWidget {
   final String connectionName;
   final VoidCallback? onConnection;
 
+  /// The value under its name, for the sidebar.
+  final bool stacked;
+
   const SelectedControlReadout({
     super.key,
+    this.stacked = false,
     required this.data,
     required this.compact,
     this.connectionName = '',
@@ -1307,10 +1374,20 @@ class SelectedControlReadout extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => Row(
+  Widget build(BuildContext context) => Flex(
+    direction: stacked ? Axis.vertical : Axis.horizontal,
+    crossAxisAlignment: stacked
+        ? CrossAxisAlignment.stretch
+        : CrossAxisAlignment.center,
     children: [
       Expanded(
-        child: _readoutLabels(context, data.target, data.label, compact),
+        child: _readoutLabels(
+          context,
+          data.target,
+          data.label,
+          compact,
+          centered: stacked,
+        ),
       ),
       Expanded(
         child: Semantics(
@@ -1323,9 +1400,15 @@ class SelectedControlReadout extends StatelessWidget {
           hint: data.onEdit == null ? null : 'Activate to type a value',
           child: InkWell(
             onTap: data.onEdit,
-            child: Center(
+            child: Align(
+              alignment: compact && !stacked
+                  ? Alignment.centerRight
+                  : Alignment.center,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: compact && !stacked
+                    ? CrossAxisAlignment.end
+                    : CrossAxisAlignment.center,
                 children: [
                   FittedBox(
                     fit: BoxFit.scaleDown,
@@ -1349,28 +1432,29 @@ class SelectedControlReadout extends StatelessWidget {
           ),
         ),
       ),
-      Expanded(
-        child: compact || connectionName.isEmpty
-            ? const SizedBox.shrink()
-            : InkWell(
-                onTap: onConnection,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      connectionName,
-                      maxLines: 1,
-                      style: mixerType(
-                        context,
-                        compact ? 11 : 13,
-                        color: ConsolePalette.of(context).text,
+      if (!compact && !stacked)
+        Expanded(
+          child: connectionName.isEmpty
+              ? const SizedBox.shrink()
+              : InkWell(
+                  onTap: onConnection,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        connectionName,
+                        maxLines: 1,
+                        style: mixerType(
+                          context,
+                          13,
+                          color: ConsolePalette.of(context).text,
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-      ),
+        ),
     ],
   );
 }

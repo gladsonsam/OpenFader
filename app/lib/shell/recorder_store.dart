@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
+import 'package:flutter/foundation.dart'
+    show kIsWeb, debugPrint, Listenable, ValueNotifier;
 import 'dart:async';
 import 'dart:io';
 import '../core/plain_error.dart';
@@ -83,6 +84,44 @@ class ShellRecorderStore extends RecorderStore {
   String? get error => _error;
   @override
   Map<String, dynamic> get state => _state;
+  final _live = ValueNotifier(0);
+  @override
+  Listenable get live => _live;
+
+  /// What moves by itself while audio runs, here and in `monitor`.
+  static const _moving = {
+    'live_peaks',
+    'recorded_frames',
+    'position_frames',
+    'recording_clock',
+    'peak_left',
+    'peak_right',
+    'queue_frames',
+    'drift_ppm',
+  };
+
+  /// Whether two states differ in nothing but the values that move. The number
+  /// of levels counts: it is the number of inputs.
+  static bool _onlyMoved(Object? a, Object? b) {
+    if (a is Map && b is Map) {
+      return a.length == b.length &&
+          a.entries.every(
+            (entry) =>
+                b.containsKey(entry.key) &&
+                (_moving.contains(entry.key)
+                    ? _count(entry.value) == _count(b[entry.key])
+                    : _onlyMoved(entry.value, b[entry.key])),
+          );
+    }
+    if (a is List && b is List) {
+      return a.length == b.length &&
+          a.indexed.every((item) => _onlyMoved(item.$2, b[item.$1]));
+    }
+    return a == b;
+  }
+
+  static int? _count(Object? value) => value is List ? value.length : null;
+
   @override
   List<Map<String, dynamic>> get devices => _devices;
   @override
@@ -178,7 +217,7 @@ class ShellRecorderStore extends RecorderStore {
   Future<void> setRemoteAccess(RemoteAccessEdit edit) async {
     if (_disposed || !canAdminRemote || _remotePending) return;
     if (!edit.current(_remoteAccess)) {
-      _remoteError = 'Client access changed. Reopen the editor.';
+      _remoteError = 'Device access changed. Reopen the editor.';
       _notify();
       return;
     }
@@ -201,7 +240,7 @@ class ShellRecorderStore extends RecorderStore {
     } catch (_) {
       _remoteAccess = null;
       _remoteError =
-          'Access unconfirmed. Check the client list before retrying.';
+          'Access unconfirmed. Check the device list before retrying.';
     } finally {
       _remotePending = false;
       _notify();
@@ -345,13 +384,15 @@ class ShellRecorderStore extends RecorderStore {
       if (!_disposed && version == _stateGeneration) {
         // State is a full transport snapshot. Only device-scan metadata is
         // sourced separately. Discard old signal and helper diagnostics.
-        _state = {
+        final next = {
           'device_scan_pending': _state['device_scan_pending'],
           'device_scan_error': _state['device_scan_error'],
           ...result,
         };
+        final quiet = _connected && _onlyMoved(_state, next);
+        _state = next;
         _connected = true;
-        _notify();
+        quiet ? _live.value++ : _notify();
       }
     } catch (_) {
       // The regular refresh reports connection errors and retries.
@@ -711,6 +752,7 @@ class ShellRecorderStore extends RecorderStore {
   @override
   void dispose() {
     _disposed = true;
+    _live.dispose();
     super.dispose();
   }
 }

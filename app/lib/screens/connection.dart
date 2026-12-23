@@ -26,11 +26,189 @@ enum MixerType {
   );
 }
 
-class MixerTypeField extends StatelessWidget {
+/// Names a list of mixers and holds the key that searches for them. The key
+/// shows the search while it runs.
+class MixerListTitle extends StatelessWidget {
+  final String title;
+
+  /// What a search has brought, at the right.
+  final String status;
+  final bool searching;
+  final VoidCallback onSearch;
+
+  /// A key before the search.
+  final Widget? action;
+  const MixerListTitle({
+    super.key,
+    required this.title,
+    this.status = '',
+    required this.searching,
+    required this.onSearch,
+    this.action,
+  });
+
+  @override
+  Widget build(BuildContext context) => ConsoleSectionRow(
+    children: [
+      Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+          child: Row(
+            spacing: AppDesign.spaceSm,
+            children: [
+              Expanded(
+                child: ConsoleText(
+                  title,
+                  role: ConsoleTextRole.sectionTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Semantics(
+                liveRegion: true,
+                child: ConsoleText(
+                  status,
+                  role: ConsoleTextRole.smallLabel,
+                  tone: ConsoleTextTone.muted,
+                  maxLines: 1,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      ?action,
+      ConsoleKey(
+        label: 'Find mixers',
+        section: true,
+        width: AppDesign.touchTarget + AppDesign.spaceSm,
+        // It stays lit while it turns.
+        onPressed: searching ? () {} : onSearch,
+        glyph: searching
+            ? const SizedBox.square(
+                dimension: AppDesign.iconSize,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.search, size: AppDesign.iconSize),
+      ),
+    ],
+  );
+}
+
+/// One mixer in a list: whether it is there, its name, where it is, and what
+/// can be done with it.
+class MixerRow extends StatelessWidget {
+  final String name;
+  final String detail;
+
+  /// The mixer in use.
+  final bool current;
+
+  /// It answered. A ring without a fill stands for one that did not yet.
+  final bool reachable;
+
+  /// Null where there is nothing to do.
+  final String? action;
+  final VoidCallback? onAction;
+  final String? unavailableReason;
+  const MixerRow({
+    super.key,
+    required this.name,
+    this.detail = '',
+    this.current = false,
+    this.reachable = false,
+    this.action,
+    this.onAction,
+    this.unavailableReason,
+  });
+
+  static double heightOf(BuildContext context) =>
+      ConsoleSectionRow.twoLinesOf(context);
+
+  /// One for all rows, so the keys stand under each other.
+  static const _actionWidth =
+      AppDesign.touchTarget * 2 + AppDesign.spaceXl + AppDesign.spaceSm;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final height = heightOf(context);
+    return Semantics(
+      container: true,
+      selected: current,
+      child: ColoredBox(
+        color: current ? p.selected : p.rowSurface,
+        child: ConsoleSectionRow(
+          height: height,
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceMd,
+                ),
+                child: Row(
+                  spacing: AppDesign.spaceMd,
+                  children: [
+                    Container(
+                      width: AppDesign.spaceSm,
+                      height: AppDesign.spaceSm,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: reachable ? p.success : null,
+                        border: reachable
+                            ? null
+                            : Border.all(color: p.mutedText),
+                      ),
+                    ),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ConsoleText(
+                            name,
+                            role: ConsoleTextRole.controlLabel,
+                            weight: FontWeight.w600,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (detail.isNotEmpty)
+                            ConsoleText(
+                              detail,
+                              role: ConsoleTextRole.caption,
+                              tone: ConsoleTextTone.muted,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (action case final label?)
+              ConsoleKey(
+                label: label,
+                semanticLabel: '$label, $name',
+                section: true,
+                width: _actionWidth,
+                height: height,
+                onPressed: onAction,
+                unavailableReason: unavailableReason,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class MixerTypeRow extends StatelessWidget {
   final MixerType value;
   final ValueChanged<MixerType>? onChanged;
   final bool includeServer;
-  const MixerTypeField({
+  const MixerTypeRow({
     super.key,
     required this.value,
     this.onChanged,
@@ -38,30 +216,16 @@ class MixerTypeField extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      const ConsoleText(
-        'Mixer type',
-        role: ConsoleTextRole.controlLabel,
-        tone: ConsoleTextTone.muted,
-      ),
-      const SizedBox(height: AppDesign.spaceXs),
-      ConsoleSelect<MixerType>(
-        label: 'Mixer type',
-        value: value,
-        displayLabel: value.label,
-        expand: true,
-        maxWidth: double.infinity,
-        options: [
-          for (final type in MixerType.values.where(
-            (type) => includeServer || type != MixerType.server,
-          ))
-            (type, type.label),
-        ],
-        onChanged: onChanged,
-      ),
+  Widget build(BuildContext context) => ConsoleSelectRow<MixerType>(
+    label: 'Type',
+    value: value,
+    options: [
+      for (final type in MixerType.values.where(
+        (type) => includeServer || type != MixerType.server,
+      ))
+        (type, type.label),
     ],
+    onChanged: onChanged,
   );
 }
 
@@ -87,7 +251,10 @@ class ConnDevice {
 
 // Implemented by the shell over the live engine.
 abstract class ConnectionStore extends ChangeNotifier {
+  /// The mixer in use, or what is being done to reach one.
   String get title;
+
+  /// Its state, model and address. Empty without a mixer.
   String get sub;
   bool get isConnected;
   bool get isOffline;
@@ -99,7 +266,6 @@ abstract class ConnectionStore extends ChangeNotifier {
 
   bool get probing;
   List<ConnDevice> get devices;
-  String? get emptyText;
 
   // Lets the start screen probe a row directly instead of parsing the display string.
   String hostOf(String id);
@@ -197,6 +363,7 @@ class U4ConnectionPage extends StatefulWidget {
 class _U4ConnectionPageState extends State<U4ConnectionPage> {
   final _ipCtl = TextEditingController();
   MixerType _mixerType = MixerType.automatic;
+  bool _details = false;
 
   @override
   void dispose() {
@@ -213,15 +380,6 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
           listenable: widget.store,
           builder: (context, _) {
             final store = widget.store;
-            final palette = ConsolePalette.of(context);
-            Widget heading(String text) => Text(
-              text,
-              style: AppDesign.text(
-                size: AppDesign.caption,
-                weight: FontWeight.w700,
-                color: palette.textSecondary,
-              ),
-            );
             void probe(String text) {
               final a = text.trim();
               if (JoinLink.matches(a)) {
@@ -233,174 +391,148 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
               }
             }
 
-            return SingleChildScrollView(
-              padding: AppDesign.pagePadding,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+            // The mixer in use has the first row to itself.
+            final found = [
+              for (final device in store.devices)
+                if (!device.connected) device,
+            ];
+            final (action, onAction) = store.probing
+                ? ('Cancel', store.cancelProbe)
+                : store.isOffline
+                ? (null, null)
+                : store.isConnected
+                ? ('Disconnect', store.disconnect)
+                : ('Work offline', store.connectSim);
+            final mixers = [
+              ConsoleSections(
                 children: [
-                  _StatusCard(store: store),
-                  if (widget.onAddDevice case final add?) ...[
-                    const SizedBox(height: AppDesign.spaceMd),
-                    ConsoleNavigationTile(
-                      outlined: true,
-                      label: 'Add a device',
-                      leading: const Icon(Icons.qr_code_2),
-                      onTap: add,
-                    ),
-                  ],
-                  const SizedBox(height: AppDesign.spaceLg),
-                  heading('CONNECT A MIXER'),
-                  const SizedBox(height: AppDesign.spaceXs),
-                  Text(
-                    store.isOffline
-                        ? 'Find a mixer on this network or connect directly by IP.'
-                        : 'Find a mixer on this network, or continue without hardware.',
-                    style: AppDesign.text(
-                      size: AppDesign.caption,
-                      color: palette.mutedText,
-                    ),
+                  MixerListTitle(
+                    title: 'Mixers',
+                    status:
+                        found.isEmpty &&
+                            !store.scanning &&
+                            store.lastScan != 'never'
+                        ? 'None found'
+                        : '',
+                    searching: store.scanning,
+                    onSearch: store.scan,
                   ),
-                  const SizedBox(height: AppDesign.spaceMd),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _Btn(
-                          label: store.scanning ? 'Searching…' : 'Find mixers',
-                          enabled: !store.scanning,
-                          primary: true,
-                          onTap: store.scan,
-                        ),
-                      ),
-                      if (!store.isConnected) ...[
-                        const SizedBox(width: AppDesign.spaceSm),
-                        Expanded(
-                          child: _Btn(
-                            label: 'Work offline',
-                            onTap: store.connectSim,
-                          ),
-                        ),
-                      ],
-                      if (store.isConnected && !store.isOffline) ...[
-                        const SizedBox(width: AppDesign.spaceSm),
-                        Expanded(
-                          child: _Btn(
-                            label: 'Disconnect',
-                            danger: true,
-                            onTap: store.disconnect,
-                          ),
-                        ),
-                      ],
-                    ],
+                  MixerRow(
+                    name: store.title,
+                    detail: store.sub,
+                    current: store.isConnected,
+                    reachable: store.isConnected && !store.isOffline,
+                    action: action,
+                    onAction: onAction,
                   ),
-                  DiscoveryPermissionAction(store: store),
-                  ConsoleFeedback(message: store.scanError),
-                  const SizedBox(height: AppDesign.spaceLg),
-                  heading('AVAILABLE MIXERS'),
-                  const SizedBox(height: 6),
-                  if (store.devices.isEmpty)
-                    Text(
-                      store.emptyText ??
-                          'Scan this network to find available mixers.',
-                      style: AppDesign.text(
-                        size: AppDesign.caption,
-                        color: palette.mutedText,
-                      ),
-                    )
-                  else
-                    for (final d in store.devices)
-                      _DeviceRow(
-                        device: d,
-                        onConnect: d.opensBrowser
-                            ? widget.onOpenBrowser == null
-                                  ? null
-                                  : () => widget.onOpenBrowser!(
-                                      store.hostOf(d.id),
-                                    )
-                            : d.mixerType == MixerType.server
-                            ? widget.onConnectServer == null
-                                  ? null
-                                  : () => widget.onConnectServer!(
-                                      store.hostOf(d.id),
-                                    )
-                            : () => store.connectDevice(d.id),
-                        unavailableReason:
-                            !d.opensBrowser &&
-                                d.mixerType == MixerType.server &&
-                                widget.onConnectServer == null
-                            ? 'Leave the current server in Settings before connecting to another.'
-                            : null,
-                      ),
-                  const SizedBox(height: AppDesign.spaceLg),
-                  heading('CONNECT MANUALLY'),
-                  const SizedBox(height: 6),
-                  MixerTypeField(
+                  for (final device in found) _deviceRow(device),
+                ],
+              ),
+              DiscoveryPermissionAction(store: store),
+              ConsoleFeedback(message: store.scanError, problem: true),
+            ];
+            final manual = [
+              ConsoleSections(
+                children: [
+                  MixerTypeRow(
                     value: _mixerType,
                     onChanged: store.probing
                         ? null
                         : (type) => setState(() => _mixerType = type),
                   ),
-                  const SizedBox(height: AppDesign.spaceSm),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            color: palette.well,
-                            border: Border.all(color: palette.railBorder),
-                            borderRadius: AppDesign.radius,
-                          ),
-                          child: TextField(
-                            controller: _ipCtl,
-                            keyboardType: TextInputType.text,
-                            style: AppDesign.text(
-                              size: AppDesign.smallLabel,
-                              color: palette.text,
-                            ),
-                            decoration: InputDecoration(
-                              isDense: true,
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              disabledBorder: InputBorder.none,
-                              focusedBorder: UnderlineInputBorder(
-                                borderSide: BorderSide(color: palette.accent),
-                              ),
-                              filled: false,
-                              contentPadding: EdgeInsets.symmetric(
-                                vertical: 12,
-                              ),
-                              hintText: '192.168.1.120',
-                              hintStyle: TextStyle(color: palette.textSubtle),
-                            ),
-                            onSubmitted: probe,
+                  ConsoleFieldRow(
+                    label: 'Address',
+                    hint: '192.168.1.120',
+                    controller: _ipCtl,
+                    keyboardType: TextInputType.url,
+                    onSubmitted: probe,
+                    end: ConsoleKey(
+                      label: 'Connect',
+                      section: true,
+                      width: AppDesign.inlineLabelWidth,
+                      onPressed: store.probing
+                          ? null
+                          : () => probe(_ipCtl.text),
+                      unavailableReason: 'Connecting…',
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppDesign.spaceMd),
+              ConsoleSections(
+                children: [
+                  if (widget.onAddDevice case final add?)
+                    ConsoleKey(
+                      label: 'Add a device',
+                      icon: Icons.qr_code_2,
+                      section: true,
+                      width: double.infinity,
+                      trailing: const ConsoleEndIcon(Icons.chevron_right),
+                      onPressed: add,
+                    ),
+                  ConsoleKey(
+                    label: 'Technical details',
+                    semanticLabel: _details
+                        ? 'Hide technical details'
+                        : 'Show technical details',
+                    icon: Icons.info_outline,
+                    section: true,
+                    width: double.infinity,
+                    trailing: ConsoleEndIcon(
+                      _details ? Icons.expand_less : Icons.expand_more,
+                    ),
+                    onPressed: () => setState(() => _details = !_details),
+                  ),
+                  if (_details) ...[
+                    _facts(store),
+                    ConsoleSectionRow(
+                      children: [
+                        Expanded(
+                          child: ConsoleKey(
+                            label: 'Refresh',
+                            section: true,
+                            onPressed: store.requestInfo,
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      _Btn(
-                        label: store.probing ? 'Connecting…' : 'Connect',
-                        enabled: !store.probing,
-                        onTap: () => probe(_ipCtl.text),
-                      ),
-                    ],
-                  ),
-                  ConsoleStatusLine(
-                    store.probing ? store.connectionProgress : null,
-                    role: ConsoleTextRole.caption,
-                    tone: ConsoleTextTone.muted,
-                    padding: const EdgeInsets.only(top: AppDesign.spaceSm),
-                  ),
-                  const SizedBox(height: AppDesign.spaceLg),
-                  ExpansionTile(
-                    title: const Text('Technical details'),
-                    subtitle: const Text('Link, mixer and clients'),
-                    tilePadding: EdgeInsets.zero,
-                    childrenPadding: EdgeInsets.zero,
-                    expansionAnimationStyle: AnimationStyle.noAnimation,
-                    children: [
-                      _InfoCard(store: store, onOpenDebug: widget.onOpenDebug),
-                    ],
-                  ),
+                        if (widget.onOpenDebug case final open?)
+                          Expanded(
+                            child: ConsoleKey(
+                              label: 'Open log',
+                              section: true,
+                              onPressed: open,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ];
+            // A phone on its side has them beside each other.
+            if (AppDesign.landscapePhone(MediaQuery.sizeOf(context))) {
+              Widget column(List<Widget> children) => Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: children,
+                ),
+              );
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(AppDesign.spaceMd),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: AppDesign.spaceMd,
+                  children: [column(mixers), column(manual)],
+                ),
+              );
+            }
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(AppDesign.spaceMd),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ...mixers,
+                  const ConsoleSectionTitle('Connect manually'),
+                  ...manual,
                 ],
               ),
             );
@@ -409,251 +541,56 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
       ),
     );
   }
-}
 
-class _StatusCard extends StatelessWidget {
-  final ConnectionStore store;
-  const _StatusCard({required this.store});
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    final dot = store.isConnected ? palette.success : palette.readable(palette.mute);
-    return Container(
-      padding: const EdgeInsets.all(AppDesign.spaceMd),
-      decoration: BoxDecoration(
-        color: palette.panel,
-        border: Border.all(
-          color: store.isConnected ? palette.accent : palette.readable(palette.mute),
-        ),
-        borderRadius: const BorderRadius.all(Radius.circular(10)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  store.title,
-                  style: AppDesign.text(
-                    size: AppDesign.body,
-                    weight: FontWeight.w700,
-                    color: palette.text,
-                  ),
-                ),
-                Text(
-                  store.sub,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppDesign.text(
-                    size: AppDesign.caption,
-                    color: palette.mutedText,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+  Widget _deviceRow(ConnDevice device) {
+    final host = widget.store.hostOf(device.id);
+    final server = device.mixerType == MixerType.server;
+    final onServer = widget.onConnectServer, onBrowser = widget.onOpenBrowser;
+    return MixerRow(
+      name: device.name,
+      detail: device.sub,
+      reachable: true,
+      action: device.opensBrowser ? 'Browser' : 'Connect',
+      onAction: widget.store.probing
+          ? null
+          : device.opensBrowser
+          ? onBrowser == null
+                ? null
+                : () => onBrowser(host)
+          : server
+          ? onServer == null
+                ? null
+                : () => onServer(host)
+          : () => widget.store.connectDevice(device.id),
+      unavailableReason: widget.store.probing
+          ? 'Connecting…'
+          : device.opensBrowser
+          ? 'No browser is available.'
+          : 'Leave the current server in Settings before connecting to another.',
     );
   }
-}
 
-class _DeviceRow extends StatelessWidget {
-  final ConnDevice device;
-  final VoidCallback? onConnect;
-  final String? unavailableReason;
-
-  const _DeviceRow({
-    required this.device,
-    required this.onConnect,
-    this.unavailableReason,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: palette.panel,
-        border: Border.all(
-          color: device.connected ? palette.accent : palette.tileBorder,
-        ),
-        borderRadius: AppDesign.radius,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  device.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppDesign.text(
-                    size: AppDesign.body,
-                    weight: FontWeight.w700,
-                    color: palette.text,
-                  ),
-                ),
-                Text(
-                  device.sub,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppDesign.text(
-                    size: AppDesign.minorText,
-                    color: palette.mutedText,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Text(
-            device.connected
-                ? 'Connected'
-                : device.state.isEmpty
-                ? 'Available'
-                : device.state,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppDesign.text(
-              size: AppDesign.minorText,
-              weight: FontWeight.w700,
-              color: device.connected
-                  ? palette.success
-                  : palette.textSecondary,
-            ),
-          ),
-          const SizedBox(width: AppDesign.spaceSm),
-          if (!device.connected)
-            Tooltip(
-              message: unavailableReason ?? '',
-              child: ConsoleButton(
-                label: device.opensBrowser ? 'Open in browser' : 'Connect',
-                variant: ConsoleButtonVariant.primary,
-                onPressed: onConnect,
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _InfoCard extends StatelessWidget {
-  final ConnectionStore store;
-  final VoidCallback? onOpenDebug;
-  const _InfoCard({required this.store, this.onOpenDebug});
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    Widget action(String label, VoidCallback onTap) => ConsoleButton(
-      label: label,
-      variant: ConsoleButtonVariant.secondary,
-      onPressed: onTap,
-    );
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: palette.panel,
-        border: Border.all(color: palette.tileBorder),
-        borderRadius: const BorderRadius.all(Radius.circular(10)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _line(context, 'Link', store.linkInfo),
-          _line(context, 'Mixer', store.deskInfo),
-          _line(
-            context,
-            'Clients',
-            '${store.clientCount}${store.writers.isEmpty ? '' : ', ${store.writers.join(',')}'}',
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: AppDesign.spaceSm,
-            runSpacing: AppDesign.spaceSm,
+  Widget _facts(ConnectionStore store) => Padding(
+    padding: AppDesign.panelPadding,
+    child: Column(
+      spacing: AppDesign.spaceXs,
+      children: [
+        for (final (name, value) in [
+          ('Link', store.linkInfo),
+          ('Mixer', store.deskInfo),
+          ('Devices', ['${store.clientCount}', ...store.writers].join(', ')),
+        ])
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              action('Refresh', store.requestInfo),
-              if (onOpenDebug case final open?) action('Open log', open),
+              SizedBox(
+                width: AppDesign.touchTarget * 2 - AppDesign.spaceMd,
+                child: ConsoleText(name, tone: ConsoleTextTone.muted),
+              ),
+              Expanded(child: ConsoleText(value.isEmpty ? '-' : value)),
             ],
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _line(BuildContext context, String k, String v) {
-    final palette = ConsolePalette.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 56,
-            child: Text(
-              k,
-              style: AppDesign.text(
-                size: AppDesign.minorText,
-                color: palette.mutedText,
-              ),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              v.isEmpty ? '-' : v,
-              style: AppDesign.text(
-                size: AppDesign.minorText,
-                color: palette.textSecondary,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Btn extends StatelessWidget {
-  final String label;
-  final VoidCallback onTap;
-  final bool enabled;
-  final bool primary;
-  final bool danger;
-
-  const _Btn({
-    required this.label,
-    required this.onTap,
-    this.enabled = true,
-    this.primary = false,
-    this.danger = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return ConsoleButton(
-      label: label,
-      variant: danger
-          ? (primary
-                ? ConsoleButtonVariant.destructive
-                : ConsoleButtonVariant.danger)
-          : (primary
-                ? ConsoleButtonVariant.primary
-                : ConsoleButtonVariant.secondary),
-      onPressed: enabled ? onTap : null,
-    );
-  }
+      ],
+    ),
+  );
 }

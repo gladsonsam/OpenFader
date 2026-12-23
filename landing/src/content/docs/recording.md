@@ -1,7 +1,7 @@
 ---
 title: Recording
 group: Recording
-order: 8
+order: 11
 description: Multitrack recording on a computer.
 ---
 
@@ -19,51 +19,62 @@ Up to 64 channels. Takes are saved as 24-bit WAV.
 
 ## Set up your audio interface
 
-1. Tap **Tools**, then **Recorder & takes**.
-2. Tap **Audio setup** in the recorder's top bar.
-3. Under **AUDIO INTERFACE**, tap **Refresh devices**, then pick your interface. Each one is listed with its input and output count.
+1. Tap **Tools**, then **Recorder**.
+2. In the recorder, tap **Tools**, then **Recording setup**.
+3. Under **Interface**, pick your interface. If it is missing, tap **Refresh interfaces**.
 
-The recorder uses the interface's current sample rate. There is no sample rate setting in OpenFader. Set the rate, buffer size and clock in your interface's own control panel. If you change any of them, tap **Refresh devices** and pick the interface again.
+OpenFader remembers the interface on the recorder computer.
+
+The recorder uses the interface's current sample rate. Set the rate, buffer size and clock in your interface's own control panel. If you change any of them, tap **Refresh interfaces** and pick the interface again.
 
 ## Record
 
-1. Choose your interface in **Audio setup** once. OpenFader remembers it on the recorder computer and restores it when its ID, channel counts and sample rate still match.
-2. Tap **Record**. OpenFader names the next take and starts capturing all available interface inputs.
-3. Tap **Stop**. The take stays open. Tap **Play** to listen back through the mixer, or **Record** to capture another take.
+1. Tap **Record** at the top to show the recording page.
+2. Tap the red **Record** key. OpenFader names the take and records every input of the interface.
+3. Tap **Stop**. The take stays open.
 
-**New take** in the recorder actions menu is optional: use it to choose a name before recording. Tap the take name in the header to browse previous recordings. Hold or hover over an icon to see its action.
+To choose a name before you record, tap **Tools**, then **New take**.
 
-Track names default to the connected provider's reported USB patch when its audio interface matches and complete routing readback is available. The recorder reads the patch again when recording starts, so a USB send patched to another input follows that input's name. Matching channel counts alone do not establish a mapping.
+### Track names
 
-Under **Audio setup → Input names and mixer mapping**, use **Auto from USB patch** to refresh automatic names or return from custom labels to automatic naming. The manual picker lists the provider's input channels, including those outside the visible mixer bank; returns and VCAs are not numbered as extra input channels. You can also type custom labels, which are remembered on the recorder computer. Names in existing recordings stay as they were when recorded. Naming does not change the mixer's physical or USB routing or enable automatic soundcheck routing. Missing or unreadable routing is reported in Audio setup.
+Tracks take their names from the mixer when OpenFader can read which channel feeds which USB input. To change a name, open **Recording setup**, **Inputs**, and tap or hold an input. **Use mixer name** and **Use automatic names** go back to the names from the mixer. Names in existing recordings stay as they were.
 
-You cannot quit OpenFader while it is recording. It asks you to stop first.
+Naming does not change the routing of the mixer.
+
+### Listen to the inputs
+
+**Monitor** in **Recording setup** plays the inputs you choose through an output of the recorder computer.
 
 ## Play back and move around
 
-Tap the take name in the header to search or sort past recordings, then tap a completed take to open it. Tap **Play**. If a verified automatic routing profile is available, OpenFader prepares the mixer returns and starts playback. Otherwise, confirm manual output mapping and mixer routing. Once playback is prepared:
+1. Tap **Playback** at the top.
+2. Tap the name of the take to open **Takes**, then tap **Open** beside one.
+3. Tap **Play**. OpenFader prepares the mixer, or asks you to confirm which outputs to use. See [Virtual soundcheck](/docs/virtual-soundcheck).
 
-- Tap the clock to jump to a time. Type seconds or `mm:ss`.
-- Tap the waveform to jump to that point.
-- Hold and drag across the waveform, then choose **Loop range** from the recorder actions menu to review and enable that section. **Clear loop** in that menu turns it off.
-- Pinch to zoom and swipe to pan the timeline. Tap to seek during playback; double-tap to show the whole take. The **− / +** controls also zoom around the visible section.
+While a take is ready to play:
 
-Use the mixer icon at the top left to work with the normal mixer EQ, dynamics and levels during playback. The return-to-live icon beside the timecode restores live input routing while keeping those mix adjustments. Playback never automatically recalls a linked mixer snapshot; snapshot recall is a separate action in the recorder menu. See [Virtual soundcheck](/docs/virtual-soundcheck).
+- Tap the waveform to jump to that point. **Tools**, **Go to time** takes an exact time.
+- Hold and drag across the waveform to choose a **Loop range**. **Clear loop** in **Tools** turns it off.
+- Pinch to zoom. Double-tap to show the whole take.
+
+**Mixer** at the top left takes you to the normal mixer, so you can work on EQ, dynamics and levels during playback. **Tools**, **Return to live** brings back the live inputs and keeps those changes.
+
+You can link a mixer snapshot to a take with **Link mixer snapshot**. It is only recalled when you choose **Recall linked snapshot…**.
 
 ## Export a take
 
-1. Stop playback and tap **Return to live** if playback routing is active.
-2. Open **Browse takes** and tap **Export** beside the recording. You can also tap **Export** in the open take's top bar.
-3. Choose **Multitrack** for a folder containing one WAV file per recorded channel, or **Stereo mix** for one stereo WAV file.
-4. Pick a destination folder and wait for the export confirmation. Long takes can take several minutes to process and save.
+1. If a soundcheck is running, tap **Tools**, then **Return to live**.
+2. Open **Takes**, tap the take and tap **Export**.
+3. Choose **Separate tracks** for one WAV file per channel, or **Stereo mix** for one stereo WAV file.
+4. Pick a folder and wait for the message that the take is exported. Long takes can take several minutes.
 
 Stereo mix combines every recorded track at equal level, centered. If the combined signal would clip, OpenFader reduces the level of the entire mix to prevent clipping. It does not include the mixer's live fader settings, EQ, dynamics or effects. It does not assume any recorded channel is a master output.
 
-Exports use 24-bit WAV, with RF64 for files over 4 GiB. Your audio software must support RF64 for those files, and the destination drive must support large files (FAT32 does not). Multitrack exports also include the channel names and an OpenFader import manifest.
+Exports use 24-bit WAV, with RF64 for files over 4 GiB. Your audio software must support RF64 for those files, and the destination drive must support large files (FAT32 does not). Separate tracks also include the channel names and a file OpenFader needs to import them again.
 
 ## Import a take
 
-Tap the take name to browse, then tap the import icon and pick a multichannel WAV, a native take folder, or a mono tracks folder exported from OpenFader. A mono tracks folder must have come from OpenFader. A folder of WAV files from another program will not import.
+Open **Takes** and tap **Import take**. Choose **Multichannel WAV file**, **Native take folder** or **Folder of mono WAV tracks**. A folder of mono tracks must have come from OpenFader.
 
 Export and import only work on the computer itself, not from a phone.
 
@@ -71,34 +82,31 @@ Export and import only work on the computer itself, not from a phone.
 
 On the computer:
 
-1. Open **Audio setup** in the recorder and expand **Remote server**.
-2. Set a server password if you want one, then enable access for app clients.
-3. Note the computer's network address and app port.
+1. In the recorder, tap **Tools**, then **Web access**.
+2. For the OpenFader app, tap **Access settings**, then switch on **App connections**. For a browser, switch on **Browser access** and note the address.
+3. Set a **Password** in **Access settings** if you want one.
 
 On the phone or tablet:
 
-1. On Connections, tap **Discover** and connect to the computer's app server. If it does not appear, add the server using its address and app port.
+1. Tap the search icon on Connections and connect to the computer, or open the browser address. If the computer does not appear, tap **Add manually** and enter its address.
 2. Enter the server password if asked.
 
-The phone can now record, stop, play and run soundchecks on the computer. To disconnect a client, use **Revoke** in the server settings.
+The phone can now record, stop, play and run soundchecks on the computer. To disconnect a device, tap the bin next to its name in **Access settings**.
 
-You can also enable browser hosting in the same section. Open the displayed browser address on another device and enter the same optional password. Recording still runs on the hosting computer; the browser controls its recorder and mixer session.
-
-When the connected provider can identify the capture sources, OpenFader saves that mapping with the recording. Native take folders and exported mono tracks preserve it. During playback, tracks are matched by their saved source identities rather than by their names or positions. Imported audio without this information asks for a track mapping before automatic mixer routing.
+To let someone join by scanning a code, see [Joining with a code](/docs/joining).
 
 ## Limits
 
-- Per-track arm, mute and solo buttons in the arrangement do not work yet.
-- There are no markers.
-- A take marked **Recovery needed** was interrupted, for example by the interface disconnecting. On the recorder computer, use **Recover** in **Browse takes** to keep its last saved checkpoint; audio after that checkpoint is discarded.
-- The app does not show free disk space. Check it before a long recording.
+- The mute and solo keys on the tracks do not work yet.
+- There are no markers yet.
+- A take marked **Recovery needed** was interrupted, for example because the interface was unplugged. **Recover** in **Takes** keeps the audio up to the last saved point.
 - Recording and playback have not been tested with every interface and mixer.
 
 ## Messages you might see
 
 | Message | What to do |
 | --- | --- |
-| No usable ASIO interfaces found... | Install the interface's 64-bit ASIO driver, connect it, close other audio programs, then tap **Refresh devices**. |
-| The take and interface sample rates must match. | Set the interface to the take's sample rate in its control panel, then refresh. |
-| ...layout changed; refresh and select the interface again | You changed the interface's settings. Refresh and pick it again. |
-| Recorder host is unavailable. | The background recorder is not running. Restart OpenFader. |
+| No usable ASIO interfaces found... | Install the interface's 64-bit ASIO driver, connect it, close other audio programs, then tap **Refresh interfaces**. |
+| No interface is set to ... Hz, the take's rate. | Set the interface to that sample rate, then press **Play** again. |
+| ...layout changed; refresh and select the interface again | You changed the settings of the interface. Refresh and pick it again. |
+| Recorder host unavailable. | The recorder is not running. Restart OpenFader on the recorder computer. |

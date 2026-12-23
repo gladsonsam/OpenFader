@@ -57,10 +57,31 @@ class PrefsService extends ChangeNotifier {
     instance.notifyListeners();
   }
 
+  /// Another window of the app changed [keys]. The store has them already.
+  void changedOutside(Iterable<String> keys) {
+    final prefs = _prefs;
+    if (prefs == null || keys.isEmpty) return;
+    final changed = keys.toSet();
+    if (changed.contains(_accessKey) || changed.contains(_accessLimitsKey)) {
+      _accessPolicy = null;
+      _accessRevision++;
+    }
+    if (changed.contains(ChannelIconRepository.storageKey)) {
+      final icons = ChannelIconRepository(prefs);
+      unawaited(icons.initialize().then((_) {
+        channelIcons = icons;
+        notifyListeners();
+      }));
+    }
+    if (changed.contains(_keepAwakeKey)) _applyWakeLock();
+    notifyListeners();
+  }
+
   /// Whether this version is the first one here. An update asks nothing new.
   static const _newKey = 'openfader.newInstall';
 
   static const _accessKey = 'openfader.accessPolicy.v2';
+  static const _accessLimitsKey = 'openfader.accessLimits.v1';
   AccessPolicy? _accessPolicy;
   bool _accessSaving = false;
   int _accessRevision = 0;
@@ -70,7 +91,7 @@ class PrefsService extends ChangeNotifier {
   /// Read a committed snapshot, never SharedPreferences' optimistic cache.
   AccessPolicy get accessPolicy => _accessPolicy ??= AccessPolicy.decode(
         _prefs?.getString(_accessKey),
-        _prefs?.getString('openfader.accessLimits.v1'),
+        _prefs?.getString(_accessLimitsKey),
       );
   Set<String> get blockedAccess => accessPolicy.blocked;
 
@@ -231,12 +252,19 @@ class PrefsService extends ChangeNotifier {
 
   String get interfaceSize =>
       _prefs?.getString('openfader.interfaceSize') ?? 'comfortable';
-  bool get keepAwake => _prefs?.getBool('openfader.keepAwake') ?? true;
+  static const _keepAwakeKey = 'openfader.keepAwake';
+  bool get keepAwake => _prefs?.getBool(_keepAwakeKey) ?? true;
   double get textScale => switch (interfaceSize) {
         'compact' => 0.9,
         'large' => 1.12,
+        'larger' => 1.3,
+        'largest' => 1.6,
         _ => 1.0,
       };
+
+  /// With the text size of the device, up to what the pages have room for.
+  double textScaleWith(double device) =>
+      (textScale * device).clamp(.9, 1.6);
 
   // --- meters ----------------------------------------------------------------
   int get meterRate => _prefs?.getInt('openfader.meterRate') ?? 30;
@@ -289,6 +317,53 @@ class PrefsService extends ChangeNotifier {
 
   Future<void> setMuteLocks(String scope, Set<String> keys) =>
       _set('${MixerScopes.muteLocksKey}.$scope', keys.join('\n'));
+
+  // --- control surface (this device) -----------------------------------------
+  static const _midiKey = 'openfader.midi.v1';
+
+  /// Null before the settings are read, and empty without a control surface.
+  String? get midiSetup =>
+      _prefs == null ? null : _prefs!.getString(_midiKey) ?? '{}';
+
+  Future<void> setMidiSetup(String setup) async {
+    final prefs = await _store();
+    await prefs.setString(_midiKey, setup);
+  }
+
+  // --- joining ---------------------------------------------------------------
+  static const _joinNameKey = 'openfader.joinName';
+
+  /// The name this device joined with last, or empty.
+  String get joinName => _prefs?.getString(_joinNameKey) ?? '';
+
+  Future<void> setJoinName(String name) async {
+    final prefs = await _store();
+    await prefs.setString(_joinNameKey, name);
+  }
+
+  // --- group faders (per mixer) ----------------------------------------------
+  static const _groupFadersKey = 'openfader.groupFaders';
+
+  /// Where the group faders of a mixer are, by the ID of each.
+  Map<String, Object?> groupFaders(String scope) {
+    try {
+      final saved = jsonDecode(
+        _prefs?.getString('$_groupFadersKey.$scope') ?? '{}',
+      );
+      return saved is Map<String, Object?> ? saved : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Nothing on screen reads this, so nothing is built again.
+  Future<void> setGroupFaders(
+    String scope,
+    Map<String, Object?> faders,
+  ) async {
+    final prefs = await _store();
+    await prefs.setString('$_groupFadersKey.$scope', jsonEncode(faders));
+  }
 
   // --- mixer layout ----------------------------------------------------------
   MixerSetup? _setup;
@@ -727,16 +802,55 @@ class PrefsService extends ChangeNotifier {
   Future<void> setReconnectArmed(bool v) => _set('openfader.reconnectArmed', v);
   Future<void> setStartupDest(String v) => _set('openfader.startupDest', v);
   static const _roleKey = 'openfader.lastRole';
+  static const _pageKey = 'openfader.lastPage';
 
-  /// How the last mixer was being mixed: 'front', a monitor mix, or '' when
-  /// that must be chosen.
-  String lastRole(String addr) {
-    final saved = _prefs?.getStringList(_roleKey);
-    return saved?.length == 2 && saved![0] == addr ? saved[1] : '';
+  /// How this mixer was being mixed: 'front', a monitor mix, or '' when that
+  /// must be chosen.
+  String lastRole(String addr) => _lastOf(_roleKey, addr);
+
+  Future<void> setLastRole(String addr, String role) =>
+      _setLastOf(_roleKey, addr, role);
+
+  /// The page of this mixer that was open, or ''.
+  String lastPage(String addr) => _lastOf(_pageKey, addr);
+
+  Future<void> setLastPage(String addr, String page) =>
+      _setLastOf(_pageKey, addr, page);
+
+  /// Older mixers make room for new ones.
+  static const _mixersKept = 32;
+
+  /// The list has an address and its value in turn, the newest first.
+  String _lastOf(String key, String addr) {
+    final saved = _prefs?.getStringList(key) ?? const [];
+    for (var i = 0; i + 1 < saved.length; i += 2) {
+      if (saved[i] == addr) return saved[i + 1];
+    }
+    return '';
   }
 
-  Future<void> setLastRole(String addr, String role) async =>
-      (await _store()).setStringList(_roleKey, [addr, role]);
+  Future<void> _setLastOf(String key, String addr, String value) async {
+    final prefs = await _store();
+    final saved = prefs.getStringList(key) ?? const [];
+    await prefs.setStringList(key, [
+      addr,
+      value,
+      for (var i = 0; i + 1 < saved.length && i < _mixersKept * 2; i += 2)
+        if (saved[i] != addr) ...[saved[i], saved[i + 1]],
+    ]);
+  }
+
+  /// A mixer that was forgotten asks for the role again.
+  Future<void> forgetLast(String addr) async {
+    await setLastRole(addr, '');
+    await setLastPage(addr, '');
+  }
+
+  Future<void> forgetAllLast() async {
+    final prefs = await _store();
+    await prefs.remove(_roleKey);
+    await prefs.remove(_pageKey);
+  }
 
   Future<void> setLastMixerAddr(String v) => _set('openfader.lastMixerAddr', v);
   Future<void> setAppearance(String v) {
@@ -751,7 +865,7 @@ class PrefsService extends ChangeNotifier {
 
   Future<void> setInterfaceSize(String v) => _set('openfader.interfaceSize', v);
   Future<void> setKeepAwake(bool v) async {
-    await _set('openfader.keepAwake', v);
+    await _set(_keepAwakeKey, v);
     _applyWakeLock();
   }
 
@@ -803,7 +917,7 @@ class PrefsService extends ChangeNotifier {
       'openfader.accent',
       'openfader.highContrast',
       'openfader.interfaceSize',
-      'openfader.keepAwake',
+      _keepAwakeKey,
       'openfader.meterRate',
       'openfader.peakHold',
       'openfader.spectrumPeakHold',
@@ -893,7 +1007,7 @@ class PrefsService extends ChangeNotifier {
           (k) =>
               k.startsWith('openfader.') &&
               k != _accessKey &&
-              k != 'openfader.accessLimits.v1',
+              k != _accessLimitsKey,
         )) {
       await _remove(p, key);
     }

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import '../../design.dart';
@@ -54,6 +56,13 @@ bool _fits(
   return fits;
 }
 
+/// With larger text a line may go down to what [size] is at the normal text
+/// size. That is easier to read than half a word.
+double _smallest(double size, TextScaler scaler) {
+  final scaled = scaler.scale(size);
+  return scaled > size ? size * size / scaled : size;
+}
+
 /// One text size for a row of names, so that neighbours do not differ. It is
 /// the largest size at which each of them fits its place on one line. A name
 /// that is cut off at [leastSize] too does not make the others smaller.
@@ -65,16 +74,17 @@ class ConsoleSharedFit {
 
   double size(BuildContext context, TextStyle style, double room) {
     final most = style.fontSize ?? AppDesign.body;
+    final least = _smallest(leastSize, MediaQuery.textScalerOf(context));
     return _sizes[(most, room, MediaQuery.textScalerOf(context))] ??= () {
       double width(String name, double size) =>
           consoleTextWidth(context, name, style.copyWith(fontSize: size));
       var size = most;
       for (final name in names) {
-        if (width(name, size) <= room || width(name, leastSize) > room) {
+        if (width(name, size) <= room || width(name, least) > room) {
           continue;
         }
-        while (size > leastSize && width(name, size) > room) {
-          size -= .5;
+        while (size > least && width(name, size) > room) {
+          size = math.max(least, size - .5);
         }
       }
       return size;
@@ -127,7 +137,13 @@ class ConsoleFitText extends StatelessWidget {
           }
         }
       }
-      return text(forms.last, size < leastSize ? size : leastSize);
+      final smallest = _smallest(leastSize, scaler);
+      var at = size < leastSize ? size : leastSize;
+      while (at > smallest &&
+          !_fits(forms.last, sized(at, 1), scaler, room, 1)) {
+        at = math.max(smallest, at - .5);
+      }
+      return text(forms.last, at);
     },
   );
 }

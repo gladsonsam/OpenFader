@@ -722,7 +722,6 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
             button: true,
             enabled: !busy,
             child: InkWell(
-              borderRadius: BorderRadius.circular(8),
               onTap: busy ? null : () => hasBanks
                   ? _openBanks(context)
                   : hasSlots
@@ -731,7 +730,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
               child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 48),
                   child: Row(children: [
-                    const SizedBox(width: 4),
+                    const SizedBox(width: AppDesign.spaceMd),
                     Icon(Icons.storage_rounded,
                         color: issue ? palette.amber : palette.accent, size: 21),
                     const SizedBox(width: 12),
@@ -740,17 +739,17 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                          Text(view?.label ?? 'Mixer snapshots',
+                          ConsoleShrink(child: Text(view?.label ?? 'Mixer snapshots',
                               maxLines: 1, overflow: TextOverflow.ellipsis,
                               style: AppDesign.text(color: palette.text,
-                                  weight: FontWeight.w600)),
+                                  weight: FontWeight.w600))),
                           if (summary != null)
-                            Text(summary, maxLines: 1,
+                            ConsoleShrink(child: Text(summary, maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: consoleTextStyle(
                                         context, ConsoleTextRole.caption)
                                     .copyWith(
-                                        color: issue ? palette.amber : palette.mutedText)),
+                                        color: issue ? palette.amber : palette.mutedText))),
                         ])),
                     if (hasSlots || hasBanks)
                       Icon(Icons.chevron_right, color: palette.mutedText, size: 20),
@@ -774,22 +773,17 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
   Widget build(BuildContext context) => InlineFeedbackScope(builder: _build);
 
   Widget _build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
     final view = store.nativeLibrary;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: palette.well,
-        border: Border.all(color: palette.railBorder),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _header(context, view),
-          ConsoleBusyBar(busy: store.nativeBusy),
-        ],
-      ),
+    return ConsoleSections(
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _header(context, view),
+            ConsoleBusyBar(busy: store.nativeBusy),
+          ],
+        ),
+      ],
     );
   }
 
@@ -1145,30 +1139,37 @@ class _SlotBrowserState extends State<_SlotBrowser> {
     final palette = ConsolePalette.of(context);
     final rows = _displayRows();
     return Dialog(
-        insetPadding: const EdgeInsets.all(20),
+        insetPadding: const EdgeInsets.all(AppDesign.spaceLg),
         child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 460, maxHeight: 600),
             child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 8, 12),
+                // The icons at the right end bring space of their own.
+                padding: const EdgeInsets.fromLTRB(
+                    AppDesign.spaceMd,
+                    AppDesign.spaceXs,
+                    AppDesign.spaceMd - AppDesign.keyAir,
+                    AppDesign.spaceMd),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Row(children: [
                     Expanded(child: Semantics(
                         liveRegion: _notice != null,
-                        child: Text(_notice ?? view.label, maxLines: 1,
+                        child: ConsoleShrink(child: Text(_notice ?? view.label, maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleMedium))),
+                            style: Theme.of(context).textTheme.titleMedium)))),
                     if (view.readOnlyRefresh)
                       ConsoleIconButton(label: 'Refresh snapshots', onPressed: _busy ? null : _refresh, child: const Icon(Icons.refresh)),
                     ConsoleIconButton(label: 'Close', onPressed: () => Navigator.pop(context), child: const Icon(Icons.close)),
                   ]),
                   if (view.displaySlots.length > 8)
                     Padding(
-                        padding: const EdgeInsets.only(right: 8, bottom: 8),
+                        padding: const EdgeInsets.only(
+                            right: AppDesign.keyAir,
+                            bottom: AppDesign.spaceSm),
                         child: TextField(
                           onChanged: (value) => setState(
                               () => _query = value.trim().toLowerCase()),
                           decoration: const InputDecoration(
-                              prefixIcon: Icon(Icons.search),
+                              prefixIcon: ConsoleSearchIcon(),
                               hintText: 'Name or slot',
                               isDense: true),
                         )),
@@ -1212,12 +1213,12 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                                           width: 42,
                                           child: Text('$number'.padLeft(2, '0'),
                                               style: TextStyle(color: palette.mutedText))),
-                                      Expanded(child: Text(title, maxLines: 1,
+                                      Expanded(child: ConsoleShrink(child: Text(title, maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
                                               color: protected ? palette.amber :
                                                   name?.isNotEmpty == true
-                                                      ? palette.text : palette.mutedText))),
+                                                      ? palette.text : palette.mutedText)))),
                                       if (last)
                                         Icon(Icons.check, color: palette.accent,
                                             semanticLabel: 'Last loaded or saved', size: 20),
@@ -1225,7 +1226,8 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                                         Icon(Icons.lock_outline, size: 18, color: palette.amber,
                                             semanticLabel: 'Restricted'),
                                       if (writable || preview)
-                                        Padding(padding: const EdgeInsets.symmetric(horizontal: 10),
+                                        Padding(padding: const EdgeInsets.symmetric(
+                                                horizontal: AppDesign.keyAir),
                                             child: Icon(preview ? Icons.chevron_right : Icons.more_horiz,
                                                 semanticLabel: preview ? 'View scope' : 'Actions',
                                                 color: palette.mutedText, size: 20)),

@@ -19,10 +19,14 @@ abstract interface class JoinHostStore implements Listenable {
   /// The strips of a mix. A stereo one can have two.
   Set<String> mixStrips(String key);
 
-  /// Null while there is none to show.
+  /// The code for the app. Null while there is none to show.
   JoinLink? get link;
 
-  /// How long [link] works, and from when.
+  /// The same code for a browser, so it needs no app. It never gives full
+  /// access, and it is null while web access is off.
+  String? get webLink;
+
+  /// How long [link] and [webLink] work, and from when.
   DateTime? get since;
   Duration get lifetime;
 
@@ -47,10 +51,12 @@ abstract interface class JoinHostStore implements Listenable {
   bool get busy;
   String? get error;
 
-  void open();
+  /// [keep] what was chosen, when only the page was away.
+  void open({bool keep = false});
   void close();
 
   /// A musician starts with every channel, so only the mix is left to choose.
+  /// With more than one mix it is chosen on the device.
   void choose(RemoteRole role);
   void chooseStrips(Set<String> strips);
 
@@ -59,4 +65,17 @@ abstract interface class JoinHostStore implements Listenable {
   Future<void> removeDevice(String id);
   Future<void> startAppAccess();
   Future<void> startWebAccess();
+}
+
+/// Asks for channels to be chosen on their strips. The page that asked closes
+/// for it and is opened again with the answer.
+class StripsAsked {
+  const StripsAsked(this.from, this.chosen, {this.device});
+  final Set<String> from, chosen;
+
+  /// The joined device it is for, or null for the next one.
+  final RemoteAccessDraft? device;
+
+  StripsAsked answered(Set<String> strips) =>
+      StripsAsked(from, strips, device: device);
 }

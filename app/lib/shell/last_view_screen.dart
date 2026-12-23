@@ -217,7 +217,9 @@ class _LastMixer extends StatelessWidget {
           store: view.personal,
           onSettings: () {},
           onLeave: () {},
-          tools: [MonitorChannelsButton(mixer)],
+          tools: [
+            if (!mixer.store.accessLocked) MonitorChannelsButton(mixer),
+          ],
           readout: ConsoleText(
             'My mix · ${view.personal.name}',
             role: ConsoleTextRole.sectionTitle,

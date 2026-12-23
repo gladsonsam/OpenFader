@@ -54,15 +54,17 @@ impl Engine {
         meters: impl FnOnce() -> Event,
     ) {
         let clients = self.clients.read().unwrap();
+        // Without the names nobody can tell which levels are hidden.
+        let short = |e: &ClientEntry| e.output_levels && !e.hides_strips();
         for (wanted, event) in [
             (true, Box::new(levels) as Box<dyn FnOnce() -> Event>),
             (false, Box::new(meters)),
         ] {
-            if !clients.values().any(|e| e.output_levels == wanted) {
+            if !clients.values().any(|e| short(e) == wanted) {
                 continue;
             }
             let shared = SharedEvent::new(event());
-            for entry in clients.values().filter(|e| e.output_levels == wanted) {
+            for entry in clients.values().filter(|e| short(e) == wanted) {
                 Self::push_to(entry, shared.clone());
             }
         }
@@ -72,13 +74,17 @@ impl Engine {
 
     /// Send the rows that `changed` to the clients that follow changes, and
     /// the `whole` view to the others. It is not made when nobody wants it.
+    /// A client that is not told about some strips gets the whole view: only
+    /// there can their rows be taken out.
     pub(super) fn broadcast_controls(&self, changed: Option<Event>, whole: impl Fn() -> Event) {
         let clients = self.clients.read().unwrap();
         let changed = changed.map(SharedEvent::new);
         let mut all = None;
         for entry in clients.values() {
             let frame = match &changed {
-                Some(changed) if entry.destination_changes => changed.clone(),
+                Some(changed) if entry.destination_changes && !entry.hides_strips() => {
+                    changed.clone()
+                }
                 _ => all.get_or_insert_with(|| SharedEvent::new(whole())).clone(),
             };
             Self::push_to(entry, frame);
@@ -128,6 +134,9 @@ impl Engine {
     /// set no matter how fast the ticker runs.
     pub(super) fn push_to(entry: &ClientEntry, frame: SharedEvent) {
         if let Some(key) = rt_slot_key(&frame) {
+            if entry.quiet {
+                return;
+            }
             let mut rt = entry.rt.lock().unwrap();
             if rt.inflight {
                 rt.store(key, frame);

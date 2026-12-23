@@ -54,7 +54,10 @@ void _showSourcePicker(
               constraints: const BoxConstraints(
                 minHeight: AppDesign.touchTarget,
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesign.spaceMd,
+                vertical: AppDesign.spaceXs,
+              ),
               child: Row(
                 children: [
                   SizedBox(
@@ -67,24 +70,24 @@ void _showSourcePicker(
                           )
                         : null,
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: AppDesign.spaceSm),
                   Expanded(
-                    child: Text(
+                    child: ConsoleShrink(child: Text(
                       name.isEmpty ? label : name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: solo || selected ? tint : palette.text),
-                    ),
+                    )),
                   ),
                   if (name.isNotEmpty && name != label) ...[
                     const SizedBox(width: 8),
                     Flexible(
-                      child: Text(
+                      child: ConsoleShrink(child: Text(
                         label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: consoleTextStyle(context, ConsoleTextRole.smallLabel).copyWith(color: palette.mutedText),
-                      ),
+                      )),
                     ),
                   ],
                   if (option != null && selected) ...[
@@ -124,7 +127,9 @@ void _showSourcePicker(
                 child: InkWell(
                   onTap: togglePriority,
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppDesign.spaceMd,
+                    ),
                     child: Row(
                       children: [
                         Expanded(
@@ -185,7 +190,10 @@ class _RtaBadge extends StatelessWidget {
           border: Border.all(color: tint.withValues(alpha: .48)),
         ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppDesign.spaceSm,
+            vertical: AppDesign.spaceXs,
+          ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -198,14 +206,14 @@ class _RtaBadge extends StatelessWidget {
                 size: 14,
                 color: tint,
               ),
-              const SizedBox(width: 5),
+              const SizedBox(width: AppDesign.spaceXs),
               Flexible(
-                child: Text(
+                child: ConsoleShrink(child: Text(
                   display,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: consoleTextStyle(context, ConsoleTextRole.smallLabel).copyWith(color: tint, fontWeight: FontWeight.w600),
-                ),
+                )),
               ),
             ],
           ),

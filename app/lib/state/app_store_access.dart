@@ -1330,6 +1330,7 @@ mixin _AppStoreAccess on _AppStoreContext {
         'Output relationship changed or this control is unavailable.',
       );
     }
+    if (decoded is Map) _noteSettingWrite(decoded);
     // A queued send can outlive an output link, tap, insert mode or lock
     // change even when no local limits are configured.
     if (_blockedAccess.isEmpty && engine.clientPolicy == null &&

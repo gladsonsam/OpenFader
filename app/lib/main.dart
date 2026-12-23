@@ -8,18 +8,21 @@ import 'package:flutter/services.dart';
 
 import 'boot/boot_controller.dart';
 import 'boot/browser_connection_gate.dart';
+import 'boot/browser_session.dart';
 import 'engine_protocol.dart';
 import 'boot/launch_screen.dart';
 import 'boot/host_transport.dart';
 import 'core/join_link.dart';
 import 'core/timings.dart';
 import 'desktop/desktop_integration.dart';
+import 'desktop/page_windows.dart';
 import 'settings/prefs.dart';
 import 'settings/recents.dart';
 import 'shell/app_router.dart';
 import 'shell/connection_store.dart';
 import 'shell/last_view.dart';
 import 'shell/last_view_screen.dart';
+import 'shell/page_window_shell.dart';
 import 'theme.dart';
 import 'ui/console.dart';
 
@@ -27,12 +30,19 @@ Future<void> main(List<String> arguments) async {
   Timings.mark('main');
   WidgetsFlutterBinding.ensureInitialized();
   Timings.watchFrames();
+  if (PageWindowLink.asked(arguments)) {
+    final link = await PageWindowLink.join(arguments);
+    await _readSettings();
+    return runApp(OpenfaderApp(home: PageWindowGate(link: link)));
+  }
   if (!kIsWeb) {
     WidgetsBinding.instance.addObserver(_joinLinks);
     _joinLinks.take(
       WidgetsBinding.instance.platformDispatcher.defaultRouteName,
     );
   }
+  // Before the app writes its own page into the address.
+  final joinSecret = kIsWeb ? takeBrowserJoinSecret() : null;
   final settings = _readSettings();
   // The engine starts while the first page is drawn.
   final boot = kIsWeb ? null : BootController(settings: settings);
@@ -44,7 +54,14 @@ Future<void> main(List<String> arguments) async {
   Timings.mark('settings-read');
   final lastView = kIsWeb ? null : await LastView.openLast();
   Timings.markFrame('first-frame');
-  runApp(OpenfaderApp(desktop: desktop, boot: boot, lastView: lastView));
+  runApp(
+    OpenfaderApp(
+      desktop: desktop,
+      boot: boot,
+      lastView: lastView,
+      joinSecret: joinSecret,
+    ),
+  );
   if (desktop != null) {
     // Restore visibility after native window restoration and the first Flutter
     // frame, so a previously hidden or minimized window cannot strand startup.
@@ -84,7 +101,20 @@ class OpenfaderApp extends StatelessWidget {
   final DesktopIntegration? desktop;
   final BootController? boot;
   final LastView? lastView;
-  const OpenfaderApp({super.key, this.desktop, this.boot, this.lastView});
+
+  /// Of the code that opened this page in a browser.
+  final String? joinSecret;
+
+  /// In place of the whole app, in a window for one page.
+  final Widget? home;
+  const OpenfaderApp({
+    super.key,
+    this.desktop,
+    this.boot,
+    this.lastView,
+    this.joinSecret,
+    this.home,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -93,7 +123,7 @@ class OpenfaderApp extends StatelessWidget {
       builder: (context, _) {
         final density = switch (PrefsService.instance.interfaceSize) {
           'compact' => VisualDensity.compact,
-          'large' => VisualDensity.comfortable,
+          'large' || 'larger' || 'largest' => VisualDensity.comfortable,
           _ => VisualDensity.standard,
         };
         final brightness = PrefsService.instance.appearance == 'light'
@@ -127,7 +157,11 @@ class OpenfaderApp extends StatelessWidget {
                   ),
             child: MediaQuery(
               data: MediaQuery.of(context).copyWith(
-                textScaler: TextScaler.linear(PrefsService.instance.textScale),
+                textScaler: TextScaler.linear(
+                  PrefsService.instance.textScaleWith(
+                    MediaQuery.textScalerOf(context).scale(16) / 16,
+                  ),
+                ),
               ),
               child: CallbackShortcuts(
                 bindings: {
@@ -150,9 +184,14 @@ class OpenfaderApp extends StatelessWidget {
               ),
             ),
           ),
-          home: kIsWeb
-              ? BrowserConnectionGate(connected: (host) => BootGate(api: host))
-              : BootGate(desktop: desktop, boot: boot, lastView: lastView),
+          home:
+              home ??
+              (kIsWeb
+                  ? BrowserConnectionGate(
+                      joinSecret: joinSecret,
+                      connected: (host) => BootGate(api: host),
+                    )
+                  : BootGate(desktop: desktop, boot: boot, lastView: lastView)),
         );
       },
     );
@@ -303,7 +342,9 @@ class _BootGateState extends State<BootGate> {
             child: _view,
           ),
         // It would lie over the toolbar of a page from memory.
-        if (widget.desktop != null && _shell == null && (_view == null || _failed))
+        if (widget.desktop != null &&
+            _shell == null &&
+            (_view == null || _failed))
           Positioned(
             top: 8,
             right: 8,

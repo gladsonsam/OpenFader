@@ -444,14 +444,14 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
       },
       child: Dialog(
         backgroundColor: p.panel,
-        insetPadding: const EdgeInsets.all(14),
+        insetPadding: AppDesign.panelPadding,
         shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
         child: LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
             child: Container(
               width: 424,
               constraints: BoxConstraints(maxHeight: math.max(340, constraints.maxHeight)),
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,

@@ -140,7 +140,7 @@ Future<void> showMixTools(
                       store.mixDraft.value.draft != null)
               ? () async {
                   if (store.masterProcessingTarget != 'main') return;
-                  controller.midi.disarm();
+                  controller.midi.release();
                   await showMixDraft(context, store);
                 }
               : null
@@ -165,38 +165,30 @@ Future<void> showMixTools(
                   builder: (_, groups) => FutureBuilder<SendTapMenu?>(
                       future: tapMenu,
                       builder: (_, taps) => SingleChildScrollView(
-                              child: Padding(
-                            padding: const EdgeInsets.all(AppDesign.spaceSm),
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  ConsoleText(controller.master.name,
-                                      role: ConsoleTextRole.sectionTitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis),
-                                  const SizedBox(height: AppDesign.spaceSm),
-                                  for (final (label, icon, action)
-                                      in store.connectionEpoch == epoch
-                                          ? tools(copy.data, groups.data,
-                                              taps.data)
-                                          : tools(null, null, null))
-                                    Semantics(
-                                        hint: action == null
-                                            ? 'Not for this mix'
-                                            : null,
-                                        child: Padding(
-                                            padding: const EdgeInsets.only(
-                                                bottom: AppDesign.spaceXs),
-                                            child: ConsoleNavigationTile(
-                                                label: label,
-                                                leading: Icon(icon),
-                                                showChevron: false,
-                                                onTap: action == null
-                                                    ? null
-                                                    : () => Navigator.pop(
-                                                        panel, action)))),
-                                ]),
-                          )))))),
+                              child: ConsoleSectionColumn(children: [
+                            Padding(
+                                padding: AppDesign.panelPadding,
+                                child: ConsoleText(controller.master.name,
+                                    role: ConsoleTextRole.sectionTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis)),
+                            for (final (label, icon, action)
+                                in store.connectionEpoch == epoch
+                                    ? tools(copy.data, groups.data, taps.data)
+                                    : tools(null, null, null))
+                              ConsoleKey(
+                                  label: label,
+                                  icon: icon,
+                                  section: true,
+                                  height: AppDesign.controlHeight,
+                                  width: double.infinity,
+                                  // Keeps the names at the left.
+                                  trailing: const SizedBox.shrink(),
+                                  unavailableReason: 'Not for this mix',
+                                  onPressed: action == null
+                                      ? null
+                                      : () => Navigator.pop(panel, action)),
+                          ])))))),
       width: 222);
   if (open != null && context.mounted && store.connectionEpoch == epoch) {
     await open();
@@ -248,9 +240,14 @@ Future<void> showMixerBuses(
           final button = Semantics(
               key: ValueKey(row.id),
               selected: row.active,
-              label: row.sub,
+              label: row.remembered == null
+                  ? row.sub
+                  : '${row.sub}, name from last time',
               child: ConsoleButton(
-                  label: row.name,
+                  label: row.remembered ?? row.name,
+                  labelOpacity: row.remembered == null
+                      ? 1
+                      : AppDesign.lastKnownOpacity,
                   selected: row.active,
                   alignment: MainAxisAlignment.start,
                   padding: ConsoleButtonPadding.tight,
@@ -332,9 +329,8 @@ class MixerMixPicker extends StatelessWidget {
                 onPressed: action,
                 flat: BorderRadius.zero,
                 skin: RubberKeySkin(
-                    fill: active ? p.accentFill : p.well,
-                    text: ink,
-                    highlight: p.keyHighlight),
+                    fill: active ? p.accentFill : p.sectionKey,
+                    text: ink),
                 height: box.maxHeight,
                 textStyle: style,
                 child: Row(mainAxisSize: MainAxisSize.min, children: [

@@ -229,3 +229,15 @@ class RemoteAccessEdit {
         (!protectNew || updated.defaultRole == RemoteRole.readOnly);
   }
 }
+
+/// What is chosen for a joined device and not applied yet.
+class RemoteAccessDraft {
+  const RemoteAccessDraft(this.client, this.strips, this.mainFaders);
+
+  /// The id of the device.
+  final String client;
+
+  /// Channels and mixes.
+  final Set<String> strips;
+  final bool mainFaders;
+}

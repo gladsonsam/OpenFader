@@ -27,6 +27,9 @@ abstract final class AppDesign {
   static const touchTarget = 44.0;
   static const controlHeight = 48.0;
 
+  /// Empty space a key of one [touchTarget] has around its icon.
+  static const keyAir = (touchTarget - iconSize) / 2;
+
   /// Page navigation accepts a deliberate drag or a shorter, quick flick.
   static const pageSwipeDistance = touchTarget;
   static const pageFlingDistance = spaceXl;

@@ -181,7 +181,10 @@ class _PresetsState extends State<_Presets> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.only(left: 14, right: 4),
+                    padding: const EdgeInsets.only(
+                      left: AppDesign.spaceMd,
+                      right: AppDesign.spaceMd - AppDesign.keyAir,
+                    ),
                     child: Row(
                       children: [
                         Expanded(
@@ -295,7 +298,7 @@ class _PresetsState extends State<_Presets> {
                     ),
                   if (current)
                     Padding(
-                      padding: const EdgeInsets.all(10),
+                      padding: const EdgeInsets.all(12),
                       child: SizedBox(
                         width: double.infinity,
                         child: ConsoleButton(label: 'Save current mix', variant: ConsoleButtonVariant.primary, onPressed: enabled ? () => _name() : null, leading: const Icon(Icons.add, size: 18)),

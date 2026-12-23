@@ -446,6 +446,10 @@ pub enum Cmd {
     Focus {
         ch: Option<u16>,
         chs: Option<Vec<serde_json::Value>>,
+        /// The effect that is open, counted from 1. It is read before the
+        /// other effects. 0 when none is open; without it nothing changes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fx: Option<u8>,
     },
     /// The user selected this strip. Clients that follow select it too.
     SelectStrip {
@@ -741,6 +745,8 @@ pub enum Cmd {
     /// binary frames, see [`Event::levels_to_binary`].
     /// `"joined_params":true`: one text message can hold several `params`
     /// events, one per line.
+    /// `"quiet":true`: nobody looks at this client now. It gets no meters
+    /// until it sends `"quiet":false`. Everything else still arrives.
     Hello {
         binary_meters: Option<bool>,
         #[serde(default)]
@@ -757,6 +763,8 @@ pub enum Cmd {
         binary_outputs: Option<bool>,
         #[serde(default)]
         joined_params: Option<bool>,
+        #[serde(default)]
+        quiet: Option<bool>,
     },
     /// Provider-backed complete-block capture or guarded input recall step.
     InputProcessor {
@@ -1562,6 +1570,9 @@ pub enum Event {
         /// Mix buses whose level and mute this client may change.
         #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
         own_mixes: std::collections::BTreeSet<u16>,
+        /// Strips that this client gets no frames of.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+        hidden_strips: std::collections::BTreeSet<u16>,
     },
     /// Another client selected this strip.
     StripSelected {
@@ -2475,7 +2486,7 @@ impl Event {
 
     /// [`Event::OutputLevels`] as a compact frame, for a client that asked
     /// for `binary_outputs`. After the header of [`Event::to_binary`] come
-    /// `u32 epoch, u32 source_generation, u32 age_ms, u32 layout`, then `n`
+    /// `u64 epoch, u64 source_generation, u32 age_ms, u32 layout`, then `n`
     /// rows: `u8` with the number of levels in the low and of reductions in
     /// the high four bits, the levels as `u16` like those of meters, and the
     /// reductions as `u16` in 1/100 dB.
@@ -2495,13 +2506,15 @@ impl Event {
             return None;
         };
         let n = u16::try_from(levels.len()).ok()?;
-        let mut out = Vec::with_capacity(BIN_HEADER_LEN + 16 + levels.len() * 7);
+        let mut out = Vec::with_capacity(BIN_HEADER_LEN + 24 + levels.len() * 7);
         out.push(BIN_TYPE_OUTPUTS);
         out.push(BIN_VERSION);
         out.extend_from_slice(&n.to_le_bytes());
         out.extend_from_slice(&seq.to_le_bytes());
         out.extend_from_slice(&t_ms.to_le_bytes());
-        for number in [*epoch, *source_generation, *age_ms, *layout] {
+        out.extend_from_slice(&epoch.to_le_bytes());
+        out.extend_from_slice(&source_generation.to_le_bytes());
+        for number in [*age_ms, *layout] {
             out.extend_from_slice(&u32::try_from(number).ok()?.to_le_bytes());
         }
         let mut reductions = reduction_db.iter().peekable();

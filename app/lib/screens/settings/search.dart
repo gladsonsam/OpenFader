@@ -122,6 +122,9 @@ List<_Found> _findSettings(String query, SettingsStore store, bool desktop) {
       for (final (row, words) in rows)
         if ((desktop || !onDesktop.contains(row)) &&
             (row != 'Share' || store.layouts.canShare) &&
+            (row != 'Go back to previous layout' ||
+                store.layouts.hasPrevious) &&
+            (row != 'Earlier layouts' || store.layouts.backups.isNotEmpty) &&
             (row != 'Stored LAN settings' || store.storedLan.lanOffered) &&
             (row != 'Exclusive solo' || store.exclusiveSoloScope != null))
           (section: section, row: row, words: words),
@@ -141,10 +144,9 @@ List<_Found> _findSettings(String query, SettingsStore store, bool desktop) {
     for (final found in all)
       if (!named(found) &&
           words.every(
-            (word) =>
-                '${found.row} ${found.words} ${found.section.label}'
-                    .toLowerCase()
-                    .contains(word),
+            (word) => '${found.row} ${found.words} ${found.section.label}'
+                .toLowerCase()
+                .contains(word),
           ))
         found,
   ];
@@ -162,7 +164,7 @@ class _SettingsSearchField extends StatelessWidget {
     onSubmitted: (_) => onOpen(),
     decoration: InputDecoration(
       hintText: 'Search settings',
-      prefixIcon: const Icon(Icons.search),
+      prefixIcon: const ConsoleSearchIcon(),
       suffixIcon: query.text.isEmpty
           ? null
           : ConsoleIconButton(
@@ -191,20 +193,20 @@ class _SettingsResults extends StatelessWidget {
           padding: AppDesign.panelPadding,
           child: ConsoleText('No setting found', tone: ConsoleTextTone.muted),
         ),
-      for (final entry in found)
-        Padding(
-          padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-          child: ConsoleNavigationTile(
-            label: entry.row,
-            detail: entry.row == entry.section.label
-                ? null
-                : entry.section.label,
-            leading: Icon(
-              entry.section.icon,
-              color: ConsolePalette.of(context).mutedText,
-            ),
-            onTap: () => onOpen(entry),
-          ),
+      if (found.isNotEmpty)
+        ConsoleSections(
+          children: [
+            for (final entry in found)
+              _SectionRow(
+                icon: entry.section.icon,
+                label: entry.row,
+                detail: entry.row == entry.section.label
+                    ? null
+                    : entry.section.label,
+                chevron: true,
+                onTap: () => onOpen(entry),
+              ),
+          ],
         ),
     ],
   );

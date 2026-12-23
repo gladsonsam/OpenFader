@@ -103,8 +103,8 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
             value: i,
             child: Row(children: [
               Expanded(
-                  child: Text(shows[i],
-                      maxLines: 1, overflow: TextOverflow.ellipsis)),
+                  child: ConsoleShrink(child: Text(shows[i],
+                      maxLines: 1, overflow: TextOverflow.ellipsis))),
               if (store.show == shows[i])
                 const Icon(Icons.check, size: 18),
             ])),
@@ -241,13 +241,11 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
             onTap: _ready
                 ? () => _actions(anchor, name, captured, entry: entry)
                 : null,
-            borderRadius: AppDesign.radius,
-            child: Container(
-                constraints: const BoxConstraints(minHeight: 50),
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: BoxDecoration(
-                    color: active ? palette.selected : palette.panel,
-                    borderRadius: AppDesign.radius),
+            child: Ink(
+                height: ConsoleSectionRow.heightOf(context),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+                color: active ? palette.selected : null,
                 child: Row(children: [
                   if (entry != null)
                     Text(_slotNumber(entry.number),
@@ -260,12 +258,12 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                     Icon(Icons.layers_outlined, size: 19, color: palette.mutedText),
                   const SizedBox(width: 12),
                   Expanded(
-                      child: Text(name,
+                      child: ConsoleShrink(child: Text(name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppDesign.text(
                               color: palette.text,
-                              weight: FontWeight.w500))),
+                              weight: FontWeight.w500)))),
                   if (active)
                     Icon(Icons.check,
                         color: palette.accent,
@@ -278,7 +276,17 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                 ])))));
   }
 
-  Widget _shows(BuildContext context, {required bool compact}) {
+  /// Something of the library itself, at the end of its first row.
+  static Widget _headerKey(String label, IconData icon, VoidCallback? run) =>
+      SizedBox(
+          width: AppDesign.touchTarget,
+          child: ConsoleIconButton(
+              label: label,
+              onPressed: run,
+              child: Icon(icon, size: AppDesign.iconSize)));
+
+  Widget _shows(BuildContext context, {Widget? tabs}) {
+    final compact = tabs != null;
     final store = widget.store;
     final shows = store.shows;
     final choose = store.canBrowseShows && (_ready || shows.length > 1);
@@ -286,19 +294,22 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     final ordered = store.showOrderSupported;
     final captured = store.actionContext;
     return _list(
+      tabs: tabs,
       id: ('shows', store.show),
       count: scenes.length,
       item: (index) => _row(context, scenes[index], captured,
           position: ordered ? index + 1 : null),
-      header: Row(children: [
-        if (!compact) ...[
-          const _SectionTitle('Shows'),
-          const SizedBox(width: 12),
-        ],
+      header: ConsoleSectionRow(children: [
         Expanded(
+            child: Row(children: [
+          const SizedBox(width: AppDesign.spaceMd),
+          if (!compact) ...[
+            const _SectionTitle('Shows'),
+            const SizedBox(width: AppDesign.spaceMd),
+          ],
+          Expanded(
             child: shows.isEmpty
-                ? Text('No shows',
-                    style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: ConsolePalette.of(context).mutedText))
+                ? const ConsoleText('No shows', tone: ConsoleTextTone.muted)
                 : Builder(
                     builder: (anchor) => Semantics(
                       button: choose,
@@ -307,26 +318,32 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                       child: InkWell(
                         onTap: choose ? () => _chooseShow(anchor) : null,
                         child: SizedBox(
-                            height: 48,
+                            height: ConsoleSectionRow.heightOf(context),
                             child: Row(children: [
                               Flexible(
-                                  child: Text(store.show ?? 'Choose show',
+                                  child: ConsoleShrink(child: Text(store.show ?? 'Choose show',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(color: choose
-                                          ? ConsolePalette.of(context).accent
-                                          : ConsolePalette.of(context).text))),
-                              if (choose) const Icon(Icons.expand_more, size: 18),
+                                      style: AppDesign.text(
+                                          color: ConsolePalette.of(context).text,
+                                          weight: FontWeight.w600)))),
+                              if (choose)
+                                const Icon(Icons.arrow_drop_down,
+                                    size: AppDesign.iconSize),
                             ])))))),
+        ])),
         if (widget.onOpenSceneFile != null)
-          ConsoleIconButton(label: 'Open scene or preset', onPressed: store.busy ? null : widget.onOpenSceneFile, child: const Icon(Icons.folder_open_outlined, size: 21)),
+          _headerKey('Open scene or preset', Icons.folder_open_outlined,
+              store.busy ? null : widget.onOpenSceneFile),
         if (store.showLibraryActions)
-          ConsoleIconButton(label: store.show == null ? 'New show' : 'Capture scene', onPressed: _ready ? () => _capture() : null, child: const Icon(Icons.add)),
+          _headerKey(store.show == null ? 'New show' : 'Capture scene',
+              Icons.add, _ready ? () => _capture() : null),
       ]),
     );
   }
 
-  Widget _snapshots(BuildContext context, {required bool compact}) {
+  Widget _snapshots(BuildContext context, {Widget? tabs}) {
+    final compact = tabs != null;
     final store = widget.store;
     final entries = store.entries;
     final captured = store.actionContext;
@@ -336,27 +353,37 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     }
 
     return _list(
+      tabs: tabs,
       id: 'snapshots',
       count: entries.length,
       item: (index) =>
           _row(context, entries[index].name, captured, entry: entries[index]),
-      header: Row(children: [
-        if (!compact)
-          const Expanded(child: _SectionTitle('Local snapshots'))
-        else if (store.showLibraryActions)
-          Expanded(child: Align(
-              alignment: Alignment.centerLeft,
-              child: ConsoleButton(
-                  variant: ConsoleButtonVariant.quiet,
+      header: ConsoleSectionRow(children: [
+        if (compact && store.showLibraryActions)
+          Expanded(
+              child: ConsoleKey(
+                  section: true,
                   onPressed: _ready ? save : null,
                   icon: Icons.add,
-                  label: 'Save snapshot')))
-        else if (entries.isEmpty)
-          Expanded(child: Text('No local snapshots',
-              style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: ConsolePalette.of(context).mutedText))),
+                  label: 'Save snapshot'))
+        else
+          Expanded(
+              child: Padding(
+                  padding: const EdgeInsets.only(left: AppDesign.spaceMd),
+                  child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: !compact
+                          ? const _SectionTitle('Local snapshots')
+                          : ConsoleText(
+                              entries.isEmpty
+                                  ? 'No local snapshots'
+                                  : entries.length == 1
+                                      ? '1 snapshot'
+                                      : '${entries.length} snapshots',
+                              tone: ConsoleTextTone.muted)))),
         if (store.showLibraryActions && entries.isNotEmpty)
           Builder(
-              builder: (anchor) => ConsoleIconButton(label: 'Manage snapshots', onPressed: !_ready
+              builder: (anchor) => _headerKey('Manage snapshots', Icons.more_horiz, !_ready
                       ? null
                       : () async {
                           final captured = store.actionContext;
@@ -374,9 +401,9 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                               store.validateActionContext(captured)) {
                             await _clear();
                           }
-                        }, child: const Icon(Icons.more_horiz))),
+                        })),
         if (store.showLibraryActions && !compact)
-          ConsoleIconButton(label: 'Save snapshot', onPressed: _ready ? save : null, child: const Icon(Icons.add)),
+          _headerKey('Save snapshot', Icons.add, _ready ? save : null),
       ]),
     );
   }
@@ -384,57 +411,48 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
   // Capture the library revision alongside the list. A delayed builder
   // must never pair an old item with a newer recall authorization.
   Widget _list({
+    required Widget? tabs,
     required Object id,
     required Widget header,
     required int count,
     required Widget Function(int index) item,
-  }) => ListView.builder(
-      key: PageStorageKey((widget.store, id)),
-      primary: false,
-      padding: EdgeInsets.zero,
-      itemCount: count + 1,
-      itemBuilder: (context, index) => index == 0
-          ? header
-          : Padding(
-              padding: const EdgeInsets.only(bottom: AppDesign.spaceXs),
-              child: item(index - 1)));
+  }) => Align(
+      alignment: Alignment.topCenter,
+      child: ConsoleSections(children: [
+        ?tabs,
+        // As tall as its rows, up to the height of the page.
+        Flexible(
+            child: ListView.separated(
+                key: PageStorageKey((widget.store, id)),
+                primary: false,
+                shrinkWrap: true,
+                padding: EdgeInsets.zero,
+                itemCount: count + 1,
+                separatorBuilder: (context, _) => ColoredBox(
+                    color: ConsolePalette.of(context).line,
+                    child: const SizedBox(height: 1)),
+                itemBuilder: (context, index) =>
+                    index == 0 ? header : item(index - 1))),
+      ]));
 
   Widget _libraries(BuildContext context) => LayoutBuilder(
       builder: (context, box) {
         if (box.maxWidth >= AppDesign.phoneBreakpoint) {
           return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Expanded(child: _shows(context, compact: false)),
-            const SizedBox(width: AppDesign.spaceLg),
-            Expanded(child: _snapshots(context, compact: false)),
+            Expanded(child: _shows(context)),
+            const SizedBox(width: AppDesign.spaceMd),
+            Expanded(child: _snapshots(context)),
           ]);
         }
-        final palette = ConsolePalette.of(context);
         final snapshots = _localTab ??
             (widget.store.shows.isEmpty && widget.store.entries.isNotEmpty);
-        Widget tab(bool local, String label) {
-          final selected = snapshots == local;
-          return Expanded(
-              child: Semantics(
-                  selected: selected,
-                  child: ConsoleButton(
-                      label: label,
-                      variant: ConsoleButtonVariant.quiet,
-                      selected: selected,
-                      padding: ConsoleButtonPadding.tight,
-                      onPressed: () => setState(() => _localTab = local))));
-        }
-        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          DecoratedBox(
-              decoration: BoxDecoration(
-                  color: palette.well, borderRadius: AppDesign.radius),
-              child: Row(children: [
-                tab(false, 'Shows'),
-                tab(true, 'Local snapshots'),
-              ])),
-          Expanded(child: snapshots
-              ? _snapshots(context, compact: true)
-              : _shows(context, compact: true)),
-        ]);
+        final tabs = ConsoleTabStrip<bool>(
+            tabs: const [(false, 'Shows'), (true, 'Local snapshots')],
+            selected: snapshots,
+            onSelected: (local) => setState(() => _localTab = local));
+        return snapshots
+            ? _snapshots(context, tabs: tabs)
+            : _shows(context, tabs: tabs);
       });
 
   Widget _mixer(BuildContext context) {
@@ -454,9 +472,13 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
               store.recallNotice?.pending != true),
       const SizedBox(height: AppDesign.spaceXs),
       // The outcome comes first, then what the library can do.
-      ConsoleStatusLine(
-          (store.busy ? null : status?.replaceAll('\n', ' ')) ?? description,
-          tone: store.busy || status == null ? ConsoleTextTone.muted : ConsoleTextTone.normal),
+      Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+          child: ConsoleStatusLine(
+              (store.busy ? null : status?.replaceAll('\n', ' ')) ?? description,
+              tone: store.busy || status == null
+                  ? ConsoleTextTone.muted
+                  : ConsoleTextTone.normal)),
     ]);
   }
 
@@ -471,7 +493,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                   child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 1080),
                       child: Padding(
-                          padding: AppDesign.pagePadding,
+                          padding: const EdgeInsets.all(AppDesign.spaceMd),
                           child: LayoutBuilder(builder: (context, box) {
                             // Keep the mixer accessible above long shows.
                             // Large status reports scroll within their own area.
@@ -602,11 +624,11 @@ class _ScenePositionPickerState extends State<_ScenePositionPicker> {
                       style: TextStyle(color: palette.mutedText)),
                   const SizedBox(width: AppDesign.spaceMd),
                   Expanded(
-                      child: Text(label,
+                      child: ConsoleShrink(child: Text(label,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              color: current ? palette.accent : palette.text))),
+                              color: current ? palette.accent : palette.text)))),
                   if (current)
                     Icon(Icons.check, size: 18, color: palette.accent),
                 ]))));
@@ -620,12 +642,12 @@ class _ScenePositionPickerState extends State<_ScenePositionPicker> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Padding(
               padding: AppDesign.panelPadding,
-              child: Text('Move “${widget.order[widget.from]}”',
+              child: ConsoleShrink(child: Text('Move “${widget.order[widget.from]}”',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppDesign.text(
                       color: ConsolePalette.of(context).text,
-                      weight: FontWeight.w600))),
+                      weight: FontWeight.w600)))),
           Flexible(child: LayoutBuilder(builder: (context, box) {
             final visible = (box.maxHeight / _height).floor().clamp(1, count);
             final start = (widget.from - visible ~/ 2).clamp(0, count - visible);
@@ -658,64 +680,48 @@ class _NativeSnapshotsSection extends StatelessWidget {
       NativeSnapshotsStatus.unavailable => 'Unavailable while disconnected',
       NativeSnapshotsStatus.loading => 'Loading mixer snapshots…',
       NativeSnapshotsStatus.ready =>
-        view.complete ? 'Stored mixer snapshots' : 'Observed slots (partial)',
+        view.complete ? null : 'Observed slots (partial)',
     };
-    String? reportedName;
-    for (final slot in view.slots) {
-      if (slot.slot == view.current && slot.name.trim().isNotEmpty) {
-        reportedName = slot.name;
-      }
-    }
-    return Container(
-      padding: const EdgeInsets.all(AppDesign.spaceMd),
-      decoration: BoxDecoration(
-          color: palette.well,
-          border: Border.all(color: palette.railBorder),
-          borderRadius: AppDesign.radius),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const _SectionTitle('Mixer snapshots'),
-          Text(view.error ?? message,
-              style: AppDesign.text(size: AppDesign.caption, color: palette.mutedText)),
-          if (view.status == NativeSnapshotsStatus.ready) ...[
-            const SizedBox(height: AppDesign.spaceSm),
-            Text(
-                view.current == null
-                    ? 'No native recall slot reported.'
-                    : 'Last reported slot ${view.current}'
-                        '${reportedName == null ? '' : ', $reportedName'}',
-                style: AppDesign.text(
-                    size: AppDesign.smallLabel,
-                    weight: FontWeight.w600,
-                    color: palette.text)),
-            const SizedBox(height: AppDesign.spaceSm),
-            if (view.slots.isEmpty)
-              Text('No slot names reported yet.',
-                  style: AppDesign.text(size: AppDesign.caption, color: palette.mutedText)),
-            for (final slot in view.slots)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Slot ${slot.slot}',
-                          style: AppDesign.text(size: AppDesign.caption, color: palette.textSecondary)),
-                      const SizedBox(width: AppDesign.spaceMd),
-                      Expanded(
-                        child: Text(
-                            slot.name.trim().isEmpty
-                                ? 'Name not reported'
-                                : slot.name,
-                            style:
-                                AppDesign.text(size: AppDesign.smallLabel, color: palette.text)),
-                      ),
-                    ]),
-              ),
-          ],
-        ],
-      ),
-    );
+    final ready = view.status == NativeSnapshotsStatus.ready;
+    final current = view.current;
+    Widget line(String text) => Padding(
+        padding: const EdgeInsets.symmetric(
+            horizontal: AppDesign.spaceMd, vertical: AppDesign.spaceSm),
+        child: Text(text,
+            style: AppDesign.text(
+                size: AppDesign.caption, color: palette.mutedText)));
+    return ConsoleSections(children: [
+      if (view.error ?? message case final text?) line(text),
+      if (ready) ...[
+        if (view.slots.isEmpty) line('No slot names reported yet.'),
+        if (current != null && !view.slots.any((slot) => slot.slot == current))
+          line('Last reported slot $current'),
+        for (final slot in view.slots)
+          SizedBox(
+              height: ConsoleSectionRow.heightOf(context),
+              child: Row(children: [
+                const SizedBox(width: AppDesign.spaceMd),
+                SizedBox(
+                    width: AppDesign.space2xl,
+                    child: Text('${slot.slot}',
+                        style: TextStyle(color: palette.mutedText))),
+                Expanded(
+                    child: ConsoleShrink(child: Text(
+                        slot.name.trim().isEmpty
+                            ? 'Name not reported'
+                            : slot.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: palette.text)))),
+                if (slot.slot == current)
+                  Icon(Icons.check,
+                      color: palette.accent,
+                      semanticLabel: 'Last reported slot',
+                      size: AppDesign.iconSize),
+                const SizedBox(width: AppDesign.spaceMd),
+              ])),
+      ],
+    ]);
   }
 }
 
@@ -725,13 +731,10 @@ class _SectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Text(text,
-          style: AppDesign.text(
-              size: AppDesign.caption,
-              weight: FontWeight.w700,
-              color: ConsolePalette.of(context).textSecondary)),
-    );
+    return Text(text,
+        style: AppDesign.text(
+            size: AppDesign.caption,
+            weight: FontWeight.w700,
+            color: ConsolePalette.of(context).textSecondary));
   }
 }

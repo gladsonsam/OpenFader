@@ -23,18 +23,6 @@ class _StripsTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final edit = controller.edit;
     final palette = ConsolePalette.of(context);
-    if (controller.musicianLayout != null) {
-      return Padding(
-        padding: const EdgeInsets.only(top: AppDesign.spaceMd),
-        child: _Tile(
-          label: 'Arrange controls',
-          caption: 'Arrange controls',
-          height: AppDesign.touchTarget * 3,
-          onTap: () => _arrange(context, controller),
-          child: PagePicture(const [], arranged: controller.musicianLayout),
-        ),
-      );
-    }
     final layout = edit.layout;
     final shownSends = [
       for (final send in controller.stripSends(layout)) send.key,

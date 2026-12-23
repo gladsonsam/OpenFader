@@ -102,53 +102,11 @@ class _SavedMixerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    final wide =
-        MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
-    return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: 16,
-        vertical: 12,
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppDesign.text(
-                    family: AppDesign.font,
-                    size: AppDesign.rowLabel,
-                    height: wide ? 1.25 : 24 / 18,
-                    weight: FontWeight.w500,
-                    color: palette.text,
-                  ),
-                ),
-                if (name != addr) ...[
-                  SizedBox(height: wide ? 7 : 4),
-                  Text(
-                    addr,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppDesign.text(
-                      family: AppDesign.font,
-                      size: AppDesign.body,
-                      height: wide ? 1.4 : 1.5,
-                      color: palette.mutedText,
-                      features: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          _IconBtnInline(tooltip: 'Forget $name', onTap: onForget),
-        ],
-      ),
+    return ConsolePreferenceRow(
+      label: name,
+      description: name == addr ? null : addr,
+      endAir: AppDesign.keyAir,
+      trailing: _IconBtnInline(tooltip: 'Forget $name', onTap: onForget),
     );
   }
 }

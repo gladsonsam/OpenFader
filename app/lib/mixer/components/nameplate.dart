@@ -67,6 +67,9 @@ class MixerNameplate extends StatelessWidget {
   final List<MixerMember> members;
   final double iconHeight, nameHeight, nameOffset, fontSize;
   final double artworkLift;
+
+  /// Between the name and the sides.
+  final double nameInset;
   final bool compact;
   final bool readOnly;
   final bool showArtwork;
@@ -91,6 +94,7 @@ class MixerNameplate extends StatelessWidget {
       this.nameHeight = 36,
       this.nameOffset = 86,
       this.fontSize = 17,
+      this.nameInset = AppDesign.spaceXs,
       required this.onSelect,
       required this.onOpen,
       this.onRename,
@@ -113,7 +117,7 @@ class MixerNameplate extends StatelessWidget {
               const CustomSemanticsAction(label: 'Change icon'): () =>
                   _rename(context, icons: true),
             },
-      label: '${channel.name}, channel ${members.where((m) => m.active).singleOrNull?.number ?? channel.number}',
+      label: '${channel.shownName}${channel.rememberedName == null ? '' : ', name from last time'}, channel ${members.where((m) => m.active).singleOrNull?.number ?? channel.number}',
       child: GestureDetector(
           onTap: readOnly ? null : () {
             onSelect();
@@ -155,11 +159,10 @@ class MixerNameplate extends StatelessWidget {
             final artworkSize = math.min((compact ? 48 : 86) * sx, math.min(
                 paired ? middle : double.infinity,
                 math.max(0.0, identityHeight - AppDesign.spaceXs * 2)));
-            const nameInset = AppDesign.spaceXs / 2;
             final nameStyle = mixerType(context, fontSize,
                 color: ink, weight: FontWeight.w600);
             final names =
-                StripNames.of(context) ?? ConsoleSharedFit({channel.name});
+                StripNames.of(context) ?? ConsoleSharedFit({channel.shownName});
             final nameSize = names.size(
                 context, nameStyle, box.maxWidth - 2 * nameInset);
             final numbered = showNumber &&
@@ -233,15 +236,19 @@ class MixerNameplate extends StatelessWidget {
                   child: ColoredBox(
                       color: tape,
                       child: Padding(
-                          padding: const EdgeInsets.symmetric(
+                          padding: EdgeInsets.symmetric(
                               horizontal: nameInset),
                           child: Center(
-                              child: Text(channel.name,
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: nameStyle.copyWith(
-                                      fontSize: nameSize)))))),
+                              child: Opacity(
+                                  opacity: channel.rememberedName == null
+                                      ? 1
+                                      : AppDesign.lastKnownOpacity,
+                                  child: Text(channel.shownName,
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: nameStyle.copyWith(
+                                          fontSize: nameSize))))))),
               if (showNumber && channel.master)
                 Positioned(
                     right: 0,

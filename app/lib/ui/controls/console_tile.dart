@@ -2,11 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
 import '../../palette.dart';
-import '../motion.dart';
 import '../text/console_text.dart';
 
-/// A place to go as a picture with its name below. Tiles stand in a grid of
-/// equal cells of [heightOf] each.
+/// A place to go as a picture with its name below. Tiles are the cells of a
+/// [ConsoleSectionGrid] with rows of [heightOf].
 class ConsoleTile extends StatelessWidget {
   final String label;
   final Widget icon;
@@ -39,48 +38,40 @@ class ConsoleTile extends StatelessWidget {
       enabled: onTap != null,
       label: [label, ?reason].join('. '),
       excludeSemantics: true,
-      child: ConsolePressFeedback(
-        enabled: onTap != null,
-        child: Material(
-          color: p.panel,
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: AppDesign.radius,
-            side: BorderSide(color: p.line),
-          ),
-          child: InkWell(
-            onTap: onTap,
-            child: Opacity(
-              opacity: off ? .4 : 1,
-              child: Padding(
-                padding: const EdgeInsets.all(AppDesign.spaceSm),
-                child: Column(
-                  children: [
-                    SizedBox(
-                      height: AppDesign.spaceXl * 1.5,
-                      child: Center(
-                        child: IconTheme.merge(
-                          data: IconThemeData(
-                            size: AppDesign.spaceXl,
-                            color: p.text,
-                          ),
-                          child: icon,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          child: Opacity(
+            opacity: off ? .4 : 1,
+            child: Padding(
+              padding: const EdgeInsets.all(AppDesign.spaceSm),
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: AppDesign.spaceXl * 1.5,
+                    child: Center(
+                      child: IconTheme.merge(
+                        data: IconThemeData(
+                          size: AppDesign.spaceXl,
+                          color: p.text,
                         ),
+                        child: icon,
                       ),
                     ),
-                    Expanded(
-                      child: Center(
-                        child: ConsoleText(
-                          label,
-                          role: ConsoleTextRole.smallLabel,
-                          textAlign: TextAlign.center,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                  ),
+                  Expanded(
+                    child: Center(
+                      child: ConsoleText(
+                        label,
+                        role: ConsoleTextRole.smallLabel,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),

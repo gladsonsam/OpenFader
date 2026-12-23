@@ -50,7 +50,7 @@ class _MixerSetupDetail extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        MixerIdentityRow(store: store.mixerName),
+        ConsoleSections(children: [MixerIdentityRow(store: store.mixerName)]),
         for (final group in groups.values) ...[
           _section(context, group, first: false),
           if (group.first.surface == 'clock_rate')
@@ -148,45 +148,39 @@ class _MixerSetupDetail extends StatelessWidget {
   }
 
   Widget _routes(BuildContext context, List<DestinationControlVm> routes) {
-    return Padding(
-      padding: AppDesign.panelPadding,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const ConsoleText('Send to', role: ConsoleTextRole.controlLabel),
-          const SizedBox(height: AppDesign.spaceSm),
-          LayoutBuilder(
-            builder: (context, box) {
-              const gap = AppDesign.spaceSm;
-              final minWidth = MediaQuery.textScalerOf(context)
-                  .scale(AppDesign.inlineLabelWidth);
-              final columns = ((box.maxWidth + gap) / (minWidth + gap))
-                  .floor()
-                  .clamp(1, routes.length);
-              final width = (box.maxWidth + gap) / columns - gap;
-              return ConsoleActionGroup(
-                spacing: gap,
-                runSpacing: AppDesign.spaceXs,
-                children: [
-                  for (final route in routes) _routeKey(context, route, width),
-                ],
-              );
-            },
+    final p = ConsolePalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: AppDesign.spaceMd,
+            vertical: AppDesign.spaceSm,
           ),
-        ],
-      ),
+          child: ConsoleText('Send to', role: ConsoleTextRole.controlLabel),
+        ),
+        ColoredBox(color: p.line, child: const SizedBox(height: 1)),
+        LayoutBuilder(
+          builder: (context, box) => ConsoleSectionGrid(
+            columns:
+                (box.maxWidth /
+                        MediaQuery.textScalerOf(context)
+                            .scale(AppDesign.inlineLabelWidth))
+                    .floor()
+                    .clamp(1, routes.length),
+            height: ConsoleSectionRow.heightOf(context),
+            children: [for (final route in routes) _routeKey(context, route)],
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _routeKey(
-    BuildContext context,
-    DestinationControlVm route,
-    double width,
-  ) {
+  Widget _routeKey(BuildContext context, DestinationControlVm route) {
     final on = route.valueLabel == 'On';
     final known = route.authority == 'verified' && route.valueLabel != null;
     return ConsoleKey(
-      width: width,
+      section: true,
       horizontalPadding: AppDesign.spaceXs,
       label: route.label.substring('Assign '.length),
       semanticLabel: '${route.destinationName}, ${route.label}',
@@ -233,6 +227,37 @@ class _MixerSetupDetail extends StatelessWidget {
               .where((a) => a.id == 'bus_link' && a.unavailable == null)
               .firstOrNull
         : null;
+    if (control.value != null && (binary || review != null)) {
+      final reason = enabled ? null : 'Check mixer access and connection.';
+      return _PrefRow(
+        label: label.isEmpty
+            ? raw
+            : label[0].toUpperCase() + label.substring(1),
+        trailing: Semantics(
+          hint: reason,
+          child: ConsoleReasonTap(
+            reason: reason,
+            child: ConsoleSwitch(
+              label: '$title, $label',
+              value: binary ? value == 'On' : control.value == 1,
+              onChanged: !enabled
+                  ? null
+                  : review != null
+                  ? (_) => showSetupAction(
+                      context,
+                      store.setup,
+                      review,
+                      values: {
+                        'pair': control.id,
+                        'linked': '${control.value != 1}',
+                      },
+                    )
+                  : (on) => _switch(context, control, '$title, $label', on),
+            ),
+          ),
+        ),
+      );
+    }
     final menu =
         control.surface == 'global' && !binary && control.choices.isNotEmpty;
     return LayoutBuilder(
@@ -252,23 +277,12 @@ class _MixerSetupDetail extends StatelessWidget {
             child: ConsoleKey(
               label: value,
               semanticLabel: '$title, $label, $value',
-              on: binary && value == 'On',
               trailing: menu ? const Icon(Icons.expand_more) : null,
               unavailableReason: 'Check mixer access and connection.',
               onPressed: !enabled
                   ? null
                   : menu
                   ? () => _choose(anchor, control)
-                  : review != null
-                  ? () => showSetupAction(
-                      context,
-                      store.setup,
-                      review,
-                      values: {
-                        'pair': control.id,
-                        'linked': '${control.value != 1}',
-                      },
-                    )
                   : () => showConsoleDialog<void>(
                       context,
                       builder: (_) => DestinationControlEditor(
@@ -284,6 +298,29 @@ class _MixerSetupDetail extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// These change the whole mixer, so they ask first. The switch moves when
+  /// the mixer has the new value.
+  Future<void> _switch(
+    BuildContext context,
+    DestinationControlVm control,
+    String name,
+    bool on,
+  ) async {
+    final epoch = store.controlAccessEpoch;
+    final target = control.choices.firstWhere(
+      (choice) => choice.label == (on ? 'On' : 'Off'),
+    );
+    final confirmed = await showConsoleConfirmation(
+      context,
+      title: name,
+      message: control.description,
+      confirmLabel: on ? 'Turn on' : 'Turn off',
+    );
+    if (confirmed && context.mounted) {
+      await _apply(context, control, target.value, epoch);
+    }
   }
 
   Future<void> _choose(

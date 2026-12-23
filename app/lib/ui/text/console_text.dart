@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
 import '../../palette.dart';
+import 'console_shrink.dart';
 
 /// Semantic text size and weight. Screens pick a role, never a number.
 enum ConsoleTextRole {
@@ -92,11 +93,16 @@ class ConsoleText extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => Text(
-    text,
-    style: consoleTextStyle(context, role, tone: tone, weight: weight),
-    maxLines: maxLines,
-    overflow: overflow,
-    textAlign: textAlign,
-  );
+  Widget build(BuildContext context) {
+    final line = Text(
+      text,
+      style: consoleTextStyle(context, role, tone: tone, weight: weight),
+      maxLines: maxLines,
+      overflow: overflow,
+      textAlign: textAlign,
+    );
+    return maxLines == 1 && overflow == TextOverflow.ellipsis
+        ? ConsoleShrink(child: line)
+        : line;
+  }
 }

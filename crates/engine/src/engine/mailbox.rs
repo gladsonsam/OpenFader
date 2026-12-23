@@ -56,25 +56,41 @@ impl ClientMailbox {
     /// Next frame, waiting if empty (returns `None` once the engine has
     /// detached and the queue has drained).
     pub async fn recv(&mut self) -> Option<SharedEvent> {
-        if let Some(frame) = self.rx.recv().await {
+        while let Some(frame) = self.rx.recv().await {
             self.after_yield(&frame);
-            Some(frame)
-        } else {
-            self.next_detached_frame()
+            if let Some(frame) = self.shown(frame) {
+                return Some(frame);
+            }
         }
+        self.next_detached_frame()
     }
 
     /// Next frame without waiting.
     pub fn try_recv(&mut self) -> Result<SharedEvent, mpsc::error::TryRecvError> {
-        match self.rx.try_recv() {
-            Ok(frame) => {
-                self.after_yield(&frame);
-                Ok(frame)
+        loop {
+            match self.rx.try_recv() {
+                Ok(frame) => {
+                    self.after_yield(&frame);
+                    if let Some(frame) = self.shown(frame) {
+                        return Ok(frame);
+                    }
+                }
+                Err(mpsc::error::TryRecvError::Disconnected) => {
+                    return self
+                        .next_detached_frame()
+                        .ok_or(mpsc::error::TryRecvError::Disconnected)
+                }
+                Err(error) => return Err(error),
             }
-            Err(mpsc::error::TryRecvError::Disconnected) => self
-                .next_detached_frame()
-                .ok_or(mpsc::error::TryRecvError::Disconnected),
-            Err(error) => Err(error),
+        }
+    }
+
+    /// The last step before a frame leaves the engine.
+    fn shown(&self, frame: SharedEvent) -> Option<SharedEvent> {
+        let hidden = self.rt.lock().unwrap().hidden.clone();
+        match hidden {
+            Some(hidden) => hidden.left_of(frame),
+            None => Some(frame),
         }
     }
 
@@ -96,7 +112,12 @@ impl ClientMailbox {
             rt.inflight = false;
             self.detached_pending.extend(rt.take_all());
         }
-        self.detached_pending.pop_front()
+        while let Some(frame) = self.detached_pending.pop_front() {
+            if let Some(frame) = self.shown(frame) {
+                return Some(frame);
+            }
+        }
+        None
     }
 
     /// Account for one yielded frame; on realtime frames, clear in-flight
@@ -260,6 +281,8 @@ pub(super) fn rt_slot_key(event: &Event) -> Option<RtSlot> {
 pub(super) struct RtSlots {
     /// A realtime frame is currently queued in the channel.
     pub(super) inflight: bool,
+    /// Strips this client is not told about, see [`super::sight`].
+    pub(super) hidden: Option<Arc<super::sight::Hidden>>,
     pub(super) meters: Option<SharedEvent>,
     pub(super) dynamics: Option<SharedEvent>,
     pub(super) outputs: Option<SharedEvent>,
@@ -394,6 +417,9 @@ pub(super) struct ClientEntry {
     /// Several `params` events in one message. Set by
     /// `hello {"joined_params":true}`; default off.
     pub(super) joined_params: bool,
+    /// Nobody looks at this client, so it gets no meters. Set by
+    /// `hello {"quiet":true}`; default off.
+    pub(super) quiet: bool,
     /// No full `state` after a name, fader or mute write. Set by
     /// `hello {"strip_params":true}`; default off.
     pub(super) strip_params: bool,

@@ -55,7 +55,6 @@ class _DisplayPreferences extends StatelessWidget {
           _AccentRow(prefs),
           _PrefRow(
             label: 'Interface size',
-            desc: 'Button spacing',
             trailing: _Select(
               label: 'Interface size',
               value: prefs.interfaceSize,
@@ -63,6 +62,8 @@ class _DisplayPreferences extends StatelessWidget {
                 ('comfortable', 'Comfortable'),
                 ('compact', 'Compact'),
                 ('large', 'Large'),
+                ('larger', 'Larger'),
+                ('largest', 'Largest'),
               ],
               onChanged: (v) async {
                 await prefs.setInterfaceSize(v);

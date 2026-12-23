@@ -186,6 +186,17 @@ impl Engine {
         if !self.has_client(writer) {
             return;
         }
+        if let Some(reason) = self.out_of_sight(writer, &cmd) {
+            self.unicast(
+                writer,
+                Event::Error {
+                    message: reason.into(),
+                    locked_by: None,
+                    ch: None,
+                },
+            );
+            return;
+        }
         if cmd.live_edit() {
             self.dispatch_live_edit(writer, cmd, epoch, made).await;
             return;

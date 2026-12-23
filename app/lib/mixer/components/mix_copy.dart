@@ -185,203 +185,188 @@ class _CopyState extends State<_CopyDialog> {
         final count = changes == 1 ? '1 change' : '$changes changes';
         return PopScope(
           canPop: !applying,
-          child: Dialog(
-            backgroundColor: palette.panel,
-            shape: const RoundedRectangleBorder(
-              borderRadius: AppDesign.radius,
-            ),
-            insetPadding: const EdgeInsets.all(16),
-            clipBehavior: Clip.antiAlias,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 436, maxHeight: 570),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+          child: ConsolePanelDialog(
+            title: 'Copy $source',
+            maxWidth: 436,
+            header: ConsolePanelTitle(
+              'Copy $source',
+              busy: busy,
+              leading:
+                  target != null &&
+                      saved == null &&
+                      !copied &&
+                      current &&
+                      !applying
+                  ? ConsoleIconButton(
+                      label: 'Choose destination',
+                      onPressed: busy
+                          ? null
+                          : () => setState(() {
+                              destination = null;
+                              observations = const [];
+                              widget.store.clearMixPreview(menu);
+                              preview = null;
+                              roster = const [];
+                              message = null;
+                            }),
+                      child: const Icon(Icons.arrow_back),
+                    )
+                  : null,
+              end: applying
+                  ? ConsoleButton(
+                      label: 'Stop',
+                      icon: Icons.stop_rounded,
+                      variant: ConsoleButtonVariant.quiet,
+                      accent: palette.amber,
+                      onPressed: stopping ? null : () => _stop(item),
+                    )
+                  : null,
+              endAir: applying ? 0 : AppDesign.keyAir,
+              child: Row(
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.only(left: 4, right: 4),
-                    child: Row(
-                      children: [
-                        if (target != null &&
-                            saved == null &&
-                            !copied &&
-                            current &&
-                            !applying)
-                          ConsoleIconButton(label: 'Choose destination', onPressed: busy
-                                ? null
-                                : () => setState(() {
-                                    destination = null;
-                                    observations = const [];
-                                    widget.store.clearMixPreview(menu);
-                                    preview = null;
-                                    roster = const [];
-                                    message = null;
-                                  }), child: const Icon(Icons.arrow_back))
-                        else
-                          const SizedBox(width: 12),
-                        Expanded(
-                          child: Row(
-                            children: [
-                              title(
-                                to == null ? 'Copy $source' : source,
-                                to == null
-                                    ? 'Copy ${menu.title(from)}'
-                                    : saved?.name ?? menu.title(from),
-                              ),
-                              if (to != null) ...[
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                  ),
-                                  child: Icon(
-                                    Icons.arrow_forward,
-                                    size: 18,
-                                    color: palette.accent,
-                                  ),
-                                ),
-                                if (item != null &&
-                                    !applying &&
-                                    warning == null)
-                                  Padding(
-                                    padding: const EdgeInsets.only(right: 4),
-                                    child: Icon(
-                                      copied || item.destinationMuted
-                                          ? Icons.volume_off_rounded
-                                          : Icons.volume_up_rounded,
-                                      semanticLabel:
-                                          copied || item.destinationMuted
-                                          ? 'Destination muted'
-                                          : 'Destination unmuted',
-                                      size: 18,
-                                      color: copied || item.destinationMuted
-                                          ? palette.amber
-                                          : palette.text,
-                                    ),
-                                  ),
-                                title(menu.shortTitle(to), menu.title(to)),
-                              ],
-                            ],
-                          ),
-                        ),
-                        if (applying)
-                          ConsoleButton(
-                            label: 'Stop',
-                            icon: Icons.stop_rounded,
-                            variant: ConsoleButtonVariant.quiet,
-                            accent: palette.amber,
-                            onPressed: stopping ? null : () => _stop(item),
-                          )
-                        else
-                          ConsoleIconButton(label: 'Close', onPressed: () => Navigator.pop(context), child: const Icon(Icons.close)),
-                      ],
-                    ),
+                  title(
+                    to == null ? 'Copy $source' : source,
+                    to == null
+                        ? 'Copy ${menu.title(from)}'
+                        : saved?.name ?? menu.title(from),
                   ),
-                  ConsoleBusyBar(busy: busy, divider: true),
-                  if (copied || warning != null)
-                    Flexible(
-                      child: ConsoleMoreBelow(child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(20),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  copied
-                                      ? Icons.check_circle_outline
-                                      : Icons.warning_amber_rounded,
-                                  color: copied ? palette.accent : palette.amber,
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Semantics(
-                                    liveRegion: true,
-                                    child: Text(
-                                      copied
-                                          ? '$count verified · Destination muted'
-                                          : warning!,
-                                    ),
-                                  ),
-                                ),
-                                if (!copied &&
-                                    target != null &&
-                                    current &&
-                                    !busy)
-                                  ConsoleIconButton(label: 'Review again', onPressed: () => _read(
-                                      target,
-                                      strips: saved != null || selected.isEmpty
-                                          ? null
-                                          : selected,
-                                    ), child: const Icon(Icons.refresh)),
-                              ],
-                            ),
-                            if (current && !copied)
-                              for (final entry in observations)
-                                _observation(context, entry),
-                          ],
-                        ),
-                      )),
-                    )
-                  else if (target == null)
-                    Flexible(
-                      child: ConsoleMoreBelow(child: GridView.count(
-                        padding: const EdgeInsets.all(8),
-                        shrinkWrap: true,
-                        crossAxisCount: 2,
-                        mainAxisSpacing: 4,
-                        crossAxisSpacing: 4,
-                        mainAxisExtent: 54,
-                        children: [
-                          for (final key in menu.destinations)
-                            ConsoleButton(
-                              label: menu.title(menu.mixes[key]!),
-                              onPressed: () => _read(key),
-                            ),
-                        ],
-                      )),
-                    )
-                  else if (roster.isEmpty)
-                    const SizedBox(height: 80)
-                  else ...[
-                    Flexible(
-                      child: ConsoleMoreBelow(child: _Deltas(
-                        menu: menu,
-                        roster: roster,
-                        preview: item,
-                        selected: selected,
-                        onChanged: busy || saved != null
-                            ? null
-                            : (keys) => _read(target, strips: keys),
-                      )),
+                  if (to != null) ...[
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppDesign.spaceXs,
+                      ),
+                      child: Icon(
+                        Icons.arrow_forward,
+                        size: AppDesign.iconSize,
+                        color: palette.accent,
+                      ),
                     ),
-                    if (saved == null || busy || changes > 0)
+                    if (item != null && !applying && warning == null)
                       Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: SizedBox(
-                          width: double.infinity,
-                          child: ConsoleButton(label: stopping
-                                  ? 'Stopping…'
-                                  : busy
-                                  ? applying
-                                        ? 'Verifying…'
-                                        : 'Reading…'
-                                  : changes == 0
-                                  ? selected.isEmpty &&
-                                            roster.any((r) => r.changes > 0)
-                                        ? 'Select strips'
-                                        : 'No changes'
-                                  : item?.needsMute == true
-                                  ? saved == null
-                                        ? 'Mute & copy $count'
-                                        : 'Mute & apply $count'
-                                  : saved == null
-                                  ? 'Copy $count'
-                                  : 'Apply $count', variant: ConsoleButtonVariant.primary, onPressed: busy || changes == 0 ? null : _apply),
+                        padding: const EdgeInsets.only(right: AppDesign.spaceXs),
+                        child: Icon(
+                          copied || item.destinationMuted
+                              ? Icons.volume_off_rounded
+                              : Icons.volume_up_rounded,
+                          semanticLabel: copied || item.destinationMuted
+                              ? 'Destination muted'
+                              : 'Destination unmuted',
+                          size: AppDesign.iconSize,
+                          color: copied || item.destinationMuted
+                              ? palette.amber
+                              : palette.text,
                         ),
                       ),
+                    title(menu.shortTitle(to), menu.title(to)),
                   ],
                 ],
               ),
             ),
+            sections: [
+              if (copied || warning != null)
+                Flexible(
+                  child: ConsoleMoreBelow(
+                    child: SingleChildScrollView(
+                      child: ConsoleSectionColumn(
+                        children: [
+                          ConsolePanelNote(
+                            copied
+                                ? '$count verified · Destination muted'
+                                : warning!,
+                            icon: copied
+                                ? Icons.check_circle_outline
+                                : Icons.warning_amber_rounded,
+                            tone: copied
+                                ? ConsoleTextTone.accent
+                                : ConsoleTextTone.warning,
+                            end: !copied && target != null && current && !busy
+                                ? ConsoleIconButton(
+                                    label: 'Review again',
+                                    onPressed: () => _read(
+                                      target,
+                                      strips: saved != null || selected.isEmpty
+                                          ? null
+                                          : selected,
+                                    ),
+                                    child: const Icon(Icons.refresh),
+                                  )
+                                : null,
+                          ),
+                          if (current && !copied)
+                            for (final entry in observations)
+                              _observation(context, entry),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              else if (target == null)
+                Flexible(
+                  child: ConsoleMoreBelow(
+                    child: SingleChildScrollView(
+                      child: ConsoleSectionGrid(
+                        columns: 2,
+                        height: AppDesign.readoutHeight,
+                        children: [
+                          for (final key in menu.destinations)
+                            ConsoleKey(
+                              label: menu.title(menu.mixes[key]!),
+                              section: true,
+                              height: AppDesign.readoutHeight,
+                              onPressed: () => _read(key),
+                              glyph: Text(
+                                menu.title(menu.mixes[key]!),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              else if (roster.isEmpty)
+                const SizedBox(height: AppDesign.touchTarget * 2)
+              else ...[
+                Flexible(
+                  child: ConsoleMoreBelow(
+                    child: _Deltas(
+                      menu: menu,
+                      roster: roster,
+                      preview: item,
+                      selected: selected,
+                      onChanged: busy || saved != null
+                          ? null
+                          : (keys) => _read(target, strips: keys),
+                    ),
+                  ),
+                ),
+                if (saved == null || busy || changes > 0)
+                  ConsoleKey(
+                    label: stopping
+                        ? 'Stopping…'
+                        : busy
+                        ? applying
+                              ? 'Verifying…'
+                              : 'Reading…'
+                        : changes == 0
+                        ? selected.isEmpty && roster.any((r) => r.changes > 0)
+                              ? 'Select strips'
+                              : 'No changes'
+                        : item?.needsMute == true
+                        ? saved == null
+                              ? 'Mute & copy $count'
+                              : 'Mute & apply $count'
+                        : saved == null
+                        ? 'Copy $count'
+                        : 'Apply $count',
+                    section: true,
+                    height: AppDesign.controlHeight,
+                    onPressed: busy || changes == 0 ? null : _apply,
+                  ),
+              ],
+            ],
           ),
         );
       },
@@ -395,13 +380,13 @@ Widget _observation(BuildContext context, MixCopyObservation entry) {
   final color = entry.verified ? p.accent : p.amber;
   final field = entry.pan ? 'Pan' : 'Level';
   return Padding(
-    padding: const EdgeInsets.only(top: 10),
+    padding: AppDesign.panelPadding,
     child: Row(
       children: [
         Icon(
           entry.verified ? Icons.check : Icons.warning_amber,
           semanticLabel: entry.verified ? 'Read back' : 'Unconfirmed',
-          size: 17,
+          size: AppDesign.iconSize,
           color: color,
         ),
         const SizedBox(width: 8),
@@ -465,11 +450,11 @@ class _Deltas extends StatelessWidget {
     ];
     return ListView(
       shrinkWrap: true,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: EdgeInsets.zero,
       children: [
         if (saved && restored > 0)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
+            padding: AppDesign.panelPadding,
             child: Row(
               children: [
                 Icon(Icons.volume_up_outlined, color: palette.amber, size: 17),
@@ -484,50 +469,31 @@ class _Deltas extends StatelessWidget {
             ),
           ),
         if (changed.isNotEmpty && !saved)
-          Semantics(
-            checked: all,
-            enabled: onChanged != null,
-            child: InkWell(
-              onTap: onChanged == null
-                  ? null
-                  : () =>
-                        onChanged!(all ? {} : {for (final r in changed) r.key}),
-              child: SizedBox(
-                height: 44,
-                child: Row(
-                  children: [
-                    Icon(
-                      all
-                          ? Icons.check_box
-                          : selected.isEmpty
-                          ? Icons.check_box_outline_blank
-                          : Icons.indeterminate_check_box,
-                      size: 18,
-                      color: palette.accent,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Select all',
-                      style: mixerType(context, 13, color: palette.text),
-                    ),
-                    const Spacer(),
-                    if (omitted > 0)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 12),
-                        child: Text(
-                          '$omitted skipped',
-                          style: mixerType(context, 12, color: palette.amber),
-                        ),
-                      ),
-                    Text(
-                      '${selected.length} / ${changed.length}',
-                      style: mixerType(context, 12, color: palette.mutedText),
-                    ),
-                  ],
+          ConsoleCheckRow(
+            label: 'Select all',
+            checked: all
+                ? true
+                : selected.isEmpty
+                ? false
+                : null,
+            onTap: onChanged == null
+                ? null
+                : () => onChanged!(all ? {} : {for (final r in changed) r.key}),
+            marks: [
+              if (omitted > 0)
+                ConsoleText(
+                  '$omitted skipped',
+                  role: ConsoleTextRole.caption,
+                  tone: ConsoleTextTone.warning,
                 ),
+              ConsoleText(
+                '${selected.length} / ${changed.length}',
+                role: ConsoleTextRole.caption,
+                tone: ConsoleTextTone.muted,
               ),
-            ),
+            ],
           ),
+        if (changed.isNotEmpty) const ConsoleSectionLine(),
         for (final row in changed)
           _Change(
             guarded[row.key] ?? row,
@@ -553,7 +519,10 @@ class _Deltas extends StatelessWidget {
           ),
         if (rest.isNotEmpty)
           ExpansionTile(
-            tilePadding: EdgeInsets.zero,
+            shape: const Border(),
+            tilePadding: const EdgeInsets.symmetric(
+              horizontal: AppDesign.spaceMd,
+            ),
             title: Text(
               summary.join(' · '),
               style: mixerType(context, 13, color: palette.mutedText),
@@ -562,7 +531,9 @@ class _Deltas extends StatelessWidget {
               for (final row in rest)
                 ListTile(
                   dense: true,
-                  contentPadding: EdgeInsets.zero,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: AppDesign.spaceMd,
+                  ),
                   title: Text(_title(row)),
                   subtitle: saved
                       ? Text(
@@ -640,7 +611,13 @@ class _ChangeState extends State<_Change> {
         onTap: widget.onTap,
         child: Container(
           constraints: const BoxConstraints(minHeight: 46),
-          padding: const EdgeInsets.symmetric(vertical: 4),
+          // The arrow at the end has air of its own.
+          padding: const EdgeInsets.fromLTRB(
+            AppDesign.spaceMd,
+            AppDesign.spaceXs,
+            AppDesign.spaceSm,
+            AppDesign.spaceXs,
+          ),
           decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: p.line)),
           ),
@@ -655,7 +632,7 @@ class _ChangeState extends State<_Change> {
                           ? Icons.check_box
                           : Icons.check_box_outline_blank,
                       color: widget.selected ? p.accent : p.mutedText,
-                      size: 18,
+                      size: AppDesign.iconSize,
                     ),
                     const SizedBox(width: 8),
                   ],

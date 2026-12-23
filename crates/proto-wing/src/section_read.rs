@@ -14,13 +14,14 @@ const TAGS: &str = "tags";
 impl WingDriver {
     /// What `param` is read together with. `None` keeps the single read.
     pub fn param_section(&self, strip: StripId, param: &str) -> Option<String> {
-        let shared = if group_assignment(param).is_some() {
+        if group_assignment(param).is_some() {
             tag_mapping(strip).ok()?;
-            TAGS
-        } else {
-            mapping(strip, param).ok()?.model?.0
-        };
-        Some(format!("{} {shared}", strip.0))
+            return Some(format!("{} {TAGS}", strip.0));
+        }
+        // Settings of another model of the same block do not exist now, and
+        // the mixer would not answer.
+        let (block, model) = mapping(strip, param).ok()?.model?;
+        Some(format!("{} {block} {model}", strip.0))
     }
 
     /// Values of one section from [`Self::param_section`]. A value that did
@@ -45,11 +46,12 @@ impl WingDriver {
                 })
                 .collect();
         }
+        let needed = shared.split_once(' ').context("WING: no such section")?;
         let fields: Vec<(&'static str, Mapping)> = offered
             .iter()
             .filter_map(|&id| {
                 let m = mapping(strip, id).ok()?;
-                (m.model?.0 == shared).then_some((id, m))
+                (m.model? == needed).then_some((id, m))
             })
             .collect();
         let (_, first) = fields.first().context("WING: no such section")?;
