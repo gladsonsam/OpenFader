@@ -74,11 +74,14 @@ class OutputLevelMeter extends StatelessWidget {
                         if (!compact)
                           SizedBox(
                             width: 76,
-                            child: Text(
-                              value.levels[i] > 0
-                                  ? '${(20 * math.log(value.levels[i]) / math.ln10).toStringAsFixed(1)} dB'
-                                  : '−∞ dB',
-                              textAlign: TextAlign.end,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerRight,
+                              child: Text(
+                                value.levels[i] > 0
+                                    ? '${(20 * math.log(value.levels[i]) / math.ln10).toStringAsFixed(1)} dB'
+                                    : '−∞ dB',
+                              ),
                             ),
                           ),
                       ],

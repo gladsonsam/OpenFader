@@ -3,6 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import '../core/mixer_check.dart';
 import '../ui/console.dart';
 
+/// More lines than this are only in the saved result.
+const _shownFunctions = 8;
+
 class DebugMixerCheck extends StatelessWidget {
   final MixerCheck? check;
   final VoidCallback onStart, onStop;
@@ -84,6 +87,22 @@ class DebugMixerCheck extends StatelessWidget {
             ),
           ],
         ),
+        if (check != null && check.affected.isNotEmpty)
+          Padding(
+            padding: AppDesign.panelPadding,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final line in check.affected.take(_shownFunctions))
+                  ConsoleText(line, role: ConsoleTextRole.body),
+                if (check.affected.length > _shownFunctions)
+                  ConsoleText(
+                    'and ${check.affected.length - _shownFunctions} more in the saved result',
+                    role: ConsoleTextRole.body,
+                  ),
+              ],
+            ),
+          ),
         ConsoleSectionRow(
           children: [
             Expanded(

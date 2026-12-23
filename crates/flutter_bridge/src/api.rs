@@ -387,7 +387,7 @@ pub fn stats(client_id: String) -> String {
 /// Framing/version compat: the Dart side splits on the `u32` length
 /// prefix and decodes each frame with the existing `parseBinary`
 /// counterpart of `to_binary`, same type bytes (`1=meters, 2=gr,
-/// 3=taps`), same `BIN_VERSION` gate (unknown versions decode to null
+/// 3=taps, 4=output levels`, the last only for a client that asked), same `BIN_VERSION` gate (unknown versions decode to null
 /// and are skipped), same payload quantisation. A layout bump in
 /// protocol.rs only needs the Dart gate bumped to match; old frames
 /// fail closed (skipped) while JSON meters keep rendering.
@@ -404,6 +404,7 @@ pub async fn poll_binary(client_id: String, cap: u32) -> Vec<u8> {
         return Vec::new();
     };
     let t_ms = eng.now_ms();
+    let binary_outputs = eng.client_binary_outputs(&client_id);
     let mut map = clients().lock().unwrap();
     let Some(client) = map.get_mut(&client_id) else {
         return Vec::new();
@@ -417,6 +418,17 @@ pub async fn poll_binary(client_id: String, cap: u32) -> Vec<u8> {
             client.bin_seq = client.bin_seq.wrapping_add(1);
             frames.push(bytes);
             continue;
+        }
+        if binary_outputs {
+            if let Some(bytes) = frame.event.levels_to_binary(client.bin_seq, t_ms) {
+                // The text is read after the binary frames. Next to one that
+                // waits, this newer frame would show first.
+                if client.pending_output_json.is_none() {
+                    client.bin_seq = client.bin_seq.wrapping_add(1);
+                    frames.push(bytes);
+                }
+                continue;
+            }
         }
         match &*frame.event {
             openfader_engine::Event::OutputMeters { .. }

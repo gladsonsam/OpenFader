@@ -472,7 +472,7 @@ class OwnPageState extends State<OwnPage> {
           ? controller.groupName(tile)
           : tile.control == PieceKind.level
           ? controller.musicianStripName(tile.strip!)
-          : controller.pieceStrip(tile.strip!)!.name;
+          : controller.pieceStrip(tile.strip!)!.shownName;
       final room = width * tile.width / PageLayout.columns - _besideName;
       rooms[name] = math.min(room, rooms[name] ?? room);
     }

@@ -124,6 +124,8 @@ class Cmds {
     bool binaryMeters = true,
     bool? taps,
     bool? destinationChanges,
+    bool? binaryOutputs,
+    bool? joinedParams,
   ]) => jsonEncode({
     'cmd': 'hello',
     'binary_meters': binaryMeters,
@@ -132,7 +134,13 @@ class Cmds {
     'output_levels': true,
     'taps': ?taps,
     'destination_changes': ?destinationChanges,
+    'binary_outputs': ?binaryOutputs,
+    'joined_params': ?joinedParams,
   });
+
+  /// Whether nobody looks at this device now. The host sends it no meters
+  /// then. Everything else still arrives.
+  static String quiet(bool on) => '{"cmd":"hello","quiet":$on}';
 
   /// Ask for all outputs again. The host sends only changes otherwise.
   static String wholeDestinations() =>
@@ -244,9 +252,13 @@ class Cmds {
         if (resume) 'resume': true,
         if (soloPriority) 'solo_priority': true,
       });
-  static String focus(List<int> chs) => chs.length == 1
-      ? '{"cmd":"focus","ch":${chs.first}}'
-      : '{"cmd":"focus","chs":[${chs.join(',')}]}';
+  /// The open channel, and in [fx] the open effect from 1, or 0 for none.
+  /// Without [fx] the host keeps what it knows about the effect.
+  static String focus(List<int> chs, {int? fx}) => jsonEncode({
+    'cmd': 'focus',
+    if (chs.length == 1) 'ch': chs.first else 'chs': chs,
+    'fx': ?fx,
+  });
   static String selectStrip(String key) =>
       '{"cmd":"select_strip","key":${_q(key)}}';
   static String shown(List<int> chs) =>

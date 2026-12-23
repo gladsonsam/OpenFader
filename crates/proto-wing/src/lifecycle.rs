@@ -13,7 +13,8 @@ use openfader_transport::{
 };
 use rosc::OscType;
 use std::{
-    sync::Arc,
+    collections::HashMap,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::{sync::broadcast, task::JoinHandle};
@@ -23,6 +24,7 @@ pub(crate) struct Link {
     pub(crate) facts: &'static models::ModelFacts,
     pub(crate) updates: JoinHandle<()>,
     pub(crate) meters: Option<openfader_transport::wing::WingMeterSession>,
+    pub(crate) gate_scales: crate::gain_reduction::GateScales,
 }
 impl Drop for Link {
     fn drop(&mut self) {
@@ -164,40 +166,28 @@ impl WingDriver {
         let mut received = session.subscribe_received_updates();
         let tx = self.updates.clone();
         let last_control = self.last_control.clone();
-        let offered = crate::catalogue::capabilities_for(&info.firmware);
+        let firmware = info.firmware.clone();
+        let gate_scales = crate::gain_reduction::GateScales::default();
+        let reported_gates = gate_scales.clone();
         let updates = tokio::spawn(async move {
+            let told = told_by_address(&firmware);
             loop {
                 let (at, msg) = match received.recv().await {
                     Ok(v) => v,
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(_) => break,
                 };
-                // The foreground query path performs model checks. Only
-                // unambiguous, model-independent events enter the push plane.
-                for strip in 0..STRIPS as u16 {
-                    let Ok((r, _)) = root(StripId(strip)) else {
-                        continue;
-                    };
-                    if !msg.addr.starts_with(&format!("{r}/")) {
-                        continue;
+                reported_gates.note(&msg);
+                for (strip, id, m) in told.get(&msg.addr).into_iter().flatten() {
+                    if let Ok(value) = m.decode(&msg) {
+                        *last_control.lock().unwrap() = Some(at);
+                        let _ = tx.send(ParamUpdate {
+                            received_at: at,
+                            strip: *strip,
+                            param: (*id).into(),
+                            value,
+                        });
                     }
-                    for &id in offered {
-                        let row = StripId(strip);
-                        if let Some(m) = mapping::shown(row, id).or_else(|| mapping(row, id).ok()) {
-                            if m.model.is_none() && m.path == msg.addr {
-                                if let Ok(value) = m.decode(&msg) {
-                                    *last_control.lock().unwrap() = Some(at);
-                                    let _ = tx.send(ParamUpdate {
-                                        received_at: at,
-                                        strip: StripId(strip),
-                                        param: id.into(),
-                                        value,
-                                    });
-                                }
-                            }
-                        }
-                    }
-                    break;
                 }
             }
         });
@@ -220,6 +210,7 @@ impl WingDriver {
             facts,
             updates,
             meters,
+            gate_scales,
         });
         *self.last_control.lock().unwrap() = Some(Instant::now());
         Ok(traffic)
@@ -252,6 +243,34 @@ impl WingDriver {
         self.drop_link();
         Ok(())
     }
+}
+
+type Told = HashMap<String, Vec<(StripId, &'static str, Mapping)>>;
+
+/// The settings that a message to each address tells. The foreground query
+/// path performs model checks. Only unambiguous, model-independent events
+/// enter the push plane. Built once, because every reply is looked up here.
+fn told_by_address(firmware: &str) -> &'static Told {
+    static TABLES: [OnceLock<Told>; 2] = [OnceLock::new(), OnceLock::new()];
+    let legacy = crate::catalogue::has_legacy_dynamics_selectors(firmware);
+    TABLES[usize::from(legacy)].get_or_init(|| {
+        let mut told = Told::new();
+        for strip in (0..STRIPS as u16).map(StripId) {
+            let Ok((r, _)) = root(strip) else {
+                continue;
+            };
+            let own = format!("{r}/");
+            for &id in crate::catalogue::capabilities_for(firmware) {
+                let Some(m) = mapping::shown(strip, id).or_else(|| mapping(strip, id).ok()) else {
+                    continue;
+                };
+                if m.model.is_none() && m.path.starts_with(&own) {
+                    told.entry(m.path.clone()).or_default().push((strip, id, m));
+                }
+            }
+        }
+        told
+    })
 }
 
 /// The published native meter table exposes DCA 1–8 only, although all 16 DCA

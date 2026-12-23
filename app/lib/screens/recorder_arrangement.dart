@@ -393,7 +393,12 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.store.live,
+    builder: (context, _) => _arrangement(context),
+  );
+
+  Widget _arrangement(BuildContext context) {
     final p = ConsolePalette.of(context);
     final s = widget.store.state;
     final caps = s['capabilities'] is Map ? s['capabilities'] as Map : const {};

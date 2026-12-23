@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../palette.dart';
 import '../../design.dart';
+import '../text/console_shrink.dart';
 import '../motion.dart';
 import 'console_key.dart';
 
@@ -91,6 +92,9 @@ class ConsoleButton extends StatelessWidget {
   final ConsoleButtonPadding padding;
   final MainAxisAlignment alignment;
 
+  /// Below 1 for a label that is not confirmed yet.
+  final double labelOpacity;
+
   /// Optional muted second line under the label.
   final String? subtitle;
   const ConsoleButton({
@@ -108,6 +112,7 @@ class ConsoleButton extends StatelessWidget {
     this.padding = ConsoleButtonPadding.standard,
     this.alignment = MainAxisAlignment.center,
     this.subtitle,
+    this.labelOpacity = 1,
   }) : assert(icon == null || leading == null);
 
   @override
@@ -205,13 +210,18 @@ class ConsoleButton extends StatelessWidget {
             ],
             Flexible(
               child: subtitle == null
-                  ? Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: alignment == MainAxisAlignment.start
-                          ? TextAlign.start
-                          : TextAlign.center,
+                  ? Opacity(
+                      opacity: labelOpacity,
+                      child: ConsoleShrink(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: alignment == MainAxisAlignment.start
+                              ? TextAlign.start
+                              : TextAlign.center,
+                        ),
+                      ),
                     )
                   : Column(
                       mainAxisSize: MainAxisSize.min,
@@ -219,8 +229,8 @@ class ConsoleButton extends StatelessWidget {
                           ? CrossAxisAlignment.start
                           : CrossAxisAlignment.center,
                       children: [
-                        Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        Text(
+                        ConsoleShrink(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        ConsoleShrink(child: Text(
                           subtitle!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -229,7 +239,7 @@ class ConsoleButton extends StatelessWidget {
                             color: filled ? textColor : p.mutedText,
                             weight: FontWeight.w400,
                           ),
-                        ),
+                        )),
                       ],
                     ),
             ),

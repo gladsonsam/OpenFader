@@ -123,7 +123,7 @@ class OpenfaderApp extends StatelessWidget {
       builder: (context, _) {
         final density = switch (PrefsService.instance.interfaceSize) {
           'compact' => VisualDensity.compact,
-          'large' => VisualDensity.comfortable,
+          'large' || 'larger' || 'largest' => VisualDensity.comfortable,
           _ => VisualDensity.standard,
         };
         final brightness = PrefsService.instance.appearance == 'light'
@@ -157,7 +157,11 @@ class OpenfaderApp extends StatelessWidget {
                   ),
             child: MediaQuery(
               data: MediaQuery.of(context).copyWith(
-                textScaler: TextScaler.linear(PrefsService.instance.textScale),
+                textScaler: TextScaler.linear(
+                  PrefsService.instance.textScaleWith(
+                    MediaQuery.textScalerOf(context).scale(16) / 16,
+                  ),
+                ),
               ),
               child: CallbackShortcuts(
                 bindings: {

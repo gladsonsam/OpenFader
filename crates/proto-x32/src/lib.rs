@@ -20,10 +20,12 @@ mod link;
 mod mapping;
 pub mod models;
 pub mod native;
+mod observed;
 mod preamp;
 mod presentation;
 mod recall;
 pub mod routing;
+mod rta;
 pub mod sends;
 mod solo;
 pub mod soundcheck;
@@ -55,6 +57,8 @@ pub struct X32Driver {
     updates: broadcast::Sender<ParamUpdate>,
     last_control: Arc<Mutex<Option<Instant>>>,
     pub(crate) telemetry: Arc<telemetry::Telemetry>,
+    rta: Mutex<Option<rta::RtaStream>>,
+    rta_loan: rta::SharedLoan,
     pub(crate) native: std::sync::Mutex<native::NativeState>,
 }
 
@@ -76,6 +80,8 @@ impl X32Driver {
             updates: broadcast::channel(2048).0,
             last_control: Arc::new(Mutex::new(None)),
             telemetry: Arc::new(telemetry::Telemetry::default()),
+            rta: Mutex::new(None),
+            rta_loan: rta::SharedLoan::default(),
             native: std::sync::Mutex::new(native::NativeState::default()),
         }
     }

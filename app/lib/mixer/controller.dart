@@ -68,6 +68,10 @@ typedef MonitorSpill = ({MonitorGroupMenu menu, MonitorGroup group});
 /// are independent of control snapshots and go straight to the meter painter.
 class MixerChannel {
   final String key, name, number;
+
+  /// What the mixer called this strip last time, until it sends the name.
+  /// Only to look at, dimmed: [name] is what is known now.
+  final String? rememberedName;
   final int? channel;
 
   /// Legacy simulation processing fixture index; never icon identity.
@@ -95,6 +99,7 @@ class MixerChannel {
   const MixerChannel({
     required this.key,
     required this.name,
+    this.rememberedName,
     required this.number,
     required this.channel,
     required this.artwork,
@@ -116,6 +121,7 @@ class MixerChannel {
     this.eqStrip,
     this.unavailable,
   });
+  String get shownName => rememberedName ?? name;
   String get levelLabel => '${fmtDb(fader)} dB';
 
   /// An empty place between strips.
@@ -129,7 +135,8 @@ class MixerChannel {
         .replaceAllMapped(RegExp(r'([a-z])0+(?=\d)'), (m) => m[1]!);
     final label = plain(number);
     if (int.tryParse(label) != null) return true;
-    return plain(name) != label && plain(name) != plain(key);
+    final shown = plain(shownName);
+    return shown != label && shown != plain(key);
   }
 
   bool get showsArtwork => icon.selection.kind != ChannelIconKind.none;
@@ -929,6 +936,7 @@ class MixerController extends ChangeNotifier {
         (store.identityPending(s.ch, 'name')
             ? _stripNumber(s)
             : s.name.isEmpty ? s.key.replaceAll('/', '').toUpperCase() : s.name),
+    rememberedName: nameOverride == null ? store.rememberedName(s) : null,
     number: _stripNumber(s),
     channel: s.ch,
     artwork: demo ? s.ch.clamp(0, 7) : -1,
@@ -985,6 +993,7 @@ class MixerController extends ChangeNotifier {
     return MixerChannel(
       key: 'master',
       name: store.masterName == 'MAIN' ? 'Main' : store.masterName,
+      rememberedName: store.rememberedMasterName,
       number: target == 'main'
           ? 'LR'
           : (busNumber ?? mainNumber)?.toString() ?? store.masterName,

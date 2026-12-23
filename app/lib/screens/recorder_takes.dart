@@ -154,7 +154,7 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                                 on: current,
                                 tone: ConsoleKeyTone.accent,
                                 section: true,
-                                height: _TakeRow.height,
+                                height: _TakeRow.heightOf(context),
                                 width: 96,
                                 onPressed: reasons.open == null
                                     ? () => _pop(RecorderTakeAction.open, id)
@@ -165,7 +165,7 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                                 label: 'Recover',
                                 semanticLabel: 'Recover $name',
                                 section: true,
-                                height: _TakeRow.height,
+                                height: _TakeRow.heightOf(context),
                                 width: 96,
                                 onPressed: reasons.recover == null
                                     ? () => _pop(RecorderTakeAction.recover, id)
@@ -229,7 +229,8 @@ class _TakeRow extends StatelessWidget {
   final VoidCallback? onSelect;
   final Widget action;
 
-  static const height = AppDesign.touchTarget + AppDesign.spaceMd;
+  static double heightOf(BuildContext context) =>
+      ConsoleSectionRow.twoLinesOf(context);
 
   @override
   Widget build(BuildContext context) {
@@ -240,7 +241,7 @@ class _TakeRow extends StatelessWidget {
       child: Material(
         color: current ? p.selected : p.well,
         child: ConsoleSectionRow(
-          height: height,
+          height: heightOf(context),
           children: [
             Expanded(
               child: InkWell(

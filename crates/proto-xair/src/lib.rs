@@ -201,6 +201,8 @@ pub struct XAirDriver {
     /// arrives. Filled by the cache-drain task that
     /// [`MixerDriver::subscribe_meters`] installs; read by `poll_meters`.
     meter_latest: std::sync::Arc<std::sync::Mutex<LevelSample>>,
+    /// Nobody looks at the meters, so their streams are not renewed.
+    meters_rest: tokio::sync::watch::Sender<bool>,
     /// Independently timestamped secondary level banks.
     meter_banks: std::sync::Arc<std::sync::Mutex<meter_banks::Banks>>,
 }
@@ -294,6 +296,7 @@ impl XAirDriver {
             automix_gain_cache: std::sync::Arc::new(Mutex::new(None)),
             update_tx,
             meter_latest: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            meters_rest: tokio::sync::watch::channel(false).0,
             meter_banks: Default::default(),
         }
     }

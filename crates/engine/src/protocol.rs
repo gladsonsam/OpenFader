@@ -446,6 +446,10 @@ pub enum Cmd {
     Focus {
         ch: Option<u16>,
         chs: Option<Vec<serde_json::Value>>,
+        /// The effect that is open, counted from 1. It is read before the
+        /// other effects. 0 when none is open; without it nothing changes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fx: Option<u8>,
     },
     /// The user selected this strip. Clients that follow select it too.
     SelectStrip {
@@ -737,6 +741,12 @@ pub enum Cmd {
     /// `destination_controls`, a change of a few rows arrives as
     /// `destination_changes` with only those rows. A client that cannot use
     /// one sends this again and gets the whole `destination_controls`.
+    /// `"binary_outputs":true`: `output_levels` without names arrive as
+    /// binary frames, see [`Event::levels_to_binary`].
+    /// `"joined_params":true`: one text message can hold several `params`
+    /// events, one per line.
+    /// `"quiet":true`: nobody looks at this client now. It gets no meters
+    /// until it sends `"quiet":false`. Everything else still arrives.
     Hello {
         binary_meters: Option<bool>,
         #[serde(default)]
@@ -749,6 +759,12 @@ pub enum Cmd {
         output_levels: Option<bool>,
         #[serde(default)]
         destination_changes: Option<bool>,
+        #[serde(default)]
+        binary_outputs: Option<bool>,
+        #[serde(default)]
+        joined_params: Option<bool>,
+        #[serde(default)]
+        quiet: Option<bool>,
     },
     /// Provider-backed complete-block capture or guarded input recall step.
     InputProcessor {
@@ -1435,6 +1451,9 @@ pub struct DeviceCheck {
 pub struct MixerCheckResult {
     pub passed: bool,
     pub summary: String,
+    /// Functions that may not work, one line each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affected: Vec<String>,
     /// The text to attach to a report. `None` when the check could not start.
     pub report: Option<String>,
 }
@@ -2461,6 +2480,61 @@ impl Event {
             _ => None,
         }
     }
+
+    /// [`Event::OutputLevels`] as a compact frame, for a client that asked
+    /// for `binary_outputs`. After the header of [`Event::to_binary`] come
+    /// `u64 epoch, u64 source_generation, u32 age_ms, u32 layout`, then `n`
+    /// rows: `u8` with the number of levels in the low and of reductions in
+    /// the high four bits, the levels as `u16` like those of meters, and the
+    /// reductions as `u16` in 1/100 dB.
+    /// `None` for a frame with names and for anything the layout cannot hold:
+    /// those stay JSON.
+    pub fn levels_to_binary(&self, seq: u32, t_ms: u32) -> Option<Vec<u8>> {
+        let Event::OutputLevels {
+            epoch,
+            source_generation,
+            age_ms,
+            layout,
+            targets: None,
+            levels,
+            reduction_db,
+        } = self
+        else {
+            return None;
+        };
+        let n = u16::try_from(levels.len()).ok()?;
+        let mut out = Vec::with_capacity(BIN_HEADER_LEN + 24 + levels.len() * 7);
+        out.push(BIN_TYPE_OUTPUTS);
+        out.push(BIN_VERSION);
+        out.extend_from_slice(&n.to_le_bytes());
+        out.extend_from_slice(&seq.to_le_bytes());
+        out.extend_from_slice(&t_ms.to_le_bytes());
+        out.extend_from_slice(&epoch.to_le_bytes());
+        out.extend_from_slice(&source_generation.to_le_bytes());
+        for number in [*age_ms, *layout] {
+            out.extend_from_slice(&u32::try_from(number).ok()?.to_le_bytes());
+        }
+        let mut reductions = reduction_db.iter().peekable();
+        for (i, row) in levels.iter().enumerate() {
+            let db = reductions
+                .next_if(|(at, _)| *at == i)
+                .map(|(_, db)| db.as_slice());
+            if row.len() > 15 || db.is_some_and(|db| db.is_empty() || db.len() > 15) {
+                return None;
+            }
+            let db = db.unwrap_or_default();
+            out.push((row.len() as u8) | ((db.len() as u8) << 4));
+            for level in row {
+                out.extend_from_slice(&level_to_u16(*level as f32).to_le_bytes());
+            }
+            for db in db {
+                let hundredths = (db.max(0.0) * 100.0).round().min(f64::from(u16::MAX));
+                out.extend_from_slice(&(hundredths as u16).to_le_bytes());
+            }
+        }
+        // A reduction that belongs to no row would be lost.
+        reductions.next().is_none().then_some(out)
+    }
 }
 
 /// The wire JSON of an event, made when somebody first reads it and then
@@ -2726,6 +2800,7 @@ pub fn is_false(v: &bool) -> bool {
 pub const BIN_TYPE_METERS: u8 = 1;
 pub const BIN_TYPE_GR: u8 = 2;
 pub const BIN_TYPE_TAPS: u8 = 3;
+pub const BIN_TYPE_OUTPUTS: u8 = 4;
 /// Binary meter frame layout version (bump on any layout change).
 pub const BIN_VERSION: u8 = 1;
 /// Binary meter frame header length in bytes

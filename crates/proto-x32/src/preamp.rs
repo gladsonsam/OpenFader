@@ -204,7 +204,7 @@ impl X32Driver {
     /// when the strips have different source labels or are not linked.
     pub async fn preamp_control_members(&self, strip: StripId) -> anyhow::Result<Vec<StripId>> {
         let index = self.resolve_headamp(strip).await?;
-        let mut members = self.linked_members(strip).await?;
+        let mut members = self.linked_members_now(strip).await?;
         let strips: Vec<_> = (0..40).map(StripId).collect();
         let reads: Vec<_> = strips
             .iter()

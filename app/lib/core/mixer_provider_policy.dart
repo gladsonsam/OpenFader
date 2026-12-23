@@ -338,6 +338,8 @@ class XairProviderPolicy extends MixerProviderPolicy {
 class X32ProviderPolicy extends MixerProviderPolicy {
   const X32ProviderPolicy();
   @override
+  bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => true;
+  @override
   bool get directMuteGroupSwitches => true;
   @override
   AutomixGainState automixGainState(

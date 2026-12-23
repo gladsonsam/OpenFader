@@ -409,7 +409,7 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
         if (identical(_socket, socket)) _socket = null;
       },
     );
-    socket.add(Cmds.hello(true, null, true));
+    socket.add(Cmds.hello(true, null, true, true, true));
   }
 
   @override

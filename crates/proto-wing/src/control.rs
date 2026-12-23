@@ -34,14 +34,43 @@ fn self_send(strip: StripId, param: &str) -> anyhow::Result<bool> {
             .is_some_and(|slot| slot <= 16 && strip.0 - 48 + 1 == slot))
 }
 
+fn model_mapping(strip: StripId, block: &str) -> anyhow::Result<Mapping> {
+    Ok(Mapping {
+        path: format!("{}/{block}/mdl", root(strip)?.0),
+        kind: WireKind::Text(32),
+        model: None,
+    })
+}
+fn ensure_model(current: &ParamValue, model: &str) -> anyhow::Result<()> {
+    ensure!(
+        *current == ParamValue::Text(model.into()),
+        "WING: this control requires the {model} model; the loaded model has different parameters"
+    );
+    Ok(())
+}
+
 impl WingDriver {
     async fn loaded_model(&self, strip: StripId, block: &str) -> anyhow::Result<ParamValue> {
-        self.read(&Mapping {
-            path: format!("{}/{block}/mdl", root(strip)?.0),
-            kind: WireKind::Text(32),
-            model: None,
-        })
-        .await
+        self.read(&model_mapping(strip, block)?).await
+    }
+    /// Whether an earlier move of the same gesture just found this model.
+    fn model_seen(
+        &self,
+        session: &std::sync::Arc<openfader_transport::OscSession>,
+        strip: StripId,
+        m: &Mapping,
+    ) -> anyhow::Result<bool> {
+        let Some((block, model)) = m.model else {
+            return Ok(false);
+        };
+        if openfader_transport::edit::made().is_none() {
+            return Ok(false);
+        }
+        let mapping = model_mapping(strip, block)?;
+        let seen = self.shared_reads.recent(session, &mapping.path);
+        Ok(seen.is_some_and(|reply| {
+            mapping.decode(&reply).ok() == Some(ParamValue::Text(model.into()))
+        }))
     }
     /// Whether an input strip shows the name and color of its source.
     pub(crate) async fn follows_source(&self, strip: StripId) -> anyhow::Result<bool> {
@@ -67,7 +96,7 @@ impl WingDriver {
     pub(crate) async fn check_model(&self, strip: StripId, m: &Mapping) -> anyhow::Result<()> {
         if let Some((block, model)) = m.model {
             let current = self.loaded_model(strip, block).await?;
-            ensure!(current == ParamValue::Text(model.into()), "WING: this control requires the {model} model; the loaded model has different parameters");
+            ensure_model(&current, model)?;
         }
         Ok(())
     }
@@ -190,8 +219,8 @@ impl WingDriver {
             "WING: use the key listen button"
         );
         let session = self.session()?;
-        let _shared = self.writes.read().await;
-        let _strip = self
+        let shared = self.writes.read().await;
+        let strip_turn = self
             .strip_writes
             .get(usize::from(strip.0))
             .context("WING: strip out of range")?
@@ -289,16 +318,34 @@ impl WingDriver {
                 "Input source changed; reopen the control."
             );
         }
-        self.check_model(strip, &m).await?;
+        let rounds = self.write_rounds(&session);
+        let seen = rounds == 1 && self.model_seen(&session, strip, &m)?;
+        if !seen {
+            self.check_model(strip, &m).await?;
+        }
         // The physical address was pinned before checking context. A later
         // desk-side route change cannot redirect this command to another preamp.
         self.ensure_current(&session)?;
-        let rounds = self.write_rounds(&session);
         // The recall reads levels and mutes back itself: a fade sends many.
-        if rounds == 1 || matches!(param, "fader" | "mute") {
-            return session.send(&m.path, vec![arg]).await;
+        let done = if rounds == 1 || matches!(param, "fader" | "mute") {
+            session.send(&m.path, vec![arg]).await
+        } else {
+            self.write_confirmed(&session, &m, &value, rounds).await
+        };
+        if m.path.ends_with("/mdl") {
+            self.shared_reads.forget_recent();
         }
-        self.write_confirmed(&session, &m, &value, rounds).await
+        done?;
+        if let (true, Some((block, model))) = (seen, m.model) {
+            // This move did not wait for the model, so it looks afterwards. The
+            // next move goes by this reading and need not wait either.
+            drop(strip_turn);
+            drop(shared);
+            if let Ok(current) = self.loaded_model(strip, block).await {
+                ensure_model(&current, model)?;
+            }
+        }
+        Ok(())
     }
     /// Send a value until a read shows that it arrived.
     async fn write_confirmed(

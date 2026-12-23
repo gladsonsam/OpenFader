@@ -1,5 +1,14 @@
 part of 'app_store.dart';
 
+/// The strip names of one mixer from an earlier connection, by strip key.
+typedef KnownNames = ({
+  String addr,
+  String driver,
+  String model,
+  String console,
+  Map<String, String> names,
+});
+
 // Mixer banks, bus selection and stable strip control notifiers.
 // This contract exposes only state and hooks needed by other responsibilities.
 // Private access stays inside the AppStore library; screens use store contracts.
@@ -325,6 +334,59 @@ mixin _AppStoreStrips on _AppStoreContext {
   String _readName(Strip strip) =>
       identityPending(strip.ch, 'name') ? '' : strip.name.trim();
 
+  KnownNames? _knownNames;
+
+  /// The names this mixer had when it was last here. Null once it has sent
+  /// everything, so a name that never came is not made up.
+  void rememberNames(KnownNames? names) {
+    if (names == null && _knownNames == null) return;
+    bool shown() => engine.strips.any((s) => rememberedName(s) != null);
+    final before = shown();
+    _knownNames = names;
+    _busRowsCache = null;
+    if (before || shown()) notifyListeners();
+  }
+
+  /// Only to look at, and only dimmed, until the mixer has sent the name.
+  /// Dialogs, saved buttons and everything else use the live name.
+  @override
+  String? rememberedName(Strip strip) {
+    final known = _knownNames;
+    if (known == null ||
+        !identityPending(strip.ch, 'name') ||
+        known.addr != engine.linkIp ||
+        known.driver != engine.driver ||
+        known.model != engine.model ||
+        known.console != engine.consoleName) {
+      return null;
+    }
+    final name = known.names[strip.key]?.trim() ?? '';
+    return name.isEmpty ? null : name;
+  }
+
+  /// Only where [_busDisplayName] has nothing better than the number.
+  String? _rememberedBusName(int index) {
+    if (_busDisplayName(index) != 'BUS ${index + 1}') return null;
+    final key = 'bus/${(index + 1).toString().padLeft(2, '0')}';
+    final strip = engine.strips.where((s) => s.key == key).firstOrNull;
+    return strip == null ? null : rememberedName(strip);
+  }
+
+  @override
+  String? get rememberedMasterName {
+    if (_stripMix) {
+      final master = _mixMaster;
+      return master == null ? null : rememberedName(master);
+    }
+    final bus = _busId.startsWith('bus')
+        ? int.tryParse(_busId.substring(3))
+        : null;
+    // Linked outputs have a name of their own.
+    return bus == null || masterName != _busDisplayName(bus)
+        ? null
+        : _rememberedBusName(bus);
+  }
+
   String _mixName(_MixSend route, Strip strip) {
     final name = _readName(strip);
     return name.isEmpty ? route.label : name;
@@ -345,6 +407,7 @@ mixin _AppStoreStrips on _AppStoreContext {
       yield MixerBusRow(
         id: id,
         name: _mixName(route, strip),
+        remembered: rememberedName(strip),
         insert: _insertMode(route),
         sub: !engine.valueKnown(strip.ch, 'mute')
             ? 'Send master'
@@ -1776,6 +1839,11 @@ mixin _AppStoreStrips on _AppStoreContext {
           MixerBusRow(
             id: 'bus$b',
             name: _masterRowLabel('bus$b', _busDisplayName(b)),
+            remembered:
+                _masterRowLabel('bus$b', _busDisplayName(b)) ==
+                    _busDisplayName(b)
+                ? _rememberedBusName(b)
+                : null,
             sub: _masterRowStatus('bus$b', engine.busMuted[b]),
             muted: engine.busMuted[b] ?? false,
             active: _masterRowActive('bus$b'),

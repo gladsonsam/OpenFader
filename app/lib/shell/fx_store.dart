@@ -688,6 +688,17 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
     }
   }
 
+  Object? _shownSlot;
+
+  @override
+  void showSlot(int? slot) {
+    if (isDisposed || !engine.connected) return;
+    final shown = (engine.session, slot);
+    if (_shownSlot == shown || _shownSlot == null && slot == null) return;
+    _shownSlot = shown;
+    app.focusEffect(slot);
+  }
+
   @override
   void selectSlot(int slot) {
     final i = _raw.indexWhere((s) => s.slot == slot);

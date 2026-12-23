@@ -23,6 +23,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         Self::connect_read_only(self, addr).await
     }
     fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
+    fn rest_meters(&self, rest: bool) { Self::rest_meters(self, rest); }
     fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }
     async fn reported_sample_rate(&self) -> Option<u32> { self.observed_sample_rate().await.ok() }
     fn is_hardware(&self) -> bool { true }
@@ -626,6 +627,17 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
 
     // ---- Meters and spectrum ----
+    async fn select_spectrum(
+        &self,
+        owner: &str,
+        strip: Option<StripId>,
+        action: openfader_core::rta::SpectrumAction,
+        authorize: openfader_core::rta::SpectrumAuthorization,
+    ) -> anyhow::Result<Option<openfader_core::rta::SpectrumSelection>> {
+        Self::select_spectrum(self, owner, strip, action, authorize).await
+    }
+    /// The search for feedback has not been tried on this analyzer.
+    fn feedback_spectrum_eligible(&self, _frame: &openfader_core::AudioSpectrum) -> bool { false }
     fn dyn_gr(&self) -> bool { true }
     fn wants_meter_subscribe(&self) -> bool { true }
 });

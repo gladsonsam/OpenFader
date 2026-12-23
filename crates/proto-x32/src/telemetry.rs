@@ -14,7 +14,7 @@ use std::sync::{
     Arc, Mutex,
 };
 use std::time::{Duration, Instant};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 /// Exact reply addresses owned by this decoder, including slashless desk
 /// variants. Shared transport never interprets meter IDs or wire layouts.
@@ -102,6 +102,8 @@ pub(crate) struct Telemetry {
     /// Generation the subscribe tasks were spawned for (`u64::MAX` =
     /// none); makes repeat `subscribe_meters` calls share one task pair.
     tasks_for: AtomicU64,
+    /// Nobody looks at the meters, so their streams are not renewed.
+    resting: watch::Sender<bool>,
 }
 
 impl Default for Telemetry {
@@ -111,12 +113,13 @@ impl Default for Telemetry {
             state: Mutex::new(State::default()),
             hub: broadcast::channel(64).0,
             tasks_for: AtomicU64::new(u64::MAX),
+            resting: watch::channel(false).0,
         }
     }
 }
 
 impl Telemetry {
-    fn current(&self) -> u64 {
+    pub(crate) fn current(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }
 
@@ -350,6 +353,13 @@ impl X32Driver {
             latest(&[&state.page0, &state.chan, &state.mixbus, &state.page5]),
             latest(&[&state.chan, &state.mixbus]),
         )
+    }
+
+    /// Nobody looks at the meters now, or somebody does again.
+    pub fn rest_meters(&self, rest: bool) {
+        self.telemetry
+            .resting
+            .send_if_modified(|now| std::mem::replace(now, rest) != rest);
     }
 
     /// Subscribe to the meter broadcast, arming the documented `/meters` streams (bare ids plus `/meters/5`
@@ -636,8 +646,8 @@ fn ingest_meter_message(
             state.automix = decode_m16_automix(blob).map(|db| (at, db));
         }
         // Subscribed nothing else; an unexpected id is ignored, never
-        // guessed at (m6 selected-channel taps and m15 RTA stay
-        // unavailable: no documented strip/selector map).
+        // guessed at (the m6 selected-channel taps have no
+        // documented strip map; `rta` reads m15).
         _ => return None,
     }
     drop(state);
@@ -687,17 +697,25 @@ async fn meter_renewal_task(session: Arc<OscSession>, tele: Arc<Telemetry>, gen:
     for args in subscribe_requests() {
         let _ = session.send(METER_REQUEST, args).await;
     }
+    let mut resting = tele.resting.subscribe();
     let mut renewed = Instant::now();
     let mut ticker = keepalive_ticker(METER_ASK_AGAIN);
     // The ticker fires immediately; consume it so the first look
     // lands one full interval after the initial subscribe.
     ticker.tick().await;
     loop {
-        ticker.tick().await;
+        // Somebody looks again, and the meters come back at once.
+        let turned = tokio::select! {
+            _ = ticker.tick() => false,
+            Ok(()) = resting.changed() => true,
+        };
         if tele.generation.load(Ordering::Acquire) != gen {
             break;
         }
-        let due = renewed.elapsed() >= METER_RENEW_INTERVAL;
+        if *resting.borrow() {
+            continue;
+        }
+        let due = turned || renewed.elapsed() >= METER_RENEW_INTERVAL;
         if due {
             renewed = Instant::now();
         }

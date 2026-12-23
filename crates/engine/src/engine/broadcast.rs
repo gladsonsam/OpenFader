@@ -74,13 +74,17 @@ impl Engine {
 
     /// Send the rows that `changed` to the clients that follow changes, and
     /// the `whole` view to the others. It is not made when nobody wants it.
+    /// A client that is not told about some strips gets the whole view: only
+    /// there can their rows be taken out.
     pub(super) fn broadcast_controls(&self, changed: Option<Event>, whole: impl Fn() -> Event) {
         let clients = self.clients.read().unwrap();
         let changed = changed.map(SharedEvent::new);
         let mut all = None;
         for entry in clients.values() {
             let frame = match &changed {
-                Some(changed) if entry.destination_changes => changed.clone(),
+                Some(changed) if entry.destination_changes && !entry.hides_strips() => {
+                    changed.clone()
+                }
                 _ => all.get_or_insert_with(|| SharedEvent::new(whole())).clone(),
             };
             Self::push_to(entry, frame);
@@ -130,6 +134,9 @@ impl Engine {
     /// set no matter how fast the ticker runs.
     pub(super) fn push_to(entry: &ClientEntry, frame: SharedEvent) {
         if let Some(key) = rt_slot_key(&frame) {
+            if entry.quiet {
+                return;
+            }
             let mut rt = entry.rt.lock().unwrap();
             if rt.inflight {
                 rt.store(key, frame);

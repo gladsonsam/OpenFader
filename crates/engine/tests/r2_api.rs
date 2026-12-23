@@ -1179,6 +1179,7 @@ async fn poller_inflight_defaults_and_focus_order() {
         .send(Cmd::Focus {
             ch: Some(5),
             chs: None,
+            fx: None,
         })
         .await
         .unwrap();
@@ -1226,6 +1227,7 @@ async fn visible_lane_serves_focused_strips_first() {
         .send(Cmd::Focus {
             ch: None,
             chs: Some(chs),
+            fx: None,
         })
         .await
         .unwrap();
@@ -1763,6 +1765,9 @@ async fn new_xair_strip_ids_roundtrip_on_sim() {
             strip_params: None,
             output_levels: None,
             destination_changes: None,
+            binary_outputs: None,
+            joined_params: None,
+            quiet: None,
         })
         .await
         .unwrap();

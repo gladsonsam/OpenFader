@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
@@ -68,7 +70,18 @@ class PieceName extends StatelessWidget {
             softWrap: false,
             overflow: TextOverflow.ellipsis,
             style: style.copyWith(
-              fontSize: names.size(context, style, box.maxWidth),
+              // Never higher than its line, whatever the text size.
+              fontSize: math.min(
+                names.size(context, style, box.maxWidth),
+                AppDesign.controlLabel /
+                    math.max(
+                      1,
+                      MediaQuery.textScalerOf(context).scale(
+                            AppDesign.controlLabel * 1.25,
+                          ) /
+                          AppDesign.spaceXl,
+                    ),
+              ),
             ),
           ),
         ),

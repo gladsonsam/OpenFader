@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
+import '../text/console_shrink.dart';
 import '../../palette.dart';
 import '../layout/console_sections.dart';
 import '../text/console_text.dart';
@@ -78,13 +79,13 @@ class ConsoleSelect<T> extends StatelessWidget {
           child: Row(mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min, children: [
             Flexible(
                 fit: expand ? FlexFit.tight : FlexFit.loose,
-                child: Text(selectedLabel,
+                child: ConsoleShrink(child: Text(selectedLabel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppDesign.type(AppDesign.controlLabel,
                         color: section && onChanged == null
                             ? palette.disabledText
-                            : palette.text))),
+                            : palette.text)))),
             const SizedBox(width: AppDesign.spaceMd),
             Icon(Icons.expand_more,
                 size: AppDesign.sectionTitle, color: palette.mutedText),

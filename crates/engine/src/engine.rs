@@ -178,6 +178,8 @@ pub struct Engine {
     // without keeping the engine alive or borrowing its client roster.
     policy_revisions: Arc<RwLock<HashMap<String, u64>>>,
     next_client: AtomicU64,
+    /// How often a quiet client asked for meters again.
+    meters_wanted: AtomicU64,
     locks: RwLock<HashMap<u16, StripLock>>,
     // Linked block reviews start only with both locks free. A subsequent
     // acquisition invalidates the review even if its holder already left.
@@ -354,6 +356,8 @@ pub struct Engine {
     /// R2 visible strips (most-recent `focus`, capped): the poller's
     /// visible-group lane serves these strips' EQ/dyn/sends first.
     visible: RwLock<Vec<u16>>,
+    /// The effect from [`Cmd::Focus`], 0 for none.
+    open_fx: AtomicU8,
     /// Fields from [`Cmd::ReadFirst`]. They stay for the next connection.
     read_first: RwLock<Vec<String>>,
     /// The strips from [`Cmd::Shown`], for each client.
@@ -375,6 +379,8 @@ pub struct Engine {
     /// Lane splitter tick: alternates the background reservation (see
     /// [`Engine::poll_tick`]).
     lane_tick: AtomicU64,
+    /// Counts the poller ticks while every client is quiet.
+    quiet_tick: AtomicU64,
     /// R2 poller pipelining: max concurrent driver queries per tick
     /// (`None` in config = per-driver default).
     poll_inflight: Option<usize>,
@@ -510,6 +516,7 @@ impl Engine {
             clients: RwLock::new(HashMap::new()),
             policy_revisions: Arc::default(),
             next_client: AtomicU64::new(1),
+            meters_wanted: AtomicU64::new(0),
             locks: RwLock::new(HashMap::new()),
             lock_acquisitions: RwLock::new(HashMap::new()),
             lock_scope: Default::default(),
@@ -580,6 +587,7 @@ impl Engine {
             read_failures: RwLock::new(HashMap::new()),
             offline: RwLock::new(OfflineState::default()),
             visible: RwLock::new(Vec::new()),
+            open_fx: AtomicU8::new(0),
             read_first: RwLock::new(Vec::new()),
             shown: RwLock::new(HashMap::new()),
             shown_cursor: AtomicU64::new(0),
@@ -589,6 +597,7 @@ impl Engine {
             prio_taken: AtomicU64::new(0),
             prio_armed: AtomicBool::new(false),
             lane_tick: AtomicU64::new(0),
+            quiet_tick: AtomicU64::new(0),
             poll_inflight: config.poll_inflight,
             rtt_ema_us: AtomicU64::new(0),
             scanner,

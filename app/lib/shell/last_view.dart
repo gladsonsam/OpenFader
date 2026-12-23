@@ -208,6 +208,11 @@ class LastViewRecorder {
         'layout': _layout(engine.topology),
         'bank': app.bank,
         'mix': app.selectedMixId,
+        'console': engine.consoleName,
+        'names': {
+          for (final strip in engine.strips)
+            if (engine.valueKnown(strip.ch, 'name')) strip.key: strip.name,
+        },
       }),
       for (final type in first)
         if (frames[type] case final frame?) jsonEncode(frame),
@@ -252,6 +257,23 @@ class LastView {
     final view = await open(text, role: role);
     Timings.mark('last-view-ready');
     return view;
+  }
+
+  /// The names in a saved view, without opening it.
+  static KnownNames? names(String text) {
+    try {
+      final end = text.indexOf('\n');
+      final head = jsonDecode(end < 0 ? text : text.substring(0, end));
+      return (
+        addr: head['addr'] as String,
+        driver: head['driver'] as String,
+        model: head['model'] as String,
+        console: head['console'] as String,
+        names: Map<String, String>.from(head['names'] as Map),
+      );
+    } catch (_) {
+      return null; // Written by another version, or damaged.
+    }
   }
 
   static Future<LastView?> open(

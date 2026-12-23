@@ -707,7 +707,7 @@ class _NameEditorState extends State<_NameEditor> {
               width: AppDesign.space2xl,
               child: Center(child: leading ?? Icon(icon))),
           Expanded(
-              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              child: ConsoleShrink(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis))),
           if (reason == null && navigates)
             const ConsoleEndIcon(Icons.chevron_right),
         ]));
@@ -1451,13 +1451,13 @@ class _NameEditorState extends State<_NameEditor> {
                                   const SizedBox(width: AppDesign.spaceSm),
                                 ],
                                 Expanded(
-                                    child: Text(_title,
+                                    child: ConsoleShrink(child: Text(_title,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: AppDesign.type(
                                             AppDesign.sectionTitle,
                                             color: p.text,
-                                            weight: FontWeight.w600))),
+                                            weight: FontWeight.w600)))),
                                 if (_page == _ChannelPage.icon &&
                                     _iconSearch.text.trim().isEmpty) ...[
                                   const SizedBox(width: AppDesign.spaceSm),

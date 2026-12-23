@@ -598,9 +598,6 @@ class _InputGridState extends State<_InputGrid> {
   Widget build(BuildContext context) {
     final state = store.state;
     final count = monitor.inputCount;
-    final peaks = state['live_peaks'] is List
-        ? state['live_peaks'] as List
-        : const [];
     final canEdit = monitor.editReason == null;
     // Every tile keeps one height; the source line only exists when the
     // interface follows the mixer's USB patch.
@@ -634,7 +631,7 @@ class _InputGridState extends State<_InputGrid> {
                       c < _columns && r * _columns + c < count;
                       c++
                     )
-                      _tile(context, r * _columns + c, count, peaks, canEdit),
+                      _tile(context, r * _columns + c, count, canEdit),
                     if ((r + 1) * _columns > count)
                       Expanded(
                         child: ColoredBox(
@@ -712,7 +709,6 @@ class _InputGridState extends State<_InputGrid> {
     BuildContext context,
     int index,
     int count,
-    List peaks,
     bool canEdit,
   ) {
     final state = store.state;
@@ -725,9 +721,6 @@ class _InputGridState extends State<_InputGrid> {
         '${index + 1}' == query ||
         name.toLowerCase().contains(query) ||
         (source?.toLowerCase().contains(query) ?? false);
-    final peak = index < peaks.length && peaks[index] is num
-        ? (peaks[index] as num).toDouble()
-        : null;
     return SizedBox(
       width: _tileWidth,
       height: _tileHeight,
@@ -761,7 +754,7 @@ class _InputGridState extends State<_InputGrid> {
                 name: name,
                 source: source,
                 monitored: monitored,
-                peak: peak,
+                store: store,
               ),
             ),
           ),
@@ -777,26 +770,29 @@ class _InputTile extends StatelessWidget {
     required this.name,
     required this.source,
     required this.monitored,
-    required this.peak,
+    required this.store,
   });
 
   final int number;
   final String name;
   final String? source;
   final bool monitored;
-  final double? peak;
+  final RecorderStore store;
+
+  /// The level of this input on the scale, from 0 to 1.
+  double get _level {
+    final peaks = store.state['live_peaks'];
+    final peak = peaks is List && number <= peaks.length
+        ? peaks[number - 1]
+        : null;
+    if (peak is! num || peak <= 0) return 0;
+    final db = (20 * math.log(peak) / math.ln10).clamp(_peakFloorDb, 0.0);
+    return ((db - _peakFloorDb) / -_peakFloorDb).clamp(0.0, 1.0);
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final peak = this.peak;
-    final fraction = peak == null
-        ? 0.0
-        : peak <= 0
-        ? 0.0
-        : ((20 * math.log(peak) / math.ln10).clamp(_peakFloorDb, 0.0) -
-                  _peakFloorDb) /
-              -_peakFloorDb;
     return ColoredBox(
       color: monitored ? p.recorderOlive : p.well,
       child: Stack(
@@ -860,9 +856,13 @@ class _InputTile extends StatelessWidget {
               color: p.groove(p.arrangementGrid),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: FractionallySizedBox(
-                  widthFactor: fraction.clamp(0.0, 1.0),
-                  heightFactor: 1,
+                child: ListenableBuilder(
+                  listenable: store.live,
+                  builder: (context, bar) => FractionallySizedBox(
+                    widthFactor: _level,
+                    heightFactor: 1,
+                    child: bar,
+                  ),
                   child: ColoredBox(color: p.meter),
                 ),
               ),

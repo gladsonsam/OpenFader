@@ -47,6 +47,10 @@ abstract class RecorderStore extends ChangeNotifier {
   String? get error;
   String? get recordingAccessHint => null;
   Map<String, dynamic> get state;
+
+  /// Fires when only levels and positions in [state] moved. The store itself
+  /// stays quiet then, so a widget that shows one of them listens to this.
+  Listenable get live;
   List<Map<String, dynamic>> get devices;
   List<Map<String, dynamic>> get takes;
   Map<int, String> get channelNames;
@@ -2185,11 +2189,14 @@ class _RecorderPageState extends State<RecorderPage> {
       final Widget header;
       if (!playbackView) {
         final clockHeight = RecorderClockWell.heightOf(context, true);
-        final clock = RecorderClockWell(
-          hero: true,
-          text: _hms(recording ? s['recorded_frames'] : 0, rate),
-          danger: recording,
-          dim: !recording,
+        final clock = ListenableBuilder(
+          listenable: store.live,
+          builder: (context, _) => RecorderClockWell(
+            hero: true,
+            text: _hms(recording ? store.state['recorded_frames'] : 0, rate),
+            danger: recording,
+            dim: !recording,
+          ),
         );
         final disk = remaining == null
             ? null
@@ -2315,9 +2322,15 @@ class _RecorderPageState extends State<RecorderPage> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    RecorderClockWell(
-                      text: _hms(prepared ? s['position_frames'] : 0, rate),
-                      dim: !prepared,
+                    ListenableBuilder(
+                      listenable: store.live,
+                      builder: (context, _) => RecorderClockWell(
+                        text: _hms(
+                          prepared ? store.state['position_frames'] : 0,
+                          rate,
+                        ),
+                        dim: !prepared,
+                      ),
                     ),
                     if (duration != null)
                       ConsoleText(
@@ -2417,20 +2430,25 @@ class _RecorderPageState extends State<RecorderPage> {
                   onLoopSelection: (start, end, total) {},
                 ),
               ),
-              RecorderStatusBar(
-                device: deviceName,
-                format: deviceFormat,
-                onDevice: store.connected ? openDevice : null,
-                note: note,
-                dropouts: dropouts,
-                monitor: recorderMonitorSupported(s) ? monitorState : null,
-                onMonitor: store.connected
-                    ? () => showRecorderSetup(
-                        context,
-                        store,
-                        tab: RecorderSetupTab.monitor,
-                      )
-                    : null,
+              ListenableBuilder(
+                listenable: store.live,
+                builder: (context, _) => RecorderStatusBar(
+                  device: deviceName,
+                  format: deviceFormat,
+                  onDevice: store.connected ? openDevice : null,
+                  note: note,
+                  dropouts: dropouts,
+                  monitor: recorderMonitorSupported(s)
+                      ? RecorderMonitorSummary.fromState(store.state)
+                      : null,
+                  onMonitor: store.connected
+                      ? () => showRecorderSetup(
+                          context,
+                          store,
+                          tab: RecorderSetupTab.monitor,
+                        )
+                      : null,
+                ),
               ),
             ],
           ),

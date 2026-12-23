@@ -499,7 +499,8 @@ class _PhysicalLadderState extends State<_PhysicalLadder> {
       _taps[i].db.value = !level.isFinite
           ? double.nan
           : level > 0
-          ? 20 * math.log(level) / math.ln10
+          // Noise below the scale must not paint the ladder again.
+          ? math.max(bridgeFloorDb, 20 * math.log(level) / math.ln10)
           : double.negativeInfinity;
       _taps[i].clip.value = level.isFinite && level >= 1;
     }
@@ -765,7 +766,7 @@ class _CollapsedGroup extends StatelessWidget {
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: Text(
+              child: ConsoleShrink(child: Text(
                 reason,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -774,7 +775,7 @@ class _CollapsedGroup extends StatelessWidget {
                   size: AppDesign.minorText,
                   color: palette.textSubtle,
                 ),
-              ),
+              )),
             ),
           ],
         ),
@@ -819,7 +820,7 @@ class _Ladder extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppDesign.spaceMd),
-          Text(
+          ConsoleShrink(child: Text(
             name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -829,8 +830,8 @@ class _Ladder extends StatelessWidget {
               size: width < 49 ? AppDesign.minorText : AppDesign.caption,
               color: palette.text,
             ),
-          ),
-          Text(
+          )),
+          ConsoleShrink(child: Text(
             number.isEmpty ? " " : number,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -840,7 +841,7 @@ class _Ladder extends StatelessWidget {
               size: AppDesign.minorText,
               color: palette.mutedText,
             ),
-          ),
+          )),
         ],
       ),
     );

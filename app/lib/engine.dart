@@ -329,18 +329,22 @@ class Strip {
 const int binTypeMeters = 1;
 const int binTypeGr = 2;
 const int binTypeTaps = 3;
+const int binTypeOutputs = 4;
 const int binVersion = 1;
 const int binHeaderLen = 12;
 
 /// Decoded WS BINARY frame. `levels` for meters is linear 0..1; GR tap
 /// levels are dB (24 dB full-scale); reduction rows are dB.
 class BinaryFrame {
-  final String kind; // 'meters' | 'gr' | 'taps'
+  final String kind; // 'meters' | 'gr' | 'taps' | 'outputs'
   final int seq;
   final int tMs;
   final String tap;
   final List<double> levels;
   final List<(int ch, double gate, double comp)> reductions;
+
+  /// The same as an `output_levels` message without names.
+  final Map<String, dynamic> outputs;
 
   const BinaryFrame._({
     required this.kind,
@@ -349,6 +353,7 @@ class BinaryFrame {
     this.tap = '',
     this.levels = const [],
     this.reductions = const [],
+    this.outputs = const {},
   });
 
   factory BinaryFrame.meters(int seq, int tMs, List<double> levels) =>
@@ -360,6 +365,8 @@ class BinaryFrame {
   ) => BinaryFrame._(kind: 'gr', seq: seq, tMs: tMs, reductions: reductions);
   factory BinaryFrame.taps(int seq, int tMs, String tap, List<double> levels) =>
       BinaryFrame._(kind: 'taps', seq: seq, tMs: tMs, tap: tap, levels: levels);
+  factory BinaryFrame.outputs(int seq, int tMs, Map<String, dynamic> outputs) =>
+      BinaryFrame._(kind: 'outputs', seq: seq, tMs: tMs, outputs: outputs);
 }
 
 const List<String> _tapNames = ['in', 'post', 'gr_gate', 'gr_comp'];
@@ -398,6 +405,37 @@ BinaryFrame? parseBinary(Uint8List bytes) {
             65535 *
             (gr ? 24 : 1),
     ]);
+  }
+  if (type == binTypeOutputs) {
+    var at = binHeaderLen + 24;
+    if (bytes.length < at) return null;
+    final levels = <List<double>>[];
+    final reductions = <List<Object>>[];
+    List<double> read(int count, double scale) => [
+      for (var i = 0; i < count; i++, at += 2)
+        view.getUint16(at, Endian.little) / scale,
+    ];
+    for (var row = 0; row < n; row++) {
+      if (bytes.length <= at) return null;
+      final counts = bytes[at++];
+      final size = (counts & 15) + (counts >> 4);
+      if (bytes.length < at + size * 2) return null;
+      levels.add(read(counts & 15, 65535));
+      if (counts >> 4 > 0) reductions.add([row, read(counts >> 4, 100)]);
+    }
+    int number(int offset) =>
+        view.getUint32(binHeaderLen + offset, Endian.little);
+    // Browsers have no getUint64. Every number fits in 53 bits.
+    int wide(int offset) => number(offset) + number(offset + 4) * 0x100000000;
+    return BinaryFrame.outputs(seq, tMs, {
+      'type': 'output_levels',
+      'epoch': wide(0),
+      'source_generation': wide(8),
+      'age_ms': number(16),
+      'layout': number(20),
+      'levels': levels,
+      'reduction_db': reductions,
+    });
   }
   return null;
 }
@@ -2197,6 +2235,10 @@ class EngineState {
 
   /// Apply one decoded BINARY frame (meters/GR/taps). Never rebuilds.
   void applyBinary(BinaryFrame f) {
+    if (f.kind == 'outputs') {
+      applyFrame(f.outputs);
+      return;
+    }
     if (!connected && (f.kind == 'gr' || f.levels.isNotEmpty)) return;
     switch (f.kind) {
       case 'meters':

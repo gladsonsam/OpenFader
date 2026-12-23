@@ -8,12 +8,14 @@ import '../core/plain_error.dart';
 import '../core/timings.dart';
 import '../core/wifi_net.dart';
 import '../connection/recovery.dart';
+import '../settings/last_views.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
 import '../boot/remote_host.dart';
 import '../engine.dart';
 import '../state/app_store.dart';
 import '../screens/connection.dart';
+import 'last_view.dart';
 import 'store_adapter.dart';
 
 typedef _ConnectionView = ({
@@ -220,6 +222,7 @@ class ShellConnectionStore extends ShellStoreAdapter
       _view ??= _viewOf(app, target);
     }
     app.clearErrors();
+    unawaited(_readNames(_lastProbe));
     await app.sendCommand(Cmds.connect(target.driver, target.host));
     return !isDisposed &&
         run == _connectionRun &&
@@ -252,7 +255,19 @@ class ShellConnectionStore extends ShellStoreAdapter
     loadProgress.value = engine.loadProgress;
     if (engine.loadProgress case final load?) Timings.mark('load-${load.stage}');
     if (engine.loadProgress?.finished == true && engine.linkIp.isNotEmpty) Timings.mark('all-read');
+    if (engine.loadProgress?.finished == true) app.rememberNames(null);
     _progress();
+  }
+
+  /// Shown until the mixer has sent its own.
+  Future<void> _readNames(String addr) async {
+    app.rememberNames(null);
+    final run = _connectionRun, before = engine.loadProgress;
+    final view = await LastViews.read(addr);
+    if (view == null || isDisposed || run != _connectionRun) return;
+    final load = engine.loadProgress;
+    if (load?.finished == true && !identical(load, before)) return;
+    app.rememberNames(LastView.names(view));
   }
 
   String _targetName = '';
@@ -739,6 +754,7 @@ class ShellConnectionStore extends ShellStoreAdapter
         ? 'Connecting to $_lastProbe…'
         : 'Connecting to ${_lastMixerType.label} at $_lastProbe…';
     app.clearErrors();
+    unawaited(_readNames(_lastProbe));
     notifyListeners();
     try {
       if (cancelled()) return;

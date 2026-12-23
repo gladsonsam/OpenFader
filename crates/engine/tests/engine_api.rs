@@ -202,6 +202,9 @@ async fn caps_and_params_snapshot() {
         strip_params: None,
         output_levels: None,
         destination_changes: None,
+        binary_outputs: None,
+        joined_params: None,
+        quiet: None,
     })
     .await
     .unwrap();
@@ -223,6 +226,9 @@ async fn caps_and_params_snapshot() {
         strip_params: None,
         output_levels: None,
         destination_changes: None,
+        binary_outputs: None,
+        joined_params: None,
+        quiet: None,
     })
     .await
     .unwrap();
@@ -307,6 +313,7 @@ async fn focus_prioritizes_channel() {
     a.send(Cmd::Focus {
         ch: Some(5),
         chs: None,
+        fx: None,
     })
     .await
     .unwrap();
@@ -349,6 +356,7 @@ async fn focus_prioritizes_channel() {
     a.send(Cmd::Focus {
         ch: None,
         chs: Some(vec![json!(7)]),
+        fx: None,
     })
     .await
     .unwrap();
@@ -375,6 +383,7 @@ async fn focus_prioritizes_channel() {
     a.send(Cmd::Focus {
         ch: Some(999),
         chs: None,
+        fx: None,
     })
     .await
     .unwrap();
@@ -386,6 +395,7 @@ async fn focus_prioritizes_channel() {
     a.send(Cmd::Focus {
         ch: None,
         chs: Some(vec![json!(3), json!(999)]),
+        fx: None,
     })
     .await
     .unwrap();

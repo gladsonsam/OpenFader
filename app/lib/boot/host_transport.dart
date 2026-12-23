@@ -44,7 +44,8 @@ mixin HostMailbox implements SessionEngineApi {
   /// answers on the same socket.
   void receiveHostData(Object? data, void Function(String json) send) {
     if (data is String) {
-      _frames.add(data);
+      // One message can hold several events, one per line.
+      _frames.addAll(data.split('\n'));
     } else if (data is List<int>) {
       // A message is a single frame, without the native batch prefix.
       final frame = parseBinary(
@@ -55,7 +56,7 @@ mixin HostMailbox implements SessionEngineApi {
       } else if (_binary) {
         // The host may use a different wire version.
         _binary = false;
-        send(Cmds.hello(false, null, true));
+        send(Cmds.hello(false, null, true, false));
       }
     }
   }

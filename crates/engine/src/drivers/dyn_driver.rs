@@ -65,6 +65,10 @@ pub trait DynDriver: Send + Sync {
     }
     /// Refuse every write of this session until the mixer is confirmed.
     fn hold_writes(&self, _hold: bool) {}
+    /// Nobody looks at the meters now, or somebody does again. A provider that
+    /// has to renew its meter streams lets them end meanwhile, unless they are
+    /// how it notices that the mixer is gone. Called again and again.
+    fn rest_meters(&self, _rest: bool) {}
     /// How long the mixer has left a request without any answer. Zero while
     /// packets come in, or when the provider cannot tell.
     fn silent_for(&self) -> std::time::Duration {
@@ -234,7 +238,7 @@ pub trait DynDriver: Send + Sync {
     }
     /// A setting that only its own page shows. The first load leaves it out, so
     /// the mixer is ready sooner. It is read when its strip opens, and for the
-    /// other strips in the slow round through everything.
+    /// other strips right after the load.
     fn param_loads_later(&self, param: &str) -> bool {
         let _ = param;
         false
@@ -1363,6 +1367,15 @@ pub trait DynDriver: Send + Sync {
     ) -> anyhow::Result<f32> {
         let _ = effect;
         self.get_fx_param(slot, param).await
+    }
+    /// Whether [`read_fx_slot`](Self::read_fx_slot) works.
+    fn reads_fx_together(&self) -> bool {
+        false
+    }
+    /// All values of this effect as `(index, value)`. One whose reply got lost
+    /// is left out. An error when the slot holds another effect.
+    async fn read_fx_slot(&self, _slot: u8, _effect: u8) -> anyhow::Result<Vec<(u8, f32)>> {
+        anyhow::bail!("{}: effects are read value by value", self.name())
     }
     /// FX rack flavor behind the `FxSetType`/`FxParam`/recall write paths.
     fn fx_flavor(&self) -> FxFlavor {

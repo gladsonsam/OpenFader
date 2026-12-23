@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/control_reset.dart';
 import '../ui/console.dart';
 import 'recorder.dart';
 
@@ -390,20 +391,23 @@ class RecorderMonitorPanel extends StatelessWidget {
         ),
         Padding(
           padding: AppDesign.panelPadding,
-          child: Column(
-            spacing: AppDesign.spaceXs,
-            children: [
-              _PeakMeter(
-                label: 'L',
-                peak: _number(monitor['peak_left']),
-                muted: config.muted,
-              ),
-              _PeakMeter(
-                label: 'R',
-                peak: _number(monitor['peak_right']),
-                muted: config.muted,
-              ),
-            ],
+          child: ListenableBuilder(
+            listenable: controller.store.live,
+            builder: (context, _) => Column(
+              spacing: AppDesign.spaceXs,
+              children: [
+                _PeakMeter(
+                  label: 'L',
+                  peak: _number(controller._monitor['peak_left']),
+                  muted: config.muted,
+                ),
+                _PeakMeter(
+                  label: 'R',
+                  peak: _number(controller._monitor['peak_right']),
+                  muted: config.muted,
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -417,7 +421,7 @@ class _DiagnosticsPopover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: store,
+    listenable: Listenable.merge([store, store.live]),
     builder: (context, _) {
       final monitor = store.state['monitor'] is Map
           ? store.state['monitor'] as Map
@@ -501,6 +505,12 @@ class MonitorDbSlider extends StatelessWidget {
       text: text,
       inline: true,
       fillFromStart: true,
+      resetEnabled: canResetLevelToUnity(
+        clamped,
+        muted: false,
+        min: _min,
+        max: _max,
+      ),
       resetValue: 0,
       enabled: enabled,
       onChanged: onChanged,
@@ -621,6 +631,8 @@ class _PeakMeter extends StatelessWidget {
                 : db <= -60
                 ? '−∞ dB'
                 : '${db.toStringAsFixed(1)} dB',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             role: ConsoleTextRole.caption,
             tone: ConsoleTextTone.muted,
             textAlign: TextAlign.right,

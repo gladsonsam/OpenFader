@@ -196,7 +196,7 @@ class _ValueText extends StatelessWidget {
   Widget build(BuildContext context) {
     final wide =
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
-    return Text(
+    return ConsoleShrink(child: Text(
       text,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
@@ -207,6 +207,6 @@ class _ValueText extends StatelessWidget {
         color: ConsolePalette.of(context).mutedText,
         features: const [FontFeature.tabularFigures()],
       ),
-    );
+    ));
   }
 }

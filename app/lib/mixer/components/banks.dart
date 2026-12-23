@@ -240,9 +240,14 @@ Future<void> showMixerBuses(
           final button = Semantics(
               key: ValueKey(row.id),
               selected: row.active,
-              label: row.sub,
+              label: row.remembered == null
+                  ? row.sub
+                  : '${row.sub}, name from last time',
               child: ConsoleButton(
-                  label: row.name,
+                  label: row.remembered ?? row.name,
+                  labelOpacity: row.remembered == null
+                      ? 1
+                      : AppDesign.lastKnownOpacity,
                   selected: row.active,
                   alignment: MainAxisAlignment.start,
                   padding: ConsoleButtonPadding.tight,

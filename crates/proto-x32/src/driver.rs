@@ -355,6 +355,15 @@ impl MixerDriver for X32Driver {
     async fn subscribe_meters(&self) -> anyhow::Result<broadcast::Receiver<MeterFrame>> {
         self.telemetry_subscribe().await
     }
+    fn poll_spectrum(&self) -> Vec<openfader_core::AudioSpectrum> {
+        self.rta_frames()
+    }
+    async fn set_spectrum_target(&self, owner: &str, strip: Option<StripId>) -> anyhow::Result<()> {
+        let follow = openfader_core::rta::SpectrumAction::Follow;
+        self.select_spectrum(owner, strip, follow, Box::new(|| true))
+            .await
+            .map(drop)
+    }
     async fn refresh_streams(&self) -> anyhow::Result<()> {
         self.telemetry_refresh().await
     }
@@ -632,8 +641,17 @@ impl MixerDriver for X32Driver {
         expected: &serde_json::Value,
         check: openfader_core::native_library::Check<'_>,
     ) -> anyhow::Result<serde_json::Value> {
-        self.native_action_with(&self.native, action, expected, check)
-            .await
+        let refresh = action["op"] == "refresh";
+        if !refresh {
+            self.unsettle_links();
+        }
+        let result = self
+            .native_action_with(&self.native, action, expected, check)
+            .await;
+        if !refresh {
+            self.unsettle_links();
+        }
+        result
     }
     fn native_snapshots(&self) -> Option<openfader_core::NativeSnapshots> {
         // Poisoned state reads as unavailable (never panics, never stale).

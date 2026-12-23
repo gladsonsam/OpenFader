@@ -35,6 +35,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         Self::connect_read_only(self, addr).await
     }
     fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
+    fn rest_meters(&self, rest: bool) { Self::rest_meters(self, rest); }
     fn silent_for(&self) -> std::time::Duration { Self::silent_for(self) }
     fn mixer_name_changes(&self) -> Option<tokio::sync::watch::Receiver<openfader_core::mixer_name::Change>> {
         Some(self.subscribe_mixer_name_changes())

@@ -145,7 +145,10 @@ mixin _AppStoreMeters on _AppStoreContext {
   void _syncSelectedChannelMeters() {
     final ci = engine.strips.indexWhere((s) => s.ch == _channel);
     final lv = ci >= 0 && ci < _meters.length ? _meters[ci].value : double.nan;
-    _setMeterLevel(_levelDb, _linToDb(lv));
+    // The dynamics graphs end at or above this level. Noise below it would
+    // build them again with the same picture.
+    _setMeterLevel(
+        _levelDb, lv.isNaN ? double.nan : math.max(-90.0, _linToDb(lv)));
     _automixGain.value = engine.freshAutomixGain(_channel);
     for (final entry in _stripAutomixGains.entries) {
       entry.value.value = engine.freshAutomixGain(entry.key);
@@ -422,7 +425,10 @@ mixin _AppStoreMeters on _AppStoreContext {
       return false;
     }
     final settings = rtaSettings;
-    return settings.isNotEmpty && settings.every(_accessDestinationAllowed);
+    // A provider without shared settings still lets a client pick the source.
+    return settings.isEmpty
+        ? accessFamilyAllowed(AccessFamily.masterDsp)
+        : settings.every(_accessDestinationAllowed);
   }
 
   @override

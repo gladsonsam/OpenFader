@@ -11,48 +11,146 @@ use crate::{
 };
 use anyhow::Context;
 use openfader_core::StripId;
-use openfader_transport::edit;
+use openfader_transport::{edit, OscSession};
 use rosc::OscMessage;
 use std::{
     collections::HashMap,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-/// How long after it arrived a link reading still decides for an edit.
+/// How long after it arrived a link reading still decides for an edit that was
+/// made before it.
 const LINK_READING: Duration = Duration::from_millis(100);
+/// How long the moves of a gesture go by one answer. The mixer reports a change
+/// of a link by itself, so this only matters when that report gets lost.
+const LINK_KNOWN: Duration = Duration::from_secs(1);
+/// An answer of this age is asked for again, so that no move has to wait.
+const LINK_RENEW: Duration = Duration::from_millis(500);
+/// How long a mixer may still change links after it loaded a scene.
+const LINK_UNSETTLED: Duration = Duration::from_secs(2);
+
+struct Reading {
+    at: Instant,
+    linked: bool,
+    /// The mixer said so when it was asked, and reported no change since.
+    answered: bool,
+    renewing: bool,
+}
+
+#[derive(Default)]
+struct Links {
+    pairs: HashMap<String, Reading>,
+    /// Until then every edit asks.
+    unsettled: Option<Instant>,
+}
 
 /// The stereo links as the mixer reported them last, and when.
-#[derive(Default)]
-pub(crate) struct ReportedLinks(Mutex<HashMap<String, (Instant, bool)>>);
+pub(crate) struct ReportedLinks {
+    links: Mutex<Links>,
+    renew: UnboundedSender<String>,
+}
 
 impl ReportedLinks {
+    pub(crate) fn new(renew: UnboundedSender<String>) -> Self {
+        Self {
+            links: Mutex::default(),
+            renew,
+        }
+    }
+
     pub(crate) fn note(&self, at: Instant, msg: &OscMessage) {
         let leaf = msg.addr.strip_prefix("/config/");
         let family = leaf.and_then(|leaf| leaf.split_once('/'));
         if !family.is_some_and(|(family, _)| family.ends_with("link")) {
             return;
         }
-        let mut links = self.0.lock().unwrap();
+        let mut links = self.links.lock().unwrap();
         let Ok(linked) = crate::mapping::strict_bool(msg) else {
-            links.remove(&msg.addr);
+            links.pairs.remove(&msg.addr);
             return;
         };
-        let last = links.entry(msg.addr.clone()).or_insert((at, linked));
-        if at >= last.0 {
-            *last = (at, linked);
+        let last = links.pairs.entry(msg.addr.clone()).or_insert(Reading {
+            at,
+            linked,
+            answered: false,
+            renewing: false,
+        });
+        if at >= last.at {
+            last.at = at;
+            last.answered &= last.linked == linked;
+            last.linked = linked;
         }
     }
 
+    /// Take the answer to a question. Returns what the mixer said last, which
+    /// may be a change that it reported after this answer.
+    fn answer(&self, at: Instant, msg: &OscMessage) -> anyhow::Result<bool> {
+        let linked = crate::mapping::strict_bool(msg)
+            .map_err(|_| anyhow::anyhow!("x32: invalid stereo link state"))?;
+        self.note(at, msg);
+        let mut links = self.links.lock().unwrap();
+        let Some(last) = links.pairs.get_mut(&msg.addr) else {
+            return Ok(linked);
+        };
+        if last.at == at || last.linked == linked {
+            last.answered = true;
+            last.renewing = false;
+        }
+        Ok(last.linked)
+    }
+
     pub(crate) fn clear(&self) {
-        self.0.lock().unwrap().clear();
+        self.links.lock().unwrap().pairs.clear();
+    }
+
+    /// A scene load changes any link, and not all at once.
+    pub(crate) fn unsettle(&self) {
+        let mut links = self.links.lock().unwrap();
+        links.pairs.clear();
+        links.unsettled = Some(Instant::now() + LINK_UNSETTLED);
     }
 
     /// A reading that arrived after `made` and only just now.
     fn since(&self, path: &str, made: Instant) -> Option<bool> {
-        let links = self.0.lock().unwrap();
-        let (at, linked) = links.get(path)?;
-        (*at >= made && at.elapsed() <= LINK_READING).then_some(*linked)
+        let links = self.links.lock().unwrap();
+        let last = links.pairs.get(path)?;
+        (last.at >= made && last.at.elapsed() <= LINK_READING).then_some(last.linked)
+    }
+
+    /// The answer to an earlier move, unless anything speaks against it.
+    fn known(&self, path: &str, silence: &edit::Silence) -> Option<bool> {
+        let mut links = self.links.lock().unwrap();
+        if links.unsettled.is_some_and(|until| Instant::now() < until) {
+            return None;
+        }
+        let last = links.pairs.get_mut(path)?;
+        let age = last.at.elapsed();
+        if !last.answered || age > LINK_KNOWN || !silence.unbroken_since(last.at) {
+            return None;
+        }
+        if age > LINK_RENEW && !last.renewing {
+            last.renewing = self.renew.send(path.to_string()).is_ok();
+        }
+        Some(last.linked)
+    }
+}
+
+/// Ask again for links that moves still go by. Ends with the connection.
+pub(crate) async fn renew_links(
+    session: Arc<OscSession>,
+    links: Arc<ReportedLinks>,
+    mut wanted: UnboundedReceiver<String>,
+) {
+    while let Some(path) = wanted.recv().await {
+        // Without an answer the next move asks for itself.
+        if let Ok((at, msg)) = session
+            .query_received_timeout(&path, crate::QUERY_TIMEOUT)
+            .await
+        {
+            let _ = links.answer(at, &msg);
+        }
     }
 }
 
@@ -148,11 +246,23 @@ impl X32Driver {
     /// Members affected by a shared linked control: both pair members
     /// while the desk reports linked, else the strip alone. Unreadable
     /// link state rejects the operation because the partner may be affected.
+    ///
+    /// The moves of one gesture share an answer. It only decides whose access
+    /// is checked: the mixer itself moves the partner.
     pub async fn linked_members(&self, strip: StripId) -> anyhow::Result<Vec<StripId>> {
+        self.members_of_pair(strip, true).await
+    }
+
+    /// The same, but each edit asks the mixer.
+    pub(crate) async fn linked_members_now(&self, strip: StripId) -> anyhow::Result<Vec<StripId>> {
+        self.members_of_pair(strip, false).await
+    }
+
+    async fn members_of_pair(&self, strip: StripId, gesture: bool) -> anyhow::Result<Vec<StripId>> {
         let Some((path, base)) = link_leaf(strip)? else {
             return Ok(vec![strip]);
         };
-        if self.pair_linked(&path, base).await? {
+        if self.pair_linked(&path, base, gesture).await? {
             Ok(vec![base, StripId(base.0 + 1)])
         } else {
             Ok(vec![strip])
@@ -160,8 +270,8 @@ impl X32Driver {
     }
 
     /// Read a pair link. An edit takes a reading that arrived since it was
-    /// made, such as the one for the move before it.
-    async fn pair_linked(&self, path: &str, base: StripId) -> anyhow::Result<bool> {
+    /// made. Within a `gesture` it also takes the answer to an earlier move.
+    async fn pair_linked(&self, path: &str, base: StripId, gesture: bool) -> anyhow::Result<bool> {
         let (session, links) = {
             let link = self.link.read().unwrap();
             let link = link.as_ref().context("x32: not connected")?;
@@ -175,17 +285,29 @@ impl X32Driver {
             }
             None => None,
         };
-        if let Some(linked) = made.and_then(|made| links.since(path, made)) {
+        let known = || {
+            let gesture = gesture && !session.logging_writes();
+            gesture
+                .then(|| links.known(path, &session.silence()))
+                .flatten()
+        };
+        if let Some(linked) = made.and_then(|made| links.since(path, made).or_else(known)) {
             self.ensure_current(&session)?;
             return Ok(linked);
         }
-        let (at, msg) = session.query_received_timeout(path, crate::QUERY_TIMEOUT).await?;
+        let (at, msg) = session
+            .query_received_timeout(path, crate::QUERY_TIMEOUT)
+            .await?;
         self.ensure_current(&session)?;
         *self.last_control.lock().unwrap() = Some(Instant::now());
-        let linked = crate::mapping::strict_bool(&msg)
-            .map_err(|_| anyhow::anyhow!("x32: invalid stereo link state"))?;
-        links.note(at, &msg);
-        Ok(linked)
+        links.answer(at, &msg)
+    }
+
+    /// Links may change now without a report that arrives in time.
+    pub(crate) fn unsettle_links(&self) {
+        if let Some(link) = self.link.read().unwrap().as_ref() {
+            link.pair_links.unsettle();
+        }
     }
 
     /// Set the pair link and confirm it on the same live session.
@@ -215,6 +337,7 @@ impl X32Driver {
             check(&members)
         };
         authorize()?;
+        self.unsettle_links();
         session
             .send_checked(
                 &mapping.path,

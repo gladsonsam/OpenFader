@@ -145,6 +145,9 @@ impl Engine {
                         strip_params: false,
                         output_levels: false,
                         destination_changes: false,
+                        binary_outputs: false,
+                        joined_params: false,
+                        quiet: false,
                         caps_full: false,
                     },
                 );

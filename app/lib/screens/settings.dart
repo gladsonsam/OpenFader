@@ -363,7 +363,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
               child: const Icon(Icons.chevron_left),
             ),
             Expanded(
-              child: Text(
+              child: ConsoleShrink(child: Text(
                 title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -371,7 +371,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                   size: AppDesign.sectionTitle,
                   weight: FontWeight.w600,
                 ),
-              ),
+              )),
             ),
           ],
         ),
@@ -417,7 +417,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             const SizedBox(width: 14),
           ],
           Expanded(
-            child: Text(
+            child: ConsoleShrink(child: Text(
               title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -427,7 +427,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                 weight: FontWeight.w600,
                 color: palette.text,
               ),
-            ),
+            )),
           ),
           _IconBtn(
             tooltip: 'Close Settings',

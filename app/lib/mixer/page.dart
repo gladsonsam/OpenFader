@@ -1166,9 +1166,9 @@ class _MixerPageState extends State<MixerPage> {
               );
               // The whole page, so that a scroll does not change the size.
               final names = {
-                output.name,
+                output.shownName,
                 for (final ch in pinned.followedBy(channels))
-                  if (!ch.spacer && ch.unavailable == null) ch.name,
+                  if (!ch.spacer && ch.unavailable == null) ch.shownName,
               };
               if (!setEquals(names, _names.names)) {
                 _names = ConsoleSharedFit(names);

@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'last_views.dart';
+import 'prefs.dart';
 
 class RecentMixerEntry {
   final String name;
@@ -138,11 +139,13 @@ class RecentMixers extends ChangeNotifier {
   Future<void> forget(String addr) async {
     _items.removeWhere((r) => r.addr == addr);
     await LastViews.forget(addr);
+    await PrefsService.instance.forgetLast(addr);
     await _save();
   }
 
   Future<void> clear() async {
     await LastViews.forgetAll();
+    await PrefsService.instance.forgetAllLast();
     if (_items.isEmpty) return;
     _items = [];
     await _save();

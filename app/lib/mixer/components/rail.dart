@@ -168,13 +168,20 @@ class _MixerRailState extends State<MixerRail> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis)));
 
+          // Smaller before it is cut.
+          Widget keyLabel(String label) => ConsoleFitText([label],
+              leastSize: AppDesign.smallLabel,
+              style: AppDesign.type(AppDesign.controlLabel,
+                  weight: FontWeight.w600));
+
           Widget key(String label, VoidCallback? onTap,
                   {bool on = false,
                   bool toggle = false,
                   ConsoleKeyTone tone = ConsoleKeyTone.accent,
                   Color? onColor,
                   String? semanticLabel,
-                  String? unavailableReason}) =>
+                  String? unavailableReason,
+                  Widget? glyph}) =>
               SizedBox(
                   height: rowHeight,
                   child: ConsoleKey(
@@ -188,11 +195,7 @@ class _MixerRailState extends State<MixerRail> {
                       onColor: onColor,
                       section: true,
                       horizontalPadding: AppDesign.spaceXs,
-                      // Smaller before it is cut.
-                      glyph: ConsoleFitText([label],
-                          leastSize: AppDesign.smallLabel,
-                          style: AppDesign.type(AppDesign.controlLabel,
-                              weight: FontWeight.w600))));
+                      glyph: glyph ?? keyLabel(label)));
 
           Widget button(PlacedButton placed) => SizedBox(
               height: rowHeight,
@@ -219,7 +222,15 @@ class _MixerRailState extends State<MixerRail> {
                           ButtonKind.mix, output.id, output.name)),
                   on: output.active,
                   toggle: true,
-                  semanticLabel: 'Output ${output.name}');
+                  // A name from last time, until the mixer sends its own.
+                  glyph: output.remembered == null
+                      ? null
+                      : Opacity(
+                          opacity: AppDesign.lastKnownOpacity,
+                          child: keyLabel(output.remembered!)),
+                  semanticLabel: output.remembered == null
+                      ? 'Output ${output.name}'
+                      : 'Output ${output.remembered}, name from last time');
 
           /// Keys that belong together, joined in one panel.
           Widget panel(List<Widget> keys, int cols) => Padding(

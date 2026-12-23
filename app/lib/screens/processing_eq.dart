@@ -160,10 +160,14 @@ class _EqTabState extends State<_EqTab> {
     final label = !_showRta
         ? 'RTA off'
         : !active
-            ? 'RTA idle'
+            ? resume != null
+                ? 'RTA paused'
+                : 'RTA idle'
             : frame?.isShared == true || store.spectrumNotice != null
-                ? 'Shared'
-                : selection?.position ?? 'RTA';
+                ? 'RTA shared'
+                : selection == null
+                    ? 'RTA'
+                    : 'RTA ${selection.position.replaceFirst(' EQ', '')}';
     return PopupMenuButton<Object>(
         key: ValueKey((epoch, access, key)),
         popUpAnimationStyle: AnimationStyle.noAnimation,
@@ -258,7 +262,8 @@ class _EqTabState extends State<_EqTab> {
                   CheckedPopupMenuItem(
                       checked: position == selection.position,
                       value: (receipt: selection, position: position),
-                      child: Text(position)),
+                      child: Text(
+                          '${position[0].toUpperCase()}${position.substring(1)}')),
               ] else if (_showRta && !active && store.spectrumNotice != null)
                 PopupMenuItem(
                     enabled: false, child: Text(store.spectrumNotice!)),
@@ -270,7 +275,7 @@ class _EqTabState extends State<_EqTab> {
             ],
         // One width for every state, so its neighbours stay in place.
         child: Container(
-            width: AppDesign.touchTarget * 2.5,
+            width: AppDesign.touchTarget * 3,
             padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
             child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               Icon(
@@ -281,9 +286,7 @@ class _EqTabState extends State<_EqTab> {
                   size: 19),
               const SizedBox(width: AppDesign.spaceXs),
               Flexible(
-                  child: Text(label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                  child: ConsoleFitText([label],
                       style: consoleTextStyle(
                           context, ConsoleTextRole.smallLabel))),
               Icon(Icons.arrow_drop_down, color: palette.mutedText, size: 18),
@@ -502,8 +505,8 @@ class _EqTabState extends State<_EqTab> {
           children: [
             if (glyph != null) EqShapeGlyph(glyph),
             Flexible(
-                child: Text(choice.label,
-                    maxLines: 1, overflow: TextOverflow.ellipsis)),
+                child: ConsoleShrink(child: Text(choice.label,
+                    maxLines: 1, overflow: TextOverflow.ellipsis))),
           ]);
     }
 
@@ -596,12 +599,12 @@ class _EqTabState extends State<_EqTab> {
         constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
         alignment: Alignment.center,
         color: fill,
-        child: Text(title,
+        child: ConsoleShrink(child: Text(title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: consoleTextStyle(context, ConsoleTextRole.sectionTitle,
                 weight: FontWeight.w700)
-                .copyWith(color: on ? p.inkOn(color) : p.text)));
+                .copyWith(color: on ? p.inkOn(color) : p.text))));
     if (onTap == null) return bar;
     return Semantics(
         button: true,
@@ -758,7 +761,7 @@ class _EqTabState extends State<_EqTab> {
                   child: Container(
                       alignment: Alignment.center,
                       color: selected ? color : null,
-                      child: Text(text,
+                      child: ConsoleShrink(child: Text(text,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: consoleTextStyle(
@@ -767,7 +770,7 @@ class _EqTabState extends State<_EqTab> {
                               .copyWith(
                                   color: selected
                                       ? p.inkOn(color)
-                                      : p.mutedText))))));
+                                      : p.mutedText)))))));
     }
 
     return ConsoleSectionRow(children: [
@@ -821,6 +824,9 @@ class _EqTabState extends State<_EqTab> {
     final target =
         (store.connectionEpoch, store.controlAccessEpoch, store.stripKey);
     final bypass = _knownBypass(target, store.linkedEditContext('eq_on'));
+    // The analyzer moves many times a second. The curve moves with the EQ.
+    final response = eqResponseDb(eq);
+    final hpfGrid = ParameterGrid.fromMetadata(store.paramMetadata('hpf_freq'));
     return ListenableBuilder(
                           listenable: Listenable.merge([
                             store.spectrum,
@@ -860,12 +866,11 @@ class _EqTabState extends State<_EqTab> {
                                   ? null
                                   : store.feedbackEq,
                               hpfContext: hpf,
-                              hpfGrid: ParameterGrid.fromMetadata(
-                                  store.paramMetadata('hpf_freq')),
+                              hpfGrid: hpfGrid,
                               height: 180,
                               framed: false,
                               eq: eq,
-                              responseDb: eqResponseDb(eq),
+                              responseDb: response,
                               rtaBins: bins,
                               audioSpectrum: frame,
                               spectrograph: _view == _RtaView.spectrograph

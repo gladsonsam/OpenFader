@@ -29,6 +29,8 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     // while the long parameter queue drains.
     fn poll_inflight(&self) -> usize { 16 }
     fn load_inflight(&self) -> usize { self.load_window() }
+    fn param_section(&self, strip: StripId, param: &str) -> Option<String> { Self::param_section(self, strip, param) }
+    async fn read_section(&self, section: &str) -> anyhow::Result<Vec<(u16, &'static str, ParamValue)>> { Self::read_section(self, section).await }
     fn param_loads_later(&self, param: &str) -> bool { openfader_proto_wing::loads_later(param) }
     fn poll_focus_limit(&self, inflight: usize) -> usize { (inflight / 3).max(1) }
     fn poll_visible_take(&self, rest: usize) -> usize { (rest / 6).max(1).min(rest) }
@@ -174,6 +176,8 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
 
     // ---- FX ----
     async fn get_fx_param_with_type(&self, slot: u8, param: u8, effect: Option<u8>) -> anyhow::Result<f32> { self.read_fx(slot, param, effect).await }
+    fn reads_fx_together(&self) -> bool { true }
+    async fn read_fx_slot(&self, slot: u8, effect: u8) -> anyhow::Result<Vec<(u8, f32)>> { Self::read_fx_slot(self, slot, effect).await }
     fn fx_flavor(&self) -> FxFlavor { FxFlavor::Numbered }
     fn fx_slot_count(&self) -> usize { 16 }
     async fn fx_set_type(&self, slot: u8, model: &str) -> anyhow::Result<()> { self.set_fx_model(slot, model).await }
@@ -303,6 +307,13 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
 
     // ---- Meters and spectrum ----
     fn poll_taps(&self) -> Option<Vec<TapLevels>> {
-        self.meter_sample().map(|s| s.levels.into_iter().map(|v| TapLevels { input: v.input, post: v.post, gr_gate_db: 0., gr_comp_db: 0. }).collect())
+        self.meter_sample().map(|s| {
+            let strips = s.levels.into_iter().enumerate();
+            strips.map(|(strip, v)| {
+                let reduction = self.gain_reduction_db(StripId(strip as u16), &v);
+                let [gate, comp] = reduction.map_or([None; 2], |db| db.map(Some));
+                TapLevels { input: v.input, post: v.post, gr_gate_db: gate, gr_comp_db: comp }
+            }).collect()
+        })
     }
 });
