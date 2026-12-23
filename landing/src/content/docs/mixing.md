@@ -128,7 +128,7 @@ DCAs show up as their own strips when the mixer has them.
 
 ## Channel names
 
-Tap a channel name on the mixer to open its settings. Hold it to change the icon. To name many channels, tap a channel name, tap the name at the top and choose **All channel names**. The same list is **Channel names** in **Edit mixer**, **Pages**. You can choose what tap, double tap and hold do in **Settings**, **Appearance & controls**, under **Touching a channel name**.
+Tap a channel name on the mixer to open its settings. Hold it to change the icon. To name many channels, choose **All channel names** there. The same list is **Channel names** in **Edit mixer**, **Pages**. You can choose what tap, double tap and hold do in **Settings**, **Appearance & controls**, under **Touching a channel name**.
 
 ## Stereo pairs
 
