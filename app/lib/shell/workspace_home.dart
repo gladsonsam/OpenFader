@@ -62,13 +62,12 @@ class WorkspaceHome extends StatelessWidget {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      GridView.extent(
-                          maxCrossAxisExtent: ConsoleTile.widest,
-                          mainAxisSpacing: AppDesign.spaceSm,
-                          crossAxisSpacing: AppDesign.spaceSm,
-                          mainAxisExtent: ConsoleTile.heightOf(context),
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
+                      LayoutBuilder(
+                        builder: (context, box) => ConsoleSections(children: [
+                          ConsoleSectionGrid(
+                          columns: ConsoleSectionGrid.columnsFor(
+                              box.maxWidth, ConsoleTile.widest),
+                          height: ConsoleTile.heightOf(context),
                           children: [
                             tile('Mixer', Icons.tune, onMixer),
                             for (final key in const [
@@ -110,6 +109,7 @@ class WorkspaceHome extends StatelessWidget {
                               item(key),
                             if (setups) item(BarItem.setups),
                           ]),
+                        ])),
                       const SizedBox(height: AppDesign.spaceLg),
                       ConsoleFeedback(message: serverError),
                       if (onReloadServer != null)
