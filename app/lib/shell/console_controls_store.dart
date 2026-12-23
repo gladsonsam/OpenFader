@@ -6,12 +6,7 @@ import '../engine.dart';
 import 'store_adapter.dart';
 
 class _Write {
-  _Write(this.path);
-  final String path;
   final done = Completer<String?>();
-
-  /// Of the control after this write, if the mixer confirmed it.
-  Object? revision;
 
   void finish(String? message) {
     if (!done.isCompleted) done.complete(message);
@@ -25,6 +20,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
   final _clock = Stopwatch()..start();
   final _prefix = DateTime.now().microsecondsSinceEpoch;
   final Map<String, _Write> _writes = {};
+  final Map<String, Object?> _sent = {};
   List<ConsoleControlItem> _items = const [];
   Object? _session;
   int _proofRevision = -1;
@@ -73,6 +69,8 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       : 'Read only.';
   @override
   String? get receipt => _receipt;
+  @override
+  Map<String, Object?> get sent => _sent;
 
   void _sync() {
     if (_session != _currentSession) {
@@ -130,7 +128,6 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       final control = result['control'];
       if (status == 'verified' && control is Map) {
         final updated = _item(control);
-        write.revision = updated.revision;
         // A reading that began before this shows the old value.
         _readId = null;
         _items = [
@@ -224,15 +221,26 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
 
   @override
   Future<String?> write(ConsoleControlItem captured, Object? value) async {
+    final path = captured.path;
+    if (isDisposed || _sent.containsKey(path)) return null;
+    _sent[path] = value;
+    notifyListeners();
+    try {
+      return await _write(captured, value);
+    } finally {
+      _sent.remove(path);
+      if (!isDisposed) notifyListeners();
+    }
+  }
+
+  Future<String?> _write(ConsoleControlItem captured, Object? value) async {
     _sync();
-    var revision = captured.revision;
-    // One at a time. A second change of the same control starts from what the
-    // first one left.
+    final revision = captured.revision;
+    // One at a time.
     while (_writes.isNotEmpty) {
       final before = _writes.values.first;
       await before.done.future;
       if (isDisposed) return null;
-      if (before.path == captured.path) revision = before.revision ?? revision;
       _sync();
     }
     final epoch = engine.syncEpoch;
@@ -245,7 +253,7 @@ class ShellConsoleControlsStore extends ShellStoreAdapter
       return 'Connection, access or control context changed. Refresh before editing.';
     }
     final id = 'console-$_prefix-${++_serial}';
-    final pending = _writes[id] = _Write(captured.path);
+    final pending = _writes[id] = _Write();
     send(
       Cmds.consoleControlSet(
         id,

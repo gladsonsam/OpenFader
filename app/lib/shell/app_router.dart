@@ -89,6 +89,7 @@ import '../widgets/scene_file_editor.dart';
 import '../screens/settings.dart';
 
 import 'connection_store.dart';
+import 'held_page.dart';
 import 'last_view.dart';
 import 'last_view_screen.dart';
 import '../mixer/components/bar_status.dart';
@@ -186,6 +187,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   // Soft-close resume: host stashed while backgrounded, verdict after return.
   final _pointers = HeldPointers();
+  final _hold = PageHold();
   late final UndoKeys _undoKeys;
 
   /// The app is not on the screen.
@@ -245,7 +247,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   PageWindows? _pageWindows;
   bool _desktopQuitting = false;
 
-  /// The mixer from memory, while the real one is not there.
+  /// The mixer from memory: when the app starts, and where [_hold] has no
+  /// picture of the mixer page.
   LastView? _lastView;
   late final LastViewRecorder _views;
   late final _ownStatus = BarStatusSource(
@@ -284,6 +287,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       controlAllowed: () =>
           host is! RemoteHost ||
           widget.store.engine.clientPolicy?.allowsSharedChanges != false,
+      shareAllowed: () => widget.store.blockedAccess.isEmpty,
       automaticContext: () {
         final app = widget.store;
         final engine = app.engine;
@@ -383,6 +387,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
     _settings.layouts = ShellLayoutFileStore(_mixer);
     widget.store.fingersDown = () => _pointers.any;
+    widget.store.beforeLoss = _holdPage;
     FocusManager.instance.addLateKeyEventHandler(_escape);
     _undoKeys = UndoKeys(
       widget.store,
@@ -793,6 +798,103 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (mounted) setState(() {});
   }
 
+  /// The connection is lost. The open page stays as it is until the mixer has
+  /// been read again, and what a finger holds on it is let go.
+  Future<void> _holdPage() async {
+    final open =
+        !_showStart &&
+        (_personalMix.active ? _personalMix.valid : !_choosingRole) &&
+        _mixerPages.contains(_tab) &&
+        !_needsMixer(_tab);
+    await _hold.take(open ? _placeOf(_tab) : null, widget.store.engine);
+    if (!mounted || !_personalMix.active && !_mixerPages.contains(_tab)) {
+      return;
+    }
+    // Its faders are gone by then, so nothing is sent.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _pointers.release());
+  }
+
+  static const _ownMix = 'own mix';
+
+  /// What a page is held as. A mix of one's own is no page of the engineer.
+  Object _placeOf(AppTab tab) =>
+      tab == AppTab.mixer && _personalMix.active ? _ownMix : tab;
+
+  void _followHeld() {
+    final engine = widget.store.engine;
+    if (_hold.follow(
+          engine,
+          live: (place) =>
+              !_needsMixer(place is AppTab ? place : AppTab.mixer),
+          hostLost: widget.store.hostLost,
+          gone:
+              _showStart ||
+              (_hold.place == _ownMix) != _personalMix.active ||
+              engine.driver == 'sim' ||
+              engine.linkState == 'offline' ||
+              engine.connected &&
+                  _conn.viewUnavailable &&
+                  !_personalMix.active,
+          changed: () {
+            if (mounted) setState(() {});
+          },
+        ) &&
+        mounted) {
+      setState(() {});
+    }
+  }
+
+  /// In the bar over a page that stays while the mixer is away. A page with
+  /// nothing to show says it itself.
+  Widget? _linkLost() {
+    final engine = widget.store.engine;
+    if (_tab == AppTab.connect ||
+        engine.driver == 'sim' ||
+        engine.linkState == 'offline') {
+      return null;
+    }
+    final waiting = _needsMixer(_tab);
+    if (waiting
+        ? !_hold.has(context, _placeOf(_tab))
+        : engine.connected && !widget.store.hostLost) {
+      return null;
+    }
+    final stopped = _linkStopped;
+    // Nothing was connected yet.
+    if (stopped && !waiting && engine.linkState.isEmpty) return null;
+    if (_personalMix.active) {
+      return LinkLostBar(stopped: stopped, onTryAgain: _tryAgain);
+    }
+    return LinkLostBar(
+      stopped: stopped,
+      // The host connects the mixer for a joined device.
+      onReconnect: widget.api is RemoteHost ? null : _retryView,
+      onConnections: () => _go(AppTab.connect),
+    );
+  }
+
+  /// Nobody looks for the mixer any more.
+  bool get _linkStopped {
+    final engine = widget.store.engine;
+    // A host that is back tells about its mixer in a moment.
+    final asking =
+        widget.store.hostLost ||
+        _personalMix.rightsUnknown ||
+        widget.api is RemoteHost && engine.linkState.isEmpty;
+    return !engine.connected &&
+        !asking &&
+        !_conn.recovering &&
+        !_conn.probing;
+  }
+
+  /// What a musician can do about a mixer that is away. A joined device looks
+  /// for its host all the time, and the host for the mixer.
+  VoidCallback? get _tryAgain => widget.api is RemoteHost
+      ? null
+      : _linkStopped
+      ? _retryView
+      : _conn.checkConnection;
+
   /// Keep the view of a mixer that was read, show it when the connection is
   /// lost, and drop it when another mixer answers.
   void _followView() {
@@ -857,7 +959,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   /// The strips whose previews are in sight on the mixer page.
   Iterable<int> get _inSight {
-    if (_lastView case final view?) return view.store.stripsOnScreen;
+    if (_lastView?.store.stripsOnScreen case final seen?
+        when seen.isNotEmpty) {
+      return seen;
+    }
     final window = WidgetsBinding.instance.platformDispatcher.views.first;
     final width = window.physicalSize.width / window.devicePixelRatio;
     return widget.store.engine.strips
@@ -900,6 +1005,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
+  /// Only where the open page could not be kept: it was not on the screen, or
+  /// the window has another size now. Otherwise this view waits unseen.
   Future<void> _showLost(String text) async {
     final view = await LastView.open(
       text,
@@ -1023,7 +1130,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         keepMix: _lastView?.store,
       );
       // The same mix goes on. The role was chosen already.
-      _frontOfHouseRun = _conn.connectionRun;
+      if (!_personalMix.active) _frontOfHouseRun = _conn.connectionRun;
     }
   }
 
@@ -1307,6 +1414,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         unawaited(_mixer.midi.tick());
       }
       _conn.tickRecovery();
+      _followHeld();
       _openOffline();
       _keepPace();
       if (_personalMix.look() && mounted) setState(() {});
@@ -1344,6 +1452,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _recorder.removeListener(_updateDesktopStatus);
     WidgetsBinding.instance.removeObserver(this);
     widget.store.fingersDown = null;
+    widget.store.beforeLoss = null;
+    _hold.dispose();
     FocusManager.instance.removeLateKeyEventHandler(_escape);
     _undoKeys.dispose();
     _pointers.dispose();
@@ -2108,13 +2218,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       store: store,
       mixerName: _mixer.connectionDisplayName,
       onReconnect: _personalMix.active ? null : () => _go(AppTab.connect),
+      barTells: () =>
+          store.engine.driver != 'sim' &&
+          (store.losingHost || !store.engine.connected) &&
+          (_personalMix.active ||
+              !_choosingRole &&
+                  _tab != AppTab.connect &&
+                  _tab != AppTab.recorder),
       child: ListenableBuilder(
         // The connection adapter forwards store changes and also releases the
         // waiting screen once the previous mix has been independently resolved.
         listenable: _conn,
         builder: (context, _) {
           if (_lastView case final view?
-              when _tab == AppTab.mixer && _needsMixer(_tab)) {
+              when _tab == AppTab.mixer &&
+                  _needsMixer(_tab) &&
+                  !_hold.has(context, _placeOf(_tab))) {
             return _lastViewScreen(view);
           }
           // Choose a role once per opening, not on every return from a
@@ -2122,6 +2241,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           if (_personalMix.active || _choosingRole) {
             _openOnlyMix();
             Timings.markFrame('role-shown');
+            final away = _needsMixer(AppTab.mixer);
             return U4Shell(
               header: const SizedBox.shrink(),
               bottomSafeArea: !_personalMix.active,
@@ -2142,15 +2262,29 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         setState(_personalMix.leave);
                       },
                       readout: _monitorReadout(),
+                      away:
+                          away &&
+                          (_hold.has(context, _ownMix) ||
+                              !store.engine.connected ||
+                              store.hostLost),
+                      cover: _linkLost(),
                       tools: [
                         if (!store.accessLocked) MonitorChannelsButton(_mixer),
                       ],
-                      child: MixerPage(
-                        controller: _mixer,
-                        embedded: true,
-                        personalMix: true,
-                        personalMixValid: () => _personalMix.valid,
-                        onNavigate: (_) {},
+                      child: _hold.over(
+                        context,
+                        _ownMix,
+                        name: 'My mix',
+                        waiting: away,
+                        child: () => away
+                            ? _mixAway()
+                            : MixerPage(
+                                controller: _mixer,
+                                embedded: true,
+                                personalMix: true,
+                                personalMixValid: () => _personalMix.valid,
+                                onNavigate: (_) {},
+                              ),
                       ),
                     )
                   : _assignedMix || _hostRole != null && store.engine.connected
@@ -2208,6 +2342,25 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           return shell;
         },
       ),
+    );
+  }
+
+  /// Instead of a mix that is away and was not on the screen before.
+  Widget _mixAway() {
+    final reading = widget.store.engine.connected && !widget.store.hostLost;
+    final stopped = _linkStopped;
+    final again = _tryAgain;
+    return ConsoleStatus(
+      label: reading
+          ? 'Reading your mix'
+          : stopped
+          ? 'Mixer disconnected'
+          : 'Reconnecting…',
+      icon: Icons.cable_outlined,
+      loading: !stopped,
+      action: reading || again == null
+          ? null
+          : ConsoleButton(label: 'Try again', onPressed: again),
     );
   }
 
@@ -2421,21 +2574,28 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _personalMix.rightsUnknown) {
       return true;
     }
+    final place = _placeOf(tab);
     return (!engine.connected ||
+            widget.store.hostLost ||
             _conn.waitingForView ||
+            (tab != AppTab.mixer || _lastView == null) &&
+                _hold.waits(engine, place) ||
+            place == _ownMix && _hold.holds(place) && _personalMix.waiting ||
             tab == AppTab.mixer && _viewWaits) &&
         engine.driver != 'sim' &&
         engine.linkState != 'offline' &&
-        const {
-          AppTab.mixer,
-          AppTab.channel,
-          AppTab.fx,
-          AppTab.meters,
-          AppTab.monitor,
-          AppTab.routing,
-          AppTab.names,
-        }.contains(tab);
+        _mixerPages.contains(tab);
   }
+
+  static const _mixerPages = {
+    AppTab.mixer,
+    AppTab.channel,
+    AppTab.fx,
+    AppTab.meters,
+    AppTab.monitor,
+    AppTab.routing,
+    AppTab.names,
+  };
 
   /// A phone on its side has the toolbar beside the page, at the same place on
   /// each. The recorder has keys of its own.
@@ -2457,6 +2617,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         listenable: _mixer,
         builder: (context, _) {
           final left = _mixer.surface.railLeft;
+          final held = _needsMixer(_tab)
+              ? _hold.menuOf(context, _placeOf(_tab))
+              : null;
           final side = SizedBox(
             width: MixerGeometry.mixerRailWidth(box.maxWidth),
             child: Material(
@@ -2468,8 +2631,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   children: [
                     _workspaceToolbar(
                       side: true,
-                      below: menu
-                          ? ChannelTabMenu.heightOf(context, widget.store) +
+                      below: menu || held != null
+                          ? (held?.size.height ??
+                                    ChannelTabMenu.heightOf(
+                                      context,
+                                      widget.store,
+                                    )) +
                                 MediaQuery.sizeOf(context).height -
                                 box.maxHeight +
                                 MediaQuery.paddingOf(context).bottom +
@@ -2477,7 +2644,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           : 0,
                     ),
                     if (menu)
-                      ChannelTabMenu(store: widget.store, focus: _channelFocus),
+                      _hold.menu(
+                        ChannelTabMenu(
+                          store: widget.store,
+                          focus: _channelFocus,
+                        ),
+                      )
+                    else if (held != null)
+                      SizedBox.fromSize(
+                        size: held.size,
+                        child: HeldPicture(held),
+                      ),
                   ],
                 ),
               ),
@@ -2502,11 +2679,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget _recallBar() =>
       SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes);
 
-  /// A recall in progress lies over the readout, with its Stop.
+  /// A recall in progress lies over the readout, with its Stop. So does what
+  /// is done about a lost connection.
   Widget _workspaceToolbar({bool side = false, double below = 0}) =>
       ConsoleBarCover(
-        cover: _recallBar(),
-        child: _toolbarKeys(side: side, below: below),
+        cover: _linkLost() ?? _recallBar(),
+        child: ConsoleFocusArea(
+          place: ConsoleAreaPlace.bar,
+          child: _toolbarKeys(side: side, below: below),
+        ),
       );
 
   Widget _toolbarKeys({required bool side, required double below}) => ListenableBuilder(
@@ -2895,7 +3076,21 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   );
 
   Widget _pageFor(AppTab t, AppStore store) =>
-      KeyedSubtree(key: ValueKey(t), child: _pageContent(t, store));
+      _hold.over(
+        context,
+        t,
+        name: t.label,
+        waiting: _needsMixer(t),
+        // The mixer has its toolbar in the picture, where the live one is now.
+        alignment: _sideToolbar && _mixer.surface.railLeft
+            ? Alignment.topRight
+            : Alignment.topLeft,
+        child: () => ConsoleFocusArea(
+          key: ValueKey(t),
+          place: ConsoleAreaPlace.content,
+          child: _pageContent(t, store),
+        ),
+      );
 
   /// Whether the mixer had them when it was last here, so no row moves while
   /// it is away.
@@ -3197,9 +3392,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               ),
               SizedBox(
                 width: railWidth,
-                child: MixerRail(
-                  controller: _mixer,
-                  actions: _barActions(context),
+                child: ConsoleFocusArea(
+                  place: ConsoleAreaPlace.side,
+                  child: MixerRail(
+                    controller: _mixer,
+                    actions: _barActions(context),
+                  ),
                 ),
               ),
             ],

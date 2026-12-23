@@ -295,6 +295,11 @@ class AppStore extends _AppStoreContext
   /// Every control frame, before it is applied.
   @override
   void Function(Map<String, dynamic> frame)? onFrame;
+
+  /// The connection is lost, but the values of before are still there. They
+  /// are gone once this is done.
+  @override
+  Future<void> Function()? beforeLoss;
   @override
   String _clientId;
   @override

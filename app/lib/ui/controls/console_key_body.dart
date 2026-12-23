@@ -75,13 +75,13 @@ class _ConsoleKeyBodyState extends State<ConsoleKeyBody> {
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     if (widget.onLongPress != null && ConsoleFocus.holds(event)) {
-      _hold();
+      if (!ConsoleFocus.bringBack(node)) _hold();
       return KeyEventResult.handled;
     }
     if (widget.onPressed == null || !ConsoleFocus.taps(event)) {
       return KeyEventResult.ignored;
     }
-    _tap();
+    if (!ConsoleFocus.bringBack(node)) _tap();
     return KeyEventResult.handled;
   }
 

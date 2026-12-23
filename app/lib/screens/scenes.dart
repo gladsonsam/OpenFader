@@ -314,12 +314,18 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
 
   Future<void> _protect() async {
     final store = widget.store;
-    final captured = store.actionContext;
+    final show = store.protectedShow;
+    if (show == null) return;
     final strips = store.protectable;
-    final keys = await showConsoleDialog<Set<String>>(context,
+    final changes = await showConsoleDialog<Map<String, bool>>(context,
         builder: (_) => _ProtectedStrips(strips));
-    if (keys == null || !mounted || !identical(store, widget.store)) return;
-    store.protect(keys, captured);
+    if (changes == null ||
+        changes.isEmpty ||
+        !mounted ||
+        !identical(store, widget.store)) {
+      return;
+    }
+    store.protect(changes, show);
   }
 
   /// What recalls from the open show leave as it is.
@@ -895,7 +901,11 @@ class _ProtectedStripsState extends State<_ProtectedStrips> {
       ]),
       actions: consoleDialogActions(context,
           confirmLabel: 'Save',
-          onConfirm: () => Navigator.pop(context, _chosen)));
+          onConfirm: () => Navigator.pop(context, {
+                for (final strip in widget.strips)
+                  if (_chosen.contains(strip.keys.first) != strip.chosen)
+                    for (final key in strip.keys) key: !strip.chosen,
+              })));
 }
 
 class _ScenePositionPicker extends StatefulWidget {

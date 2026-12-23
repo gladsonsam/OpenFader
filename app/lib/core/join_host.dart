@@ -36,7 +36,8 @@ abstract interface class JoinHostStore implements Listenable {
   RemoteRole get role;
   Set<String> get strips;
 
-  /// Whether enough is chosen for [role].
+  /// Whether enough is chosen for [role]. A musician needs a mix, unless the
+  /// mixer has none.
   bool get complete;
 
   /// Whether joining makes other new devices start without rights.

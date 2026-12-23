@@ -1,12 +1,14 @@
-import 'dart:async' show scheduleMicrotask;
+import 'dart:async' show scheduleMicrotask, unawaited;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../design.dart';
 import '../../palette.dart';
+import 'console_focus_area.dart';
 
 /// Lets a keyboard reach something that is drawn or dragged. What it is called
 /// and does for a screen reader is told by the [Semantics] around it.
@@ -70,26 +72,52 @@ class ConsoleFocus extends StatelessWidget {
   static void use(KeyEvent event) => _used = event;
   static bool isUsed(KeyEvent event) => identical(event, _used);
 
+  /// Whether the control was scrolled away after it got the keyboard.
+  static bool _outOfView(FocusNode node) {
+    final box = node.context?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return false;
+    final RenderObject? view = RenderAbstractViewport.maybeOf(box);
+    if (view is! RenderBox || !view.hasSize) return false;
+    final middle = MatrixUtils.transformPoint(
+      box.getTransformTo(view),
+      box.size.center(Offset.zero),
+    );
+    return !(Offset.zero & view.size).contains(middle);
+  }
+
+  /// Scrolls to a control that is out of sight. The key that did this does
+  /// nothing else, so that no value moves unseen.
+  static bool bringBack(FocusNode node) {
+    if (!_outOfView(node)) return false;
+    final context = node.context!;
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position == null) return false;
+    final before = position.pixels;
+    unawaited(Scrollable.ensureVisible(context, alignment: .5));
+    return position.pixels != before;
+  }
+
+  /// Where the arrow that is held went down. When that control goes away, the
+  /// keyboard goes to another one, which must not move on with the held key.
+  static WeakReference<FocusNode>? _stepping;
+
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     final keyboard = HardwareKeyboard.instance;
     if (taps(event)) {
-      if (onPress != null) {
-        if (event is KeyDownEvent) onPress!();
-        if (event is KeyUpEvent) onRelease?.call();
-        return KeyEventResult.handled;
-      }
-      if (onTap == null) return KeyEventResult.ignored;
-      if (event is KeyDownEvent) onTap!();
+      if (event is KeyUpEvent) onRelease?.call();
+      final act = onPress ?? onTap;
+      if (act == null) return KeyEventResult.ignored;
+      if (event is KeyDownEvent && !bringBack(node)) act();
       return KeyEventResult.handled;
     }
     if (onHold != null && event is KeyDownEvent && holds(event)) {
-      onHold!();
+      if (!bringBack(node)) onHold!();
       return KeyEventResult.handled;
     }
     final last = event.logicalKey == LogicalKeyboardKey.end;
     if (onEnd != null &&
         (last || event.logicalKey == LogicalKeyboardKey.home)) {
-      if (event is KeyDownEvent) onEnd!(last);
+      if (event is KeyDownEvent && !bringBack(node)) onEnd!(last);
       return KeyEventResult.handled;
     }
     if (onStep == null ||
@@ -111,6 +139,13 @@ class ConsoleFocus extends StatelessWidget {
                 : LogicalKeyboardKey.arrowDown)) {
       return KeyEventResult.ignored;
     }
+    if (event is KeyDownEvent) {
+      _stepping = null;
+      if (bringBack(node)) return KeyEventResult.handled;
+      _stepping = WeakReference(node);
+    } else if (!identical(_stepping?.target, node) || _outOfView(node)) {
+      return KeyEventResult.handled;
+    }
     onStep!(up);
     return KeyEventResult.handled;
   }
@@ -131,8 +166,8 @@ class ConsoleFocus extends StatelessWidget {
 }
 
 /// Draws a line around the control that has the keyboard, over everything, and
-/// slows down keys that are held. The line is there from the first Tab or
-/// arrow until the next touch or click.
+/// slows down keys that are held. F6 goes to the next [ConsoleFocusArea]. The
+/// line is there from the first of these keys until the next touch or click.
 class ConsoleFocusRing extends StatefulWidget {
   final Widget child;
   const ConsoleFocusRing({super.key, required this.child});
@@ -151,6 +186,8 @@ class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
     LogicalKeyboardKey.arrowDown,
     LogicalKeyboardKey.arrowLeft,
     LogicalKeyboardKey.arrowRight,
+    LogicalKeyboardKey.pageUp,
+    LogicalKeyboardKey.pageDown,
   };
   final _place = ValueNotifier<Rect?>(null);
   final _sinceStep = Stopwatch()..start();
@@ -165,6 +202,7 @@ class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
     FocusManager.instance
       ..addListener(_follow)
       ..addListener(_giveBack)
+      ..addListener(ConsoleFocusArea.note)
       ..addEarlyKeyEventHandler(_early)
       ..addLateKeyEventHandler(_late);
     GestureBinding.instance.pointerRouter.addGlobalRoute(_pointer);
@@ -175,6 +213,7 @@ class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
     FocusManager.instance
       ..removeListener(_follow)
       ..removeListener(_giveBack)
+      ..removeListener(ConsoleFocusArea.note)
       ..removeEarlyKeyEventHandler(_early)
       ..removeLateKeyEventHandler(_late);
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointer);
@@ -208,6 +247,17 @@ class _ConsoleFocusRingState extends State<ConsoleFocusRing> {
     final key = event.logicalKey;
     if (event is KeyDownEvent) {
       _sinceStep.reset();
+      final keyboard = HardwareKeyboard.instance;
+      if (key == LogicalKeyboardKey.f6 &&
+          !event.synthesized &&
+          !keyboard.isControlPressed &&
+          !keyboard.isAltPressed &&
+          !keyboard.isMetaPressed &&
+          ConsoleFocusArea.step(back: keyboard.isShiftPressed)) {
+        _shown = true;
+        _follow();
+        return KeyEventResult.handled;
+      }
       if (!_shown && _moves.contains(key) && !ConsoleFocus.typing) {
         _shown = true;
         _follow();

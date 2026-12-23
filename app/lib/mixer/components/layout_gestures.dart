@@ -119,8 +119,12 @@ class LayoutGestures with WidgetsBindingObserver {
   bool get dragging => _drag != null || _pinch != null;
 
   void dispose() {
-    if (dragging) _edit.revert();
-    _finish();
+    if (dragging) {
+      _finish();
+      // The page goes while widgets are being removed, and what listens to the
+      // layout cannot be built before that is over.
+      scheduleMicrotask(_edit.revert);
+    }
     for (final presses in _presses.values.toList()) {
       presses();
     }

@@ -15,7 +15,7 @@ A page only appears if your mixer has that processing for this kind of channel. 
 
 - Tap a page name to switch to it.
 - Swipe left or right to go to the next or previous channel.
-- Swipe up or down from the top or bottom edge to go to the next or previous page.
+- Swipe up at the end of a page to go to the next page, or down at its start to go to the previous one.
 - Tap the value in the top bar to type an exact number for the control you last touched.
 - Tap the OpenFader logo in the top-left corner to go back to the mixer.
 

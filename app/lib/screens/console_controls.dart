@@ -19,10 +19,17 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
     widget.store.open('/');
   }
 
+  bool _sent(ConsoleControlItem item) =>
+      widget.store.sent.containsKey(item.path);
+
+  /// As it was chosen, while the mixer has not answered.
+  Object? _shown(ConsoleControlItem item) =>
+      _sent(item) ? widget.store.sent[item.path] : item.value;
+
   String _value(ConsoleControlItem item) {
-    if (!item.valueKnown || item.value == null) return '–';
-    if (item.kind == ConsoleControlKind.bitset && item.value is int) {
-      final value = item.value! as int;
+    final value = _shown(item);
+    if (!item.valueKnown || value == null) return '–';
+    if (item.kind == ConsoleControlKind.bitset && value is int) {
       final labels = item.choices
           .where(
             (choice) =>
@@ -38,12 +45,11 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
     }
     if (item.kind == ConsoleControlKind.enumeration) {
       for (final choice in item.choices) {
-        if (choice.value == item.value) return choice.label;
+        if (choice.value == value) return choice.label;
       }
       return '–';
     }
-    if (item.value is bool) return item.value == true ? 'On' : 'Off';
-    final value = item.value;
+    if (value is bool) return value ? 'On' : 'Off';
     var display = '$value';
     if (value is num && value.isFinite) {
       display = value == value.roundToDouble()
@@ -109,7 +115,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
       item.choices.isEmpty;
 
   Future<void> _edit(BuildContext anchor, ConsoleControlItem item) async {
-    if (_reason(item) != null) return;
+    if (_reason(item) != null || _sent(item)) return;
     Object? next;
     var selectedNullAction = false;
     if (item.kind == ConsoleControlKind.bitset) {
@@ -313,7 +319,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
       if (item.kind == ConsoleControlKind.boolean) {
         return ConsoleSwitchRow(
           label: item.label,
-          value: item.value == true,
+          value: _shown(item) == true,
           onChanged: (_) => _edit(context, item),
         );
       }

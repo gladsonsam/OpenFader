@@ -6,6 +6,8 @@ part of 'app_store.dart';
 abstract interface class _AppStorePollContract {
   Future<void> pollMeters();
   void Function(Map<String, dynamic> frame)? get onFrame;
+  Future<void> Function()? get beforeLoss;
+  Future<void> _loseHost();
 }
 
 mixin _AppStorePoll on _AppStoreContext {
@@ -13,6 +15,34 @@ mixin _AppStorePoll on _AppStoreContext {
 
   /// Counts the connections to a host. Null without a host.
   int? get hostConnection => _hostSession;
+
+  /// The host does not answer, so nothing that is changed here arrives. The
+  /// values are the last ones.
+  bool get hostLost => _hostLost;
+  bool _hostLost = false, _losingHost = false;
+
+  /// Also for the moment before it, in which the open page is kept.
+  bool get losingHost => _hostLost || _losingHost;
+
+  @override
+  Future<void> _loseHost() async {
+    if (_hostLost ||
+        _losingHost ||
+        _api is! SessionEngineApi ||
+        !engine.connected ||
+        engine.driver == 'sim') {
+      return;
+    }
+    _losingHost = true;
+    try {
+      _emptyMeters();
+      await beforeLoss?.call();
+    } finally {
+      _losingHost = false;
+      _hostLost = true;
+      notifyListeners();
+    }
+  }
 
   // ------------------------------------------------------------------
   // Single shared 80 ms ticker target (driven ONLY by the AppShell loop).
@@ -28,6 +58,18 @@ mixin _AppStorePoll on _AppStoreContext {
       rethrow;
     } finally {
       _polling = false;
+    }
+  }
+
+  /// The mixer went away by itself.
+  static bool _losesLink(Object frame) {
+    if (frame is! String || !frame.contains('"link"')) return false;
+    try {
+      final e = jsonDecode(frame);
+      return e is Map && e['type'] == 'link' &&
+          const {'reconnecting', 'disconnected'}.contains(e['state']);
+    } on FormatException {
+      return false;
     }
   }
 
@@ -196,7 +238,7 @@ mixin _AppStorePoll on _AppStoreContext {
           }
         }
       }
-      if (refused && engine.connected) {
+      if (refused && engine.connected && !losingHost) {
         _reportControlNotice(
           engine.mixerSilent
               ? 'There was no answer in time.'
@@ -234,7 +276,9 @@ mixin _AppStorePoll on _AppStoreContext {
           'Connection lost. The assignment result is uncertain.');
       _failNameEdits(
           'Connection lost while waiting for the name confirmation. ${plainError(e)}');
+      final lost = _loseHost();
       _noteTransportError(e);
+      await lost;
       // Binary telemetry may already have arrived before the control drain
       // failed. Publish it once even on this early-return path.
       _syncMeters(now);
@@ -247,6 +291,16 @@ mixin _AppStorePoll on _AppStoreContext {
     final touchedEq = <(int, String)>{};
     final touchedValues = <(int, String)>{};
     final transport = _api;
+    if (beforeLoss case final before?
+        when engine.connected &&
+            engine.driver != 'sim' &&
+            (transport is SessionEngineApi &&
+                    _hostSession != null &&
+                    transport.polledSession != _hostSession ||
+                frames.any(_losesLink))) {
+      _emptyMeters();
+      await before();
+    }
     if (transport is SessionEngineApi &&
         transport.polledSession != _hostSession) {
       final replacement = _hostSession != null;
@@ -544,6 +598,10 @@ mixin _AppStorePoll on _AppStoreContext {
     // failure so a transient hiccup does not stick forever.
     if (_transportError.isNotEmpty && frames.isNotEmpty) {
       _transportError = '';
+      dirty = true;
+    }
+    if (_hostLost && frames.isNotEmpty) {
+      _hostLost = false;
       dirty = true;
     }
     _pollGainFaders();

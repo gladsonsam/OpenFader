@@ -2,7 +2,7 @@
 title: Your own pages
 group: Mixer
 order: 5
-description: Build a page, move several channels with one fader, and open a page in its own window.
+description: Build a page, add your own buttons, move several channels with one fader, and open a page in its own window.
 ---
 
 A page of your own holds only what you need. Put strips, faders, meters, EQ graphs and buttons where you want them, in the size you want.
@@ -42,6 +42,17 @@ In **Pages** you can rename the open page, give it a color, hide it, copy it or 
 A page belongs to the mixer you built it on. To use it on others, tap **More**, then **Show on every mixer**. A change you make on another mixer stays with that mixer, and **Pages** then shows **Differs per mixer**. Tap it and pick a mixer to use its version here again.
 
 To open a page, tap the page button in the top bar.
+
+## Your own buttons
+
+A button does one thing or several at once, for example mute the whole band.
+
+1. In **Edit mixer**, open **Buttons**.
+2. Tap **Add to this page**, **Add to the sidebar** or **Add to a strip**.
+3. Tap what the button should do, such as a **Mute** key on a strip. The list key in the top bar has the rest: mute groups, pages, mixes, effects, scenes and **Undo**.
+4. Tap more to add steps, or tap one again to take it off. Then tap **OK**.
+
+To change a button, tap it in **Buttons**. **Steps** and **Name** are there for a button with several steps. **Only while held** makes it work while you hold it. **Remove** takes it away.
 
 ## Group faders
 

@@ -53,6 +53,9 @@ abstract interface class AccessLimitsStore {
   bool get accessLocked;
   bool get accessHasPasscode;
   int get controlAccessEpoch;
+
+  /// Changes with the limits and their passcode only, not with the mixer.
+  int get accessRevision;
   Future<void> setAllAccessBlocked(bool blocked);
   Future<void> setAccessPasscode(String passcode, String confirmation);
   Future<void> lockAccess();
