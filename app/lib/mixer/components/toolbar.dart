@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../design.dart';
 import 'channel_choice.dart';
 import 'layout_panel.dart';
@@ -282,7 +284,7 @@ class MixerToolbar extends StatelessWidget {
                       Expanded(
                         child: Align(
                           alignment: Alignment.centerLeft,
-                          child: Text(
+                          child: ConsoleShrink(child: Text(
                             pageTitle!,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -293,7 +295,7 @@ class MixerToolbar extends StatelessWidget {
                                   : AppDesign.parameterValue,
                               weight: FontWeight.w600,
                             ),
-                          ),
+                          )),
                         ),
                       ),
                       if (!compact && !controller.demo)
@@ -777,8 +779,8 @@ Widget _readoutLabels(
         ? CrossAxisAlignment.center
         : CrossAxisAlignment.start,
     children: [
-      Text(target, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
-      Text(control, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+      ConsoleShrink(child: Text(target, maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+      ConsoleShrink(child: Text(control, maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
     ],
   );
 }
@@ -1198,16 +1200,20 @@ class _SelectedLevelState extends State<_SelectedLevel> {
                   child: Align(
                     alignment: Alignment.bottomLeft,
                     widthFactor: 1,
-                    child: Text(
+                    child: ConsoleShrink(child: Text(
                       over,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: small,
-                    ),
+                    )),
                   ),
                 ),
                 SizedBox(
-                  height: AppDesign.spaceLg + AppDesign.spaceXs,
+                  height: math.max(
+                    AppDesign.spaceLg + AppDesign.spaceXs,
+                    MediaQuery.textScalerOf(context).scale(AppDesign.body) *
+                        1.25,
+                  ),
                   child: Align(
                     alignment: side == CrossAxisAlignment.end
                         ? Alignment.centerRight

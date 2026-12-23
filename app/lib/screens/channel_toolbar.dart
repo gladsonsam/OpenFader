@@ -121,13 +121,13 @@ class ChannelToolbar extends StatelessWidget {
                                               ? CrossAxisAlignment.center
                                               : CrossAxisAlignment.start,
                                           children: [
-                                            Text(
+                                            ConsoleShrink(child: Text(
                                                 heading,
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
-                                                style: labelStyle),
+                                                style: labelStyle)),
                                             LayoutBuilder(
-                                                builder: (context, room) => Text(
+                                                builder: (context, room) => ConsoleShrink(child: Text(
                                                     consoleTextFits(
                                                             context,
                                                             caption,
@@ -138,7 +138,7 @@ class ChannelToolbar extends StatelessWidget {
                                                     maxLines: 1,
                                                     overflow:
                                                         TextOverflow.ellipsis,
-                                                    style: labelStyle)),
+                                                    style: labelStyle))),
                                           ])))));
         Widget value(Alignment alignment) => focus == null
             ? _FaderValue(

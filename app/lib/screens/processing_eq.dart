@@ -505,8 +505,8 @@ class _EqTabState extends State<_EqTab> {
           children: [
             if (glyph != null) EqShapeGlyph(glyph),
             Flexible(
-                child: Text(choice.label,
-                    maxLines: 1, overflow: TextOverflow.ellipsis)),
+                child: ConsoleShrink(child: Text(choice.label,
+                    maxLines: 1, overflow: TextOverflow.ellipsis))),
           ]);
     }
 
@@ -599,12 +599,12 @@ class _EqTabState extends State<_EqTab> {
         constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
         alignment: Alignment.center,
         color: fill,
-        child: Text(title,
+        child: ConsoleShrink(child: Text(title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: consoleTextStyle(context, ConsoleTextRole.sectionTitle,
                 weight: FontWeight.w700)
-                .copyWith(color: on ? p.inkOn(color) : p.text)));
+                .copyWith(color: on ? p.inkOn(color) : p.text))));
     if (onTap == null) return bar;
     return Semantics(
         button: true,
@@ -761,7 +761,7 @@ class _EqTabState extends State<_EqTab> {
                   child: Container(
                       alignment: Alignment.center,
                       color: selected ? color : null,
-                      child: Text(text,
+                      child: ConsoleShrink(child: Text(text,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: consoleTextStyle(
@@ -770,7 +770,7 @@ class _EqTabState extends State<_EqTab> {
                               .copyWith(
                                   color: selected
                                       ? p.inkOn(color)
-                                      : p.mutedText))))));
+                                      : p.mutedText)))))));
     }
 
     return ConsoleSectionRow(children: [

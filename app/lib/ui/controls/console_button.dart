@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../palette.dart';
 import '../../design.dart';
+import '../text/console_shrink.dart';
 import '../motion.dart';
 import 'console_key.dart';
 
@@ -205,22 +206,22 @@ class ConsoleButton extends StatelessWidget {
             ],
             Flexible(
               child: subtitle == null
-                  ? Text(
+                  ? ConsoleShrink(child: Text(
                       label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: alignment == MainAxisAlignment.start
                           ? TextAlign.start
                           : TextAlign.center,
-                    )
+                    ))
                   : Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: alignment == MainAxisAlignment.start
                           ? CrossAxisAlignment.start
                           : CrossAxisAlignment.center,
                       children: [
-                        Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        Text(
+                        ConsoleShrink(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        ConsoleShrink(child: Text(
                           subtitle!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -229,7 +230,7 @@ class ConsoleButton extends StatelessWidget {
                             color: filled ? textColor : p.mutedText,
                             weight: FontWeight.w400,
                           ),
-                        ),
+                        )),
                       ],
                     ),
             ),

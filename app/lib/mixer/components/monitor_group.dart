@@ -638,12 +638,12 @@ class _GroupsState extends State<_Groups> {
           Row(
             children: [
               Expanded(
-                child: Text(
+                child: ConsoleShrink(child: Text(
                   label,
                   style: mixerType(context, 14),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                ),
+                )),
               ),
               if (muted.isNotEmpty && muted.length != members.length)
                 Text(

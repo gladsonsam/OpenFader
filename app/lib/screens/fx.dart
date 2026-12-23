@@ -554,7 +554,7 @@ class _FxCard extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
-                    child: Text(
+                    child: ConsoleShrink(child: Text(
                       // The name below is enough when it is the same.
                       title == type ? '' : title,
                       maxLines: 1,
@@ -563,10 +563,10 @@ class _FxCard extends StatelessWidget {
                         size: AppDesign.minorText,
                         color: palette.mutedText,
                       ),
-                    ),
+                    )),
                   ),
                   Expanded(
-                    child: Text(
+                    child: ConsoleShrink(child: Text(
                       status,
                       textAlign: TextAlign.right,
                       maxLines: 1,
@@ -577,7 +577,7 @@ class _FxCard extends StatelessWidget {
                                 ? palette.success
                                 : palette.warningInk,
                           ),
-                    ),
+                    )),
                   ),
                 ],
               ),
@@ -594,7 +594,7 @@ class _FxCard extends StatelessWidget {
                   meter: slot.meter,
                 )
               else
-                Text(
+                ConsoleShrink(child: Text(
                   control!.valueLabel ?? 'Unavailable',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -602,7 +602,7 @@ class _FxCard extends StatelessWidget {
                     size: AppDesign.minorText,
                     color: palette.mutedText,
                   ),
-                ),
+                )),
             ],
           ),
         ),
@@ -1407,7 +1407,7 @@ class _KnobText extends StatelessWidget {
           ),
         ),
         SizedBox(height: compact ? 1 : AppDesign.spaceXs),
-        Text(
+        ConsoleShrink(child: Text(
           text,
           textAlign: TextAlign.center,
           maxLines: 1,
@@ -1417,7 +1417,7 @@ class _KnobText extends StatelessWidget {
             weight: FontWeight.w600,
             color: palette.text,
           ),
-        ),
+        )),
       ],
     );
   }

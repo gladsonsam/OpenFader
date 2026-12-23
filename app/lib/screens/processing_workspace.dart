@@ -115,7 +115,7 @@ class _ValueKey extends StatelessWidget {
       horizontalPadding: AppDesign.spaceSm,
       glyph: Row(mainAxisSize: MainAxisSize.min, children: [
         Flexible(
-            child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis)),
+            child: ConsoleShrink(child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis))),
         if (linked) const _LinkedEditIcon(),
         const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
       ]),
@@ -190,11 +190,11 @@ class _ProcessorFrame extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Flexible(
-                  child: Text(
+                  child: ConsoleShrink(child: Text(
                     'Presets',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                  ),
+                  )),
                 ),
                 Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
               ],

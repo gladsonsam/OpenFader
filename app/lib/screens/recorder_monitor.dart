@@ -621,6 +621,8 @@ class _PeakMeter extends StatelessWidget {
                 : db <= -60
                 ? '−∞ dB'
                 : '${db.toStringAsFixed(1)} dB',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             role: ConsoleTextRole.caption,
             tone: ConsoleTextTone.muted,
             textAlign: TextAlign.right,

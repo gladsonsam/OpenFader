@@ -72,22 +72,22 @@ void _showSourcePicker(
                   ),
                   const SizedBox(width: AppDesign.spaceSm),
                   Expanded(
-                    child: Text(
+                    child: ConsoleShrink(child: Text(
                       name.isEmpty ? label : name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: solo || selected ? tint : palette.text),
-                    ),
+                    )),
                   ),
                   if (name.isNotEmpty && name != label) ...[
                     const SizedBox(width: 8),
                     Flexible(
-                      child: Text(
+                      child: ConsoleShrink(child: Text(
                         label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: consoleTextStyle(context, ConsoleTextRole.smallLabel).copyWith(color: palette.mutedText),
-                      ),
+                      )),
                     ),
                   ],
                   if (option != null && selected) ...[
@@ -208,12 +208,12 @@ class _RtaBadge extends StatelessWidget {
               ),
               const SizedBox(width: AppDesign.spaceXs),
               Flexible(
-                child: Text(
+                child: ConsoleShrink(child: Text(
                   display,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: consoleTextStyle(context, ConsoleTextRole.smallLabel).copyWith(color: tint, fontWeight: FontWeight.w600),
-                ),
+                )),
               ),
             ],
           ),

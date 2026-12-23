@@ -4,6 +4,7 @@ import 'value_entry.dart';
 
 import '../../core/control_reset.dart';
 import '../../design.dart';
+import '../text/console_shrink.dart';
 import '../../palette.dart';
 
 /// Horizontal value slider with a fader cap on a recessed track. Drag the
@@ -196,12 +197,12 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
       String text,
       Color color, [
       FontWeight weight = FontWeight.w400,
-    ]) => Text(
+    ]) => ConsoleShrink(child: Text(
       text,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: AppDesign.type(widget.fontSize, color: color, weight: weight),
-    );
+    ));
     final palette = ConsolePalette.of(context);
     final name = text(widget.label, palette.mutedText);
     final value = !widget.showValue

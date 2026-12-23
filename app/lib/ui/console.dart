@@ -32,6 +32,7 @@ export 'layout/console_preference_row.dart';
 export 'overlays/anchored_menu.dart';
 export 'overlays/console_dialogs.dart';
 export 'text/console_fit_text.dart';
+export 'text/console_shrink.dart';
 export 'text/console_text.dart';
 export 'overlays/console_notice.dart';
 export 'overlays/console_feedback.dart';
